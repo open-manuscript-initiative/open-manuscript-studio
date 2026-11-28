@@ -6,6 +6,9 @@ import { publicationSemanticLossDiagnostics, semanticLossWarnings, type Publicat
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
 import { contributorNameParts } from '../model/contributorName';
 import { buildPublicationRenderingContext } from '../model/publicationRendering';
+import { readOmpVolumeOrigin } from '../model/ompVolumeOrigin';
+import { requireCompleteOmpChapterMapping } from '../model/ompChapterTransferTargets';
+import { projectOmpChapterCitation } from '../model/ompChapterCitation';
 import { getPublicationMatter } from '../model/publicationMatter';
 import { sha256Hex } from '../model/assets';
 import { getAssetPayload } from './assetRepository';
@@ -149,7 +152,13 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   const targetDocuments = new Map<string, string>();
   if (options.splitVolume && context.sections.length) {
     if (!sharedProjection) throw new Error('Cannot split a volume without the semantic XHTML projection.');
-    const split = splitVolumeXhtml(xhtml, context.sections.map(section => ({ id: 'sec-' + htmlIdentifier(section.id), title: section.title })), language, context.title);
+    const origin = readOmpVolumeOrigin(manuscript) as { mode?: string } | undefined;
+    const chapters = origin?.mode === 'chapters' ? requireCompleteOmpChapterMapping(manuscript) : [];
+    const split = splitVolumeXhtml(xhtml, context.sections.map(section => {
+      const chapter = chapters.find(item => item.rootSectionId === section.id);
+      const citation = chapter ? projectOmpChapterCitation(manuscript, chapter.rootSectionId) : undefined;
+      return { id: 'sec-' + htmlIdentifier(section.id), title: section.title, doi: citation?.chapterDoi };
+    }), language, context.title);
     documents = split.documents;
     for (const [id, href] of split.targets) targetDocuments.set(id, href);
   }
@@ -273,7 +282,7 @@ function fileStem(manuscript: Pick<OmiManuscript, 'title' | 'id'>): string {
 /** Split only the direct semantic body sections. Preserve original note and
  * bibliography markup in back matter and resolve every internal fragment
  * against its actual owning XHTML document, including reciprocal note links. */
-export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; title: string }[], language: string, bookTitle: string) {
+export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; title: string; doi?: string }[], language: string, bookTitle: string) {
   const parse = (value: string) => new DOMParser({ onError: (_level, message) => { throw new Error(message); } }).parseFromString(value, 'application/xhtml+xml');
   const serializer = new XMLSerializer();
   const original = parse(xhtml);
@@ -294,12 +303,13 @@ export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; ti
   }
   const position = direct.indexOf(body);
   const serialize = (nodes: typeof direct) => nodes.map(node => serializer.serializeToString(node)).join('');
-  const shell = (title: string, content: string) => '<?xml version="1.0" encoding="UTF-8"?>' +
+  const shell = (title: string, content: string, doi?: string) => '<?xml version="1.0" encoding="UTF-8"?>' +
     '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(language) +
-    '"><head><title>' + escapeXml(title) + '</title><link rel="stylesheet" type="text/css" href="styles.css"/></head><body><article>' + content + '</article></body></html>';
+    '"><head><title>' + escapeXml(title) + '</title>' + (doi ? '<meta name="DC.identifier" content="' + escapeXml('https://doi.org/' + doi) + '"/>' : '') +
+    '<link rel="stylesheet" type="text/css" href="styles.css"/></head><body><article>' + content + '</article></body></html>';
   const parts = [{ id: 'article', href: 'article.xhtml', xml: shell(bookTitle, serialize(direct.slice(0, position))) },
     ...sections.map((node, index) => ({ id: 'chapter-' + (index + 1), href: 'chapter-' + (index + 1) + '.xhtml',
-      xml: shell(roots[index]!.title || bookTitle, serializer.serializeToString(node)) }))];
+      xml: shell(roots[index]!.title || bookTitle, serializer.serializeToString(node), roots[index]!.doi) }))];
   if (position + 1 < direct.length) parts.push({ id: 'back', href: 'back.xhtml', xml: shell(bookTitle, serialize(direct.slice(position + 1))) });
   const parsed = parts.map(part => ({ ...part, doc: parse(part.xml) }));
   const targets = new Map<string, string>();
