@@ -2,6 +2,7 @@ import { tableMergeLayout, tableHeaderRows, tableCellDocument, cellNestedTable }
 import { visualTextBoxText, visualTextBoxDiagnostics } from '../model/textBoxes';
 import { sourceAttributionLossDiagnostics } from '../model/sourceAttributionExport';
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
+import { getOmpChapterCitation } from '../model/ompChapterCitation';
 import { getIssueStudyCitationMetadata } from '../model/issueStudyCitationMetadata';
 import {
   OMI_JATS_CONFORMANCE_RENDERER_VERSION,
@@ -254,6 +255,17 @@ function renderProcessingMeta(state: RenderState): string {
       ['omi-planned-publication-year', citation.year], ['omi-journal-section', citation.sectionTitle],
       ['omi-printed-pages', citation.pages], ['omi-first-printed-page', citation.firstPage],
       ['omi-last-printed-page', citation.lastPage],
+    ];
+    for (const [name, value] of pairs) if (value) metadata.push([name, value]);
+  }
+
+  const chapter = getOmpChapterCitation(state.manuscript);
+  if (chapter) {
+    const pairs: [string, string | undefined][] = [
+      ['omi-publication-status', chapter.status], ['omi-chapter-doi', chapter.chapterDoi],
+      ['omi-book-doi', chapter.bookDoi], ['omi-book-title', chapter.bookTitle],
+      ['omi-book-publisher', chapter.publisher], ['omi-book-print-isbn', chapter.printIsbn],
+      ['omi-book-electronic-isbn', chapter.electronicIsbn], ['omi-book-series-title', chapter.seriesTitle],
     ];
     for (const [name, value] of pairs) if (value) metadata.push([name, value]);
   }
