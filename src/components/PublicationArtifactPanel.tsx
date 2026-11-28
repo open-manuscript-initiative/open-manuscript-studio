@@ -5,6 +5,7 @@ import { OmpVolumeMetadataPanel } from './OmpVolumeMetadataPanel';
 import { OmpChapterPrintedPagePanel } from './OmpChapterPrintedPagePanel';
 import { OmpVolumeBatchPanel } from './OmpVolumeBatchPanel';
 import { IssuePdfRangeReviewPanel } from './IssuePdfRangeReviewPanel';
+import { OmpChapterStructuredExportPanel } from './OmpChapterStructuredExportPanel';
 import { OjsWorkflowStatusPanel } from './OjsWorkflowStatusPanel';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -178,6 +179,7 @@ function PublicationArtifactForm({
   } : {};
   const [batchBusy, setBatchBusy] = useState(false);
   const [chapterPdfBusy, setChapterPdfBusy] = useState(false);
+  const [chapterStructuredBusy, setChapterStructuredBusy] = useState(false);
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [connectionId, setConnectionId] = useState('');
   const [submissionId, setSubmissionId] = useState(volumeTarget ? String(volumeTarget.submissionId) : '');
@@ -448,7 +450,7 @@ function PublicationArtifactForm({
         </p>
       ) : null}
 
-      {importedVolume ? (volumeTarget ? <OmpVolumeBatchPanel key={manuscript.id} connections={connections} disabled={busy !== null || chapterPdfBusy} onBusy={setBatchBusy} /> : null) : <>
+      {importedVolume ? (volumeTarget ? <OmpVolumeBatchPanel key={manuscript.id} connections={connections} disabled={busy !== null || chapterPdfBusy || chapterStructuredBusy} onBusy={setBatchBusy} /> : null) : <>
       <fieldset disabled={busy !== null}>
         <label>
           {provider ? platform.connection : tCatalog("/uncataloguedUi/components-publicationartifactpanel/publishing-connection-3c9fa55")}
@@ -695,11 +697,13 @@ function PublicationArtifactForm({
       {error ? <p role="alert">{error}</p> : null}
       </>}
       {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
-        <fieldset disabled={busy !== null || batchBusy}><IssuePdfRangeReviewPanel key={`chapter-pdf:${manuscript.id}`} scope="omp-chapters" active={busy === null && !batchBusy} onBusyChange={setChapterPdfBusy} /></fieldset> : null}
-      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy} /> : null}
+        <fieldset disabled={busy !== null || batchBusy || chapterStructuredBusy}><IssuePdfRangeReviewPanel key={`chapter-pdf:${manuscript.id}`} scope="omp-chapters" active={busy === null && !batchBusy && !chapterStructuredBusy} onBusyChange={setChapterPdfBusy} /></fieldset> : null}
+      {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
+        <OmpChapterStructuredExportPanel key={`chapter-structured:${manuscript.id}`} disabled={busy !== null || batchBusy || chapterPdfBusy} onBusy={setChapterStructuredBusy} /> : null}
+      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy} /> : null}
       {readOmpVolumeOrigin(manuscript) ? <OmpChapterPrintedPagePanel
         key={`pages:${manuscript.id}`} connections={connections.filter(item => item.providerId === 'omp')}
-        disabled={busy !== null || batchBusy || chapterPdfBusy} /> : null}
+        disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy} /> : null}
     </section>
   );
 }
