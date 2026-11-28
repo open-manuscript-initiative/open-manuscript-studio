@@ -346,6 +346,7 @@ export async function requestPublicationArtifact(
 ): Promise<{
   target?: import('./publicationArtifact').PublicationArtifactTarget;
   receipt?: import('./publicationArtifact').PublicationArtifactReceipt;
+    validation?: import('./publicationArtifact').PublicationArtifactValidation;
 }> {
   const response = await studioApiFetch(
     `/api/integrations/connections/${encodeURIComponent(connectionId)}/publication-artifact`,
@@ -363,6 +364,7 @@ export async function requestPublicationArtifact(
   const result = await parseJsonResponse<{
     target?: import('./publicationArtifact').PublicationArtifactTarget;
     receipt?: import('./publicationArtifact').PublicationArtifactReceipt;
+    validation?: import('./publicationArtifact').PublicationArtifactValidation;
     error?: { message: string };
   }>(response);
   if (!response.ok || result.error) {

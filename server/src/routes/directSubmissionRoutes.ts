@@ -35,7 +35,7 @@ const publicationArtifactFormatSchema = z.enum([
   'epub',
 ]);
 const publicationArtifactSchema = z.object({
-  action: z.enum(['inspect', 'transfer']),
+  action: z.enum(['inspect', 'validate', 'transfer']),
   manuscriptId: z.string().min(1).max(128),
   submissionId: z.number().int().positive(),
   publicationId: z.number().int().positive().optional(),
@@ -50,6 +50,10 @@ const publicationArtifactSchema = z.object({
   expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   expectedIssueId: z.number().int().positive().optional(),
   expectedInstallationId: z.string().min(1).max(255).optional(),
+  expectedContextId: z.number().int().positive().optional(),
+  chapterId: z.number().int().positive().optional(),
+  expectedSourceChapterId: z.number().int().positive().nullable().optional(),
+  chapterPublicationFormatId: z.number().int().positive().optional(),
 });
 
 directSubmissionRouter.post('/integrations/connections/:connectionId/publication-artifact', requireSession, async (request: AuthenticatedRequest, response) => {
@@ -62,15 +66,34 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   }
 
   const data = body.data;
+  const chapterScoped = data.chapterId !== undefined;
+  if (chapterScoped ? (!data.expectedContextId || !data.expectedInstallationId || !data.publicationId ||
+      data.expectedSourceChapterId === undefined || !data.chapterPublicationFormatId ||
+      (data.action !== 'inspect' && (!data.expectedWorkflowToken || !['pdf-print', 'html', 'jats'].includes(data.format ?? '')))) :
+      (data.expectedSourceChapterId !== undefined || data.chapterPublicationFormatId !== undefined)) {
+    response.status(400).json({ error: { message: 'Exact chapter and native digital format identity required.' } }); return;
+  }
+  const matchesChapter = (value: Record<string, unknown>) => chapterScoped ?
+    value.chapterId === data.chapterId && value.sourceChapterId === data.expectedSourceChapterId &&
+    value.chapterPublicationFormatId === data.chapterPublicationFormatId : value.chapterId === undefined;
+  if (data.action === 'validate' && data.expectedContextId === undefined) {
+    response.status(400).json({ error: { message: 'Proof validation requires a bound OMP volume.' } });
+    return;
+  }
+  if (data.expectedContextId !== undefined && (!data.expectedInstallationId || !data.publicationId ||
+      (data.action !== 'inspect' && !data.expectedWorkflowToken))) {
+    response.status(400).json({ error: { message: 'An exact OMP installation, press, publication and inspected workflow token are required.' } });
+    return;
+  }
   if (data.expectedIssueId !== undefined && (!data.expectedInstallationId || !data.publicationId ||
       (data.action === 'transfer' && !data.expectedWorkflowToken))) {
     response.status(400).json({ error: { message: 'An exact installation, issue, publication and inspected workflow token are required for issue transfer.' } });
     return;
   }
   if (
-    data.action === 'transfer' &&
+    data.action !== 'inspect' &&
     (
-      !data.confirmed ||
+      (data.action === 'transfer' && !data.confirmed) ||
       !data.publicationId ||
       !data.genreId ||
       !data.locale ||
@@ -107,6 +130,11 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       return;
     }
 
+    if ((data.expectedContextId !== undefined && (connection.providerId !== 'omp' || data.expectedIssueId !== undefined)) ||
+        (connection.providerId === 'omp' && data.expectedInstallationId !== undefined && data.expectedContextId === undefined)) {
+      response.status(400).json({ error: { message: 'Exact volume transfer requires an OMP connection and press identity.' } });
+      return;
+    }
     if (data.expectedIssueId !== undefined && connection.providerId !== 'ojs') {
       response.status(400).json({ error: { message: 'Planned issue transfer requires an OJS connection.' } });
       return;
@@ -115,7 +143,7 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       response.status(400).json({ error: { message: 'EPUB proof transfer requires an OMP connection.' } });
       return;
     }
-    if (data.action === 'transfer' && data.format === 'epub' &&
+    if (data.action !== 'inspect' && data.format === 'epub' &&
         (data.mediaType !== 'application/epub+zip' || !data.fileName?.toLowerCase().endsWith('.epub'))) {
       response.status(400).json({ error: { message: 'Invalid EPUB artifact media type or filename.' } });
       return;
@@ -138,7 +166,7 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       return;
     }
 
-    if (data.action === 'transfer' && data.format === 'epub') {
+    if (data.action !== 'inspect' && data.format === 'epub') {
       let bytes: Buffer;
       try { bytes = decodeEpubCheckInput(data.artifactBase64!, record(record(data.build?.output).digest).value); }
       catch { response.status(422).json({ error: { message: 'EPUB bytes do not match the publication build.' } }); return; }
@@ -153,6 +181,25 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         return;
       }
     }
+    // Older OMP plugins ignore unknown request fields. Never send a proof to
+    // them before an independently verified, matching native inspection.
+    if (data.action !== 'inspect' && data.expectedContextId !== undefined) {
+      const inspected = record(await nativeClient(baseUrl, credential.apiKey)(
+        'POST', 'omi-integration/publication-artifact', {
+          action: 'inspect', manuscriptId: data.manuscriptId,
+          submissionId: data.submissionId, publicationId: data.publicationId,
+          expectedInstallationId: data.expectedInstallationId, expectedContextId: data.expectedContextId,
+          ...(chapterScoped ? { chapterId: data.chapterId, expectedSourceChapterId: data.expectedSourceChapterId, chapterPublicationFormatId: data.chapterPublicationFormatId } : {}),
+        },
+      ));
+      if (inspected.protocol !== 'omi-publication-artifact/1' || inspected.published !== false ||
+          inspected.submissionId !== data.submissionId || inspected.publicationId !== data.publicationId ||
+          inspected.installationId !== data.expectedInstallationId || inspected.contextId !== data.expectedContextId ||
+          inspected.workflowToken !== data.expectedWorkflowToken || !matchesChapter(inspected)) {
+        response.status(409).json({ error: { message: 'The native OMP publication target changed or does not support bound transfer. No proof was sent.' } });
+        return;
+      }
+    }
     const result = record(
       await nativeClient(baseUrl, credential.apiKey)(
         'POST',
@@ -160,6 +207,21 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         data,
       ),
     );
+    if (!matchesChapter(result) || (chapterScoped && data.action === 'transfer' && result.publicationFormatId !== data.chapterPublicationFormatId)) {
+      throw new Error('OMP returned an incompatible chapter proof destination. Inspect before retrying.');
+    }
+    if (data.action === 'validate') {
+      if (result.protocol !== 'omi-publication-artifact-validation/1' || result.validated !== true || result.published !== false ||
+          result.installationId !== data.expectedInstallationId || result.contextId !== data.expectedContextId ||
+          result.submissionId !== data.submissionId || result.publicationId !== data.publicationId ||
+          result.workflowToken !== data.expectedWorkflowToken || result.format !== data.format ||
+          result.artifactFileName !== data.fileName || result.buildId !== data.build?.id ||
+          result.sha256 !== record(record(data.build?.output).digest).value) {
+        throw new Error('OMP returned an incompatible proof validation result. No transfer was requested.');
+      }
+      response.json({ validation: result });
+      return;
+    }
     if (
       result.protocol !== 'omi-publication-artifact/1' ||
       result.submissionId !== data.submissionId
@@ -171,12 +233,23 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       );
     }
 
+    if (data.expectedContextId !== undefined && (result.contextId !== data.expectedContextId ||
+        result.installationId !== data.expectedInstallationId || result.publicationId !== data.publicationId ||
+        result.published !== false ||
+        (data.action === 'inspect' && (typeof result.workflowToken !== 'string' || !/^[a-f0-9]{64}$/.test(result.workflowToken))) ||
+        (data.action === 'transfer' && (result.format !== data.format || result.provenanceVerified !== true ||
+          result.buildId !== data.build?.id || result.sha256 !== record(record(data.build?.output).digest).value ||
+          result.artifactFileName !== data.fileName || !Number.isSafeInteger(result.publicationFormatId) ||
+          Number(result.publicationFormatId) < 1 || !Number.isSafeInteger(result.submissionFileId) || Number(result.submissionFileId) < 1 ||
+          (result.unchanged !== true && (result.formatApproved !== false || result.formatAvailable !== false || result.proofViewable !== false)))))) {
+      throw new Error('OMP returned a different or unsupported volume transfer result. Inspect the destination before retrying.');
+    }
     if (data.expectedIssueId !== undefined && (result.issueId !== data.expectedIssueId ||
         result.publicationId !== data.publicationId ||
         (data.action === 'inspect' && result.installationId !== data.expectedInstallationId))) {
       throw new Error('OJS returned a different or unsupported issue transfer target. Update the OJS integration plugin and inspect again.');
     }
-    if (data.action === 'transfer' && data.format === 'epub' &&
+    if (data.action !== 'inspect' && data.format === 'epub' &&
         (result.publicationId !== data.publicationId || result.format !== 'epub' ||
           result.mediaType !== 'application/epub+zip' || result.provenanceVerified !== true ||
           result.published !== false || result.buildId !== data.build?.id ||

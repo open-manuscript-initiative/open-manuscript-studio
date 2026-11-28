@@ -54,7 +54,13 @@ export interface PublicationArtifactAuthority {
   proofViewableByDefault?: boolean;
 }
 
-export interface PublicationArtifactTarget {
+export interface OmpChapterProofIdentity {
+  chapterId?: number;
+  sourceChapterId?: number | null;
+  chapterPublicationFormatId?: number;
+}
+export interface PublicationArtifactTarget extends OmpChapterProofIdentity {
+  chapterProofFormats?: { id: number; label: string }[];
   protocol: 'omi-publication-artifact/1';
   submissionId: number;
   publicationId: number;
@@ -76,7 +82,9 @@ export interface PublicationArtifactTarget {
   workflowToken?: string;
 }
 
-export interface PublicationArtifactReceipt {
+export interface PublicationArtifactReceipt extends OmpChapterProofIdentity {
+  installationId?: string;
+  contextId?: number;
   protocol: 'omi-publication-artifact/1';
   submissionId: number;
   publicationId: number;
@@ -97,11 +105,31 @@ export interface PublicationArtifactReceipt {
   published: false;
 }
 
+export interface PublicationArtifactValidation extends OmpChapterProofIdentity {
+  protocol: 'omi-publication-artifact-validation/1';
+  installationId: string;
+  contextId: number;
+  submissionId: number;
+  publicationId: number;
+  workflowToken: string;
+  format: PublicationArtifactFormat;
+  mediaType: string;
+  artifactFileName: string;
+  sha256: string;
+  buildId: string;
+  validated: true;
+  published: false;
+}
+
 export type PublicationArtifactRequest = {
   manuscriptId: string;
   submissionId: number;
   expectedIssueId?: number;
   expectedInstallationId?: string;
+  expectedContextId?: number;
+  chapterId?: number;
+  expectedSourceChapterId?: number | null;
+  chapterPublicationFormatId?: number;
 } & (
   | {
       action: 'inspect';
@@ -119,6 +147,18 @@ export type PublicationArtifactRequest = {
       build: OmiPublicationBuild;
       confirmed: true;
       expectedWorkflowToken?: string;
+    }
+  | {
+      action: 'validate';
+      publicationId: number;
+      locale: string;
+      genreId: number;
+      format: PublicationArtifactFormat;
+      mediaType: string;
+      fileName: string;
+      artifactBase64: string;
+      build: OmiPublicationBuild;
+      expectedWorkflowToken: string;
     }
 );
 

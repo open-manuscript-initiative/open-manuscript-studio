@@ -15,7 +15,7 @@ import {
 } from '../src/model/publisherExportStyle.ts';
 import { resolvePublicationProfile } from '../src/model/publicationProfile.ts';
 import { buildDocxExport } from '../src/services/exportDocx.ts';
-import { buildEpubExport } from '../src/services/exportEpub.ts';
+import { buildEpubExport, buildEpubPublicationExport, splitVolumeXhtml } from '../src/services/exportEpub.ts';
 import { buildPdfPrintDocument, pdfDocumentTitle } from '../src/services/exportPdf.ts';
 import { buildPublisherHtmlPackage } from '../src/services/exportPublisherHtmlPackage.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
@@ -493,4 +493,66 @@ test('EPUB shared scholarly projection preserves public notes, formatting and ne
   assert.match(nav, /article\.xhtml#sec-nested-epub/);
   assert.ok(!result.semanticLosses.some(loss => loss.code === 'epub-semantic-projection-fallback'));
   assert.ok(!result.semanticLosses.some(loss => loss.code === 'note-not-preserved' && loss.targetId === 'public-note'));
+});
+
+
+test('volume EPUB splits semantic roots without losing cross-document note and reference links', () => {
+  const xhtml = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Book</title></head><body><article><header><h1>Book</h1></header><div class="article-body"><section id="sec-one"><p id="ref-one"><a href="#note-one">1</a> <a href="#sec-two">See two</a></p></section><section id="sec-two"><p>Second chapter</p></section></div><section id="notes"><ol><li id="note-one">Note <a href="#ref-one">Back</a></li></ol></section></article></body></html>';
+  const roots = [{ id: 'sec-one', title: 'One' }, { id: 'sec-two', title: 'Two' }];
+  const result = splitVolumeXhtml(xhtml, roots, 'hu', 'Book');
+  assert.deepEqual(result.documents.map(d => d.href), ['article.xhtml', 'chapter-1.xhtml', 'chapter-2.xhtml', 'back.xhtml']);
+  assert.equal(result.targets.get('note-one'), 'back.xhtml');
+  assert.match(result.documents[1]!.xhtml, /href="back\.xhtml#note-one"/);
+  assert.match(result.documents[1]!.xhtml, /href="chapter-2\.xhtml#sec-two"/);
+  assert.match(result.documents[3]!.xhtml, /href="chapter-1\.xhtml#ref-one"/);
+  assert.doesNotMatch(result.documents[1]!.xhtml, /Second chapter/);
+  assert.throws(() => splitVolumeXhtml(xhtml.replace('#note-one', '#missing'), roots, 'hu', 'Book'), /Unresolved/);
+  assert.throws(() => splitVolumeXhtml(xhtml, roots.slice(0, 1), 'hu', 'Book'), /boundaries/);
+  assert.throws(() => splitVolumeXhtml(xhtml.replace('id="note-one"', 'id="sec-two"'), roots, 'hu', 'Book'), /Ambiguous/);
+});
+
+
+test('OMP volume publication EPUB packages chapter XHTML, exact identifiers and raster cover', async () => {
+  const { createVolumeFromOmpHandoff } = await import('../src/integrations/omp/importOmpVolume.ts');
+  const { getPublicationMatter } = await import('../src/model/publicationMatter.ts');
+  const source = createVolumeFromOmpHandoff({
+    protocol: 'omi-integration/1', profile: 'omi-integration/1/omp', kind: 'volume',
+    installation: { installationId: 'press-1' }, context: { externalId: '1' },
+    volume: { externalId: '3', publicationExternalId: '4', primaryLocale: 'hu', title: { hu: 'Book' } },
+    doi: '10.1234/book', workType: 'edited-volume', mode: 'chapters',
+    contributors: [{ externalId: '8', name: { given: 'Ada', family: 'Author' } }],
+    chapters: [
+      { externalId: '11', publicationExternalId: '4', sequence: 1, title: { hu: 'One' }, contributorExternalIds: ['8'], doi: '10.1234/chapter-one' },
+      { externalId: '12', publicationExternalId: '4', sequence: 2, title: { hu: 'Two' }, contributorExternalIds: ['8'], doi: '10.1234/chapter-two' },
+    ],
+    sources: [
+      { chapterExternalId: '11', sourceDocument: { kind: 'docx', fileExternalId: '21', paragraphs: [{ text: 'Chapter one body' }] } },
+      { chapterExternalId: '12', sourceDocument: { kind: 'docx', fileExternalId: '22', paragraphs: [{ text: 'Chapter two body' }] } },
+    ],
+    publicationMatter: { publisher: 'Press', series: { title: { hu: 'Series' } },
+      formats: [{ physical: false, identifiers: [{ type: '15', value: '9789630000025' }] }] },
+  }, 'hu');
+  const bytes = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64'));
+  const asset = await createAssetMetadata(bytes, { id: 'epub-cover', mediaType: 'image/png', fileName: 'cover.png' });
+  source.assets = [asset];
+  const front = getPublicationMatter(source)!.pages.find(p => p.kind === 'front-cover')!;
+  front.enabled = true; front.image = { assetId: asset.id, alt: 'Book cover', fit: 'contain' };
+  await putAssetPayload(source.id, asset.id, bytes);
+  const before = JSON.stringify(source);
+  const result = await buildEpubPublicationExport(source);
+  const entries = readStoreZipEntries(result.bytes), read = (name: string) => new TextDecoder().decode(entries.get(name));
+  assert.match(read('EPUB/chapter-1.xhtml'), /Chapter one body/);
+  assert.match(read('EPUB/chapter-1.xhtml'), /10\.1234\/chapter-one/);
+  assert.doesNotMatch(read('EPUB/chapter-1.xhtml'), /Chapter two body|chapter-two/);
+  assert.match(read('EPUB/chapter-2.xhtml'), /10\.1234\/chapter-two/);
+  assert.match(read('EPUB/package.opf'), /urn:isbn:9789630000025/);
+  assert.match(read('EPUB/package.opf'), /https:\/\/doi\.org\/10\.1234\/book/);
+  assert.match(read('EPUB/package.opf'), /properties="cover-image"/);
+  assert.match(read('EPUB/article.xhtml'), /alt="Book cover"/);
+  assert.match(read('EPUB/nav.xhtml'), /chapter-1\.xhtml#sec-/);
+  assert.match(read('EPUB/nav.xhtml'), /chapter-2\.xhtml#sec-/);
+  assert.equal(JSON.stringify(source), before);
+  await putAssetPayload(source.id, asset.id, new Uint8Array([1]));
+  await assert.rejects(buildEpubPublicationExport(source), /integrity/);
+  clearMemoryAssetCache();
 });

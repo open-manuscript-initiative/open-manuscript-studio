@@ -1,6 +1,12 @@
-import { readOmpVolumeOrigin } from '../model/ompVolumeOrigin';
+import { readOmpVolumeOrigin, OMP_VOLUME_ORIGIN, LEGACY_OMP_VOLUME_ORIGIN } from '../model/ompVolumeOrigin';
+import { ompVolumeMetadataTarget } from '../model/ompVolumeMetadataTarget';
+import { assertOmpPublicationTarget, assertOmpPublicationReceipt } from '../model/ompPublicationTarget';
 import { OmpVolumeMetadataPanel } from './OmpVolumeMetadataPanel';
 import { OmpChapterPrintedPagePanel } from './OmpChapterPrintedPagePanel';
+import { OmpVolumeBatchPanel } from './OmpVolumeBatchPanel';
+import { IssuePdfRangeReviewPanel, type ApprovedIssuePdfSet } from './IssuePdfRangeReviewPanel';
+import { OmpChapterStructuredExportPanel, type PreparedOmpChapterStructuredSet } from './OmpChapterStructuredExportPanel';
+import { OmpChapterProofPanel } from './OmpChapterProofPanel';
 import { OjsWorkflowStatusPanel } from './OjsWorkflowStatusPanel';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -165,9 +171,22 @@ function PublicationArtifactForm({
   const copy = uiLocale === 'hu' ? commonText.hu : commonText.en;
   const checkpoint = useStudioStore((state) => state.checkpoint);
   const documentKind = getDocumentStructureProfile(manuscript).kind;
+  const importedVolume = manuscript.extensions?.[OMP_VOLUME_ORIGIN] !== undefined ||
+    manuscript.extensions?.[LEGACY_OMP_VOLUME_ORIGIN] !== undefined;
+  const volumeTarget = ompVolumeMetadataTarget(manuscript);
+  const volumeBinding = volumeTarget ? {
+    expectedInstallationId: volumeTarget.installationId,
+    expectedContextId: volumeTarget.contextId,
+  } : {};
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [chapterPdfBusy, setChapterPdfBusy] = useState(false);
+  const [chapterStructuredBusy, setChapterStructuredBusy] = useState(false);
+  const [chapterProofBusy, setChapterProofBusy] = useState(false);
+  const [chapterPdfSet, setChapterPdfSet] = useState<ApprovedIssuePdfSet | null>(null);
+  const [chapterStructuredSet, setChapterStructuredSet] = useState<PreparedOmpChapterStructuredSet>();
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [connectionId, setConnectionId] = useState('');
-  const [submissionId, setSubmissionId] = useState('');
+  const [submissionId, setSubmissionId] = useState(volumeTarget ? String(volumeTarget.submissionId) : '');
   const [target, setTarget] = useState<PublicationArtifactTarget>();
   const [format, setFormat] = useState<PublicationArtifactFormat>('html');
   const [locale, setLocale] = useState('');
@@ -240,6 +259,10 @@ function PublicationArtifactForm({
 
   async function inspect(): Promise<void> {
     if (!provider) return;
+    if (importedVolume && (!volumeTarget || provider !== 'omp' || Number(submissionId) !== volumeTarget.submissionId)) {
+      setError('The imported OMP volume does not identify a valid exact publication target.');
+      return;
+    }
     invalidateTarget();
     setBusy('inspect');
     try {
@@ -247,6 +270,7 @@ function PublicationArtifactForm({
         action: 'inspect',
         manuscriptId: manuscript.id,
         submissionId: Number(submissionId),
+        ...(volumeTarget ? { publicationId: volumeTarget.publicationId, ...volumeBinding } : {}),
       });
       if (!result.target) {
         throw new Error(
@@ -275,6 +299,7 @@ function PublicationArtifactForm({
           'The OMP plugin does not advertise the required native publication-authority boundary.',
         );
       }
+      if (volumeTarget) assertOmpPublicationTarget(volumeTarget, result.target);
       setTarget(result.target);
       setLocale(
         result.target.locales.includes(manuscript.locale)
@@ -351,11 +376,28 @@ function PublicationArtifactForm({
 
     try {
       const artifact = prepared.artifact;
+      if (importedVolume) {
+        if (!volumeTarget || provider !== 'omp') throw new Error('Invalid imported OMP volume destination.');
+        assertOmpPublicationTarget(volumeTarget, target);
+        const fresh = await requestPublicationArtifact(connectionId, {
+          action: 'inspect', manuscriptId: manuscript.id, submissionId: volumeTarget.submissionId,
+          publicationId: volumeTarget.publicationId, ...volumeBinding,
+        });
+        if (!fresh.target) throw new Error('OMP did not return a fresh publication target.');
+        assertOmpPublicationTarget(volumeTarget, fresh.target);
+        if (fresh.target.workflowToken !== target.workflowToken ||
+            useStudioStore.getState().manuscript !== prepared.source ||
+            !fresh.target.locales.includes(locale) || !fresh.target.genres.some(g => g.id === Number(genreId)) ||
+            !fresh.target.formats.some(f => f.id === artifact.format && f.available && f.maxBytes >= artifact.bytes.byteLength)) {
+          throw new Error('The OMP publication, manuscript or transfer options changed. Inspect again.');
+        }
+      }
       const result = await requestPublicationArtifact(connectionId, {
         action: 'transfer',
         manuscriptId: manuscript.id,
         submissionId: target.submissionId,
         publicationId: target.publicationId,
+        ...volumeBinding,
         locale,
         genreId: Number(genreId),
         format: artifact.format,
@@ -384,6 +426,7 @@ function PublicationArtifactForm({
           'OMP returned a receipt that violates the expected unapproved/non-viewable authority boundary.',
         );
       }
+      if (volumeTarget) assertOmpPublicationReceipt(volumeTarget, artifact, result.receipt);
       setReceipt(result.receipt);
       setConfirmed(false);
     } catch (cause) {
@@ -401,6 +444,8 @@ function PublicationArtifactForm({
     <section className="omi-direct-submission" aria-label={copy.title}>
       <h3>{copy.title}</h3>
       <p>{platform.intro}</p>
+      {importedVolume && !volumeTarget ? <p role="alert">{uiLocale === 'hu' ? 'A kötet OMP-eredetazonosítása hiányos vagy nem egyértelmű. Importáld újra a kötetet.' : 'The OMP volume origin is incomplete or ambiguous. Import the volume again.'}</p> : null}
+      {volumeTarget ? <p>{uiLocale === 'hu' ? 'Rögzített OMP-cél' : 'Bound OMP destination'}: {volumeTarget.installationId} · {volumeTarget.contextId} / {volumeTarget.submissionId} / {volumeTarget.publicationId}</p> : null}
       {provider ? <p>{platform.help}</p> : null}
 
       {!connections.length ? (
@@ -409,6 +454,7 @@ function PublicationArtifactForm({
         </p>
       ) : null}
 
+      {importedVolume ? (volumeTarget ? <OmpVolumeBatchPanel key={manuscript.id} connections={connections} disabled={busy !== null || chapterPdfBusy || chapterStructuredBusy || chapterProofBusy} onBusy={setBatchBusy} /> : null) : <>
       <fieldset disabled={busy !== null}>
         <label>
           {provider ? platform.connection : tCatalog("/uncataloguedUi/components-publicationartifactpanel/publishing-connection-3c9fa55")}
@@ -438,6 +484,7 @@ function PublicationArtifactForm({
                 min="1"
                 step="1"
                 value={submissionId}
+                readOnly={importedVolume}
                 onChange={(event) => {
                   invalidateTarget();
                   setSubmissionId(event.target.value);
@@ -448,7 +495,7 @@ function PublicationArtifactForm({
             <p>{platform.key}</p>
             <button
               type="button"
-              disabled={!validSubmissionId}
+              disabled={!validSubmissionId || (importedVolume && (!volumeTarget || provider !== 'omp'))}
               onClick={() => void inspect()}
             >
               {platform.inspect}
@@ -652,10 +699,18 @@ function PublicationArtifactForm({
       ) : null}
 
       {error ? <p role="alert">{error}</p> : null}
-      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null} /> : null}
+      </>}
+      {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
+        <fieldset disabled={busy !== null || batchBusy || chapterStructuredBusy || chapterProofBusy}><IssuePdfRangeReviewPanel key={`chapter-pdf:${manuscript.id}`} scope="omp-chapters" active={busy === null && !batchBusy && !chapterStructuredBusy && !chapterProofBusy} onBusyChange={setChapterPdfBusy} onApproved={setChapterPdfSet} /></fieldset> : null}
+      {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
+        <OmpChapterStructuredExportPanel key={`chapter-structured:${manuscript.id}`} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterProofBusy} onBusy={setChapterStructuredBusy} onPrepared={setChapterStructuredSet} /> : null}
+      {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
+        <OmpChapterProofPanel key={`chapter-proof:${manuscript.id}`} pdfSet={chapterPdfSet} structuredSet={chapterStructuredSet}
+          connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy} onBusy={setChapterProofBusy} /> : null}
+      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy || chapterProofBusy} /> : null}
       {readOmpVolumeOrigin(manuscript) ? <OmpChapterPrintedPagePanel
         key={`pages:${manuscript.id}`} connections={connections.filter(item => item.providerId === 'omp')}
-        disabled={busy !== null} /> : null}
+        disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy || chapterProofBusy} /> : null}
     </section>
   );
 }

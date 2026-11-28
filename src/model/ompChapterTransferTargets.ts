@@ -45,3 +45,19 @@ export function listOmpChapterTransferTargets(state: OmiManuscriptState): OmpCha
     return target ? [{ ...target, title: study.sections.find(section => section.id === study.rootSectionId)?.title ?? '' }] : [];
   });
 }
+
+
+/** Whole-page extraction must review every body root. No inferred chapter
+ * boundaries, silently omitted local additions, or partial native mappings. */
+export function requireCompleteOmpChapterMapping(state: OmiManuscriptState): OmpChapterTransferTarget[] {
+  const roots = partitionManuscriptStudies(state.sections).map(study => study.rootSectionId);
+  const targets = listOmpChapterTransferTargets(state);
+  const origin = object(readOmpVolumeOrigin(state));
+  if (!roots.length || targets.length !== roots.length ||
+      !Array.isArray(origin.chapters) || origin.chapters.length !== targets.length ||
+      !Array.isArray(origin.mappings) || origin.mappings.length !== targets.length ||
+      targets.some((target, index) => target.rootSectionId !== roots[index])) {
+    throw new Error('Independent chapter PDFs require a complete, unambiguous OMP chapter mapping. Reconcile missing or added chapters before export.');
+  }
+  return targets;
+}

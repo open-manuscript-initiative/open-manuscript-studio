@@ -12,6 +12,7 @@ import { tableCellFormat, tableCellTextStyle, tableColumnWidths, tableMergeLayou
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
 import { sourceAttributionLossDiagnostics } from '../model/sourceAttributionExport';
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
+import { getOmpChapterCitation } from '../model/ompChapterCitation';
 import { getIssueStudyCitationMetadata } from '../model/issueStudyCitationMetadata';
 import {
   collectCrossReferenceTargets,
@@ -206,6 +207,7 @@ export function renderHtmlArticle(
       ? `  <meta name="omi-state-digest-sha256" content="${escapeAttribute(stateDigest)}">`
       : '',
     ...renderIssueCitationMeta(manuscript),
+    ...renderOmpChapterCitationMeta(manuscript),
     `  <title>${escapeHtml(title)}</title>`,
     '  <style>',
     indent(renderProfileCss(profile), 2),
@@ -1397,6 +1399,20 @@ function renderIssueCitationMeta(manuscript: OmiManuscript): string[] {
     ['omi-planned-publication-year', metadata.year], ['omi-publication-status', metadata.status],
     ['omi-journal-print-issn', metadata.printIssn], ['omi-journal-online-issn', metadata.onlineIssn],
     ['omi-journal-section', metadata.sectionTitle],
+  ];
+  return pairs.flatMap(([name, value]) => value ? [`  <meta name="${name}" content="${escapeAttribute(value)}">`] : []);
+}
+
+
+function renderOmpChapterCitationMeta(manuscript: OmiManuscript): string[] {
+  const metadata = getOmpChapterCitation(manuscript);
+  if (!metadata) return [];
+  const pairs: [string, string | undefined][] = [
+    ['citation_title', manuscript.title], ['citation_doi', metadata.chapterDoi],
+    ['citation_book_title', metadata.bookTitle], ['citation_publisher', metadata.publisher],
+    ['citation_isbn', metadata.printIsbn], ['citation_isbn', metadata.electronicIsbn],
+    ['omi-book-doi', metadata.bookDoi], ['omi-book-series-title', metadata.seriesTitle],
+    ['omi-publication-status', metadata.status],
   ];
   return pairs.flatMap(([name, value]) => value ? [`  <meta name="${name}" content="${escapeAttribute(value)}">`] : []);
 }
