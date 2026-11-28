@@ -135,7 +135,12 @@ for page in w.pages:
         pad = 18
         page.mediabox = RectangleObject([box[0]-pad,box[1]-pad,box[2]+pad,box[3]+pad])
         page.cropbox = page.mediabox
-        marks = ['q 1 1 1 1 K 0.25 w']
+        colors=page['/Resources']['/ColorSpace']
+        reg=NameObject('/OMIRegistration')
+        while reg in colors: reg=NameObject(str(reg)+'X')
+        function=DictionaryObject({NameObject('/FunctionType'):NumberObject(2),NameObject('/Domain'):array([0,1]),NameObject('/C0'):array([0,0,0,0]),NameObject('/C1'):array([1,1,1,1]),NameObject('/N'):NumberObject(1)})
+        colors[reg]=ArrayObject([NameObject('/Separation'),NameObject('/All'),NameObject('/DeviceCMYK'),w._add_object(function)])
+        marks = ['q '+str(reg)+' CS 1 SCN 0.25 w']
         for x in [trim[0],trim[2]]:
             marks.extend([f'{x} {box[1]-3} m {x} {box[1]-15} l S', f'{x} {box[3]+3} m {x} {box[3]+15} l S'])
         for y in [trim[1],trim[3]]:
@@ -173,9 +178,9 @@ if s['standard']=='pdfx-4':
     xml=ET.fromstring(packet); key='{http://www.npes.org/pdfx/ns/id/}GTS_PDFXVersion'
     values=[el.attrib[key] for el in xml.iter() if key in el.attrib]+[el.text for el in xml.iter(key)]
     if values!=['PDF/X-4']: raise ValueError('PDF/X-4 XMP identification')
-fonts = set(); spots = set(); visited = set(); images=[]; overprints=0
+fonts = set(); spots = set(); visited = set(); images=[]; overprints=0; registration=False
 def resources_check(res, depth=0):
-    global overprints
+    global overprints, registration
     if depth>16: raise ValueError('Resource depth')
     res = res.get_object()
     if id(res) in visited: return
@@ -192,7 +197,9 @@ def resources_check(res, depth=0):
             fonts.add(str(font.get('/BaseFont','unknown')))
     for c in res.get('/ColorSpace',{}).get_object().values() if '/ColorSpace' in res else []:
         c=c.get_object()
-        if isinstance(c,list) and c and c[0]=='/Separation': spots.add(str(c[1])[1:])
+        if isinstance(c,list) and c and c[0]=='/Separation':
+            if c[1]=='/All': registration=True
+            else: spots.add(str(c[1])[1:])
     for x in res.get('/XObject',{}).get_object().values() if '/XObject' in res else []:
         x=x.get_object()
         if x.get('/Subtype')=='/Form' and '/Resources' in x: resources_check(x['/Resources'],depth+1)
@@ -214,7 +221,7 @@ for page in r.pages:
     if not all(math.isfinite(x) for x in m+b+t) or not (m[0]-.1<=b[0]<=t[0]<t[2]<=b[2]<=m[2]+.1 and m[1]-.1<=b[1]<=t[1]<t[3]<=b[3]<=m[3]+.1): raise ValueError('Invalid page boxes')
     pages.append({'trimMm':[round((t[2]-t[0])*25.4/72,3),round((t[3]-t[1])*25.4/72,3)],'bleedMm':round(min(t[0]-b[0],t[1]-b[1],b[2]-t[2],b[3]-t[3])*25.4/72,3)})
     resources_check(page.get('/Resources',{}))
-json.dump({'pages':pages,'processImageCount':len(images),'imageColorSpaces':sorted(set(images)),'overprintStateCount':overprints,'pdfLibrary':{'name':'pypdf','version':__version__},'embeddedFontCount':len(fonts),'spotPlates':sorted(spots),'structuralChecks':'passed','independentPdfXValidation':'not-run'},open(target,'w'))
+json.dump({'pages':pages,'registrationColorUsed':registration,'processImageCount':len(images),'imageColorSpaces':sorted(set(images)),'overprintStateCount':overprints,'pdfLibrary':{'name':'pypdf','version':__version__},'embeddedFontCount':len(fonts),'spotPlates':sorted(spots),'structuralChecks':'passed','independentPdfXValidation':'not-run'},open(target,'w'))
 `;
 
 /** Ghostscript 10.x uses ArtBox for PDF/X-1. Restore the renderer's physical

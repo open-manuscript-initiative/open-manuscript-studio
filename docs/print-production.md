@@ -27,7 +27,8 @@ bleed, embedded-font count, matched vector colors and retained spot plates.
    makes process paper-white knock out. White/varnish spot plates remain distinct
    from paper-white. Raster images are not recolored using vector selectors.
 3. TrimBox/BleedBox are established from the actual rendered bleed. Registration
-   crop marks use C=M=Y=K=100 only outside BleedBox, with a 3-point gap. No marks
+   crop marks use the special `/Separation /All` color (CMYK alternate 100/100/100/100)
+   outside BleedBox, with a 3-point gap, so marks reach spot plates as well. No marks
    are added to manuscript artwork. All final boxes are inspected.
 4. Ghostscript converts images and remaining colors using the selected CMYK ICC
    profile, retains separations and embeds fonts. PDF/X-1a flattens transparency;

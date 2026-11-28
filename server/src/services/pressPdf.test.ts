@@ -69,6 +69,7 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
       assert.ok(artifact.report.embeddedFontCount >= 1);
       assert.ok(artifact.report.processImageCount >= 1);
       assert.ok(artifact.report.overprintStateCount >= 1);
+      assert.equal(artifact.report.registrationColorUsed,true);
       assert.equal(artifact.report.independentPdfXValidation, 'not-run');
       assert.deepEqual(artifact.report.spotPlates, ['OMI Red']);
       assert.deepEqual(artifact.report.matchedVectorColors, [2]);
