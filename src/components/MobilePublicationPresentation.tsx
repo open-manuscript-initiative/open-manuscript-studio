@@ -15,6 +15,16 @@ const labels = {
   nl: ['Publicatie-editor', 'Alleen-lezen voorbeeld. Bewerk de opmaak op een desktopcomputer.', 'Voorbeeld vernieuwen', 'Afdruk-PDF opslaan', 'Voorbeeld voorbereiden…', 'Het manuscript is gewijzigd. Vernieuw het voorbeeld.', 'PDF maken op de ingestelde Studio-server…', 'Sla de PDF op en open deze om de exacte afdrukpagina’s te bekijken.', 'Geen voorbeeld beschikbaar.', 'Publicatievoorbeeld'],
   pl: ['Edytor publikacji', 'Podgląd tylko do odczytu. Edytuj układ na komputerze.', 'Odśwież podgląd', 'Zapisz PDF do druku', 'Przygotowywanie podglądu…', 'Rękopis się zmienił. Odśwież podgląd.', 'Tworzenie PDF na skonfigurowanym serwerze Studio…', 'Zapisz i otwórz PDF, aby zobaczyć dokładne strony do druku.', 'Podgląd niedostępny.', 'Podgląd publikacji'],
 } as const;
+const imageWarnings = {
+  en: 'Some images are unavailable in the lightweight preview. Use the print PDF for full fidelity.',
+  hu: 'Egyes képek nem érhetők el a könnyített bemutatóban. A teljes megjelenítéshez használd a nyomtatási PDF-et.',
+  de: 'Einige Bilder fehlen in der kompakten Vorschau. Für die vollständige Darstellung das Druck-PDF verwenden.',
+  fr: 'Certaines images sont indisponibles dans cet aperçu léger. Utilisez le PDF imprimable.',
+  it: 'Alcune immagini non sono disponibili nell’anteprima leggera. Usa il PDF di stampa.',
+  es: 'Algunas imágenes no están disponibles en la vista ligera. Usa el PDF de impresión.',
+  nl: 'Sommige afbeeldingen ontbreken in het lichte voorbeeld. Gebruik de afdruk-PDF.',
+  pl: 'Niektóre obrazy są niedostępne w lekkim podglądzie. Użyj PDF do druku.',
+} as const;
 
 /** A separate, scriptless reader. No publication canvas, editor, pagination
  * observer, style mutation, checkpoint, or publication-transfer workspace. */
@@ -27,20 +37,28 @@ export function MobilePublicationPresentation() {
   const [html, setHtml] = useState('');
   const [busy, setBusy] = useState<'html' | 'pdf' | null>('html');
   const [error, setError] = useState('');
+  const [imageWarning, setImageWarning] = useState(false);
   const mounted = useRef(true);
   const pdfLock = useRef(false);
   const stale = current !== source;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     let cancelled = false;
-    setHtml(''); setBusy('html'); setError('');
+    setHtml(''); setBusy('html'); setError(''); setImageWarning(false);
     void (async () => {
       try {
-        const [{ renderStyleBasedHtml }, { resolvePublicationProfile }] = await Promise.all([
-          import('../services/publicationStyleExport'), import('../model/publicationProfile'),
+        const [{ renderStyleBasedHtml }, { resolvePublicationProfile }, { inlinePublicationArtifactImages }] = await Promise.all([
+          import('../services/publicationStyleExport'), import('../model/publicationProfile'), import('../services/publicationHtmlArtifact'),
         ]);
-        const markup = await renderStyleBasedHtml(source, resolvePublicationProfile(source), 'html', undefined);
-        if (!cancelled) setHtml(isolatePreview(markup));
+        const markup = await renderStyleBasedHtml(source, resolvePublicationProfile(source), 'html');
+        let preview = markup;
+        try {
+          preview = await inlinePublicationArtifactImages(markup, source, 8 * 1024 * 1024, true);
+        } catch {
+          // Missing/oversized resources must not make the text unreadable.
+          if (!cancelled) setImageWarning(true);
+        }
+        if (!cancelled) setHtml(isolatePreview(preview));
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -82,6 +100,7 @@ export function MobilePublicationPresentation() {
     <p className="mobile-publication-print-help">{copy[7]}</p>
     {stale ? <p role="status">{copy[5]}</p> : null}
     {busy ? <p role="status">{busy === 'html' ? copy[4] : copy[6]}</p> : null}
+    {imageWarning ? <p role="status">{imageWarnings[locale.split(/[-_]/)[0] as keyof typeof imageWarnings] ?? imageWarnings.en}</p> : null}
     {error ? <p role="alert">{error}</p> : null}
     {html && !stale ? <iframe title={copy[9]} sandbox="" referrerPolicy="no-referrer" srcDoc={html} /> : null}
   </section>;
@@ -97,6 +116,10 @@ function isolatePreview(html: string): string {
   policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
   doc.head.prepend(policy);
   doc.querySelectorAll('script, iframe, object, embed, base, form, meta[http-equiv="refresh"]').forEach(node => node.remove());
+  doc.querySelectorAll('img').forEach(node => {
+    node.removeAttribute('srcset');
+    if (!/^data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,/i.test(node.getAttribute('src') ?? '')) node.removeAttribute('src');
+  });
   doc.querySelectorAll('a[href]').forEach(node => {
     const href = node.getAttribute('href') ?? '';
     if (!href.startsWith('#')) node.removeAttribute('href');
