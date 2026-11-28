@@ -6,7 +6,7 @@ The author's volume workspace contains title metadata, contributors and structur
 edition typography is edited in Publishing. **Publication content** returns to
 the structured print/HTML manuscript editor. Switching workspaces preserves both
 the manuscript content and the independently edited publication pages. The cover
-workspace remains editable on narrow screens and native mobile devices.
+workspace is editable on desktop only. Native Android/iOS and mobile browsers open the separate read-only publication presentation instead; the exact cover and print pages can be viewed in an explicitly requested PDF. Compact desktop browser windows retain the responsive desktop controls.
 The manuscript chapters/articles, citations, note numbering and structured title
 metadata remain separate from these publication pages.
 
