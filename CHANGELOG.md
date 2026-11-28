@@ -1,4 +1,12 @@
-## Unreleased — Scrollable, compact cover workspace
+## 1.0.0-rc.6 — 2026-11-28 (candidate builds; public release not yet approved)
+
+- Includes merged OMP and OJS editorial workflow parity, complete volume import, exact destination binding, staged multi-format volume proof delivery, reviewed physical chapter PDFs, standalone HTML/JATS chapter outputs and native chapter proof writeback.
+- Multi-document EPUB 3 with navigation, cross-document note/reference links, book and chapter identifiers, and verified raster cover; EPUBCheck remains mandatory for transfer. Use OMP plugin 1.8.0 and OJS plugin 1.13.0 for the coordinated workflow.
+- Align npm, Cargo and Tauri at **1.0.0-rc.6**; Windows **1.0.5.0**, Android direct code and workflow offset **2500**, iOS **1.0.0 / 31**. Actual store counters remain to be verified.
+- Preserve Draft specifications, OMI-SPEC-320@0.3.0, exact-SHA evidence, 14 manual receipts and explicit owner Go/No-Go. No stable promotion or automatic publication.
+- See [RC6 packaging and release gates](docs/release/1.0.0-rc.6.md).
+
+### Cover workspace improvements
 
 - Keep desktop cover and title-page settings in an independently scrollable side panel, fixing clipping inside the publication editor's fixed-height shell.
 - Fit the whole cover to the available width and height by default; offer percentage zoom with document scrolling while preserving saved physical dimensions.
