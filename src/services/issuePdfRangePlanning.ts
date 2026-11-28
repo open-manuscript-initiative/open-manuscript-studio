@@ -4,6 +4,7 @@ import { createPublicationBuildManifest } from './publicationBuildManifest';
 import { buildIssuePdfSlice, type IssuePdfSliceDerivation } from './issuePdfSliceBuild';
 import { BUILD_INFO } from '../version';
 import type { OmiManuscript } from '../types/omi';
+import { requireCompleteOmpChapterMapping } from '../model/ompChapterTransferTargets';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { partitionManuscriptStudies } from '../model/sectionStructure';
 import { normalizeIssuePdfText, proposeIssuePdfRanges, validateReviewedIssueRanges, type IssuePdfStudyAnchors, type IssuePdfRangeProposal } from '../model/issuePdfPageRanges';
@@ -14,6 +15,7 @@ import { inspectRenderedIssuePages, renderPdfArtifact, sliceRenderedIssuePdf } f
 
 export interface IssuePdfRangePlan {
   readonly pdf: Blob;
+  readonly scope?: 'omp-chapters';
   readonly parentBuild: OmiPublicationBuild;
   readonly profile: OmiPublicationProfile;
   readonly source: OmiManuscript;
@@ -56,9 +58,10 @@ export function extractIssueStudyAnchors(html: string, source: OmiManuscript): I
 
 /** Render once. The same immutable PDF blob is inspected and later sliced. */
 export async function prepareIssuePdfRangePlan(
-  source: OmiManuscript, context: PublicationLayoutContext,
+  source: OmiManuscript, context: PublicationLayoutContext, scope?: 'omp-chapters',
 ): Promise<IssuePdfRangePlan> {
   if (getDocumentStructureProfile(source).kind !== 'volume') throw new Error('Select an edited volume or journal issue.');
+  if (scope === 'omp-chapters') requireCompleteOmpChapterMapping(source);
   const snapshot = structuredClone(context);
   const profile = { ...resolvePublicationProfile(source), publicationStyle: snapshot.style };
   const html = await renderStyleBasedHtml(source, profile, 'print', { ...snapshot, embedAssets: true });
@@ -73,7 +76,7 @@ export async function prepareIssuePdfRangePlan(
     output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: pdfFileName(source, 'print') },
     generator: { applicationVersion: BUILD_INFO.version, renderer: rendered.renderer, rendererVersion: rendered.rendererVersion },
   });
-  return { pdf: rendered.blob, parentBuild, profile, source, layoutKey: publicationLayoutKey(snapshot),
+  return { pdf: rendered.blob, ...(scope ? { scope } : {}), parentBuild, profile, source, layoutKey: publicationLayoutKey(snapshot),
     renderer: rendered.renderer, rendererVersion: rendered.rendererVersion,
     pageCount: pages.length, proposals: proposeIssuePdfRanges(pages, anchors) };
 }
@@ -99,17 +102,20 @@ export async function extractReviewedIssuePdfRanges(
   };
   assertCurrent();
   validateReviewedIssueRanges(plan.pageCount, plan.proposals.map(item => item.rootSectionId), ranges);
+  const chapterTargets = plan.scope === 'omp-chapters' ? requireCompleteOmpChapterMapping(plan.source) : undefined;
   const result: ReviewedIssuePdfArtifact[] = [];
   for (const range of ranges) {
     assertCurrent();
     const pdf = await sliceRenderedIssuePdf(plan.pdf, range.firstPage, range.lastPage);
     assertCurrent();
-    const fileName = `study-${result.length + 1}.pdf`;
+    const chapter = chapterTargets?.find(item => item.rootSectionId === range.rootSectionId);
+    if (chapterTargets && !chapter) throw new Error('Unmapped OMP chapter.');
+    const fileName = chapter ? `chapter-${chapter.chapterId}.pdf` : `study-${result.length + 1}.pdf`;
     const evidence = buildIssuePdfSlice({
       source: plan.source, profile: plan.profile, parentBuild: plan.parentBuild, layoutKey: plan.layoutKey,
       rootSectionId: range.rootSectionId, firstPage: range.firstPage, lastPage: range.lastPage,
       pageCount: plan.pageCount, bytes: new Uint8Array(await pdf.arrayBuffer()), fileName,
-      applicationVersion: BUILD_INFO.version,
+      applicationVersion: BUILD_INFO.version, ...(chapter ? { ompChapter: chapter } : {}),
     });
     assertCurrent();
     result.push({ rootSectionId: range.rootSectionId, pdf, fileName, ...evidence });
