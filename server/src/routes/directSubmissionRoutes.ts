@@ -51,6 +51,9 @@ const publicationArtifactSchema = z.object({
   expectedIssueId: z.number().int().positive().optional(),
   expectedInstallationId: z.string().min(1).max(255).optional(),
   expectedContextId: z.number().int().positive().optional(),
+  chapterId: z.number().int().positive().optional(),
+  expectedSourceChapterId: z.number().int().positive().nullable().optional(),
+  chapterPublicationFormatId: z.number().int().positive().optional(),
 });
 
 directSubmissionRouter.post('/integrations/connections/:connectionId/publication-artifact', requireSession, async (request: AuthenticatedRequest, response) => {
@@ -63,6 +66,16 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   }
 
   const data = body.data;
+  const chapterScoped = data.chapterId !== undefined;
+  if (chapterScoped ? (!data.expectedContextId || !data.expectedInstallationId || !data.publicationId ||
+      data.expectedSourceChapterId === undefined || !data.chapterPublicationFormatId ||
+      (data.action !== 'inspect' && (!data.expectedWorkflowToken || !['pdf-print', 'html', 'jats'].includes(data.format ?? '')))) :
+      (data.expectedSourceChapterId !== undefined || data.chapterPublicationFormatId !== undefined)) {
+    response.status(400).json({ error: { message: 'Exact chapter and native digital format identity required.' } }); return;
+  }
+  const matchesChapter = (value: Record<string, unknown>) => chapterScoped ?
+    value.chapterId === data.chapterId && value.sourceChapterId === data.expectedSourceChapterId &&
+    value.chapterPublicationFormatId === data.chapterPublicationFormatId : value.chapterId === undefined;
   if (data.action === 'validate' && data.expectedContextId === undefined) {
     response.status(400).json({ error: { message: 'Proof validation requires a bound OMP volume.' } });
     return;
@@ -176,12 +189,13 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
           action: 'inspect', manuscriptId: data.manuscriptId,
           submissionId: data.submissionId, publicationId: data.publicationId,
           expectedInstallationId: data.expectedInstallationId, expectedContextId: data.expectedContextId,
+          ...(chapterScoped ? { chapterId: data.chapterId, expectedSourceChapterId: data.expectedSourceChapterId, chapterPublicationFormatId: data.chapterPublicationFormatId } : {}),
         },
       ));
       if (inspected.protocol !== 'omi-publication-artifact/1' || inspected.published !== false ||
           inspected.submissionId !== data.submissionId || inspected.publicationId !== data.publicationId ||
           inspected.installationId !== data.expectedInstallationId || inspected.contextId !== data.expectedContextId ||
-          inspected.workflowToken !== data.expectedWorkflowToken) {
+          inspected.workflowToken !== data.expectedWorkflowToken || !matchesChapter(inspected)) {
         response.status(409).json({ error: { message: 'The native OMP publication target changed or does not support bound transfer. No proof was sent.' } });
         return;
       }
@@ -193,6 +207,9 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         data,
       ),
     );
+    if (!matchesChapter(result) || (chapterScoped && data.action === 'transfer' && result.publicationFormatId !== data.chapterPublicationFormatId)) {
+      throw new Error('OMP returned an incompatible chapter proof destination. Inspect before retrying.');
+    }
     if (data.action === 'validate') {
       if (result.protocol !== 'omi-publication-artifact-validation/1' || result.validated !== true || result.published !== false ||
           result.installationId !== data.expectedInstallationId || result.contextId !== data.expectedContextId ||
