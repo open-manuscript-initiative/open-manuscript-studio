@@ -93,8 +93,23 @@ PRINT_GHOSTSCRIPT_BIN=/opt/omi-print/ghostscript-10.08.0/bin/gs
 PRINT_PYTHON_BIN=/opt/omi-print/python-pypdf-7.2.0/bin/python
 ```
 
-ICC provisioning, the standalone worker dependency/module update and a real
-socket smoke test are still needed before activating press output.
+The next tools-only preparation step is:
+
+```bash
+python3 scripts/prepare-press-profiles.py --install
+```
+
+It fetches the original ZIP packages directly from ECI over HTTPS, pins both
+archive and profile SHA-256 values, checks CMYK printer headers and installs
+unmodified FOGRA51/52/39 profiles under `/opt/omi-print-profiles/eci-2015`.
+Original ZIPs, including ECI documentation/notices, are retained under `source`.
+FOGRA39 is the legacy ISO Coated v2 profile for printers requiring that condition;
+new production should select the output condition agreed with the printer.
+No profiles are bundled in Studio, existing mismatched files are refused, and
+no service configuration or restart is performed by this step.
+
+The standalone worker dependency/module update, actual profile-path configuration
+and a real socket smoke test are still needed before activating press output.
 
 Install a maintained Ghostscript **10.05+ within 10.x**, Python 3 and **pypdf 5+**
 on the worker host. For example Debian 13 provides `ghostscript python3-pypdf`.
