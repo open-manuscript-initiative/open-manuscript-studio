@@ -11,18 +11,19 @@ import type { OmiManuscript } from '../types/omi';
 import type { PreparedPublicationArtifact } from '../services/publicationArtifact';
 
 const labels = {
-  hu: ['Fejezetenkénti HTML- és XML-export', 'Önálló HTML és JATS Authoring XML, nem BITS könyv-XML. A kimenetek nem kerülnek vissza az OMP-be.', 'Fejezet', 'Válassz…', 'Előállítás és validálás', 'Letöltés eredetigazolással', 'A kötet vagy a szerver megváltozott. Készíts új exportot.', 'Feldolgozás…', 'JATS XML csak önálló, csomagfüggőség nélküli állományként készülhet.'],
-  en: ['Chapter HTML and XML export', 'Independent HTML and JATS Authoring XML, not BITS book XML. Outputs are not uploaded to OMP.', 'Chapter', 'Choose…', 'Build and validate', 'Download with provenance', 'Volume or server changed. Build again.', 'Processing…', 'JATS XML requires a standalone file without package-local dependencies.'],
-  de: ['Kapitelweiser HTML- und XML-Export', 'Eigenständiges HTML und JATS Authoring XML, kein BITS-Buch-XML. Keine Übertragung an OMP.', 'Kapitel', 'Auswählen…', 'Erstellen und validieren', 'Mit Herkunftsnachweis herunterladen', 'Band oder Server geändert. Neu erstellen.', 'Verarbeitung…', 'JATS XML benötigt eine eigenständige Datei ohne paketlokale Abhängigkeiten.'],
+  hu: ['Fejezetenkénti HTML- és XML-export', 'Önálló HTML és JATS Authoring XML, nem BITS könyv-XML. A kimenetek külön jóváhagyással adhatók át az OMP-nek.', 'Fejezet', 'Válassz…', 'Előállítás és validálás', 'Letöltés eredetigazolással', 'A kötet vagy a szerver megváltozott. Készíts új exportot.', 'Feldolgozás…', 'JATS XML csak önálló, csomagfüggőség nélküli állományként készülhet.'],
+  en: ['Chapter HTML and XML export', 'Independent HTML and JATS Authoring XML, not BITS book XML. Outputs may be transferred to OMP with separate confirmation.', 'Chapter', 'Choose…', 'Build and validate', 'Download with provenance', 'Volume or server changed. Build again.', 'Processing…', 'JATS XML requires a standalone file without package-local dependencies.'],
+  de: ['Kapitelweiser HTML- und XML-Export', 'Eigenständiges HTML und JATS Authoring XML, kein BITS-Buch-XML. Übertragung an OMP nur nach gesonderter Bestätigung.', 'Kapitel', 'Auswählen…', 'Erstellen und validieren', 'Mit Herkunftsnachweis herunterladen', 'Band oder Server geändert. Neu erstellen.', 'Verarbeitung…', 'JATS XML benötigt eine eigenständige Datei ohne paketlokale Abhängigkeiten.'],
 } as const;
-export function OmpChapterStructuredExportPanel({ disabled, onBusy }: { disabled: boolean; onBusy: (busy: boolean) => void }) {
+export interface PreparedOmpChapterStructuredSet { source: OmiManuscript; server: string; rootSectionId: string; artifacts: PreparedPublicationArtifact[] }
+export function OmpChapterStructuredExportPanel({ disabled, onBusy, onPrepared }: { disabled: boolean; onBusy: (busy: boolean) => void; onPrepared?: (set: PreparedOmpChapterStructuredSet | undefined) => void }) {
   const { locale } = useTranslation();
   const copy = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const source = useStudioStore(state => state.manuscript);
   const [chapter, setChapter] = useState('');
   const [html, setHtml] = useState(true), [xml, setXml] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const [output, setOutput] = useState<{ source: OmiManuscript; server: string; artifacts: PreparedPublicationArtifact[] }>();
+  const [output, setOutput] = useState<PreparedOmpChapterStructuredSet>();
   const lock = useRef(false);
   let targets: ReturnType<typeof requireCompleteOmpChapterMapping> = [];
   let mappingError = '';
@@ -30,7 +31,7 @@ export function OmpChapterStructuredExportPanel({ disabled, onBusy }: { disabled
   catch (cause) { mappingError = cause instanceof Error ? cause.message : String(cause); }
   const current = output?.source === source && output.server === getStudioApiBaseUrl();
   const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
-  const clear = () => { setOutput(undefined); setError(''); };
+  const clear = () => { setOutput(undefined); onPrepared?.(undefined); setError(''); };
   async function prepare() {
     if (lock.current || disabled || !chapter || (!html && !xml)) return;
     lock.current = true; setBusy(true); onBusy(true); clear();
@@ -42,7 +43,8 @@ export function OmpChapterStructuredExportPanel({ disabled, onBusy }: { disabled
       const formats: ('html' | 'jats')[] = [...(html ? ['html' as const] : []), ...(xml ? ['jats' as const] : [])];
       const result = await prepareIssueStudyPublication(snapshot, chapter, formats, { scope: 'omp-chapter' });
       if (useStudioStore.getState().manuscript !== snapshot || server !== getStudioApiBaseUrl()) throw new Error(copy[6]);
-      setOutput({ source: snapshot, server, artifacts: result.artifacts });
+      const prepared = { source: snapshot, server, rootSectionId: chapter, artifacts: result.artifacts };
+      setOutput(prepared); onPrepared?.(prepared);
     } catch (cause) { fail(cause); }
     finally { lock.current = false; setBusy(false); onBusy(false); }
   }
