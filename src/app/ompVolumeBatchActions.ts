@@ -13,6 +13,7 @@ type BatchFile = { format: OmpBatchFormat; fileName: string; byteLength: number;
 export type OmpBatchResult = { receipts: PublicationArtifactReceipt[]; failed?: { file: BatchFile; outcome: 'not-sent' | 'unconfirmed'; message: string } };
 export interface PreparedOmpBatch {
   readonly files: readonly Readonly<BatchFile>[];
+  preview(format: OmpBatchFormat): { blob: Blob; fileName: string };
   execute(confirmed: true): Promise<OmpBatchResult>;
 }
 
@@ -91,6 +92,11 @@ export async function prepareOmpVolumeBatch(input: {
   }
   let attempted = false;
   return { files: Object.freeze(staged.map(item => Object.freeze({ ...item.file }))),
+    preview(format) {
+      const item = staged.find(entry => entry.file.format === format);
+      if (!item) throw new Error('No staged output for this format.');
+      return { blob: new Blob([new Uint8Array(item.artifact.bytes)], { type: item.artifact.mediaType }), fileName: item.file.fileName };
+    },
     async execute(confirmed) {
       if (confirmed !== true || attempted) throw new Error('Prepare and confirm a new batch; do not replay a previous attempt.');
       attempted = true;
