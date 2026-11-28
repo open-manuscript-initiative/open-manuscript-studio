@@ -968,3 +968,15 @@ test('publication local echo is guarded by manuscript, style, section identity a
   assert.match(documentCanvas, /content=\{document.content\}/);
   assert.doesNotMatch(documentCanvas, /content=\{JSON.stringify\(document\)\}/);
 });
+
+
+test('mobile device policy separates the presentation workspace from editable desktop layout', async () => {
+  const { isPublicationPresentationDevice } = await import('../src/mobile/platform/publicationPresentation.ts');
+  assert.equal(isPublicationPresentationDevice('android', '', 0, false), true);
+  assert.equal(isPublicationPresentationDevice('ios', '', 0, false), true);
+  assert.equal(isPublicationPresentationDevice('web', 'Android', 0, false), true);
+  assert.equal(isPublicationPresentationDevice('web', 'Macintosh', 5, false), true);
+  assert.equal(isPublicationPresentationDevice('web', 'Linux x86_64', 1, true), true);
+  assert.equal(isPublicationPresentationDevice('desktop', 'Windows NT', 0, false), false);
+  assert.equal(isPublicationPresentationDevice('web', 'Macintosh', 0, false), false);
+});
