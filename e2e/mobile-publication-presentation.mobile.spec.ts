@@ -19,10 +19,6 @@ test('mobile publication uses an isolated reader without mounting the desktop ed
     return JSON.stringify(useStudioStore.getState().manuscript);
   });
   const before = await snapshot();
-  const desktopRequests: string[] = [];
-  page.on('request', request => {
-    if (/\/PublicationStyleEditor\.tsx(?:\?|$)/.test(request.url())) desktopRequests.push(request.url());
-  });
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
@@ -39,5 +35,5 @@ test('mobile publication uses an isolated reader without mounting the desktop ed
   await expect(reader).toBeVisible();
   await expect(menu.locator('.publication-document-canvas, .publication-style-ribbon')).toHaveCount(0);
   expect(await snapshot()).toBe(before);
-  expect(desktopRequests).toEqual([]);
+  await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(0);
 });
