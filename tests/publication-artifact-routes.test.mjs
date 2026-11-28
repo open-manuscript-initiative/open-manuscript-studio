@@ -14,6 +14,7 @@ let invalidMetadataReceipt = false;
 let invalidMetadataTarget = false;
 let editorialSupported = true;
 let wrongCapabilityProfile = false;
+let legacyChapterInspection = false;
 
 mock.module(new URL('../server/dist/lib/prisma.js', import.meta.url).href, {
   namedExports: {
@@ -190,13 +191,19 @@ mock.method(globalThis, 'fetch', async (url, init) => {
                 proofViewable: false,
               }
             : { galleyId: 14, submissionFileId: 15 }),
-          sha256: 'a'.repeat(64),
+          sha256: body.chapterId !== undefined ? body.build.output.digest.value : 'a'.repeat(64),
           buildId: body.build.id,
           provenanceVerified: true,
           unchanged: false,
           published: false,
         };
 
+  if (omp && body.chapterId !== undefined && !legacyChapterInspection) {
+    Object.assign(success, { installationId: 'press-a', contextId: 7,
+      chapterId: body.chapterId, sourceChapterId: body.expectedSourceChapterId,
+      chapterPublicationFormatId: body.chapterPublicationFormatId, workflowToken: 'f'.repeat(64) });
+    if (body.action === 'validate') Object.assign(success, { protocol: 'omi-publication-artifact-validation/1', validated: true });
+  }
   const rejectedKey =
     provider === 'omp'
       ? 'omp-editorial-test-key'
@@ -501,4 +508,31 @@ test('missing or mismatched native capability blocks metadata mutation before di
       assert.equal(calls[0].init.method,'GET');
     }
   } finally { editorialSupported = true; wrongCapabilityProfile = false; }
+});
+
+
+test('OMP chapter proof proxy requires exact native chapter response before sending bytes', async () => {
+  provider = 'omp'; enabled = true; trusted = true; remoteStatus = 200; calls = [];
+  const binding = { expectedInstallationId: 'press-a', expectedContextId: 7, chapterId: 31,
+    expectedSourceChapterId: null, chapterPublicationFormatId: 21, publicationId: 13 };
+  const input = { ...transfer, ...binding, expectedWorkflowToken: 'f'.repeat(64) };
+  assert.equal((await request({ ...input, chapterPublicationFormatId: undefined })).status, 400);
+  assert.equal(calls.length, 0);
+  legacyChapterInspection = true;
+  assert.equal((await request(input)).status, 409);
+  assert.deepEqual(calls.map(c => c.body.action), ['inspect']);
+  legacyChapterInspection = false; calls = [];
+  const validation = await request({ ...input, action: 'validate', confirmed: undefined });
+  assert.equal(validation.status, 200);
+  assert.equal(validation.body.validation.chapterId, 31);
+  assert.deepEqual(calls.map(c => c.body.action), ['inspect', 'validate']);
+  calls = [];
+  const result = await request(input);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.receipt.chapterId, 31);
+  assert.equal(result.body.receipt.publicationFormatId, 21);
+  assert.deepEqual(calls.map(c => c.body.action), ['inspect', 'transfer']);
+  provider = 'ojs'; calls = [];
+  assert.equal((await request(input)).status, 400);
+  assert.equal(calls.length, 0);
 });
