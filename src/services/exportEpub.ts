@@ -6,6 +6,7 @@ import { publicationSemanticLossDiagnostics, semanticLossWarnings, type Publicat
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
 import { contributorNameParts } from '../model/contributorName';
 import { buildPublicationRenderingContext } from '../model/publicationRendering';
+import { getDocumentStructureProfile } from '../model/documentProfile';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import type { OmiBlock, OmiManuscript } from '../types/omi';
 import { createStoreZip, textZipEntry } from './simpleZip';
@@ -25,14 +26,14 @@ export async function buildEpubPublicationExport(manuscript: OmiManuscript, asse
   const rendered = renderHtmlArticle(manuscript, undefined, { publicationMatter: false });
   if (!rendered.validForExport) throw new Error(rendered.diagnostics.filter(item => item.severity === 'error').map(item => item.message).join('\n'));
   const html = await inlinePublicationArtifactImages(rendered.html, manuscript, 32 * 1024 * 1024, false, assetOwnerId);
-  const result = buildEpubExport(manuscript, { html });
+  const result = buildEpubExport(manuscript, { html, splitVolume: getDocumentStructureProfile(manuscript).kind === 'volume' });
   const blocking = result.semanticLosses.filter(loss => ['epub-semantic-projection-fallback', 'epub-image-unavailable', 'epub-unsupported-content', 'note-not-preserved'].includes(loss.code));
   if (blocking.length) throw new Error(blocking.map(loss => loss.message).join('\n'));
   if (result.bytes.byteLength > 32 * 1024 * 1024) throw new Error('EPUB exceeds the 32 MiB publication transfer limit.');
   return result;
 }
 
-export function buildEpubExport(manuscript: OmiManuscript, options: { html?: string } = {}): EpubExportResult {
+export function buildEpubExport(manuscript: OmiManuscript, options: { html?: string; splitVolume?: boolean } = {}): EpubExportResult {
   manuscript = publicPublicationManuscript(manuscript);
   let semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'EPUB');
   const profile = resolvePublicationProfile(manuscript);
@@ -130,9 +131,17 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     semanticLosses.push({ code: 'epub-semantic-projection-fallback', severity: 'warning',
       targetId: manuscript.id, message: 'EPUB used the legacy text-only projection because the shared HTML could not be converted to XHTML.' });
   }
+  let documents = [{ id: 'article', href: 'article.xhtml', xhtml }];
+  const targetDocuments = new Map<string, string>();
+  if (options.splitVolume && context.sections.length) {
+    if (!sharedProjection) throw new Error('Cannot split a volume without the semantic XHTML projection.');
+    const split = splitVolumeXhtml(xhtml, context.sections.map(section => ({ id: 'sec-' + htmlIdentifier(section.id), title: section.title })), language, context.title);
+    documents = split.documents;
+    for (const [id, href] of split.targets) targetDocuments.set(id, href);
+  }
   const toc = (sections: typeof context.sections): string => '<ol>' + sections.map(section => {
     const id = sharedProjection ? htmlIdentifier(section.id) : section.id;
-    return '<li><a href="article.xhtml#sec-' + escapeXml(id) + '">' +
+    return '<li><a href="' + escapeXml(targetDocuments.get('sec-' + id) ?? 'article.xhtml') + '#sec-' + escapeXml(id) + '">' +
       escapeXml(section.title || 'Section') + '</a>' + (section.children.length ? toc(section.children) : '') + '</li>';
   }).join('') + '</ol>';
   const navTitle = language.startsWith('hu') ? 'Tartalom' : language.startsWith('de') ? 'Inhalt' : 'Contents';
@@ -141,8 +150,18 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     escapeXml(language) + '"><head><title>' + navTitle + '</title></head><body><nav epub:type="toc"><h1>' +
     navTitle + '</h1>' + toc(context.sections) + '</nav></body></html>';
 
+  const matter = manuscript.titleMatter;
+  const metadataText = (tag: string, value: string | undefined) => value?.trim() ? '<dc:' + tag + '>' + escapeXml(value.trim()) + '</dc:' + tag + '>' : '';
+  const bookIdentifiers = [matter?.isbn, matter?.electronicIsbn].filter((value): value is string => !!value && /^(?:97[89]\\d{10}|\\d{9}[\\dX])$/i.test(value.replace(/[\\s-]/g, '')));
+  const doi = matter?.doi?.trim().replace(/^https?:\\/\\/(?:dx\\.)?doi\\.org\\//i, '').replace(/^doi:\\s*/i, '');
+  const bookMetadata = [...new Set(bookIdentifiers.map(value => value.replace(/[\\s-]/g, '').toUpperCase()))].map(value => metadataText('identifier', 'urn:isbn:' + value)).join('') +
+    (doi && /^10\\.\\d{4,9}\\/[^\\s<>"']+$/u.test(doi) ? metadataText('identifier', 'https://doi.org/' + doi) : '') +
+    metadataText('publisher', matter?.publisherName) + metadataText('description', context.abstract) +
+    (matter?.seriesTitle?.trim() ? '<meta property="belongs-to-collection" id="series">' + escapeXml(matter.seriesTitle.trim()) + '</meta><meta refines="#series" property="collection-type">series</meta>' : '');
+  const documentManifest = documents.map(item => '<item id="' + item.id + '" href="' + item.href + '" media-type="application/xhtml+xml"/>').join('');
+  const spine = documents.map(item => '<itemref idref="' + item.id + '"/>').join('');
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="${escapeXml(language)}"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="pub-id">${escapeXml(identifier)}</dc:identifier><dc:title>${escapeXml(context.title)}</dc:title><dc:language>${escapeXml(language)}</dc:language><meta property="dcterms:modified">${modified}</meta>${context.contributors.map((item) => `<dc:creator>${escapeXml(item.displayName)}</dc:creator>`).join('')}</metadata><manifest><item id="article" href="article.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="styles.css" media-type="text/css"/>${extraManifest.join('')}</manifest><spine><itemref idref="article"/></spine></package>`;
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="${escapeXml(language)}"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="pub-id">${escapeXml(identifier)}</dc:identifier><dc:title>${escapeXml(context.title)}</dc:title><dc:language>${escapeXml(language)}</dc:language><meta property="dcterms:modified">${modified}</meta>${context.contributors.map((item) => `<dc:creator>${escapeXml(item.displayName)}</dc:creator>`).join('')}${bookMetadata}</metadata><manifest>${documentManifest}<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="styles.css" media-type="text/css"/>${extraManifest.join('')}</manifest><spine>${spine}</spine></package>`;
 
   const container = `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`;
@@ -153,10 +172,13 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     textZipEntry('META-INF/container.xml', container),
     textZipEntry('EPUB/package.opf', opf),
     textZipEntry('EPUB/nav.xhtml', nav),
-    textZipEntry('EPUB/article.xhtml', xhtml),
+    ...documents.map(item => textZipEntry('EPUB/' + item.href, item.xhtml)),
     textZipEntry('EPUB/styles.css', css),
     ...extraEntries,
   ];
+  if (options.splitVolume && (extraEntries.length > 100 || entries.some(entry => entry.bytes.byteLength > 16 * 1024 * 1024) || entries.reduce((size, entry) => size + entry.bytes.byteLength, 0) > 32 * 1024 * 1024)) {
+    throw new Error('Volume EPUB exceeds the bounded publication package limits.');
+  }
   const bytes = createStoreZip(entries);
   const copy = bytes.slice();
   return {
@@ -219,4 +241,54 @@ function escapeXml(value: string): string {
 
 function fileStem(manuscript: Pick<OmiManuscript, 'title' | 'id'>): string {
   return manuscript.title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 72) || manuscript.id || 'manuscript';
+}
+
+
+/** Split only the direct semantic body sections. Preserve original note and
+ * bibliography markup in back matter and resolve every internal fragment
+ * against its actual owning XHTML document, including reciprocal note links. */
+export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; title: string }[], language: string, bookTitle: string) {
+  const parse = (value: string) => new DOMParser({ onError: (_level, message) => { throw new Error(message); } }).parseFromString(value, 'application/xhtml+xml');
+  const serializer = new XMLSerializer();
+  const original = parse(xhtml);
+  const articles = Array.from(original.getElementsByTagName('article'));
+  const article = articles[0];
+  const direct = article ? Array.from(article.childNodes).filter(node => node.nodeType === 1) : [];
+  const bodies = direct.filter(node => (node as typeof article).getAttribute('class') === 'article-body');
+  if (!article || bodies.length !== 1 || !roots.length || roots.length > 100) throw new Error('Unsupported volume XHTML structure or chapter count.');
+  const body = bodies[0]!;
+  const sections = Array.from(body.childNodes).filter(node => node.nodeType === 1);
+  if (sections.length !== roots.length || sections.some((node, index) => {
+    const element = node as typeof article;
+    return element.localName !== 'section' || element.getAttribute('id') !== roots[index]!.id;
+  })) throw new Error('Volume XHTML chapter boundaries do not match the semantic roots.');
+  // Never discard non-whitespace text in containers when partitioning.
+  for (const node of [...Array.from(article.childNodes), ...Array.from(body.childNodes)]) {
+    if (node.nodeType !== 1 && (node.textContent ?? '').trim()) throw new Error('Unexpected volume XHTML content outside semantic sections.');
+  }
+  const position = direct.indexOf(body);
+  const serialize = (nodes: typeof direct) => nodes.map(node => serializer.serializeToString(node)).join('');
+  const shell = (title: string, content: string) => '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(language) +
+    '"><head><title>' + escapeXml(title) + '</title><link rel="stylesheet" type="text/css" href="styles.css"/></head><body><article>' + content + '</article></body></html>';
+  const parts = [{ id: 'article', href: 'article.xhtml', xml: shell(bookTitle, serialize(direct.slice(0, position))) },
+    ...sections.map((node, index) => ({ id: 'chapter-' + (index + 1), href: 'chapter-' + (index + 1) + '.xhtml',
+      xml: shell(roots[index]!.title || bookTitle, serializer.serializeToString(node)) }))];
+  if (position + 1 < direct.length) parts.push({ id: 'back', href: 'back.xhtml', xml: shell(bookTitle, serialize(direct.slice(position + 1))) });
+  const parsed = parts.map(part => ({ ...part, doc: parse(part.xml) }));
+  const targets = new Map<string, string>();
+  for (const part of parsed) for (const element of Array.from(part.doc.getElementsByTagName('*'))) {
+    const id = element.getAttribute('id');
+    if (!id) continue;
+    if (!/^[A-Za-z0-9_.:-]+$/.test(id) || targets.has(id)) throw new Error('Ambiguous volume EPUB fragment: ' + id);
+    targets.set(id, part.href);
+  }
+  for (const part of parsed) for (const element of Array.from(part.doc.getElementsByTagName('a'))) {
+    const href = element.getAttribute('href');
+    if (!href?.startsWith('#')) continue;
+    const owner = targets.get(href.slice(1));
+    if (!owner) throw new Error('Unresolved volume EPUB fragment: ' + href);
+    if (owner !== part.href) element.setAttribute('href', owner + href);
+  }
+  return { targets, documents: parsed.map(part => ({ id: part.id, href: part.href, xhtml: serializer.serializeToString(part.doc) })) };
 }
