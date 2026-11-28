@@ -69,6 +69,33 @@ new `press` operation uses the existing Unix socket, per-owner quota, size limit
 process-tree termination and network-denied systemd worker. Missing worker/tools,
 wrong ICC checksum or invalid output fail closed; there is no RGB-PDF fallback.
 
+For the Ubuntu 24.04 Plesk host, prepare the optional tools with:
+
+```bash
+# Run in the server ROOT terminal, from a reviewed checkout.
+bash scripts/prepare-press-tools-ubuntu2404.sh --install
+bash scripts/prepare-press-tools-ubuntu2404.sh --check
+```
+
+This pins Ghostscript 10.08.0 to the official source-archive SHA-256 and pypdf
+7.2.0 to its PyPI wheel SHA-256. It builds in a private `/var/tmp` directory and
+installs in versioned `/opt/omi-print` prefixes. Python uses its own virtual
+environment. The first build uses one compiler job at lowered CPU priority;
+its log is `/var/log/omi-print-tools-install.log`. Existing Studio repositories,
+worker configuration and active services are not changed by this preparatory
+script. Root is required for packages and `/opt`; the Plesk domain SSH account
+is not sufficient. No OS upgrade or reboot is performed.
+
+Use the printed paths for the subsequent worker configuration:
+
+```ini
+PRINT_GHOSTSCRIPT_BIN=/opt/omi-print/ghostscript-10.08.0/bin/gs
+PRINT_PYTHON_BIN=/opt/omi-print/python-pypdf-7.2.0/bin/python
+```
+
+ICC provisioning, the standalone worker dependency/module update and a real
+socket smoke test are still needed before activating press output.
+
 Install a maintained Ghostscript **10.05+ within 10.x**, Python 3 and **pypdf 5+**
 on the worker host. For example Debian 13 provides `ghostscript python3-pypdf`.
 Ubuntu 24.04's default Ghostscript may be older; provision a supported build in

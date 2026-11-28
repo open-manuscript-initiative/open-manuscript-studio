@@ -23,6 +23,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix server ci --ignore-scripts --no-audit --no-fund
+      - name: Check Ubuntu press installer syntax
+        run: bash -n scripts/prepare-press-tools-ubuntu2404.sh
       - name: Test page formats and portable print settings
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/print-production.test.ts
       - name: Produce actual PDF/X-4 and PDF/X-1a artifacts with embedded fonts, ICC, boxes and spot plate
