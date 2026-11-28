@@ -89,6 +89,9 @@ for (const viewport of viewports) {
 }
 
 test('large volume cover transitions suspend the body editor and preserve its instance and edits', async ({ page }) => {
+  // Initial pagination has its own 30s bound; leave room for typing and two
+  // suspend/resume cycles on the same 320-paragraph editor in slower CI jobs.
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -110,14 +113,42 @@ test('large volume cover transitions suspend the body editor and preserve its in
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
-  const body = menu.locator('.publication-document-canvas .omi-continuous-tiptap-editor');
+  const canvas = menu.locator('.publication-document-canvas');
+  await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 30_000 });
+  const body = canvas.locator('.omi-continuous-tiptap-editor');
   await expect(body).toBeVisible();
-  const handle = await body.evaluateHandle(element => ({ element, editor: (element as HTMLElement & { editor: Editor }).editor }));
-  const target = body.locator('[data-block-id="cover-body-0"]');
-  await target.click();
-  await page.keyboard.press('End');
-  await page.keyboard.type(' EDITED');
+  // Retain the store before editing so persistence checks do not wait for a
+  // dynamic module import while the large document is processing layout.
+  const handle = await body.evaluateHandle(async element => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    return { element, editor: (element as HTMLElement & { editor: Editor }).editor, useStudioStore };
+  });
+  const target = body.locator('> p[data-block-id="cover-body-0"]');
+  await expect(target).toContainText('Body paragraph 0');
+  // This checks editor suspension, not paginated hit testing. Establish the
+  // caret in the model: a native click/End can land at the end of a long volume.
+  await handle.evaluate(({ editor }) => {
+    let position: number | undefined;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.attrs.omiBlockId === 'cover-body-0') position = offset + node.nodeSize - 1;
+    });
+    if (position === undefined) throw new Error('Missing cover body fixture paragraph');
+    editor.chain().setTextSelection(position).focus().run();
+  });
+  await expect(body).toBeFocused();
+  expect(await handle.evaluate(({ editor }) => editor.state.selection.$anchor.node(1).attrs.omiBlockId)).toBe('cover-body-0');
+  // One native input transaction marks the edit without repaginating the
+  // entire volume between individual synthetic key events.
+  await page.keyboard.insertText(' EDITED');
   await expect(target).toContainText('EDITED');
+  // Projection materializes the named section's heading as its first block.
+  // Locate the edited paragraph by stable identity, not by its old array slot.
+  const savedBody = () => handle.evaluate(({ useStudioStore }) =>
+    useStudioStore.getState().manuscript.sections
+      .flatMap(section => section.blocks)
+      .find(block => block.id === 'cover-body-0')?.content,
+  );
+  await expect.poll(savedBody).toContain('EDITED');
   for (let cycle = 0; cycle < 2; cycle++) {
     await menu.getByRole('tab', { name: 'Covers and title pages', exact: true }).click();
     const matter = menu.locator('.omi-publication-matter-editor');
@@ -128,6 +159,7 @@ test('large volume cover transitions suspend the body editor and preserve its in
     await menu.getByRole('tab', { name: 'Publication content', exact: true }).click();
     await expect(body).toBeVisible();
     await expect(target).toContainText('EDITED');
+    await expect.poll(savedBody).toContain('EDITED');
     expect(await handle.evaluate(({ editor, element }) => editor.isEditable && editor.view.dom === element && element.isConnected)).toBe(true);
   }
   expect(errors).toEqual([]);
