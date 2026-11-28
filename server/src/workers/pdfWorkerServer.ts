@@ -15,10 +15,15 @@ const MAX_LAYOUT_BYTES = 128 * 1024 * 1024;
 const MAX_RENDER_PDF_BYTES = 96 * 1024 * 1024;
 const MAX_CONCURRENT = 2;
 const MAX_PER_OWNER = 1;
-export type PdfWorkerOperation = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check';
+export type PdfWorkerOperation = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check' | 'press';
 export type PdfJobExecutor = (kind: PdfWorkerOperation, bytes: Buffer) => Promise<Buffer>;
 
 export async function executePdfWorkerJob(kind: PdfWorkerOperation, bytes: Buffer): Promise<Buffer> {
+  if (kind === 'press') {
+    // Keep existing worker operations usable before optional press dependencies are installed.
+    const { executePressPdf } = await import('../services/pressPdf.js');
+    return executePressPdf(bytes);
+  }
   if (kind === 'epub-check') return executeEpubCheck(bytes);
   if (kind === 'slice') return executeIssuePdfSlice(bytes);
   if (kind === 'page-text') return executeIssuePdfPageText(bytes);
@@ -68,7 +73,7 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
       ? 'import'
       : request.method === 'POST' && request.url === '/v1/render'
         ? 'render'
-        : request.method === 'POST' && request.url === '/v1/slice' ? 'slice' : request.method === 'POST' && request.url === '/v1/page-text' ? 'page-text' : request.method === 'POST' && request.url === '/v1/epub-check' ? 'epub-check' : null;
+        : request.method === 'POST' && request.url === '/v1/slice' ? 'slice' : request.method === 'POST' && request.url === '/v1/page-text' ? 'page-text' : request.method === 'POST' && request.url === '/v1/epub-check' ? 'epub-check' : request.method === 'POST' && request.url === '/v1/press' ? 'press' : null;
     if (!kind) { response.writeHead(404).end(); return; }
 
     const owner = request.headers['x-omi-pdf-user'];

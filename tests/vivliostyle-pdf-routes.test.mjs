@@ -32,6 +32,8 @@ mock.module(
     namedExports: {
       MAX_VIVLIOSTYLE_HTML_BYTES: 48 * 1024 * 1024,
       VivliostylePdfError: TestPdfError,
+      validateVivliostyleHtmlInput: html => /<script/i.test(html) ? 'Unsafe' : undefined,
+      renderVivliostylePdfLocally: async () => { throw new Error('Local render must not run in API tests'); },
       renderVivliostylePdf: async () => {
         calls += 1;
         if (failureCode) {
@@ -183,4 +185,21 @@ test('PDF artifact API enforces authentication, input and renderer semantics', a
     assert.equal(result.body.error.code, 'PDF_RENDER_FAILED');
     failureCode = null;
   });
+// The press route uses the same authentication and shared worker admission gate.
+await t.test('press route rejects invalid/unsafe requests and derives owner from session', async () => {
+  const settings = { version: 1, standard: 'pdfx-4', condition: 'fogra51', intent: 'relative',
+    blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300, inks: [] };
+  const press = (body,user='editor') => originalFetch(`http://127.0.0.1:${server.address().port}/publication/render/press`, {
+    method:'POST', headers:{'Content-Type':'application/json', ...(user ? {'x-test-user':user} : {})}, body:JSON.stringify(body),
+  });
+  const request = {html:'<html><body>Print</body></html>',settings};
+  assert.equal((await press(request,null)).status,401);
+  assert.equal((await press({...request, settings:{...settings,profilePath:'/etc/passwd'}})).status,400);
+  assert.equal((await press({...request,html:'<script>evil</script>'})).status,400);
+  const response=await press(request);
+  assert.equal(response.status,200); assert.equal(response.headers.get('cache-control'),'no-store');
+  const call=pageInspectionCalls.at(-1); assert.equal(call.task,'press'); assert.equal(call.owner,'editor');
+  assert.deepEqual(JSON.parse(call.input.toString()),request);
+});
+
 });

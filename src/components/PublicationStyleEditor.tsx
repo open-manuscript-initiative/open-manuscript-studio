@@ -1,3 +1,4 @@
+import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
 import { PUBLICATION_REVEAL_FRAME_EVENT, type PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
@@ -1500,11 +1501,12 @@ function PublicationStyleEditorWorkspace() {
         ) : null}
 
         {openPanel === 'export' ? (
-          <div id="publication-style-ribbon-panel-export" className="publication-style-ribbon-panel publication-style-ribbon-panel--compact" role="dialog" aria-label={copy.export}>
+          <div id="publication-style-ribbon-panel-export" className="publication-style-ribbon-panel publication-style-ribbon-panel--export" role="dialog" aria-label={copy.export}>
             <div className="publication-style-actions">
               <button type="button" className="studio-menu-secondary-action" onClick={() => { exportStyle(); setOpenPanel(null); }}><Download size={16} aria-hidden="true" />{copy.export}</button>
               <button type="button" className="studio-menu-secondary-action" onClick={() => { exportCss(); setOpenPanel(null); }}><FileCode2 size={16} aria-hidden="true" />{copy.exportCss}</button>
             </div>
+            <PublicationStyleExportPanel />
           </div>
         ) : null}
 

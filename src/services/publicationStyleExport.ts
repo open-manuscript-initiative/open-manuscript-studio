@@ -1,3 +1,4 @@
+import { validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
 import { createRunningStudyFields, normalizeRunningShortcodes, containsStudyRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { normalizePublicationTableStyles, type PublicationTableStyles } from '../model/tableAppearancePresets';
 import { publicationFirstPageNumber } from '../model/publicationSpreads';
@@ -38,6 +39,7 @@ export type PublicationStyle = Omit<PublicationStyleTemplate, 'paragraphStyles' 
   paragraphStyles: PublicationParagraphStyleCollection;
   noteCitationStyles?: { first?: OmiCitationStyleId; subsequent?: OmiCitationStyleId };
   pageStyles?: PublicationPageStyleCollection;
+  printProduction?: PrintProductionSettings;
   tableStyles?: PublicationTableStyles;
   /** Presentation-only: let named publication styles override saved author fonts. */
   overrideAuthorFonts?: boolean;
@@ -74,6 +76,7 @@ export function loadPublicationStyle(manuscript?: Pick<OmiManuscript, 'extension
 /** Adds newly introduced print-page and typography fields to saved styles. */
 export function normalizePublicationStyle(style: PublicationStyle): PublicationStyle {
   const fallback = clonePublicationStyleTemplate();
+  if (style.printProduction !== undefined) validatePrintProductionSettings(style.printProduction);
   return {
     ...fallback,
     ...style,

@@ -1,3 +1,4 @@
+import { PrintProductionPanel } from './PrintProductionPanel';
 import { Download, FileCode2, FileText, Printer } from 'lucide-react';
 import { useState } from 'react';
 
@@ -41,8 +42,9 @@ export function PublicationStyleExportPanel() {
   const { locale } = useTranslation();
   const copy = copyFor(locale);
   const htmlCopy = getExportFormatCopy(locale);
+  const manuscriptId = useStudioStore((state) => state.manuscript.id);
   const checkpoint = useStudioStore((state) => state.checkpoint);
-  const [busy, setBusy] = useState<'pdf' | 'html' | null>(null);
+  const [busy, setBusy] = useState<'pdf' | 'html' | 'press' | null>(null);
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
   const [pdfMode, setPdfMode] = useState<PdfExportMode>('print');
   const [htmlPackaging, setHtmlPackaging] = useState<HtmlExportPackaging>('standalone');
@@ -240,6 +242,7 @@ export function PublicationStyleExportPanel() {
         </article>
       </div>
 
+      <PrintProductionPanel key={manuscriptId} disabled={busy !== null} busy={busy === 'press'} onBusy={(active) => { setBusy(active ? 'press' : null); if (active) { setMessage(''); setWebDownload(null); } }} deliver={deliverPublication} />
       {message ? <p className="publication-style-export-message" role="status">{message}</p> : null}
       {webDownload ? <WebPublicationDownloads download={webDownload} /> : null}
       <p className="publication-style-export-note">{copy.note}</p>

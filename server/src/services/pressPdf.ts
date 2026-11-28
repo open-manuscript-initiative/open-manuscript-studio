@@ -1,0 +1,147 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { z } from 'zod';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../security/pdfWorkerTransport.js';
+import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
+import { runPdfSubprocess } from '../security/pdfSubprocess.js';
+import { renderVivliostylePdfLocally, validateVivliostyleHtmlInput, MAX_VIVLIOSTYLE_HTML_BYTES } from './vivliostylePdfRenderer.js';
+import { PREPARE_PRESS_PDF, INSPECT_PRESS_PDF, NORMALIZE_PRESS_BOXES } from './pressPdfPython.js';
+
+const inkSchema = z.object({ name: z.string().regex(/^[\p{L}\p{N} ._+-]{1,80}$/u)
+  .refine(x => !['All', 'None', 'Cyan', 'Magenta', 'Yellow', 'Black'].includes(x)),
+  kind: z.enum(['process', 'spot']), sourceRgb: z.string().regex(/^#[0-9a-f]{6}$/i),
+  cmyk: z.tuple([z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(0).max(100)]),
+  overprint: z.boolean(),
+}).strict();
+export const printSettingsSchema = z.object({
+  version: z.literal(1), standard: z.enum(['pdfx-4', 'pdfx-1a']),
+  condition: z.enum(['fogra51', 'fogra52', 'fogra39', 'printer-cmyk']),
+  intent: z.enum(['relative', 'perceptual', 'absolute', 'saturation']),
+  blackPointCompensation: z.boolean(), preserveBlack: z.boolean(), overprint: z.enum(['preserve', 'knockout']),
+  bleedMm: z.number().min(0).max(20), cropMarks: z.boolean(), maxInkPercent: z.number().min(100).max(400),
+  inks: z.array(inkSchema).max(32),
+}).strict().superRefine((s, ctx) => {
+  const names = new Set<string>(), colors = new Set<string>();
+  for (const ink of s.inks) {
+    if (names.has(ink.name) || colors.has(ink.sourceRgb.toLowerCase())
+      || (ink.kind === 'process' && ink.cmyk.reduce((a, b) => a + b, 0) > s.maxInkPercent)
+      || (ink.kind === 'process' && ink.overprint && ink.cmyk.every(x => x === 0))) ctx.addIssue({ code: 'custom', message: 'Duplicate, white-overprint or over-limit ink.' });
+    names.add(ink.name); colors.add(ink.sourceRgb.toLowerCase());
+  }
+});
+export type PrintSettings = z.infer<typeof printSettingsSchema>;
+export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x => Buffer.byteLength(x) <= MAX_VIVLIOSTYLE_HTML_BYTES - 32768),
+  settings: printSettingsSchema }).strict();
+const MAX_PRESS_PDF = 64 * 1024 * 1024;
+const MAX_REPORT = 2 * 1024 * 1024;
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+/** The API always dispatches to the existing admission-controlled sandbox, including in development. */
+export async function renderPressPdf(html: string, settings: PrintSettings, owner: string): Promise<Buffer> {
+  const parsed = pressRequestSchema.parse({ html, settings });
+  if (validateVivliostyleHtmlInput(parsed.html)) throw new Error('Unsafe press source.');
+  const socket = configuredPdfWorkerSocket();
+  if (!socket) throw new Error('Isolated press worker is required.');
+  return dispatchPdfWorkerTask('press', Buffer.from(JSON.stringify(parsed)), owner, socket, 600_000);
+}
+
+export function validatePressIcc(bytes: Buffer, expectedHash: string): string {
+  if (!/^[a-f0-9]{64}$/i.test(expectedHash) || bytes.length < 132 || bytes.length > 8 * 1024 * 1024
+    || bytes.readUInt32BE(0) !== bytes.length || bytes.toString('ascii', 36, 40) !== 'acsp'
+    || bytes.toString('ascii', 12, 16) !== 'prtr' || bytes.toString('ascii', 16, 20) !== 'CMYK'
+    || sha256(bytes) !== expectedHash.toLowerCase()) throw new Error('Invalid or unpinned printer ICC profile.');
+  return sha256(bytes);
+}
+
+/** Fixed PS names and a local ASCII ICC name: no user-controlled PostScript source. */
+export function pressPdfPrefix(s: PrintSettings, title = 'OMI press publication'): string {
+  const condition = { fogra51: 'FOGRA51', fogra52: 'FOGRA52', fogra39: 'FOGRA39', 'printer-cmyk': 'Printer CMYK' }[s.condition];
+  const encodedTitle = Buffer.from('\uFEFF' + title.slice(0, 500), 'utf16le').swap16().toString('hex');
+  return `%!PS\n[ /GTS_PDFXVersion (${s.standard === 'pdfx-4' ? 'PDF/X-4' : 'PDF/X-1:2001'}) ${s.standard === 'pdfx-1a' ? '/GTS_PDFXConformance (PDF/X-1a:2001)' : ''} /Title <${encodedTitle}> /Trapped /False /DOCINFO pdfmark
+[/_objdef {omi_icc} /type /stream /OBJ pdfmark
+[{omi_icc} << /N 4 >> /PUT pdfmark
+[{omi_icc} (output.icc) (r) file /PUT pdfmark
+[/_objdef {omi_intent} /type /dict /OBJ pdfmark
+[{omi_intent} << /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (${condition}) /Info (${condition}) ${s.condition === 'printer-cmyk' ? '' : '/RegistryName (http://www.color.org)'} /DestOutputProfile {omi_icc} >> /PUT pdfmark
+[{Catalog} << /OutputIntents [{omi_intent}] >> /PUT pdfmark\n`;
+}
+
+/** Worker-only conversion. Tests can supply a real rendered fixture without invoking Chromium. */
+export async function convertPressPdf(source: Buffer, settings: PrintSettings): Promise<Buffer> {
+  const s = printSettingsSchema.parse(settings);
+  if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
+  const key = s.condition.toUpperCase().replaceAll('-', '_');
+  const profilePath = process.env[`PRINT_ICC_${key}`];
+  const profileHash = process.env[`PRINT_ICC_${key}_SHA256`];
+  if (!profilePath || !isAbsolute(profilePath) || !profileHash) throw new Error('Printer profile is not configured.');
+  const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
+  const iccSha256 = validatePressIcc(icc, profileHash);
+  const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
+  const run = async (command: string, args: string[], timeoutMs = 120_000) => {
+    const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs, maxOutputChars: 64 * 1024 });
+    if (result.exitCode !== 0) throw new Error('Press subprocess failed.', { cause: (result.stderr + result.stdout).slice(-4096) });
+    return result;
+  };
+  const python = process.env.PRINT_PYTHON_BIN || 'python3';
+  const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
+  try {
+    await writeFile(join(directory, 'input.pdf'), source, { mode: 0o600 });
+    await writeFile(join(directory, 'output.icc'), icc, { mode: 0o600 });
+    await writeFile(join(directory, 'settings.json'), JSON.stringify({ ...s, iccSha256 }), { mode: 0o600 });
+    const version = (await run(gs, ['--version'], 10_000)).stdout.trim();
+    if (!/^10\.(?:0[5-9]|[1-9]\d)\.\d+$/.test(version)) throw new Error('Ghostscript 10.05 or newer in the 10.x series is required.');
+    await run(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'prepared.pdf', 'settings.json', 'mapping.json']);
+    const mapping = JSON.parse((await boundedFile(join(directory, 'mapping.json'), 16 * 1024)).toString());
+    await writeFile(join(directory, 'prefix.ps'), pressPdfPrefix(s, mapping.sourceTitle), { mode: 0o600 });
+    const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
+    await run(gs, ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNOOUTERSAVE', '-dPDFACompatibilityPolicy=2', '-sDEVICE=pdfwrite',
+      `-dPDFX=${s.standard === 'pdfx-4' ? 4 : 1}`, `-dCompatibilityLevel=${s.standard === 'pdfx-4' ? '1.6' : '1.3'}`,
+      '-dPDFXSetBleedBoxToMediaBox=false', '-sColorConversionStrategy=CMYK', '-sOutputICCProfile=output.icc',
+      `-dRenderIntent=${intent}`, `-dBlackPtComp=${s.blackPointCompensation ? 1 : 0}`,
+      '-dPreserveSeparation=true', '-dPreserveOverprintSettings=true', '-dEmbedAllFonts=true', '-dSubsetFonts=true',
+      '-dAutoRotatePages=/None', '-dMaxInlineImageSize=0', '-dDownsampleColorImages=false', '-dDownsampleGrayImages=false', '-dDownsampleMonoImages=false',
+      '--permit-file-read=output.icc', '-sOutputFile=converted.pdf', 'prefix.ps', 'prepared.pdf']);
+    await boundedFile(join(directory, 'converted.pdf'), MAX_PRESS_PDF);
+    await run(python, ['-I', '-c', NORMALIZE_PRESS_BOXES, 'prepared.pdf', 'converted.pdf', 'press.pdf', 'settings.json']);
+    const pdf = await boundedFile(join(directory, 'press.pdf'), MAX_PRESS_PDF);
+    await run(python, ['-I', '-c', INSPECT_PRESS_PDF, 'press.pdf', 'inspection.json', 'settings.json']);
+    const inspection = JSON.parse((await boundedFile(join(directory, 'inspection.json'), MAX_REPORT)).toString());
+    for (const [index, ink] of s.inks.entries()) {
+      if (ink.kind === 'spot' && mapping.matchedVectorColors[index] > 0 && !inspection.spotPlates.includes(ink.name)) throw new Error('Requested spot plate was lost during conversion.');
+    }
+    let validator: { name: string; version: string } | undefined;
+    if (process.env.PRINT_PDFX_VALIDATOR_BIN) {
+      if (!isAbsolute(process.env.PRINT_PDFX_VALIDATOR_BIN)) throw new Error('Validator must be an absolute executable path.');
+      await run(process.env.PRINT_PDFX_VALIDATOR_BIN, [s.standard, 'press.pdf', 'validation.json']);
+      const validation = z.object({ valid: z.literal(true), standard: z.literal(s.standard), sha256: z.literal(sha256(pdf)),
+        name: z.string().min(1).max(120), version: z.string().min(1).max(120) }).strict()
+        .parse(JSON.parse((await boundedFile(join(directory, 'validation.json'), 8192)).toString()));
+      validator = { name: validation.name, version: validation.version };
+    }
+    const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
+      pdfSha256: sha256(pdf), sourcePdfSha256: sha256(source), iccSha256,
+      engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
+      independentPdfXValidation: validator ? 'passed' : 'not-run', ...(validator ? { validator } : {}),
+      limitations: [...(validator ? [] : ['Independent ISO PDF/X validation has not run.']), 'Image TAC, effective image resolution, trapping and artwork bleed coverage require printer preflight.',
+        'Ink limit applies to explicit process swatches; ICC image separation follows the installed profile.', 'Screen RGB previews are not contract proofs.'],
+    };
+    return Buffer.from(JSON.stringify({ pdf: pdf.toString('base64'), report }));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
+export async function executePressPdf(input: Buffer): Promise<Buffer> {
+  const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
+  const artifact = await renderVivliostylePdfLocally(html);
+  const result = await convertPressPdf(Buffer.from(artifact.bytes), settings);
+  return result;
+}
+
+async function boundedFile(path: string, limit: number): Promise<Buffer> {
+  const info = await stat(path);
+  if (!info.isFile() || info.size < 1 || info.size > limit) throw new Error('Invalid press artifact size.');
+  const bytes = await readFile(path);
+  if (bytes.length > limit) throw new Error('Invalid press artifact size.');
+  return bytes;
+}

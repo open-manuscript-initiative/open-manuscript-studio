@@ -63,6 +63,7 @@ runuser -u "$omi_api_user" -- env \
 
 # Do not copy a stale or partial dist after a failed build.
 for file in workers/pdfWorkerServer.js services/epubCheckExecutor.js services/vivliostylePdfRenderer.js services/issuePdfSlice.js \
+  services/pressPdf.js services/pressPdfPython.js \
   security/pdfWorkerEnvironment.js security/pdfWorkerTransport.js \
   security/pdfSubprocess.js; do
   test -s "server/dist/$file"
@@ -78,9 +79,12 @@ id "$omi_api_user"
 
 install -d -o root -g root -m 0755 /opt/omi-pdf-worker
 install -d -o root -g root -m 0755 /opt/omi-pdf-worker/{workers,services,security}
-printf '{"type":"module"}\n' > /opt/omi-pdf-worker/package.json
+if ! test -s /opt/omi-pdf-worker/package.json; then
+  printf '{"type":"module"}\n' > /opt/omi-pdf-worker/package.json
+fi
 chmod 0644 /opt/omi-pdf-worker/package.json
 for file in workers/pdfWorkerServer.js services/epubCheckExecutor.js services/vivliostylePdfRenderer.js services/issuePdfSlice.js \
+  services/pressPdf.js services/pressPdfPython.js \
   security/pdfWorkerEnvironment.js security/pdfWorkerTransport.js \
   security/pdfSubprocess.js; do
   install -o root -g root -m 0644 \
@@ -230,3 +234,12 @@ For EPUB publication transfer, install an official verified EPUBCheck 5.x releas
 ### EPUBCheck 5.4 report schema
 
 The official JSON report exposes `checker.checkerVersion` and `messages[].ID`. A worker built against the incorrect `checker.version` field rejects all reports with HTTP 422. Rebuild and redeploy the corrected worker executor; do not relax sandbox settings. Retest both valid and invalid EPUBs through the actual socket.
+
+## Optional press output
+
+The copied press modules are loaded lazily. Before enabling PDF/X output, follow
+[Press PDF output and ink management](../print-production.md) to install the
+standalone worker's pinned Zod dependency, Ghostscript 10.05+, Python/pypdf,
+approved ICC profiles and checksums. Copying modules alone does not install the
+print tools or constitute press acceptance. Existing PDF/EPUB operations do not
+require the optional press packages.

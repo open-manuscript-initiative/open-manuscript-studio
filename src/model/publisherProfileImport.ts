@@ -1,3 +1,4 @@
+import { validatePrintProductionSettings } from './printProduction';
 import { BUILTIN_PUBLICATION_PROFILES, OMI_PUBLICATION_PROFILE_MODEL } from './publicationProfile';
 import type { ProtectablePublicationProfile } from './publisherProfileProtection';
 import { CITATION_STYLE_IDS, parseCustomCitationStyleId } from './cslRendering';
@@ -84,6 +85,7 @@ export function validatePublisherProfile(value: unknown): ProtectablePublication
     const style = object(profile.publicationStyle, '/publicationStyle');
     const { paragraphStyles: _paragraphStyles, ...requiredStyle } = styleTemplate;
     shape(style, requiredStyle, '/publicationStyle');
+    if (style.printProduction !== undefined) validatePrintProductionSettings(style.printProduction);
     const page = object(style.page, '/publicationStyle/page');
     if (page.facingPages !== undefined && typeof page.facingPages !== 'boolean') fail('/publicationStyle/page/facingPages');
     if (style.overrideAuthorFonts !== undefined && typeof style.overrideAuthorFonts !== 'boolean') fail('/publicationStyle/overrideAuthorFonts');
