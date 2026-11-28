@@ -54,7 +54,13 @@ export interface PublicationArtifactAuthority {
   proofViewableByDefault?: boolean;
 }
 
-export interface PublicationArtifactTarget {
+export interface OmpChapterProofIdentity {
+  chapterId?: number;
+  sourceChapterId?: number | null;
+  chapterPublicationFormatId?: number;
+}
+export interface PublicationArtifactTarget extends OmpChapterProofIdentity {
+  chapterProofFormats?: { id: number; label: string }[];
   protocol: 'omi-publication-artifact/1';
   submissionId: number;
   publicationId: number;
@@ -76,7 +82,7 @@ export interface PublicationArtifactTarget {
   workflowToken?: string;
 }
 
-export interface PublicationArtifactReceipt {
+export interface PublicationArtifactReceipt extends OmpChapterProofIdentity {
   installationId?: string;
   contextId?: number;
   protocol: 'omi-publication-artifact/1';
@@ -99,7 +105,7 @@ export interface PublicationArtifactReceipt {
   published: false;
 }
 
-export interface PublicationArtifactValidation {
+export interface PublicationArtifactValidation extends OmpChapterProofIdentity {
   protocol: 'omi-publication-artifact-validation/1';
   installationId: string;
   contextId: number;
@@ -121,6 +127,9 @@ export type PublicationArtifactRequest = {
   expectedIssueId?: number;
   expectedInstallationId?: string;
   expectedContextId?: number;
+  chapterId?: number;
+  expectedSourceChapterId?: number | null;
+  chapterPublicationFormatId?: number;
 } & (
   | {
       action: 'inspect';
