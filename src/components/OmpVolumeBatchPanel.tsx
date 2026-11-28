@@ -6,6 +6,7 @@ import { ompVolumeMetadataTarget } from '../model/ompVolumeMetadataTarget';
 import { assertOmpPublicationTarget } from '../model/ompPublicationTarget';
 import { preparePublicationArtifact, type PublicationArtifactTarget } from '../services/publicationArtifact';
 import { requestPublicationArtifact, type IntegrationConnection } from '../services/integrationApi';
+import { saveExportBlob } from '../services/exportFileDelivery';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { useTranslation } from '../i18n';
 
@@ -104,7 +105,7 @@ export function OmpVolumeBatchPanel({ connections, disabled, onBusy }: { connect
         <button type="button" disabled={!selected.length || !language || !genre} onClick={() => void prepare()}>{copy[9]}</button>
       </> : null}
       {batch ? <>
-        <ul>{batch.files.map(f => <li key={f.format}>{f.fileName} · {f.byteLength} B · SHA-256: <code>{f.sha256}</code></li>)}</ul>
+        <ul>{batch.files.map(f => <li key={f.format}>{f.fileName} · {f.byteLength} B · SHA-256: <code>{f.sha256}</code> <button type="button" onClick={() => { const file = batch.preview(f.format); void saveExportBlob(file.blob, file.fileName).catch(fail); }}>{uiLocale === 'hu' ? 'Letöltés' : uiLocale === 'de' ? 'Herunterladen' : 'Download'}</button></li>)}</ul>
         <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{copy[10]}</label>
         <button type="button" disabled={!confirmed} onClick={() => void transfer()}>{copy[11]}</button>
       </> : null}
