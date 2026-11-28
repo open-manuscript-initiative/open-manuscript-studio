@@ -4,7 +4,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { createIssuePdfReviewRows, editIssuePdfReviewRow, reviewedIssuePdfRanges, type IssuePdfReviewRow } from '../model/issuePdfReview';
 import { prepareIssuePdfRangePlan, extractReviewedIssuePdfRanges, type IssuePdfRangePlan, type ReviewedIssuePdfArtifact } from '../services/issuePdfRangePlanning';
-import { loadPublicationPublisherIdentity, type PublicationStyle } from '../services/publicationStyleExport';
+import { loadPublicationPublisherIdentity, loadPublicationStyle, type PublicationStyle } from '../services/publicationStyleExport';
 import { publicationLayoutKey } from '../services/styledPublicationArtifact';
 import { saveExportBlob } from '../services/exportFileDelivery';
 import { serializePublicationBuildManifest, publicationBuildManifestFileName } from '../services/publicationBuildManifest';
@@ -22,15 +22,21 @@ export interface ApprovedIssuePdfSet {
   origin: string;
   outputs: readonly ReviewedIssuePdfArtifact[];
 }
-export function IssuePdfRangeReviewPanel({ style, active, onApproved, onBusyChange }: {
-  style: PublicationStyle; active: boolean; onApproved?: (set: ApprovedIssuePdfSet | null) => void; onBusyChange?: (busy: boolean) => void;
+export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onBusyChange }: {
+  style?: PublicationStyle; active: boolean; scope?: 'omp-chapters'; onApproved?: (set: ApprovedIssuePdfSet | null) => void; onBusyChange?: (busy: boolean) => void;
 }) {
   const { locale } = useTranslation();
-  const copy = labels[locale as keyof typeof labels] ?? labels.en;
+  const base = labels[locale as keyof typeof labels] ?? labels.en;
+  const chapterCopy = {
+    hu: { title: 'Önálló OMP-fejezetek PDF-exportja', help: 'A kötet végleges PDF-jében ellenőrizze minden fejezet teljes fizikai oldaltartományát, a jegyzetekkel és hivatkozásokkal együtt. Ne jelöljön olyan oldalt, amely más fejezet szövegét is tartalmazza. Közös oldal esetén módosítsa a tördelést és renderelje újra. A nyomtatott oldalszámok nem változnak. Ez csak helyi export, nem OMP-visszatöltés.', prepare: 'Kötet renderelése és vizsgálata', review: 'A teljes fejezetet ellenőriztem; az oldalak nem tartalmaznak más fejezetet', extract: 'Jóváhagyott fejezet-PDF-ek elkészítése', invalid: 'Minden fejezet tartománya legyen jóváhagyott, sorrendben és átfedésmentesen.', ready: 'Az önálló fejezet-PDF-ek elkészültek.' },
+    en: { title: 'Independent OMP chapter PDFs', help: 'Check each complete chapter physical page range in the final volume PDF, including notes and references. Do not select pages containing another chapter. If chapters share a page, change the layout and render again. Printed page labels remain unchanged. This is local export, not OMP upload.', prepare: 'Render and inspect volume', review: 'I checked the entire chapter and verified that no other chapter shares these pages', extract: 'Build approved chapter PDFs', invalid: 'Approve every chapter range in order without overlaps.', ready: 'Independent chapter PDFs are ready.' },
+    de: { title: 'Eigenständige OMP-Kapitel-PDFs', help: 'Prüfen Sie im endgültigen Band-PDF den vollständigen physischen Seitenbereich jedes Kapitels einschließlich Anmerkungen und Literatur. Wählen Sie keine Seiten mit anderen Kapiteln. Bei gemeinsamen Seiten Layout ändern und erneut rendern. Gedruckte Seitenzahlen bleiben unverändert. Nur lokaler Export, keine OMP-Übertragung.', prepare: 'Band rendern und prüfen', review: 'Gesamtes Kapitel geprüft; keine anderen Kapitel auf diesen Seiten', extract: 'Bestätigte Kapitel-PDFs erstellen', invalid: 'Alle Kapitelbereiche geordnet und überschneidungsfrei bestätigen.', ready: 'Eigenständige Kapitel-PDFs sind bereit.' },
+  };
+  const copy = scope === 'omp-chapters' ? { ...base, ...(chapterCopy[locale as keyof typeof chapterCopy] ?? chapterCopy.en) } : base;
   const manuscript = useStudioStore(state => state.manuscript);
   const latest = useRef({ style, active });
   latest.current = { style, active };
-  const context = () => ({ style: latest.current.style, identity: loadPublicationPublisherIdentity() });
+  const context = () => ({ style: latest.current.style ?? loadPublicationStyle(useStudioStore.getState().manuscript), identity: loadPublicationPublisherIdentity() });
   const [plan, setPlan] = useState<IssuePdfRangePlan>();
   const [origin, setOrigin] = useState('');
   const [rows, setRows] = useState<IssuePdfReviewRow[]>([]);
@@ -38,10 +44,10 @@ export function IssuePdfRangeReviewPanel({ style, active, onApproved, onBusyChan
   const [busy, setBusy] = useState<'prepare' | 'extract' | null>(null);
   const lock = useRef(false);
   const [error, setError] = useState('');
-  const current = !!plan && plan.source === manuscript && plan.layoutKey === publicationLayoutKey(context()) &&
+  const current = !!plan && plan.scope === scope && plan.source === manuscript && plan.layoutKey === publicationLayoutKey(context()) &&
     origin === getStudioApiBaseUrl();
   const assertCurrent = (candidate: IssuePdfRangePlan, server: string) => {
-    if (!latest.current.active || candidate.source !== useStudioStore.getState().manuscript ||
+    if (!latest.current.active || candidate.scope !== scope || candidate.source !== useStudioStore.getState().manuscript ||
         candidate.layoutKey !== publicationLayoutKey(context()) || server !== getStudioApiBaseUrl()) throw new Error(copy.stale);
   };
   let valid = false;
@@ -59,7 +65,7 @@ export function IssuePdfRangeReviewPanel({ style, active, onApproved, onBusyChan
       const source = useStudioStore.getState().manuscript;
       if (source.id !== manuscript.id) throw new Error(copy.stale);
       const server = getStudioApiBaseUrl();
-      const result = await prepareIssuePdfRangePlan(source, context());
+      const result = await prepareIssuePdfRangePlan(source, context(), scope);
       assertCurrent(result, server);
       setOrigin(server);
       setPlan(result); setRows(createIssuePdfReviewRows(result.proposals));
