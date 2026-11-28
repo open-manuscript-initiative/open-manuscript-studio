@@ -3,6 +3,7 @@ import { ompVolumeMetadataTarget } from '../model/ompVolumeMetadataTarget';
 import { assertOmpPublicationTarget, assertOmpPublicationReceipt } from '../model/ompPublicationTarget';
 import { OmpVolumeMetadataPanel } from './OmpVolumeMetadataPanel';
 import { OmpChapterPrintedPagePanel } from './OmpChapterPrintedPagePanel';
+import { OmpVolumeBatchPanel } from './OmpVolumeBatchPanel';
 import { OjsWorkflowStatusPanel } from './OjsWorkflowStatusPanel';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -174,6 +175,7 @@ function PublicationArtifactForm({
     expectedInstallationId: volumeTarget.installationId,
     expectedContextId: volumeTarget.contextId,
   } : {};
+  const [batchBusy, setBatchBusy] = useState(false);
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [connectionId, setConnectionId] = useState('');
   const [submissionId, setSubmissionId] = useState(volumeTarget ? String(volumeTarget.submissionId) : '');
@@ -444,6 +446,7 @@ function PublicationArtifactForm({
         </p>
       ) : null}
 
+      {importedVolume ? (volumeTarget ? <OmpVolumeBatchPanel key={manuscript.id} connections={connections} disabled={busy !== null} onBusy={setBatchBusy} /> : null) : <>
       <fieldset disabled={busy !== null}>
         <label>
           {provider ? platform.connection : tCatalog("/uncataloguedUi/components-publicationartifactpanel/publishing-connection-3c9fa55")}
@@ -688,10 +691,11 @@ function PublicationArtifactForm({
       ) : null}
 
       {error ? <p role="alert">{error}</p> : null}
-      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null} /> : null}
+      </>}
+      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null || batchBusy} /> : null}
       {readOmpVolumeOrigin(manuscript) ? <OmpChapterPrintedPagePanel
         key={`pages:${manuscript.id}`} connections={connections.filter(item => item.providerId === 'omp')}
-        disabled={busy !== null} /> : null}
+        disabled={busy !== null || batchBusy} /> : null}
     </section>
   );
 }
