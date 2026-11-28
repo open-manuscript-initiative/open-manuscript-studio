@@ -16,6 +16,8 @@ Environment=VIVLIOSTYLE_BIN=/usr/local/bin/vivliostyle
 # Use the native Google Chrome Stable .deb executable; the Ubuntu 24.04
 # chromium name typically resolves to the Snap launcher instead.
 Environment=VIVLIOSTYLE_EXECUTABLE_BROWSER=/usr/bin/google-chrome-stable
+# Optional press-output tools and pinned ICC paths; this file contains no API secrets.
+EnvironmentFile=-/etc/omi-pdf-worker/press.env
 Environment=HOME=/tmp
 Environment=XDG_CACHE_HOME=/tmp/.cache
 UMask=0077

@@ -1,0 +1,35 @@
+name: Press PDF and ink production
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  press-production:
+    runs-on: ubuntu-latest
+    # Trixie supplies Ghostscript 10.05+; Ubuntu 24.04's 10.02 is too old for this target.
+    container: debian:trixie-slim
+    timeout-minutes: 15
+    steps:
+      - name: Install isolated print test tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git ghostscript python3-pypdf fonts-urw-base35
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix server ci --ignore-scripts --no-audit --no-fund
+      - name: Check Ubuntu press installer syntax
+        run: bash -n scripts/prepare-press-tools-ubuntu2404.sh
+      - name: Test page formats and portable print settings
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/print-production.test.ts
+      - name: Produce actual PDF/X-4 and PDF/X-1a artifacts with embedded fonts, ICC, boxes and spot plate
+        working-directory: server
+        env:
+          OMI_RUN_PRESS_SMOKE: '1'
+          PRINT_PYTHON_BIN: /usr/bin/python3
+        run: node --import tsx --test src/services/pressPdf.test.ts src/services/pressPdfWorker.test.ts

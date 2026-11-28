@@ -1,3 +1,4 @@
+import { pressRequestSchema, renderPressPdf } from '../services/pressPdf.js';
 import { Router, raw } from 'express';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../security/pdfWorkerTransport.js';
 import { encodeIssuePdfSlice, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
@@ -6,6 +7,7 @@ import { z } from 'zod';
 import { requireSession, type AuthenticatedRequest } from '../middleware/requireSession.js';
 import {
   MAX_VIVLIOSTYLE_HTML_BYTES,
+  validateVivliostyleHtmlInput,
   VivliostylePdfError,
   renderVivliostylePdf,
 } from '../services/vivliostylePdfRenderer.js';
@@ -174,3 +176,20 @@ publicationPdfRouter.post('/inspect/pdf-pages', requireSession,
       response.status(503).json({ error: { code: 'PDF_PAGE_INSPECTION_FAILED', message: 'The isolated worker could not inspect the PDF pages.' } });
     }
   });
+
+// PDF/X conversion remains inside the same network-denied worker and owner quota.
+publicationPdfRouter.post('/render/press', requireSession, async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const parsed = pressRequestSchema.safeParse(request.body);
+  if (!parsed.success || validateVivliostyleHtmlInput(parsed.data.html)) {
+    response.status(400).json({ error: { code: 'INVALID_PRESS_REQUEST', message: 'Invalid print settings or unsafe PDF source.' } }); return;
+  }
+  const owner = (request as AuthenticatedRequest).authUserId;
+  if (!owner) { response.sendStatus(401); return; }
+  try {
+    const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner);
+    response.type('application/json').send(output);
+  } catch {
+    response.status(503).json({ error: { code: 'PRESS_OUTPUT_UNAVAILABLE', message: 'Press PDF could not be produced. Check the isolated worker, pinned printer ICC profile and preflight requirements.' } });
+  }
+});

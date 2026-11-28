@@ -1,7 +1,7 @@
 import { request } from 'node:http';
 import { isAbsolute } from 'node:path';
 
-export type PdfWorkerTask = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check';
+export type PdfWorkerTask = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check' | 'press';
 export const MAX_EPUB_CHECK_BYTES = 32 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 const MAX_RENDER_INPUT_BYTES = 48 * 1024 * 1024;
@@ -50,7 +50,7 @@ export async function dispatchPdfWorkerTask(
     };
     const req = request({
       socketPath,
-      path: task === 'epub-check' ? '/v1/epub-check' : task === 'import' ? '/v1/import' : task === 'slice' ? '/v1/slice' : task === 'page-text' ? '/v1/page-text' : '/v1/render',
+      path: task === 'press' ? '/v1/press' : task === 'epub-check' ? '/v1/epub-check' : task === 'import' ? '/v1/import' : task === 'slice' ? '/v1/slice' : task === 'page-text' ? '/v1/page-text' : '/v1/render',
       method: 'POST',
       headers: {
         'content-type': 'application/octet-stream',

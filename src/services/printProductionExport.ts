@@ -1,0 +1,56 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { getStudioApiBaseUrl } from './studioServer';
+import { createStoreZip, textZipEntry } from './simpleZip';
+import { getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION } from '../model/publicationTemplates';
+import { canonicalPrintSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
+import { loadPublicationStyle, renderStyleBasedHtml } from './publicationStyleExport';
+import { applyPdfInteractionMode } from './exportPdf';
+import type { OmiManuscript } from '../types/omi';
+import type { OmiPublicationProfile } from '../model/publicationProfile';
+
+export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPublicationProfile, settings: PrintProductionSettings): Promise<string> {
+  validatePrintProductionSettings(settings);
+  const original = loadPublicationStyle(manuscript);
+  const applied = getAppliedPublicationTemplate(manuscript);
+  const style = { ...original, page: { ...original.page, bleed: settings.bleedMm, cropMarks: false } };
+  // Renderer makes the actual bleed area. The worker adds marks outside it and
+  // verifies the final boxes; it never invents a bleed by stretching artwork.
+  const source: OmiManuscript = { ...manuscript, extensions: { ...manuscript.extensions,
+    [PUBLICATION_TEMPLATE_EXTENSION]: { version: 1, source: 'document-style', id: 'press-format', name: style.name, ...applied, style },
+  } };
+  return applyPdfInteractionMode(await renderStyleBasedHtml(source, profile, 'print'), 'print', 'publication');
+}
+
+export async function requestPressPackage(html: string, settings: PrintProductionSettings): Promise<{ blob: Blob; rendererVersion: string }> {
+  validatePrintProductionSettings(settings);
+  const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
+  if (isTauri()) {
+    headers.set('X-OMI-Native-Client', '1');
+    const token = globalThis.localStorage?.getItem('omi_native_session_token');
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+  }
+  const response = await fetch(`${getStudioApiBaseUrl()}/api/publication/render/press`, {
+    method: 'POST', headers, credentials: 'include', body: JSON.stringify({ html, settings }),
+  });
+  if (!response.ok) throw new Error('Press PDF could not be produced. Check the printer ICC profile and isolated worker configuration.');
+  const result = await response.json() as { pdf: string; report: {
+    protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
+    engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
+  } };
+  if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
+    || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard
+    || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
+    || !/^[a-f0-9]{64}$/.test(result.report.iccSha256)
+    || !/^10\.\d+\.\d+$/.test(result.report.engine?.version)) throw new Error('Invalid press output report.');
+  validatePrintProductionSettings(result.report.settings);
+  if (canonicalPrintSettings(result.report.settings) !== canonicalPrintSettings(settings)) throw new Error('Press settings mismatch.');
+  const bytes = Uint8Array.from(atob(result.pdf), char => char.charCodeAt(0));
+  if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
+  if (digest !== result.report.pdfSha256) throw new Error('Press PDF digest mismatch.');
+  const archive = createStoreZip([{ name: 'publication.pdf', bytes },
+    textZipEntry('print-report.json', JSON.stringify(result.report, null, 2)),
+    textZipEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
+  ]);
+  return { blob: new Blob([new Uint8Array(archive)], { type: 'application/zip' }), rendererVersion: result.report.engine.version };
+}
