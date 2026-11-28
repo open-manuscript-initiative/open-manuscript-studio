@@ -77,6 +77,8 @@ export interface PublicationArtifactTarget {
 }
 
 export interface PublicationArtifactReceipt {
+  installationId?: string;
+  contextId?: number;
   protocol: 'omi-publication-artifact/1';
   submissionId: number;
   publicationId: number;
@@ -102,6 +104,7 @@ export type PublicationArtifactRequest = {
   submissionId: number;
   expectedIssueId?: number;
   expectedInstallationId?: string;
+  expectedContextId?: number;
 } & (
   | {
       action: 'inspect';
