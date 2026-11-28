@@ -141,6 +141,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   }
   const toc = (sections: typeof context.sections): string => '<ol>' + sections.map(section => {
     const id = sharedProjection ? htmlIdentifier(section.id) : section.id;
+    if (options.splitVolume && targetDocuments.size && !targetDocuments.has('sec-' + id)) throw new Error('Missing EPUB navigation target.');
     return '<li><a href="' + escapeXml(targetDocuments.get('sec-' + id) ?? 'article.xhtml') + '#sec-' + escapeXml(id) + '">' +
       escapeXml(section.title || 'Section') + '</a>' + (section.children.length ? toc(section.children) : '') + '</li>';
   }).join('') + '</ol>';
@@ -152,10 +153,10 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
 
   const matter = manuscript.titleMatter;
   const metadataText = (tag: string, value: string | undefined) => value?.trim() ? '<dc:' + tag + '>' + escapeXml(value.trim()) + '</dc:' + tag + '>' : '';
-  const bookIdentifiers = [matter?.isbn, matter?.electronicIsbn].filter((value): value is string => !!value && /^(?:97[89]\\d{10}|\\d{9}[\\dX])$/i.test(value.replace(/[\\s-]/g, '')));
-  const doi = matter?.doi?.trim().replace(/^https?:\\/\\/(?:dx\\.)?doi\\.org\\//i, '').replace(/^doi:\\s*/i, '');
-  const bookMetadata = [...new Set(bookIdentifiers.map(value => value.replace(/[\\s-]/g, '').toUpperCase()))].map(value => metadataText('identifier', 'urn:isbn:' + value)).join('') +
-    (doi && /^10\\.\\d{4,9}\\/[^\\s<>"']+$/u.test(doi) ? metadataText('identifier', 'https://doi.org/' + doi) : '') +
+  const bookIdentifiers = [matter?.isbn, matter?.electronicIsbn].filter((value): value is string => !!value && /^(?:97[89]\d{10}|\d{9}[\dX])$/i.test(value.replace(/[\s-]/g, '')));
+  const doi = matter?.doi?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
+  const bookMetadata = [...new Set(bookIdentifiers.map(value => value.replace(/[\s-]/g, '').toUpperCase()))].map(value => metadataText('identifier', 'urn:isbn:' + value)).join('') +
+    (doi && /^10\.\d{4,9}\/[^\s<>"']+$/u.test(doi) ? metadataText('identifier', 'https://doi.org/' + doi) : '') +
     metadataText('publisher', matter?.publisherName) + metadataText('description', context.abstract) +
     (matter?.seriesTitle?.trim() ? '<meta property="belongs-to-collection" id="series">' + escapeXml(matter.seriesTitle.trim()) + '</meta><meta refines="#series" property="collection-type">series</meta>' : '');
   const documentManifest = documents.map(item => '<item id="' + item.id + '" href="' + item.href + '" media-type="application/xhtml+xml"/>').join('');
@@ -254,12 +255,12 @@ export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; ti
   const articles = Array.from(original.getElementsByTagName('article'));
   const article = articles[0];
   const direct = article ? Array.from(article.childNodes).filter(node => node.nodeType === 1) : [];
-  const bodies = direct.filter(node => (node as typeof article).getAttribute('class') === 'article-body');
+  const bodies = direct.filter(node => (node as NonNullable<typeof article>).getAttribute('class') === 'article-body');
   if (!article || bodies.length !== 1 || !roots.length || roots.length > 100) throw new Error('Unsupported volume XHTML structure or chapter count.');
   const body = bodies[0]!;
   const sections = Array.from(body.childNodes).filter(node => node.nodeType === 1);
   if (sections.length !== roots.length || sections.some((node, index) => {
-    const element = node as typeof article;
+    const element = node as NonNullable<typeof article>;
     return element.localName !== 'section' || element.getAttribute('id') !== roots[index]!.id;
   })) throw new Error('Volume XHTML chapter boundaries do not match the semantic roots.');
   // Never discard non-whitespace text in containers when partitioning.
