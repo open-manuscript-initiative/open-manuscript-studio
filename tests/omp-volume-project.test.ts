@@ -152,3 +152,42 @@ test('chapter PDF extraction refuses incomplete mappings and whole-manuscript im
   input.sources = [{ chapterExternalId: null, sourceDocument: { kind: 'docx', fileExternalId: '23', paragraphs: [{ text: 'Full book body' }] } }];
   assert.throws(() => requireCompleteOmpChapterMapping(createVolumeFromOmpHandoff(input, 'hu')));
 });
+
+
+import { projectIssueStudyForExport } from '../src/model/issueStudyExport.ts';
+import { getOmpChapterCitation } from '../src/model/ompChapterCitation.ts';
+import { renderHtmlArticle } from '../src/services/exportHtml.ts';
+import { renderJatsArticle } from '../src/services/exportJats.ts';
+
+test('OMP chapter semantic export retains distinct chapter and book citation data, not sibling text or editors', () => {
+  const input = fixture();
+  input.chapters = input.chapters.map(chapter => ({ ...chapter, doi: '10.1234/chapter-' + chapter.externalId }));
+  const source = createVolumeFromOmpHandoff(input, 'hu');
+  const target = requireCompleteOmpChapterMapping(source)[0]!;
+  const before = JSON.stringify(source);
+  const study = projectIssueStudyForExport(source, target.rootSectionId, { scope: 'omp-chapter' });
+  const citation = getOmpChapterCitation(study);
+  assert.equal(citation?.chapterDoi, '10.1234/chapter-11');
+  assert.equal(citation?.bookDoi, '10.1234/book');
+  assert.equal(citation?.bookTitle, 'Kötet');
+  assert.equal(study.agents.length, 1);
+  assert.match(JSON.stringify(study.sections), /Body 21/);
+  assert.doesNotMatch(JSON.stringify(study.sections), /Body 22/);
+  assert.equal(study.extensions?.[OMP_VOLUME_ORIGIN], undefined);
+  const html = renderHtmlArticle(study, resolvePublicationProfile(study)).html;
+  assert.match(html, /name="citation_doi" content="10\.1234\/chapter-11"/);
+  assert.match(html, /name="omi-book-doi" content="10\.1234\/book"/);
+  assert.doesNotMatch(html, /citation_journal_title|chapter-12|Body 22/);
+  const jats = renderJatsArticle(study, resolvePublicationProfile(study)).xml;
+  assert.match(jats, /<meta-name>omi-chapter-doi<\/meta-name><meta-value>10\.1234\/chapter-11<\/meta-value>/);
+  assert.match(jats, /<meta-name>omi-book-doi<\/meta-name><meta-value>10\.1234\/book<\/meta-value>/);
+  assert.doesNotMatch(jats, /chapter-12|Body 22/);
+  assert.equal(JSON.stringify(source), before);
+});
+test('chapter export refuses a reused book DOI rather than misidentifying a chapter', () => {
+  const input = fixture();
+  input.chapters = input.chapters.map(chapter => ({ ...chapter, doi: input.doi }));
+  const source = createVolumeFromOmpHandoff(input, 'hu');
+  const target = requireCompleteOmpChapterMapping(source)[0]!;
+  assert.throws(() => projectIssueStudyForExport(source, target.rootSectionId, { scope: 'omp-chapter' }), /DOI/);
+});
