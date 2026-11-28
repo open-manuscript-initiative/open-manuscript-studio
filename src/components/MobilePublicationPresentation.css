@@ -1,0 +1,22 @@
+.mobile-publication-presentation {
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+}
+.mobile-publication-presentation > header h4,
+.mobile-publication-presentation > header p,
+.mobile-publication-print-help { margin: 0; }
+.mobile-publication-presentation-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.mobile-publication-presentation-actions button { min-height: 44px; }
+.mobile-publication-presentation > iframe {
+  display: block;
+  flex: 1 0 320px;
+  width: 100%;
+  min-height: 320px;
+  border: 0;
+  background: #fff;
+}

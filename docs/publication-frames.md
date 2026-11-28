@@ -2,8 +2,7 @@
 
 Open **Manuscript menu → Publishing → Publication editor → Frames and page styles**.
 The frame inspector expands alongside the structured print/HTML content editor. On desktop, add
-text frames or graphic frames; native mobile and narrow screens show a read-only
-preview of the same layout.
+text frames or graphic frames. Native Android/iOS and mobile browsers instead open a separate read-only, responsive publication presentation: the desktop canvas, frame inspector, and pagination editor are not mounted. Exact print layout is available by explicitly saving a server-rendered PDF.
 
 ## Text and graphic frames
 

@@ -83,7 +83,7 @@ import { NewDocumentActions } from './NewDocumentActions';
 import { OjsAssignmentPanel } from './OjsAssignmentPanel';
 import { PropertiesPanel } from './PropertiesPanel';
 import { PublicationProfilePanel } from './PublicationProfilePanel';
-import { PublicationStyleEditor } from './PublicationStyleEditor';
+import { PublicationWorkspaceEntry as PublicationStyleEditor } from './PublicationWorkspaceEntry';
 import { ProfileSavedDocumentsSection } from './ProfileSavedDocumentsSection';
 import { ReferencesPanel } from './ReferencesPanel';
 import { SectionNumberingControl } from './SectionNumberingControl';
