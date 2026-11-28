@@ -15,7 +15,7 @@ import {
 } from '../src/model/publisherExportStyle.ts';
 import { resolvePublicationProfile } from '../src/model/publicationProfile.ts';
 import { buildDocxExport } from '../src/services/exportDocx.ts';
-import { buildEpubExport } from '../src/services/exportEpub.ts';
+import { buildEpubExport, splitVolumeXhtml } from '../src/services/exportEpub.ts';
 import { buildPdfPrintDocument, pdfDocumentTitle } from '../src/services/exportPdf.ts';
 import { buildPublisherHtmlPackage } from '../src/services/exportPublisherHtmlPackage.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
@@ -493,4 +493,20 @@ test('EPUB shared scholarly projection preserves public notes, formatting and ne
   assert.match(nav, /article\.xhtml#sec-nested-epub/);
   assert.ok(!result.semanticLosses.some(loss => loss.code === 'epub-semantic-projection-fallback'));
   assert.ok(!result.semanticLosses.some(loss => loss.code === 'note-not-preserved' && loss.targetId === 'public-note'));
+});
+
+
+test('volume EPUB splits semantic roots without losing cross-document note and reference links', () => {
+  const xhtml = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Book</title></head><body><article><header><h1>Book</h1></header><div class="article-body"><section id="sec-one"><p id="ref-one"><a href="#note-one">1</a> <a href="#sec-two">See two</a></p></section><section id="sec-two"><p>Second chapter</p></section></div><section id="notes"><ol><li id="note-one">Note <a href="#ref-one">Back</a></li></ol></section></article></body></html>';
+  const roots = [{ id: 'sec-one', title: 'One' }, { id: 'sec-two', title: 'Two' }];
+  const result = splitVolumeXhtml(xhtml, roots, 'hu', 'Book');
+  assert.deepEqual(result.documents.map(d => d.href), ['article.xhtml', 'chapter-1.xhtml', 'chapter-2.xhtml', 'back.xhtml']);
+  assert.equal(result.targets.get('note-one'), 'back.xhtml');
+  assert.match(result.documents[1]!.xhtml, /href="back\.xhtml#note-one"/);
+  assert.match(result.documents[1]!.xhtml, /href="chapter-2\.xhtml#sec-two"/);
+  assert.match(result.documents[3]!.xhtml, /href="chapter-1\.xhtml#ref-one"/);
+  assert.doesNotMatch(result.documents[1]!.xhtml, /Second chapter/);
+  assert.throws(() => splitVolumeXhtml(xhtml.replace('#note-one', '#missing'), roots, 'hu', 'Book'), /Unresolved/);
+  assert.throws(() => splitVolumeXhtml(xhtml, roots.slice(0, 1), 'hu', 'Book'), /boundaries/);
+  assert.throws(() => splitVolumeXhtml(xhtml.replace('id="note-one"', 'id="sec-two"'), roots, 'hu', 'Book'), /Ambiguous/);
 });
