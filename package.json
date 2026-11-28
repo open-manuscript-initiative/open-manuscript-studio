@@ -1,6 +1,6 @@
 {
   "name": "open-manuscript-studio",
-  "version": "1.0.0-rc.5",
+  "version": "1.0.0-rc.6",
   "private": false,
   "type": "module",
   "description": "Reference implementation of the Open Manuscript Initiative Studio.",
