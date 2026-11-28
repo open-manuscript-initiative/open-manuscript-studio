@@ -50,6 +50,7 @@ const publicationArtifactSchema = z.object({
   expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   expectedIssueId: z.number().int().positive().optional(),
   expectedInstallationId: z.string().min(1).max(255).optional(),
+  expectedContextId: z.number().int().positive().optional(),
 });
 
 directSubmissionRouter.post('/integrations/connections/:connectionId/publication-artifact', requireSession, async (request: AuthenticatedRequest, response) => {
@@ -62,6 +63,11 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   }
 
   const data = body.data;
+  if (data.expectedContextId !== undefined && (!data.expectedInstallationId || !data.publicationId ||
+      (data.action === 'transfer' && !data.expectedWorkflowToken))) {
+    response.status(400).json({ error: { message: 'An exact OMP installation, press, publication and inspected workflow token are required.' } });
+    return;
+  }
   if (data.expectedIssueId !== undefined && (!data.expectedInstallationId || !data.publicationId ||
       (data.action === 'transfer' && !data.expectedWorkflowToken))) {
     response.status(400).json({ error: { message: 'An exact installation, issue, publication and inspected workflow token are required for issue transfer.' } });
@@ -107,6 +113,11 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       return;
     }
 
+    if ((data.expectedContextId !== undefined && (connection.providerId !== 'omp' || data.expectedIssueId !== undefined)) ||
+        (connection.providerId === 'omp' && data.expectedInstallationId !== undefined && data.expectedContextId === undefined)) {
+      response.status(400).json({ error: { message: 'Exact volume transfer requires an OMP connection and press identity.' } });
+      return;
+    }
     if (data.expectedIssueId !== undefined && connection.providerId !== 'ojs') {
       response.status(400).json({ error: { message: 'Planned issue transfer requires an OJS connection.' } });
       return;
@@ -171,6 +182,17 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       );
     }
 
+    if (data.expectedContextId !== undefined && (result.contextId !== data.expectedContextId ||
+        result.installationId !== data.expectedInstallationId || result.publicationId !== data.publicationId ||
+        result.published !== false ||
+        (data.action === 'inspect' && (typeof result.workflowToken !== 'string' || !/^[a-f0-9]{64}$/.test(result.workflowToken))) ||
+        (data.action === 'transfer' && (result.format !== data.format || result.provenanceVerified !== true ||
+          result.buildId !== data.build?.id || result.sha256 !== record(record(data.build?.output).digest).value ||
+          result.artifactFileName !== data.fileName || !Number.isSafeInteger(result.publicationFormatId) ||
+          Number(result.publicationFormatId) < 1 || !Number.isSafeInteger(result.submissionFileId) || Number(result.submissionFileId) < 1 ||
+          (result.unchanged !== true && (result.formatApproved !== false || result.formatAvailable !== false || result.proofViewable !== false)))))) {
+      throw new Error('OMP returned a different or unsupported volume transfer result. Inspect the destination before retrying.');
+    }
     if (data.expectedIssueId !== undefined && (result.issueId !== data.expectedIssueId ||
         result.publicationId !== data.publicationId ||
         (data.action === 'inspect' && result.installationId !== data.expectedInstallationId))) {
