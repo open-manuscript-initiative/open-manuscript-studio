@@ -99,6 +99,22 @@ export interface PublicationArtifactReceipt {
   published: false;
 }
 
+export interface PublicationArtifactValidation {
+  protocol: 'omi-publication-artifact-validation/1';
+  installationId: string;
+  contextId: number;
+  submissionId: number;
+  publicationId: number;
+  workflowToken: string;
+  format: PublicationArtifactFormat;
+  mediaType: string;
+  artifactFileName: string;
+  sha256: string;
+  buildId: string;
+  validated: true;
+  published: false;
+}
+
 export type PublicationArtifactRequest = {
   manuscriptId: string;
   submissionId: number;
@@ -122,6 +138,18 @@ export type PublicationArtifactRequest = {
       build: OmiPublicationBuild;
       confirmed: true;
       expectedWorkflowToken?: string;
+    }
+  | {
+      action: 'validate';
+      publicationId: number;
+      locale: string;
+      genreId: number;
+      format: PublicationArtifactFormat;
+      mediaType: string;
+      fileName: string;
+      artifactBase64: string;
+      build: OmiPublicationBuild;
+      expectedWorkflowToken: string;
     }
 );
 
