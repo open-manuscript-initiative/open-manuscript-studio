@@ -164,6 +164,24 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         return;
       }
     }
+    // Older OMP plugins ignore unknown request fields. Never send a proof to
+    // them before an independently verified, matching native inspection.
+    if (data.action === 'transfer' && data.expectedContextId !== undefined) {
+      const inspected = record(await nativeClient(baseUrl, credential.apiKey)(
+        'POST', 'omi-integration/publication-artifact', {
+          action: 'inspect', manuscriptId: data.manuscriptId,
+          submissionId: data.submissionId, publicationId: data.publicationId,
+          expectedInstallationId: data.expectedInstallationId, expectedContextId: data.expectedContextId,
+        },
+      ));
+      if (inspected.protocol !== 'omi-publication-artifact/1' || inspected.published !== false ||
+          inspected.submissionId !== data.submissionId || inspected.publicationId !== data.publicationId ||
+          inspected.installationId !== data.expectedInstallationId || inspected.contextId !== data.expectedContextId ||
+          inspected.workflowToken !== data.expectedWorkflowToken) {
+        response.status(409).json({ error: { message: 'The native OMP publication target changed or does not support bound transfer. No proof was sent.' } });
+        return;
+      }
+    }
     const result = record(
       await nativeClient(baseUrl, credential.apiKey)(
         'POST',
