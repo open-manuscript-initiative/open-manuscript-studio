@@ -6,6 +6,9 @@ import { publicationSemanticLossDiagnostics, semanticLossWarnings, type Publicat
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
 import { contributorNameParts } from '../model/contributorName';
 import { buildPublicationRenderingContext } from '../model/publicationRendering';
+import { getPublicationMatter } from '../model/publicationMatter';
+import { sha256Hex } from '../model/assets';
+import { getAssetPayload } from './assetRepository';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import type { OmiBlock, OmiManuscript } from '../types/omi';
@@ -19,21 +22,32 @@ export interface EpubExportResult {
   warnings: string[];
 }
 
-export const OMI_EPUB_PUBLICATION_RENDERER_VERSION = '0.2.0' as const;
+export const OMI_EPUB_PUBLICATION_RENDERER_VERSION = '0.3.0' as const;
+interface EpubCover { bytes: Uint8Array; mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; alt: string }
 
 /** Resolve only referenced, integrity-checked portable images; no remote fetch. */
 export async function buildEpubPublicationExport(manuscript: OmiManuscript, assetOwnerId = manuscript.id): Promise<EpubExportResult> {
   const rendered = renderHtmlArticle(manuscript, undefined, { publicationMatter: false });
   if (!rendered.validForExport) throw new Error(rendered.diagnostics.filter(item => item.severity === 'error').map(item => item.message).join('\n'));
   const html = await inlinePublicationArtifactImages(rendered.html, manuscript, 32 * 1024 * 1024, false, assetOwnerId);
-  const result = buildEpubExport(manuscript, { html, splitVolume: getDocumentStructureProfile(manuscript).kind === 'volume' });
+  const volume = getDocumentStructureProfile(manuscript).kind === 'volume';
+  let cover: EpubCover | undefined;
+  const front = volume ? getPublicationMatter(manuscript)?.pages.find(page => page.kind === 'front-cover' && page.enabled) : undefined;
+  if (front?.image) {
+    const asset = manuscript.assets?.find(item => item.id === front.image!.assetId);
+    if (!asset || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(asset.mediaType)) throw new Error('EPUB cover requires an imported raster image.');
+    const bytes = await getAssetPayload(assetOwnerId, asset.id);
+    if (!bytes || bytes.length !== asset.size || bytes.length > 16 * 1024 * 1024 || await sha256Hex(bytes) !== asset.checksum.value.toLowerCase()) throw new Error('EPUB cover image integrity check failed.');
+    cover = { bytes, mediaType: asset.mediaType as EpubCover['mediaType'], alt: front.image.alt || manuscript.title };
+  }
+  const result = buildEpubExport(manuscript, { html, splitVolume: volume, cover });
   const blocking = result.semanticLosses.filter(loss => ['epub-semantic-projection-fallback', 'epub-image-unavailable', 'epub-unsupported-content', 'note-not-preserved'].includes(loss.code));
   if (blocking.length) throw new Error(blocking.map(loss => loss.message).join('\n'));
   if (result.bytes.byteLength > 32 * 1024 * 1024) throw new Error('EPUB exceeds the 32 MiB publication transfer limit.');
   return result;
 }
 
-export function buildEpubExport(manuscript: OmiManuscript, options: { html?: string; splitVolume?: boolean } = {}): EpubExportResult {
+export function buildEpubExport(manuscript: OmiManuscript, options: { html?: string; splitVolume?: boolean; cover?: EpubCover } = {}): EpubExportResult {
   manuscript = publicPublicationManuscript(manuscript);
   let semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'EPUB');
   const profile = resolvePublicationProfile(manuscript);
@@ -139,6 +153,17 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     documents = split.documents;
     for (const [id, href] of split.targets) targetDocuments.set(id, href);
   }
+  if (options.cover) {
+    const cover = options.cover;
+    const id = 'image-' + (extraEntries.length + 1);
+    const extension = cover.mediaType === 'image/jpeg' ? 'jpg' : cover.mediaType.slice(6);
+    const href = 'images/' + id + '.' + extension;
+    extraEntries.push({ name: 'EPUB/' + href, bytes: new Uint8Array(cover.bytes) });
+    extraManifest.push('<item id="' + id + '" href="' + href + '" media-type="' + cover.mediaType + '" properties="cover-image"/>');
+    const front = documents[0]!;
+    front.xhtml = front.xhtml.replace(/<body(?:\s[^>]*)?>/, tag => tag + '<figure class="epub-cover"><img src="' + href + '" alt="' + escapeXml(cover.alt) + '"/></figure>');
+    if (!front.xhtml.includes('src="' + href + '"')) throw new Error('Cannot insert EPUB cover into front matter.');
+  }
   const toc = (sections: typeof context.sections): string => '<ol>' + sections.map(section => {
     const id = sharedProjection ? htmlIdentifier(section.id) : section.id;
     if (options.splitVolume && targetDocuments.size && !targetDocuments.has('sec-' + id)) throw new Error('Missing EPUB navigation target.');
@@ -166,7 +191,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
 
   const container = `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`;
-  const css = `body{font-family:serif;line-height:1.5;max-width:42em;margin:0 auto;padding:1.5em}h1,h2,h3,h4,h5,h6{line-height:1.2}.subtitle{font-size:1.15em}.authors{font-style:italic}.author-given-name,.author-family-name,.author-literal-name{font:inherit}.abstract{margin:1.5em 0}.keywords{margin-bottom:2em}section{margin-top:1.75em}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid currentColor;padding:.25em}figure{margin:1em 0}figcaption{font-size:.9em}.note-ref{font-size:.8em}`;
+  const css = `body{font-family:serif;line-height:1.5;max-width:42em;margin:0 auto;padding:1.5em}h1,h2,h3,h4,h5,h6{line-height:1.2}.subtitle{font-size:1.15em}.authors{font-style:italic}.author-given-name,.author-family-name,.author-literal-name{font:inherit}.abstract{margin:1.5em 0}.keywords{margin-bottom:2em}section{margin-top:1.75em}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid currentColor;padding:.25em}figure{margin:1em 0}.epub-cover{text-align:center;break-after:page}figcaption{font-size:.9em}.note-ref{font-size:.8em}`;
 
   const entries = [
     textZipEntry('mimetype', 'application/epub+zip'),
