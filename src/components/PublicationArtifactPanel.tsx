@@ -4,8 +4,9 @@ import { assertOmpPublicationTarget, assertOmpPublicationReceipt } from '../mode
 import { OmpVolumeMetadataPanel } from './OmpVolumeMetadataPanel';
 import { OmpChapterPrintedPagePanel } from './OmpChapterPrintedPagePanel';
 import { OmpVolumeBatchPanel } from './OmpVolumeBatchPanel';
-import { IssuePdfRangeReviewPanel } from './IssuePdfRangeReviewPanel';
-import { OmpChapterStructuredExportPanel } from './OmpChapterStructuredExportPanel';
+import { IssuePdfRangeReviewPanel, type ApprovedIssuePdfSet } from './IssuePdfRangeReviewPanel';
+import { OmpChapterStructuredExportPanel, type PreparedOmpChapterStructuredSet } from './OmpChapterStructuredExportPanel';
+import { OmpChapterProofPanel } from './OmpChapterProofPanel';
 import { OjsWorkflowStatusPanel } from './OjsWorkflowStatusPanel';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -180,6 +181,9 @@ function PublicationArtifactForm({
   const [batchBusy, setBatchBusy] = useState(false);
   const [chapterPdfBusy, setChapterPdfBusy] = useState(false);
   const [chapterStructuredBusy, setChapterStructuredBusy] = useState(false);
+  const [chapterProofBusy, setChapterProofBusy] = useState(false);
+  const [chapterPdfSet, setChapterPdfSet] = useState<ApprovedIssuePdfSet | null>(null);
+  const [chapterStructuredSet, setChapterStructuredSet] = useState<PreparedOmpChapterStructuredSet>();
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [connectionId, setConnectionId] = useState('');
   const [submissionId, setSubmissionId] = useState(volumeTarget ? String(volumeTarget.submissionId) : '');
@@ -450,7 +454,7 @@ function PublicationArtifactForm({
         </p>
       ) : null}
 
-      {importedVolume ? (volumeTarget ? <OmpVolumeBatchPanel key={manuscript.id} connections={connections} disabled={busy !== null || chapterPdfBusy || chapterStructuredBusy} onBusy={setBatchBusy} /> : null) : <>
+      {importedVolume ? (volumeTarget ? <OmpVolumeBatchPanel key={manuscript.id} connections={connections} disabled={busy !== null || chapterPdfBusy || chapterStructuredBusy || chapterProofBusy} onBusy={setBatchBusy} /> : null) : <>
       <fieldset disabled={busy !== null}>
         <label>
           {provider ? platform.connection : tCatalog("/uncataloguedUi/components-publicationartifactpanel/publishing-connection-3c9fa55")}
@@ -697,13 +701,16 @@ function PublicationArtifactForm({
       {error ? <p role="alert">{error}</p> : null}
       </>}
       {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
-        <fieldset disabled={busy !== null || batchBusy || chapterStructuredBusy}><IssuePdfRangeReviewPanel key={`chapter-pdf:${manuscript.id}`} scope="omp-chapters" active={busy === null && !batchBusy && !chapterStructuredBusy} onBusyChange={setChapterPdfBusy} /></fieldset> : null}
+        <fieldset disabled={busy !== null || batchBusy || chapterStructuredBusy || chapterProofBusy}><IssuePdfRangeReviewPanel key={`chapter-pdf:${manuscript.id}`} scope="omp-chapters" active={busy === null && !batchBusy && !chapterStructuredBusy && !chapterProofBusy} onBusyChange={setChapterPdfBusy} onApproved={setChapterPdfSet} /></fieldset> : null}
       {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
-        <OmpChapterStructuredExportPanel key={`chapter-structured:${manuscript.id}`} disabled={busy !== null || batchBusy || chapterPdfBusy} onBusy={setChapterStructuredBusy} /> : null}
-      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy} /> : null}
+        <OmpChapterStructuredExportPanel key={`chapter-structured:${manuscript.id}`} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterProofBusy} onBusy={setChapterStructuredBusy} onPrepared={setChapterStructuredSet} /> : null}
+      {volumeTarget && (readOmpVolumeOrigin(manuscript) as { mode?: string })?.mode === 'chapters' ?
+        <OmpChapterProofPanel key={`chapter-proof:${manuscript.id}`} pdfSet={chapterPdfSet} structuredSet={chapterStructuredSet}
+          connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy} onBusy={setChapterProofBusy} /> : null}
+      {readOmpVolumeOrigin(manuscript) ? <OmpVolumeMetadataPanel key={`metadata:${manuscript.id}`} connections={connections} disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy || chapterProofBusy} /> : null}
       {readOmpVolumeOrigin(manuscript) ? <OmpChapterPrintedPagePanel
         key={`pages:${manuscript.id}`} connections={connections.filter(item => item.providerId === 'omp')}
-        disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy} /> : null}
+        disabled={busy !== null || batchBusy || chapterPdfBusy || chapterStructuredBusy || chapterProofBusy} /> : null}
     </section>
   );
 }
