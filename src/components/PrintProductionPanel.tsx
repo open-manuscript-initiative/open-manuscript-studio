@@ -1,5 +1,5 @@
 import './PrintProductionPanel.css';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
@@ -13,9 +13,16 @@ import { buildPressHtml, requestPressPackage, type PreparedPressPackage } from '
 import type { OmiManuscript } from '../types/omi';
 import type { PublicationArtifactSidecarInput } from '../services/publicationBuildSidecar';
 
-const PressPdfViewer = lazy(() => import('./PressPdfViewer').catch(() => ({
-  default: ({ locale }: { pdf: Blob; locale: string }) => <p role="alert">{printProductionCopy(locale).pdfViewFailed}</p>,
-})));
+type PressViewer = typeof import('./PressPdfViewer').default;
+// Begin loading the code before a potentially multi-minute server job. A
+// deployment may replace an unloaded hashed chunk while the request is active.
+let pressViewerModule: Promise<PressViewer> | undefined;
+function loadPressViewer(): Promise<PressViewer> {
+  return pressViewerModule ??= import('./PressPdfViewer').then(module => module.default).catch(error => {
+    pressViewerModule = undefined;
+    throw error;
+  });
+}
 
 export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   disabled: boolean; busy: boolean; onBusy: (busy: boolean) => void;
@@ -30,6 +37,19 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   const screening = settings.screening ?? printScreeningForMethod('printer-default');
   const [error, setError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [Viewer, setViewer] = useState<PressViewer | null>(null);
+  const [viewerLoadFailed, setViewerLoadFailed] = useState(false);
+  useEffect(() => {
+    if (!dialogOpen) return;
+    let disposed = false;
+    setViewerLoadFailed(false);
+    void loadPressViewer().then(component => {
+      if (!disposed) setViewer(() => component);
+    }, () => {
+      if (!disposed) setViewerLoadFailed(true);
+    });
+    return () => { disposed = true; };
+  }, [dialogOpen]);
   const [phase, setPhase] = useState<'source' | 'worker' | 'ready' | 'error'>('source');
   const [review, setReview] = useState<{
     source: OmiManuscript; context: string; candidate: OmiManuscript; html: string; result: PreparedPressPackage;
@@ -240,7 +260,9 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       <h5>{c.reviewTitle}</h5>
       <p>{c.exactPreview}</p>
       {pdfUrl && <>
-        <Suspense fallback={<p role="status">{c.loadingPdf}</p>}><PressPdfViewer pdf={review.result.pdf} locale={locale} /></Suspense>
+        {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} />
+          : viewerLoadFailed ? <p role="alert">{c.pdfViewerLoadFailed}</p>
+          : <p role="status">{c.loadingPdf}</p>}
         <a href={pdfUrl} target="_blank" rel="noopener noreferrer">{c.openPdf}</a>
         <a href={pdfUrl} download="publication.pdf">{c.downloadProof}</a>
       </>}

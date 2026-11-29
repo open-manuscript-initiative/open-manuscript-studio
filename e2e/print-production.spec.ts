@@ -6,7 +6,7 @@ import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
   test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
 
-// Valid one-page transport specimen. Actual ICC conversion remains in the worker tool tests.
+// Valid two-page transport specimen. Actual ICC conversion remains in the worker tool tests.
 function previewPdf() {
   const blue = '0 0 1 rg 40 475 120 80 re f';
   const red = '1 0 0 rg 40 475 120 80 re f';
@@ -40,13 +40,12 @@ async function savedState(page: Page) {
     return JSON.stringify(useStudioStore.getState().manuscript);
   });
 }
-function reply(settings: Record<string, unknown>, badDigest = false) {
-  const pdf = previewPdf();
+function reply(settings: Record<string, unknown>, badDigest = false, pdf = previewPdf(), pageCount = 2) {
   return {pdf:pdf.toString('base64'),report:{protocol:'omi-press-pdf/1',
     pdfSha256:badDigest ? '0'.repeat(64) : createHash('sha256').update(pdf).digest('hex'),
     iccSha256:'a'.repeat(64),standard:settings.standard,settings:Object.fromEntries(Object.entries(settings).reverse()),
     engine:{version:'10.05.1'},structuralChecks:'passed',independentPdfXValidation:'not-run',
-    pages:[{trimMm:[148,210],bleedMm:3},{trimMm:[148,210],bleedMm:3}],embeddedFontCount:1,spotPlates:['OMI Red'],
+    pages:Array.from({length:pageCount}, () => ({trimMm:[148,210],bleedMm:3})),embeddedFontCount:1,spotPlates:['OMI Red'],
   }};
 }
 for (const badDigest of [false,true]) {
@@ -272,4 +271,59 @@ test('ink previews follow RGB selection, manual CMYK and per-ink reset through p
   await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Review press output',exact:true}).locator('canvas')).toHaveAttribute('data-rendered','true');
   expect(requests).toBe(1);
+});
+
+// Exercise a long proof with one canvas and real PDF.js page navigation; this
+// is a client fixture, not an assertion about the Ghostscript render duration.
+function longPreviewPdf(count: number) {
+  const kids = Array.from({length:count}, (_, i) => (3 + 2*i) + ' 0 R').join(' ');
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [' + kids + '] /Count ' + count + ' >>'];
+  for (let i=0; i<count; i++) {
+    const drawing = (i%2 ? '1 0 0' : '0 0 1') + ' rg 40 475 120 80 re f';
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Resources << >> /Contents ' + (4+2*i) + ' 0 R >>');
+    objects.push('<< /Length ' + drawing.length + ' >>\nstream\n' + drawing + '\nendstream');
+  }
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((object,i) => { offsets.push(Buffer.byteLength(pdf)); pdf += (i+1) + ' 0 obj\n' + object + '\nendobj\n'; });
+  const xref = Buffer.byteLength(pdf);
+  pdf += 'xref\n0 ' + offsets.length + '\n0000000000 65535 f \n' + offsets.slice(1).map(n => String(n).padStart(10,'0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  return Buffer.from(pdf);
+}
+
+test('long proof loads viewer during generation and renders the final page in one canvas', async ({page}) => {
+  const {group}=await openPanel(page);
+  const pdf=longPreviewPdf(150);
+  let release!: () => void;
+  const held=new Promise<void>(resolve => { release=resolve; });
+  await page.route('**/api/publication/render/press',async route => {
+    await held;
+    await route.fulfill({json:reply(route.request().postDataJSON().settings,false,pdf,150)});
+  });
+  const moduleRequest=page.waitForRequest(request => /\/PressPdfViewer(?:\.tsx|-[^/]+\.js)(?:\?|$)/.test(request.url()));
+  try {
+    await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+    await moduleRequest;
+  } finally { release(); }
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  await dialog.getByRole('spinbutton',{name:'PDF page',exact:true}).fill('150');
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  await expect(dialog.locator('canvas')).toHaveCount(1);
+  await expect(dialog.locator('canvas')).toHaveAttribute('aria-label', /150$/);
+  await expect(dialog.getByRole('button',{name:'Next page',exact:true})).toBeDisabled();
+  await expect(dialog.getByRole('link',{name:'Download preview PDF',exact:true})).toBeVisible();
+});
+
+test('viewer module failure preserves the completed proof download and reports a distinct error', async ({page}) => {
+  const {group}=await openPanel(page);
+  await page.route(/\/PressPdfViewer(?:\.tsx|-[^/]+\.js)(?:\?|$)/, route => route.abort());
+  await page.route('**/api/publication/render/press',route => route.fulfill({json:reply(route.request().postDataJSON().settings)}));
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.getByRole('alert')).toContainText('PRESS_VIEWER_LOAD_FAILED');
+  const url=await dialog.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href');
+  const bytes=await page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),url);
+  expect(Buffer.from(bytes)).toEqual(previewPdf());
+  await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
 });
