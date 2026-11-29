@@ -92,3 +92,27 @@ for (const runtime of ['desktop', 'mobile-web', 'android'] as const) {
     await expect(page.locator('.omi-note-editor-card')).toBeVisible();
   });
 }
+
+for (const runtime of ['desktop', 'mobile-web', 'android'] as const) {
+  test(runtime + ' keeps the main menu and editor controls on one row', async ({ page }) => {
+    if (runtime === 'android') await installMockAndroidRuntime(page);
+    if (runtime === 'desktop') {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await installMockStudioApi(page);
+      await signInToStudio(page);
+      await page.getByRole('button', { name: /^New OMI study/ }).click();
+    } else await openMobileManuscript(page);
+    const header = page.locator(runtime === 'android' ? '.mobile-header' : '.focus-header-top-row');
+    const menu = header.getByRole('button', { name: 'Manuscript menu', exact: true });
+    const note = header.locator('.focus-insert-note-button');
+    const first = await menu.boundingBox();
+    const second = await note.boundingBox();
+    expect(first).not.toBeNull(); expect(second).not.toBeNull();
+    expect(Math.abs(first!.y + first!.height / 2 - second!.y - second!.height / 2)).toBeLessThanOrEqual(5);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await header.locator('.focus-insert-menu-trigger').click();
+    await expect(page.locator('.focus-insert-menu-popover')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.focus-insert-menu-popover')).toHaveCount(0);
+  });
+}
