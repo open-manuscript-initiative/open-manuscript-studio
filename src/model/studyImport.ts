@@ -62,7 +62,12 @@ export function mergeOmiDocumentAsStudy(
   const nextId = () => uniqueId(createId, usedIds);
   const rootSectionId = nextId();
   const payload = importPayload(source);
+  const title = normalizedStudyTitle(source.title, options.sourceFileName);
+  const opening = existingStudyOpening(source, title);
   const idMap = new Map<string, string>([[source.id, rootSectionId]]);
+  // Reuse the opening section as the study root instead of inserting a
+  // second title. Both original identities now resolve to that same root.
+  if (opening) idMap.set(opening.section.id, rootSectionId);
 
   collectDeclaredIds(payload).forEach((sourceId) => {
     if (!idMap.has(sourceId)) idMap.set(sourceId, nextId());
@@ -73,11 +78,16 @@ export function mergeOmiDocumentAsStudy(
     ...section,
     blocks: remapStructuredBlockContent(section.blocks, idMap),
   }));
-  const title = normalizedStudyTitle(source.title, options.sourceFileName);
+  const openingSection = opening ? remapped.sections[0] : undefined;
+  const rootTitle = opening?.title ?? title;
+  const rootBlocks = openingSection?.blocks ?? [];
   const root: OmiSection = {
+    ...(openingSection ? withParentSectionId(openingSection, undefined) : {}),
     id: rootSectionId,
-    title,
-    blocks: [createSectionHeadingBlock(title, 1, nextId())],
+    title: rootTitle,
+    blocks: opening?.useFirstBlock && rootBlocks[0]
+      ? [asStudyHeading(rootBlocks[0], rootTitle), ...rootBlocks.slice(1)]
+      : [createSectionHeadingBlock(rootTitle, 1, nextId()), ...rootBlocks],
     studyMetadata: {
       ...studyMetadata(source, title, options),
       bibliographyAdditionalRecordIds: (source.bibliographyAdditionalRecordIds ?? []).flatMap(id => {
@@ -96,7 +106,7 @@ export function mergeOmiDocumentAsStudy(
   }
 
   const importedSectionIds = new Set(remapped.sections.map((section) => section.id));
-  const nestedSections = remapped.sections.map((section) => {
+  const nestedSections = remapped.sections.filter(section => section.id !== rootSectionId).map((section) => {
     const parentId = getParentSectionId(section);
     return withParentSectionId(
       section,
@@ -232,6 +242,61 @@ function normalizedStudyTitle(title: string, fileName?: string): string {
     .replace(/\.json$/i, '')
     .trim();
   return fromFile || 'Untitled study';
+}
+
+/**
+ * Identify only the opening title, never later headings or body mentions.
+ * A longer heading may contain a subtitle absent from imported metadata.
+ * Plain paragraphs require an exact title/subtitle match or explicit bold
+ * formatting before accepting such a longer title.
+ */
+function existingStudyOpening(source: OmiManuscriptState, title: string):
+  { section: OmiSection; title: string; useFirstBlock: boolean } | undefined {
+  const section = source.sections[0];
+  if (!section || getParentSectionId(section)) return undefined;
+  const normalize = (value: string) => value.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const main = normalize(title);
+  if (!main) return undefined;
+  const subtitle = normalize(source.subtitle ?? '');
+  const relation = (value: string, allowUnknownSubtitle: boolean) => {
+    const candidate = normalize(value);
+    if (candidate === main) return true;
+    const tail = candidate.startsWith(main) ? candidate.slice(main.length) : '';
+    const rest = /^\s*[:.\u2013\u2014-]\s*(\S.*)$/.exec(tail)?.[1];
+    return Boolean(rest && ((subtitle && rest === subtitle) || allowUnknownSubtitle));
+  };
+  const first = section.blocks[0];
+  if (first && (first.type === 'heading' || first.type === 'paragraph')) {
+    const parsed = parsePortableJson(first.content) as { type?: string; content?: Array<{ type?: string; content?: Array<{ type?: string; text?: string; marks?: Array<{ type?: string }> }> }> } | undefined;
+    const node = parsed?.type === 'doc' && parsed.content?.length === 1 ? parsed.content[0] : undefined;
+    const children = node?.content ?? [];
+    const simple = node && ['heading', 'paragraph'].includes(node.type ?? '')
+      && children.every(child => child.type === 'text' || child.type === 'hardBreak');
+    const text = simple ? children.map(child => child.type === 'hardBreak' ? ' ' : child.text ?? '').join('').trim()
+      : !parsed ? first.content.trim() : '';
+    const bold = Boolean(simple && children.some(child => child.type === 'text') &&
+      children.filter(child => child.type === 'text').every(child => child.marks?.some(mark => mark.type === 'bold')));
+    if (text && relation(text, first.type === 'heading' || node?.type === 'heading' || bold)) {
+      return { section, title: text, useFirstBlock: true };
+    }
+  }
+  if (relation(section.title, true) && first?.type !== 'heading') {
+    return { section, title: section.title, useFirstBlock: false };
+  }
+  return undefined;
+}
+
+function asStudyHeading(block: OmiBlock, title: string): OmiBlock {
+  const doc = parsePortableJson(block.content) as { type?: string; content?: Array<Record<string, unknown>> } | undefined;
+  if (doc?.type === 'doc' && doc.content?.length === 1) {
+    const node = doc.content[0]!;
+    if (node.type === 'heading' || node.type === 'paragraph') {
+      return { ...block, type: 'heading', content: JSON.stringify({ ...doc, content: [
+        { ...node, type: 'heading', attrs: { ...(node.attrs as object | undefined), level: 1 } },
+      ] }) };
+    }
+  }
+  return { ...block, ...createSectionHeadingBlock(title, 1, block.id) };
 }
 
 function normalizeImportedHeadingLevels(sections: OmiSection[]): OmiSection[] {
