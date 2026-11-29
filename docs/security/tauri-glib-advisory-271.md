@@ -1,6 +1,6 @@
 # Linux Tauri GTK3 / glib advisory — issue #271
 
-**Checked:** 2026-11-01 · **State:** open; inherited from the upstream GTK3 / WebKitGTK dependency graph. This document records the current security risk, not an assertion that it is fixed.
+**Checked:** 2026-11-29 · **State:** open; inherited from the upstream GTK3 / WebKitGTK dependency graph. This document records the current security risk, not an assertion that it is fixed.
 
 - Advisory: [RUSTSEC-2024-0429](https://osv.dev/vulnerability/RUSTSEC-2024-0429) / [GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g).
 - Affected Rust `glib` releases: `>=0.15.0 <0.20.0`; upstream fixed it in `0.20.0`.
@@ -13,13 +13,21 @@
 
 Tauri 2.x currently uses the gtk-rs 0.18/GTK3 family through Wry. Updating only the Rust `glib` dependency can leave the old 0.18 version alongside a new one; a Cargo.lock edit without a supported graph is **not remediation**. A private fork or unreviewed `[patch.crates-io]` backport is not appropriate for this beta without independent native Linux compatibility and safety verification.
 
-Upstream tracked work as checked on 2026-11-01:
+Upstream tracked migration PRs rechecked on 2026-11-29 (the migration issues below were checked on 2026-11-01):
 
 - [tauri#12561](https://github.com/tauri-apps/tauri/issues/12561), [#12562](https://github.com/tauri-apps/tauri/issues/12562), [#12563](https://github.com/tauri-apps/tauri/issues/12563): GTK4 migration issues **open**.
 - [tauri#14684](https://github.com/tauri-apps/tauri/pull/14684): full GTK4/WebKitGTK 6 migration PR **open / unmerged**.
 - [wry#1530](https://github.com/tauri-apps/wry/pull/1530) and [tao#1104](https://github.com/tauri-apps/tao/pull/1104): prerequisite migration PRs **open / unmerged**.
 
 Therefore issue [OMI #271](https://github.com/open-manuscript-initiative/open-manuscript-studio/issues/271) and the corresponding Dependabot advisory must remain open. The security work in issue #770 (Tauri CSP and EuroOffice WebView isolation) addresses a different threat model and does not repair `glib`.
+
+## Dependabot security job failure — 2026-11-29
+
+[Run 46238527473](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/46238527473), on `e1c73c6048481ddbb46657072b760c15bf09bf8c`, failed with **`all_versions_ignored`**. Its job definition identifies a security update for `glib`, and the updater explicitly reads the blanket `glib` ignore from `.github/dependabot.yml` as `>= 0`. It then reports `All updates for glib were ignored`; it does not reach dependency resolution or a native build.
+
+Remove that blanket ignore so Dependabot can consider future compatible fixes. This repairs the configuration obstacle, **not the vulnerability or the upstream dependency constraint**. The unchanged lockfile still contains the versions listed above, and tauri#14684, wry#1530 and tao#1104 remain open and unmerged as of this check.
+
+A subsequent security update can still fail because the supported GTK3 graph cannot resolve a patched `glib`. Inspect its actual resolver output before classifying the failure; removing the ignore does not guarantee a green Dependabot run. Keep the advisory and #271 open, retain the risk checker and strict release gate, and do not disable security updates to conceal this failure. Ordinary Studio CI/native builds are separate workflow runs; this updater failure alone does not establish a build or deployment failure.
 
 > **RC1 owner decision worksheet (2026-11-03):** [#271 five-condition risk exception / Linux-scope decision](./271-rc1-glib-risk-decision.md). All five exception criteria remain **PENDING** until independently reviewed; no exception is created by linking this document.
 
