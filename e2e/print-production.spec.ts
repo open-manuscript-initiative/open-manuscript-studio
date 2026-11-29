@@ -150,3 +150,56 @@ test('a response for a document changed during rendering cannot enable finalizat
   await expect(group.getByRole('button',{name:'Prepare print preview',exact:true})).toBeEnabled();
   await expect(group.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toHaveCount(0);
 });
+
+test('ink previews follow RGB selection, manual CMYK and per-ink reset through press export', async ({page}) => {
+  const {group}=await openPanel(page);
+  const original=await savedState(page);
+  const colors=[
+    {rgb:'#ff0000', css:'rgb(255, 0, 0)', cmyk:[0,100,100,0]},
+    {rgb:'#00ffff', css:'rgb(0, 255, 255)', cmyk:[100,0,0,0]},
+    {rgb:'#0000ff', css:'rgb(0, 0, 255)', cmyk:[100,100,0,0]},
+    {rgb:'#00ff00', css:'rgb(0, 255, 0)', cmyk:[100,0,100,0]},
+  ];
+  const rows=group.locator('.print-production-ink');
+  for (const [index,color] of colors.entries()) {
+    await group.getByRole('button',{name:'Add ink',exact:true}).click();
+    const row=rows.nth(index);
+    // Every new ink must already match its own generated source, before selection.
+    const source=await row.getByLabel('Source RGB color',{exact:true}).inputValue();
+    const initialCss=`rgb(${[1,3,5].map(offset => parseInt(source.slice(offset,offset+2),16)).join(', ')})`;
+    await expect(row.locator('span[style]')).toHaveCSS('background-color',initialCss);
+    await row.getByLabel('Source RGB color',{exact:true}).fill(color.rgb);
+    await expect(row.locator('span[style]')).toHaveCSS('background-color',color.css);
+    for (const [j,channel] of ['C','M','Y','K'].entries())
+      await expect(row.getByLabel(`${channel} (%)`,{exact:true})).toHaveValue(String(color.cmyk[j]));
+  }
+  // An intentional output mapping may differ from the RGB source.
+  const cyan=rows.nth(1);
+  await cyan.getByLabel('C (%)',{exact:true}).fill('25');
+  await expect(cyan.locator('span[style]')).toHaveCSS('background-color','rgb(191, 255, 255)');
+  await expect(cyan.getByLabel('Source RGB color',{exact:true})).toHaveValue('#00ffff');
+  await cyan.getByRole('button',{name:'Reset CMYK from RGB',exact:true}).click();
+  await expect(cyan.locator('span[style]')).toHaveCSS('background-color',colors[1].css);
+  await expect(rows.nth(0).locator('span[style]')).toHaveCSS('background-color',colors[0].css);
+  // Spot alternate colors remain editable; changing type, name or overprint does not reset them.
+  const blue=rows.nth(2);
+  await blue.getByRole('combobox',{name:'Ink type',exact:true}).selectOption('spot');
+  await blue.getByLabel('C (%)',{exact:true}).fill('40.25');
+  await blue.getByLabel('Ink name',{exact:true}).fill('Custom Blue');
+  await blue.getByLabel('Overprint this ink',{exact:true}).check();
+  await expect(blue.getByLabel('C (%)',{exact:true})).toHaveValue('40.25');
+  expect(await savedState(page)).toBe(original);
+  let requests=0;
+  await page.route('**/api/publication/render/press',async route => {
+    requests++;
+    const {settings}=route.request().postDataJSON();
+    expect(settings.inks.map((ink: {cmyk: number[]}) => ink.cmyk)).toEqual([
+      colors[0].cmyk,colors[1].cmyk,[40.25,100,0,0],colors[3].cmyk,
+    ]);
+    expect(settings.inks[2]).toMatchObject({name:'Custom Blue',kind:'spot',overprint:true});
+    await route.fulfill({json:reply(settings)});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  await expect(group.getByRole('region',{name:'Review press output',exact:true})).toBeVisible();
+  expect(requests).toBe(1);
+});
