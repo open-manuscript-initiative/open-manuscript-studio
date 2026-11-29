@@ -109,7 +109,7 @@ test('native mobile keeps the app shell above the system navigation area', () =>
   assert.doesNotMatch(mobileStyles, /\.mobile-bottom-nav|\.mobile-nav-item/);
   assert.match(
     mobileStyles,
-    /\.mobile-shell\s*\{[\s\S]*?height:\s*calc\(100dvh - env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?min-height:\s*calc\(100dvh - env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?grid-template-rows:\s*auto auto minmax\(0, 1fr\);/,
+    /\.mobile-shell\s*\{[\s\S]*?height:\s*calc\(100dvh - env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?min-height:\s*calc\(100dvh - env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?grid-template-rows:\s*auto minmax\(0, 1fr\);/,
   );
   assert.match(
     mobileStyles,
@@ -262,4 +262,11 @@ test('the application header leaves document titles to the document tabs', () =>
   assert.doesNotMatch(header, /\{manuscript\.title\}/);
   assert.doesNotMatch(academicShell, /\.focus-header-context/);
   assert.doesNotMatch(academicShell, /\.focus-header-manuscript-title/);
+});
+
+test('editor controls share the persistent header row in web and native shells', () => {
+  assert.match(header, /<div className="focus-header-top-row">[\s\S]*?focus-brand-home[\s\S]*?<div className="focus-header-secondary-row">[\s\S]*?<HeaderInsertMenu\s*\/>[\s\S]*?<\/div>\s*<\/div>\s*<\/div>\s*\{formattingOpen/);
+  assert.match(mobileLayout, /<header className="mobile-header">[\s\S]*?<div className="mobile-action-bar">[\s\S]*?<\/header>/);
+  assert.match(academicShell, /\.focus-header-top-row > \.focus-header-secondary-row\s*\{[\s\S]*?flex-wrap: nowrap;[\s\S]*?overflow-x: auto;/);
+  assert.match(mobileStyles, /\.mobile-header > \.mobile-action-bar\s*\{[\s\S]*?flex-wrap: nowrap;/);
 });
