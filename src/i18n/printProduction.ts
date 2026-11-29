@@ -1,4 +1,14 @@
 const en = {
+  draftHelp: 'Changes remain a draft until you review the generated PDF and finalize the settings.',
+  previewAction: 'Prepare print preview', reviewTitle: 'Review press output', pdfPreview: 'Generated press PDF preview',
+  exactPreview: 'This is the generated PDF that will be included in the package. Finalizing saves these settings and uses the same PDF without rendering again. The screen view is not a color proof.',
+  openPdf: 'Open PDF in a new tab', downloadProof: 'Download preview PDF',
+  pageCount: 'Pages', fonts: 'Embedded fonts', plates: 'Additional spot plates', noSpots: 'None',
+  checks: 'Structural inspection', checksPassed: 'Passed', independent: 'Independent PDF/X validation', notRun: 'Not run',
+  pageGeometry: 'Inspect page sizes and bleed', page: 'Page', contents: 'Package contents', fullReport: 'Full print report',
+  finalize: 'Finalize settings and prepare package', discardPreview: 'Close preview and continue editing',
+  stale: 'The document or output settings changed. Prepare a new print preview before finalizing.',
+
   title: 'Press output and inks', format: 'Finished page format', custom: 'Current / custom size', width: 'Trim width (mm)', height: 'Trim height (mm)',
   standard: 'PDF/X target', condition: 'Printing condition / ICC', intent: 'Rendering intent',
   relative: 'Relative colorimetric', perceptual: 'Perceptual', absolute: 'Absolute colorimetric', saturation: 'Saturation',
@@ -12,6 +22,16 @@ const en = {
   export: 'Create press package', preparing: 'Preparing press package…', ready: 'Press package prepared.', invalid: 'Check the print settings: ink names and RGB selectors must be unique, white must knock out, and process inks must stay within the ink limit.',
 };
 const hu: typeof en = {
+  draftHelp: 'A módosítások piszkozatban maradnak, amíg az elkészült PDF ellenőrzése után véglegesíted a beállításokat.',
+  previewAction: 'Nyomdai előnézet készítése', reviewTitle: 'Nyomdai kimenet ellenőrzése', pdfPreview: 'Elkészült nyomdai PDF előnézete',
+  exactPreview: 'Ez az elkészült PDF kerül a csomagba. A véglegesítés menti a beállításokat, és ugyanezt a PDF-et használja újragenerálás nélkül. A képernyős nézet nem színhelyes próbanyomat.',
+  openPdf: 'PDF megnyitása új lapon', downloadProof: 'Előnézeti PDF letöltése',
+  pageCount: 'Oldalszám', fonts: 'Beágyazott betűkészletek', plates: 'További direktfestéklemezek', noSpots: 'Nincs',
+  checks: 'Szerkezeti ellenőrzés', checksPassed: 'Sikeres', independent: 'Független PDF/X-validálás', notRun: 'Nem futott le',
+  pageGeometry: 'Oldalméretek és kifutók ellenőrzése', page: 'Oldal', contents: 'A csomag tartalma', fullReport: 'Teljes nyomdai jelentés',
+  finalize: 'Beállítások véglegesítése és csomag előkészítése', discardPreview: 'Előnézet bezárása, szerkesztés folytatása',
+  stale: 'A dokumentum vagy a kimeneti beállítások megváltoztak. Véglegesítés előtt készíts új nyomdai előnézetet.',
+
   title: 'Nyomdai kimenet és festékkezelés', format: 'Vágott oldalformátum', custom: 'Jelenlegi / egyéni méret', width: 'Vágott szélesség (mm)', height: 'Vágott magasság (mm)',
   standard: 'PDF/X célformátum', condition: 'Nyomtatási feltétel / ICC', intent: 'Színleképezés',
   relative: 'Relatív kolorimetrikus', perceptual: 'Érzékleti', absolute: 'Abszolút kolorimetrikus', saturation: 'Telítettség',
@@ -25,6 +45,16 @@ const hu: typeof en = {
   export: 'Nyomdai csomag készítése', preparing: 'Nyomdai csomag előkészítése…', ready: 'A nyomdai csomag elkészült.', invalid: 'Ellenőrizd a beállításokat: a festéknevek és RGB-színminták legyenek egyediek, a fehér nem nyomhat felül, a CMYK-festékterhelés nem lépheti túl a határt.',
 };
 const de: typeof en = {
+  draftHelp: 'Änderungen bleiben ein Entwurf, bis Sie die erzeugte PDF prüfen und die Einstellungen bestätigen.',
+  previewAction: 'Druckvorschau erstellen', reviewTitle: 'Druckausgabe prüfen', pdfPreview: 'Vorschau der erzeugten Druck-PDF',
+  exactPreview: 'Diese erzeugte PDF wird in das Paket aufgenommen. Die Bestätigung speichert die Einstellungen und übernimmt dieselbe PDF ohne erneute Erzeugung. Die Bildschirmansicht ist kein Farbproof.',
+  openPdf: 'PDF in neuem Tab öffnen', downloadProof: 'Vorschau-PDF herunterladen',
+  pageCount: 'Seiten', fonts: 'Eingebettete Schriften', plates: 'Zusätzliche Sonderfarbplatten', noSpots: 'Keine',
+  checks: 'Strukturprüfung', checksPassed: 'Bestanden', independent: 'Unabhängige PDF/X-Prüfung', notRun: 'Nicht ausgeführt',
+  pageGeometry: 'Seitenformate und Beschnitt prüfen', page: 'Seite', contents: 'Paketinhalt', fullReport: 'Vollständiger Druckbericht',
+  finalize: 'Einstellungen bestätigen und Paket vorbereiten', discardPreview: 'Vorschau schließen und weiter bearbeiten',
+  stale: 'Dokument oder Ausgabeeinstellungen wurden geändert. Erstellen Sie vor der Bestätigung eine neue Druckvorschau.',
+
   title: 'Druckausgabe und Druckfarben', format: 'Endformat', custom: 'Aktuelles / benutzerdefiniertes Format', width: 'Beschnittbreite (mm)', height: 'Beschnitthöhe (mm)',
   standard: 'PDF/X-Zielformat', condition: 'Druckbedingung / ICC', intent: 'Rendering Intent', relative: 'Relativ farbmetrisch', perceptual: 'Perzeptiv', absolute: 'Absolut farbmetrisch', saturation: 'Sättigung',
   coated: 'FOGRA51 — PSO Coated v3', uncoated: 'FOGRA52 — PSO Uncoated v3', legacy: 'FOGRA39 — ISO Coated v2', printer: 'CMYK-Profil der Druckerei',

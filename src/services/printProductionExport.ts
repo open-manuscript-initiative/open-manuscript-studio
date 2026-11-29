@@ -21,7 +21,16 @@ export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPubl
   return applyPdfInteractionMode(await renderStyleBasedHtml(source, profile, 'print'), 'print', 'publication');
 }
 
-export async function requestPressPackage(html: string, settings: PrintProductionSettings): Promise<{ blob: Blob; rendererVersion: string }> {
+export interface PressOutputReport {
+  protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
+  engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
+  pages: { trimMm: [number, number]; bleedMm: number }[];
+  embeddedFontCount: number; spotPlates: string[];
+}
+export interface PreparedPressPackage {
+  blob: Blob; pdf: Blob; report: PressOutputReport; rendererVersion: string;
+}
+export async function requestPressPackage(html: string, settings: PrintProductionSettings): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
   const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
   if (isTauri()) {
@@ -33,10 +42,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     method: 'POST', headers, credentials: 'include', body: JSON.stringify({ html, settings }),
   });
   if (!response.ok) throw new Error('Press PDF could not be produced. Check the printer ICC profile and isolated worker configuration.');
-  const result = await response.json() as { pdf: string; report: {
-    protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
-    engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
-  } };
+  const result = await response.json() as { pdf: string; report: PressOutputReport };
   if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
     || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard
     || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
@@ -44,6 +50,12 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     || !/^10\.\d+\.\d+$/.test(result.report.engine?.version)) throw new Error('Invalid press output report.');
   validatePrintProductionSettings(result.report.settings);
   if (canonicalPrintSettings(result.report.settings) !== canonicalPrintSettings(settings)) throw new Error('Press settings mismatch.');
+  if (!Array.isArray(result.report.pages) || !result.report.pages.length || result.report.pages.length > 2000
+    || !result.report.pages.every(page => Array.isArray(page.trimMm) && page.trimMm.length === 2
+      && page.trimMm.every(n => Number.isFinite(n) && n > 0) && Number.isFinite(page.bleedMm) && page.bleedMm >= 0)
+    || !Number.isInteger(result.report.embeddedFontCount) || result.report.embeddedFontCount < 0
+    || !Array.isArray(result.report.spotPlates) || result.report.spotPlates.length > 64
+    || !result.report.spotPlates.every(name => typeof name === 'string' && name.length <= 256)) throw new Error('Invalid press output report.');
   const bytes = Uint8Array.from(atob(result.pdf), char => char.charCodeAt(0));
   if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
@@ -52,5 +64,6 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     textZipEntry('print-report.json', JSON.stringify(result.report, null, 2)),
     textZipEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ]);
-  return { blob: new Blob([new Uint8Array(archive)], { type: 'application/zip' }), rendererVersion: result.report.engine.version };
+  return { blob: new Blob([new Uint8Array(archive)], { type: 'application/zip' }),
+    pdf: new Blob([bytes], { type: 'application/pdf' }), report: result.report, rendererVersion: result.report.engine.version };
 }

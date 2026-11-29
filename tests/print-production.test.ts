@@ -29,3 +29,33 @@ test('screen approximation is explicit and settings digests ignore object key or
   const s=defaultPrintProductionSettings();
   assert.equal(canonicalPrintSettings(s),canonicalPrintSettings(Object.fromEntries(Object.entries(s).reverse()) as typeof s));
 });
+
+
+test('press preview prepares an immutable revision without applying draft settings or losing pending author edits', async () => {
+  const { createBlankManuscript } = await import('../src/document/createBlankManuscript.ts');
+  const { preparePressPreviewManuscript } = await import('../src/services/printProductionPreview.ts');
+  const { stagePendingChanges } = await import('../src/model/workingState.ts');
+  const { getAppliedPublicationTemplate } = await import('../src/model/publicationTemplates.ts');
+  const { createPublicationBuildManifest } = await import('../src/services/publicationBuildManifest.ts');
+  const manuscript = createBlankManuscript({ title: 'Original' });
+  const source = { ...manuscript, title: 'Pending author title' };
+  const pending = stagePendingChanges(null, { baseRevisionId: source.headRevisionId, summary: 'Changed title',
+    events: [{ operation: 'manuscript.title.set', targetId: source.id, path: '/title', previousValue: 'Original', nextValue: source.title }] });
+  const original = JSON.stringify({ source, pending });
+  const draft = { ...clonePublicationStyleTemplate(), printProduction: defaultPrintProductionSettings() };
+  draft.page.width = 148; draft.page.height = 210;
+  const candidate = preparePressPreviewManuscript(source, pending, draft);
+  assert.equal(JSON.stringify({ source, pending }), original);
+  assert.equal(getAppliedPublicationTemplate(source), undefined);
+  assert.equal(candidate.title, source.title);
+  assert.equal(candidate.revisionHistory.revisions.at(-1)?.parentRevisionIds[0], source.headRevisionId);
+  assert.equal(candidate.revisionHistory.revisions.at(-1)?.changeSet.events.some(e => e.operation === 'manuscript.title.set'), true);
+  assert.equal(getAppliedPublicationTemplate(candidate)?.style.page.width, 148);
+  draft.page.width = 999;
+  assert.equal(getAppliedPublicationTemplate(candidate)?.style.page.width, 148);
+  // Provenance is already bound to the revision that final acceptance will adopt.
+  const build = createPublicationBuildManifest({ manuscript: candidate, profile: BUILTIN_PUBLICATION_PROFILES[0]!,
+    artifact: new Uint8Array([1,2,3]), output: { format: 'custom', mediaType: 'application/zip', fileName: 'press.zip' },
+    generator: { applicationVersion: 'test', renderer: 'test', rendererVersion: 'test' } });
+  assert.equal(build.manuscript.revisionId, candidate.headRevisionId);
+});

@@ -4,3 +4,14 @@
 .print-production-panel :is(input,select) { max-width: 100%; min-width: 0; }
 .print-production-panel .print-production-check { display: flex; align-items: center; gap: .5rem; margin: .5rem 0; }
 .print-production-ink { padding: .75rem 0; border-top: 1px solid var(--border-color, #cbd5e1); }
+
+.print-production-review { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border-color, #cbd5e1); }
+.print-production-pdf { display: block; width: 100%; height: min(70vh, 48rem); min-height: 20rem; border: 1px solid var(--border-color, #cbd5e1); background: #e2e8f0; }
+.print-production-review > a, .print-production-review > button { display: inline-block; margin: .6rem .75rem .6rem 0; }
+.print-production-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .4rem 1rem; }
+.print-production-summary dt { font-weight: 600; }
+.print-production-summary dd { margin: 0; overflow-wrap: anywhere; }
+.print-production-table-wrap { max-height: 18rem; overflow: auto; }
+.print-production-review table { width: 100%; border-collapse: collapse; }
+.print-production-review :is(th, td) { text-align: start; padding: .4rem; border-bottom: 1px solid var(--border-color, #cbd5e1); }
+.print-production-review pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

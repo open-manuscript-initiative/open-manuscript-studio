@@ -5,6 +5,25 @@ inks** section, also available from the publication editor’s export ribbon. Se
 with OMI documents/templates and survive publisher-profile JSON export/import.
 Ordinary and interactive PDF exports retain their existing behavior.
 
+## Preview and final acceptance
+
+Page dimensions and press settings are local drafts while editing the press
+panel. **Prepare print preview** renders the actual ICC-converted PDF and shows
+it with the structural inspection, independent-validation status, page count,
+page sizes/bleed, embedded-font count, retained spot plates and package contents.
+The full print report is expandable. The PDF can be opened or downloaded for
+inspection if the platform cannot display it inside the panel. This remains a
+screen preview, not an ICC soft proof or printer approval.
+
+Only **Finalize settings and prepare package** saves the reviewed settings and
+prepares delivery. It adopts the exact detached revision rendered for review,
+including any pending author edits, and packages the exact PDF bytes already
+shown; it does not rerender. Closing a preview keeps settings as drafts. Editing
+settings, changing the manuscript or publication style, or closing the workspace
+invalidates review. A late response for an obsolete document cannot be accepted.
+The selected API server and publisher identity are rechecked before acceptance.
+Failed renders and rejected output reports cannot save draft settings.
+
 ## Delivery
 
 Choose PDF/X-4 (ISO 15930-7) or PDF/X-1a:2001 (ISO 15930-1), the output condition,
