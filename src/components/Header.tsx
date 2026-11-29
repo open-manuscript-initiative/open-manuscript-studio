@@ -132,9 +132,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
             </span>
           </button>
 
-        </div>
-
-        <div className="focus-header-secondary-row">
+          <div className="focus-header-secondary-row">
           <div className="focus-header-tools">
             <HeaderNoteInsertButton />
             <button
@@ -219,6 +217,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
               )}
               <span>{pending ? t('studio.pending') : t('studio.saved')}</span>
             </div>
+          </div>
           </div>
         </div>
         {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
