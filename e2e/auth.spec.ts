@@ -15,7 +15,12 @@ test('a user can sign in to and sign out of Studio', async ({ page }) => {
   }]);
   expect(api.unhandledRequests).toEqual([]);
 
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('navigation', { name: 'Manuscript menu' })
+    .getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(menu.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
+  await menu.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Welcome to OMI Studio!' })).toBeVisible();
 });
 
