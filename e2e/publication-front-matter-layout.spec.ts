@@ -91,6 +91,15 @@ for (const facing of [false, true]) {
         const { useStudioStore } = await import('/src/app/useStudioStore.ts');
         return JSON.stringify(useStudioStore.getState().manuscript.sections);
       })).toBe(before);
+      // Projection-only DOM changes must be ignored, but a genuine body edit
+      // must still invalidate the measured paragraph and update the layout.
+      await expect.poll(() => probe.evaluate(value => value.quiet()), { timeout: 30_000 }).toBeGreaterThan(300);
+      await probe.evaluate(value => value.reset());
+      await first.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' edited');
+      await expect(first).toContainText(' edited');
+      await expect.poll(() => probe.evaluate(value => value.state.reads)).toBeGreaterThan(0);
     } finally {
       await probe.evaluate(value => value.stop()); await probe.dispose();
     }

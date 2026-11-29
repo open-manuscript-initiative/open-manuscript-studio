@@ -559,6 +559,8 @@ export function PublicationDocumentCanvas({
     let measuredLines = new WeakMap<HTMLElement, PublicationFlowLine[]>();
     const measuredWidths = new WeakMap<HTMLElement, number>();
     const dirtyBlocks = new WeakSet<HTMLElement>();
+    const measuredPlainText = new WeakMap<HTMLElement, string>();
+    let uniformProjectionWidth = false;
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
       if (content.ownerDocument.visibilityState !== 'hidden') return;
@@ -649,6 +651,11 @@ export function PublicationDocumentCanvas({
                 measuredWidths.set(element, width);
                 dirtyBlocks.delete(element);
               }
+              // Cache only plain text (including our transparent continuation
+              // wrappers), never rich/atomic content or table node views.
+              const plainText = plainPublicationProjectionText(element);
+              if (plainText === undefined) measuredPlainText.delete(element);
+              else measuredPlainText.set(element, plainText);
             }
             const elementRect = element.getBoundingClientRect();
             const flowBreaks = flowBreakElements.map((spacer) => {
@@ -745,6 +752,9 @@ export function PublicationDocumentCanvas({
           reportIssues.current?.(manuscriptId, issues);
           const pageGeometries = Array.from({ length: layout.pageCount }, (_, index) =>
             canvasPageGeometry(preparedPageStyles.resolve(index, layout.pageSectionIds?.[index], insertionStyles.get(index)), scale));
+          // A different page-master width can genuinely change wrapping;
+          // retain the conservative mutation path in mixed-width layouts.
+          uniformProjectionWidth = pageGeometries.every(geometry => Math.abs(geometry.bodyWidth - contentWidth) < 0.01);
           const sheetPositions = arrangePublicationSheets(pageGeometries, facingPages, pageGap).pages;
           const projectionRules = new Map<string, string>();
           const css = buildPaginationCss({
@@ -950,6 +960,7 @@ export function PublicationDocumentCanvas({
       : new MutationObserver((records) => {
           let changed = false;
           let structureChanged = false;
+          const plainTextChecks = new Map<HTMLElement, boolean>();
           for (const record of records) {
             const target = record.target instanceof Element
               ? record.target
@@ -967,11 +978,26 @@ export function PublicationDocumentCanvas({
             if (changedNodes.length > 0 && changedNodes.every((node) => (
               node instanceof HTMLElement && node.matches('.omi-publication-flow-break')
             ))) continue;
+            const block = target?.closest<HTMLElement>('[data-block-id]');
+            // ProseMirror may split or join text nodes when it inserts/removes
+            // a page continuation span. Those childList/characterData records
+            // are not authored edits if the previously measured plain text is
+            // identical and no page-master width changed. Rich text, root
+            // style attributes, and all real text changes still invalidate.
+            if (facingPages && uniformProjectionWidth && block && content.contains(block)
+              && (record.type === 'childList' || record.type === 'characterData')
+              && measuredPlainText.has(block) && !dirtyBlocks.has(block)) {
+              let unchanged = plainTextChecks.get(block);
+              if (unchanged === undefined) {
+                unchanged = plainPublicationProjectionText(block) === measuredPlainText.get(block);
+                plainTextChecks.set(block, unchanged);
+              }
+              if (unchanged) continue;
+            }
             changed = true;
             const measuredNote = target?.closest<HTMLElement>('[data-publication-note-id]');
             if (measuredNote && noteMeasureRef.current?.contains(measuredNote)) measuredNotes.delete(measuredNote);
             if (target?.matches('.omi-continuous-tiptap-editor') || record.attributeName === 'data-block-id') structureChanged = true;
-            const block = target?.closest<HTMLElement>('[data-block-id]');
             if (block && content.contains(block)) dirtyBlocks.add(block);
           }
           if (structureChanged) { structureVersion += 1; updateProvisionalProjection(); }
@@ -1018,6 +1044,7 @@ export function PublicationDocumentCanvas({
     canvasId,
     manuscriptId,
     locale,
+    contentWidth,
     firstPageLeftMargin,
     firstPageNumber,
     facingPages,
@@ -1750,6 +1777,20 @@ function offsetTopWithin(element: HTMLElement, root: HTMLElement): number {
 function isSplittablePublicationParagraph(element: HTMLElement): boolean {
   return (element.tagName === 'P' || element.tagName === 'BLOCKQUOTE')
     && Boolean(element.closest('.omi-continuous-tiptap-editor'));
+}
+
+/** Only our screen-only decorations may interrupt otherwise plain text.
+ * Formatting, hard breaks, notes, inline media and other nodes stay on the
+ * conservative measurement path. No DOM geometry reads are needed here. */
+function plainPublicationProjectionText(element: HTMLElement): string | undefined {
+  if (element.tagName !== 'P' && element.tagName !== 'BLOCKQUOTE') return undefined;
+  for (const child of element.querySelectorAll('*')) {
+    if (child.matches('span.omi-publication-flow-break') && !child.textContent) continue;
+    if (child.matches('span.omi-publication-spread-continuation') && child.classList.length === 1
+      && Array.from(child.attributes).every(attribute => attribute.name === 'class' || attribute.name === 'style')) continue;
+    return undefined;
+  }
+  return element.textContent ?? '';
 }
 
 /** Use rows as screen pagination units. Subtract prior presentation spacers
