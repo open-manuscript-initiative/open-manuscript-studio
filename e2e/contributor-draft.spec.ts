@@ -19,8 +19,8 @@ test('all contributor views batch edits until Save / update and retain drafts ac
   const card=menu.locator('.contributor-card').last();
   await card.getByRole('textbox',{name:'Given name',exact:true}).fill('Anna Maria');
   await card.getByRole('textbox',{name:'Family name',exact:true}).fill('Author');
-  await card.getByLabel('Email address',{exact:true}).fill('editor@example.test');
-  await card.getByLabel('Personal details / biography',{exact:true}).fill('Complete biography');
+  await card.getByRole('textbox',{name:/^Email address/}).fill('editor@example.test');
+  await card.getByRole('textbox',{name:/^Personal details \/ biography/}).fill('Complete biography');
   await card.getByRole('combobox',{name:'ORCID',exact:true}).fill('0000-0002-1825-0097');
   await expect(menu.locator('.contributor-save-bar').getByRole('status')).toContainText('Unsaved changes');
   expect(await page.evaluate(async () => {
