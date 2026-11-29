@@ -27,7 +27,9 @@ test('all contributor views batch edits until Save / update and retain drafts ac
     const {useStudioStore}=await import('/src/app/useStudioStore.ts');
     return JSON.stringify(useStudioStore.getState().manuscript);
   })).toBe(source);
+  await menu.getByRole('button',{name:'Manuscript menu',exact:true}).click();
   await menu.getByRole('button',{name:'Manuscript data',exact:true}).click();
+  await menu.getByRole('button',{name:'Manuscript menu',exact:true}).click();
   await menu.getByRole('button',{name:'Contributors',exact:true}).click();
   await expect(card.getByRole('textbox',{name:'Given name',exact:true})).toHaveValue('Anna Maria');
   await menu.getByRole('button',{name:'Save / update',exact:true}).click();
