@@ -4,17 +4,14 @@ import {
   CheckCircle2,
   Clock3,
   FileCheck2,
-  LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   StickyNote,
-  User,
   X,
 } from 'lucide-react';
 
-import { AccountPanel } from '../../components/AccountPanel';
 import { DesktopDocumentOutline } from '../../components/DesktopDocumentOutline';
 import { ProofingPanel } from '../../components/ProofingPanel';
 import { useStudioStore } from '../../app/useStudioStore';
@@ -26,7 +23,6 @@ import { HeaderNoteInsertButton } from '../../components/HeaderNoteInsertButton'
 import { HeaderInsertMenu } from '../../components/HeaderInsertMenu';
 import { HeaderFormattingButton, HeaderFormattingPanel } from '../../components/HeaderFormattingPanel';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
-import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import {
   getCloseSearchLabel,
   subscribeSearchOverlayState,
@@ -34,7 +30,6 @@ import {
 } from '../../components/searchOverlayEvents';
 import { getStudioMenuSupplementalCopy } from '../../i18n/studioMenuSupplementalTranslations';
 import { useTranslation } from '../../i18n';
-import { useAuthStore } from '../../store/authStore';
 import '../styles/mobile.css';
 
 interface MobileLayoutProps {
@@ -44,21 +39,10 @@ interface MobileLayoutProps {
   onHome: () => void;
 }
 
-type MobileView = 'editor' | 'account';
-
 const searchLabels: Record<string, string> = {
   de: 'Suchen',
   en: 'Search',
   hu: 'Keresés',
-};
-
-const navLabels: Record<
-  string,
-  { account: string }
-> = {
-  en: { account: 'Account' },
-  hu: { account: 'Fiók' },
-  de: { account: 'Konto' },
 };
 
 export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: MobileLayoutProps) {
@@ -75,9 +59,6 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
   const proofingOpen = useStudioStore((state) => state.proofingPanelOpen);
   const toggleProofing = useStudioStore((state) => state.toggleProofingPanel);
   const closeProofing = useStudioStore((state) => state.closeProofingPanel);
-  const logout = useAuthStore((state) => state.logout);
-  const isAuthLoading = useAuthStore((state) => state.isLoading);
-  const [view, setView] = useState<MobileView>('editor');
   const [searchOpen, setSearchOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineHost, setOutlineHost] = useState<HTMLElement | null>(null);
@@ -85,7 +66,6 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
   const searchLabel = searchOpen
     ? getCloseSearchLabel(locale)
     : searchButtonText;
-  const nav = navLabels[locale] ?? navLabels.en;
   const study = resolveCurrentStudy(manuscript, selectedSectionId);
   const noteCount = study ? countStudyNotes(manuscript, study) : 0;
   const noteLabel = notesVisible ? notesCopy.hide : notesCopy.show;
@@ -96,9 +76,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
 
   useEffect(() => subscribeSearchOverlayState(setSearchOpen), []);
   useEffect(() => {
-    const host = view === 'editor'
-      ? document.querySelector<HTMLElement>('.mobile-workspace .focus-workspace')
-      : null;
+    const host = document.querySelector<HTMLElement>('.mobile-workspace .focus-workspace');
     setOutlineHost(host);
     if (!host) return;
     host.classList.toggle('focus-workspace--outline', outlineOpen);
@@ -107,10 +85,10 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
       host.classList.remove('focus-workspace--outline');
       host.classList.remove('focus-workspace--proofing');
     };
-  }, [view, outlineOpen, proofingOpen]);
+  }, [outlineOpen, proofingOpen]);
 
   return (
-    <div className={`mobile-shell${documentTabs && view === 'editor' ? ' mobile-shell--document-tabs' : ''}`}>
+    <div className={`mobile-shell${documentTabs ? ' mobile-shell--document-tabs' : ''}`}>
       <header className="mobile-header">
         <button
           type="button"
@@ -125,7 +103,6 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
           type="button"
           className="mobile-header-title mobile-header-home"
           onClick={() => {
-            setView('editor');
             setOutlineOpen(false);
             closeProofing();
             if (searchOpen) toggleSearchOverlay();
@@ -139,37 +116,8 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
           <span>Open Manuscript Studio</span>
         </button>
 
-        <div className="mobile-header-actions">
-          <LanguageSwitcher />
-          <button
-            type="button"
-            className={`mobile-icon-button mobile-account-button${view === 'account' ? ' is-active' : ''}`}
-            onClick={() => {
-              setOutlineOpen(false);
-              closeProofing();
-              if (searchOpen) toggleSearchOverlay();
-              setView('account');
-            }}
-            aria-label={nav.account}
-            title={nav.account}
-            aria-pressed={view === 'account'}
-          >
-            <User size={20} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="mobile-icon-button mobile-top-logout"
-            onClick={() => void logout().catch(() => {})}
-            aria-label={t('auth.logout')}
-            title={t('auth.logout')}
-            disabled={isAuthLoading}
-          >
-            <LogOut size={20} aria-hidden="true" />
-          </button>
-        </div>
       </header>
 
-      {view === 'editor' ? (
         <div className="mobile-editor-tools">
         <div className="mobile-action-bar">
           <HeaderNoteInsertButton className="mobile-action-button mobile-icon-action" />
@@ -240,24 +188,19 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
         </div>
         {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
         </div>
-      ) : (
-        <div className="mobile-account-bar">
-          <strong>{nav.account}</strong>
-        </div>
-      )}
 
-      {documentTabs && view === 'editor' ? (
+      {documentTabs ? (
         <div className="mobile-document-tab-strip">{documentTabs}</div>
       ) : null}
 
       <main className="mobile-workspace">
-        {view === 'account' ? <AccountPanel /> : children}
+        {children}
         <Footer />
       </main>
-      {view === 'editor' && outlineOpen && outlineHost
+      {outlineOpen && outlineHost
         ? createPortal(<DesktopDocumentOutline onClose={() => setOutlineOpen(false)} />, outlineHost)
         : null}
-      {view === 'editor' && proofingOpen && outlineHost
+      {proofingOpen && outlineHost
         ? createPortal(<ProofingPanel onClose={closeProofing} />, outlineHost)
         : null}
     </div>
