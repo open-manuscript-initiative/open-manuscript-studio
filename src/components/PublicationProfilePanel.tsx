@@ -207,10 +207,14 @@ export function PublicationProfilePanel() {
       </PublicationTaskGroup>
       <PublicationTaskGroup id="styles" activeGroup={activeGroup} copy={copy}>
         <div className="publication-profile-style-grid">
-          <IdmlPublicationStyleImportPanel />
+          <div className="publication-style-import">
+            <IdmlPublicationStyleImportPanel />
+          </div>
           <PublicationStyleExportPanel />
-          <PublisherExportStylesheetPanel profile={activeProfile} />
-          <PublisherPrintStylesheetPanel profile={activeProfile} />
+          <div className="publication-stylesheet-grid">
+            <PublisherExportStylesheetPanel profile={activeProfile} />
+            <PublisherPrintStylesheetPanel profile={activeProfile} />
+          </div>
         </div>
       </PublicationTaskGroup>
       <PublicationTaskGroup id="checks" activeGroup={activeGroup} copy={copy}>

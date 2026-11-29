@@ -362,7 +362,7 @@
 }
 
 @container (min-width: 48rem) {
-  .publication-profile-style-grid,
+  .publication-stylesheet-grid,
   .publication-profile-export-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -384,5 +384,25 @@
 
   .publication-profile-rule-card dl > div {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Keep the long press workflow full-width; pair only related stylesheet forms. */
+.publication-profile-style-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.publication-style-import,
+.publication-stylesheet-grid {
+  min-width: 0;
+}
+.publication-stylesheet-grid {
+  display: grid;
+  align-items: start;
+  gap: 1rem;
+}
+.publication-stylesheet-grid > * { min-width: 0; }
+@container (min-width: 48rem) {
+  .publication-stylesheet-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

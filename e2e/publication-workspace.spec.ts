@@ -47,6 +47,19 @@ for (const viewport of [
           return bounds.left < -1 || bounds.right > window.innerWidth + 1;
         }).map((control) => control.outerHTML.slice(0, 150)));
       expect(outside).toEqual([]);
+      if (name === 'Styles and templates') {
+        const layout = await group.locator('.publication-profile-style-grid').evaluate((grid) => {
+          const bounds = grid.getBoundingClientRect();
+          const main = grid.querySelector('.publication-style-export-panel')!.getBoundingClientRect();
+          const importPanel = grid.querySelector('.publication-style-import')!.getBoundingClientRect();
+          const sheets = grid.querySelector('.publication-stylesheet-grid')!.getBoundingClientRect();
+          return { width: bounds.width, exportWidth: main.width, importBottom: importPanel.bottom, exportTop: main.top, exportBottom: main.bottom, sheetsTop: sheets.top };
+        });
+        expect(layout.exportWidth).toBeGreaterThanOrEqual(layout.width - 2);
+        expect(layout.exportTop).toBeGreaterThanOrEqual(layout.importBottom);
+        expect(layout.sheetsTop).toBeGreaterThanOrEqual(layout.exportBottom);
+        await expect(group.locator('.print-production-panel')).toBeVisible();
+      }
     }
 
     await navigation.getByRole('button', { name: 'Files and export', exact: true }).click();

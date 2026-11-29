@@ -68,33 +68,25 @@
 }
 
 
-@media (min-width: 1000px) {
-  .publication-profile-view .publication-style-export-panel {
-    height: 100%;
-    margin-top: 0;
-    padding: .55rem .65rem;
-    border-radius: .45rem;
-  }
-
-  .publication-profile-view .publication-style-export-options {
-    gap: .4rem;
-  }
-
-  .publication-profile-view .publication-style-export-option {
-    grid-template-columns: minmax(0, 1fr);
-    gap: .35rem;
-    padding: .45rem;
-    border-radius: .4rem;
-  }
-
-  .publication-profile-view .publication-style-export-option p,
-  .publication-profile-view .publication-style-export-note {
-    font-size: .7rem;
-    line-height: 1.3;
-  }
-
-  .publication-profile-view .publication-style-export-message,
-  .publication-profile-view .publication-style-export-note {
-    margin-top: .4rem;
+/* The export workspace uses available content width rather than the viewport.
+   Avoid desktop-only miniature typography and nested narrow columns. */
+.publication-style-export-panel {
+  container-type: inline-size;
+  min-width: 0;
+}
+.publication-style-export-options {
+  grid-template-columns: minmax(0, 1fr);
+}
+.publication-style-export-option {
+  min-width: 0;
+  grid-template-rows: 1fr auto;
+}
+.publication-style-export-option .studio-manuscript-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  margin-block: .6rem;
+}
+@container (min-width: 42rem) {
+  .publication-style-export-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
