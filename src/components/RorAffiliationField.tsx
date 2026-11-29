@@ -13,7 +13,7 @@ import {
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { getRorAffiliationCopy } from '../i18n/rorAffiliation';
-import { ROR_API_SOURCE } from '../model/identity';
+import { ROR_API_SOURCE, type ContributorEditInput } from '../model/identity';
 import {
   searchRorOrganizations,
   type RorOrganizationSuggestion,
@@ -21,6 +21,7 @@ import {
 
 interface RorAffiliationFieldProps {
   agentId: string;
+  onEdit?: (agentId: string, input: ContributorEditInput) => void;
   affiliation: string;
   rorId: string;
   label: string;
@@ -30,15 +31,17 @@ const SEARCH_DELAY_MS = 350;
 
 export function RorAffiliationField({
   agentId,
+  onEdit,
   affiliation,
   rorId,
   label,
 }: RorAffiliationFieldProps) {
   const { locale } = useTranslation();
   const copy = getRorAffiliationCopy(locale);
-  const updateContributor = useStudioStore(
+  const updateStoredContributor = useStudioStore(
     (state) => state.updateContributor,
   );
+  const updateContributor = onEdit ?? updateStoredContributor;
   const listboxId = useId();
   const [suggestions, setSuggestions] = useState<RorOrganizationSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState(false);

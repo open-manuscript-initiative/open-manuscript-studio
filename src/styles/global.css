@@ -571,3 +571,19 @@ button:disabled {
     gap: 0.15rem;
   }
 }
+
+/* Shared metadata actions stay available while completing long author forms. */
+.contributor-save-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  padding: .6rem 0;
+  margin-bottom: .75rem;
+  background: var(--panel-background, #fff);
+  border-bottom: 1px solid var(--border-color, #cbd5e1);
+}
+.contributor-save-bar [role="status"] { font-size: .85rem; }
