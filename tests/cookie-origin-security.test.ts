@@ -77,6 +77,7 @@ test('large document parsers authenticate before JSON decode and keep the OMP si
     '/api/integrations/connections/:connectionId/publication-artifact',
     '/api/native-editorial/submissions',
     '/api/publication/render/pdf',
+    '/api/publication/render/press',
     '/api/publication/newsletter',
     '/api/v1/publications/web',
     '/api/publication/validate/jats',
@@ -119,4 +120,11 @@ test('one-time Android signup confirmation and removal ignore only ambient sessi
   ]) {
     assert.equal(rejects({ method: 'POST', path, origin: 'null', cookie: 'omi_session=opaque' }), true, path);
   }
+});
+
+test('press preview has the PDF-sized authenticated JSON budget before the generic parser', () => {
+  const source = readFileSync(new URL('../server/src/app.ts', import.meta.url), 'utf8');
+  const press = source.indexOf("app.use('/api/publication/render/press', requireSession, express.json({ limit: '64mb' }));");
+  const fallback = source.indexOf("app.use(express.json({ limit: '1mb' }));");
+  assert.ok(press > 0 && fallback > press);
 });
