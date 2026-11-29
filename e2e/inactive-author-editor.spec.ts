@@ -42,10 +42,22 @@ test('inactive author view coalesces publication edits, preserves selection/hist
   // Load the portable-format modules before editing and keep their functions rooted
   // in the browser handle. The later checkpoint assertion must not await a lazy
   // module import while the publication editor is processing layout changes.
-  const saved = await author.evaluateHandle(async element => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
-    const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
+  const modules = await page.evaluateHandle(() => {
+    const pending = Promise.all([
+      import('/src/app/useStudioStore.ts'),
+      import('/src/services/exportOmi.ts'),
+      import('/src/services/omiPortableFormat.ts'),
+    ]);
+    const state = { pending, value: undefined as Awaited<typeof pending> | undefined, error: undefined as string | undefined };
+    void pending.then(value => { state.value = value; }, error => { state.error = String(error); });
+    return state;
+  });
+  await expect.poll(() => modules.evaluate(state => {
+    if (state.error) throw new Error(state.error);
+    return Boolean(state.value);
+  })).toBe(true);
+  const saved = await author.evaluateHandle((element, loaded) => {
+    const [{ useStudioStore }, { serializeOmiJson }, { parseOmiJson }] = loaded.value!;
     const editor = (element as HTMLElement & { editor: Editor }).editor;
     let start = 0;
     editor.state.doc.forEach((node, offset) => { if (node.attrs.omiBlockId === 'source-90') start = offset + 1; });
@@ -57,7 +69,8 @@ test('inactive author view coalesces publication edits, preserves selection/hist
       if (transaction.steps.some(step => 'from' in step && step.from === 0 && 'to' in step && typeof step.to === 'number' && step.to > 1000)) state.replacements++;
     });
     return state;
-  });
+  }, modules);
+  await modules.dispose();
   const canvas = await openPublication(page);
   await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(1);
   expect(await saved.evaluate(value => value.editor.isEditable)).toBe(false);
