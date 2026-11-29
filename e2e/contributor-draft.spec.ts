@@ -22,7 +22,7 @@ test('all contributor views batch edits until Save / update and retain drafts ac
   await card.getByRole('textbox',{name:/^Email address/}).fill('editor@example.test');
   await card.getByRole('textbox',{name:/^Personal details \/ biography/}).fill('Complete biography');
   await card.getByRole('combobox',{name:'ORCID',exact:true}).fill('0000-0002-1825-0097');
-  await expect(menu.locator('.contributor-save-bar').getByRole('status')).toContainText('Unsaved changes');
+  await expect(menu.locator('.omi-properties-panel-header').getByRole('status')).toContainText('Unsaved changes');
   expect(await page.evaluate(async () => {
     const {useStudioStore}=await import('/src/app/useStudioStore.ts');
     return JSON.stringify(useStudioStore.getState().manuscript);

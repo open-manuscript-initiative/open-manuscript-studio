@@ -572,18 +572,23 @@ button:disabled {
   }
 }
 
-/* Shared metadata actions stay available while completing long author forms. */
-.contributor-save-bar {
+/* Keep shared metadata actions visible without adding a separate toolbar row. */
+.omi-contributor-editor > .omi-properties-panel-header {
   position: sticky;
   top: 0;
   z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .5rem;
-  padding: .6rem 0;
-  margin-bottom: .75rem;
   background: var(--panel-background, #fff);
-  border-bottom: 1px solid var(--border-color, #cbd5e1);
 }
-.contributor-save-bar [role="status"] { font-size: .85rem; }
+.omi-contributor-editor > .omi-properties-panel-header > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.contributor-save-bar {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .35rem;
+  max-width: min(100%, 28rem);
+}

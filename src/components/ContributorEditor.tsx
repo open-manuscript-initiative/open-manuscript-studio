@@ -138,26 +138,24 @@ export function ContributorEditor({
       <div className="omi-properties-panel-header">
         <div>
           <h2>{title}</h2>
-          <p>{description}</p>
+          <p role="status">{edits.dirty ? copy.pending : saved ? copy.saved : description}</p>
         </div>
 
-        <button
-          type="button"
-          className="contributor-add-button"
-          onClick={addAuthor}
-        >
-          <Plus size={16} aria-hidden="true" />
-          {t('contributors.add')}
-        </button>
-      </div>
-
-      <div className="contributor-save-bar" role="group" aria-label={copy.saveTitle}>
-        <button type="button" className="contributor-add-button" disabled={!edits.dirty} onClick={save} title={copy.save}>
-          <Save size={18} aria-hidden="true" />{copy.save}
-        </button>
-        <button type="button" className="icon-button" disabled={!edits.dirty} title={copy.reset} aria-label={copy.reset}
-          onClick={() => { edits.reset(); setSaveError(''); setSaved(false); }}><RotateCcw size={18} aria-hidden="true" /></button>
-        <span role="status">{edits.dirty ? copy.pending : saved ? copy.saved : copy.help}</span>
+        <div className="contributor-save-bar" role="group" aria-label={copy.saveTitle}>
+          <button
+            type="button"
+            className="contributor-add-button"
+            onClick={addAuthor}
+          >
+            <Plus size={16} aria-hidden="true" />
+            {t('contributors.add')}
+          </button>
+          <button type="button" className="contributor-add-button" disabled={!edits.dirty} onClick={save} title={copy.save}>
+            <Save size={18} aria-hidden="true" />{copy.save}
+          </button>
+          <button type="button" className="icon-button" disabled={!edits.dirty} title={copy.reset} aria-label={copy.reset}
+            onClick={() => { edits.reset(); setSaveError(''); setSaved(false); }}><RotateCcw size={18} aria-hidden="true" /></button>
+        </div>
       </div>
       {saveError ? <p role="alert">{saveError}</p> : null}
       <div className="omi-properties-panel-content">
