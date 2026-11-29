@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PRINT_PAGE_FORMATS, cmykScreenPreview, defaultPrintProductionSettings, validatePrintProductionSettings, canonicalPrintSettings } from '../src/model/printProduction.ts';
+import { PRINT_PAGE_FORMATS, cmykScreenPreview, defaultPrintProductionSettings, validatePrintProductionSettings, canonicalPrintSettings, defaultPrintControlMarks, printScreeningForMethod } from '../src/model/printProduction.ts';
 import { clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
 import { validatePublisherProfile } from '../src/model/publisherProfileImport.ts';
 import { BUILTIN_PUBLICATION_PROFILES } from '../src/model/publicationProfile.ts';
@@ -58,4 +58,44 @@ test('press preview prepares an immutable revision without applying draft settin
     artifact: new Uint8Array([1,2,3]), output: { format: 'custom', mediaType: 'application/zip', fileName: 'press.zip' },
     generator: { applicationVersion: 'test', renderer: 'test', rendererVersion: 'test' } });
   assert.equal(build.manuscript.revisionId, candidate.headRevisionId);
+});
+
+
+test('optional press marks and screening remain backward compatible, portable and strictly validated', () => {
+  const old = defaultPrintProductionSettings();
+  const marks = defaultPrintControlMarks();
+  assert.equal(canonicalPrintSettings(old), canonicalPrintSettings({ ...old, marks, screening: { method: 'printer-default' } }));
+  const settings = { ...old, marks: { ...marks, registrationMarks: true, colorBars: true, foldMarks: [{ axis: 'vertical' as const, positionMm: 74 }] },
+    screening: printScreeningForMethod('hybrid') };
+  validatePrintProductionSettings(settings);
+  const profile = { ...BUILTIN_PUBLICATION_PROFILES[0], publicationStyle: { ...clonePublicationStyleTemplate(), printProduction: settings } };
+  assert.deepEqual(validatePublisherProfile(JSON.parse(JSON.stringify(profile))).publicationStyle?.printProduction,settings);
+  assert.notEqual(canonicalPrintSettings(settings),canonicalPrintSettings(old));
+  const reversed = JSON.parse(JSON.stringify(settings));
+  reversed.screening = Object.fromEntries(Object.entries(reversed.screening).reverse());
+  reversed.screening.angles = Object.fromEntries(Object.entries(reversed.screening.angles).reverse());
+  reversed.marks = Object.fromEntries(Object.entries(reversed.marks).reverse());
+  assert.equal(canonicalPrintSettings(settings),canonicalPrintSettings(reversed));
+  for (const patch of [{ registrationMarks: 'true' }, { offsetMm: 0 }, { lengthMm: 100 }, { lineWidthPt: NaN },
+    { cropPath: '/tmp/test' }, { foldMarks: [{ axis: 'diagonal', positionMm: 1 }] },
+    { foldMarks: [{ axis: 'vertical', positionMm: 74 }, { axis: 'vertical', positionMm: 74 }] }])
+    assert.throws(() => validatePrintProductionSettings({ ...old, marks: { ...marks, ...patch } }));
+  for (const screening of [{method:'am'}, {method:'fm',dotSizeUm:0}, {method:'printer-default',frequencyLpi:150},
+    {...printScreeningForMethod('am'),frequencyLpi:NaN}, {...printScreeningForMethod('fm'),angles:{cyan:15}}])
+    assert.throws(() => validatePrintProductionSettings({ ...old, screening }));
+});
+
+test('the PDF-bound screening work sheet is explicit about RIP execution and preserves mode-specific parameters', async () => {
+  const { buildPrintJobTicket, printJobTicketText } = await import('../src/services/printProductionJobTicket.ts');
+  for (const method of ['printer-default','am','fm','hybrid'] as const) {
+    const screening = printScreeningForMethod(method);
+    const ticket = buildPrintJobTicket({...defaultPrintProductionSettings(),screening}, 'a'.repeat(64));
+    assert.deepEqual(ticket.screening.requested,screening);
+    assert.equal(ticket.screening.appliedToPdf,false);
+    assert.equal(ticket.screening.execution,'printer-rip');
+    assert.equal(ticket.screening.requiresPrinterConfirmation,method !== 'printer-default');
+    assert.match(printJobTicketText(ticket), /NOT been applied to this PDF/);
+    if(method === 'am' || method === 'hybrid') assert.match(printJobTicketText(ticket), /150 lpi/);
+    if(method === 'fm' || method === 'hybrid') assert.match(printJobTicketText(ticket), /20 micrometres/);
+  }
 });

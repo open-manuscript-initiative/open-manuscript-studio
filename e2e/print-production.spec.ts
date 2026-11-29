@@ -54,6 +54,14 @@ for (const badDigest of [false,true]) {
     await group.getByRole('combobox',{name:'Ink type',exact:true}).selectOption('spot');
     await group.getByLabel('Ink name',{exact:true}).fill('OMI Red');
     await group.getByLabel('Overprint this ink',{exact:true}).check();
+    const controls=group.getByRole('group',{name:'Additional printer marks',exact:true});
+    await controls.getByLabel('Registration targets',{exact:true}).check();
+    await controls.getByLabel('CMYK 100% / 50% and named spot color patches',{exact:true}).check();
+    await controls.getByLabel('Gray step wedge (0–100% K)',{exact:true}).check();
+    await controls.getByRole('button',{name:'Add fold mark',exact:true}).click();
+    await group.getByRole('combobox',{name:'Requested screening',exact:true}).selectOption('hybrid');
+    await group.getByLabel('AM screen ruling (lpi)',{exact:true}).fill('175');
+    await group.getByLabel('FM / minimum dot size (µm)',{exact:true}).fill('20');
     expect(await savedState(page)).toBe(original);
     let requests=0;
     await page.route('**/api/publication/render/press',async route => {
@@ -61,6 +69,8 @@ for (const badDigest of [false,true]) {
       const {html,settings}=route.request().postDataJSON();
       expect(html).toContain('148mm 210mm'); expect(html).toContain('bleed: 3mm');
       expect(settings.inks[0].name).toBe('OMI Red');
+      expect(settings.marks).toMatchObject({registrationMarks:true,colorBars:true,grayScale:true,foldMarks:[{axis:'vertical',positionMm:74}]});
+      expect(settings.screening).toMatchObject({method:'hybrid',frequencyLpi:175,dotSizeUm:20});
       await route.fulfill({json:reply(settings,badDigest)});
     });
     await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
@@ -88,6 +98,8 @@ for (const badDigest of [false,true]) {
       });
       expect(saved?.page.width).toBe(148); expect(saved?.page.height).toBe(210);
       expect(saved?.printProduction?.inks[0]).toMatchObject({name:'OMI Red',kind:'spot',overprint:true});
+      expect(saved?.printProduction?.marks?.registrationMarks).toBe(true);
+      expect(saved?.printProduction?.screening).toMatchObject({method:'hybrid',frequencyLpi:175,dotSizeUm:20});
       const pending=page.waitForEvent('download');
       await menu.getByRole('button',{name:/^Download document/}).click();
       const download=await pending;
@@ -95,6 +107,9 @@ for (const badDigest of [false,true]) {
       const bytes=await readFile((await download.path())!);
       expect(bytes.includes(previewPdf())).toBe(true);
       expect(bytes.includes(Buffer.from('print-report.json'))).toBe(true);
+      expect(bytes.includes(Buffer.from('print-job.json'))).toBe(true);
+      expect(bytes.includes(Buffer.from('175 lpi'))).toBe(true);
+      expect(bytes.includes(Buffer.from('NOT been applied to this PDF'))).toBe(true);
       await expect(menu.getByRole('button',{name:'Download verification JSON',exact:true})).toBeVisible();
     }
     expect(requests).toBe(1);
@@ -111,6 +126,11 @@ test('editing settings, closing the preview and changing the manuscript invalida
   await group.getByLabel('Bleed (mm)',{exact:true}).fill('4'); await expect(finalize).toHaveCount(0);
   expect(await savedState(page)).toBe(original);
   expect(await page.evaluate(async url => { try { await fetch(url!); return false; } catch { return true; } },oldUrl)).toBe(true);
+  await preview.click(); await expect(finalize).toBeVisible();
+  await group.getByRole('combobox',{name:'Requested screening',exact:true}).selectOption('fm');
+  await expect(finalize).toHaveCount(0); expect(await savedState(page)).toBe(original);
+  await expect(group.getByLabel('AM screen ruling (lpi)',{exact:true})).toHaveCount(0);
+  await group.getByLabel('Registration targets',{exact:true}).check();
   await preview.click(); await expect(finalize).toBeVisible();
   await group.getByRole('button',{name:'Close preview and continue editing',exact:true}).click();
   await expect(finalize).toHaveCount(0); expect(await savedState(page)).toBe(original);

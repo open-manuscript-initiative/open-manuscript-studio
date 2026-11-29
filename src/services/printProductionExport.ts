@@ -7,6 +7,7 @@ import { loadPublicationStyle, renderStyleBasedHtml } from './publicationStyleEx
 import { applyPdfInteractionMode } from './exportPdf';
 import type { OmiManuscript } from '../types/omi';
 import type { OmiPublicationProfile } from '../model/publicationProfile';
+import { buildPrintJobTicket, printJobTicketText } from './printProductionJobTicket';
 
 export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPublicationProfile, settings: PrintProductionSettings): Promise<string> {
   validatePrintProductionSettings(settings);
@@ -24,11 +25,11 @@ export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPubl
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
-  pages: { trimMm: [number, number]; bleedMm: number }[];
+  pages: { trimMm: [number, number]; bleedMm: number; mediaMm?: [number, number] }[];
   embeddedFontCount: number; spotPlates: string[];
 }
 export interface PreparedPressPackage {
-  blob: Blob; pdf: Blob; report: PressOutputReport; rendererVersion: string;
+  blob: Blob; pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
 }
 export async function requestPressPackage(html: string, settings: PrintProductionSettings): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
@@ -52,7 +53,8 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   if (canonicalPrintSettings(result.report.settings) !== canonicalPrintSettings(settings)) throw new Error('Press settings mismatch.');
   if (!Array.isArray(result.report.pages) || !result.report.pages.length || result.report.pages.length > 2000
     || !result.report.pages.every(page => Array.isArray(page.trimMm) && page.trimMm.length === 2
-      && page.trimMm.every(n => Number.isFinite(n) && n > 0) && Number.isFinite(page.bleedMm) && page.bleedMm >= 0)
+      && page.trimMm.every(n => Number.isFinite(n) && n > 0) && Number.isFinite(page.bleedMm) && page.bleedMm >= 0
+      && (page.mediaMm === undefined || (Array.isArray(page.mediaMm) && page.mediaMm.length === 2 && page.mediaMm.every(n => Number.isFinite(n) && n > 0))))
     || !Number.isInteger(result.report.embeddedFontCount) || result.report.embeddedFontCount < 0
     || !Array.isArray(result.report.spotPlates) || result.report.spotPlates.length > 64
     || !result.report.spotPlates.every(name => typeof name === 'string' && name.length <= 256)) throw new Error('Invalid press output report.');
@@ -60,10 +62,13 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
   if (digest !== result.report.pdfSha256) throw new Error('Press PDF digest mismatch.');
+  const jobTicket = buildPrintJobTicket(settings, digest);
   const archive = createStoreZip([{ name: 'publication.pdf', bytes },
     textZipEntry('print-report.json', JSON.stringify(result.report, null, 2)),
-    textZipEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
+    textZipEntry('print-job.json', JSON.stringify(jobTicket, null, 2)),
+    textZipEntry('print-job.txt', printJobTicketText(jobTicket)),
+    textZipEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ]);
   return { blob: new Blob([new Uint8Array(archive)], { type: 'application/zip' }),
-    pdf: new Blob([bytes], { type: 'application/pdf' }), report: result.report, rendererVersion: result.report.engine.version };
+    pdf: new Blob([bytes], { type: 'application/pdf' }), report: result.report, jobTicket, rendererVersion: result.report.engine.version };
 }

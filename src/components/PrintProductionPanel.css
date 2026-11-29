@@ -15,3 +15,6 @@
 .print-production-review table { width: 100%; border-collapse: collapse; }
 .print-production-review :is(th, td) { text-align: start; padding: .4rem; border-bottom: 1px solid var(--border-color, #cbd5e1); }
 .print-production-review pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.print-production-control-marks, .print-production-screening { min-width: 0; margin: 1rem 0; padding: .75rem; border: 1px solid var(--border-color, #cbd5e1); border-radius: .4rem; }
+.print-production-control-marks [role="group"] { margin: .75rem 0; }

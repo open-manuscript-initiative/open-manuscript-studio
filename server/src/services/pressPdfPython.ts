@@ -114,6 +114,7 @@ def rewrite(obj, resources, depth=0):
             form_resources = DictionaryObject(dict(form.get('/Resources', resources).get_object()))
             form[NameObject('/Resources')] = form_resources
             rewrite(form, form_resources, depth+1)
+mark_pages = []
 for page in w.pages:
     page.pop('/Annots', None); page.pop('/AA', None)
     resources = DictionaryObject(dict(page.get('/Resources', DictionaryObject()).get_object()))
@@ -131,27 +132,128 @@ for page in w.pages:
     if box[0] < media[0]-.5 or box[1] < media[1]-.5 or box[2] > media[2]+.5 or box[3] > media[3]+.5: raise ValueError('Missing source bleed')
     page.trimbox = RectangleObject(trim); page.bleedbox = RectangleObject(box)
     page.pop('/ArtBox', None)
-    if s['cropMarks']:
-        pad = 18
-        page.mediabox = RectangleObject([box[0]-pad,box[1]-pad,box[2]+pad,box[3]+pad])
-        page.cropbox = page.mediabox
-        colors=page['/Resources']['/ColorSpace']
-        reg=NameObject('/OMIRegistration')
-        while reg in colors: reg=NameObject(str(reg)+'X')
-        function=DictionaryObject({NameObject('/FunctionType'):NumberObject(2),NameObject('/Domain'):array([0,1]),NameObject('/C0'):array([0,0,0,0]),NameObject('/C1'):array([1,1,1,1]),NameObject('/N'):NumberObject(1)})
-        colors[reg]=ArrayObject([NameObject('/Separation'),NameObject('/All'),NameObject('/DeviceCMYK'),w._add_object(function)])
-        marks = ['q '+str(reg)+' CS 1 SCN 0.25 w']
-        for x in [trim[0],trim[2]]:
-            marks.extend([f'{x} {box[1]-3} m {x} {box[1]-15} l S', f'{x} {box[3]+3} m {x} {box[3]+15} l S'])
-        for y in [trim[1],trim[3]]:
-            marks.extend([f'{box[0]-3} {y} m {box[0]-15} {y} l S', f'{box[2]+3} {y} m {box[2]+15} {y} l S'])
-        marks.append('Q')
-        extra = DecodedStreamObject(); extra.set_data(('\n'.join(marks)).encode('ascii'))
-        old = page.get_contents()
-        combined = DecodedStreamObject(); combined.set_data((old.get_data() if old is not None else b'') + b'\n' + extra.get_data())
-        page.replace_contents(combined)
+    mark_cfg = s.get('marks', {})
+    fold_marks = mark_cfg.get('foldMarks', [])
+    active = [kind for kind in ['registrationMarks','bleedMarks','colorBars','grayScale','pageInformation'] if mark_cfg.get(kind,False)]
+    if s['cropMarks']: active.insert(0,'cropMarks')
+    if fold_marks: active.append('foldMarks')
+    if active:
+        mm = 72 / 25.4
+        gap = mark_cfg.get('offsetMm',1.1) * mm
+        length = mark_cfg.get('lengthMm',4.2) * mm
+        weight = mark_cfg.get('lineWidthPt',.25)
+        radius = 3 * mm
+        # Geometric marks occupy the first outside band; controls have their own
+        # rows above it, with page information below it. Never scale a patch to fit.
+        band = gap + max(length, 2*radius if mark_cfg.get('registrationMarks') else 0) + weight/2 + mm
+        needs_reg = s['cropMarks'] or mark_cfg.get('registrationMarks') or mark_cfg.get('bleedMarks') or fold_marks
+        colors = page['/Resources']['/ColorSpace']
+        reg = NameObject('/OMIRegistration')
+        while reg in colors: reg = NameObject(str(reg)+'X')
+        if needs_reg:
+            function = DictionaryObject({NameObject('/FunctionType'):NumberObject(2),NameObject('/Domain'):array([0,1]),NameObject('/C0'):array([0,0,0,0]),NameObject('/C1'):array([1,1,1,1]),NameObject('/N'):NumberObject(1)})
+            colors[reg] = ArrayObject([NameObject('/Separation'),NameObject('/All'),NameObject('/DeviceCMYK'),w._add_object(function)])
+        states = page['/Resources']['/ExtGState']
+        state_name = NameObject('/OMIMarkState')
+        while state_name in states: state_name = NameObject(str(state_name)+'X')
+        states[state_name] = w._add_object(DictionaryObject({NameObject('/Type'):NameObject('/ExtGState'),NameObject('/OP'):BooleanObject(False),NameObject('/op'):BooleanObject(False),NameObject('/OPM'):NumberObject(0)}))
+        marks = [f'/Artifact << /Type /Page >> BDC q {state_name} gs {weight} w']
+        if needs_reg: marks.append(f'{reg} CS 1 SCN')
+        bounds = []
+        def outside(rect):
+            x0,y0,x1,y1 = rect
+            if not all(math.isfinite(n) for n in rect) or not (x1 <= box[0] or x0 >= box[2] or y1 <= box[1] or y0 >= box[3]): raise ValueError('Printer mark enters bleed')
+            bounds.append(rect)
+        def line(x0,y0,x1,y1,dashed=False):
+            outside([min(x0,x1)-weight/2,min(y0,y1)-weight/2,max(x0,x1)+weight/2,max(y0,y1)+weight/2])
+            marks.append(f'{"[2 2]" if dashed else "[]"} 0 d {x0} {y0} m {x1} {y1} l S')
+        def corners(rect,dashed=False):
+            for x in [rect[0],rect[2]]:
+                line(x,box[1]-gap,x,box[1]-gap-length,dashed)
+                line(x,box[3]+gap,x,box[3]+gap+length,dashed)
+            for y in [rect[1],rect[3]]:
+                line(box[0]-gap,y,box[0]-gap-length,y,dashed)
+                line(box[2]+gap,y,box[2]+gap+length,y,dashed)
+        if s['cropMarks']: corners(trim)
+        if mark_cfg.get('bleedMarks'): corners(box,True)
+        if mark_cfg.get('registrationMarks'):
+            for x,y in [((trim[0]+trim[2])/2,box[1]-gap-radius),((trim[0]+trim[2])/2,box[3]+gap+radius),
+                        (box[0]-gap-radius,(trim[1]+trim[3])/2),(box[2]+gap+radius,(trim[1]+trim[3])/2)]:
+                outside([x-radius-weight/2,y-radius-weight/2,x+radius+weight/2,y+radius+weight/2])
+                k = radius * .55228475
+                marks.append(f'[] 0 d {x+radius} {y} m {x+radius} {y+k} {x+k} {y+radius} {x} {y+radius} c {x-k} {y+radius} {x-radius} {y+k} {x-radius} {y} c {x-radius} {y-k} {x-k} {y-radius} {x} {y-radius} c {x+k} {y-radius} {x+radius} {y-k} {x+radius} {y} c S')
+                line(x-radius,y,x+radius,y); line(x,y-radius,x,y+radius)
+        fold_start = band
+        if fold_marks: band += length + mm
+        for fold in fold_marks:
+            if fold['axis']=='vertical':
+                if not .5 <= fold['positionMm'] <= (trim[2]-trim[0])/mm-.5: raise ValueError('Fold mark outside trimmed width')
+                x = trim[0]+fold['positionMm']*mm
+                line(x,box[1]-fold_start,x,box[1]-fold_start-length,True); line(x,box[3]+fold_start,x,box[3]+fold_start+length,True)
+            else:
+                if not .5 <= fold['positionMm'] <= (trim[3]-trim[1])/mm-.5: raise ValueError('Fold mark outside trimmed height')
+                y = trim[3]-fold['positionMm']*mm
+                line(box[0]-fold_start,y,box[0]-fold_start-length,y,True); line(box[2]+fold_start,y,box[2]+fold_start+length,y,True)
+        patches = []
+        if mark_cfg.get('colorBars'):
+            for tint in [1,.5]:
+                for ch,name in enumerate(['C','M','Y','K']):
+                    color=[0,0,0,0]; color[ch]=tint
+                    patches.append((name+str(int(tint*100)),color,None))
+            for i,ink in enumerate(s['inks']):
+                if ink['kind']=='spot': patches.append(('S'+str(1+sum(x['kind']=='spot' for x in s['inks'][:i])),None,i))
+        color_count = len(patches)
+        if mark_cfg.get('grayScale'):
+            for t in range(0,101,10): patches.append(('G'+str(t),[0,0,0,t/100],None))
+        font = None
+        if patches or mark_cfg.get('pageInformation'):
+            fonts = DictionaryObject(dict(page['/Resources'].get('/Font',DictionaryObject()).get_object()))
+            page['/Resources'][NameObject('/Font')] = fonts
+            font=NameObject('/OMIMarkFont')
+            while font in fonts: font=NameObject(str(font)+'X')
+            fonts[font] = w._add_object(DictionaryObject({NameObject('/Type'):NameObject('/Font'),NameObject('/Subtype'):NameObject('/Type1'),NameObject('/BaseFont'):NameObject('/Courier')}))
+        def text(label,x,y,size):
+            # Fixed-width font and bounded ASCII labels: no document text or executable PDF input.
+            outside([x,y-size*.3,x+len(label)*size*.6,y+size])
+            marks.append(f'0 g BT {font} {size} Tf 1 0 0 1 {x} {y} Tm <{label.encode("ascii").hex()}> Tj ET')
+        patch = 5 * mm; pitch = 6 * mm; row_height = 8 * mm
+        columns = max(1,int((trim[2]-trim[0]+mm)//pitch))
+        for i,(label,color,spot_index) in enumerate(patches):
+            x=trim[0]+(i%columns)*pitch; y=box[3]+band+(i//columns)*row_height
+            outside([x,y,x+patch,y+patch])
+            if spot_index is None: marks.append(' '.join(str(v) for v in color)+' k')
+            else:
+                # Reuse the same named separation and alternate as manuscript swatches.
+                name=NameObject('/OMIControlSpot'+str(spot_index))
+                while name in colors: name=NameObject(str(name)+'X')
+                ink=s['inks'][spot_index]
+                f=DictionaryObject({NameObject('/FunctionType'):NumberObject(2),NameObject('/Domain'):array([0,1]),NameObject('/C0'):array([0,0,0,0]),NameObject('/C1'):array([v/100 for v in ink['cmyk']]),NameObject('/N'):NumberObject(1)})
+                colors[name]=ArrayObject([NameObject('/Separation'),NameObject('/'+ink['name']),NameObject('/DeviceCMYK'),w._add_object(f)])
+                marks.append(f'{name} cs 1 scn')
+            marks.append(f'{x} {y} {patch} {patch} re f')
+            text(label,x,y+patch+1,3.5)
+        label = ''
+        if mark_cfg.get('pageInformation'):
+            label = f'OMI | {len(mark_pages)+1}/{len(w.pages)} | {s["standard"].upper()} | {s["condition"].upper()}'
+            count=max(1,int((trim[2]-trim[0])/(6*.6)))
+            for row,start in enumerate(range(0,len(label),count)):
+                text(label[start:start+count],trim[0],box[1]-band-6-row*8,6)
+        marks.append('Q EMC')
+        if not bounds: raise ValueError('No printer marks drawn')
+        media_marks = [min(box[0],min(b[0] for b in bounds))-mm,min(box[1],min(b[1] for b in bounds))-mm,
+                       max(box[2],max(b[2] for b in bounds))+mm,max(box[3],max(b[3] for b in bounds))+mm]
+        page.mediabox=RectangleObject(media_marks); page.cropbox=page.mediabox
+        old=page.get_contents()
+        combined=DecodedStreamObject()
+        clipped=f'q {box[0]} {box[1]} {box[2]-box[0]} {box[3]-box[1]} re W n\n'.encode('ascii')+(old.get_data() if old is not None else b'')+b'\nQ\n'
+        combined.set_data(clipped+('\n'.join(marks)).encode('ascii')); page.replace_contents(combined)
+        mark_pages.append({'types':active,'outsideBleed':True,'elementCount':len(bounds),'colorPatchCount':color_count,
+                           'grayPatchCount':len(patches)-color_count,'foldMarkCount':len(fold_marks),'pageInformation':label,
+                           'slugMm':[round((box[0]-media_marks[0])/mm,3),round((box[1]-media_marks[1])/mm,3),round((media_marks[2]-box[2])/mm,3),round((media_marks[3]-box[3])/mm,3)]})
+    else:
+        mark_pages.append({'types':[],'outsideBleed':True,'elementCount':0,'colorPatchCount':0,'grayPatchCount':0,'foldMarkCount':0,'pageInformation':''})
 with open(target, 'wb') as f: w.write(f)
-json.dump({'matchedVectorColors': matched, 'pageCount':len(w.pages),'sourceTitle':str((r.metadata or {}).get('/Title','OMI press publication'))[:500]}, open(report_path,'w'))
+json.dump({'printerMarks':mark_pages,'spotControlPatches':[{'label':'S'+str(i+1),'name':ink['name']} for i,ink in enumerate([x for x in s['inks'] if x['kind']=='spot'])] if s.get('marks',{}).get('colorBars') else [],'matchedVectorColors': matched, 'pageCount':len(w.pages),'sourceTitle':str((r.metadata or {}).get('/Title','OMI press publication'))[:500]}, open(report_path,'w'))
 `;
 
 export const INSPECT_PRESS_PDF = String.raw`
@@ -219,7 +321,7 @@ for page in r.pages:
     if '/TrimBox' not in page or '/BleedBox' not in page or '/ArtBox' in page: raise ValueError('Missing page boxes: '+str(list(page.keys())))
     m,b,t = [[float(x) for x in box] for box in [page.mediabox,page.bleedbox,page.trimbox]]
     if not all(math.isfinite(x) for x in m+b+t) or not (m[0]-.1<=b[0]<=t[0]<t[2]<=b[2]<=m[2]+.1 and m[1]-.1<=b[1]<=t[1]<t[3]<=b[3]<=m[3]+.1): raise ValueError('Invalid page boxes')
-    pages.append({'trimMm':[round((t[2]-t[0])*25.4/72,3),round((t[3]-t[1])*25.4/72,3)],'bleedMm':round(min(t[0]-b[0],t[1]-b[1],b[2]-t[2],b[3]-t[3])*25.4/72,3)})
+    pages.append({'mediaMm':[round((m[2]-m[0])*25.4/72,3),round((m[3]-m[1])*25.4/72,3)],'trimMm':[round((t[2]-t[0])*25.4/72,3),round((t[3]-t[1])*25.4/72,3)],'bleedMm':round(min(t[0]-b[0],t[1]-b[1],b[2]-t[2],b[3]-t[3])*25.4/72,3)})
     resources_check(page.get('/Resources',{}))
 json.dump({'pages':pages,'registrationColorUsed':registration,'processImageCount':len(images),'imageColorSpaces':sorted(set(images)),'overprintStateCount':overprints,'pdfLibrary':{'name':'pypdf','version':__version__},'embeddedFontCount':len(fonts),'spotPlates':sorted(spots),'structuralChecks':'passed','independentPdfXValidation':'not-run'},open(target,'w'))
 `;

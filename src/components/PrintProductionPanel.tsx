@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
-import { PRINT_PAGE_FORMATS, cmykScreenPreview, defaultPrintProductionSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
+import { PRINT_PAGE_FORMATS, cmykScreenPreview, defaultPrintProductionSettings, defaultPrintControlMarks, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
 import { preparePressPreviewManuscript } from '../services/printProductionPreview';
@@ -21,11 +21,14 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   const style = loadPublicationStyle(manuscript);
   const [settings, setSettings] = useState<PrintProductionSettings>(() => style.printProduction ?? defaultPrintProductionSettings());
   const [size, setSize] = useState(() => ({ width: style.page.width, height: style.page.height }));
+  const marks = settings.marks ?? defaultPrintControlMarks();
+  const screening = settings.screening ?? printScreeningForMethod('printer-default');
   const [error, setError] = useState('');
   const [review, setReview] = useState<{
     source: OmiManuscript; context: string; candidate: OmiManuscript; html: string; result: PreparedPressPackage;
   } | null>(null);
   const [pdfUrl, setPdfUrl] = useState('');
+  const reviewScreen = review?.result.jobTicket.screening.requested;
   const generation = useRef({ ticket: 0, mounted: false });
   const storedSettings = JSON.stringify(style.printProduction ?? defaultPrintProductionSettings());
   const sourceStyle = JSON.stringify(style);
@@ -128,6 +131,50 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       </select></label>
     </div>
     {(['cropMarks','blackPointCompensation','preserveBlack'] as const).map((key,i) => <label key={key} className="print-production-check"><input type="checkbox" checked={settings[key]} onChange={e => change({ ...settings, [key]: e.target.checked })} />{[c.marks,c.bpc,c.black][i]}</label>)}
+    <fieldset className="print-production-control-marks">
+      <legend>{c.controlMarks}</legend>
+      <p className="studio-settings-hint">{c.markHelp}</p>
+      {(['registrationMarks','bleedMarks','colorBars','grayScale','pageInformation'] as const).map(key =>
+        <label key={key} className="print-production-check"><input type="checkbox" checked={marks[key]}
+          onChange={e => change({ ...settings, marks: { ...marks, [key]: e.target.checked } })} />{c[key]}</label>)}
+      <div className="studio-manuscript-fields">
+        {(['offsetMm','lengthMm','lineWidthPt'] as const).map((key,i) => <label key={key}>{[c.markOffset,c.markLength,c.markWeight][i]}
+          <input type="number" min={[.5,2,.1][i]} max={[20,15,2][i]} step={key === 'lineWidthPt' ? .025 : .1} value={Number.isFinite(marks[key]) ? marks[key] : ''}
+            onChange={e => change({ ...settings, marks: { ...marks, [key]: e.target.valueAsNumber } })} /></label>)}
+      </div>
+      <p className="studio-settings-hint">{c.foldHelp}</p>
+      {marks.foldMarks.map((fold,index) => <div key={index} role="group" aria-label={`${c.fold} ${index+1}`} className="studio-manuscript-fields">
+        <label>{c.foldAxis}<select value={fold.axis} onChange={e => change({ ...settings, marks: { ...marks, foldMarks: marks.foldMarks.map((f,i) => i === index ? { ...f, axis: e.target.value as 'vertical' | 'horizontal' } : f) } })}>
+          <option value="vertical">{c.verticalFold}</option><option value="horizontal">{c.horizontalFold}</option>
+        </select></label>
+        <label>{fold.axis === 'vertical' ? c.foldFromLeft : c.foldFromTop}<input type="number" min={.5} max={fold.axis === 'vertical' ? size.width-.5 : size.height-.5} step={.1}
+          value={Number.isFinite(fold.positionMm) ? fold.positionMm : ''} onChange={e => change({ ...settings, marks: { ...marks, foldMarks: marks.foldMarks.map((f,i) => i === index ? { ...f, positionMm: e.target.valueAsNumber } : f) } })} /></label>
+        <button type="button" onClick={() => change({ ...settings, marks: { ...marks, foldMarks: marks.foldMarks.filter((_,i) => i !== index) } })}>{c.removeFold}</button>
+      </div>)}
+      <button type="button" disabled={marks.foldMarks.length >= 16} onClick={() => change({ ...settings,
+        marks: { ...marks, foldMarks: [...marks.foldMarks, { axis: 'vertical', positionMm: Array.from({length:17},(_,i) => Number((size.width/(i+2)).toFixed(2))).find(p => !marks.foldMarks.some(f => f.axis === 'vertical' && f.positionMm === p)) ?? size.width/2 }] } })}>{c.addFold}</button>
+    </fieldset>
+    <fieldset className="print-production-screening">
+      <legend>{c.screening}</legend>
+      <p className="studio-settings-hint">{c.screeningHelp}</p>
+      <label>{c.screenMethod}<select value={screening.method} onChange={e => change({ ...settings, screening: printScreeningForMethod(e.target.value as PrintScreening['method']) })}>
+        <option value="printer-default">{c.screenDefault}</option><option value="am">{c.screenAm}</option><option value="fm">{c.screenFm}</option><option value="hybrid">{c.screenHybrid}</option>
+      </select></label>
+      <div className="studio-manuscript-fields">
+        {(screening.method === 'am' || screening.method === 'hybrid') && <>
+          <label>{c.screenFrequency}<input type="number" min={20} max={600} step={1} value={Number.isFinite(screening.frequencyLpi) ? screening.frequencyLpi : ''}
+            onChange={e => change({ ...settings, screening: { ...screening, frequencyLpi: e.target.valueAsNumber } })} /></label>
+          <label>{c.screenDotShape}<select value={screening.dotShape} onChange={e => change({ ...settings, screening: { ...screening, dotShape: e.target.value as 'round' | 'elliptical' | 'square' } })}>
+            <option value="round">{c.dotRound}</option><option value="elliptical">{c.dotElliptical}</option><option value="square">{c.dotSquare}</option>
+          </select></label>
+          {(['cyan','magenta','yellow','black'] as const).map((key,i) => <label key={key}>{['C','M','Y','K'][i]} {c.screenAngle}
+            <input type="number" min={0} max={180} step={.1} value={Number.isFinite(screening.angles[key]) ? screening.angles[key] : ''}
+              onChange={e => change({ ...settings, screening: { ...screening, angles: { ...screening.angles, [key]: e.target.valueAsNumber } } })} /></label>)}
+        </>}
+        {(screening.method === 'fm' || screening.method === 'hybrid') && <label>{c.screenDotSize}<input type="number" min={1} max={200} step={1} value={Number.isFinite(screening.dotSizeUm) ? screening.dotSizeUm : ''}
+          onChange={e => change({ ...settings, screening: { ...screening, dotSizeUm: e.target.valueAsNumber } })} /></label>}
+      </div>
+    </fieldset>
     <h5>{c.inks}</h5><p className="studio-settings-hint">{c.help}</p>
     {settings.inks.map((ink,index) => <div key={index} className="print-production-ink studio-manuscript-fields">
       <label>{c.name}<input value={ink.name} maxLength={80} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, name: e.target.value } : x) })} /></label>
@@ -165,10 +212,20 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <dt>{c.independent}</dt><dd>{review.result.report.independentPdfXValidation === 'passed' ? c.checksPassed : c.notRun}</dd>
       </dl>
       <details><summary>{c.pageGeometry}</summary><div className="print-production-table-wrap"><table>
-        <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th></tr></thead>
-        <tbody>{review.result.report.pages.map((page,i) => <tr key={i}><td>{i+1}</td><td>{page.trimMm.join(' × ')} mm</td><td>{page.bleedMm} mm</td></tr>)}</tbody>
+        <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>
+        <tbody>{review.result.report.pages.map((page,i) => <tr key={i}><td>{i+1}</td><td>{page.trimMm.join(' × ')} mm</td><td>{page.bleedMm} mm</td><td>{page.mediaMm ? page.mediaMm.join(' × ') + ' mm' : '—'}</td></tr>)}</tbody>
       </table></div></details>
-      <p>{c.contents}: <code>publication.pdf</code>, <code>print-report.json</code>, <code>README.txt</code></p>
+      <p>{c.contents}: <code>publication.pdf</code>, <code>print-report.json</code>, <code>print-job.json</code>, <code>print-job.txt</code>, <code>README.txt</code></p>
+      <h5>{c.screening}</h5>
+      <p>{({ 'printer-default': c.screenDefault, am: c.screenAm, fm: c.screenFm, hybrid: c.screenHybrid })[review.result.jobTicket.screening.requested.method]}</p>
+      {reviewScreen && <dl className="print-production-summary">
+        {'frequencyLpi' in reviewScreen && <><dt>{c.screenFrequency}</dt><dd>{reviewScreen.frequencyLpi}</dd>
+          <dt>{c.screenDotShape}</dt><dd>{({round:c.dotRound,elliptical:c.dotElliptical,square:c.dotSquare})[reviewScreen.dotShape]}</dd>
+          <dt>{c.screenAngle}</dt><dd>C {reviewScreen.angles.cyan}°, M {reviewScreen.angles.magenta}°, Y {reviewScreen.angles.yellow}°, K {reviewScreen.angles.black}°</dd></>}
+        {'dotSizeUm' in reviewScreen && <><dt>{c.screenDotSize}</dt><dd>{reviewScreen.dotSizeUm}</dd></>}
+      </dl>}
+      <p className="studio-settings-hint">{c.screeningHelp}</p>
+      <details><summary>{c.jobInstructions}</summary><pre>{JSON.stringify(review.result.jobTicket, null, 2)}</pre></details>
       <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
       <p className="studio-settings-hint">{c.validation}</p>
       <button type="button" className="studio-menu-primary-action" onClick={() => void finalizePress()}>{c.finalize}</button>

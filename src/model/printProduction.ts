@@ -13,6 +13,70 @@ export const PRINT_PAGE_FORMATS = [
 ] as const;
 export type PrintStandard = 'pdfx-4' | 'pdfx-1a';
 export type PrintCondition = 'fogra51' | 'fogra52' | 'fogra39' | 'printer-cmyk';
+export interface PrintScreenAngles { cyan: number; magenta: number; yellow: number; black: number }
+interface PrintAmScreen { frequencyLpi: number; dotShape: 'round' | 'elliptical' | 'square'; angles: PrintScreenAngles }
+export type PrintScreening = { method: 'printer-default' }
+  | ({ method: 'am' } & PrintAmScreen)
+  | { method: 'fm'; dotSizeUm: number }
+  | ({ method: 'hybrid'; dotSizeUm: number } & PrintAmScreen);
+/** Starting values for an explicit printer request, never a simulated RIP setting. */
+export function printScreeningForMethod(method: PrintScreening['method']): PrintScreening {
+  const am: PrintAmScreen = { frequencyLpi: 150, dotShape: 'round', angles: { cyan: 15, magenta: 75, yellow: 0, black: 45 } };
+  return method === 'printer-default' ? { method } : method === 'fm' ? { method, dotSizeUm: 20 }
+    : method === 'am' ? { method, ...am } : { method, ...am, dotSizeUm: 20 };
+}
+export function validatePrintScreening(value: unknown): asserts value is PrintScreening {
+  const s = value as PrintScreening;
+  if (!s || !['printer-default','am','fm','hybrid'].includes(s.method)) throw new Error('Invalid screening request.');
+  const allowed = ['method'];
+  if (s.method === 'am' || s.method === 'hybrid') {
+    allowed.push('frequencyLpi','dotShape','angles');
+    if (!Number.isFinite(s.frequencyLpi) || s.frequencyLpi < 20 || s.frequencyLpi > 600
+      || !['round','elliptical','square'].includes(s.dotShape) || !s.angles
+      || Object.keys(s.angles).length !== 4 || !['cyan','magenta','yellow','black'].every(key => {
+        const angle = s.angles[key as keyof PrintScreenAngles]; return Number.isFinite(angle) && angle >= 0 && angle <= 180;
+      })) throw new Error('Invalid AM screening request.');
+  }
+  if (s.method === 'fm' || s.method === 'hybrid') {
+    allowed.push('dotSizeUm');
+    if (!Number.isFinite(s.dotSizeUm) || s.dotSizeUm < 1 || s.dotSizeUm > 200) throw new Error('Invalid FM screening request.');
+  }
+  if (Object.keys(s).some(key => !allowed.includes(key))) throw new Error('Unknown screening setting.');
+}
+export interface PrintControlMarks {
+  registrationMarks: boolean;
+  bleedMarks: boolean;
+  colorBars: boolean;
+  grayScale: boolean;
+  pageInformation: boolean;
+  /** Distances from the left/top trim edge; applied to every physical PDF page. */
+  foldMarks: { axis: 'vertical' | 'horizontal'; positionMm: number }[];
+  /** Gap measured outwards from the BleedBox, never from the trim line. */
+  offsetMm: number;
+  lengthMm: number;
+  lineWidthPt: number;
+}
+export function defaultPrintControlMarks(): PrintControlMarks {
+  return { registrationMarks: false, bleedMarks: false, colorBars: false, grayScale: false,
+    pageInformation: false, foldMarks: [], offsetMm: 1.1, lengthMm: 4.2, lineWidthPt: .25 };
+}
+export function validatePrintControlMarks(value: unknown): asserts value is PrintControlMarks {
+  const m = value as PrintControlMarks;
+  if (!m || ![m.registrationMarks,m.bleedMarks,m.colorBars,m.grayScale,m.pageInformation].every(x => typeof x === 'boolean')
+    || !Number.isFinite(m.offsetMm) || m.offsetMm < .5 || m.offsetMm > 20
+    || !Number.isFinite(m.lengthMm) || m.lengthMm < 2 || m.lengthMm > 15
+    || !Number.isFinite(m.lineWidthPt) || m.lineWidthPt < .1 || m.lineWidthPt > 2
+    || !Array.isArray(m.foldMarks) || m.foldMarks.length > 16
+    || Object.keys(m).some(key => !['registrationMarks','bleedMarks','colorBars','grayScale','pageInformation','foldMarks','offsetMm','lengthMm','lineWidthPt'].includes(key))) throw new Error('Invalid printer marks.');
+  const positions = new Set<string>();
+  for (const fold of m.foldMarks) {
+    const key = `${fold?.axis}:${fold?.positionMm}`;
+    if (!fold || !['vertical','horizontal'].includes(fold.axis) || !Number.isFinite(fold.positionMm)
+      || fold.positionMm < .5 || fold.positionMm > 1200 || positions.has(key)
+      || Object.keys(fold).some(key => !['axis','positionMm'].includes(key))) throw new Error('Invalid fold mark.');
+    positions.add(key);
+  }
+}
 export interface PrintInk {
   name: string;
   kind: 'process' | 'spot';
@@ -31,6 +95,10 @@ export interface PrintProductionSettings {
   overprint: 'preserve' | 'knockout';
   bleedMm: number;
   cropMarks: boolean;
+  /** Absent in older documents: all additional marks are disabled. */
+  marks?: PrintControlMarks;
+  /** Requested printer/RIP setup, carried in the job ticket, not applied to PDF objects. */
+  screening?: PrintScreening;
   /** A printer limit for explicit process swatches; not a fabricated image TAC measurement. */
   maxInkPercent: number;
   inks: PrintInk[];
@@ -50,7 +118,9 @@ export function validatePrintProductionSettings(value: unknown): asserts value i
     || !Number.isFinite(s.bleedMm) || s.bleedMm < 0 || s.bleedMm > 20
     || !Number.isFinite(s.maxInkPercent) || s.maxInkPercent < 100 || s.maxInkPercent > 400
     || !Array.isArray(s.inks) || s.inks.length > 32) throw new Error('Invalid print production settings.');
-  if (Object.keys(s).some(key => !['version','standard','condition','intent','blackPointCompensation','preserveBlack','overprint','bleedMm','cropMarks','maxInkPercent','inks'].includes(key))) throw new Error('Unknown print production setting.');
+  if (Object.keys(s).some(key => !['version','standard','condition','intent','blackPointCompensation','preserveBlack','overprint','bleedMm','cropMarks','marks','screening','maxInkPercent','inks'].includes(key))) throw new Error('Unknown print production setting.');
+  if (s.marks !== undefined) validatePrintControlMarks(s.marks);
+  if (s.screening !== undefined) validatePrintScreening(s.screening);
   const names = new Set<string>(), colors = new Set<string>();
   for (const ink of s.inks) {
     if (!ink || typeof ink.name !== 'string' || !/^[\p{L}\p{N} ._+-]{1,80}$/u.test(ink.name)
@@ -72,6 +142,12 @@ export function cmykScreenPreview(cmyk: readonly number[]): string {
 
 /** Stable comparison across JSON objects with different insertion order. */
 export function canonicalPrintSettings(s: PrintProductionSettings): string {
+  const m = s.marks ?? defaultPrintControlMarks();
+  const screen = s.screening ?? { method: 'printer-default' };
   return JSON.stringify([s.version,s.standard,s.condition,s.intent,s.blackPointCompensation,s.preserveBlack,s.overprint,s.bleedMm,s.cropMarks,s.maxInkPercent,
-    s.inks.map(ink => [ink.name,ink.kind,ink.sourceRgb,ink.cmyk,ink.overprint])]);
+    s.inks.map(ink => [ink.name,ink.kind,ink.sourceRgb,ink.cmyk,ink.overprint]),
+    [m.registrationMarks,m.bleedMarks,m.colorBars,m.grayScale,m.pageInformation,m.offsetMm,m.lengthMm,m.lineWidthPt,
+      m.foldMarks.map(fold => [fold.axis,fold.positionMm])],
+    [screen.method, 'frequencyLpi' in screen ? screen.frequencyLpi : null, 'dotSizeUm' in screen ? screen.dotSizeUm : null,
+      'dotShape' in screen ? screen.dotShape : null, 'angles' in screen ? [screen.angles.cyan,screen.angles.magenta,screen.angles.yellow,screen.angles.black] : null]]);
 }
