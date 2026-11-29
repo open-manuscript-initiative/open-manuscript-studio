@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
-import { PRINT_PAGE_FORMATS, cmykScreenPreview, defaultPrintProductionSettings, defaultPrintControlMarks, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
+import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
 import { preparePressPreviewManuscript } from '../services/printProductionPreview';
@@ -178,18 +178,19 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
     <h5>{c.inks}</h5><p className="studio-settings-hint">{c.help}</p>
     {settings.inks.map((ink,index) => <div key={index} className="print-production-ink studio-manuscript-fields">
       <label>{c.name}<input value={ink.name} maxLength={80} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, name: e.target.value } : x) })} /></label>
-      <label>{c.source}<input type="color" value={ink.sourceRgb} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, sourceRgb: e.target.value } : x) })} /></label>
+      <label>{c.source}<input type="color" value={ink.sourceRgb} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, sourceRgb: e.target.value, cmyk: rgbToCmykApproximation(e.target.value) } : x) })} /></label>
       <label>{c.kind}<select value={ink.kind} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, kind: e.target.value as 'process' | 'spot' } : x) })}><option value="process">{c.process}</option><option value="spot">{c.spot}</option></select></label>
-      {(['C','M','Y','K'] as const).map((channel,j) => <label key={channel}>{channel} (%)<input type="number" min={0} max={100} value={ink.cmyk[j]} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, cmyk: x.cmyk.map((v,k) => k === j ? e.target.valueAsNumber : v) as typeof ink.cmyk } : x) })} /></label>)}
+      {(['C','M','Y','K'] as const).map((channel,j) => <label key={channel}>{channel} (%)<input type="number" min={0} max={100} step={0.01} value={ink.cmyk[j]} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, cmyk: x.cmyk.map((v,k) => k === j ? e.target.valueAsNumber : v) as typeof ink.cmyk } : x) })} /></label>)}
       <label className="print-production-check"><input type="checkbox" checked={ink.overprint} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, overprint: e.target.checked } : x) })} />{c.inkOverprint}</label>
       <span>{c.preview}: <span style={{ background: cmykScreenPreview(ink.cmyk), display: 'inline-block', width: '2em', height: '1em', border: '1px solid currentColor' }} /></span>
+      <button type="button" onClick={() => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, cmyk: rgbToCmykApproximation(x.sourceRgb) } : x) })}>{c.fromRgb}</button>
       <button type="button" onClick={() => change({ ...settings, inks: settings.inks.filter((_,i) => i !== index) })}>{c.remove}</button>
     </div>)}
     <button type="button" disabled={disabled || settings.inks.length >= 32} onClick={() => {
       const index = settings.inks.length;
       const color = Array.from({ length: 33 },(_,i) => '#' + (0xff0000-i*6553).toString(16).padStart(6,'0')).find(x => !settings.inks.some(ink => ink.sourceRgb.toLowerCase() === x)) ?? '#ff0000';
       let name = `Ink ${index+1}`; while (settings.inks.some(x => x.name === name)) name += '+';
-      change({ ...settings, inks: [...settings.inks, { name, sourceRgb: color, kind: 'process', cmyk: [0,100,100,0], overprint: false }] });
+      change({ ...settings, inks: [...settings.inks, { name, sourceRgb: color, kind: 'process', cmyk: rgbToCmykApproximation(color), overprint: false }] });
     }}>{c.add}</button>
     <p className="studio-settings-hint">{c.validation}</p>
     {error && <p role="alert">{error}</p>}

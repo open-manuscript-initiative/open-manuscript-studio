@@ -571,3 +571,24 @@ button:disabled {
     gap: 0.15rem;
   }
 }
+
+/* Keep shared metadata actions visible without adding a separate toolbar row. */
+.omi-contributor-editor > .omi-properties-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel-background, #fff);
+}
+.omi-contributor-editor > .omi-properties-panel-header > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.contributor-save-bar {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .35rem;
+  max-width: min(100%, 28rem);
+}

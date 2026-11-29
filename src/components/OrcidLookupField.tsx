@@ -12,7 +12,7 @@ import {
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { getOrcidLookupCopy } from '../i18n/orcidLookup';
-import { isValidOrcid } from '../model/identity';
+import { isValidOrcid, type ContributorEditInput } from '../model/identity';
 import {
   searchOrcidRegistry,
   type OrcidSuggestion,
@@ -20,6 +20,7 @@ import {
 
 interface OrcidLookupFieldProps {
   agentId: string;
+  onEdit?: (agentId: string, input: ContributorEditInput) => void;
   givenName: string;
   familyName: string;
   affiliation: string;
@@ -33,6 +34,7 @@ const SEARCH_DELAY_MS = 350;
 
 export function OrcidLookupField({
   agentId,
+  onEdit,
   givenName,
   familyName,
   affiliation,
@@ -43,7 +45,8 @@ export function OrcidLookupField({
 }: OrcidLookupFieldProps) {
   const { locale } = useTranslation();
   const copy = getOrcidLookupCopy(locale);
-  const updateContributor = useStudioStore((state) => state.updateContributor);
+  const updateStoredContributor = useStudioStore((state) => state.updateContributor);
+  const updateContributor = onEdit ?? updateStoredContributor;
   const listboxId = useId();
   const [suggestions, setSuggestions] = useState<OrcidSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState(false);

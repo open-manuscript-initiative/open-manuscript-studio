@@ -135,6 +135,16 @@ export function validatePrintProductionSettings(value: unknown): asserts value i
     names.add(ink.name); colors.add(ink.sourceRgb.toLowerCase());
   }
 }
+/** Seed editable ink values from a screen RGB color; this is not an ICC separation. */
+export function rgbToCmykApproximation(rgb: string): PrintInk['cmyk'] {
+  if (!/^#[0-9a-f]{6}$/i.test(rgb)) throw new Error('Invalid RGB ink color.');
+  const channels = [1, 3, 5].map(offset => parseInt(rgb.slice(offset, offset + 2), 16));
+  const maximum = Math.max(...channels);
+  if (maximum === 0) return [0, 0, 0, 100];
+  const percent = (value: number) => Math.round(value * 10000) / 100;
+  return [...channels.map(value => percent(1 - value / maximum)), percent(1 - maximum / 255)] as PrintInk['cmyk'];
+}
+
 /** An RGB approximation for the editing screen. Actual press conversion uses ICC. */
 export function cmykScreenPreview(cmyk: readonly number[]): string {
   return '#' + cmyk.slice(0, 3).map(x => Math.round(255 * (1 - x / 100) * (1 - cmyk[3]! / 100)).toString(16).padStart(2, '0')).join('');

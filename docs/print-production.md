@@ -115,6 +115,17 @@ spectral ink definition. Matching allows PDF numeric rounding of 0.00002 in a
 normalized RGB component. DeviceRGB `rg/RG` and `cs/sc[n]` operators are supported,
 including nested Form XObjects. ICC-based source spaces are not treated as sRGB.
 
+New inks start with CMYK values estimated from their RGB selector. Selecting a
+new RGB color resets that ink's CMYK values and preview to the corresponding
+screen approximation. CMYK channels remain independently editable; **Reset CMYK
+from RGB** restores the estimate without changing the selector, ink name, type
+or overprint. This also repairs existing swatches initialized with the old red
+default. Stored mappings are not recalculated when opening a document. For spot
+inks these CMYK values are the alternate color, not a measured ink formula.
+The estimate uses no ICC profile and does not replace printer-supplied CMYK
+values or the export image conversion. Manual channel edits continue to control
+the output and screen swatch, independently of the RGB selector.
+
 The selectable ink limit is enforced on **explicit process swatches**. Image
 separation and its TAC are determined by the installed printer ICC profile; the
 application does not relabel a mean coverage measurement as a maximum pixel TAC

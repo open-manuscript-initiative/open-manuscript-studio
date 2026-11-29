@@ -3,10 +3,13 @@ import {
   ArrowDown,
   ArrowUp,
   Plus,
+  Save,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 
 import { useStudioStore } from '../app/useStudioStore';
+import { useContributorDraft } from '../app/useContributorDraft';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
 import { useTranslation } from '../i18n';
 import type { TranslationKey } from '../i18n/types';
@@ -72,11 +75,20 @@ export function ContributorEditor({
   const copy = contributorMetadataCopy(locale);
   const countryOptions = useMemo(() => getCountryOptions(locale), [locale]);
   const manuscript = useStudioStore((state) => state.manuscript);
-  const addContributor = useStudioStore((state) => state.addContributor);
-  const updateContributor = useStudioStore((state) => state.updateContributor);
-  const updateContribution = useStudioStore((state) => state.updateContribution);
-  const removeContributor = useStudioStore((state) => state.removeContributor);
-  const moveContributor = useStudioStore((state) => state.moveContributor);
+  const edits = useContributorDraft(manuscript.id, targetId);
+  const { updateContributor, updateContribution, removeContributor, moveContributor } = edits;
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { setSaveError(''); setSaved(false); }, [manuscript.id, targetId]);
+  const displayedAgents = edits.draft?.agents ?? manuscript.agents;
+  const displayedContributions = edits.draft?.contributions ?? manuscript.contributions;
+  function save() {
+    try {
+      edits.save(); setSaveError(''); setSaved(true);
+      for (const agent of displayedAgents) requestAuthorInvitation(agent.id, agent.email ?? '', true);
+    }
+    catch { setSaveError(copy.conflict); setSaved(false); }
+  }
   const [newlyAddedContributorIds, setNewlyAddedContributorIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -95,12 +107,15 @@ export function ContributorEditor({
   }, []);
 
   const addAuthor = () => {
-    const contributorId = addContributor(targetId);
+    const contributorId = edits.addContributor();
     setNewlyAddedContributorIds((current) => new Set(current).add(contributorId));
   };
 
-  const requestAuthorInvitation = (agentId: string, email: string) => {
-    if (!newlyAddedContributorIds.has(agentId)) return;
+  const requestAuthorInvitation = (agentId: string, email: string, justSaved = false) => {
+    const draft = edits.draft;
+    const isNew = newlyAddedContributorIds.has(agentId) || !!draft?.agents.some(agent =>
+      agent.id === agentId && !draft.baseAgents.some(base => base.id === agentId));
+    if ((!justSaved && edits.dirty) || !isNew) return;
     const normalizedEmail = email.trim();
     const ownEmail = getCurrentUser(useAuthStore.getState())?.email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(normalizedEmail)
@@ -110,7 +125,7 @@ export function ContributorEditor({
     }));
   };
 
-  const contributions = manuscript.contributions
+  const contributions = displayedContributions
     .filter((contribution) => contribution.targetId === targetId)
     .sort(
       (left, right) =>
@@ -123,30 +138,38 @@ export function ContributorEditor({
       <div className="omi-properties-panel-header">
         <div>
           <h2>{title}</h2>
-          <p>{description}</p>
+          <p role="status">{edits.dirty ? copy.pending : saved ? copy.saved : description}</p>
         </div>
 
-        <button
-          type="button"
-          className="contributor-add-button"
-          onClick={addAuthor}
-        >
-          <Plus size={16} aria-hidden="true" />
-          {t('contributors.add')}
-        </button>
+        <div className="contributor-save-bar" role="group" aria-label={copy.saveTitle}>
+          <button
+            type="button"
+            className="contributor-add-button"
+            onClick={addAuthor}
+          >
+            <Plus size={16} aria-hidden="true" />
+            {t('contributors.add')}
+          </button>
+          <button type="button" className="contributor-add-button" disabled={!edits.dirty} onClick={save} title={copy.save}>
+            <Save size={18} aria-hidden="true" />{copy.save}
+          </button>
+          <button type="button" className="icon-button" disabled={!edits.dirty} title={copy.reset} aria-label={copy.reset}
+            onClick={() => { edits.reset(); setSaveError(''); setSaved(false); }}><RotateCcw size={18} aria-hidden="true" /></button>
+        </div>
       </div>
-
+      {saveError ? <p role="alert">{saveError}</p> : null}
       <div className="omi-properties-panel-content">
         {contributions.length === 0 ? (
           <p className="contributor-empty">{t('contributors.empty')}</p>
         ) : null}
 
         {contributions.map((contribution, index) => {
-          const agent = manuscript.agents.find(
+          const agent = displayedAgents.find(
             (candidate) => candidate.id === contribution.agentId,
           );
           if (!agent) return null;
 
+          const input = edits.draft?.inputs[agent.id];
           const name = getPreferredNameForm(agent);
           const affiliation = getPrimaryAffiliation(agent);
           const primaryAffiliation = agent.affiliations[0];
@@ -248,7 +271,7 @@ export function ContributorEditor({
                   <input
                     type="text"
                     dir="auto"
-                    value={name?.givenName ?? ''}
+                    value={input?.givenName ?? name?.givenName ?? ''}
                     onChange={(event) =>
                       updateContributor(agent.id, {
                         givenName: event.target.value,
@@ -262,7 +285,7 @@ export function ContributorEditor({
                   <input
                     type="text"
                     dir="auto"
-                    value={name?.familyName ?? ''}
+                    value={input?.familyName ?? name?.familyName ?? ''}
                     onChange={(event) =>
                       updateContributor(agent.id, {
                         familyName: event.target.value,
@@ -291,7 +314,7 @@ export function ContributorEditor({
                   <input
                     type="email"
                     dir="ltr"
-                    value={agent.email ?? ''}
+                    value={input?.email ?? agent.email ?? ''}
                     onChange={(event) =>
                       updateContributor(agent.id, {
                         email: event.target.value,
@@ -326,7 +349,7 @@ export function ContributorEditor({
                   <input
                     type="url"
                     dir="ltr"
-                    value={agent.url ?? ''}
+                    value={input?.url ?? agent.url ?? ''}
                     onChange={(event) =>
                       updateContributor(agent.id, {
                         url: event.target.value,
@@ -336,19 +359,21 @@ export function ContributorEditor({
                 </label>
 
                 <RorAffiliationField
+                  onEdit={updateContributor}
                   agentId={agent.id}
-                  affiliation={affiliation}
+                  affiliation={input?.affiliation ?? affiliation}
                   rorId={rorId}
                   label={t('contributors.affiliation')}
                 />
 
                 <OrcidLookupField
+                  onEdit={updateContributor}
                   agentId={agent.id}
                   givenName={name?.givenName ?? ''}
                   familyName={name?.familyName ?? ''}
-                  affiliation={affiliation}
+                  affiliation={input?.affiliation ?? affiliation}
                   rorId={rorId}
-                  orcid={orcid}
+                  orcid={input?.orcid ?? orcid}
                   label={t('contributors.orcid')}
                   invalidMessage={t('contributors.invalidOrcid')}
                 />
@@ -358,7 +383,7 @@ export function ContributorEditor({
                   <input
                     type="text"
                     dir="auto"
-                    value={primaryAffiliation?.department ?? ''}
+                    value={input?.department ?? primaryAffiliation?.department ?? ''}
                     onChange={(event) =>
                       updateContributor(agent.id, {
                         affiliation,
@@ -373,7 +398,7 @@ export function ContributorEditor({
                   <input
                     type="text"
                     dir="auto"
-                    value={primaryAffiliation?.position ?? ''}
+                    value={input?.position ?? primaryAffiliation?.position ?? ''}
                     onChange={(event) =>
                       updateContributor(agent.id, {
                         affiliation,
@@ -541,10 +566,15 @@ function defaultNoConflictStatement(locale: string): string {
 
 function contributorMetadataCopy(locale: string) {
   if (locale === 'hu') return {
+    saveTitle: 'Adatok mentése / frissítése', save: 'Mentés / frissítés', reset: 'Módosítások elvetése',
+    pending: 'Nem mentett módosítások', saved: 'Az adatok mentve.',
+    help: 'Az összes adatot kitöltheted, majd egyben mentheted.',
+    conflict: 'A szerzői adatok közben megváltoztak. A piszkozat megmaradt; ellenőrizd az adatokat, vagy vesd el a módosításokat.',
+
     preferredPublicName: 'Előnyben részesített nyilvános név',
     preferredPublicNameHint: 'Ha ki van töltve, a publikációban ez a teljes név jelenik meg a keresztnév és vezetéknév helyett.',
     email: 'E-mail-cím',
-    invitationAccessHint: 'A Studio a felhőmentés után automatikusan meghívja. A meghívás elfogadása után szerkesztheti a dokumentumot.',
+    invitationAccessHint: 'Mentsd az adatokat. A Studio ezután a felhőmentést követően automatikusan meghívja. A meghívás elfogadása után szerkesztheti a dokumentumot.',
     country: 'Ország',
     website: 'Honlap URL-címe',
     department: 'Tanszék / szervezeti egység',
@@ -566,10 +596,15 @@ function contributorMetadataCopy(locale: string) {
     notSpecified: 'Nincs megadva',
   };
   if (locale === 'de') return {
+    saveTitle: 'Angaben speichern / aktualisieren', save: 'Speichern / aktualisieren', reset: 'Änderungen verwerfen',
+    pending: 'Ungespeicherte Änderungen', saved: 'Angaben gespeichert.',
+    help: 'Alle Angaben bearbeiten und anschließend gemeinsam speichern.',
+    conflict: 'Die Angaben wurden inzwischen geändert. Der Entwurf bleibt erhalten; prüfen Sie die Angaben oder verwerfen Sie die Änderungen.',
+
     preferredPublicName: 'Bevorzugter öffentlicher Name',
     preferredPublicNameHint: 'Wenn ausgefüllt, wird dieser vollständige Name in der Publikation anstelle von Vor- und Nachname angezeigt.',
     email: 'E-Mail-Adresse',
-    invitationAccessHint: 'Studio sendet nach der Cloud-Speicherung automatisch eine Einladung. Nach Annahme kann die Person das Dokument bearbeiten.',
+    invitationAccessHint: 'Speichern Sie zuerst die Angaben. Studio sendet anschließend nach der Cloud-Speicherung eine Einladung. Nach Annahme kann die Person das Dokument bearbeiten.',
     country: 'Land',
     website: 'Website-URL',
     department: 'Abteilung / Einheit',
@@ -591,10 +626,14 @@ function contributorMetadataCopy(locale: string) {
     notSpecified: 'Nicht angegeben',
   };
   return {
+    saveTitle: 'Save / update metadata', save: 'Save / update', reset: 'Discard changes',
+    pending: 'Unsaved changes', saved: 'Metadata saved.',
+    help: 'Edit all fields, then save the changes together.',
+    conflict: 'Contributor metadata changed meanwhile. Your draft is kept; review the current data or discard your changes.',
     preferredPublicName: 'Preferred public name',
     preferredPublicNameHint: 'When provided, this full name is displayed in the publication instead of the given and family name.',
     email: 'Email address',
-    invitationAccessHint: 'Studio sends an invitation automatically after the cloud save. Once accepted, the author can edit the document.',
+    invitationAccessHint: 'Save the metadata first. Studio then sends an invitation after the cloud save. Once accepted, the author can edit the document.',
     country: 'Country',
     website: 'Website URL',
     department: 'Department / unit',

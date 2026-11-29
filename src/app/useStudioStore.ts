@@ -1,3 +1,4 @@
+import { applyContributorDraft, type ContributorDraft } from '../model/contributorDraft';
 import { workingSession, type DocumentWorkingSession } from '../services/documentSessionManager';
 import { clearDocumentClosedState } from './documentCloseState';
 import { create } from 'zustand';
@@ -103,6 +104,7 @@ interface StudioState {
   updateBlock: (blockId: string, content: string) => void;
   addSection: () => void;
   addContributor: (targetId?: string) => string;
+  saveContributorDraft: (draft: ContributorDraft) => void;
   updateContributor: (
     agentId: string,
     input: ContributorEditInput,
@@ -567,6 +569,12 @@ export const useStudioStore = create<StudioState>((set) => ({
     });
     return agentId;
   },
+
+  saveContributorDraft: (draft) => set((state) => {
+    const { agents, contributions, events } = applyContributorDraft(state.manuscript, draft);
+    if (!events.length) return state;
+    return stageWorkingChange(state, { agents, contributions }, 'Saved contributor metadata', events);
+  }),
 
   updateContributor: (agentId, input) =>
     set((state) => {
