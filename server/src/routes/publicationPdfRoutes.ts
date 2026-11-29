@@ -1,6 +1,6 @@
 import { pressRequestSchema, renderPressPdf } from '../services/pressPdf.js';
 import { Router, raw } from 'express';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PdfWorkerHttpError } from '../security/pdfWorkerTransport.js';
 import { encodeIssuePdfSlice, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { z } from 'zod';
 
@@ -186,10 +186,17 @@ publicationPdfRouter.post('/render/press', requireSession, async (request, respo
   }
   const owner = (request as AuthenticatedRequest).authUserId;
   if (!owner) { response.sendStatus(401); return; }
+  const started = Date.now();
   try {
     const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner);
     response.type('application/json').send(output);
-  } catch {
-    response.status(503).json({ error: { code: 'PRESS_OUTPUT_UNAVAILABLE', message: 'Press PDF could not be produced. Check the isolated worker, pinned printer ICC profile and preflight requirements.' } });
+  } catch (error) {
+    const code = error instanceof PdfWorkerHttpError && error.status === 503 ? 'PRESS_WORKER_BUSY'
+      : error instanceof PdfWorkerHttpError && error.status === 422 ? 'PRESS_PROCESSING_FAILED'
+      : error instanceof Error && error.message === 'Isolated PDF worker timed out.' ? 'PRESS_WORKER_TIMEOUT'
+      : 'PRESS_OUTPUT_UNAVAILABLE';
+    // Stable, non-sensitive codes only; never log document content or worker response text.
+    console.warn(`[press-api] ${code} elapsedMs=${Date.now() - started}`);
+    response.status(503).json({ error: { code, message: 'Press PDF could not be produced. Check the isolated worker and server diagnostics.' } });
   }
 });

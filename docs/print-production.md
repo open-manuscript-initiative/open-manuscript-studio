@@ -282,3 +282,7 @@ Further references for marks and screening:
 - [Adobe — bleed, slug and mark placement](https://helpx.adobe.com/indesign/desktop/print/page-set-up-and-printer-marks/print-bleed-and-slug-areas.html)
 - [Keskeny Nyomda — its specific delivery requirements](https://keskenynyomda.hu/segitseg/anyagleadas/altalanos-technologiai-kovetelmenyek/)
 - [Heidelberg — AM, FM and hybrid screening parameters](https://onlinehelp.prinect-lounge.com/Prinect_PDF_Toolbox/Version2021/en/Prinect/Screening_selector/Screening_selector-4.htm)
+
+### Press response deadlines and diagnostics
+
+For the Plesk API proxy, use a dedicated `/api/publication/render/press` location with `proxy_read_timeout 650s` (leave other API routes unchanged). The API's press socket inactivity timeout is 600 seconds; the worker allows 610 seconds after receiving the complete admitted press request. Header/body timeouts and non-press defaults are unchanged. Per-stage subprocess limits still apply; this is not an unlimited job runtime. Deploy the updated worker modules, including `security/pdfWorkerTransport.js`, and restart the worker separately from the API. On failure inspect the service logs for `[press-worker]` and `[press-api]`; these contain fixed stage/status codes, not document content or subprocess output. A capacity rejection can occur while an earlier disconnected request is still completing.
