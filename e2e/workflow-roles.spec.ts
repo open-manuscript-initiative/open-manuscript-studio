@@ -17,14 +17,14 @@ test('saving a working role focuses the menu and all tools remain available on m
     savedRoles.push(body.workflowRole);
     await route.fulfill({ json: { user: { ...user, preferences: { ...user.preferences, workflowRole: body.workflowRole } } } });
   });
-  await page.locator('.focus-account-button').click();
-  const account = page.locator('.account-overlay');
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Manuscript menu' }).getByRole('button', { name: 'Account', exact: true }).click();
+  const account = page.locator('.studio-menu-content');
   await account.getByRole('combobox', { name: /^Preferred working role/ }).selectOption('translator');
   await account.getByRole('button', { name: 'Save personal profile', exact: true }).click();
   await expect(account.getByText('Personal profile saved.', { exact: true })).toBeVisible();
   expect(savedRoles).toEqual(['translator']);
-  await account.locator('.account-close').click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Manuscript menu' }).getByRole('button', { name: 'Manuscript menu', exact: true }).click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await expect(menu.locator('.studio-menu-workflow-role')).toContainText('Translator');
   await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toHaveCount(0);
