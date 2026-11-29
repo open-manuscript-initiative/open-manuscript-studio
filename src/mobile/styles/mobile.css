@@ -2,7 +2,7 @@
   height: calc(100dvh - env(safe-area-inset-bottom, 0px));
   min-height: calc(100dvh - env(safe-area-inset-bottom, 0px));
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   background: var(--ifm-background-color, #fff);
   color: inherit;
@@ -416,7 +416,7 @@
 /* Documents occupy a dedicated grid row: the tab strip stays accessible while
    the manuscript scrolls independently. No overlay or lost editor height. */
 .mobile-shell--document-tabs {
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
 }
 
 .mobile-document-tab-strip {
@@ -503,4 +503,28 @@
     height: auto;
     max-height: calc(100dvh - 8.75rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
+}
+
+/* The persistent menu and editor tools share one row, with formatting below only on demand. */
+.mobile-shell .mobile-header {
+  display: flex;
+  flex-wrap: nowrap;
+  min-height: 48px;
+  align-items: center;
+  gap: 4px;
+}
+.mobile-header > :is(.mobile-icon-button, .mobile-header-home) { flex: 0 0 auto; }
+.mobile-header > .mobile-action-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 2px 0;
+  border: 0;
+}
+.mobile-header .mobile-action-button > span:not(.mobile-notes-count),
+.mobile-header .focus-insert-menu-trigger span { display: none; }
+@media (max-width: 760px) {
+  .mobile-header .mobile-header-title span { display: none; }
+  .mobile-header .mobile-header-home { padding-inline: 2px; }
 }
