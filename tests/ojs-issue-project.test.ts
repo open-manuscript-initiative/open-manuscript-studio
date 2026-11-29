@@ -265,3 +265,21 @@ test('running fields use the current study DOI and real page counter', () => {
   assert.match(html, /omi_running_article_doi "10\.1234\/article\.1"/);
   assert.match(html, /counter\(page\)/);
 });
+
+test('planned issue preserves the full opening article title only once when OJS metadata is shorter', () => {
+  const input = fixture();
+  const article = input.sections[0]!.articles[0]!;
+  const fullTitle = 'Első tanulmány. Hatástörténeti vizsgálat';
+  article.sourceDocument!.paragraphs = [
+    { text: fullTitle, headingLevel: 1 },
+    { text: 'Imported body 7' },
+  ];
+  const issue = createJournalIssueFromOjsHandoff(input, 'hu');
+  const root = issue.sections.find(section => !getParentSectionId(section))!;
+  assert.equal(root.title, fullTitle);
+  assert.equal(root.studyMetadata?.title, 'Első tanulmány');
+  assert.equal(root.blocks.filter(block => block.type === 'heading').length, 1);
+  assert.match(JSON.stringify(root.blocks), /Imported body 7/);
+  assert.doesNotMatch(JSON.stringify(issue.sections), /Forrás: /);
+  assert.equal(issue.contributions[0]?.targetId, root.id);
+});
