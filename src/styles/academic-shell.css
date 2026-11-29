@@ -1019,3 +1019,42 @@ body {
   max-width: 100%;
   padding-inline: 0;
 }
+
+/* Single persistent editor toolbar; menu and Home stay outside the scroll strip. */
+.focus-header .focus-header-top-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: .5rem;
+}
+.focus-header-top-row > :is(.focus-primary-menu-button, .focus-brand-home) {
+  flex: 0 0 auto;
+}
+.focus-header-top-row > .focus-header-secondary-row {
+  display: flex;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  padding: 0;
+  border: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  gap: .35rem;
+}
+.focus-header-top-row .focus-header-secondary-row > * {
+  flex: 0 0 auto;
+}
+.focus-header-top-row .focus-header-actions {
+  margin-inline-start: auto;
+}
+@media (max-width: 760px) {
+  .app-header.focus-header:has(.focus-header-top-row) {
+    padding: .3rem .4rem;
+  }
+  .focus-header .focus-header-top-row { gap: 4px; }
+  .focus-header-top-row .focus-header-tools { gap: 2px; }
+  .focus-header-top-row .focus-brand-home { padding: 0 2px; }
+  .focus-header-top-row .focus-brand-copy { display: none; }
+}
