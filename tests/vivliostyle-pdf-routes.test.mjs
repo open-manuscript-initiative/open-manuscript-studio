@@ -4,6 +4,14 @@ import express from '../server/node_modules/express/index.js';
 
 let calls = 0;
 let failureCode = null;
+let pressWorkerFailure = null;
+
+class TestWorkerHttpError extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+  }
+}
 const pageInspectionCalls = [];
 
 class TestPdfError extends Error {
@@ -53,9 +61,12 @@ mock.module(
   new URL('../server/dist/security/pdfWorkerTransport.js', import.meta.url).href,
   {
     namedExports: {
+      PRESS_WORKER_TIMEOUT_MS: 600_000,
+      PdfWorkerHttpError: TestWorkerHttpError,
       configuredPdfWorkerSocket: () => '/test/pdf-worker.sock',
       dispatchPdfWorkerTask: async (task, input, owner) => {
         pageInspectionCalls.push({ task, input, owner });
+        if (task === 'press' && pressWorkerFailure) throw pressWorkerFailure;
         return Buffer.from(JSON.stringify({ pageCount: 1, pages: ['Article'] }));
       },
     },
@@ -200,6 +211,23 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   assert.equal(response.status,200); assert.equal(response.headers.get('cache-control'),'no-store');
   const call=pageInspectionCalls.at(-1); assert.equal(call.task,'press'); assert.equal(call.owner,'editor');
   assert.deepEqual(JSON.parse(call.input.toString()),request);
+  for (const [failure, code] of [
+    [new TestWorkerHttpError(503, 'private worker detail'), 'PRESS_WORKER_BUSY'],
+    [new TestWorkerHttpError(422, 'private worker detail'), 'PRESS_PROCESSING_FAILED'],
+    [new Error('Isolated PDF worker timed out.'), 'PRESS_WORKER_TIMEOUT'],
+    [new Error('private worker detail'), 'PRESS_OUTPUT_UNAVAILABLE'],
+  ]) {
+    pressWorkerFailure = failure;
+    try {
+      const failed = await press(request);
+      assert.equal(failed.status, 503);
+      const body = await failed.json();
+      assert.equal(body.error.code, code);
+      assert.doesNotMatch(JSON.stringify(body), /private worker detail/);
+    } finally {
+      pressWorkerFailure = null;
+    }
+  }
 });
 
 });
