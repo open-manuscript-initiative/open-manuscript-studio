@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { executeEpubCheck } from '../services/epubCheckExecutor.js';
-import { MAX_EPUB_CHECK_BYTES } from '../security/pdfWorkerTransport.js';
+import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { executeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES, MAX_ISSUE_PAGE_TEXT_BYTES } from '../services/issuePdfSlice.js';
 import { renderVivliostylePdfLocally } from '../services/vivliostylePdfRenderer.js';
@@ -87,6 +87,7 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
       response.writeHead(413).end('Invalid worker input length.'); return;
     }
     if (running >= MAX_CONCURRENT || (active.get(owner) ?? 0) >= MAX_PER_OWNER) {
+      if (kind === 'press') console.warn('[press-worker] capacity exhausted');
       response.writeHead(503, { 'retry-after': '3' }).end('PDF worker capacity is exhausted.'); return;
     }
 
@@ -102,6 +103,9 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
         parts.push(data);
       }
       if (total !== length) throw new Error('Incomplete PDF worker request.');
+      // Keep the short request/header limits during upload. Only an admitted,
+      // fully received press job needs a longer silent response window.
+      if (kind === 'press') response.setTimeout(PRESS_WORKER_TIMEOUT_MS + 10_000);
       const output = await execute(kind, Buffer.concat(parts, total));
       const maxOutput = kind === 'epub-check' ? 4096 : kind === 'import' ? MAX_LAYOUT_BYTES : kind === 'page-text' ? MAX_ISSUE_PAGE_TEXT_BYTES : MAX_RENDER_PDF_BYTES;
       if (!Buffer.isBuffer(output) || !output.length || output.byteLength > maxOutput) {
@@ -115,6 +119,7 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
         }).end(output);
       }
     } catch {
+      if (kind === 'press') console.warn('[press-worker] processing failed');
       if (!response.destroyed && !response.headersSent) {
         response.writeHead(422, { 'cache-control': 'no-store' }).end('Isolated PDF processing failed.');
       } else if (!response.destroyed) {

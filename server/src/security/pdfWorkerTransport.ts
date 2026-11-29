@@ -3,6 +3,14 @@ import { isAbsolute } from 'node:path';
 
 export type PdfWorkerTask = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check' | 'press';
 export const MAX_EPUB_CHECK_BYTES = 32 * 1024 * 1024;
+export const PRESS_WORKER_TIMEOUT_MS = 600_000;
+
+export class PdfWorkerHttpError extends Error {
+  constructor(readonly status: number, detail: string) {
+    super(`Isolated PDF worker failed (${status}): ${detail}`);
+    this.name = 'PdfWorkerHttpError';
+  }
+}
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 const MAX_RENDER_INPUT_BYTES = 48 * 1024 * 1024;
 const MAX_RENDER_OUTPUT_BYTES = 96 * 1024 * 1024;
@@ -73,7 +81,7 @@ export async function dispatchPdfWorkerTask(
         completed = true;
         const bytes = Buffer.concat(pieces, total);
         if (response.statusCode !== 200) {
-          reject(new Error('Isolated PDF worker failed (' + String(response.statusCode ?? 502) + '): ' + bytes.toString('utf8', 0, 240)));
+          reject(new PdfWorkerHttpError(response.statusCode ?? 502, bytes.toString('utf8', 0, 240)));
         } else {
           resolve(bytes);
         }

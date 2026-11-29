@@ -27,3 +27,20 @@ test('press tasks share the worker owner/global quotas and release their admissi
   assert.equal((await post('bad owner')).status,400);
   assert.equal(calls,3);
 });
+
+
+test('a fully received press request survives the ordinary idle socket deadline', async t => {
+  const server = createPdfWorkerServer(async () => {
+    await new Promise<void>(resolve => { setTimeout(resolve, 150); });
+    return Buffer.from('press-result');
+  });
+  server.timeout = 50;
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => { server.close(() => resolve()); }); });
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/press`, {
+    method: 'POST', headers: { 'x-omi-pdf-user': 'owner-timeout' }, body: 'fixture',
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'press-result');
+});

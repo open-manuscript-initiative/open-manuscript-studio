@@ -44,7 +44,12 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   });
   if (!response.ok) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
-    if (response.status === 503) throw new Error('PRESS_WORKER_UNAVAILABLE');
+    if (response.status === 503) {
+      const failure = await response.json().catch(() => null) as { error?: { code?: string } } | null;
+      const code = failure?.error?.code;
+      if (code === 'PRESS_WORKER_BUSY' || code === 'PRESS_PROCESSING_FAILED' || code === 'PRESS_WORKER_TIMEOUT') throw new Error(code);
+      throw new Error('PRESS_WORKER_UNAVAILABLE');
+    }
     throw new Error(`PRESS_HTTP_${response.status}`);
   }
   const result = await response.json() as { pdf: string; report: PressOutputReport };

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { renderVivliostylePdfLocally, validateVivliostyleHtmlInput, MAX_VIVLIOSTYLE_HTML_BYTES } from './vivliostylePdfRenderer.js';
@@ -61,7 +61,7 @@ export async function renderPressPdf(html: string, settings: PrintSettings, owne
   if (validateVivliostyleHtmlInput(parsed.html)) throw new Error('Unsafe press source.');
   const socket = configuredPdfWorkerSocket();
   if (!socket) throw new Error('Isolated press worker is required.');
-  return dispatchPdfWorkerTask('press', Buffer.from(JSON.stringify(parsed)), owner, socket, 600_000);
+  return dispatchPdfWorkerTask('press', Buffer.from(JSON.stringify(parsed)), owner, socket, PRESS_WORKER_TIMEOUT_MS);
 }
 
 export function validatePressIcc(bytes: Buffer, expectedHash: string): string {
@@ -101,18 +101,22 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
     if (result.exitCode !== 0) throw new Error('Press subprocess failed.', { cause: (result.stderr + result.stdout).slice(-4096) });
     return result;
   };
+  let stage = 'prepare-files';
   const python = process.env.PRINT_PYTHON_BIN || 'python3';
   const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
   try {
     await writeFile(join(directory, 'input.pdf'), source, { mode: 0o600 });
     await writeFile(join(directory, 'output.icc'), icc, { mode: 0o600 });
     await writeFile(join(directory, 'settings.json'), JSON.stringify({ ...s, iccSha256 }), { mode: 0o600 });
+    stage = 'ghostscript-version';
     const version = (await run(gs, ['--version'], 10_000)).stdout.trim();
     if (!/^10\.(?:0[5-9]|[1-9]\d)\.\d+$/.test(version)) throw new Error('Ghostscript 10.05 or newer in the 10.x series is required.');
+    stage = 'prepare-pdf';
     await run(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'prepared.pdf', 'settings.json', 'mapping.json']);
     const mapping = JSON.parse((await boundedFile(join(directory, 'mapping.json'), MAX_REPORT)).toString());
     await writeFile(join(directory, 'prefix.ps'), pressPdfPrefix(s, mapping.sourceTitle), { mode: 0o600 });
     const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
+    stage = 'ghostscript-conversion';
     await run(gs, ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNOOUTERSAVE', '-dPDFACompatibilityPolicy=2', '-sDEVICE=pdfwrite',
       `-dPDFX=${s.standard === 'pdfx-4' ? 4 : 1}`, `-dCompatibilityLevel=${s.standard === 'pdfx-4' ? '1.6' : '1.3'}`,
       '-dPDFXSetBleedBoxToMediaBox=false', '-sColorConversionStrategy=CMYK', '-sOutputICCProfile=output.icc',
@@ -121,8 +125,10 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
       '-dAutoRotatePages=/None', '-dMaxInlineImageSize=0', '-dDownsampleColorImages=false', '-dDownsampleGrayImages=false', '-dDownsampleMonoImages=false',
       '--permit-file-read=output.icc', '-sOutputFile=converted.pdf', 'prefix.ps', 'prepared.pdf']);
     await boundedFile(join(directory, 'converted.pdf'), MAX_PRESS_PDF);
+    stage = 'normalize-boxes';
     await run(python, ['-I', '-c', NORMALIZE_PRESS_BOXES, 'prepared.pdf', 'converted.pdf', 'press.pdf', 'settings.json']);
     const pdf = await boundedFile(join(directory, 'press.pdf'), MAX_PRESS_PDF);
+    stage = 'inspect-pdf';
     await run(python, ['-I', '-c', INSPECT_PRESS_PDF, 'press.pdf', 'inspection.json', 'settings.json']);
     const inspection = JSON.parse((await boundedFile(join(directory, 'inspection.json'), MAX_REPORT)).toString());
     for (const [index, ink] of s.inks.entries()) {
@@ -130,6 +136,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
     }
     let validator: { name: string; version: string } | undefined;
     if (process.env.PRINT_PDFX_VALIDATOR_BIN) {
+      stage = 'independent-validation';
       if (!isAbsolute(process.env.PRINT_PDFX_VALIDATOR_BIN)) throw new Error('Validator must be an absolute executable path.');
       await run(process.env.PRINT_PDFX_VALIDATOR_BIN, [s.standard, 'press.pdf', 'validation.json']);
       const validation = z.object({ valid: z.literal(true), standard: z.literal(s.standard), sha256: z.literal(sha256(pdf)),
@@ -137,6 +144,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
         .parse(JSON.parse((await boundedFile(join(directory, 'validation.json'), 8192)).toString()));
       validator = { name: validation.name, version: validation.version };
     }
+    stage = 'build-report';
     const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
       pdfSha256: sha256(pdf), sourcePdfSha256: sha256(source), iccSha256,
       engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
@@ -145,14 +153,25 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
         'Ink limit applies to explicit process swatches; ICC image separation follows the installed profile.', 'Screen RGB previews are not contract proofs.'],
     };
     return Buffer.from(JSON.stringify({ pdf: pdf.toString('base64'), report }));
+  } catch (error) {
+    // Never log subprocess stdout/stderr, document text, file paths or settings.
+    console.warn(`[press-worker] conversion stage failed: ${stage}`);
+    throw error;
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
 export async function executePressPdf(input: Buffer): Promise<Buffer> {
-  const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
-  const artifact = await renderVivliostylePdfLocally(html);
-  const result = await convertPressPdf(Buffer.from(artifact.bytes), settings);
-  return result;
+  let stage = 'validate-request';
+  try {
+    const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
+    stage = 'render-html';
+    const artifact = await renderVivliostylePdfLocally(html);
+    stage = 'convert-pdf';
+    return await convertPressPdf(Buffer.from(artifact.bytes), settings);
+  } catch (error) {
+    console.warn(`[press-worker] job stage failed: ${stage}`);
+    throw error;
+  }
 }
 
 async function boundedFile(path: string, limit: number): Promise<Buffer> {
