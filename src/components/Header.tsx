@@ -4,13 +4,11 @@ import {
   CheckCircle2,
   Clock3,
   FileCheck2,
-  LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   StickyNote,
-  UserRound,
   X,
 } from 'lucide-react';
 
@@ -24,13 +22,10 @@ import {
   countStudyNotes,
   resolveCurrentStudy,
 } from '../model/currentStudyNotes';
-import { useAuthStore } from '../store/authStore';
-import { AccountPanel } from './AccountPanel';
 import { DesktopDocumentOutline } from './DesktopDocumentOutline';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { HeaderInsertMenu } from './HeaderInsertMenu';
 import { HeaderFormattingButton, HeaderFormattingPanel } from './HeaderFormattingPanel';
-import { LanguageSwitcher } from './LanguageSwitcher';
 import { ProofingPanel } from './ProofingPanel';
 import {
   getCloseSearchLabel,
@@ -49,7 +44,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const headerCopy = getHeaderSupplementalCopy(locale);
   const menuCopy = getStudioMenuSupplementalCopy(locale);
   const currentNotesCopy = getCurrentStudyNotesCopy(locale);
-  const [accountOpen, setAccountOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [outlineHost, setOutlineHost] = useState<HTMLElement | null>(null);
@@ -65,8 +59,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const proofingPanelOpen = useStudioStore((state) => state.proofingPanelOpen);
   const toggleProofingPanel = useStudioStore((state) => state.toggleProofingPanel);
   const closeProofingPanel = useStudioStore((state) => state.closeProofingPanel);
-  const logout = useAuthStore((state) => state.logout);
-  const loading = useAuthStore((state) => state.isLoading);
   const outlineLabel = outlineOpen ? headerCopy.hideOutline : headerCopy.showOutline;
   const currentStudy = resolveCurrentStudy(manuscript, selectedId);
   const currentStudyNoteCount = currentStudy
@@ -102,7 +94,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
 
   return (
     <>
-      <header className={`app-header focus-header${accountOpen ? ' focus-header--account-open' : ''}`}>
+      <header className="app-header focus-header">
         <div className="focus-header-top-row">
           <button
             type="button"
@@ -140,35 +132,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
             </span>
           </button>
 
-          <div className="focus-header-top-actions">
-            <LanguageSwitcher />
-            <button
-              type="button"
-              className={`focus-menu-button focus-account-button${accountOpen ? ' is-open' : ''}`}
-              onClick={() => setAccountOpen((current) => !current)}
-              aria-label={accountOpen ? t('common.close') : headerCopy.account}
-              title={accountOpen ? t('common.close') : headerCopy.account}
-              aria-expanded={accountOpen}
-            >
-              {accountOpen ? (
-                <X size={18} aria-hidden="true" />
-              ) : (
-                <UserRound size={18} aria-hidden="true" />
-              )}
-              <span className="focus-account-label">{headerCopy.account}</span>
-            </button>
-            <button
-              type="button"
-              className="focus-menu-button focus-logout-button"
-              onClick={() => void logout().catch(() => {})}
-              disabled={loading}
-              aria-label={t('auth.logout')}
-              title={t('auth.logout')}
-            >
-              <LogOut size={18} aria-hidden="true" />
-              <span className="focus-logout-label">{t('auth.logout')}</span>
-            </button>
-          </div>
         </div>
 
         <div className="focus-header-secondary-row">
@@ -275,22 +238,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
           )
         : null}
 
-      {accountOpen ? (
-        <div className="account-overlay" role="dialog" aria-modal="true" aria-label={headerCopy.account}>
-          <div className="account-overlay-backdrop" onClick={() => setAccountOpen(false)} />
-          <div className="account-drawer">
-            <button
-              type="button"
-              className="account-close"
-              onClick={() => setAccountOpen(false)}
-              aria-label={t('common.close')}
-            >
-              <X size={22} aria-hidden="true" />
-            </button>
-            <AccountPanel />
-          </div>
-        </div>
-      ) : null}
     </>
   );
 }
