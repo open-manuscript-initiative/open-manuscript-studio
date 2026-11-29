@@ -990,3 +990,32 @@ body {
     gap: .3rem;
   }
 }
+
+/* Account and language now share the manuscript menu, not the editor chrome. */
+.studio-menu-account-logout {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: .45rem;
+  min-height: 2.5rem;
+  padding: .4rem .75rem;
+  color: inherit;
+  background: var(--omi-academic-paper);
+  border: 1px solid var(--omi-academic-line);
+  border-radius: .42rem;
+  cursor: pointer;
+}
+.studio-menu-view > .focus-language-switcher {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 44px;
+}
+.studio-menu-view > .focus-language-switcher select {
+  font-size: inherit;
+  max-width: 100%;
+}
+.studio-menu-content .account-page {
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 0;
+}
