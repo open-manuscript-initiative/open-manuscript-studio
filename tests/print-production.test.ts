@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PRINT_PAGE_FORMATS, cmykScreenPreview, defaultPrintProductionSettings, validatePrintProductionSettings, canonicalPrintSettings, defaultPrintControlMarks, printScreeningForMethod } from '../src/model/printProduction.ts';
+import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, validatePrintProductionSettings, canonicalPrintSettings, defaultPrintControlMarks, printScreeningForMethod } from '../src/model/printProduction.ts';
 import { clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
 import { validatePublisherProfile } from '../src/model/publisherProfileImport.ts';
 import { BUILTIN_PUBLICATION_PROFILES } from '../src/model/publicationProfile.ts';
@@ -98,4 +98,27 @@ test('the PDF-bound screening work sheet is explicit about RIP execution and pre
     if(method === 'am' || method === 'hybrid') assert.match(printJobTicketText(ticket), /150 lpi/);
     if(method === 'fm' || method === 'hybrid') assert.match(printJobTicketText(ticket), /20 micrometres/);
   }
+});
+
+
+test('RGB ink estimates seed matching previews for primaries, neutrals and arbitrary colors', () => {
+  for (const [rgb, expected] of [
+    ['#ff0000', [0,100,100,0]], ['#00ffff', [100,0,0,0]],
+    ['#0000ff', [100,100,0,0]], ['#00ff00', [100,0,100,0]],
+    ['#ff00ff', [0,100,0,0]], ['#ffff00', [0,0,100,0]],
+    ['#ffffff', [0,0,0,0]], ['#000000', [0,0,0,100]],
+  ] as const) {
+    const cmyk = rgbToCmykApproximation(rgb);
+    assert.deepEqual(cmyk, expected);
+    assert.equal(cmykScreenPreview(cmyk), rgb);
+  }
+  for (const rgb of ['#123456', '#808080', '#010101', '#FE0001', '#fea670']) {
+    const cmyk = rgbToCmykApproximation(rgb);
+    assert.ok(cmyk.every(x => Number.isFinite(x) && x >= 0 && x <= 100));
+    const preview = cmykScreenPreview(cmyk);
+    for (const offset of [1,3,5])
+      assert.ok(Math.abs(parseInt(preview.slice(offset, offset+2),16) - parseInt(rgb.slice(offset, offset+2),16)) <= 1);
+  }
+  for (const rgb of ['red', '#fff', '#zzzzzz', '#12345678'])
+    assert.throws(() => rgbToCmykApproximation(rgb));
 });
