@@ -166,3 +166,50 @@ test('independent study export retains edited content and own public author, exc
   issue.crossReferences = [{ id: 'cross', anchorId: 'cross-anchor', sourceBlockId: body.id, targetId: b.rootSectionId, targetKind: 'section', displayStyle: 'title' }];
   assert.throws(() => projectIssueStudyForExport(issue, a.rootSectionId), /cross-study reference/);
 });
+
+test('editorial assembly reuses opening title and preserves formatted content and identities', () => {
+  const volume = extractManuscriptState(createBlankManuscript({ kind: 'volume', title: 'Issue' }));
+  const source = extractManuscriptState(createBlankManuscript({ kind: 'study', title: 'A tanulmány címe' }));
+  const fullTitle = 'A tanulmány címe. Hatástörténeti vizsgálat';
+  source.sections = [
+    { id: 'opening', title: fullTitle, blocks: [
+      { id: 'original-title', type: 'heading', content: JSON.stringify({ type: 'doc', content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: fullTitle, marks: [{ type: 'italic' }] }] },
+      ] }) },
+      { id: 'body', type: 'paragraph', content: 'Original body' },
+    ] },
+    { id: 'child', title: 'Bevezetés', blocks: [{ id: 'child-body', type: 'paragraph', content: 'More body' }] },
+  ];
+  const result = mergeOmiDocumentAsStudy(volume, source);
+  const root = result.importedSections[0]!;
+  assert.equal(root.title, fullTitle);
+  assert.equal(root.studyMetadata?.title, source.title);
+  assert.equal(result.importedSections.length, 2);
+  assert.equal(result.idMap.get('opening'), root.id);
+  assert.equal(result.idMap.get(source.id), root.id);
+  assert.equal(root.blocks[0]?.id, result.idMap.get('original-title'));
+  assert.match(root.blocks[0]!.content, /italic/);
+  assert.equal(root.blocks[1]?.content, 'Original body');
+  assert.equal(getParentSectionId(result.importedSections[1]!), root.id);
+  assert.equal(result.importedSections.flatMap(section => section.blocks).filter(block => block.content.includes(fullTitle)).length, 1);
+});
+
+test('editorial assembly recognizes a formatted opening title paragraph but not ordinary prose', () => {
+  const volume = extractManuscriptState(createBlankManuscript({ kind: 'volume', title: 'Issue' }));
+  const source = extractManuscriptState(createBlankManuscript({ kind: 'study', title: 'Research title' }));
+  const fullTitle = 'Research title. A historical investigation';
+  source.sections = [{ id: 'body-section', title: '', blocks: [
+    { id: 'title-paragraph', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: fullTitle, marks: [{ type: 'bold' }] }] },
+    ] }) },
+    { id: 'text', type: 'paragraph', content: 'Text' },
+  ] }];
+  const result = mergeOmiDocumentAsStudy(volume, source);
+  assert.equal(result.importedSections.length, 1);
+  assert.equal(result.importedSections[0]?.blocks[0]?.type, 'heading');
+  assert.equal(result.importedSections[0]?.blocks[0]?.id, result.idMap.get('title-paragraph'));
+  source.sections[0]!.blocks[0]!.content = fullTitle;
+  const prose = mergeOmiDocumentAsStudy(volume, source);
+  assert.equal(prose.importedSections.length, 2);
+  assert.equal(prose.importedSections[1]?.blocks[0]?.content, fullTitle);
+});
