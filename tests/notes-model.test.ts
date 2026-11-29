@@ -304,3 +304,18 @@ test('cached note anchors follow changed content and section ownership without l
   assert.equal(collectNoteAnchors(moved)[0]!.sectionId, 'moved-section');
   assert.equal(collectNoteAnchors(state)[0]!.sectionId, 'section-1');
 });
+
+
+test('legacy margin notes remain unnumbered and retain their role during reconciliation', () => {
+  const state = createState();
+  state.annotations[0] = { ...state.annotations[0]!, noteKind: undefined, renderingHint: 'margin' };
+  assert.equal(getNoteNumber(state, 'note-a'), undefined);
+  assert.equal(getNoteNumber(state, 'note-b'), 1);
+  const reconciled = reconcileNoteState(state).state;
+  assert.equal(reconciled.annotations[0]?.noteKind, 'author-note');
+  assert.equal(reconciled.annotations[0]?.renderingHint, 'margin');
+  assert.equal(reconciled.annotations[0]?.body, 'First note');
+  assert.equal(getNoteNumber(reconciled, 'note-b'), 1);
+  state.annotations[0] = { ...state.annotations[0]!, noteKind: 'footnote' };
+  assert.equal(getNoteNumber(state, 'note-a'), 1);
+});

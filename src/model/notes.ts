@@ -98,6 +98,11 @@ export function getNoteKind(
     return 'endnote';
   }
 
+  // Preserve legacy margin notes without an explicit note kind.
+  if (annotation.renderingHint === 'margin') {
+    return 'author-note';
+  }
+
   return 'footnote';
 }
 
