@@ -163,7 +163,10 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <option value="preserve">{c.preserve}</option><option value="knockout">{c.knockout}</option>
       </select></label>
     </div>
+    <div className="print-production-basic-checks">
     {(['cropMarks','blackPointCompensation','preserveBlack'] as const).map((key,i) => <label key={key} className="print-production-check"><input type="checkbox" checked={settings[key]} onChange={e => change({ ...settings, [key]: e.target.checked })} />{[c.marks,c.bpc,c.black][i]}</label>)}
+    </div>
+    <div className="print-production-technical-grid">
     <fieldset className="print-production-control-marks">
       <legend>{c.controlMarks}</legend>
       <p className="studio-settings-hint">{c.markHelp}</p>
@@ -208,6 +211,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
           onChange={e => change({ ...settings, screening: { ...screening, dotSizeUm: e.target.valueAsNumber } })} /></label>}
       </div>
     </fieldset>
+    </div>
     <h5>{c.inks}</h5><p className="studio-settings-hint">{c.help}</p>
     {settings.inks.map((ink,index) => <div key={index} className="print-production-ink studio-manuscript-fields">
       <label>{c.name}<input value={ink.name} maxLength={80} onChange={e => change({ ...settings, inks: settings.inks.map((x,i) => i === index ? { ...x, name: e.target.value } : x) })} /></label>
