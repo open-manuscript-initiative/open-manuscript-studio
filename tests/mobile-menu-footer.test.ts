@@ -70,10 +70,6 @@ const academicShell = readFileSync(
   new URL('../src/styles/academic-shell.css', import.meta.url),
   'utf8',
 );
-const accountStyles = readFileSync(
-  new URL('../src/styles/account.css', import.meta.url),
-  'utf8',
-);
 const footer = readFileSync(
   new URL('../src/components/Footer.tsx', import.meta.url),
   'utf8',
@@ -100,17 +96,12 @@ test('the native mobile OMI brand is an explicit Home control', () => {
   assert.match(mobileLayout, /className="mobile-header-title mobile-header-home"/);
   assert.match(mobileLayout, /data-app-home-navigation="true"/);
   assert.match(mobileLayout, /aria-label=\{menuCopy\.home\}/);
-  assert.match(mobileLayout, /setView\('editor'\);[\s\S]*?onHome\(\);/);
+  assert.match(mobileLayout, /onHome\(\);/);
 });
 
-test('native mobile keeps menu, OMI brand, language, personal account and logout in the permanent top row without a redundant bottom bar', () => {
-  assert.match(
-    mobileLayout,
-    /<header className="mobile-header">[\s\S]*?onClick=\{onOpenMenu\}[\s\S]*?mobile-header-title mobile-header-home[\s\S]*?mobile-header-actions[\s\S]*?<LanguageSwitcher \/>[\s\S]*?mobile-account-button[\s\S]*?setView\('account'\)[\s\S]*?mobile-top-logout/,
-  );
-  assert.doesNotMatch(mobileLayout, /mobile-secondary-logout/);
-  assert.doesNotMatch(mobileLayout, /mobile-bottom-nav/);
-  assert.doesNotMatch(mobileLayout, /mobile-nav-item/);
+test('native mobile keeps only menu and Home in the top row', () => {
+  assert.match(mobileLayout, /<header className="mobile-header">[\s\S]*?onClick=\{onOpenMenu\}[\s\S]*?mobile-header-title mobile-header-home/);
+  assert.doesNotMatch(mobileLayout, /LanguageSwitcher|mobile-account-button|mobile-top-logout|mobile-bottom-nav|mobile-nav-item/);
 });
 
 test('native mobile keeps the app shell above the system navigation area', () => {
@@ -171,27 +162,14 @@ test('the desktop OMI brand is an explicit Home control', () => {
   assert.match(header, /onHome\(\);/);
 });
 
-test('mobile account overlay fills the viewport width and uses only the persistent top close control', () => {
-  assert.match(
-    accountStyles,
-    /@media\(max-width:720px\)\{[\s\S]*?\.app-header\.focus-header\.focus-header--account-open\{z-index:1100\}[\s\S]*?\.account-overlay\{display:block\}[\s\S]*?\.account-overlay-backdrop\{display:none\}[\s\S]*?\.account-drawer\{width:100vw;max-width:none;height:100dvh;[\s\S]*?overflow-x:hidden;box-shadow:none\}/,
-  );
-  assert.match(
-    accountStyles,
-    /@media\(max-width:720px\)\{[\s\S]*?\.account-close\{display:none\}/,
-  );
-  assert.match(
-    header,
-    /focus-account-button\$\{accountOpen \? ' is-open' : ''\}[\s\S]*?setAccountOpen\(\(current\) => !current\)[\s\S]*?accountOpen \? \(\s*<X size=\{18\}/,
-  );
-  assert.match(
-    accountStyles,
-    /@media\(max-width:720px\)\{[\s\S]*?\.account-page\{width:100%;max-width:none;margin:0;/,
-  );
-  assert.match(
-    accountStyles,
-    /@media\(max-width:720px\)\{[\s\S]*?\.account-card\{width:100%;max-width:none;box-sizing:border-box;/,
-  );
+test('account and interface language are shared menu views, independent of manuscript role', () => {
+  assert.match(menu, /isViewActive\('account'\)[\s\S]*?label=\{accountLabel\}/);
+  assert.match(menu, /isViewActive\('interface-language'\)[\s\S]*?label=\{t\('studio.languageSwitcher'\)\}/);
+  assert.match(menu, /<AccountPanel \/>/);
+  assert.match(menu, /<LanguageSwitcher \/>/);
+  assert.match(menu, /className="studio-menu-account-logout"/);
+  assert.doesNotMatch(header, /AccountPanel|LanguageSwitcher|focus-account-button|focus-logout-button|account-overlay/);
+  assert.doesNotMatch(mobileLayout, /AccountPanel|LanguageSwitcher/);
 });
 
 test('Account no longer contains its own logout action', () => {
@@ -253,11 +231,8 @@ test('search opens and closes through the same persistent trigger', () => {
   assert.doesNotMatch(searchOverlay, /aria-label=\{copy\.close\}/);
 });
 
-test('responsive application header reserves the first row for menu, brand, language, account and logout', () => {
-  assert.match(
-    header,
-    /<div className="focus-header-top-row">[\s\S]*?focus-primary-menu-button[\s\S]*?focus-brand-lockup focus-brand-home[\s\S]*?focus-header-top-actions[\s\S]*?<LanguageSwitcher \/>[\s\S]*?focus-account-button[\s\S]*?focus-logout-button/,
-  );
+test('responsive application header reserves the first row for menu and brand', () => {
+  assert.match(header, /<div className="focus-header-top-row">[\s\S]*?focus-primary-menu-button[\s\S]*?focus-brand-lockup focus-brand-home/);
   assert.match(
     header,
     /<div className="focus-header-secondary-row">[\s\S]*?focus-header-tools[\s\S]*?focus-header-primary-action[\s\S]*?focus-header-actions/,
