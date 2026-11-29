@@ -107,6 +107,7 @@ app.use(['/api/v1/native-editorial/production', '/api/native-editorial/productio
 app.use('/api/native-editorial/submissions', requireSession, express.json({ limit: '68mb' }));
 app.use('/integrations/omp/native/author/:contextId/revision', express.json({ limit: '36mb' }));
 app.use('/api/publication/render/pdf', requireSession, express.json({ limit: '64mb' }));
+app.use('/api/publication/render/press', requireSession, express.json({ limit: '64mb' }));
 app.use('/api/publication/newsletter', requireSession, express.json({ limit: '12mb' }));
 app.use('/api/v1/publications/web', requireSession, express.json({ limit: '12mb' }));
 app.use('/api/publication/validate/jats', requireSession, express.json({ limit: '7mb' }));
