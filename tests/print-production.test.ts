@@ -122,3 +122,15 @@ test('RGB ink estimates seed matching previews for primaries, neutrals and arbit
   for (const rgb of ['red', '#fff', '#zzzzzz', '#12345678'])
     assert.throws(() => rgbToCmykApproximation(rgb));
 });
+
+
+test('press preview identity survives rehydration but rejects changes of content, layout and history head', async () => {
+  const { createBlankManuscript } = await import('../src/document/createBlankManuscript.ts');
+  const { pressPreviewSourceKey } = await import('../src/services/printProductionPreview.ts');
+  const source = createBlankManuscript({ title: 'Preview identity' });
+  const key = pressPreviewSourceKey(source);
+  assert.equal(pressPreviewSourceKey(structuredClone(source)),key);
+  assert.notEqual(pressPreviewSourceKey({...source,title:'Changed'}),key);
+  assert.notEqual(pressPreviewSourceKey({...source,headRevisionId:'another-head'}),key);
+  assert.notEqual(pressPreviewSourceKey({...source,extensions:{...source.extensions,'test:changed-layout':{width:100}}}),key);
+});

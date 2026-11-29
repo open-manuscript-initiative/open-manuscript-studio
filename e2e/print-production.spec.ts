@@ -8,13 +8,17 @@ if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
 
 // Valid one-page transport specimen. Actual ICC conversion remains in the worker tool tests.
 function previewPdf() {
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  const blue = '0 0 1 rg 40 475 120 80 re f';
+  const red = '1 0 0 rg 40 475 120 80 re f';
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Resources << >> /Contents 4 0 R >>',
-    '<< /Length 0 >>\nstream\n\nendstream'];
+    `<< /Length ${blue.length} >>\nstream\n${blue}\nendstream`,
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Resources << >> /Contents 6 0 R >>',
+    `<< /Length ${red.length} >>\nstream\n${red}\nendstream`];
   let pdf = '%PDF-1.3\n'; const offsets = [0];
   objects.forEach((object,i) => { offsets.push(Buffer.byteLength(pdf)); pdf += `${i+1} 0 obj\n${object}\nendobj\n`; });
   const xref = Buffer.byteLength(pdf);
-  pdf += `xref\n0 5\n0000000000 65535 f \n${offsets.slice(1).map(n => `${String(n).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  pdf += `xref\n0 7\n0000000000 65535 f \n${offsets.slice(1).map(n => `${String(n).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf);
 }
 async function openPanel(page: Page) {
@@ -42,7 +46,7 @@ function reply(settings: Record<string, unknown>, badDigest = false) {
     pdfSha256:badDigest ? '0'.repeat(64) : createHash('sha256').update(pdf).digest('hex'),
     iccSha256:'a'.repeat(64),standard:settings.standard,settings:Object.fromEntries(Object.entries(settings).reverse()),
     engine:{version:'10.05.1'},structuralChecks:'passed',independentPdfXValidation:'not-run',
-    pages:[{trimMm:[148,210],bleedMm:3}],embeddedFontCount:1,spotPlates:['OMI Red'],
+    pages:[{trimMm:[148,210],bleedMm:3},{trimMm:[148,210],bleedMm:3}],embeddedFontCount:1,spotPlates:['OMI Red'],
   }};
 }
 for (const badDigest of [false,true]) {
@@ -75,13 +79,19 @@ for (const badDigest of [false,true]) {
     });
     await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
     if(badDigest) {
-      await expect(group.getByRole('alert')).toContainText('Press PDF digest mismatch');
+      await expect(page.getByRole('dialog',{name:'Review press output',exact:true}).getByRole('alert')).toContainText('Press PDF digest mismatch');
       await expect(group.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toHaveCount(0);
       expect(await savedState(page)).toBe(original);
     } else {
-      const review = group.getByRole('region',{name:'Review press output',exact:true});
+      const review = page.getByRole('dialog',{name:'Review press output',exact:true});
       await expect(review).toBeVisible();
-      const pdfUrl = await review.locator('iframe').getAttribute('src'); expect(pdfUrl).toMatch(/^blob:/);
+      await expect(review.locator('canvas')).toHaveAttribute('data-rendered','true');
+      expect(await review.locator('canvas').evaluate(el => {
+        const canvas=el as HTMLCanvasElement, data=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;
+        return data.some((v,i) => i%4 !== 3 && v < 100);
+      })).toBe(true);
+      await review.screenshot({path:test.info().outputPath('press-preview.png')});
+      const pdfUrl = await review.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href'); expect(pdfUrl).toMatch(/^blob:/);
       const previewBytes = await page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),pdfUrl);
       expect(Buffer.from(previewBytes)).toEqual(previewPdf());
       await expect(review).toContainText('Not run'); await expect(review).toContainText('publication.pdf');
@@ -116,39 +126,99 @@ for (const badDigest of [false,true]) {
   });
 }
 
-test('editing settings, closing the preview and changing the manuscript invalidate review without saving settings', async ({page}) => {
+test('closing the preview revokes its PDF URL and allows draft settings to be edited without saving', async ({page}) => {
   const {group}=await openPanel(page); const original=await savedState(page);
   await page.route('**/api/publication/render/press',async route => route.fulfill({json:reply(route.request().postDataJSON().settings)}));
   const preview=group.getByRole('button',{name:'Prepare print preview',exact:true});
-  const finalize=group.getByRole('button',{name:'Finalize settings and prepare package',exact:true});
-  await preview.click(); await expect(finalize).toBeVisible();
-  const oldUrl=await group.locator('iframe').getAttribute('src');
-  await group.getByLabel('Bleed (mm)',{exact:true}).fill('4'); await expect(finalize).toHaveCount(0);
-  expect(await savedState(page)).toBe(original);
-  expect(await page.evaluate(async url => { try { await fetch(url!); return false; } catch { return true; } },oldUrl)).toBe(true);
-  await preview.click(); await expect(finalize).toBeVisible();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await preview.click(); await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  const url=await dialog.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href');
+  await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(async url => { try { await fetch(url!); return false; } catch { return true; } },url)).toBe(true);
+  await group.getByLabel('Bleed (mm)',{exact:true}).fill('4');
   await group.getByRole('combobox',{name:'Requested screening',exact:true}).selectOption('fm');
-  await expect(finalize).toHaveCount(0); expect(await savedState(page)).toBe(original);
-  await expect(group.getByLabel('AM screen ruling (lpi)',{exact:true})).toHaveCount(0);
-  await group.getByLabel('Registration targets',{exact:true}).check();
-  await preview.click(); await expect(finalize).toBeVisible();
-  await group.getByRole('button',{name:'Close preview and continue editing',exact:true}).click();
-  await expect(finalize).toHaveCount(0); expect(await savedState(page)).toBe(original);
-  await preview.click(); await expect(finalize).toBeVisible();
-  await page.evaluate(async () => { const {useStudioStore}=await import('/src/app/useStudioStore.ts'); useStudioStore.getState().setTitle('Changed during review'); });
-  await expect(finalize).toHaveCount(0);
+  expect(await savedState(page)).toBe(original);
+  await preview.click(); await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  await page.evaluate(async () => {
+    const {useStudioStore}=await import('/src/app/useStudioStore.ts');
+    const {stageAppliedPublicationStyle}=await import('/src/app/publicationTemplateActions.ts');
+    const {loadPublicationStyle}=await import('/src/services/publicationStyleExport.ts');
+    const style=loadPublicationStyle(useStudioStore.getState().manuscript);
+    stageAppliedPublicationStyle({...style,page:{...style.page,width:175}});
+  });
+  await expect(dialog.getByRole('alert')).toContainText('changed');
+  await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toHaveCount(0);
 });
 
-test('a response for a document changed during rendering cannot enable finalization', async ({page}) => {
+test('progress is visible immediately and a changed source shows an error instead of a stale result', async ({page}) => {
+  const {group}=await openPanel(page);
+  let release!: () => void; const held=new Promise<void>(resolve => { release=resolve; });
+  await page.route('**/api/publication/render/press',async route => { await held; await route.fulfill({json:reply(route.request().postDataJSON().settings)}).catch(() => {}); });
+  const request=page.waitForRequest('**/api/publication/render/press');
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click(); await request;
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog).toBeVisible(); await expect(dialog.getByRole('status')).toContainText('Creating and checking');
+  await page.evaluate(async () => { const {useStudioStore}=await import('/src/app/useStudioStore.ts'); useStudioStore.getState().setTitle('Changed during render'); });
+  release();
+  await expect(dialog.getByRole('alert')).toContainText('changed');
+  await expect(dialog.locator('canvas')).toHaveCount(0);
+});
+
+test('a missing press worker is reported prominently and leaves the settings as drafts', async ({page}) => {
+  const {group}=await openPanel(page); const original=await savedState(page);
+  await page.route('**/api/publication/render/press',route => route.fulfill({status:503,json:{error:{code:'PRESS_OUTPUT_UNAVAILABLE'}}}));
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.getByRole('alert')).toContainText('ICC profile');
+  await expect(dialog.locator('canvas')).toHaveCount(0); expect(await savedState(page)).toBe(original);
+});
+
+test('rehydrating the same manuscript does not erase a completed preview and pages render without PDF plugins', async ({page}) => {
   const {group}=await openPanel(page);
   let release!: () => void; const held=new Promise<void>(resolve => { release=resolve; });
   await page.route('**/api/publication/render/press',async route => { await held; await route.fulfill({json:reply(route.request().postDataJSON().settings)}); });
   const request=page.waitForRequest('**/api/publication/render/press');
   await group.getByRole('button',{name:'Prepare print preview',exact:true}).click(); await request;
-  await page.evaluate(async () => { const {useStudioStore}=await import('/src/app/useStudioStore.ts'); useStudioStore.getState().setTitle('Changed during render'); });
+  await page.evaluate(async () => {
+    Object.defineProperty(navigator,'pdfViewerEnabled',{get:() => false});
+    const {useStudioStore}=await import('/src/app/useStudioStore.ts');
+    useStudioStore.setState({manuscript:structuredClone(useStudioStore.getState().manuscript)});
+  });
   release();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  await expect(dialog.locator('iframe')).toHaveCount(0);
+  const sum=() => dialog.locator('canvas').evaluate(el => {
+    const canvas=el as HTMLCanvasElement, bytes=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;
+    let sum=0; for(let i=0;i<bytes.length;i+=4)sum+=bytes[i]; return sum;
+  });
+  const first=await sum();
+  await dialog.getByRole('button',{name:'Next page',exact:true}).click();
+  await expect(dialog.getByRole('spinbutton',{name:'PDF page',exact:true})).toHaveValue('2');
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true'); expect(await sum()).not.toBe(first);
+  await dialog.getByRole('combobox',{name:'PDF zoom',exact:true}).selectOption('2');
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  expect(await dialog.locator('canvas').evaluate(el => (el as HTMLCanvasElement).width*(el as HTMLCanvasElement).height)).toBeLessThanOrEqual(8_000_000);
+  await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0);
   await expect(group.getByRole('button',{name:'Prepare print preview',exact:true})).toBeEnabled();
-  await expect(group.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toHaveCount(0);
+});
+
+test('canceling a pending preview allows another attempt and ignores the late canceled response', async ({page}) => {
+  const {group}=await openPanel(page);
+  let release!: () => void; const held=new Promise<void>(resolve => { release=resolve; }); let count=0;
+  await page.route('**/api/publication/render/press',async route => {
+    if(++count===1)await held;
+    await route.fulfill({json:reply(route.request().postDataJSON().settings)}).catch(() => {});
+  });
+  const request=page.waitForRequest('**/api/publication/render/press');
+  const preview=group.getByRole('button',{name:'Prepare print preview',exact:true});
+  await preview.click(); await request;
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+  await expect(preview).toBeEnabled();
+  await preview.click(); await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  release(); await expect(dialog.getByRole('alert')).toHaveCount(0); expect(count).toBe(2);
 });
 
 test('ink previews follow RGB selection, manual CMYK and per-ink reset through press export', async ({page}) => {
@@ -200,6 +270,6 @@ test('ink previews follow RGB selection, manual CMYK and per-ink reset through p
     await route.fulfill({json:reply(settings)});
   });
   await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
-  await expect(group.getByRole('region',{name:'Review press output',exact:true})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'Review press output',exact:true}).locator('canvas')).toHaveAttribute('data-rendered','true');
   expect(requests).toBe(1);
 });
