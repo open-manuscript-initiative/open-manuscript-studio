@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
-import { runPdfSubprocess } from '../security/pdfSubprocess.js';
+import { PdfSubprocessTimeoutError, runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { renderVivliostylePdfLocally, validateVivliostyleHtmlInput, MAX_VIVLIOSTYLE_HTML_BYTES } from './vivliostylePdfRenderer.js';
 import { PREPARE_PRESS_PDF, INSPECT_PRESS_PDF, NORMALIZE_PRESS_BOXES } from './pressPdfPython.js';
 
@@ -53,6 +53,21 @@ export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x =>
   settings: printSettingsSchema }).strict();
 const MAX_PRESS_PDF = 64 * 1024 * 1024;
 const MAX_REPORT = 2 * 1024 * 1024;
+const PRESS_CLEANUP_RESERVE_MS = 15_000;
+
+/** Operator-only setting, never accepted from a manuscript or HTTP request. */
+export function pressGhostscriptTimeoutMs(environment: NodeJS.ProcessEnv = process.env): number {
+  const seconds = Number(environment.PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS ?? 240);
+  if (!Number.isInteger(seconds) || seconds < 120 || seconds > 300) throw new Error('Invalid press Ghostscript timeout.');
+  return seconds * 1000;
+}
+
+class PressSubprocessExitError extends Error {
+  constructor(readonly exitCode: number) { super('Press subprocess failed.'); }
+}
+class PressArtifactSizeError extends Error {
+  constructor() { super('Invalid press artifact size.'); }
+}
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** The API always dispatches to the existing admission-controlled sandbox, including in development. */
@@ -86,7 +101,8 @@ export function pressPdfPrefix(s: PrintSettings, title = 'OMI press publication'
 }
 
 /** Worker-only conversion. Tests can supply a real rendered fixture without invoking Chromium. */
-export async function convertPressPdf(source: Buffer, settings: PrintSettings): Promise<Buffer> {
+export async function convertPressPdf(source: Buffer, settings: PrintSettings,
+  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
   const s = printSettingsSchema.parse(settings);
   if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
   const key = s.condition.toUpperCase().replaceAll('-', '_');
@@ -97,11 +113,15 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
   const iccSha256 = validatePressIcc(icc, profileHash);
   const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
   const run = async (command: string, args: string[], timeoutMs = 120_000) => {
-    const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs, maxOutputChars: 64 * 1024 });
-    if (result.exitCode !== 0) throw new Error('Press subprocess failed.', { cause: (result.stderr + result.stdout).slice(-4096) });
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new PdfSubprocessTimeoutError();
+    const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs: Math.min(timeoutMs, remaining), maxOutputChars: 64 * 1024 });
+    if (result.exitCode !== 0) throw new PressSubprocessExitError(result.exitCode);
     return result;
   };
   let stage = 'prepare-files';
+  const conversionStarted = Date.now();
+  let ghostscriptStarted: number | undefined;
   const python = process.env.PRINT_PYTHON_BIN || 'python3';
   const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
   try {
@@ -117,14 +137,17 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
     await writeFile(join(directory, 'prefix.ps'), pressPdfPrefix(s, mapping.sourceTitle), { mode: 0o600 });
     const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
     stage = 'ghostscript-conversion';
+    ghostscriptStarted = Date.now();
     await run(gs, ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNOOUTERSAVE', '-dPDFACompatibilityPolicy=2', '-sDEVICE=pdfwrite',
       `-dPDFX=${s.standard === 'pdfx-4' ? 4 : 1}`, `-dCompatibilityLevel=${s.standard === 'pdfx-4' ? '1.6' : '1.3'}`,
       '-dPDFXSetBleedBoxToMediaBox=false', '-sColorConversionStrategy=CMYK', '-sOutputICCProfile=output.icc',
       `-dRenderIntent=${intent}`, `-dBlackPtComp=${s.blackPointCompensation ? 1 : 0}`,
       '-dPreserveSeparation=true', '-dPreserveOverprintSettings=true', '-dEmbedAllFonts=true', '-dSubsetFonts=true',
       '-dAutoRotatePages=/None', '-dMaxInlineImageSize=0', '-dDownsampleColorImages=false', '-dDownsampleGrayImages=false', '-dDownsampleMonoImages=false',
-      '--permit-file-read=output.icc', '-sOutputFile=converted.pdf', 'prefix.ps', 'prepared.pdf']);
-    await boundedFile(join(directory, 'converted.pdf'), MAX_PRESS_PDF);
+      '--permit-file-read=output.icc', '-sOutputFile=converted.pdf', 'prefix.ps', 'prepared.pdf'], pressGhostscriptTimeoutMs());
+    console.info(`[press-worker] ghostscript-conversion completed elapsedMs=${Date.now() - ghostscriptStarted}`);
+    stage = 'ghostscript-output-size';
+    await checkBoundedFile(join(directory, 'converted.pdf'), MAX_PRESS_PDF);
     stage = 'normalize-boxes';
     await run(python, ['-I', '-c', NORMALIZE_PRESS_BOXES, 'prepared.pdf', 'converted.pdf', 'press.pdf', 'settings.json']);
     const pdf = await boundedFile(join(directory, 'press.pdf'), MAX_PRESS_PDF);
@@ -155,29 +178,41 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
     return Buffer.from(JSON.stringify({ pdf: pdf.toString('base64'), report }));
   } catch (error) {
     // Never log subprocess stdout/stderr, document text, file paths or settings.
-    console.warn(`[press-worker] conversion stage failed: ${stage}`);
+    const reason = error instanceof PdfSubprocessTimeoutError ? 'timeout'
+      : error instanceof PressSubprocessExitError ? `exit-${error.exitCode}`
+      : error instanceof PressArtifactSizeError ? 'artifact-size'
+      : 'other';
+    const elapsedMs = Date.now() - conversionStarted;
+    const ghostscriptElapsedMs = stage === 'ghostscript-conversion' && ghostscriptStarted !== undefined
+      ? ` ghostscriptElapsedMs=${Date.now() - ghostscriptStarted}` : '';
+    console.warn(`[press-worker] conversion stage failed: ${stage} reason=${reason} elapsedMs=${elapsedMs}${ghostscriptElapsedMs}`);
     throw error;
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
 export async function executePressPdf(input: Buffer): Promise<Buffer> {
   let stage = 'validate-request';
+  const deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS;
   try {
     const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
     stage = 'render-html';
     const artifact = await renderVivliostylePdfLocally(html);
     stage = 'convert-pdf';
-    return await convertPressPdf(Buffer.from(artifact.bytes), settings);
+    return await convertPressPdf(Buffer.from(artifact.bytes), settings, deadline);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
     throw error;
   }
 }
 
-async function boundedFile(path: string, limit: number): Promise<Buffer> {
+async function checkBoundedFile(path: string, limit: number): Promise<void> {
   const info = await stat(path);
-  if (!info.isFile() || info.size < 1 || info.size > limit) throw new Error('Invalid press artifact size.');
+  if (!info.isFile() || info.size < 1 || info.size > limit) throw new PressArtifactSizeError();
+}
+
+async function boundedFile(path: string, limit: number): Promise<Buffer> {
+  await checkBoundedFile(path, limit);
   const bytes = await readFile(path);
-  if (bytes.length > limit) throw new Error('Invalid press artifact size.');
+  if (!bytes.length || bytes.length > limit) throw new PressArtifactSizeError();
   return bytes;
 }

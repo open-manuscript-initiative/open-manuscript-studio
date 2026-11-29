@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, type PrintSettings } from './pressPdf.js';
+import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -208,3 +208,13 @@ out=io.BytesIO();w.write(out);sys.stdout.buffer.write(out.getvalue())
     }
 
   });
+
+
+test('press Ghostscript timeout is bounded and operator controlled', () => {
+  assert.equal(pressGhostscriptTimeoutMs({}), 240_000);
+  assert.equal(pressGhostscriptTimeoutMs({ PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS: '120' }), 120_000);
+  assert.equal(pressGhostscriptTimeoutMs({ PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS: '300' }), 300_000);
+  for (const value of ['0', '119', '301', '240.5', 'NaN', 'Infinity', '']) {
+    assert.throws(() => pressGhostscriptTimeoutMs({ PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS: value }), /Invalid press Ghostscript timeout/);
+  }
+});
