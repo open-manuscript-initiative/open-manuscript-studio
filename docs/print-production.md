@@ -8,12 +8,22 @@ Ordinary and interactive PDF exports retain their existing behavior.
 ## Preview and final acceptance
 
 Page dimensions and press settings are local drafts while editing the press
-panel. **Prepare print preview** renders the actual ICC-converted PDF and shows
+panel. **Prepare print preview** immediately opens a separate modal with source
+preparation / worker progress and a cancel action. It renders the actual ICC-converted PDF and shows
 it with the structural inspection, independent-validation status, page count,
 page sizes/bleed, embedded-font count, retained spot plates and package contents.
-The full print report is expandable. The PDF can be opened or downloaded for
-inspection if the platform cannot display it inside the panel. This remains a
+The full print report is expandable. A lazily loaded, pinned PDF.js viewer draws
+the selected page to a bounded canvas, with paging and zoom; no browser PDF
+plugin or iframe is used. It receives only verified local PDF bytes, disables
+annotation/XFA interaction and does not mount document scripting. The original
+PDF remains available through proof links. Display failures are shown explicitly.
+Worker/session failures, stale source changes and a client deadline are also
+reported in the modal. Cancel aborts the request; a late response cannot overwrite
+a new attempt. Rehydrating an identical revision does not discard its preview. This remains a
 screen preview, not an ICC soft proof or printer approval.
+
+Existing author edits are checkpointed before capturing the source, so an idle
+checkpoint does not discard a long-running render. Press drafts stay detached.
 
 Only **Finalize settings and prepare package** saves the reviewed settings and
 prepares delivery. It adopts the exact detached revision rendered for review,

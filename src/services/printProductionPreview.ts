@@ -1,3 +1,4 @@
+import { calculateManuscriptStateDigestValue } from '../model/stateDigest';
 import { getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION } from '../model/publicationTemplates';
 import { commitManuscriptRevision, extractManuscriptState } from '../model/versioning';
 import { createCheckpointDescriptor, stagePendingChanges, type OmiPendingChangeSet } from '../model/workingState';
@@ -29,4 +30,11 @@ export function preparePressPreviewManuscript(
     baseRevisionId: manuscript.headRevisionId, summary: 'Accepted print production settings', events,
   }) : pending;
   return changes ? commitManuscriptRevision(manuscript, next, createCheckpointDescriptor(changes)) : manuscript;
+}
+
+/** Rehydrating the same revision or replacing local image preview URLs must not
+ * discard an export. Actual edits or a new history head still invalidate it.
+ */
+export function pressPreviewSourceKey(manuscript: OmiManuscript): string {
+  return `${manuscript.id}:${manuscript.headRevisionId}:${calculateManuscriptStateDigestValue(extractManuscriptState(manuscript))}`;
 }

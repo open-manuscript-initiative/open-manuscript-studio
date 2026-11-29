@@ -31,7 +31,7 @@ export interface PressOutputReport {
 export interface PreparedPressPackage {
   blob: Blob; pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
 }
-export async function requestPressPackage(html: string, settings: PrintProductionSettings): Promise<PreparedPressPackage> {
+export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
   const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
   if (isTauri()) {
@@ -40,9 +40,13 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     if (token) headers.set('Authorization', `Bearer ${token}`);
   }
   const response = await fetch(`${getStudioApiBaseUrl()}/api/publication/render/press`, {
-    method: 'POST', headers, credentials: 'include', body: JSON.stringify({ html, settings }),
+    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings }),
   });
-  if (!response.ok) throw new Error('Press PDF could not be produced. Check the printer ICC profile and isolated worker configuration.');
+  if (!response.ok) {
+    if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
+    if (response.status === 503) throw new Error('PRESS_WORKER_UNAVAILABLE');
+    throw new Error(`PRESS_HTTP_${response.status}`);
+  }
   const result = await response.json() as { pdf: string; report: PressOutputReport };
   if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
     || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard

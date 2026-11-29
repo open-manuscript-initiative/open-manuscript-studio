@@ -1,16 +1,21 @@
 import './PrintProductionPanel.css';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
 import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
-import { preparePressPreviewManuscript } from '../services/printProductionPreview';
+import { preparePressPreviewManuscript, pressPreviewSourceKey } from '../services/printProductionPreview';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { buildPressHtml, requestPressPackage, type PreparedPressPackage } from '../services/printProductionExport';
 import type { OmiManuscript } from '../types/omi';
 import type { PublicationArtifactSidecarInput } from '../services/publicationBuildSidecar';
+
+const PressPdfViewer = lazy(() => import('./PressPdfViewer').catch(() => ({
+  default: ({ locale }: { pdf: Blob; locale: string }) => <p role="alert">{printProductionCopy(locale).pdfViewFailed}</p>,
+})));
 
 export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   disabled: boolean; busy: boolean; onBusy: (busy: boolean) => void;
@@ -24,27 +29,31 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   const marks = settings.marks ?? defaultPrintControlMarks();
   const screening = settings.screening ?? printScreeningForMethod('printer-default');
   const [error, setError] = useState('');
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [phase, setPhase] = useState<'source' | 'worker' | 'ready' | 'error'>('source');
   const [review, setReview] = useState<{
     source: OmiManuscript; context: string; candidate: OmiManuscript; html: string; result: PreparedPressPackage;
   } | null>(null);
   const [pdfUrl, setPdfUrl] = useState('');
   const reviewScreen = review?.result.jobTicket.screening.requested;
-  const generation = useRef({ ticket: 0, mounted: false });
+  const generation = useRef<{ ticket: number; mounted: boolean; controller?: AbortController; accepting?: boolean }>({ ticket: 0, mounted: false });
   const storedSettings = JSON.stringify(style.printProduction ?? defaultPrintProductionSettings());
   const sourceStyle = JSON.stringify(style);
   useEffect(() => {
     setSettings(JSON.parse(storedSettings) as PrintProductionSettings);
     setSize({ width: style.page.width, height: style.page.height });
-    setReview(null); setError(''); generation.current.ticket++;
+    setReview(null); generation.current.ticket++;
   }, [storedSettings, style.page.width, style.page.height]);
   useEffect(() => {
     // A pending response must not revive an obsolete preview after a document edit or unmount.
     const lifecycle = generation.current; lifecycle.mounted = true;
     const unsubscribe = useStudioStore.subscribe((next, previous) => {
-      if (next.manuscript !== previous.manuscript) { generation.current.ticket++; setReview(null); }
+      if (!lifecycle.accepting && next.manuscript !== previous.manuscript && pressPreviewSourceKey(next.manuscript) !== pressPreviewSourceKey(previous.manuscript)) {
+        generation.current.ticket++; setReview(null); setError(c.stale); setPhase('error'); generation.current.controller?.abort();
+      }
     });
-    return () => { unsubscribe(); lifecycle.mounted = false; lifecycle.ticket++; };
-  }, []);
+    return () => { unsubscribe(); lifecycle.mounted = false; lifecycle.ticket++; lifecycle.controller?.abort(); };
+  }, [c.stale]);
   useEffect(() => { generation.current.ticket++; setReview(null); }, [sourceStyle]);
   useEffect(() => {
     if (!review) { setPdfUrl(''); return; }
@@ -63,38 +72,62 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   function sourceContext(source: OmiManuscript): string {
     return JSON.stringify([getStudioApiBaseUrl(), loadPublicationStyle(source), loadPublicationPublisherIdentity()]);
   }
+  function closePreview() {
+    generation.current.ticket++;
+    generation.current.controller?.abort(); generation.current.controller = undefined;
+    onBusy(false); setDialogOpen(false); setReview(null); setError('');
+  }
   async function previewPress() {
-    if (disabled || busy) return;
+    if (disabled || busy || generation.current.controller) return;
     try { validatePrintProductionSettings(settings); } catch { setError(c.invalid); return; }
     if (![size.width,size.height].every(n => Number.isFinite(n) && n >= 20 && n <= 1200)) { setError(c.invalid); return; }
+    // Flush existing author edits before capturing the source. Draft press settings
+    // remain detached; an idle checkpoint cannot silently discard a long render.
+    useStudioStore.getState().checkpoint('export');
     const ticket = ++generation.current.ticket;
-    setReview(null); onBusy(true); setError('');
+    const controller = new AbortController(); generation.current.controller = controller;
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 660_000);
+    setReview(null); setDialogOpen(true); setPhase('source'); onBusy(true); setError('');
     try {
       const { manuscript: source, pendingChangeSet } = useStudioStore.getState();
+      const sourceKey = pressPreviewSourceKey(source);
       const context = sourceContext(source);
       const current = loadPublicationStyle(source);
       const candidate = preparePressPreviewManuscript(source, pendingChangeSet,
         { ...current, page: { ...current.page, ...size }, printProduction: structuredClone(settings) });
       const profile = resolvePublicationProfile(candidate);
       const html = await buildPressHtml(candidate, profile, settings);
-      const result = await requestPressPackage(html, settings);
-      if (ticket !== generation.current.ticket || source !== useStudioStore.getState().manuscript || context !== sourceContext(source)) {
-        throw new Error(c.stale);
+      if (ticket !== generation.current.ticket || controller.signal.aborted || context !== sourceContext(source)) throw new Error(c.stale);
+      setPhase('worker');
+      const result = await requestPressPackage(html, settings, controller.signal);
+      if (ticket !== generation.current.ticket || sourceKey !== pressPreviewSourceKey(useStudioStore.getState().manuscript) || context !== sourceContext(source)) throw new Error(c.stale);
+      setReview({ source, context, candidate, html, result }); setPhase('ready');
+    } catch (e) {
+      if (generation.current.mounted && generation.current.controller === controller) {
+        const detail = e instanceof Error ? e.message : '';
+        setError(ticket !== generation.current.ticket ? c.stale : timedOut ? c.previewTimeout
+          : detail === 'PRESS_WORKER_UNAVAILABLE' ? c.workerUnavailable : detail === 'PRESS_SESSION_REQUIRED' ? c.sessionRequired
+          : `${c.previewFailed} ${detail}`);
+        setPhase('error');
       }
-      setReview({ source, context, candidate, html, result });
-    } catch (e) { if (generation.current.mounted) setError(ticket !== generation.current.ticket ? c.stale : e instanceof Error ? e.message : c.invalid); }
-    finally { onBusy(false); }
+    } finally {
+      clearTimeout(timeout);
+      if (generation.current.controller === controller) { generation.current.controller = undefined; onBusy(false); }
+    }
   }
   async function finalizePress() {
     if (disabled || busy || !review) return;
-    if (review.source !== useStudioStore.getState().manuscript || review.context !== sourceContext(review.source)) {
-      setReview(null); setError(c.stale); return;
+    if (pressPreviewSourceKey(review.source) !== pressPreviewSourceKey(useStudioStore.getState().manuscript) || review.context !== sourceContext(review.source)) {
+      setReview(null); setError(c.stale); setPhase('error'); return;
     }
     onBusy(true); setError('');
     try {
       // Adopt exactly the revision rendered for review, then deliver those same bytes.
       // This synchronous check/adoption cannot overwrite intervening author edits.
-      useStudioStore.setState({ manuscript: review.candidate, pendingChangeSet: null });
+      generation.current.accepting = true;
+      try { useStudioStore.setState({ manuscript: review.candidate, pendingChangeSet: null }); }
+      finally { generation.current.accepting = false; }
       const committed = review.candidate;
       const profile = resolvePublicationProfile(committed);
       const base = committed.title.replace(/[^\p{L}\p{N}._-]+/gu, '-').slice(0,80) || 'publication';
@@ -102,8 +135,8 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         format: 'custom', mediaType: 'application/zip', renderer: 'omi-print-production', rendererVersion: review.result.rendererVersion,
         rendererInput: { value: JSON.stringify({ html: review.html, settings }), mediaType: 'application/json' },
       }, c.ready);
-      setReview(null);
-    } catch (e) { setError(e instanceof Error ? e.message : c.invalid); }
+      setReview(null); setDialogOpen(false);
+    } catch (e) { setPhase('error'); setError(e instanceof Error ? e.message : c.invalid); }
     finally { onBusy(false); }
   }
   return <fieldset className="print-production-panel" disabled={disabled}>
@@ -193,13 +226,17 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       change({ ...settings, inks: [...settings.inks, { name, sourceRgb: color, kind: 'process', cmyk: rgbToCmykApproximation(color), overprint: false }] });
     }}>{c.add}</button>
     <p className="studio-settings-hint">{c.validation}</p>
-    {error && <p role="alert">{error}</p>}
+    {error && !dialogOpen && <p role="alert">{error}</p>}
     <button type="button" className="studio-menu-primary-action" onClick={() => void previewPress()}>{busy ? c.preparing : c.previewAction}</button>
-    {review && <section className="print-production-review" aria-label={c.reviewTitle}>
+    {dialogOpen && <PrintProductionPreviewDialog title={c.reviewTitle} closeLabel={c.closePreview} onClose={closePreview}>
+      {(phase === 'source' || phase === 'worker') && !error && <p role="status" aria-live="polite">{phase === 'source' ? c.preparingSource : c.waitingForPdf}</p>}
+      {busy && phase === 'ready' && !review && <p role="status">{c.finalizing}</p>}
+      {error && <p role="alert">{error}</p>}
+      {review && phase === 'ready' && <section className="print-production-review" aria-label={c.reviewTitle}>
       <h5>{c.reviewTitle}</h5>
       <p>{c.exactPreview}</p>
       {pdfUrl && <>
-        <iframe title={c.pdfPreview} src={pdfUrl} className="print-production-pdf" />
+        <Suspense fallback={<p role="status">{c.loadingPdf}</p>}><PressPdfViewer pdf={review.result.pdf} locale={locale} /></Suspense>
         <a href={pdfUrl} target="_blank" rel="noopener noreferrer">{c.openPdf}</a>
         <a href={pdfUrl} download="publication.pdf">{c.downloadProof}</a>
       </>}
@@ -229,8 +266,9 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       <details><summary>{c.jobInstructions}</summary><pre>{JSON.stringify(review.result.jobTicket, null, 2)}</pre></details>
       <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
       <p className="studio-settings-hint">{c.validation}</p>
-      <button type="button" className="studio-menu-primary-action" onClick={() => void finalizePress()}>{c.finalize}</button>
-      <button type="button" onClick={() => { generation.current.ticket++; setReview(null); }}>{c.discardPreview}</button>
+      <button type="button" className="studio-menu-primary-action" disabled={disabled || busy} onClick={() => void finalizePress()}>{c.finalize}</button>
+      <button type="button" disabled={busy} onClick={closePreview}>{c.discardPreview}</button>
     </section>}
+    </PrintProductionPreviewDialog>}
   </fieldset>;
 }
