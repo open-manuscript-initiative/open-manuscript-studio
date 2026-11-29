@@ -302,10 +302,10 @@ export function StudioMenu({
             {activeView === 'settings' ? <SettingsView /> : null}
             {isViewActive('account') && user ? (
               <section className="studio-menu-view">
-                <AccountPanel />
-                <button type="button" className="studio-menu-nav-button" disabled={authLoading} onClick={() => void logout().catch(() => {})}>
+                <button type="button" className="studio-menu-account-logout" disabled={authLoading} onClick={() => void logout().catch(() => {})}>
                   <LogOut size={18} aria-hidden="true" /><span>{t('auth.logout')}</span>
                 </button>
+                <AccountPanel />
               </section>
             ) : null}
             {isViewActive('interface-language') ? (
