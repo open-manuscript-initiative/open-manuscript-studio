@@ -769,7 +769,7 @@ export function PublicationDocumentCanvas({
                 ? [{
                     targetBlockId,
                     textOffset: flowBreak.textOffset,
-                    height: flowBreak.height,
+                    height: roundedProjectionPixel(flowBreak.height),
                     ...(facingPages ? continuationProjection(
                       pageGeometries, sheetPositions,
                       layout.placements[flowBreak.blockIndex]!.pageIndex, flowBreak.pageIndex,
@@ -894,9 +894,29 @@ export function PublicationDocumentCanvas({
       frame = requestAnimationFrame(update);
     };
 
+    // The content's displayed height includes our own page-break decorations.
+    // Observe its natural geometry instead: a changed projection alone must
+    // not schedule another complete body measurement. Actual image, text and
+    // front-matter geometry changes still invalidate the layout.
+    let naturalContentSize: string | undefined;
     const resizeObserver = typeof ResizeObserver === 'undefined'
       ? null
-      : new ResizeObserver(schedule);
+      : new ResizeObserver(entries => {
+        let changed = false;
+        for (const entry of entries) {
+          if (entry.target !== content) { changed = true; continue; }
+          const projected = content.querySelector('.omi-publication-flow-break, .omi-publication-spread-continuation') !== null;
+          if (projected) content.dataset.publicationMeasuring = 'true';
+          let size: string;
+          try {
+            size = `${content.offsetWidth}:${content.offsetHeight}`;
+          } finally {
+            if (projected) delete content.dataset.publicationMeasuring;
+          }
+          if (size !== naturalContentSize) { naturalContentSize = size; changed = true; }
+        }
+        if (changed) schedule();
+      });
     resizeObserver?.observe(content);
     const frontMatter = content.querySelector('.publication-document-front-matter');
     if (frontMatter) resizeObserver?.observe(frontMatter);
@@ -919,6 +939,10 @@ export function PublicationDocumentCanvas({
               ? record.target
               : record.target.parentElement;
             if (target?.closest('.omi-publication-flow-break')) continue;
+            // Continuation offsets are emitted by the pagination engine, not
+            // authored formatting. Their style writes must not dirty line caches.
+            if (record.type === 'attributes' && record.attributeName === 'style'
+              && target?.matches('.omi-publication-spread-continuation')) continue;
             // React updates a controlled textarea's default-value text node too.
             // Only its geometry affects pagination: observe the front-matter box
             // for wrapping/height changes, not value text or intermediate styles.
@@ -1946,9 +1970,12 @@ function buildPaginationCss({
   }).filter(Boolean).join('\n');
 }
 
+function roundedProjectionPixel(value: number): number {
+  return Math.abs(value) < 0.005 ? 0 : Math.round(value * 100) / 100;
+}
+
 function cssPixel(value: number): string {
-  const rounded = Math.abs(value) < 0.005 ? 0 : Math.round(value * 100) / 100;
-  return `${rounded}px`;
+  return `${roundedProjectionPixel(value)}px`;
 }
 
 function canvasCopy(locale: string): PublicationCanvasCopy {
@@ -2024,6 +2051,6 @@ function canvasCopy(locale: string): PublicationCanvasCopy {
 /** Relative to the block's starting sheet, including mirrored inside margins. */
 function continuationProjection(geometry: ReturnType<typeof canvasPageGeometry>[], sheets: PublicationSheetPosition[], from: number, to: number) {
   const start = sheets[from]!, end = sheets[to]!;
-  return { shiftX: end.x + geometry[to]!.left - start.x - geometry[from]!.left,
-    shiftY: end.top - end.flowTop - (start.top - start.flowTop) };
+  return { shiftX: roundedProjectionPixel(end.x + geometry[to]!.left - start.x - geometry[from]!.left),
+    shiftY: roundedProjectionPixel(end.top - end.flowTop - (start.top - start.flowTop)) };
 }
