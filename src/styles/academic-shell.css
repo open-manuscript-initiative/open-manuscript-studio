@@ -1050,9 +1050,6 @@ body {
   margin-inline-start: auto;
 }
 @media (max-width: 760px) {
-  .app-header.focus-header:has(.focus-header-top-row) {
-    padding: .3rem .4rem;
-  }
   .focus-header .focus-header-top-row { gap: 4px; }
   .focus-header-top-row .focus-header-tools { gap: 2px; }
   .focus-header-top-row .focus-brand-home { padding: 0 2px; }
