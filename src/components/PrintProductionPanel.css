@@ -33,3 +33,30 @@
 .press-pdf-scroll canvas { display: block; margin: auto; background: #fff; box-shadow: 0 1px 6px #0004; }
 .print-production-preview-dialog [role="alert"] { padding: .75rem; border: 1px solid #b91c1c; border-radius: .3rem; }
 @media (max-width: 600px) { .print-production-preview-dialog { width: 98vw; max-width: 98vw; } .print-production-preview-body { padding: .5rem; } .press-pdf-toolbar { font-size: .85rem; } }
+
+/* The technical sections share a row only if their own container is wide enough. */
+.print-production-panel { container-type: inline-size; box-sizing: border-box; }
+.print-production-basic-checks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem 1.25rem;
+  margin-block: .5rem;
+}
+.print-production-technical-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+  align-items: start;
+  min-width: 0;
+  margin-block: .75rem;
+}
+.print-production-technical-grid > fieldset { margin: 0; min-width: 0; }
+.print-production-panel .studio-manuscript-fields > label { align-content: start; }
+.print-production-panel .studio-manuscript-fields > label > :is(input:not([type="checkbox"]), select),
+.print-production-panel .print-production-screening > label > select { width: 100%; box-sizing: border-box; }
+@container (min-width: 56rem) {
+  .print-production-technical-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

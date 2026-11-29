@@ -70,8 +70,9 @@ test('authenticated account copy downloads through v1 with its partial-scope dis
   });
   await page.goto('/');
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.locator('.focus-account-button').click();
-  await expect(page.locator('.account-overlay').getByText(/For a full response covering manuscripts, reviews and logs/)).toBeVisible();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Manuscript menu' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.locator('.studio-menu-content').getByText(/For a full response covering manuscripts, reviews and logs/)).toBeVisible();
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download a copy of account data', exact: true }).click();
   const download = await pending;

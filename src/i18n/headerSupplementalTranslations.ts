@@ -25,7 +25,7 @@ const headerSupplementalTranslations: Record<StudioUiLocale, HeaderSupplementalC
   fr: { search: 'Rechercher', account: 'Compte', showOutline: 'Afficher le plan du document', hideOutline: 'Masquer le plan du document', manuscript: 'Manuscrit' },
   ga: { search: 'Cuardaigh', account: 'Cuntas', showOutline: 'Taispeáin imlíne an doiciméid', hideOutline: 'Folaigh imlíne an doiciméid', manuscript: 'Lámhscríbhinn' },
   hr: { search: 'Pretraži', account: 'Račun', showOutline: 'Prikaži strukturu dokumenta', hideOutline: 'Sakrij strukturu dokumenta', manuscript: 'Rukopis' },
-  hu: { search: 'Keresés', account: 'Fiók', showOutline: 'Dokumentumszerkezet megjelenítése', hideOutline: 'Dokumentumszerkezet elrejtése', manuscript: 'Kézirat' },
+  hu: { search: 'Keresés', account: 'Saját profil', showOutline: 'Dokumentumszerkezet megjelenítése', hideOutline: 'Dokumentumszerkezet elrejtése', manuscript: 'Kézirat' },
   it: { search: 'Cerca', account: 'Account', showOutline: 'Mostra struttura documento', hideOutline: 'Nascondi struttura documento', manuscript: 'Manoscritto' },
   lt: { search: 'Ieškoti', account: 'Paskyra', showOutline: 'Rodyti dokumento struktūrą', hideOutline: 'Slėpti dokumento struktūrą', manuscript: 'Rankraštis' },
   lv: { search: 'Meklēt', account: 'Konts', showOutline: 'Rādīt dokumenta struktūru', hideOutline: 'Paslēpt dokumenta struktūru', manuscript: 'Manuskripts' },
