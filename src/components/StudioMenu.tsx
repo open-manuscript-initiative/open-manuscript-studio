@@ -9,6 +9,8 @@ import {
   Inbox,
   LayoutTemplate,
   Library,
+  LogOut,
+  UserRound,
   Languages,
   Menu,
   Printer,
@@ -40,6 +42,7 @@ import { getLocalFileLabels, type LocalFileLabels } from '../i18n/nativeStorageT
 import { getCloudStorageCopy } from '../i18n/cloudStorageTranslations';
 import { getPublicationProfileCopy } from '../i18n/publicationProfile';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
+import { getHeaderSupplementalCopy } from '../i18n/headerSupplementalTranslations';
 import { getWorkflowRoleCopy } from '../i18n/workflowRoleTranslations';
 import { isWorkflowTaskVisible, resolveWorkflowRole, type ExternalWorkflowContext, type WorkflowRole } from '../model/workflowRole';
 import '../styles/workflow-role.css';
@@ -65,6 +68,8 @@ import { buildOmiContainer } from '../services/omiContainer';
 import { readLocalManuscriptBytes } from '../services/localManuscriptImport';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
 import { ResearchModuleSettings } from '../modules/ResearchModuleSettings';
+import { AccountPanel } from './AccountPanel';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { AssetContainerPanel } from './AssetContainerPanel';
 import { AuthorSignaturePanel } from './AuthorSignaturePanel';
 import { CloudStorageSettings } from './CloudStorageSettings';
@@ -107,7 +112,9 @@ type StudioMenuView =
   | 'signatures'
   | 'history'
   | 'tools'
-  | 'settings';
+  | 'settings'
+  | 'account'
+  | 'interface-language';
 
 interface StudioMenuProps {
   workflowContext?: ExternalWorkflowContext | null;
@@ -139,6 +146,9 @@ export function StudioMenu({
   const manuscriptId = useStudioStore((state) => state.manuscript.id);
   const user = useAuthStore(getCurrentUser);
   const roleCopy = getWorkflowRoleCopy(locale);
+  const accountLabel = getHeaderSupplementalCopy(locale).account;
+  const logout = useAuthStore((state) => state.logout);
+  const authLoading = useAuthStore((state) => state.isLoading);
   const effectiveRole = resolveWorkflowRole(user?.preferences.workflowRole, workflowContext, manuscriptId);
   const focusKey = `${user?.id}:${manuscriptId}:${effectiveRole.source}:${effectiveRole.role}`;
   const [allToolsKey, setAllToolsKey] = useState<string | null>(null);
@@ -152,7 +162,7 @@ export function StudioMenu({
   const navigationToggleRef = useRef<HTMLButtonElement>(null);
   const [activeView, setActiveView] = useState<StudioMenuView | null>(null);
   const isViewActive = (view: StudioMenuView) => !externalContentActive && activeView === view;
-  const canShow = (view: StudioMenuView) => activeView === view || isWorkflowTaskVisible(effectiveRole.role, view, showAllTools);
+  const canShow = (view: Exclude<StudioMenuView, 'account' | 'interface-language'>) => activeView === view || isWorkflowTaskVisible(effectiveRole.role, view, showAllTools);
   const hasActiveContent = activeView !== null || externalContentActive;
 
   const returnHome = () => {
@@ -254,7 +264,7 @@ export function StudioMenu({
               {canShow('history') ? <MenuButton active={isViewActive('history')} icon={<HistoryIcon size={18} aria-hidden="true" />} label={t('studio.navigation.history')} onClick={() => setActiveView('history')} /> : null}
               {canShow('validation') ? <MenuButton active={isViewActive('validation')} icon={<ShieldCheck size={18} aria-hidden="true" />} label={translateCatalog(locale, '/uncataloguedUi/validationModel/title')} onClick={() => setActiveView('validation')} /> : null}
             </MenuNavGroup>
-            <MenuNavGroup category="editorial" label={supplementalCopy.editorialGroup} hidden={!['editorial-workflow', 'assignments', 'signatures'].some((view) => canShow(view as StudioMenuView))}>
+            <MenuNavGroup category="editorial" label={supplementalCopy.editorialGroup} hidden={!['editorial-workflow', 'assignments', 'signatures'].some((view) => canShow(view as 'editorial-workflow' | 'assignments' | 'signatures'))}>
               {canShow('editorial-workflow') ? <MenuButton active={isViewActive('editorial-workflow')} icon={<Inbox size={18} aria-hidden="true" />} label={editorialWorkflowLabel} onClick={() => setActiveView('editorial-workflow')} /> : null}
               {ojsAssignment && canShow('assignments') ? <MenuButton active={isViewActive('assignments')} icon={<UserPlus size={18} aria-hidden="true" />} label={supplementalCopy.assignments} onClick={() => setActiveView('assignments')} /> : null}
               {canShow('signatures') ? <MenuButton active={isViewActive('signatures')} icon={<Fingerprint size={18} aria-hidden="true" />} label={supplementalCopy.signatures} onClick={() => setActiveView('signatures')} /> : null}
@@ -268,6 +278,8 @@ export function StudioMenu({
               <MenuButton active={isViewActive('tools')} icon={<Wrench size={18} aria-hidden="true" />} label={supplementalCopy.tools} onClick={() => setActiveView('tools')} />
             </MenuNavGroup>
             <MenuNavGroup category="preferences" label={supplementalCopy.preferencesGroup}>
+              {user ? <MenuButton active={isViewActive('account')} icon={<UserRound size={18} aria-hidden="true" />} label={accountLabel} onClick={() => setActiveView('account')} /> : null}
+              <MenuButton active={isViewActive('interface-language')} icon={<Languages size={18} aria-hidden="true" />} label={t('studio.languageSwitcher')} onClick={() => setActiveView('interface-language')} />
               <MenuButton active={isViewActive('settings')} icon={<Settings2 size={18} aria-hidden="true" />} label={t('studio.navigation.settings')} onClick={() => setActiveView('settings')} />
               {navigationAfterSettings}
             </MenuNavGroup>
@@ -288,6 +300,20 @@ export function StudioMenu({
             {activeView === 'publication' ? <PublicationProfilePanel /> : null}
             {activeView === 'tools' ? <ToolsView /> : null}
             {activeView === 'settings' ? <SettingsView /> : null}
+            {isViewActive('account') && user ? (
+              <section className="studio-menu-view">
+                <AccountPanel />
+                <button type="button" className="studio-menu-nav-button" disabled={authLoading} onClick={() => void logout().catch(() => {})}>
+                  <LogOut size={18} aria-hidden="true" /><span>{t('auth.logout')}</span>
+                </button>
+              </section>
+            ) : null}
+            {isViewActive('interface-language') ? (
+              <section className="studio-menu-view">
+                <div className="studio-menu-view-header"><h3>{t('studio.languageSwitcher')}</h3></div>
+                <LanguageSwitcher />
+              </section>
+            ) : null}
           </div>
         </div>
       </aside>
