@@ -31,7 +31,7 @@ test('press tasks share the worker owner/global quotas and release their admissi
 
 test('a fully received press request survives the ordinary idle socket deadline', async t => {
   const server = createPdfWorkerServer(async () => {
-    await new Promise<void>(resolve => setTimeout(resolve, 150));
+    await new Promise<void>(resolve => { setTimeout(resolve, 150); });
     return Buffer.from('press-result');
   });
   server.timeout = 50;
