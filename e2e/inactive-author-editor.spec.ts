@@ -111,22 +111,38 @@ test('inactive author view coalesces publication edits, preserves selection/hist
 test('document switches while author view is suspended cannot restore stale manuscript content', async ({ page }) => {
   const author = await prepare(page);
   await expect(author).toBeVisible();
-  await openPublication(page);
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const source = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...source, id: 'other-manuscript', title: 'Other manuscript',
-      sections: [{ id: 'other-section', title: '', blocks: [{ id: 'other-block', type: 'paragraph', content: 'Other document text' }] }],
-    });
+  // Root the already-loaded store module before opening the publication
+  // workspace, as in the checkpoint test above. No awaited dynamic import
+  // should cross the active editor's layout work during the document switch.
+  const store = await page.evaluateHandle(() => {
+    const pending = import('/src/app/useStudioStore.ts');
+    const state = { pending, value: undefined as Awaited<typeof pending> | undefined, error: undefined as string | undefined };
+    void pending.then(value => { state.value = value; }, error => { state.error = String(error); });
+    return state;
   });
-  await expect(page.locator('.publication-document-canvas .omi-continuous-tiptap-editor > p[data-block-id="other-block"]')).toContainText('Other document text');
-  await returnToAuthor(page);
-  await expect(author.locator('[data-block-id="other-block"]')).toContainText('Other document text');
-  await expect(author.locator('[data-block-id="source-0"]')).toHaveCount(0);
-  expect(await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    return useStudioStore.getState().manuscript.id;
-  })).toBe('other-manuscript');
+  try {
+    await expect.poll(() => store.evaluate(state => {
+      if (state.error) throw new Error(state.error);
+      return Boolean(state.value);
+    })).toBe(true);
+    await openPublication(page);
+    await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(1);
+    await store.evaluate(({ value }) => {
+      const { useStudioStore } = value!;
+      const source = useStudioStore.getState().manuscript;
+      useStudioStore.getState().loadManuscript({ ...source, id: 'other-manuscript', title: 'Other manuscript',
+        sections: [{ id: 'other-section', title: '', blocks: [{ id: 'other-block', type: 'paragraph', content: 'Other document text' }] }],
+      });
+    });
+    await expect(page.locator('.publication-document-canvas .omi-continuous-tiptap-editor > p[data-block-id="other-block"]')).toContainText('Other document text');
+    await returnToAuthor(page);
+    await expect(page.locator('[data-authoring-suspended="false"]')).toHaveCount(1);
+    await expect(author.locator('[data-block-id="other-block"]')).toContainText('Other document text');
+    await expect(author.locator('[data-block-id="source-0"]')).toHaveCount(0);
+    expect(await store.evaluate(({ value }) => value!.useStudioStore.getState().manuscript.id)).toBe('other-manuscript');
+  } finally {
+    await store.dispose();
+  }
 });
 
 test('publication activity releases the author view on close and when resizing into preview mode', async ({ page }) => {
