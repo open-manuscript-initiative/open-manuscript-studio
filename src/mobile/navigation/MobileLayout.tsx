@@ -89,6 +89,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
 
   return (
     <div className={`mobile-shell${documentTabs ? ' mobile-shell--document-tabs' : ''}`}>
+      <div className="mobile-editor-tools">
       <header className="mobile-header">
         <button
           type="button"
@@ -116,9 +117,6 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
           <span>Open Manuscript Studio</span>
         </button>
 
-      </header>
-
-        <div className="mobile-editor-tools">
         <div className="mobile-action-bar">
           <HeaderNoteInsertButton className="mobile-action-button mobile-icon-action" />
           <button
@@ -186,6 +184,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
             {pendingChanges ? <Clock3 size={18} aria-hidden="true" /> : <CheckCircle2 size={18} aria-hidden="true" />}
           </div>
         </div>
+      </header>
         {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
         </div>
 
