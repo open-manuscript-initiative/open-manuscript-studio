@@ -5,6 +5,25 @@ inks** section, also available from the publication editor’s export ribbon. Se
 with OMI documents/templates and survive publisher-profile JSON export/import.
 Ordinary and interactive PDF exports retain their existing behavior.
 
+## Preview and final acceptance
+
+Page dimensions and press settings are local drafts while editing the press
+panel. **Prepare print preview** renders the actual ICC-converted PDF and shows
+it with the structural inspection, independent-validation status, page count,
+page sizes/bleed, embedded-font count, retained spot plates and package contents.
+The full print report is expandable. The PDF can be opened or downloaded for
+inspection if the platform cannot display it inside the panel. This remains a
+screen preview, not an ICC soft proof or printer approval.
+
+Only **Finalize settings and prepare package** saves the reviewed settings and
+prepares delivery. It adopts the exact detached revision rendered for review,
+including any pending author edits, and packages the exact PDF bytes already
+shown; it does not rerender. Closing a preview keeps settings as drafts. Editing
+settings, changing the manuscript or publication style, or closing the workspace
+invalidates review. A late response for an obsolete document cannot be accepted.
+The selected API server and publisher identity are rechecked before acceptance.
+Failed renders and rejected output reports cannot save draft settings.
+
 ## Delivery
 
 Choose PDF/X-4 (ISO 15930-7) or PDF/X-1a:2001 (ISO 15930-1), the output condition,
@@ -12,7 +31,8 @@ rendering intent, black-point compensation, bleed and crop marks. ISO A3–A6 an
 B4–B6, US Letter/Legal and 6 × 9 inch presets set the actual finished page size;
 custom sizes remain available. The inch formats are not labeled ISO formats.
 
-The ZIP contains `publication.pdf`, `print-report.json` and delivery notes. The
+The ZIP contains `publication.pdf`, `print-report.json`, `print-job.json`,
+`print-job.txt` and delivery notes. The
 normal OMI build sidecar identifies the exact ZIP and renderer input. The report
 also hashes the PDF, pre-conversion PDF and actual embedded ICC profile, records
 Ghostscript's version and every print setting, and lists final page dimensions,
@@ -37,6 +57,53 @@ bleed, embedded-font count, matched vector colors and retained spot plates.
    TrimBox/BleedBox after checking equal page count, size and rotation. The final
    PDF is parsed again: ICC bytes and identity, PDF/X declaration, fonts, page
    boxes and active annotations are checked. Conversion fails on failed checks.
+
+## Optional printer marks and control patches
+
+Crop marks remain independently switchable. Older documents retain their
+existing crop setting and disable all new marks. New controls are optional:
+
+- Registration targets use the `/All` separation to reach every plate.
+- Dashed bleed-boundary marks identify the BleedBox independently of trim marks.
+- Color patches contain 100% and 50% C, M, Y and K plus one full-tone patch per
+  configured spot ink. Printed labels S1, S2, etc. map to `spotControlPatches` in
+  the report. They intentionally add the selected spot plates even if artwork
+  does not otherwise use the ink.
+- An eleven-step 0–100% K wedge provides gray control patches.
+- Page identification prints physical PDF page/total, PDF/X target and condition
+  in an embedded 6-point fixed-width font. It does not infer printed pagination,
+  film-separation names, filenames or current time.
+- Manual horizontal/vertical fold indicators measure from the top/left trim
+  edge. They appear on every physical page; out-of-page positions fail. These
+  indicators do not perform imposition or define creasing/die-cutting paths.
+
+The gap is measured **outwards from BleedBox**, including half-stroke clearance;
+line length and width are editable. Artwork is clipped to BleedBox before the
+outside marks are appended. MediaBox/CropBox expand to contain every mark;
+TrimBox, BleedBox, artwork scale and page count remain unchanged. Control
+patches retain their 5 mm size and wrap to additional outside rows on narrow
+pages. Fold indicators and registration targets have separate outside bands.
+All added mark elements are checked for nonintersection with the bleed before
+conversion, and the exact converted PDF appears in the existing review flow.
+
+These are generic OMI color/gray controls, not FOGRA MediaWedge, a certified
+control strip or a press-specific densitometry target. Printers may request only
+crop marks and add their own controls at imposition; choose their required set.
+
+## AM, FM and hybrid screening requests
+
+The optional screening selector records the printer's default, AM, FM or hybrid
+request. AM exposes ruling in lpi, dot shape and CMYK angles. FM exposes minimum
+dot size in micrometres, without AM angles. Hybrid exposes both. Initial numeric
+values are editable starting points, not recommendations for a particular press.
+
+`print-job.json` and the human-readable `print-job.txt` bind these instructions
+to the exact PDF SHA-256. The ticket states `execution: printer-rip` and
+`appliedToPdf: false`; explicit requests require printer confirmation. No RIP
+command, halftone dictionary or page rasterization is applied. Text and graphics
+retain their vector representation. This is an OMI instruction sheet, not JDF
+or a vendor-specific RIP preset. The sheet is visible in the review before
+acceptance and travels in the same final ZIP as the reviewed PDF.
 
 ## Inks and limits
 
@@ -63,6 +130,13 @@ across the bleed, trapping, separations proof and printer approval remain part
 of production acceptance. The report makes these exclusions explicit.
 
 ## Worker installation
+
+For the additional marks and screening-request fields, refresh both compiled
+`services/pressPdf.js` and `services/pressPdfPython.js` in the standalone worker,
+then restart and exercise the real socket. An older worker rejects the new
+settings rather than silently omitting selected marks. Existing requests with
+no optional fields remain valid. The screening request is carried in the ticket,
+not applied by the worker.
 
 The API never runs Ghostscript or Python locally, including in development. The
 new `press` operation uses the existing Unix socket, per-owner quota, size limits,
@@ -180,3 +254,10 @@ round trips, authenticated owner routing and rejection of invalid input.
 - [Ghostscript — vector devices and PDF/X](https://ghostscript.readthedocs.io/en/latest/VectorDevices.html)
 - [ICC registry — FOGRA51](https://registry.color.org/cmyk-registry/fogra51)
 - [ICC registry — FOGRA52 profile and separation details](https://registry.color.org/profile-registry/PSOuncoated_v3_FOGRA52)
+
+Further references for marks and screening:
+
+- [Adobe — printer mark controls](https://helpx.adobe.com/indesign/desktop/print/page-set-up-and-printer-marks/set-printer-marks.html)
+- [Adobe — bleed, slug and mark placement](https://helpx.adobe.com/indesign/desktop/print/page-set-up-and-printer-marks/print-bleed-and-slug-areas.html)
+- [Keskeny Nyomda — its specific delivery requirements](https://keskenynyomda.hu/segitseg/anyagleadas/altalanos-technologiai-kovetelmenyek/)
+- [Heidelberg — AM, FM and hybrid screening parameters](https://onlinehelp.prinect-lounge.com/Prinect_PDF_Toolbox/Version2021/en/Prinect/Screening_selector/Screening_selector-4.htm)

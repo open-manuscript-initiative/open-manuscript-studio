@@ -15,12 +15,29 @@ const inkSchema = z.object({ name: z.string().regex(/^[\p{L}\p{N} ._+-]{1,80}$/u
   cmyk: z.tuple([z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(0).max(100), z.number().min(0).max(100)]),
   overprint: z.boolean(),
 }).strict();
+export const printControlMarksSchema = z.object({
+  registrationMarks: z.boolean(), bleedMarks: z.boolean(), colorBars: z.boolean(), grayScale: z.boolean(), pageInformation: z.boolean(),
+  offsetMm: z.number().min(.5).max(20), lengthMm: z.number().min(2).max(15), lineWidthPt: z.number().min(.1).max(2),
+  foldMarks: z.array(z.object({ axis: z.enum(['vertical','horizontal']), positionMm: z.number().min(.5).max(1200) }).strict()).max(16)
+    .refine(folds => new Set(folds.map(fold => `${fold.axis}:${fold.positionMm}`)).size === folds.length),
+}).strict();
+const amScreenFields = { frequencyLpi: z.number().min(20).max(600), dotShape: z.enum(['round','elliptical','square']),
+  angles: z.object({ cyan: z.number().min(0).max(180), magenta: z.number().min(0).max(180),
+    yellow: z.number().min(0).max(180), black: z.number().min(0).max(180) }).strict() };
+export const printScreeningSchema = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('printer-default') }).strict(),
+  z.object({ method: z.literal('am'), ...amScreenFields }).strict(),
+  z.object({ method: z.literal('fm'), dotSizeUm: z.number().min(1).max(200) }).strict(),
+  z.object({ method: z.literal('hybrid'), ...amScreenFields, dotSizeUm: z.number().min(1).max(200) }).strict(),
+]);
 export const printSettingsSchema = z.object({
   version: z.literal(1), standard: z.enum(['pdfx-4', 'pdfx-1a']),
   condition: z.enum(['fogra51', 'fogra52', 'fogra39', 'printer-cmyk']),
   intent: z.enum(['relative', 'perceptual', 'absolute', 'saturation']),
   blackPointCompensation: z.boolean(), preserveBlack: z.boolean(), overprint: z.enum(['preserve', 'knockout']),
   bleedMm: z.number().min(0).max(20), cropMarks: z.boolean(), maxInkPercent: z.number().min(100).max(400),
+  marks: printControlMarksSchema.optional(),
+  screening: printScreeningSchema.optional(),
   inks: z.array(inkSchema).max(32),
 }).strict().superRefine((s, ctx) => {
   const names = new Set<string>(), colors = new Set<string>();
@@ -93,7 +110,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings): 
     const version = (await run(gs, ['--version'], 10_000)).stdout.trim();
     if (!/^10\.(?:0[5-9]|[1-9]\d)\.\d+$/.test(version)) throw new Error('Ghostscript 10.05 or newer in the 10.x series is required.');
     await run(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'prepared.pdf', 'settings.json', 'mapping.json']);
-    const mapping = JSON.parse((await boundedFile(join(directory, 'mapping.json'), 16 * 1024)).toString());
+    const mapping = JSON.parse((await boundedFile(join(directory, 'mapping.json'), MAX_REPORT)).toString());
     await writeFile(join(directory, 'prefix.ps'), pressPdfPrefix(s, mapping.sourceTitle), { mode: 0o600 });
     const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
     await run(gs, ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNOOUTERSAVE', '-dPDFACompatibilityPolicy=2', '-sDEVICE=pdfwrite',

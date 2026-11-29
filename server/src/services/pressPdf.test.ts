@@ -115,3 +115,96 @@ test('full self-contained HTML → Vivliostyle → ICC PDF/X pipeline retains th
     assert.ok(report.embeddedFontCount>=1);
     assert.deepEqual(report.spotPlates,['OMI Red']);
   });
+
+test('printer mark and screening contracts are optional, strict and mode-specific', () => {
+  const marks = { registrationMarks:true,bleedMarks:true,colorBars:true,grayScale:true,pageInformation:true,
+    offsetMm:1.1,lengthMm:4.2,lineWidthPt:.25,foldMarks:[{axis:'vertical',positionMm:105}] };
+  const am = {method:'am',frequencyLpi:150,dotShape:'round',angles:{cyan:15,magenta:75,yellow:0,black:45}};
+  assert.equal(printSettingsSchema.safeParse({...settings,marks,screening:am}).success,true);
+  for(const extra of [ {marks:{...marks,offsetMm:0}}, {marks:{...marks,foldMarks:[marks.foldMarks[0],marks.foldMarks[0]]}},
+    {marks:{...marks,command:'test'}}, {screening:{method:'fm',dotSizeUm:0}}, {screening:{method:'printer-default',frequencyLpi:150}},
+    {screening:{...am,angles:{cyan:15,magenta:75,yellow:0,black:181}}} ])
+    assert.equal(printSettingsSchema.safeParse({...settings,...extra}).success,false);
+});
+
+test('real optional marks remain outside bleed with unchanged trim, embedded label font and independent CMYK/spot plates',
+  { skip: process.env.OMI_RUN_PRESS_SMOKE !== '1', timeout: 120_000 }, async t => {
+    const path=process.env.PRINT_TEST_ICC || '/usr/share/color/icc/ghostscript/default_cmyk.icc';
+    const oldPath=process.env.PRINT_ICC_PRINTER_CMYK,oldHash=process.env.PRINT_ICC_PRINTER_CMYK_SHA256;
+    process.env.PRINT_ICC_PRINTER_CMYK=path;
+    process.env.PRINT_ICC_PRINTER_CMYK_SHA256=createHash('sha256').update(readFileSync(path)).digest('hex');
+    t.after(() => {
+      if(oldPath===undefined)delete process.env.PRINT_ICC_PRINTER_CMYK;else process.env.PRINT_ICC_PRINTER_CMYK=oldPath;
+      if(oldHash===undefined)delete process.env.PRINT_ICC_PRINTER_CMYK_SHA256;else process.env.PRINT_ICC_PRINTER_CMYK_SHA256=oldHash;
+    });
+    const python=process.env.PRINT_PYTHON_BIN || 'python3';
+    const source=execFileSync(python,['-I','-c',`
+import sys,io
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject,NameObject,DictionaryObject
+w=PdfWriter();p=w.add_blank_page(width=216*72/25.4,height=303*72/25.4)
+s=DecodedStreamObject();s.set_data(b'1 0 0 rg 40 40 50 50 re f')
+p[NameObject('/Contents')]=s;p[NameObject('/Resources')]=DictionaryObject()
+out=io.BytesIO();w.write(out);sys.stdout.buffer.write(out.getvalue())
+`]);
+    const marks={registrationMarks:true,bleedMarks:true,colorBars:true,grayScale:true,pageInformation:true,
+      offsetMm:1.1,lengthMm:4.2,lineWidthPt:.25,foldMarks:[{axis:'vertical' as const,positionMm:105},{axis:'horizontal' as const,positionMm:148.5}]};
+    for(const standard of ['pdfx-4','pdfx-1a'] as const) {
+      const {pdf,report}=JSON.parse((await convertPressPdf(source,{...settings,standard,cropMarks:false,marks,
+        screening:{method:'hybrid',frequencyLpi:175,dotSizeUm:20,dotShape:'elliptical',angles:{cyan:15,magenta:75,yellow:0,black:45}}})).toString());
+      assert.equal(report.structuralChecks,'passed'); assert.equal(report.printerMarks.length,1);
+      assert.equal(report.printerMarks[0].outsideBleed,true);
+      assert.deepEqual(report.printerMarks[0].types,['registrationMarks','bleedMarks','colorBars','grayScale','pageInformation','foldMarks']);
+      assert.equal(report.printerMarks[0].colorPatchCount,9); assert.equal(report.printerMarks[0].grayPatchCount,11);
+      assert.equal(report.printerMarks[0].foldMarkCount,2);
+      assert.deepEqual(report.spotControlPatches,[{label:'S1',name:'OMI Red'}]);
+      assert.ok(report.embeddedFontCount>=1);assert.deepEqual(report.spotPlates,['OMI Red']);
+      assert.deepEqual(report.pages[0].trimMm,[210,297]);assert.equal(report.pages[0].bleedMm,3);
+      assert.ok(report.pages[0].mediaMm[0]>216);assert.ok(report.pages[0].mediaMm[1]>303);
+      // Independently parse final converted bytes, not just the worker report.
+      const inspected=JSON.parse(execFileSync(python,['-I','-c',`
+import sys,io,json
+from pypdf import PdfReader
+from pypdf.generic import ContentStream
+r=PdfReader(io.BytesIO(sys.stdin.buffer.read()));p=r.pages[0]
+ops=ContentStream(p.get_contents(),r).operations
+colors=[list(map(float,args)) for args,op in ops if op==b'k']
+text=p.extract_text()
+res=p['/Resources'];halftones=any('/HT' in state.get_object() for state in res.get('/ExtGState',{}).get_object().values()) if '/ExtGState' in res else False
+json.dump({'text':text,'colors':colors,'halftones':halftones},sys.stdout)
+`],{input:Buffer.from(pdf,'base64')}).toString());
+      assert.match(inspected.text,/C100/);assert.match(inspected.text,/C50/);assert.match(inspected.text,/G100/);
+      assert.match(inspected.text,/S1/);assert.match(inspected.text,/OMI/);
+      assert.equal(inspected.halftones,false);
+      for(const channels of [[1,0,0,0],[0,1,0,0],[0,0,1,0],[.5,0,0,0]])
+        assert.ok(inspected.colors.some((c:number[]) => c.every((v,i) => Math.abs(v-channels[i]!)<.001)),`CMYK patch lost: ${channels}`);
+      if(process.env.OMI_PRESS_TEST_OUTPUT_DIR)writeFileSync(join(process.env.OMI_PRESS_TEST_OUTPUT_DIR,`marks-${standard}.pdf`),Buffer.from(pdf,'base64'));
+    }
+    const off={...marks,registrationMarks:false,bleedMarks:false,colorBars:false,grayScale:false,pageInformation:false,foldMarks:[]};
+    for(const key of ['registrationMarks','bleedMarks','colorBars','grayScale','pageInformation'] as const) {
+      const {report}=JSON.parse((await convertPressPdf(source,{...settings,cropMarks:false,marks:{...off,[key]:true}})).toString());
+      assert.deepEqual(report.printerMarks[0].types,[key]);assert.equal(report.printerMarks[0].outsideBleed,true);
+    }
+    const {report}=JSON.parse((await convertPressPdf(source,{...settings,cropMarks:false,marks:off})).toString());
+    assert.equal(report.printerMarks[0].elementCount,0);
+    assert.ok(Math.abs(report.pages[0].mediaMm[0]-216)<.01);assert.ok(Math.abs(report.pages[0].mediaMm[1]-303)<.01);
+    await assert.rejects(convertPressPdf(source,{...settings,marks:{...off,foldMarks:[{axis:'vertical',positionMm:220}]}}),/subprocess failed/);
+    // Preserve patch size on narrow media and support full-issue reports larger
+    // than the old 16 KiB mapping limit.
+    for(const [width,height,pages] of [[20,30,1],[210,297,70]]) {
+      const fixture=execFileSync(python,['-I','-c',`
+import sys,io
+from pypdf import PdfWriter
+w=PdfWriter()
+for i in range(int(sys.argv[3])): w.add_blank_page(width=(float(sys.argv[1])+6)*72/25.4,height=(float(sys.argv[2])+6)*72/25.4)
+out=io.BytesIO();w.write(out);sys.stdout.buffer.write(out.getvalue())
+`,String(width),String(height),String(pages)]);
+      const output=JSON.parse((await convertPressPdf(fixture,{...settings,cropMarks:true,marks:{...marks,foldMarks:[]}})).toString());
+      assert.equal(output.report.printerMarks.length,pages);
+      assert.ok(Math.abs(output.report.pages[0].trimMm[0]-width!)<.01);
+      assert.ok(Math.abs(output.report.pages[0].trimMm[1]-height!)<.01);
+      assert.equal(output.report.printerMarks[0].colorPatchCount,9);
+      if(width===20)assert.ok(output.report.printerMarks[0].slugMm[3]>40);
+    }
+
+  });
