@@ -422,6 +422,8 @@ function PublicationStyleEditorWorkspace() {
     if (!openPanel) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // A top-layer dialog owns Escape; closing this ribbon would unmount its preview.
+      if (document.querySelector('dialog[open]')) return;
       event.preventDefault();
       event.stopPropagation();
       setOpenPanel(null);

@@ -1,4 +1,12 @@
 const en = {
+  finalizing: 'Saving reviewed print settings and preparing the package…',
+  closePreview: 'Close preview', preparingSource: 'Preparing publication content…', waitingForPdf: 'Creating and checking the press PDF… You can close this window to cancel.',
+  loadingPdf: 'Displaying PDF page…', pdfPage: 'PDF page', previousPage: 'Previous page', nextPage: 'Next page', pdfZoom: 'PDF zoom', fitWidth: 'Fit width',
+  pdfViewFailed: 'This PDF page could not be displayed. Use the PDF download link to inspect the file.',
+  previewFailed: 'The print preview could not be prepared.', previewTimeout: 'The print preview timed out. Try again or check the PDF worker.',
+  workerUnavailable: 'The press PDF service could not complete the preview. Check that the isolated worker has the current press modules, Ghostscript and the selected ICC profile. The draft settings were not saved.',
+  sessionRequired: 'Sign in again before preparing the print preview.',
+
   controlMarks: 'Additional printer marks', registrationMarks: 'Registration targets', bleedMarks: 'Bleed boundary marks',
   colorBars: 'CMYK 100% / 50% and named spot color patches', grayScale: 'Gray step wedge (0–100% K)',
   pageInformation: 'Page identification (physical page, PDF/X target, profile)',
@@ -38,6 +46,14 @@ const en = {
   export: 'Create press package', preparing: 'Preparing press package…', ready: 'Press package prepared.', invalid: 'Check the print settings: ink names and RGB selectors must be unique, white must knock out, and process inks must stay within the ink limit.',
 };
 const hu: typeof en = {
+  finalizing: 'Az ellenőrzött nyomdai beállítások mentése és a csomag előkészítése…',
+  closePreview: 'Előnézet bezárása', preparingSource: 'A kiadvány tartalmának előkészítése…', waitingForPdf: 'A nyomdai PDF készítése és ellenőrzése… Az ablak bezárásával megszakítható.',
+  loadingPdf: 'A PDF-oldal megjelenítése…', pdfPage: 'PDF-oldal', previousPage: 'Előző oldal', nextPage: 'Következő oldal', pdfZoom: 'PDF nagyítása', fitWidth: 'Szélességhez igazítás',
+  pdfViewFailed: 'Ez a PDF-oldal nem jeleníthető meg. A letöltési hivatkozással megnyithatod és ellenőrizheted a fájlt.',
+  previewFailed: 'A nyomdai előnézet nem készíthető el.', previewTimeout: 'A nyomdai előnézet készítése túllépte a várakozási időt. Próbáld újra, vagy ellenőrizd a PDF-feldolgozót.',
+  workerUnavailable: 'A nyomdai PDF-szolgáltatás nem tudta elkészíteni az előnézetet. Ellenőrizd a feldolgozó aktuális nyomdai moduljait, a Ghostscriptet és a kiválasztott ICC-profilt. A piszkozat beállításai nem kerültek mentésre.',
+  sessionRequired: 'A nyomdai előnézet készítéséhez jelentkezz be újra.',
+
   controlMarks: 'További nyomdai jelek', registrationMarks: 'Passzerjelek (illesztőkeresztek)', bleedMarks: 'Kifutóhatár-jelölések',
   colorBars: 'CMYK 100% / 50% és direktfesték-színminták', grayScale: 'Szürkelépcső (0–100% K)',
   pageInformation: 'Oldalazonosító (fizikai oldalszám, PDF/X, profil)',
@@ -77,6 +93,14 @@ const hu: typeof en = {
   export: 'Nyomdai csomag készítése', preparing: 'Nyomdai csomag előkészítése…', ready: 'A nyomdai csomag elkészült.', invalid: 'Ellenőrizd a beállításokat: a festéknevek és RGB-színminták legyenek egyediek, a fehér nem nyomhat felül, a CMYK-festékterhelés nem lépheti túl a határt.',
 };
 const de: typeof en = {
+  finalizing: 'Geprüfte Druckeinstellungen werden gespeichert und das Paket vorbereitet…',
+  closePreview: 'Vorschau schließen', preparingSource: 'Publikationsinhalt wird vorbereitet…', waitingForPdf: 'Druck-PDF wird erzeugt und geprüft… Zum Abbrechen das Fenster schließen.',
+  loadingPdf: 'PDF-Seite wird angezeigt…', pdfPage: 'PDF-Seite', previousPage: 'Vorherige Seite', nextPage: 'Nächste Seite', pdfZoom: 'PDF-Vergrößerung', fitWidth: 'An Breite anpassen',
+  pdfViewFailed: 'Diese PDF-Seite konnte nicht angezeigt werden. Die Datei über den Download-Link prüfen.',
+  previewFailed: 'Die Druckvorschau konnte nicht erstellt werden.', previewTimeout: 'Zeitüberschreitung bei der Druckvorschau. Erneut versuchen oder PDF-Worker prüfen.',
+  workerUnavailable: 'Der Druck-PDF-Dienst konnte die Vorschau nicht erstellen. Aktuelle Druckmodule, Ghostscript und ausgewähltes ICC-Profil des Workers prüfen. Entwurfseinstellungen wurden nicht gespeichert.',
+  sessionRequired: 'Für die Druckvorschau erneut anmelden.',
+
   controlMarks: 'Weitere Druckmarken', registrationMarks: 'Passermarken', bleedMarks: 'Anschnittmarken',
   colorBars: 'CMYK-Felder 100% / 50% und Sonderfarbfelder', grayScale: 'Graustufenkeil (0–100% K)',
   pageInformation: 'Seitenkennung (physische Seite, PDF/X, Profil)',
