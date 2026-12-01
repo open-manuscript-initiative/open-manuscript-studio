@@ -216,6 +216,9 @@ for (const mode of ['prepared', 'committed-first-open'] as const) {
       expect(await readPersisted(page)).toEqual(expectedBefore);
       await crashBrowser.crash();
       const restored = await crashBrowser.start();
+      // Verify the exact on-disk boundary before starting application autosave.
+      await openFixturePage(restored, baseURL);
+      expect(await readPersisted(restored)).toEqual(expectedBefore);
       await installMockStudioApi(restored, { authenticated: true });
       await restored.goto(new URL('/', baseURL).href);
       if (mode === 'prepared') {
