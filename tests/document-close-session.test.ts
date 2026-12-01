@@ -91,7 +91,7 @@ test('closing the final web/native document keeps authentication and clears only
       assert.deepEqual(manager.getSnapshot(), { tabs: [], activeTabId: '' });
       assert.equal(saved, undefined);
       assert.deepEqual(deletedKeys.slice(before), ['last-session', 'office-import-recovery-v1']);
-      assert.equal(storage.get('omi:document-closed'), '1');
+      assert.match(storage.get('omi:document-closed') ?? '', /^1:[a-f0-9-]+$/);
       assert.equal(useAuthStore.getState().session, session);
       assert.equal(getCurrentUser(useAuthStore.getState())?.id, user.id);
       assert.equal(storage.get('omi_native_session_token'), 'synthetic-native-session');
@@ -115,7 +115,7 @@ test('closing the final web/native document keeps authentication and clears only
       failDelete = false;
       assert.equal(useStudioStore.getState().hasOpenDocument, false);
       assert.equal(useAuthStore.getState().session, session);
-      assert.equal(storage.get('omi:document-closed'), '1');
+      assert.match(storage.get('omi:document-closed') ?? '', /^1:[a-f0-9-]+$/);
       assert.equal(reloads, 0, 'Recovery failure must not force a new authentication bootstrap');
     } finally { stop(); }
   }
