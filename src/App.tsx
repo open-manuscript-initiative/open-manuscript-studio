@@ -19,6 +19,7 @@ import { CollaborationInbox } from './components/CollaborationInbox';
 
 import {
   getRestoredDesktopSession,
+  startupOfficeRecovery,
 } from './app/lastSessionPersistence';
 import { useStudioStore } from './app/useStudioStore';
 import { AppLayout } from './components/AppLayout';
@@ -26,6 +27,7 @@ import { ClosedDocumentScreen } from './components/ClosedDocumentScreen';
 import { ProofreadingController } from './components/ProofreadingController';
 import { NoteHoverPreview } from './components/NoteHoverPreview';
 import { ExternalDocumentSourceReview } from './components/ExternalDocumentSourceReview';
+import { StartupOfficeRecoveryReview } from './components/StartupOfficeRecoveryReview';
 import {
   DesktopDocumentTabs,
 } from './components/DesktopDocumentTabs';
@@ -184,6 +186,9 @@ function StudioApplication() {
   const restoredDesktopSession = useRef(
     !reviewMode ? getRestoredDesktopSession() : null,
   );
+  const recoveryStatus = useSyncExternalStore(startupOfficeRecovery.subscribe, startupOfficeRecovery.getSnapshot);
+  const [deferredRecovery, setDeferredRecovery] = useState<string | null>(null);
+  const recoveryKey = recoveryStatus.status === 'pending' ? recoveryStatus.recordDigest : recoveryStatus.status;
   const [menuOpen, setMenuOpen] = useState(false);
   const [localOpenError, setLocalOpenError] = useState<string | null>(null);
   const [androidDocxReceipt, setAndroidDocxReceipt] = useState<OfficeImportReceipt | null>(null);
@@ -702,6 +707,13 @@ function StudioApplication() {
   }
 
 
+  // Authenticated normal workspace only. Native/PKP launch and review routes
+  // retain priority; the recovery guard still prevents stale replacement.
+  if (externalImportState.status === 'idle' && deferredRecovery !== recoveryKey
+    && (recoveryStatus.status === 'pending' || recoveryStatus.status === 'corrupt')) {
+    return <StartupOfficeRecoveryReview key={recoveryKey} status={recoveryStatus} locale={locale}
+      onLater={() => setDeferredRecovery(recoveryKey)} onError={setLocalOpenError} />;
+  }
   if (!hasOpenDocument) return <ClosedDocumentScreen />;
 
   if (mobileStudio) {
