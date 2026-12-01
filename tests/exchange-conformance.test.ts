@@ -15,6 +15,9 @@ import { toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
 import { listStudioExchangeAdapters, resolveStudioExchangeAdapter, isDirectExportFormat, isStudioExportAvailable, type DirectExportFormat, type OfficeImportFormat } from '../src/model/exchangeAdapterRegistry.ts';
 import { buildRegisteredExport, prepareRegisteredOfficeImport } from '../src/services/exchangeAdapters.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
+import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
+import { stageOfficeImportCommit, commitStagedOfficeImport, cancelStagedOfficeImport } from '../src/services/reviewedOfficeCommit.ts';
+import { isValidationReportCurrent } from '../src/model/validation.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
 const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
@@ -652,4 +655,68 @@ test('unsupported preflight never reports a pass and portable JSON parsing is sc
   assert.equal(checked.checks[0]?.id, 'studio-portable-json-parser');
   assert.equal(checked.checks[0]?.status, 'pass');
   assert.equal(checked.summary.outcome, 'indeterminate');
+});
+
+async function officeStageFixture() {
+  const zip = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([zip.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed import', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const workspace = { manuscript: createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Existing manuscript' }), hasOpenDocument: true };
+  const candidate = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Reviewed import' });
+  return { receipt, workspace, candidate };
+}
+
+test('staged Office import validates a detached new copy and commits only the retained candidate once', async () => {
+  const { receipt, workspace, candidate } = await officeStageFixture();
+  const before = structuredClone(workspace.manuscript);
+  const handle = await stageOfficeImportCommit(receipt, workspace, (plan) => {
+    assert.equal(plan.title, 'Reviewed import');
+    return candidate;
+  });
+  assert.equal(handle.validation.summary.outcome, 'valid');
+  assert.equal(handle.validation.profile, 'authoring');
+  assert.equal(handle.sourceDigest, receipt.report.source.digest);
+  assert.equal(handle.preparedPlanDigest, receipt.report.preparedCandidate?.digest);
+  assert.equal(handle.original, receipt.original);
+  assert.deepEqual(workspace.manuscript, before);
+  candidate.title = 'Mutated external candidate';
+  const id = commitStagedOfficeImport(handle, workspace, (copy) => {
+    assert.equal(copy.title, 'Reviewed import');
+    assert.ok(isValidationReportCurrent(copy, handle.validation));
+  });
+  assert.equal(id, candidate.id);
+  assert.throws(() => commitStagedOfficeImport(handle, workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+  await assert.rejects(stageOfficeImportCommit(receipt, workspace, () => candidate), /IMPORT_REVIEW_INVALID/);
+});
+
+test('staged Office import refuses stale, cancelled, and reconstructed handles', async () => {
+  const first = await officeStageFixture();
+  const handle = await stageOfficeImportCommit(first.receipt, first.workspace, () => first.candidate);
+  assert.throws(() => commitStagedOfficeImport({ ...handle }, first.workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+  first.workspace.manuscript.title = 'Edited after preparation';
+  assert.throws(() => commitStagedOfficeImport(handle, first.workspace, () => assert.fail()), /IMPORT_WORKSPACE_CHANGED/);
+  assert.throws(() => commitStagedOfficeImport(handle, first.workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+  const second = await officeStageFixture();
+  const cancelled = await stageOfficeImportCommit(second.receipt, second.workspace, () => second.candidate);
+  cancelStagedOfficeImport(cancelled);
+  assert.throws(() => commitStagedOfficeImport(cancelled, second.workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+});
+
+test('invalid authoring evidence and same-document candidates cannot authorize workspace writes', async () => {
+  const first = await officeStageFixture();
+  first.candidate.locale = '!';
+  const invalid = await stageOfficeImportCommit(first.receipt, first.workspace, () => first.candidate);
+  assert.equal(invalid.validation.summary.outcome, 'invalid');
+  invalid.validation.summary.outcome = 'valid';
+  assert.throws(() => commitStagedOfficeImport(invalid, first.workspace, () => assert.fail()), /IMPORT_WORKING_STATE_NOT_VALIDATED/);
+  const second = await officeStageFixture();
+  await assert.rejects(stageOfficeImportCommit(second.receipt, second.workspace, (_plan, current) => current), /IMPORT_NEW_COPY_REQUIRED/);
+});
+
+test('failed host writes consume the staged handle without claiming rollback', async () => {
+  const { receipt, workspace, candidate } = await officeStageFixture();
+  const handle = await stageOfficeImportCommit(receipt, workspace, () => candidate);
+  assert.throws(() => commitStagedOfficeImport(handle, workspace, () => { throw new Error('host failure'); }), /host failure/);
+  assert.throws(() => commitStagedOfficeImport(handle, workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
 });
