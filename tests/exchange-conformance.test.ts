@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { reviewStudioCanonicalExchange } from '../scripts/review-studio-canonical-exchange.mjs';
+import { summarizeStructuredLoss } from '../src/model/structuredExchangeLoss.ts';
 import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants } from '../src/model/exchange.ts';
 import { assessmentOutcome, capabilityStatement, isAssessmentCurrent, MODEL_SUITE, runModelAssessment } from '../src/model/conformance.ts';
 import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact, consumeOfficeImportReview, cancelOfficeImportReview } from '../src/services/exchangeSession.ts';
@@ -498,4 +499,66 @@ test('canonical wire reviewer refuses completed claims without negotiated versio
   for (const code of ['NEGOTIATION_INCOMPATIBLE', 'COMPLETION_REQUIRES_VALIDATION', 'MANDATORY_INVARIANT_UNPROVEN']) {
     assert.ok(checked.diagnostics.some((d: { code: string }) => d.code === code), JSON.stringify(checked));
   }
+});
+
+
+test('structured loss observations distinguish material loss, normalization and uncertainty', async () => {
+  const session = await ExportExchangeSession.begin('pdf', 'source');
+  const semantic = { code: 'note-not-preserved', targetId: 'note-1', severity: 'warning', message: 'PRIVATE_BODY' };
+  const unknown = { code: 'future-adapter-code', targetId: 'object-1', severity: 'warning', message: 'PRIVATE_BODY' };
+  session.recordAdapterDiagnostics({
+    semanticLosses: [semantic, semantic, unknown],
+    diagnostics: [semantic, { ...unknown, targetId: 'unrelated' }],
+    metadataConversion: [
+      { code: 'OMITTED', sourceLocator: '/metadata', disposition: 'omitted' },
+      { code: 'NORMALIZED', sourceLocator: '/locale', disposition: 'normalized' },
+      { code: 'PRESERVED', sourceLocator: '/title', disposition: 'preserved' },
+      { code: 'UNVERIFIED', sourceLocator: '/', disposition: 'unverified' },
+    ],
+    warnings: ['Unclassified warning'],
+  });
+  const inspected = await session.inspectArtifact(new Blob(['%PDF-1.7 reviewed']));
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  const loss = summarizeStructuredLoss(report);
+  assert.deepEqual(loss.counts, { loss: 2, normalized: 1, unverified: 2, preserved: 1 });
+  assert.equal(loss.findings.length, 6);
+  assert.equal(loss.sourceDigest, report.source.digest);
+  assert.equal(loss.candidateDigest, digestBytes(new Uint8Array(await inspected.arrayBuffer())));
+  assert.equal(loss.totalMaterialLosses, null);
+  assert.equal(loss.coverage, 'incomplete');
+  assert.equal(loss.lossless, false);
+  assert.ok(!JSON.stringify(loss).includes('PRIVATE_BODY'));
+  assert.ok(!JSON.stringify(loss).includes('unrelated'));
+  assert.deepEqual(loss, summarizeStructuredLoss(report));
+  assert.deepEqual(loss, summarizeStructuredLoss({ ...report, adapterLossObservations: [...report.adapterLossObservations!].reverse() }));
+});
+
+test('generic import warnings and absent typed findings cannot imply zero loss', async () => {
+  const source = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([source.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [{ code: 'unknown-construct', severity: 'warning', message: 'Unknown source construct' }],
+  } as unknown as DocxManuscriptImportPlan));
+  const summary = summarizeStructuredLoss(receipt.report);
+  assert.equal(summary.counts.loss, 0);
+  assert.equal(summary.totalMaterialLosses, null);
+  assert.equal(summary.lossless, false);
+  assert.equal(summary.unclassifiedEvents, 2);
+  assert.equal(summary.candidateDigest, receipt.report.preparedCandidate?.digest);
+  assert.equal(consumeOfficeImportReview(receipt).title, 'Reviewed');
+});
+
+test('registered Office export retains typed adapter observations alongside legacy warnings', async () => {
+  const manuscript = createVersionedTestManuscript();
+  manuscript.abstracts = { ...manuscript.abstracts, 'de-DE': 'Andere Zusammenfassung' };
+  manuscript.locale = 'hu';
+  const output = await buildRegisteredExport('odt', manuscript);
+  const session = await ExportExchangeSession.begin('odt', JSON.stringify(manuscript));
+  session.recordAdapterDiagnostics(output);
+  await session.inspectArtifact(output.blob);
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  const summary = summarizeStructuredLoss(report);
+  assert.ok(summary.findings.some(item => item.origin === 'metadata' && item.locator === '/abstracts/de-DE' && item.disposition === 'loss'));
+  assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING'));
+  assert.ok(!JSON.stringify(summary).includes('Andere Zusammenfassung'));
+  assert.equal(summary.totalMaterialLosses, null);
 });
