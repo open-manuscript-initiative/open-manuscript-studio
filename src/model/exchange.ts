@@ -1,6 +1,7 @@
 import { canonicalExchangeReadiness, type CanonicalExchangeReadiness } from './canonicalExchangeReadiness';
 import { resolveStudioExchangeAdapter, type StudioExchangeAdapter } from './exchangeAdapterRegistry';
 import { sha256HexSync } from './stateDigest';
+import type { ValidationReport } from './validation';
 import type { ArtifactValidationEvidence } from './artifactValidationEvidence';
 import type { AdapterLossObservation } from './structuredExchangeLoss';
 import type { MetadataConversionObservation } from './metadataConversion';
@@ -71,6 +72,8 @@ export interface ExchangeReport {
   metadataConversion?: MetadataConversionObservation[];
   adapterLossObservations?: AdapterLossObservation[];
   artifactValidation?: ArtifactValidationEvidence[];
+  /** Local authoring report for the exact staged manuscript; not canonical wire evidence. */
+  workingValidation?: ValidationReport;
   validation: { status: 'not-run' | 'passed' | 'failed'; scope: string; evidenceId?: string };
   confidentiality: { policy: 'existing-adapter-policy'; reviewIdentities: 'not-assessed'; credentials: 'not-part-of-report' };
 }
