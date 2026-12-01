@@ -23,6 +23,8 @@ import { buildWorkingStateReviewReport, currentWorkingStateReviewSubject, workin
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 import { currentOfficeWorkspace } from '../src/app/docxImportActions.ts';
 import { confirmReviewedOfficeImport } from '../src/app/useReviewedOfficeConfirmation.ts';
+import { createOfficeRecoveryRecord, decideOfficeRecovery, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
+import { executeOfficeRecoveryTransaction } from '../src/app/lastSessionPersistence.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
 const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
@@ -858,4 +860,98 @@ test('SPEC-180 review keeps the privately bound observations on successful commi
     assert.equal(review.subject.stateDigest.value, local.subject.stateDigest);
     assert.deepEqual(review.subject, currentWorkingStateReviewSubject(installed));
   });
+});
+
+async function officeRecoveryFixture() {
+  const prior = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Prior working document' });
+  const candidate = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Imported copy' });
+  const before = { version: 1, manuscript: prior, selectedSectionId: null, savedAt: '2026-12-01T10:00:00.000Z' };
+  const after: OfficeRecoverySession = { version: 2, manuscript: candidate, selectedSectionId: null,
+    desktopSession: { activeTabId: 'new-tab', tabs: [
+      { id: 'old-tab', manuscriptId: prior.id, manuscript: prior },
+      { id: 'new-tab', manuscriptId: candidate.id, manuscript: candidate },
+    ] }, savedAt: '2026-12-01T10:01:00.000Z' };
+  const validation = await validateStudioManuscript(candidate);
+  const sourceDigest = digestBytes(new TextEncoder().encode('original bytes'));
+  const record = createOfficeRecoveryRecord(recoverySessionDigest(before), sourceDigest, validation, after);
+  const token = { id: record.id, recordDigest: record.recordDigest };
+  return { before, after, record, token, validation, sourceDigest };
+}
+
+test('recovery journal prepares without replacing the session and commits the exact new copy once', async () => {
+  const { before, after, record, token } = await officeRecoveryFixture();
+  assert.deepEqual(decideOfficeRecovery(before, undefined, { kind: 'baseline' }), { kind: 'baseline', digest: record.beforeDigest });
+  assert.deepEqual(decideOfficeRecovery(before, undefined, { kind: 'prepare', record }), { kind: 'prepare', record });
+  assert.deepEqual(decideOfficeRecovery(before, record, { kind: 'inspect' }), { kind: 'pending', ...token, stale: false });
+  assert.throws(() => decideOfficeRecovery(before, record, { kind: 'prepare', record }), /IMPORT_RECOVERY_ALREADY_PENDING/);
+  assert.deepEqual(decideOfficeRecovery(before, record, { kind: 'commit', ...token }), { kind: 'commit', session: after });
+  assert.throws(() => decideOfficeRecovery(after, undefined, { kind: 'commit', ...token }), /IMPORT_RECOVERY_NOT_PENDING/);
+  assert.deepEqual(decideOfficeRecovery(after, undefined, { kind: 'inspect' }), { kind: 'empty' });
+});
+
+test('recovery rejects a newer autosave or wrong token and discards without restoring old content', async () => {
+  const { before, record, token } = await officeRecoveryFixture();
+  const newer = structuredClone(before);
+  newer.manuscript.title = 'New unsaved edit';
+  assert.equal(decideOfficeRecovery(newer, record, { kind: 'inspect' }).kind, 'pending');
+  assert.deepEqual(decideOfficeRecovery(newer, record, { kind: 'inspect' }), { kind: 'pending', ...token, stale: true });
+  assert.throws(() => decideOfficeRecovery(newer, record, { kind: 'commit', ...token }), /IMPORT_RECOVERY_STALE/);
+  assert.throws(() => decideOfficeRecovery(newer, record, { kind: 'discard', ...token, id: 'foreign' }), /IMPORT_RECOVERY_TOKEN_MISMATCH/);
+  assert.deepEqual(decideOfficeRecovery(newer, record, { kind: 'discard', ...token }), { kind: 'discard' });
+  assert.equal(newer.manuscript.title, 'New unsaved edit');
+  assert.throws(() => decideOfficeRecovery(newer, undefined, { kind: 'prepare', record }), /IMPORT_RECOVERY_STALE/);
+});
+
+test('recovery detects changed candidate, stale validation, and mismatched active tab', async () => {
+  const { before, after, record, token, validation, sourceDigest } = await officeRecoveryFixture();
+  const changed = structuredClone(record);
+  changed.nextSession.manuscript.title = 'Tampered';
+  assert.throws(() => decideOfficeRecovery(before, changed, { kind: 'commit', ...token }), /IMPORT_RECOVERY_INVALID/);
+  const stale = structuredClone(after);
+  stale.manuscript.title = 'Not the validated manuscript';
+  assert.throws(() => createOfficeRecoveryRecord(record.beforeDigest, sourceDigest, validation, stale), /IMPORT_RECOVERY_NOT_VALIDATED/);
+  const badTab = structuredClone(after);
+  badTab.desktopSession!.activeTabId = 'old-tab';
+  assert.throws(() => createOfficeRecoveryRecord(record.beforeDigest, sourceDigest, validation, badTab), /IMPORT_RECOVERY_CANDIDATE_INVALID/);
+  const firstOpen = createOfficeRecoveryRecord(null, sourceDigest, validation, after);
+  assert.equal(decideOfficeRecovery(undefined, undefined, { kind: 'prepare', record: firstOpen }).kind, 'prepare');
+});
+
+test('IndexedDB adapter queues session replacement and journal deletion together and awaits transaction completion', async () => {
+  const { before, after, record, token } = await officeRecoveryFixture();
+  const requests = new Map<string, { result: unknown; onsuccess?: () => void }>();
+  const writes: unknown[][] = [];
+  const tx = {
+    oncomplete: () => {}, onabort: () => {}, error: null,
+    abort() { this.onabort(); },
+    objectStore: () => ({
+      get(key: string) {
+        const request = { result: key === 'last-session' ? before : record, onsuccess: undefined };
+        requests.set(key, request);
+        return request;
+      },
+      put(value: unknown, key: string) { writes.push(['put', key, value]); },
+      delete(key: string) { writes.push(['delete', key]); },
+    }),
+  };
+  const db = { transaction(store: string, mode: string) {
+    assert.equal(store, 'session'); assert.equal(mode, 'readwrite'); return tx;
+  } } as unknown as IDBDatabase;
+  const pending = executeOfficeRecoveryTransaction(db, { kind: 'commit', ...token });
+  let completed = false;
+  void pending.then(() => { completed = true; }, () => {});
+  requests.get('last-session')!.onsuccess!();
+  assert.deepEqual(writes, []);
+  requests.get('office-import-recovery-v1')!.onsuccess!();
+  assert.deepEqual(writes, [['put', 'last-session', after], ['delete', 'office-import-recovery-v1']]);
+  await Promise.resolve();
+  assert.equal(completed, false);
+  tx.oncomplete();
+  assert.deepEqual(await pending, { kind: 'commit', session: after });
+
+  const aborted = executeOfficeRecoveryTransaction(db, { kind: 'commit', ...token });
+  requests.get('last-session')!.onsuccess!();
+  requests.get('office-import-recovery-v1')!.onsuccess!();
+  tx.onabort();
+  await assert.rejects(aborted, /IMPORT_RECOVERY_ABORTED/);
 });
