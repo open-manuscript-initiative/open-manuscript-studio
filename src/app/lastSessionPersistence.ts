@@ -297,7 +297,7 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
   return session;
 }
 
-async function readStartupSession(): Promise<{ session: PersistedStudioSession | null; recovery: ReturnType<typeof inspectStartupOfficeRecovery>; generation: SessionStorageGeneration }> {
+async function readStartupSession(): Promise<{ session: PersistedStudioSession | null; recovery: ReturnType<typeof inspectStartupOfficeRecovery>; generation: SessionStorageGeneration | null }> {
   const database = await openDatabase();
 
   return await new Promise((resolve, reject) => {
@@ -310,11 +310,13 @@ async function readStartupSession(): Promise<{ session: PersistedStudioSession |
       remaining -= 1;
       if (remaining !== 0) return;
       const value = request.result as PersistedStudioSession | undefined;
-      try {
-        resolve({ session: value?.version === 1 || value?.version === 2 ? value : null,
-          recovery: inspectStartupOfficeRecovery(request.result, journal.result),
-          generation: sessionStorageGeneration(request.result, journal.result) });
-      } catch (error) { reject(error); }
+      const recovery = inspectStartupOfficeRecovery(request.result, journal.result);
+      let generation: SessionStorageGeneration | null = null;
+      try { generation = sessionStorageGeneration(request.result, journal.result); }
+      catch { /* Restore readable prior work; fail closed for storage writes. */ }
+      resolve({ session: value?.version === 1 || value?.version === 2 ? value : null,
+        recovery: !generation && recovery.status === 'corrupt' ? { status: 'corrupt' } : recovery,
+        generation });
     };
     request.onsuccess = finish;
     journal.onsuccess = finish;
@@ -362,6 +364,21 @@ export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOper
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
   const captured = structuredClone(operation);
   return storageQueue.run(async () => runTrackedRecoveryTransaction(await openDatabase(), captured));
+}
+
+/** Remove only the observed damaged journal, never the prior session. */
+export function discardCorruptStartupOfficeRecovery(discardDigest: string, signal: AbortSignal): Promise<void> {
+  return storageQueue.run(async () => {
+    const status = startupOfficeRecovery.getSnapshot();
+    if (status.status !== 'corrupt' || status.discardDigest !== discardDigest) throw new Error('IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH');
+    const expected = requireWritableStorageGeneration();
+    const guard = () => { if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED'); };
+    guard();
+    const database = await openDatabase();
+    await runTrackedRecoveryTransaction(database, { kind: 'discard-corrupt', expected, discardDigest }, guard);
+    startupRecoveryWorkspaceDigest = null;
+    startupOfficeRecovery.set({ status: 'empty' });
+  });
 }
 
 /** Explicit startup recovery action. The status shown to the user is not
@@ -596,6 +613,7 @@ async function runTrackedRecoveryTransaction(database: IDBDatabase, operation: O
       case 'commit':
         storageGeneration = sessionStorageGeneration(decision.session, null);
         break;
+      case 'discard-corrupt':
       case 'discard':
         storageGeneration = { ...prior, journalDigest: null };
         break;
@@ -608,7 +626,7 @@ async function runTrackedRecoveryTransaction(database: IDBDatabase, operation: O
     }
     return decision;
   } catch (error) {
-    if (error instanceof Error && (error.message === 'SESSION_STORAGE_CONFLICT' || error.message === 'IMPORT_RECOVERY_STALE' || error.message === 'IMPORT_RECOVERY_ROLLBACK_CONFLICT')) reportStorageConflict();
+    if (error instanceof Error && (error.message === 'IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH' || error.message === 'SESSION_STORAGE_CONFLICT' || error.message === 'IMPORT_RECOVERY_STALE' || error.message === 'IMPORT_RECOVERY_ROLLBACK_CONFLICT')) reportStorageConflict();
     throw error;
   }
 }
@@ -643,7 +661,7 @@ export function executeOfficeRecoveryTransaction(database: IDBDatabase, operatio
         else if (decision.kind === 'commit') {
           store.put(decision.session, SESSION_KEY);
           store.delete(OFFICE_RECOVERY_KEY);
-        } else if (decision.kind === 'discard') store.delete(OFFICE_RECOVERY_KEY);
+        } else if (decision.kind === 'discard' || decision.kind === 'discard-corrupt') store.delete(OFFICE_RECOVERY_KEY);
         else if (decision.kind === 'restore-pending') {
           if (decision.previousSession != null) store.put(decision.previousSession, SESSION_KEY);
           else store.delete(SESSION_KEY);
