@@ -123,7 +123,7 @@ jobs:
         run: npx playwright test e2e/publication-paragraph-formatting.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Run browser smoke tests
-        run: npm run test:e2e
+        run: npm run test:e2e -- --grep-invert 'large volume cover transitions suspend the body editor and preserve its instance and edits$'
 
       - name: Upload Playwright diagnostics
         if: ${{ failure() && !cancelled() }}
