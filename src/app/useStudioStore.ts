@@ -122,6 +122,7 @@ interface StudioState {
   discardWorkingChanges: () => void;
   revertRevision: (revisionId: RevisionId) => void;
   loadManuscript: (manuscript: LegacyOmiManuscript) => void;
+  loadPreparedManuscript: (manuscript: OmiManuscript) => void;
   resumeDocumentSession: (session: DocumentWorkingSession) => void;
   closeDocumentSession: () => void;
   resetSample: () => void;
@@ -918,10 +919,14 @@ export const useStudioStore = create<StudioState>((set) => ({
   },
 
   loadManuscript: (manuscript) => {
-    cancelAutomaticCheckpoint();
     const identityMigrated = migrateIdentityModel(manuscript);
     const migrated = migrateVersioningModel(identityMigrated);
+    useStudioStore.getState().loadPreparedManuscript(migrated);
+  },
 
+  // Internal installation port for already normalized and validated candidates.
+  loadPreparedManuscript: (migrated) => {
+    cancelAutomaticCheckpoint();
     clearDocumentClosedState();
     set({
       hasOpenDocument: true,
