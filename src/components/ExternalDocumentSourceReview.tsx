@@ -10,6 +10,7 @@ interface Props {
   includeSource: boolean;
   onIncludeSourceChange: (value: boolean) => void;
   busy?: boolean;
+  cancelWhileBusy?: boolean;
   onSourceChange: (value: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -17,7 +18,7 @@ interface Props {
 
 export function ExternalDocumentSourceReview({
   locale, summary, source, importMode, onImportModeChange, includeSource, onIncludeSourceChange,
-  busy = false, onSourceChange, onConfirm, onCancel,
+  busy = false, cancelWhileBusy = false, onSourceChange, onConfirm, onCancel,
 }: Props) {
   const [approved, setApproved] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -33,6 +34,7 @@ export function ExternalDocumentSourceReview({
     editorialNote: 'A kézirat forrásfelirat nélkül nyílik meg szerkesztésre.',
     include: 'Forrás megjelölése a dokumentum elején', source: 'Forrás',
     note: 'A megadott forrásfelirat a kézirat elején jelenik meg. A fájlnév csak javaslat; szükség esetén írja át.',
+    validating: 'A kézirat ellenőrzése…',
     approve: 'Ellenőriztem a forrást és jogosult vagyok a tartalom átvételére.', confirm: 'Kézirat létrehozása', cancel: 'Mégsem',
   } : locale.toLowerCase().startsWith('de') ? {
     title: 'Importquelle prüfen',
@@ -42,6 +44,7 @@ export function ExternalDocumentSourceReview({
     editorialNote: 'Das Manuskript wird ohne zusätzliche Quellenzeile zur Bearbeitung geöffnet.',
     include: 'Quellenangabe am Dokumentanfang einfügen', source: 'Quelle',
     note: 'Die Quellenangabe erscheint am Anfang des Manuskripts. Der Dateiname ist nur ein Vorschlag; bei Bedarf korrigieren.',
+    validating: 'Manuskript wird geprüft…',
     approve: 'Ich habe die Quelle und die Berechtigung zur Übernahme geprüft.', confirm: 'Manuskript erstellen', cancel: 'Abbrechen',
   } : {
     title: 'Review import source',
@@ -51,18 +54,19 @@ export function ExternalDocumentSourceReview({
     editorialNote: 'The manuscript opens for editing without an added source line.',
     include: 'Include source at the beginning of the document', source: 'Source',
     note: 'The source line will appear near the start of the manuscript. The file name is only a suggestion; correct it if needed.',
+    validating: 'Validating manuscript…',
     approve: 'I checked the source and have permission to use this content.', confirm: 'Create manuscript', cancel: 'Cancel',
   };
   const policy = documentImportSourcePolicy({ importMode, includeSource });
   return <section className="docx-import-card docx-import-review" aria-label={copy.title}>
     <h5 ref={headingRef} tabIndex={-1}>{copy.title}</h5>
     <div className="docx-import-next-step">
-      <p role="status"><strong>{copy.status}</strong></p>
+      <p role="status"><strong>{busy && cancelWhileBusy ? copy.validating : copy.status}</strong></p>
       <p>{copy.instruction}</p>
     </div>
     <p>{summary}</p>
     <label>{copy.mode}
-      <select value={importMode} onChange={(event) => { onImportModeChange(event.target.value as DocumentImportMode); setApproved(false); }}>
+      <select disabled={busy} value={importMode} onChange={(event) => { onImportModeChange(event.target.value as DocumentImportMode); setApproved(false); }}>
         <option value="editorial">{copy.editorial}</option>
         <option value="own-work">{copy.own}</option>
         <option value="citation">{copy.citation}</option>
@@ -70,22 +74,22 @@ export function ExternalDocumentSourceReview({
     </label>
     {importMode === 'editorial' && <p>{copy.editorialNote}</p>}
     {importMode === 'own-work' && <label>
-      <input type="checkbox" checked={includeSource} onChange={(event) => onIncludeSourceChange(event.target.checked)} />
+      <input disabled={busy} type="checkbox" checked={includeSource} onChange={(event) => onIncludeSourceChange(event.target.checked)} />
       {copy.include}
     </label>}
     {policy.includeSource && <>
       <p>{copy.note}</p>
       <label>{copy.source}
-        <input required value={source} onChange={(event) => { onSourceChange(event.target.value); setApproved(false); }} />
+        <input disabled={busy} required value={source} onChange={(event) => { onSourceChange(event.target.value); setApproved(false); }} />
       </label>
     </>}
     {importMode === 'citation' && <label>
-      <input type="checkbox" checked={approved} onChange={(event) => setApproved(event.target.checked)} />
+      <input disabled={busy} type="checkbox" checked={approved} onChange={(event) => setApproved(event.target.checked)} />
       {copy.approve}
     </label>}
     <div className="omi-visual-insert-actions">
       <button type="button" disabled={busy || (policy.includeSource && !source.trim()) || (importMode === 'citation' && !approved)} onClick={onConfirm}>{copy.confirm}</button>
-      <button type="button" disabled={busy} onClick={onCancel}>{copy.cancel}</button>
+      <button type="button" disabled={busy && !cancelWhileBusy} onClick={onCancel}>{copy.cancel}</button>
     </div>
   </section>;
 }
