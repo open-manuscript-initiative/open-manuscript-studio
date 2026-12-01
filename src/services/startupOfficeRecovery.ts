@@ -1,7 +1,8 @@
-import { decideOfficeRecovery } from './officeImportRecovery';
+import { corruptOfficeJournalDiscardDigest, decideOfficeRecovery } from './officeImportRecovery';
 
 export type StartupOfficeRecoveryState =
-  | { status: 'checking' | 'empty' | 'unavailable' | 'corrupt' }
+  | { status: 'checking' | 'empty' | 'unavailable' }
+  | { status: 'corrupt'; discardDigest?: string }
   | { status: 'pending'; id: string; recordDigest: string; stale: boolean };
 
 /** Classify the two values read in one IndexedDB transaction. A damaged
@@ -13,7 +14,8 @@ export function inspectStartupOfficeRecovery(session: unknown, journal: unknown)
     if (decision.kind === 'pending') return { status: 'pending', id: decision.id, recordDigest: decision.recordDigest, stale: decision.stale };
     return { status: 'corrupt' };
   } catch {
-    return { status: 'corrupt' };
+    const discardDigest = corruptOfficeJournalDiscardDigest(journal);
+    return { status: 'corrupt', ...(discardDigest ? { discardDigest } : {}) };
   }
 }
 
