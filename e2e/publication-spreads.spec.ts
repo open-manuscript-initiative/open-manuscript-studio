@@ -136,15 +136,10 @@ test('new paragraphs on the first right-hand page retain a valid projection duri
   await page.setViewportSize({ width: 1440, height: 1000 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { clonePublicationStyleTemplate, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
-    const style = clonePublicationStyleTemplate();
-    style.page.facingPages = true; style.page.pageNumberStart = 1;
-    localStorage.setItem(PUBLICATION_STYLE_STORAGE_KEY, JSON.stringify(style));
-    const current = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...current, title: 'Live layout', sections: [{ id: 's', title: '', blocks: Array.from({ length: 45 }, (_, i) => ({ id: 'live-' + i, type: 'paragraph', content: 'Short paragraph ' + i })) }] });
-  });
+  // Match the static-module readiness boundary used by the preceding spread test.
+  await page.addScriptTag({ type: 'module', url: '/e2e/support/publicationLiveSpreadFixture.ts' });
+  await page.waitForFunction(() => window.__omiLiveSpreadReady === true);
+  await page.evaluate(() => { delete window.__omiLiveSpreadReady; });
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();

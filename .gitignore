@@ -163,3 +163,6 @@ keystore.properties
 
 # Immutable OMI checkout used only for schema conformance.
 omi-schema-source/
+
+# Isolated native recovery test bundle (never a production artifact).
+/dist-native-recovery/

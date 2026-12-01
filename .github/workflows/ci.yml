@@ -113,6 +113,9 @@ jobs:
         # not the hosted image's independently updated system Chrome.
         run: npx playwright install chromium
 
+      - name: Verify Office recovery transactions and process termination without retries
+        run: npm run test:office-recovery:e2e
+
       - name: Verify contributor draft saving and compact form layout
         run: npx playwright test e2e/contributor-draft.spec.ts e2e/desktop-form-layout.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
@@ -261,6 +264,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Compile isolated native recovery fixture
+        run: npm run build:native-recovery-fixture
 
       - name: Verify production locale assets
         run: node scripts/verify-production-locale-assets.mjs

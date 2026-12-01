@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { decideOfficeRecovery, sessionStorageGeneration, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
-import { initializeLastSessionPersistence, resumeLastSessionPersistence, clearLastSessionPersistence, sessionStorageConflict } from '../src/app/lastSessionPersistence.ts';
+import { initializeLastSessionPersistence, resumeLastSessionPersistence, clearLastSessionPersistence, sessionStorageConflict, sessionStorageSaveFailure } from '../src/app/lastSessionPersistence.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 
 function session(title: string): OfficeRecoverySession {
@@ -29,6 +29,7 @@ test('foreign durable changes block stale autosaves and close while leaving in-m
   const data = new Map<string, unknown>([['last-session', prior]]);
   const storage = new Map<string, string>();
   let writes = 0;
+  let failNextWrite = false;
   const db = {
     transaction() {
       const mutations: (() => void)[] = [];
@@ -43,6 +44,7 @@ test('foreign durable changes block stale autosaves and close while leaving in-m
             return request;
           },
           put(value: unknown, key: string) {
+            if (failNextWrite) { failNextWrite = false; tx.abort(); return; }
             const copy = structuredClone(value);
             mutations.push(() => { writes++; data.set(key, copy); });
           },
@@ -72,16 +74,26 @@ test('foreign durable changes block stale autosaves and close while leaving in-m
   await initializeLastSessionPersistence();
   await resumeLastSessionPersistence();
   assert.equal(writes, 1);
+  failNextWrite = true;
+  useStudioStore.getState().setTitle('Local work after failed save');
+  await assert.rejects(resumeLastSessionPersistence(), /IMPORT_RECOVERY_ABORTED/);
+  assert.equal(sessionStorageSaveFailure.getSnapshot(), true);
+  assert.equal(sessionStorageConflict.getSnapshot(), false);
+  assert.equal(useStudioStore.getState().manuscript.title, 'Local work after failed save');
+  assert.equal(writes, 1);
+  await resumeLastSessionPersistence();
+  assert.equal(sessionStorageSaveFailure.getSnapshot(), false);
+  assert.equal(writes, 2);
   data.set('last-session', foreign);
   data.set('office-import-recovery-v1', { pending: 'foreign transaction' });
   useStudioStore.getState().setTitle('Local unsaved work');
   await assert.rejects(resumeLastSessionPersistence(), /SESSION_STORAGE_CONFLICT/);
   assert.equal(sessionStorageConflict.getSnapshot(), true);
   assert.equal(useStudioStore.getState().manuscript.title, 'Local unsaved work');
-  assert.equal(writes, 1);
+  assert.equal(writes, 2);
   await assert.rejects(clearLastSessionPersistence(), /SESSION_STORAGE_CONFLICT/);
   assert.deepEqual(data.get('last-session'), foreign);
   assert.deepEqual(data.get('office-import-recovery-v1'), { pending: 'foreign transaction' });
   assert.equal(storage.has('omi:document-closed'), false);
-  assert.equal(writes, 1);
+  assert.equal(writes, 2);
 });
