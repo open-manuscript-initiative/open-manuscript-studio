@@ -1,7 +1,8 @@
 import { PublicPrivacyPage } from './components/PrivacyNotice';
 import { createStudioDocumentSessions } from './app/documentSessions';
 import { clearDocumentClosedState } from './app/documentCloseState';
-import { applyDocxImportPlan } from './app/docxImportActions';
+import { currentOfficeWorkspace } from './app/docxImportActions';
+import { useReviewedOfficeConfirmation } from './app/useReviewedOfficeConfirmation';
 import {
   useCallback,
   useSyncExternalStore,
@@ -63,7 +64,7 @@ import { isMobileStudio } from './mobile/platform/platform';
 import { connectAndroidDocumentOpening } from './services/androidDocumentOpening';
 import { exchangeCopy } from './i18n/exchange';
 import { ExchangeReportView } from './components/ExchangeReportView';
-import { consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from './services/exchangeSession';
+import { cancelOfficeImportReview, type OfficeImportReceipt } from './services/exchangeSession';
 import type { DocumentImportMode } from './model/documentImportMode';
 import type { OjsAssignmentLaunchContext } from './services/ojsAssignmentApi';
 import {
@@ -189,15 +190,17 @@ function StudioApplication() {
   const [androidImportMode, setAndroidImportMode] = useState<DocumentImportMode>('editorial');
   const [androidImportSource, setAndroidImportSource] = useState('');
   const [androidIncludeSource, setAndroidIncludeSource] = useState(false);
-  const androidImportBase = useRef(useStudioStore.getState().manuscript);
+  const androidImportBase = useRef(currentOfficeWorkspace());
+  const { busy: androidConfirmBusy, cancel: cancelAndroidConfirmation, confirm: confirmAndroidOffice } = useReviewedOfficeConfirmation();
   const beginAndroidDocxImport = useCallback((receipt: OfficeImportReceipt) => {
-    androidImportBase.current = useStudioStore.getState().manuscript;
+    cancelAndroidConfirmation();
+    androidImportBase.current = currentOfficeWorkspace();
     setAndroidDocxReceipt(receipt);
     setAndroidImportMode('editorial');
     setAndroidImportSource(receipt.plan.fileName);
     setAndroidIncludeSource(false);
     setLocalOpenError(null);
-  }, []);
+  }, [cancelAndroidConfirmation]);
   const navigateHome = useCallback(() => setMenuOpen(false), []);
   const [externalImportState, setExternalImportState] = useState<ExternalImportState>(() =>
     !reviewMode && (hasInitialOjsLaunch() || hasInitialOmpLaunch())
@@ -228,6 +231,7 @@ function StudioApplication() {
   useEffect(() => {
     if (reviewMode) return;
     return connectAndroidDocumentOpening((manuscript) => {
+      cancelAndroidConfirmation();
       setAndroidDocxReceipt(null);
       forgetManuscriptFilePath(manuscript.id);
       loadManuscript(manuscript);
@@ -235,7 +239,7 @@ function StudioApplication() {
       setMenuOpen(false);
     }, (error) => setLocalOpenError(error instanceof Error ? error.message : String(error)),
     beginAndroidDocxImport);
-  }, [loadManuscript, reviewMode, beginAndroidDocxImport]);
+  }, [loadManuscript, reviewMode, beginAndroidDocxImport, cancelAndroidConfirmation]);
 
   useEffect(() => {
     if (reviewMode) return;
@@ -485,7 +489,7 @@ function StudioApplication() {
     return (
       <main className="auth-page" data-android-docx-import="review">
         <ExchangeReportView report={androidDocxReceipt.report} original={androidDocxReceipt.original} />
-        <ExternalDocumentSourceReview
+        {androidDocxReceipt.report.status === 'prepared' ? <ExternalDocumentSourceReview
           locale={locale}
           summary={androidDocxReceipt.plan.title}
           source={androidImportSource}
@@ -494,28 +498,25 @@ function StudioApplication() {
           onImportModeChange={setAndroidImportMode}
           onIncludeSourceChange={setAndroidIncludeSource}
           onSourceChange={setAndroidImportSource}
-          onCancel={() => { cancelOfficeImportReview(androidDocxReceipt); setAndroidDocxReceipt(null); }}
+          busy={androidConfirmBusy}
+          cancelWhileBusy
+          onCancel={() => { cancelAndroidConfirmation(); cancelOfficeImportReview(androidDocxReceipt); setAndroidDocxReceipt(null); }}
           onConfirm={() => {
-            try {
-              if (androidImportBase.current !== useStudioStore.getState().manuscript) {
-                throw new Error(exchangeCopy(locale).changed);
+            void confirmAndroidOffice(androidDocxReceipt, {
+              importDetectedAuthors: androidDocxReceipt.plan.authors.length > 0,
+              source: androidImportSource, importMode: androidImportMode, includeSource: androidIncludeSource,
+            }, androidImportBase.current, (result) => {
+              if (result.status === 'failed') {
+                setAndroidDocxReceipt({ ...androidDocxReceipt, report: result.report });
+                setLocalOpenError(exchangeCopy(locale)[result.error]);
+                return;
               }
-              const approvedPlan = consumeOfficeImportReview(androidDocxReceipt);
-              const id = applyDocxImportPlan(approvedPlan, {
-                importDetectedAuthors: androidDocxReceipt.plan.authors.length > 0,
-                source: androidImportSource,
-                importMode: androidImportMode,
-                includeSource: androidIncludeSource,
-              });
-              forgetManuscriptFilePath(id);
-              clearDocumentClosedState();
+              forgetManuscriptFilePath(result.id);
               setMenuOpen(false);
               setAndroidDocxReceipt(null);
-            } catch (error) {
-              setLocalOpenError(error instanceof Error && error.message === 'IMPORT_REVIEW_INVALID' ? exchangeCopy(locale).invalidReview : error instanceof Error ? error.message : String(error));
-            }
+            });
           }}
-        />
+        /> : <button type="button" onClick={() => setAndroidDocxReceipt(null)}>{exchangeCopy(locale).workingClose}</button>}
       </main>
     );
   }
