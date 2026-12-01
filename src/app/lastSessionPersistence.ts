@@ -6,6 +6,7 @@ import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest
 import { createSessionStorageQueue } from '../services/sessionStorageQueue';
 import type { ValidationReport } from '../model/validation';
 import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
+import { createStartupOfficeRecoveryStatus, inspectStartupOfficeRecovery } from '../services/startupOfficeRecovery';
 
 const DB_NAME = 'omi-studio-session';
 const DB_VERSION = 1;
@@ -50,14 +51,20 @@ let persistenceStarted = false;
 let sessionClosed = false;
 let restoredDesktopSession: PersistedDesktopSession | null = null;
 let currentDesktopSession: PersistedDesktopSession | null = null;
+export const startupOfficeRecovery = createStartupOfficeRecoveryStatus();
+let startupRecoveryWorkspaceDigest: string | null = null;
 
 export async function initializeLastSessionPersistence(): Promise<void> {
-  if (persistenceStarted || typeof indexedDB === 'undefined') return;
+  if (persistenceStarted) return;
+  if (typeof indexedDB === 'undefined') { startupOfficeRecovery.set({ status: 'unavailable' }); return; }
   persistenceStarted = true;
   sessionClosed = isDocumentClosedState();
 
   const initialManuscript = useStudioStore.getState().manuscript;
-  const restored = sessionClosed ? null : await readLastSession().catch(() => null);
+  const startup = await readStartupSession().catch(() => null);
+  const restored = sessionClosed ? null : startup?.session;
+  const superseded = useStudioStore.getState().manuscript !== initialManuscript;
+  const recovery = startup ? startup.recovery : { status: 'unavailable' as const };
   // Bootstrap can mount the app before IndexedDB finishes. A newer import or
   // edit must take precedence over the persisted snapshot captured at startup.
   if (restored?.manuscript && !sessionClosed
@@ -92,6 +99,15 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   if (!useStudioStore.getState().hasOpenDocument) {
     sessionClosed = true;
   }
+
+  // Do not turn a recoverable journal stale merely by re-saving an unchanged
+  // restored workspace with a new savedAt. Actual workspace edits still save.
+  if (recovery.status === 'pending' && !recovery.stale && !superseded && !(sessionClosed && startup?.session)) {
+    try { startupRecoveryWorkspaceDigest = recoveryWorkspaceDigest(); }
+    catch { startupRecoveryWorkspaceDigest = null; }
+  }
+  startupOfficeRecovery.set(recovery.status === 'pending' && (superseded || (sessionClosed && !!startup?.session))
+    ? { ...recovery, stale: true } : recovery);
 
   useStudioStore.subscribe((state, previousState) => {
     if (
@@ -133,6 +149,16 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   if (!sessionClosed) scheduleSave();
 }
 
+/** A startup projection comparison ignores timestamp and tab identifiers.
+ * Manager connection may materialize the already-open single tab; this is not
+ * a new document. Inactive documents and pending edits remain in the digest. */
+function recoveryWorkspaceDigest(): string {
+  const state = useStudioStore.getState();
+  const inactive = currentDesktopSession?.tabs.filter(tab => tab.manuscriptId !== state.manuscript.id)
+    .map(tab => workingSession(restoredWorkingSession(tab.manuscript, tab))) ?? [];
+  return recoverySessionDigest({ open: state.hasOpenDocument, active: state.hasOpenDocument ? workingSession(state) : null, inactive })!;
+}
+
 export function getRestoredDesktopSession(): PersistedDesktopSession | null {
   return restoredDesktopSession
     ? structuredClone(restoredDesktopSession)
@@ -168,6 +194,8 @@ export async function clearLastSessionPersistence(): Promise<void> {
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error);
     });
+    startupRecoveryWorkspaceDigest = null;
+    startupOfficeRecovery.set({ status: 'empty' });
   });
 }
 
@@ -222,6 +250,11 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
   if (sessionClosed || typeof indexedDB === 'undefined') return;
   const state = useStudioStore.getState();
   if (!state.hasOpenDocument) return;
+  const recovery = startupOfficeRecovery.getSnapshot();
+  if (recovery.status === 'pending' && !recovery.stale && startupRecoveryWorkspaceDigest !== null) {
+    try { if (recoveryWorkspaceDigest() === startupRecoveryWorkspaceDigest) return; }
+    catch { /* Do not block a real autosave because comparison failed. */ }
+  }
   const session: PersistedStudioSessionV2 = {
     version: 2,
     manuscript: state.manuscript,
@@ -231,21 +264,33 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
   };
 
   await writeLastSession(session);
+  if (recovery.status === 'pending' && !recovery.stale) {
+    startupRecoveryWorkspaceDigest = null;
+    startupOfficeRecovery.set({ ...recovery, stale: true });
+  }
   return session;
 }
 
-async function readLastSession(): Promise<PersistedStudioSession | null> {
+async function readStartupSession(): Promise<{ session: PersistedStudioSession | null; recovery: ReturnType<typeof inspectStartupOfficeRecovery> }> {
   const database = await openDatabase();
 
   return await new Promise((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readonly');
-    const request = transaction.objectStore(STORE_NAME).get(SESSION_KEY);
-
-    request.onsuccess = () => {
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.get(SESSION_KEY);
+    const journal = store.get(OFFICE_RECOVERY_KEY);
+    let remaining = 2;
+    const finish = () => {
+      remaining -= 1;
+      if (remaining !== 0) return;
       const value = request.result as PersistedStudioSession | undefined;
-      resolve(value?.version === 1 || value?.version === 2 ? value : null);
+      resolve({ session: value?.version === 1 || value?.version === 2 ? value : null,
+        recovery: inspectStartupOfficeRecovery(request.result, journal.result) });
     };
+    request.onsuccess = finish;
+    journal.onsuccess = finish;
     request.onerror = () => reject(request.error);
+    journal.onerror = () => reject(journal.error);
     transaction.onabort = () => reject(transaction.error);
   });
 }
