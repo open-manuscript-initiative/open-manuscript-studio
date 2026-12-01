@@ -11,6 +11,10 @@ import {
   OMI_IDENTITY_MODEL_VERSION,
 } from '../model/identity';
 import { createInitialVersioningEnvelope } from '../model/versioning';
+import { migrateIdentityModel } from '../document/migrateIdentityModel';
+import { migrateVersioningModel } from '../document/migrateVersioningModel';
+import { stageOfficeImportCommit, commitStagedOfficeImport, type StagedOfficeImport } from '../services/reviewedOfficeCommit';
+import type { OfficeImportReceipt } from '../services/exchangeSession';
 import type { DocxManuscriptImportPlan } from '../services/docxManuscriptImport';
 import type { OmiManuscript, OmiManuscriptState } from '../types/omi';
 
@@ -19,11 +23,11 @@ export interface ApplyDocxImportOptions extends DocumentImportSourceOptions {
   source: string;
 }
 
-export function applyDocxImportPlan(
+export function buildDocxImportManuscript(
   plan: DocxManuscriptImportPlan,
   options: ApplyDocxImportOptions,
-): string {
-  const current = useStudioStore.getState().manuscript;
+  current: OmiManuscript,
+): OmiManuscript {
   const timestamp = new Date().toISOString();
   const manuscriptId = crypto.randomUUID();
   const agents = options.importDetectedAuthors
@@ -99,8 +103,25 @@ export function applyDocxImportPlan(
     timestamp,
     completeness: 'complete',
   });
-  const manuscript: OmiManuscript = { ...state, ...envelope };
+  return { ...state, ...envelope };
+}
 
+export function applyDocxImportPlan(plan: DocxManuscriptImportPlan, options: ApplyDocxImportOptions): string {
+  const manuscript = buildDocxImportManuscript(plan, options, useStudioStore.getState().manuscript);
   useStudioStore.getState().loadManuscript(manuscript);
-  return manuscriptId;
+  return manuscript.id;
+}
+
+/** Staged application adapter for the reviewed Office routes. Normalize the
+ * candidate before validation, not after producing the validation evidence. */
+export function stageReviewedOfficeImport(receipt: OfficeImportReceipt, options: ApplyDocxImportOptions): Promise<StagedOfficeImport> {
+  const base = useStudioStore.getState();
+  const capturedOptions = { ...options };
+  return stageOfficeImportCommit(receipt, base, (plan, current) =>
+    migrateVersioningModel(migrateIdentityModel(buildDocxImportManuscript(plan, capturedOptions, current))));
+}
+
+export function commitReviewedOfficeImport(handle: StagedOfficeImport): string {
+  const current = useStudioStore.getState();
+  return commitStagedOfficeImport(handle, current, current.loadManuscript);
 }
