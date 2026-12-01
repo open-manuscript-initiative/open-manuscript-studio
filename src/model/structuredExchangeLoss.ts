@@ -33,7 +33,7 @@ const semanticCodes = new Set([
 const validCode = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value);
 const validLocator = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
+  typeof value === 'string' && value.length > 0 && value.length <= 512 && !Array.from(value).some(character => { const code = character.charCodeAt(0); return code < 32 || code === 127; });
 export function collectAdapterLossObservations(result: unknown): AdapterLossObservation[] {
   if (!result || typeof result !== 'object') return [];
   const output: AdapterLossObservation[] = [];
