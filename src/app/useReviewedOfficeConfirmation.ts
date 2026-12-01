@@ -85,7 +85,7 @@ export function useReviewedOfficeConfirmation() {
     active.current = controller;
     setBusy(true);
     let result: ConfirmationResult | null;
-    let stillActive = false;
+    let stillActive: boolean;
     try {
       result = await confirmReviewedOfficeImport(receipt, options, base, controller.signal);
     } finally {
