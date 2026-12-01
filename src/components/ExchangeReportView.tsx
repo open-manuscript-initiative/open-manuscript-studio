@@ -21,6 +21,17 @@ export function ExchangeReportView({ report, original }: { report: ExchangeRepor
     <h4>{copy.title}</h4><p role="status">{copy[report.status]}</p>
     <p>{copy.incomplete}</p>
     {report.status === 'prepared' ? <p>{copy.review}</p> : null}
+    {report.artifactValidation?.map(({ role, report: evidence }) => <details key={role}>
+      <summary>{copy.artifactValidation}: {role === 'source' ? copy.artifactSource : copy.artifactTarget}</summary>
+      <p>{copy.artifactValidationScope}</p>
+      <p>{evidence.summary.outcome === 'invalid' ? copy.liveManuscriptInvalid : copy.liveManuscriptIndeterminate}</p>
+      <ul>{evidence.checks.map(check => <li key={check.id}><code>{check.id}</code> · {check.status === 'pass' ? copy.livePass : check.status === 'fail' ? copy.liveFail : copy.liveCheckSkipped}</li>)}</ul>
+      <p><code>sha256:{evidence.subject.stateDigest.value}</code></p>
+      <button type="button" className="studio-menu-secondary-action" onClick={async () => {
+        try { setError(''); await saveExportText(JSON.stringify(evidence, null, 2), `validation-${report.id}-${role}.json`, 'application/json;charset=utf-8'); }
+        catch { setError(copy.unavailable); }
+      }}>{copy.artifactValidationSave}</button>
+    </details>)}
     <details><summary>{copy.lossSummary} ({loss.findings.length})</summary>
       <p>{copy.lossScope}</p>
       <p>{copy.lossReported}: {loss.counts.loss} · {copy.lossNormalized}: {loss.counts.normalized} · {copy.lossUnverified}: {loss.counts.unverified} · {copy.lossPreserved}: {loss.counts.preserved}</p>
