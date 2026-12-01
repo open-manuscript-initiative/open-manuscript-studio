@@ -101,7 +101,7 @@ export function DocxImportPanel({ onImported, workflowRole = 'general' }: DocxIm
       clearDocumentClosedState();
       onImported?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(cause instanceof Error && cause.message === 'IMPORT_REVIEW_INVALID' ? exchangeCopy(locale).invalidReview : cause instanceof Error ? cause.message : String(cause));
     }
   }
 
