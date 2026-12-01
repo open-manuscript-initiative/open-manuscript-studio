@@ -24,7 +24,9 @@ import { useStudioStore } from '../src/app/useStudioStore.ts';
 import { currentOfficeWorkspace } from '../src/app/docxImportActions.ts';
 import { confirmReviewedOfficeImport } from '../src/app/useReviewedOfficeConfirmation.ts';
 import { createOfficeRecoveryRecord, decideOfficeRecovery, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
-import { executeOfficeRecoveryTransaction } from '../src/app/lastSessionPersistence.ts';
+import { executeOfficeRecoveryTransaction, buildOfficeRecoverySession } from '../src/app/lastSessionPersistence.ts';
+import { createSessionStorageQueue } from '../src/services/sessionStorageQueue.ts';
+import { restoredWorkingSession } from '../src/services/documentSessionManager.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
 const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
@@ -954,4 +956,48 @@ test('IndexedDB adapter queues session replacement and journal deletion together
   requests.get('office-import-recovery-v1')!.onsuccess!();
   tx.onabort();
   await assert.rejects(aborted, /IMPORT_RECOVERY_ABORTED/);
+});
+
+test('session storage queue prevents an older autosave from overtaking journal writes or clear', async () => {
+  const queue = createSessionStorageQueue();
+  const order: string[] = [];
+  let release!: () => void;
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const first = queue.run(async () => { order.push('save-start'); await barrier; order.push('save-end'); });
+  const journal = queue.run(() => { order.push('journal'); throw new Error('simulated quota failure'); });
+  const clear = queue.run(() => { order.push('clear'); });
+  const laterSave = queue.run(() => { order.push('new-save'); });
+  const failure = assert.rejects(journal, /quota failure/);
+  await Promise.resolve();
+  assert.deepEqual(order, ['save-start']);
+  release();
+  await Promise.all([first, failure, clear, laterSave]);
+  assert.deepEqual(order, ['save-start', 'save-end', 'journal', 'clear', 'new-save']);
+});
+
+test('prospective Office recovery preserves desktop tabs and pending outgoing edits without installing a copy', () => {
+  const old = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Old' });
+  const other = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Other' });
+  const candidate = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'New' });
+  const edited = structuredClone(old);
+  edited.title = 'Unsaved outgoing edit';
+  const pending = { baseRevisionId: edited.headRevisionId, startedAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z', mixedActors: false, summaries: ['edit'],
+    events: [{ operation: 'manuscript.title.set' as const, targetId: edited.id }] };
+  const current = { ...restoredWorkingSession(edited), pendingChangeSet: pending, hasOpenDocument: true };
+  const desktop = { activeTabId: 'old', tabs: [
+    { ...restoredWorkingSession(old), id: 'old', manuscriptId: old.id, title: old.title },
+    { ...restoredWorkingSession(other), id: 'other', manuscriptId: other.id, title: other.title },
+  ] };
+  const snapshot = buildOfficeRecoverySession(current, desktop, candidate, () => 'new-tab');
+  assert.equal(snapshot.desktopSession?.activeTabId, 'new-tab');
+  assert.equal(snapshot.desktopSession?.tabs.length, 3);
+  assert.equal(snapshot.desktopSession?.tabs[0]?.manuscript.title, 'Unsaved outgoing edit');
+  assert.deepEqual(snapshot.desktopSession?.tabs[0]?.pendingChangeSet, pending);
+  assert.deepEqual(snapshot.desktopSession?.tabs[1]?.manuscript, other);
+  assert.deepEqual(snapshot.manuscript, candidate);
+  assert.equal(desktop.tabs[0]?.manuscript.title, 'Old');
+  assert.notEqual(snapshot.manuscript, candidate);
+  assert.throws(() => buildOfficeRecoverySession(current, desktop, other), /IMPORT_RECOVERY_NEW_COPY_REQUIRED/);
+  assert.equal(buildOfficeRecoverySession(current, null, candidate).desktopSession, null);
 });
