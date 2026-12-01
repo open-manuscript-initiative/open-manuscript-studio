@@ -31,6 +31,7 @@ export async function stageOfficeImportCommit(
   receipt: OfficeImportReceipt,
   base: OfficeImportWorkspace,
   build: (plan: DocxManuscriptImportPlan, current: OmiManuscript) => OmiManuscript,
+  yieldBetweenChecks?: () => Promise<void>,
 ): Promise<StagedOfficeImport> {
   const subject = fingerprintValidationSubject(base.manuscript);
   const capturedBase = { manuscript: base.manuscript, hasOpenDocument: base.hasOpenDocument };
@@ -39,7 +40,7 @@ export async function stageOfficeImportCommit(
   const preparedPlanDigest = receipt.report.preparedCandidate!.digest;
   const candidate = structuredClone(build(structuredClone(plan), structuredClone(base.manuscript)));
   if (!candidate.id || candidate.id === base.manuscript.id) throw new Error('IMPORT_NEW_COPY_REQUIRED');
-  const validation = await validateStudioManuscript(candidate, { profile: 'authoring' });
+  const validation = await validateStudioManuscript(candidate, { profile: 'authoring', yieldBetweenChecks });
   const handle: StagedOfficeImport = {
     original: receipt.original, sourceDigest, preparedPlanDigest, validation: structuredClone(validation),
   };
