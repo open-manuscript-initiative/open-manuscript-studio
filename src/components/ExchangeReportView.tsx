@@ -20,6 +20,7 @@ export function ExchangeReportView({ report, original }: { report: ExchangeRepor
   return <section className="studio-settings-hint omi-exchange-report" aria-label={copy.title}>
     <h4>{copy.title}</h4><p role="status">{copy[report.status]}</p>
     <p>{copy.incomplete}</p>
+    {report.localPersistence ? <p role={report.localPersistence.status === 'uncertain' ? 'alert' : 'status'}>{report.localPersistence.status === 'session-committed' ? copy.persistenceCommitted : report.localPersistence.status === 'uncertain' ? copy.persistenceUncertain : copy.persistenceMemory}</p> : null}
     {report.status === 'prepared' ? <p>{copy.review}</p> : null}
     {report.artifactValidation?.map(({ role, report: evidence }) => <details key={role}>
       <summary>{copy.artifactValidation}: {role === 'source' ? copy.artifactSource : copy.artifactTarget}</summary>
