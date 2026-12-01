@@ -10,6 +10,15 @@ export interface OfficeRecoverySession {
   selectedSectionId: string | null;
   desktopSession: { activeTabId: string; tabs: { id: string; manuscriptId: string; manuscript: OmiManuscript }[] } | null;
   savedAt: string;
+  pendingInstallation?: OfficeInstallationMarker;
+}
+
+export interface OfficeInstallationMarker {
+  version: 1;
+  transactionId: string;
+  sessionDigest: string;
+  closedToken: string | null;
+  markerDigest: string;
 }
 
 interface RecoveryPayload<T extends OfficeRecoverySession> {
@@ -40,6 +49,38 @@ function digestJson(value: unknown): string {
  * ID, changes this comparison token. Absence is distinct from any snapshot. */
 export function recoverySessionDigest(value: unknown): string | null {
   return value == null ? null : digestJson(value);
+}
+
+/** No second copy of the manuscript is stored. The marker is attached only
+ * to the exact committed local snapshot, not to the portable manuscript. */
+export function withoutOfficeInstallation(session: OfficeRecoverySession): OfficeRecoverySession {
+  const clean = { ...session };
+  delete clean.pendingInstallation;
+  return clean;
+}
+
+function committedOfficeSession(record: OfficeRecoveryRecord, closedToken: string | null): OfficeRecoverySession {
+  const session = withoutOfficeInstallation(record.nextSession);
+  const payload = { version: 1 as const, transactionId: record.id,
+    sessionDigest: digestJson(session), closedToken };
+  return { ...session, pendingInstallation: { ...payload, markerDigest: digestJson(payload) } };
+}
+
+/** A matching earlier close token distinguishes a confirmed first-open import
+ * from a later explicit close. Digests detect corruption, not hostile writers. */
+export function canRestoreCommittedOfficeSession(value: unknown, closedToken: string | null): boolean {
+  if (closedToken === null || !value || typeof value !== 'object') return false;
+  try {
+    const session = value as OfficeRecoverySession;
+    const marker = session.pendingInstallation;
+    if (session.version !== 2 || !marker || marker.version !== 1 || !marker.transactionId
+      || marker.closedToken !== closedToken || !isDigest(marker.sessionDigest) || !isDigest(marker.markerDigest)) return false;
+    const payload = { version: marker.version, transactionId: marker.transactionId,
+      sessionDigest: marker.sessionDigest, closedToken: marker.closedToken };
+    if (digestJson(payload) !== marker.markerDigest || digestJson(withoutOfficeInstallation(session)) !== marker.sessionDigest) return false;
+    assertCandidateSession(session, digestJson(session.manuscript));
+    return true;
+  } catch { return false; }
 }
 
 function assertCandidateSession(session: OfficeRecoverySession, expected: string): void {
@@ -105,10 +146,10 @@ export type OfficeRecoveryOperation =
   | { kind: 'inspect' }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
   | { kind: 'read-pending'; id: string; recordDigest: string }
-  | { kind: 'commit'; id: string; recordDigest: string }
+  | { kind: 'commit'; id: string; recordDigest: string; closedToken?: string | null }
   | { kind: 'discard'; id: string; recordDigest: string }
   | { kind: 'rollback-commit'; expectedDigest: string; previousSession: OfficeRecoverySession | null }
-  | { kind: 'restore-pending'; record: OfficeRecoveryRecord; previousSession: unknown };
+  | { kind: 'restore-pending'; record: OfficeRecoveryRecord; previousSession: unknown; expectedDigest?: string };
 export type OfficeRecoveryDecision =
   | { kind: 'baseline'; digest: string | null }
   | { kind: 'empty' }
@@ -130,7 +171,8 @@ export function decideOfficeRecovery(
   // pending transaction or changed last-session blocks compensation.
   if (operation.kind === 'restore-pending') {
     const record = checkedRecord(operation.record);
-    if (persistedJournal != null || recoverySessionDigest(persistedSession) !== recoverySessionDigest(record.nextSession)
+    if (persistedJournal != null || recoverySessionDigest(persistedSession) !== (operation.expectedDigest ?? recoverySessionDigest(record.nextSession))
+      || !persistedSession || recoverySessionDigest(withoutOfficeInstallation(persistedSession as OfficeRecoverySession)) !== recoverySessionDigest(record.nextSession)
       || recoverySessionDigest(operation.previousSession) !== record.beforeDigest) {
       throw new Error('IMPORT_RECOVERY_ROLLBACK_CONFLICT');
     }
@@ -168,5 +210,5 @@ export function decideOfficeRecovery(
   if (operation.kind === 'discard') return { kind: 'discard' };
   if (recoverySessionDigest(persistedSession) !== record.beforeDigest) throw new Error('IMPORT_RECOVERY_STALE');
   if (operation.kind === 'read-pending') return { kind: 'read-pending', record, previousSession: persistedSession ?? null };
-  return { kind: 'commit', session: record.nextSession };
+  return { kind: 'commit', session: operation.closedToken === undefined ? record.nextSession : committedOfficeSession(record, operation.closedToken) };
 }
