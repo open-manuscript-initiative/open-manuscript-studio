@@ -105,14 +105,16 @@ export type OfficeRecoveryOperation =
   | { kind: 'inspect' }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
   | { kind: 'commit'; id: string; recordDigest: string }
-  | { kind: 'discard'; id: string; recordDigest: string };
+  | { kind: 'discard'; id: string; recordDigest: string }
+  | { kind: 'rollback-commit'; expectedDigest: string; previousSession: OfficeRecoverySession | null };
 export type OfficeRecoveryDecision =
   | { kind: 'baseline'; digest: string | null }
   | { kind: 'empty' }
   | { kind: 'pending'; id: string; recordDigest: string; stale: boolean }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
   | { kind: 'commit'; session: OfficeRecoverySession }
-  | { kind: 'discard' };
+  | { kind: 'discard' }
+  | { kind: 'rollback-commit'; session: OfficeRecoverySession | null };
 
 /** Pure decision for a single storage transaction. The caller must read both
  * keys and execute the returned writes in that same readwrite transaction.
@@ -120,6 +122,15 @@ export type OfficeRecoveryDecision =
 export function decideOfficeRecovery(
   persistedSession: unknown, persistedJournal: unknown, operation: OfficeRecoveryOperation,
 ): OfficeRecoveryDecision {
+  // Compensation is a local CAS, never unconditional restoration. A new
+  // pending transaction or changed last-session blocks compensation.
+  if (operation.kind === 'rollback-commit') {
+    if (persistedJournal != null || !isDigest(operation.expectedDigest)
+      || recoverySessionDigest(persistedSession) !== operation.expectedDigest) {
+      throw new Error('IMPORT_RECOVERY_ROLLBACK_CONFLICT');
+    }
+    return { kind: 'rollback-commit', session: operation.previousSession };
+  }
   if (operation.kind === 'baseline') return { kind: 'baseline', digest: recoverySessionDigest(persistedSession) };
   if (operation.kind === 'prepare') {
     if (persistedJournal != null) throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
