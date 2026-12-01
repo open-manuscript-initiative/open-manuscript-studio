@@ -28,6 +28,7 @@ import { ProofreadingController } from './components/ProofreadingController';
 import { NoteHoverPreview } from './components/NoteHoverPreview';
 import { ExternalDocumentSourceReview } from './components/ExternalDocumentSourceReview';
 import { StartupOfficeRecoveryReview } from './components/StartupOfficeRecoveryReview';
+import { SessionStorageConflictNotice } from './components/SessionStorageConflictNotice';
 import {
   DesktopDocumentTabs,
 } from './components/DesktopDocumentTabs';
@@ -170,6 +171,7 @@ export function App() {
               <StudioApplication />
             </CollaborationInvitationGate>
           ) : <StudioApplication />}
+          {new URLSearchParams(window.location.search).get('review') !== '1' ? <SessionStorageConflictNotice /> : null}
         </CollaborationInbox>
       </AuthGate>
       <StudioUpdatePrompt />
