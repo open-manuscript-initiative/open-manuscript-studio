@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { resolveStartupOfficeRecovery } from '../app/lastSessionPersistence';
+import { discardCorruptStartupOfficeRecovery, resolveStartupOfficeRecovery } from '../app/lastSessionPersistence';
 import type { StartupOfficeRecoveryState } from '../services/startupOfficeRecovery';
 
 function recoveryCopy(locale: string) {
@@ -10,6 +10,7 @@ function recoveryCopy(locale: string) {
     corrupt: 'A helyreállítási napló sérült vagy nem ellenőrizhető. Automatikus helyreállítás nem lehetséges.',
     resume: 'Import helyreállítása', discard: 'Előkészített import elvetése', later: 'Később',
     busy: 'A helyreállítási döntés végrehajtása…', failed: 'A művelet nem igazolható. Ellenőrizze a munkamenetet, mielőtt újra próbálkozik.',
+    corruptDiscard: 'Sérült importnapló törlése', corruptConfirm: 'Tudomásul veszem, hogy a sérült importmásolat törlődik. A korábbi mentett munkamenet megmarad.', corruptUnavailable: 'A napló biztonságos törléséhez szükséges azonosítás nem lehetséges. A napló változatlan marad.',
     confirmDiscard: 'Az előkészített importmásolat törlését jóváhagyom.',
   };
   if (locale.toLowerCase().startsWith('de')) return {
@@ -19,6 +20,7 @@ function recoveryCopy(locale: string) {
     corrupt: 'Das Wiederherstellungsjournal ist beschädigt oder nicht prüfbar. Eine automatische Wiederherstellung ist nicht möglich.',
     resume: 'Import wiederherstellen', discard: 'Vorbereiteten Import verwerfen', later: 'Später',
     busy: 'Wiederherstellungsentscheidung wird ausgeführt…', failed: 'Der Vorgang konnte nicht bestätigt werden. Prüfen Sie die Sitzung vor einem erneuten Versuch.',
+    corruptDiscard: 'Beschädigtes Importjournal löschen', corruptConfirm: 'Ich bestätige das Löschen der beschädigten Importkopie. Die vorherige Sitzung bleibt erhalten.', corruptUnavailable: 'Das Journal kann nicht sicher identifiziert werden. Es bleibt unverändert.',
     confirmDiscard: 'Ich bestätige das Löschen der vorbereiteten Importkopie.',
   };
   return {
@@ -28,6 +30,7 @@ function recoveryCopy(locale: string) {
     corrupt: 'The recovery journal is damaged or cannot be verified. Automatic recovery is not available.',
     resume: 'Recover import', discard: 'Discard prepared import', later: 'Later',
     busy: 'Applying recovery decision…', failed: 'The operation could not be confirmed. Check the session before trying again.',
+    corruptDiscard: 'Delete damaged import journal', corruptConfirm: 'I confirm deletion of the damaged import copy. The previous saved session is retained.', corruptUnavailable: 'The journal cannot be safely identified for deletion. It remains unchanged.',
     confirmDiscard: 'I confirm deletion of the prepared import copy.',
   };
 }
@@ -49,13 +52,16 @@ export function StartupOfficeRecoveryReview({ status, locale, onLater, onError }
   }, []);
 
   async function decide(choice: 'resume' | 'discard') {
-    if (active.current || status.status !== 'pending' || (choice === 'resume' && status.stale)
-      || (choice === 'discard' && !discardConfirmed)) return;
+    if (active.current || (choice === 'discard' && !discardConfirmed)) return;
+    if (status.status === 'pending') {
+      if (choice === 'resume' && status.stale) return;
+    } else if (status.status !== 'corrupt' || !status.discardDigest || choice !== 'discard') return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     try {
-      await resolveStartupOfficeRecovery(choice, status, controller.signal);
+      if (status.status === 'corrupt') await discardCorruptStartupOfficeRecovery(status.discardDigest!, controller.signal);
+      else await resolveStartupOfficeRecovery(choice, status, controller.signal);
     } catch {
       if (!controller.signal.aborted) onError(copy.failed);
     } finally {
@@ -76,6 +82,11 @@ export function StartupOfficeRecoveryReview({ status, locale, onLater, onError }
           onChange={event => setDiscardConfirmed(event.target.checked)} /> {copy.confirmDiscard}</label>
         <button type="button" disabled={busy || !discardConfirmed} onClick={() => { void decide('discard'); }}>{copy.discard}</button>
       </>}
+      {status.status === 'corrupt' && (status.discardDigest ? <>
+        <label><input type="checkbox" checked={discardConfirmed} disabled={busy}
+          onChange={event => setDiscardConfirmed(event.target.checked)} /> {copy.corruptConfirm}</label>
+        <button type="button" disabled={busy || !discardConfirmed} onClick={() => { void decide('discard'); }}>{copy.corruptDiscard}</button>
+      </> : <p>{copy.corruptUnavailable}</p>)}
       <button type="button" disabled={busy} onClick={onLater}>{copy.later}</button>
     </section>
   </main>;
