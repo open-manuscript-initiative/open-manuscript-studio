@@ -18,6 +18,9 @@ import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { stageOfficeImportCommit, commitStagedOfficeImport, cancelStagedOfficeImport } from '../src/services/reviewedOfficeCommit.ts';
 import { isValidationReportCurrent } from '../src/model/validation.ts';
+import { useStudioStore } from '../src/app/useStudioStore.ts';
+import { currentOfficeWorkspace } from '../src/app/docxImportActions.ts';
+import { confirmReviewedOfficeImport } from '../src/app/useReviewedOfficeConfirmation.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
 const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
@@ -719,4 +722,57 @@ test('failed host writes consume the staged handle without claiming rollback', a
   const handle = await stageOfficeImportCommit(receipt, workspace, () => candidate);
   assert.throws(() => commitStagedOfficeImport(handle, workspace, () => { throw new Error('host failure'); }), /host failure/);
   assert.throws(() => commitStagedOfficeImport(handle, workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+});
+
+async function reviewedApplicationFixture(locale = 'hu') {
+  const document = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Imported copy' });
+  const zip = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([zip.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    fileName: 'source.docx', title: document.title, titleSource: 'filename', locale,
+    authors: [], keywords: [], sections: document.sections, annotations: [], bibliographicRecords: [],
+    citations: [], citationClusters: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  return receipt;
+}
+const reviewedOptions = { importDetectedAuthors: false, source: 'source.docx', importMode: 'editorial' as const, includeSource: false };
+
+test('shared Office confirmation installs the exact validated candidate and binds completion receipt', async () => {
+  const previous = useStudioStore.getState();
+  try {
+    const base = currentOfficeWorkspace();
+    const receipt = await reviewedApplicationFixture();
+    const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+    assert.ok(result?.status === 'committed');
+    const installed = useStudioStore.getState().manuscript;
+    assert.equal(installed.id, result.id);
+    assert.notEqual(installed.id, base.manuscript.id);
+    assert.equal(result.report.status, 'completed-with-loss');
+    assert.equal(result.report.output?.digest, digestBytes(new TextEncoder().encode(JSON.stringify(installed))));
+    assert.ok(result.report.workingValidation);
+    assert.equal(isValidationReportCurrent(installed, result.report.workingValidation), true);
+    assert.equal(result.report.canonicalContract?.status, 'not-run');
+  } finally { useStudioStore.setState(previous); }
+});
+
+test('shared Office confirmation retains invalid findings without replacing the open manuscript', async () => {
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture('!');
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+  assert.ok(result?.status === 'failed');
+  assert.equal(result.report.status, 'failed');
+  assert.equal(result.report.output, undefined);
+  assert.equal(result.report.workingValidation?.summary.outcome, 'invalid');
+  assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+  assert.equal(currentOfficeWorkspace().hasOpenDocument, base.hasOpenDocument);
+});
+
+test('shared Office confirmation ignores cancellation before the workspace write', async () => {
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture();
+  const controller = new AbortController();
+  const pending = confirmReviewedOfficeImport(receipt, reviewedOptions, base, controller.signal);
+  setTimeout(() => controller.abort(), 0);
+  assert.equal(await pending, null);
+  assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+  assert.equal(currentOfficeWorkspace().hasOpenDocument, base.hasOpenDocument);
 });
