@@ -38,7 +38,9 @@ export interface OfficeRecoveryRecord<T extends OfficeRecoverySession = OfficeRe
 const MAX_RECOVERY_BYTES = 256 * 1024 * 1024;
 const isDigest = (value: unknown): value is string => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 function digestJson(value: unknown): string {
-  const serialized = JSON.stringify(value);
+  return digestSerialized(JSON.stringify(value));
+}
+function digestSerialized(serialized: string | undefined): string {
   if (!serialized || serialized.length > MAX_RECOVERY_BYTES) throw new Error('IMPORT_RECOVERY_RESOURCE_LIMIT');
   const bytes = new TextEncoder().encode(serialized);
   if (bytes.byteLength > MAX_RECOVERY_BYTES) throw new Error('IMPORT_RECOVERY_RESOURCE_LIMIT');
@@ -141,6 +143,30 @@ function checkedRecord(value: unknown): OfficeRecoveryRecord {
   return record;
 }
 
+/** Only a damaged, inspectable journal can be explicitly discarded. The
+ * separate token preserves undefined versus absent/null and rejects exotic
+ * structured-clone values instead of trusting their lossy JSON projection.
+ * It is local comparison evidence, not proof of authenticity. */
+export function corruptOfficeJournalDiscardDigest(journal: unknown): string | null {
+  if (journal == null) return null;
+  try { checkedRecord(journal); return null; }
+  catch { /* Continue only for a journal that fails its own integrity check. */ }
+  try {
+    const serialized = JSON.stringify(journal, function (this: Record<string, unknown>, key: string, item: unknown) {
+      const original = this[key];
+      if (!Object.hasOwn(this, key)) throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
+      if (original === undefined) return 'u:';
+      if (typeof original === 'string') return 's:' + original;
+      if (typeof original === 'number' && (!Number.isFinite(original) || Object.is(original, -0))) throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
+      if (typeof original === 'object' && original !== null
+        && !Array.isArray(original) && Object.getPrototypeOf(original) !== Object.prototype) throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
+      if (typeof original === 'bigint' || typeof original === 'symbol' || typeof original === 'function') throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
+      return item;
+    });
+    return digestSerialized(serialized);
+  } catch { return null; }
+}
+
 /** Optimistic generation for both shared IndexedDB keys. A runtime may advance
  * only from the generation it actually observed or wrote. */
 export interface SessionStorageGeneration { sessionDigest: string | null; journalDigest: string | null }
@@ -157,6 +183,7 @@ export function assertSessionStorageGeneration(session: unknown, journal: unknow
 export type OfficeRecoveryOperation =
   | { kind: 'save-session'; expected: SessionStorageGeneration; session: OfficeRecoverySession }
   | { kind: 'clear-session'; expected: SessionStorageGeneration }
+  | { kind: 'discard-corrupt'; expected: SessionStorageGeneration; discardDigest: string }
   | { kind: 'baseline' }
   | { kind: 'inspect' }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
@@ -168,6 +195,7 @@ export type OfficeRecoveryOperation =
 export type OfficeRecoveryDecision =
   | { kind: 'save-session'; session: OfficeRecoverySession }
   | { kind: 'clear-session' }
+  | { kind: 'discard-corrupt' }
   | { kind: 'baseline'; digest: string | null }
   | { kind: 'empty' }
   | { kind: 'pending'; id: string; recordDigest: string; stale: boolean }
@@ -184,6 +212,13 @@ export type OfficeRecoveryDecision =
 export function decideOfficeRecovery(
   persistedSession: unknown, persistedJournal: unknown, operation: OfficeRecoveryOperation,
 ): OfficeRecoveryDecision {
+  if (operation.kind === 'discard-corrupt') {
+    assertSessionStorageGeneration(persistedSession, persistedJournal, operation.expected);
+    if (!isDigest(operation.discardDigest) || corruptOfficeJournalDiscardDigest(persistedJournal) !== operation.discardDigest) {
+      throw new Error('IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH');
+    }
+    return { kind: 'discard-corrupt' };
+  }
   if (operation.kind === 'save-session' || operation.kind === 'clear-session') {
     assertSessionStorageGeneration(persistedSession, persistedJournal, operation.expected);
     return operation.kind === 'save-session' ? { kind: 'save-session', session: operation.session } : { kind: 'clear-session' };
