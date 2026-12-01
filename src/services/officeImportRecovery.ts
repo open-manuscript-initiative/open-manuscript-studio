@@ -101,11 +101,13 @@ function checkedRecord(value: unknown): OfficeRecoveryRecord {
 }
 
 export type OfficeRecoveryOperation =
+  | { kind: 'baseline' }
   | { kind: 'inspect' }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
   | { kind: 'commit'; id: string; recordDigest: string }
   | { kind: 'discard'; id: string; recordDigest: string };
 export type OfficeRecoveryDecision =
+  | { kind: 'baseline'; digest: string | null }
   | { kind: 'empty' }
   | { kind: 'pending'; id: string; recordDigest: string; stale: boolean }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
@@ -118,6 +120,7 @@ export type OfficeRecoveryDecision =
 export function decideOfficeRecovery(
   persistedSession: unknown, persistedJournal: unknown, operation: OfficeRecoveryOperation,
 ): OfficeRecoveryDecision {
+  if (operation.kind === 'baseline') return { kind: 'baseline', digest: recoverySessionDigest(persistedSession) };
   if (operation.kind === 'prepare') {
     if (persistedJournal != null) throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
     const record = checkedRecord(operation.record);
