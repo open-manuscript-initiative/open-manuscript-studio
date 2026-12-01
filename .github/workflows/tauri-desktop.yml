@@ -41,6 +41,10 @@ on:
       - 'src-tauri/icons/icon.svg'
       - 'src-tauri/Cargo.toml'
       - 'src-tauri/Cargo.lock'
+      - 'src-tauri/src/atomic_manuscript_write.rs'
+      - 'src/services/nativeManuscriptWrite.ts'
+      - 'src/services/nativeManuscriptFile.ts'
+      - 'tests/native-file-session.test.ts'
       - 'scripts/check-tauri-glib-risk.mjs'
       - 'tests/tauri-glib-risk.test.mjs'
       - 'src-tauri/tauri.conf.json'
@@ -132,6 +136,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Test isolated atomic manuscript staging
+        shell: bash
+        run: |
+          rustc --edition=2021 --test src-tauri/src/atomic_manuscript_write.rs -o "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
+          "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2

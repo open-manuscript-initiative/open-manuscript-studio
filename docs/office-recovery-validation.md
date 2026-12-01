@@ -89,3 +89,31 @@ timing and sampled heap/ArrayBuffer deltas. It asserts exact SHA-256 agreement
 with Node crypto. These are CPU/serialization measurements, not disk flush,
 actual editor latency or peak process-memory measurements; no machine-specific
 time threshold is used. No private manuscript content is emitted.
+
+## Native manuscript save integrity and staged replacement
+
+The production native JSON Save, Save As and portable-copy paths serialize
+writes and their read-back verification per exact provider path within one
+frontend runtime. A write is not reported as successful before valid UTF-8
+content matches the serialized manuscript. A failed verification does not
+install a new working path; the in-memory manuscript remains available.
+A provider that permits writing but denies read-back is explicitly reported as
+unverified. This check is not atomicity, cross-process locking, provider
+durability, or automatic recovery of a previously truncated file.
+
+The isolated Rust staging experiment in
+`src-tauri/src/atomic_manuscript_write.rs` creates a unique sibling with
+exclusive creation, flushes data before replacement, avoids destructive
+fallbacks, and reports directory-sync support separately from commit success.
+It has unit tests for cancellation, successful replacement, new-file commit,
+external target changes, failed replacement and Unix symlink/private-stage
+handling. The existing desktop build matrix compiles/runs these tests using
+`rustc --test` on each runner platform; no new dependency is required.
+
+This experiment is intentionally **not connected to the production Save or
+to any Tauri IPC command**. No filesystem permission is widened. Before
+production integration, validate exact picker scope, platform ACL/metadata
+preservation, shared/remote filesystem behavior, concurrent path replacement,
+orphan-stage handling and real native process interruption. The current
+production file write can still be interrupted or truncate a target. Mobile
+document-provider guarantees must be evaluated separately.
