@@ -10,9 +10,9 @@ import {
   useState,
 } from 'react';
 
-import { clearDocumentClosedState } from '../app/documentCloseState';
 import type { DocxManuscriptImportPlan } from '../services/docxManuscriptImport';
-import { applyDocxImportPlan } from '../app/docxImportActions';
+import { currentOfficeWorkspace } from '../app/docxImportActions';
+import { useReviewedOfficeConfirmation } from '../app/useReviewedOfficeConfirmation';
 import { useTranslation } from '../i18n';
 import { getDocxImportCopy } from '../i18n/docxImport';
 import {
@@ -21,10 +21,8 @@ import {
 import { PdfImportPanel } from './PdfImportPanel';
 import { ExternalDocumentSourceReview } from './ExternalDocumentSourceReview';
 import { ExchangeReportView } from './ExchangeReportView';
-import { OfficeImportPreparationError, consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from '../services/exchangeSession';
+import { OfficeImportPreparationError, cancelOfficeImportReview, type OfficeImportReceipt } from '../services/exchangeSession';
 import { prepareRegisteredOfficeImport } from '../services/exchangeAdapters';
-import { finishExchangeReport } from '../model/exchange';
-import { useStudioStore } from '../app/useStudioStore';
 import { exchangeCopy } from '../i18n/exchange';
 
 interface DocxImportPanelProps {
@@ -46,18 +44,21 @@ export function DocxImportPanel({ onImported, workflowRole = 'general' }: DocxIm
   const [importMode, setImportMode] = useState<DocumentImportMode>(() => defaultDocumentImportMode(workflowRole));
   const [includeSource, setIncludeSource] = useState(false);
   const [receipt, setReceipt] = useState<OfficeImportReceipt | null>(null);
-  const base = useRef(useStudioStore.getState().manuscript);
+  const base = useRef(currentOfficeWorkspace());
+  const confirmation = useReviewedOfficeConfirmation();
   const [failedReceipt, setFailedReceipt] = useState<OfficeImportPreparationError | null>(null);
 
   async function handleFile(file: File | undefined): Promise<void> {
-    if (!file || parsing) return;
+    if (!file || parsing || confirmation.busy) return;
+    confirmation.cancel();
+    if (receipt) cancelOfficeImportReview(receipt);
     setParsing(true);
     setImportStage('preparing');
     setLargeDocumentMode(false);
     setError(null);
     setPendingPlan(null);
     setReceipt(null); setFailedReceipt(null);
-    base.current = useStudioStore.getState().manuscript;
+    base.current = currentOfficeWorkspace();
     setImportMode(defaultDocumentImportMode(workflowRole)); setIncludeSource(false);
 
     try {
@@ -87,22 +88,15 @@ export function DocxImportPanel({ onImported, workflowRole = 'general' }: DocxIm
 
   function confirmImport(): void {
     if (!receipt || !pendingPlan || (documentImportSourcePolicy({ importMode, includeSource }).includeSource && !source.trim())) return;
-    try {
-      if (base.current !== useStudioStore.getState().manuscript) throw new Error(exchangeCopy(locale).changed);
-      const approvedPlan = consumeOfficeImportReview(receipt);
-      applyDocxImportPlan(approvedPlan, {
-        importDetectedAuthors: pendingPlan.authors.length > 0,
-        source,
-        importMode, includeSource,
-      });
-      if (receipt) setReceipt({ ...receipt, report: finishExchangeReport(receipt.report,
-        new TextEncoder().encode(JSON.stringify(useStudioStore.getState().manuscript))) });
+    setError(null);
+    void confirmation.confirm(receipt, {
+      importDetectedAuthors: pendingPlan.authors.length > 0, source, importMode, includeSource,
+    }, base.current, (result) => {
+      setReceipt({ ...receipt, report: result.report });
       setPendingPlan(null);
-      clearDocumentClosedState();
-      onImported?.();
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message === 'IMPORT_REVIEW_INVALID' ? exchangeCopy(locale).invalidReview : cause instanceof Error ? cause.message : String(cause));
-    }
+      if (result.status === 'failed') setError(exchangeCopy(locale)[result.error]);
+      else onImported?.();
+    });
   }
 
   return (
@@ -127,7 +121,7 @@ export function DocxImportPanel({ onImported, workflowRole = 'general' }: DocxIm
         <button
           type="button"
           className="studio-menu-secondary-action"
-          disabled={parsing}
+          disabled={parsing || confirmation.busy}
           onClick={() => inputRef.current?.click()}
         >
           {parsing ? (
@@ -167,8 +161,10 @@ export function DocxImportPanel({ onImported, workflowRole = 'general' }: DocxIm
         importMode={importMode} includeSource={includeSource}
         onImportModeChange={setImportMode} onIncludeSourceChange={setIncludeSource}
         onSourceChange={setSource}
+        busy={confirmation.busy}
+        cancelWhileBusy
         onConfirm={confirmImport}
-        onCancel={() => { setPendingPlan(null); setSource(''); if (receipt) { cancelOfficeImportReview(receipt); setReceipt({ ...receipt, report: { ...receipt.report, status: 'cancelled' } }); } }}
+        onCancel={() => { confirmation.cancel(); setPendingPlan(null); setSource(''); if (receipt) { cancelOfficeImportReview(receipt); setReceipt({ ...receipt, report: { ...receipt.report, status: 'cancelled' } }); } }}
       />}
       <PdfImportPanel workflowRole={workflowRole} onImported={onImported} />
     </>
