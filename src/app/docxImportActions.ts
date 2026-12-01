@@ -13,7 +13,8 @@ import {
 import { createInitialVersioningEnvelope } from '../model/versioning';
 import { migrateIdentityModel } from '../document/migrateIdentityModel';
 import { migrateVersioningModel } from '../document/migrateVersioningModel';
-import { stageOfficeImportCommit, commitStagedOfficeImport, type StagedOfficeImport } from '../services/reviewedOfficeCommit';
+import { stageOfficeImportCommit, commitStagedOfficeImport, type StagedOfficeImport, type OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
+import { finishExchangeReport, type ExchangeReport } from '../model/exchange';
 import type { OfficeImportReceipt } from '../services/exchangeSession';
 import type { DocxManuscriptImportPlan } from '../services/docxManuscriptImport';
 import type { OmiManuscript, OmiManuscriptState } from '../types/omi';
@@ -121,7 +122,23 @@ export function stageReviewedOfficeImport(receipt: OfficeImportReceipt, options:
     migrateVersioningModel(migrateIdentityModel(buildDocxImportManuscript(plan, capturedOptions, current))));
 }
 
-export function commitReviewedOfficeImport(handle: StagedOfficeImport): string {
+export function currentOfficeWorkspace(): OfficeImportWorkspace {
+  const { manuscript, hasOpenDocument } = useStudioStore.getState();
+  return { manuscript, hasOpenDocument };
+}
+
+export function commitReviewedOfficeImport(handle: StagedOfficeImport, sourceReport: ExchangeReport): { id: string; report: ExchangeReport } {
   const current = useStudioStore.getState();
-  return commitStagedOfficeImport(handle, current, current.loadManuscript);
+  let report: ExchangeReport | undefined;
+  const id = commitStagedOfficeImport(handle, current, (candidate) => {
+    // Build the receipt before the sole workspace write; do not report an
+    // output if serialization or report construction failed.
+    report = finishExchangeReport({ ...sourceReport, workingValidation: structuredClone(handle.validation),
+      validation: { status: 'passed', scope: 'Studio authoring checks only; no canonical exchange or persistence validation.', evidenceId: handle.validation.id },
+    }, new TextEncoder().encode(JSON.stringify(candidate)));
+    if (report.status !== 'completed-with-loss') throw new Error('IMPORT_WORKING_STATE_NOT_VALIDATED');
+    current.loadPreparedManuscript(candidate);
+  });
+  if (!report) throw new Error('IMPORT_STAGE_INVALID');
+  return { id, report };
 }
