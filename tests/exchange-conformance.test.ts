@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import Ajv2020 from 'ajv2020/dist/2020.js';
+import { validateReviewReport, reviewReportFreshness } from './fixtures/spec-340-contract/static/tools/validation-report-review-0.1.mjs';
+import { artifactValidationManifest, type ArtifactValidationEvidence } from '../src/model/artifactValidationEvidence.ts';
 import { reviewStudioCanonicalExchange } from '../scripts/review-studio-canonical-exchange.mjs';
 import { summarizeStructuredLoss } from '../src/model/structuredExchangeLoss.ts';
-import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants } from '../src/model/exchange.ts';
+import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants, type ExchangeFormat } from '../src/model/exchange.ts';
 import { assessmentOutcome, capabilityStatement, isAssessmentCurrent, MODEL_SUITE, runModelAssessment } from '../src/model/conformance.ts';
 import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact, consumeOfficeImportReview, cancelOfficeImportReview } from '../src/services/exchangeSession.ts';
 import type { DocxManuscriptImportPlan } from '../src/services/docxManuscriptImport.ts';
@@ -12,6 +15,18 @@ import { toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
 import { listStudioExchangeAdapters, resolveStudioExchangeAdapter, isDirectExportFormat, isStudioExportAvailable, type DirectExportFormat, type OfficeImportFormat } from '../src/model/exchangeAdapterRegistry.ts';
 import { buildRegisteredExport, prepareRegisteredOfficeImport } from '../src/services/exchangeAdapters.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
+import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
+import { stageOfficeImportCommit, commitStagedOfficeImport, cancelStagedOfficeImport } from '../src/services/reviewedOfficeCommit.ts';
+import { executeValidationChecks, isValidationReportCurrent } from '../src/model/validation.ts';
+import { validateStudioManuscript } from '../src/services/manuscriptValidation.ts';
+import { buildWorkingStateReviewReport, currentWorkingStateReviewSubject, workingStateReviewManifest, type WorkingStateReviewReport } from '../src/services/workingStateReviewReport.ts';
+import { useStudioStore } from '../src/app/useStudioStore.ts';
+import { currentOfficeWorkspace, commitReviewedOfficeImportInMemory } from '../src/app/docxImportActions.ts';
+import { confirmReviewedOfficeImport } from '../src/app/useReviewedOfficeConfirmation.ts';
+import { createOfficeRecoveryRecord, decideOfficeRecovery, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
+import { executeOfficeRecoveryTransaction, buildOfficeRecoverySession } from '../src/app/lastSessionPersistence.ts';
+import { createSessionStorageQueue } from '../src/services/sessionStorageQueue.ts';
+import { restoredWorkingSession } from '../src/services/documentSessionManager.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
 const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
@@ -562,4 +577,526 @@ test('registered Office export retains typed adapter observations alongside lega
   assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING'));
   assert.ok(!JSON.stringify(summary).includes('Andere Zusammenfassung'));
   assert.equal(summary.totalMaterialLosses, null);
+});
+
+
+const artifactSchemaAjv = new Ajv2020({ strict: true });
+artifactSchemaAjv.addFormat('date-time', { type: 'string', validate: (value: string) => {
+  try { return new Date(value).toISOString() === value; } catch { return false; }
+} });
+const validateArtifactReportSchema = artifactSchemaAjv.compile(JSON.parse(readFileSync(
+  new URL('./fixtures/spec-340-contract/static/schemas/omi-validation-report-0.1.schema.json', import.meta.url), 'utf8',
+)));
+function checkArtifactEvidence(evidence: ArtifactValidationEvidence, format: ExchangeFormat, actual: Uint8Array) {
+  const report = evidence.report, manifest = artifactValidationManifest(format);
+  assert.equal(validateArtifactReportSchema(report), true, JSON.stringify(validateArtifactReportSchema.errors));
+  assert.equal(validateReviewReport(report, manifest).outcome, 'valid-within-scope');
+  assert.equal(report.subject.stateDigest.value, digestBytes(actual).slice(7));
+  assert.equal(report.subject.representation, format);
+  assert.equal(report.summary.complete, false);
+  assert.equal(report.checks[1]?.status, 'skipped');
+  assert.equal(report.checks[2]?.status, 'skipped');
+  assert.equal(reviewReportFreshness(report, manifest, report.subject, manifest), 'current');
+  const stale = { ...report.subject, stateDigest: { ...report.subject.stateDigest, value: digestBytes(new TextEncoder().encode('substitute')).slice(7) } };
+  assert.equal(reviewReportFreshness(report, manifest, stale, manifest), 'stale');
+  return report;
+}
+
+test('Office preparation records actual source-byte validation evidence without claiming native conformance', async () => {
+  const source = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([source.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const evidence = receipt.report.artifactValidation![0]!;
+  assert.equal(evidence.role, 'source');
+  const report = checkArtifactEvidence(evidence, 'docx', source);
+  assert.equal(report.checks[0]?.status, 'pass');
+  assert.equal(report.summary.outcome, 'indeterminate');
+  assert.equal(receipt.report.validation.status, 'not-run');
+  assert.equal(receipt.report.canonicalContract?.status, 'not-run');
+  assert.equal(consumeOfficeImportReview(receipt).title, 'Reviewed');
+
+  const invalid = new TextEncoder().encode('PRIVATE_CONTENT');
+  await assert.rejects(prepareOfficeImport(new File([invalid], 'bad.docx'), 'docx', async () => {
+    throw new Error('Parser must not run');
+  }), (error: unknown) => {
+    assert.ok(error instanceof OfficeImportPreparationError);
+    const failed = checkArtifactEvidence(error.report.artifactValidation![0]!, 'docx', invalid);
+    assert.equal(failed.summary.outcome, 'invalid');
+    assert.equal(failed.checks[0]?.status, 'fail');
+    assert.ok(!JSON.stringify(failed).includes('PRIVATE_CONTENT'));
+    return true;
+  });
+});
+
+test('export evidence is bound to the exact delivered or rejected candidate bytes', async () => {
+  const session = await ExportExchangeSession.begin('pdf', 'source');
+  const candidate = await session.inspectArtifact(new Blob(['%PDF-1.7 reviewed']));
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  const evidence = report.artifactValidation![0]!;
+  assert.equal(evidence.role, 'target');
+  const verified = checkArtifactEvidence(evidence, 'pdf', new Uint8Array(await candidate.arrayBuffer()));
+  assert.equal('sha256:' + verified.subject.stateDigest.value, report.output?.digest);
+  assert.equal(verified.summary.outcome, 'indeterminate');
+  assert.equal(verified.checks[0]?.status, 'pass');
+
+  const failed = await ExportExchangeSession.begin('pdf', 'source');
+  const invalid = new TextEncoder().encode('not a PDF');
+  await assert.rejects(failed.inspectArtifact(new Blob([invalid])), /OUTPUT_INVALID/);
+  const failure = failed.fail();
+  assert.equal(failure.output, undefined);
+  assert.equal(checkArtifactEvidence(failure.artifactValidation![0]!, 'pdf', invalid).summary.outcome, 'invalid');
+});
+
+test('unsupported preflight never reports a pass and portable JSON parsing is scoped', async () => {
+  const unsupported = await ExportExchangeSession.begin('latex', 'source');
+  const latex = await unsupported.inspectArtifact(new Blob(['\\documentclass{article}']));
+  const { report } = await unsupported.deliverArtifact(() => ({ saved: true }));
+  const skipped = checkArtifactEvidence(report.artifactValidation![0]!, 'latex', new Uint8Array(await latex.arrayBuffer()));
+  assert.equal(skipped.checks[0]?.status, 'skipped');
+  assert.equal(skipped.summary.outcome, 'indeterminate');
+
+  const actual = await buildRegisteredExport('omi-json', createVersionedTestManuscript());
+  const portable = await ExportExchangeSession.begin('omi-json', 'source');
+  await portable.inspectArtifact(actual.blob);
+  const { report: result } = await portable.deliverArtifact(() => ({ saved: true }));
+  const checked = checkArtifactEvidence(result.artifactValidation![0]!, 'omi-json', new Uint8Array(await actual.blob.arrayBuffer()));
+  assert.equal(checked.checks[0]?.id, 'studio-portable-json-parser');
+  assert.equal(checked.checks[0]?.status, 'pass');
+  assert.equal(checked.summary.outcome, 'indeterminate');
+});
+
+async function officeStageFixture() {
+  const zip = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([zip.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed import', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const workspace = { manuscript: createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Existing manuscript' }), hasOpenDocument: true };
+  const candidate = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Reviewed import' });
+  return { receipt, workspace, candidate };
+}
+
+test('staged Office import validates a detached new copy and commits only the retained candidate once', async () => {
+  const { receipt, workspace, candidate } = await officeStageFixture();
+  const before = structuredClone(workspace.manuscript);
+  const handle = await stageOfficeImportCommit(receipt, workspace, (plan) => {
+    assert.equal(plan.title, 'Reviewed import');
+    return candidate;
+  });
+  assert.equal(handle.validation.summary.outcome, 'valid');
+  assert.equal(handle.validation.profile, 'authoring');
+  assert.equal(handle.sourceDigest, receipt.report.source.digest);
+  assert.equal(handle.preparedPlanDigest, receipt.report.preparedCandidate?.digest);
+  assert.equal(handle.original, receipt.original);
+  assert.deepEqual(workspace.manuscript, before);
+  candidate.title = 'Mutated external candidate';
+  const id = commitStagedOfficeImport(handle, workspace, (copy) => {
+    assert.equal(copy.title, 'Reviewed import');
+    assert.ok(isValidationReportCurrent(copy, handle.validation));
+  });
+  assert.equal(id, candidate.id);
+  assert.throws(() => commitStagedOfficeImport(handle, workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+  await assert.rejects(stageOfficeImportCommit(receipt, workspace, () => candidate), /IMPORT_REVIEW_INVALID/);
+});
+
+test('staged Office import refuses stale, cancelled, and reconstructed handles', async () => {
+  const first = await officeStageFixture();
+  const handle = await stageOfficeImportCommit(first.receipt, first.workspace, () => first.candidate);
+  assert.throws(() => commitStagedOfficeImport({ ...handle }, first.workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+  first.workspace.manuscript.title = 'Edited after preparation';
+  assert.throws(() => commitStagedOfficeImport(handle, first.workspace, () => assert.fail()), /IMPORT_WORKSPACE_CHANGED/);
+  assert.throws(() => commitStagedOfficeImport(handle, first.workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+  const second = await officeStageFixture();
+  const cancelled = await stageOfficeImportCommit(second.receipt, second.workspace, () => second.candidate);
+  cancelStagedOfficeImport(cancelled);
+  assert.throws(() => commitStagedOfficeImport(cancelled, second.workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+});
+
+test('invalid authoring evidence and same-document candidates cannot authorize workspace writes', async () => {
+  const first = await officeStageFixture();
+  first.candidate.locale = '!';
+  const invalid = await stageOfficeImportCommit(first.receipt, first.workspace, () => first.candidate);
+  assert.equal(invalid.validation.summary.outcome, 'invalid');
+  invalid.validation.summary.outcome = 'valid';
+  assert.throws(() => commitStagedOfficeImport(invalid, first.workspace, () => assert.fail()), /IMPORT_WORKING_STATE_NOT_VALIDATED/);
+  const second = await officeStageFixture();
+  await assert.rejects(stageOfficeImportCommit(second.receipt, second.workspace, (_plan, current) => current), /IMPORT_NEW_COPY_REQUIRED/);
+});
+
+test('failed host writes consume the staged handle without claiming rollback', async () => {
+  const { receipt, workspace, candidate } = await officeStageFixture();
+  const handle = await stageOfficeImportCommit(receipt, workspace, () => candidate);
+  assert.throws(() => commitStagedOfficeImport(handle, workspace, () => { throw new Error('host failure'); }), /host failure/);
+  assert.throws(() => commitStagedOfficeImport(handle, workspace, () => assert.fail()), /IMPORT_STAGE_INVALID/);
+});
+
+async function reviewedApplicationFixture(locale = 'hu') {
+  const document = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Imported copy' });
+  const zip = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([zip.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    fileName: 'source.docx', title: document.title, titleSource: 'filename', locale,
+    authors: [], keywords: [], sections: document.sections, annotations: [], bibliographicRecords: [],
+    citations: [], citationClusters: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  return receipt;
+}
+const reviewedOptions = { importDetectedAuthors: false, source: 'source.docx', importMode: 'editorial' as const, includeSource: false };
+
+test('shared Office confirmation installs the exact validated candidate and binds completion receipt', async () => {
+  const previous = useStudioStore.getState();
+  try {
+    const base = currentOfficeWorkspace();
+    const receipt = await reviewedApplicationFixture();
+    const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal, commitReviewedOfficeImportInMemory);
+    assert.ok(result?.status === 'committed');
+    const installed = useStudioStore.getState().manuscript;
+    assert.equal(installed.id, result.id);
+    assert.notEqual(installed.id, base.manuscript.id);
+    assert.equal(result.report.status, 'completed-with-loss');
+    assert.equal(result.report.localPersistence?.status, 'memory-only');
+    assert.equal(result.report.output?.digest, digestBytes(new TextEncoder().encode(JSON.stringify(installed))));
+    assert.ok(result.report.workingValidation);
+    assert.equal(isValidationReportCurrent(installed, result.report.workingValidation), true);
+    assert.ok(result.report.workingStateReview);
+    assertWorkingReview(result.report.workingStateReview);
+    assert.deepEqual(result.report.workingStateReview.subject, currentWorkingStateReviewSubject(installed));
+    assert.equal(result.report.canonicalContract?.status, 'not-run');
+  } finally { useStudioStore.setState(previous); }
+});
+
+test('shared Office confirmation retains invalid findings without replacing the open manuscript', async () => {
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture('!');
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal, commitReviewedOfficeImportInMemory);
+  assert.ok(result?.status === 'failed');
+  assert.equal(result.report.status, 'failed');
+  assert.equal(result.report.output, undefined);
+  assert.equal(result.report.workingValidation?.summary.outcome, 'invalid');
+  assert.ok(result.report.workingStateReview);
+  assertWorkingReview(result.report.workingStateReview);
+  assert.equal(result.report.workingStateReview.summary.outcome, 'invalid');
+  assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+  assert.equal(currentOfficeWorkspace().hasOpenDocument, base.hasOpenDocument);
+});
+
+test('shared Office confirmation ignores cancellation before the workspace write', async () => {
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture();
+  const controller = new AbortController();
+  const pending = confirmReviewedOfficeImport(receipt, reviewedOptions, base, controller.signal, commitReviewedOfficeImportInMemory);
+  setTimeout(() => controller.abort(), 0);
+  assert.equal(await pending, null);
+  assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+  assert.equal(currentOfficeWorkspace().hasOpenDocument, base.hasOpenDocument);
+});
+
+function assertWorkingReview(report: WorkingStateReviewReport) {
+  const manifest = workingStateReviewManifest('authoring');
+  assert.equal(validateArtifactReportSchema(report), true, JSON.stringify(validateArtifactReportSchema.errors));
+  assert.equal(validateReviewReport(report, manifest).outcome, 'valid-within-scope');
+}
+
+test('SPEC-180 working review is schema-compatible and becomes stale on state or history changes', async () => {
+  const manuscript = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Private manuscript title' });
+  const local = await validateStudioManuscript(manuscript);
+  const review = buildWorkingStateReviewReport(local);
+  const manifest = workingStateReviewManifest('authoring');
+  assertWorkingReview(review);
+  assert.equal(review.summary.outcome, 'valid');
+  assert.equal(review.subject.stateDigest.value, local.subject.stateDigest);
+  assert.equal(review.subject.evidenceDigest.value, local.subject.evidenceDigest);
+  assert.ok(!JSON.stringify(review).includes('Private manuscript title'));
+  assert.equal(reviewReportFreshness(review, manifest, currentWorkingStateReviewSubject(manuscript), manifest), 'current');
+  const changed = structuredClone(manuscript);
+  changed.title = 'Changed';
+  assert.equal(reviewReportFreshness(review, manifest, currentWorkingStateReviewSubject(changed), manifest), 'stale');
+  const changedHistory = structuredClone(manuscript);
+  changedHistory.revisionHistory.revisions[0]!.snapshot.state.title = 'Modified history';
+  const subject = currentWorkingStateReviewSubject(changedHistory);
+  assert.equal(subject.stateDigest.value, review.subject.stateDigest.value);
+  assert.notEqual(subject.evidenceDigest.value, review.subject.evidenceDigest.value);
+  assert.equal(reviewReportFreshness(review, manifest, subject, manifest), 'stale');
+});
+
+test('wire truncation downgrades a local pass and retains a known error beyond the bound', async () => {
+  const manuscript = createBlankManuscript({ kind: 'study', locale: 'en', title: 'Fixture' });
+  const warning = { code: 'fixture-warning', severity: 'warning' as const, path: '' };
+  const clean = () => ({ findings: [] });
+  const warnings = Array.from({ length: 70 }, () => ({ ...warning }));
+  const adapters = { identifiers: () => ({ findings: warnings }), references: clean, anchors: clean, history: clean,
+    translations: clean, portability: clean, assets: clean, publication: clean };
+  const local = await executeValidationChecks(manuscript, 'authoring', adapters);
+  assert.equal(local.summary.outcome, 'valid');
+  const review = buildWorkingStateReviewReport(local);
+  assertWorkingReview(review);
+  assert.equal(review.summary.outcome, 'indeterminate');
+  assert.equal(review.checks[0]?.status, 'skipped');
+  assert.equal(review.checks[0]?.truncated, true);
+  assert.equal(review.diagnostics.length, 64);
+  const invalid = await executeValidationChecks(manuscript, 'authoring', {
+    ...adapters, identifiers: () => ({ findings: [...warnings, { code: 'fixture-error', severity: 'error' as const, path: '' }] }),
+  });
+  const failed = buildWorkingStateReviewReport(invalid);
+  assertWorkingReview(failed);
+  assert.equal(failed.summary.outcome, 'invalid');
+  assert.equal(failed.checks[0]?.knownError, true);
+  assert.equal(failed.diagnostics[0]?.code, 'FIXTURE-ERROR');
+  const omittedError = await executeValidationChecks(manuscript, 'authoring', {
+    ...adapters, identifiers: () => ({ findings: [...Array.from({ length: 200 }, () => ({ ...warning })), { code: 'fixture-error', severity: 'error' as const, path: '' }] }),
+  });
+  const omitted = buildWorkingStateReviewReport(omittedError);
+  assertWorkingReview(omitted);
+  assert.equal(omitted.summary.outcome, 'invalid');
+  assert.equal(omitted.summary.errors, 0);
+  assert.equal(omitted.checks[0]?.knownError, true);
+  assert.equal(omitted.checks[0]?.truncated, true);
+});
+
+test('SPEC-180 review keeps the privately bound observations on successful commit', async () => {
+  const { receipt, workspace, candidate } = await officeStageFixture();
+  const staged = await stageOfficeImportCommit(receipt, workspace, () => candidate);
+  staged.review.subject.stateDigest.value = '0'.repeat(64);
+  staged.review.summary.outcome = 'invalid';
+  commitStagedOfficeImport(staged, workspace, (installed, local, review) => {
+    assertWorkingReview(review);
+    assert.equal(review.summary.outcome, 'valid');
+    assert.equal(review.subject.stateDigest.value, local.subject.stateDigest);
+    assert.deepEqual(review.subject, currentWorkingStateReviewSubject(installed));
+  });
+});
+
+async function officeRecoveryFixture() {
+  const prior = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Prior working document' });
+  const candidate = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Imported copy' });
+  const before = { version: 1, manuscript: prior, selectedSectionId: null, savedAt: '2026-12-01T10:00:00.000Z' };
+  const after: OfficeRecoverySession = { version: 2, manuscript: candidate, selectedSectionId: null,
+    desktopSession: { activeTabId: 'new-tab', tabs: [
+      { id: 'old-tab', manuscriptId: prior.id, manuscript: prior },
+      { id: 'new-tab', manuscriptId: candidate.id, manuscript: candidate },
+    ] }, savedAt: '2026-12-01T10:01:00.000Z' };
+  const validation = await validateStudioManuscript(candidate);
+  const sourceDigest = digestBytes(new TextEncoder().encode('original bytes'));
+  const record = createOfficeRecoveryRecord(recoverySessionDigest(before), sourceDigest, validation, after);
+  const token = { id: record.id, recordDigest: record.recordDigest };
+  return { before, after, record, token, validation, sourceDigest };
+}
+
+test('recovery journal prepares without replacing the session and commits the exact new copy once', async () => {
+  const { before, after, record, token } = await officeRecoveryFixture();
+  assert.deepEqual(decideOfficeRecovery(before, undefined, { kind: 'baseline' }), { kind: 'baseline', digest: record.beforeDigest });
+  assert.deepEqual(decideOfficeRecovery(before, undefined, { kind: 'prepare', record }), { kind: 'prepare', record });
+  assert.deepEqual(decideOfficeRecovery(before, record, { kind: 'inspect' }), { kind: 'pending', ...token, stale: false });
+  assert.throws(() => decideOfficeRecovery(before, record, { kind: 'prepare', record }), /IMPORT_RECOVERY_ALREADY_PENDING/);
+  assert.deepEqual(decideOfficeRecovery(before, record, { kind: 'commit', ...token }), { kind: 'commit', session: after });
+  assert.throws(() => decideOfficeRecovery(after, undefined, { kind: 'commit', ...token }), /IMPORT_RECOVERY_NOT_PENDING/);
+  assert.deepEqual(decideOfficeRecovery(after, undefined, { kind: 'inspect' }), { kind: 'empty' });
+});
+
+test('recovery rejects a newer autosave or wrong token and discards without restoring old content', async () => {
+  const { before, record, token } = await officeRecoveryFixture();
+  const newer = structuredClone(before);
+  newer.manuscript.title = 'New unsaved edit';
+  assert.equal(decideOfficeRecovery(newer, record, { kind: 'inspect' }).kind, 'pending');
+  assert.deepEqual(decideOfficeRecovery(newer, record, { kind: 'inspect' }), { kind: 'pending', ...token, stale: true });
+  assert.throws(() => decideOfficeRecovery(newer, record, { kind: 'commit', ...token }), /IMPORT_RECOVERY_STALE/);
+  assert.throws(() => decideOfficeRecovery(newer, record, { kind: 'discard', ...token, id: 'foreign' }), /IMPORT_RECOVERY_TOKEN_MISMATCH/);
+  assert.deepEqual(decideOfficeRecovery(newer, record, { kind: 'discard', ...token }), { kind: 'discard' });
+  assert.equal(newer.manuscript.title, 'New unsaved edit');
+  assert.throws(() => decideOfficeRecovery(newer, undefined, { kind: 'prepare', record }), /IMPORT_RECOVERY_STALE/);
+});
+
+test('recovery detects changed candidate, stale validation, and mismatched active tab', async () => {
+  const { before, after, record, token, validation, sourceDigest } = await officeRecoveryFixture();
+  const changed = structuredClone(record);
+  changed.nextSession.manuscript.title = 'Tampered';
+  assert.throws(() => decideOfficeRecovery(before, changed, { kind: 'commit', ...token }), /IMPORT_RECOVERY_INVALID/);
+  const stale = structuredClone(after);
+  stale.manuscript.title = 'Not the validated manuscript';
+  assert.throws(() => createOfficeRecoveryRecord(record.beforeDigest, sourceDigest, validation, stale), /IMPORT_RECOVERY_NOT_VALIDATED/);
+  const badTab = structuredClone(after);
+  badTab.desktopSession!.activeTabId = 'old-tab';
+  assert.throws(() => createOfficeRecoveryRecord(record.beforeDigest, sourceDigest, validation, badTab), /IMPORT_RECOVERY_CANDIDATE_INVALID/);
+  const firstOpen = createOfficeRecoveryRecord(null, sourceDigest, validation, after);
+  assert.equal(decideOfficeRecovery(undefined, undefined, { kind: 'prepare', record: firstOpen }).kind, 'prepare');
+});
+
+test('IndexedDB adapter queues session replacement and journal deletion together and awaits transaction completion', async () => {
+  const { before, after, record, token } = await officeRecoveryFixture();
+  const requests = new Map<string, { result: unknown; onsuccess?: () => void }>();
+  const writes: unknown[][] = [];
+  const tx = {
+    oncomplete: () => {}, onabort: () => {}, error: null,
+    abort() { this.onabort(); },
+    objectStore: () => ({
+      get(key: string) {
+        const request = { result: key === 'last-session' ? before : record, onsuccess: undefined };
+        requests.set(key, request);
+        return request;
+      },
+      put(value: unknown, key: string) { writes.push(['put', key, value]); },
+      delete(key: string) { writes.push(['delete', key]); },
+    }),
+  };
+  const db = { transaction(store: string, mode: string) {
+    assert.equal(store, 'session'); assert.equal(mode, 'readwrite'); return tx;
+  } } as unknown as IDBDatabase;
+  const pending = executeOfficeRecoveryTransaction(db, { kind: 'commit', ...token });
+  let completed = false;
+  void pending.then(() => { completed = true; }, () => {});
+  requests.get('last-session')!.onsuccess!();
+  assert.deepEqual(writes, []);
+  requests.get('office-import-recovery-v1')!.onsuccess!();
+  assert.deepEqual(writes, [['put', 'last-session', after], ['delete', 'office-import-recovery-v1']]);
+  await Promise.resolve();
+  assert.equal(completed, false);
+  tx.oncomplete();
+  assert.deepEqual(await pending, { kind: 'commit', session: after });
+
+  const aborted = executeOfficeRecoveryTransaction(db, { kind: 'commit', ...token });
+  requests.get('last-session')!.onsuccess!();
+  requests.get('office-import-recovery-v1')!.onsuccess!();
+  tx.onabort();
+  await assert.rejects(aborted, /IMPORT_RECOVERY_ABORTED/);
+});
+
+test('session storage queue prevents an older autosave from overtaking journal writes or clear', async () => {
+  const queue = createSessionStorageQueue();
+  const order: string[] = [];
+  let release!: () => void;
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const first = queue.run(async () => { order.push('save-start'); await barrier; order.push('save-end'); });
+  const journal = queue.run(() => { order.push('journal'); throw new Error('simulated quota failure'); });
+  const clear = queue.run(() => { order.push('clear'); });
+  const laterSave = queue.run(() => { order.push('new-save'); });
+  const failure = assert.rejects(journal, /quota failure/);
+  await Promise.resolve();
+  assert.deepEqual(order, ['save-start']);
+  release();
+  await Promise.all([first, failure, clear, laterSave]);
+  assert.deepEqual(order, ['save-start', 'save-end', 'journal', 'clear', 'new-save']);
+});
+
+test('prospective Office recovery preserves desktop tabs and pending outgoing edits without installing a copy', () => {
+  const old = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Old' });
+  const other = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Other' });
+  const candidate = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'New' });
+  const edited = structuredClone(old);
+  edited.title = 'Unsaved outgoing edit';
+  const pending = { baseRevisionId: edited.headRevisionId, startedAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z', mixedActors: false, summaries: ['edit'],
+    events: [{ operation: 'manuscript.title.set' as const, targetId: edited.id }] };
+  const current = { ...restoredWorkingSession(edited), pendingChangeSet: pending, hasOpenDocument: true };
+  const desktop = { activeTabId: 'old', tabs: [
+    { ...restoredWorkingSession(old), id: 'old', manuscriptId: old.id, title: old.title },
+    { ...restoredWorkingSession(other), id: 'other', manuscriptId: other.id, title: other.title },
+  ] };
+  const snapshot = buildOfficeRecoverySession(current, desktop, candidate, () => 'new-tab');
+  assert.equal(snapshot.desktopSession?.activeTabId, 'new-tab');
+  assert.equal(snapshot.desktopSession?.tabs.length, 3);
+  assert.equal(snapshot.desktopSession?.tabs[0]?.manuscript.title, 'Unsaved outgoing edit');
+  assert.deepEqual(snapshot.desktopSession?.tabs[0]?.pendingChangeSet, pending);
+  assert.deepEqual(snapshot.desktopSession?.tabs[1]?.manuscript, other);
+  assert.deepEqual(snapshot.manuscript, candidate);
+  assert.equal(desktop.tabs[0]?.manuscript.title, 'Old');
+  assert.notEqual(snapshot.manuscript, candidate);
+  assert.throws(() => buildOfficeRecoverySession(current, desktop, other), /IMPORT_RECOVERY_NEW_COPY_REQUIRED/);
+  assert.equal(buildOfficeRecoverySession(current, null, candidate).desktopSession, null);
+});
+
+test('compensating rollback never overwrites a newer persisted session or another pending journal', async () => {
+  const { after, record } = await officeRecoveryFixture();
+  const previous = { ...after, manuscript: createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Prior' }), desktopSession: null };
+  const expectedDigest = recoverySessionDigest(after)!;
+  const operation = { kind: 'rollback-commit' as const, expectedDigest, previousSession: previous };
+  assert.deepEqual(decideOfficeRecovery(after, undefined, operation), { kind: 'rollback-commit', session: previous });
+  assert.deepEqual(decideOfficeRecovery(after, undefined, { ...operation, previousSession: null }), { kind: 'rollback-commit', session: null });
+  const newer = structuredClone(after);
+  newer.savedAt = '2026-12-01T10:30:00.000Z';
+  assert.throws(() => decideOfficeRecovery(newer, undefined, operation), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+  assert.throws(() => decideOfficeRecovery(after, record, operation), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+});
+
+test('default Office confirmation requires durable storage and never silently falls back to memory', async () => {
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture();
+  assert.equal(typeof indexedDB, 'undefined');
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+  assert.ok(result?.status === 'failed');
+  assert.equal(result.report.output, undefined);
+  assert.equal(result.report.localPersistence, undefined);
+  assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+});
+
+test('durable confirmation installs after transaction completion and compensates late cancellation', async (t) => {
+  const priorStore = useStudioStore.getState();
+  const previousGlobal = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const data = new Map<string, unknown>();
+  let beforeCommitNotification: (() => void) | undefined;
+  let storageCommitted = false;
+  const db = {
+    transaction() {
+      const mutations: (() => void)[] = [];
+      let aborted = false, notified = false, commitQueued = false;
+      const tx = {
+        oncomplete: () => {}, onabort: () => {}, error: null,
+        abort() { aborted = true; queueMicrotask(() => tx.onabort()); },
+        objectStore: () => ({
+          get(key: string) {
+            const request = { result: structuredClone(data.get(key)), onsuccess: () => {} };
+            queueMicrotask(() => request.onsuccess());
+            return request;
+          },
+          put(value: unknown, key: string) {
+            const captured = structuredClone(value);
+            mutations.push(() => { data.set(key, captured); });
+          },
+          delete(key: string) {
+            if (key === 'office-import-recovery-v1' && mutations.length) commitQueued = true;
+            mutations.push(() => { data.delete(key); });
+          },
+        }),
+      };
+      // The mock commits only after request callbacks have queued all writes.
+      setTimeout(() => {
+        if (aborted || notified) return;
+        notified = true;
+        for (const mutate of mutations) mutate();
+        if (commitQueued) {
+          storageCommitted = true;
+          beforeCommitNotification?.();
+        }
+        tx.oncomplete();
+      }, 0);
+      return tx;
+    },
+  };
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
+    open() { const request = { result: db, onsuccess: () => {} }; queueMicrotask(() => request.onsuccess()); return request; },
+  } });
+  t.after(() => {
+    useStudioStore.setState(priorStore);
+    if (previousGlobal) Object.defineProperty(globalThis, 'indexedDB', previousGlobal);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+  const original = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Before import' });
+  useStudioStore.getState().loadManuscript(original);
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture();
+  beforeCommitNotification = () => assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+  assert.ok(result?.status === 'committed');
+  assert.equal(storageCommitted, true);
+  assert.equal(result.report.localPersistence?.status, 'session-committed');
+  assert.ok(result.report.localPersistence?.transactionId);
+  assert.equal(data.has('office-import-recovery-v1'), false);
+  assert.deepEqual((data.get('last-session') as OfficeRecoverySession).manuscript, currentOfficeWorkspace().manuscript);
+  const secondBase = currentOfficeWorkspace();
+  const second = await reviewedApplicationFixture();
+  const controller = new AbortController();
+  beforeCommitNotification = () => controller.abort();
+  const cancelled = await confirmReviewedOfficeImport(second, reviewedOptions, secondBase, controller.signal);
+  assert.equal(cancelled, null);
+  assert.equal(currentOfficeWorkspace().manuscript, secondBase.manuscript);
+  assert.deepEqual((data.get('last-session') as OfficeRecoverySession).manuscript, secondBase.manuscript);
+  assert.equal(data.has('office-import-recovery-v1'), false);
 });

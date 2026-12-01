@@ -1,5 +1,6 @@
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 import { createExchangeReport, digestBytes, exchangeProfile, finishExchangeReceipt, type ExchangeFormat, type ExchangeReport } from '../model/exchange';
+import { buildArtifactValidationEvidence } from '../model/artifactValidationEvidence';
 import { collectAdapterLossObservations } from '../model/structuredExchangeLoss';
 import { hasExpectedExchangeArtifactEnvelope } from './exchangeArtifactInspection';
 
@@ -72,7 +73,11 @@ export async function prepareOfficeImport(
   report.source = { digest: await digestBuffer(buffer), bytes: buffer.byteLength, retained: true };
   // File extension is not evidence of the actual format: retain the original
   // and refuse a committable candidate when its package envelope is invalid.
-  if (buffer.byteLength > 200 * 1024 * 1024 || !hasExpectedExchangeArtifactEnvelope(format, new Uint8Array(buffer))) {
+  const sourceAccepted = buffer.byteLength <= 200 * 1024 * 1024
+    && hasExpectedExchangeArtifactEnvelope(format, new Uint8Array(buffer));
+  report.artifactValidation = [buildArtifactValidationEvidence('source', format, report.source.digest,
+    buffer.byteLength > 0, sourceAccepted, report.createdAt)];
+  if (!sourceAccepted) {
     throw new OfficeImportPreparationError({
       ...report, status: 'failed', events: [...report.events, {
         code: buffer.byteLength > 200 * 1024 * 1024 ? 'RESOURCE_LIMIT' : 'INVALID_SOURCE_ENVELOPE',
@@ -129,8 +134,13 @@ export async function prepareOfficeImport(
 export async function reportExportArtifact(report: ExchangeReport, artifact: Blob): Promise<ExchangeReport> {
   const buffer = await artifact.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  const validEnvelope = hasExpectedExchangeArtifactEnvelope(report.mapping.target as ExchangeFormat, bytes);
-  return finishExchangeReceipt(report, { digest: await digestBuffer(buffer), bytes: bytes.byteLength }, validEnvelope ? [] : [{ code: 'INVALID_ARTIFACT_ENVELOPE',
+  const format = report.mapping.target as ExchangeFormat;
+  const validEnvelope = hasExpectedExchangeArtifactEnvelope(format, bytes);
+  const digest = await digestBuffer(buffer);
+  const evidence = buildArtifactValidationEvidence('target', format, digest, bytes.byteLength > 0,
+    validEnvelope, new Date().toISOString());
+  const inspected = { ...report, artifactValidation: [...(report.artifactValidation ?? []).filter(item => item.role !== 'target'), evidence] };
+  return finishExchangeReceipt(inspected, { digest, bytes: bytes.byteLength }, validEnvelope ? [] : [{ code: 'INVALID_ARTIFACT_ENVELOPE',
     severity: 'error', disposition: 'unverifiable', sourceLocator: '/', feature: 'output', consequence: 'The generated artifact does not match its declared file type.' }]);
 }
 export async function beginExportReport(format: ExchangeFormat, source: string): Promise<ExchangeReport> {

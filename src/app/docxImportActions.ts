@@ -11,6 +11,12 @@ import {
   OMI_IDENTITY_MODEL_VERSION,
 } from '../model/identity';
 import { createInitialVersioningEnvelope } from '../model/versioning';
+import { migrateIdentityModel } from '../document/migrateIdentityModel';
+import { migrateVersioningModel } from '../document/migrateVersioningModel';
+import { stageOfficeImportCommit, commitStagedOfficeImport, type StagedOfficeImport, type OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
+import { finishExchangeReport, type ExchangeReport } from '../model/exchange';
+import { finalizeValidatedOfficeRecovery } from './lastSessionPersistence';
+import type { OfficeImportReceipt } from '../services/exchangeSession';
 import type { DocxManuscriptImportPlan } from '../services/docxManuscriptImport';
 import type { OmiManuscript, OmiManuscriptState } from '../types/omi';
 
@@ -19,11 +25,11 @@ export interface ApplyDocxImportOptions extends DocumentImportSourceOptions {
   source: string;
 }
 
-export function applyDocxImportPlan(
+export function buildDocxImportManuscript(
   plan: DocxManuscriptImportPlan,
   options: ApplyDocxImportOptions,
-): string {
-  const current = useStudioStore.getState().manuscript;
+  current: OmiManuscript,
+): OmiManuscript {
   const timestamp = new Date().toISOString();
   const manuscriptId = crypto.randomUUID();
   const agents = options.importDetectedAuthors
@@ -99,8 +105,61 @@ export function applyDocxImportPlan(
     timestamp,
     completeness: 'complete',
   });
-  const manuscript: OmiManuscript = { ...state, ...envelope };
+  return { ...state, ...envelope };
+}
 
+export function applyDocxImportPlan(plan: DocxManuscriptImportPlan, options: ApplyDocxImportOptions): string {
+  const manuscript = buildDocxImportManuscript(plan, options, useStudioStore.getState().manuscript);
   useStudioStore.getState().loadManuscript(manuscript);
-  return manuscriptId;
+  return manuscript.id;
+}
+
+/** Staged application adapter for the reviewed Office routes. Normalize the
+ * candidate before validation, not after producing the validation evidence. */
+export function stageReviewedOfficeImport(receipt: OfficeImportReceipt, options: ApplyDocxImportOptions, yieldBetweenChecks?: () => Promise<void>): Promise<StagedOfficeImport> {
+  const base = useStudioStore.getState();
+  const capturedOptions = { ...options };
+  return stageOfficeImportCommit(receipt, base, (plan, current) =>
+    migrateVersioningModel(migrateIdentityModel(buildDocxImportManuscript(plan, capturedOptions, current))), yieldBetweenChecks);
+}
+
+export function currentOfficeWorkspace(): OfficeImportWorkspace {
+  const { manuscript, hasOpenDocument } = useStudioStore.getState();
+  return { manuscript, hasOpenDocument };
+}
+
+interface PreparedOfficeInstallation {
+  candidate: OmiManuscript;
+  validation: import('../model/validation').ValidationReport;
+  report: ExchangeReport;
+}
+
+function consumeReviewedOfficeInstallation(handle: StagedOfficeImport, sourceReport: ExchangeReport): PreparedOfficeInstallation {
+  const current = useStudioStore.getState();
+  let installation: PreparedOfficeInstallation | undefined;
+  commitStagedOfficeImport(handle, current, (candidate, validation, review) => {
+    const report = finishExchangeReport({ ...sourceReport, workingValidation: validation, workingStateReview: review,
+      validation: { status: 'passed', scope: 'Studio authoring checks only; no canonical exchange or persistence validation.', evidenceId: validation.id },
+    }, new TextEncoder().encode(JSON.stringify(candidate)));
+    if (report.status !== 'completed-with-loss') throw new Error('IMPORT_WORKING_STATE_NOT_VALIDATED');
+    installation = { candidate, validation, report };
+  });
+  if (!installation) throw new Error('IMPORT_STAGE_INVALID');
+  return installation;
+}
+
+/** Explicit in-memory port for nonpersistent hosts and isolated tests.
+ * The application confirmation path uses the durable port below. */
+export function commitReviewedOfficeImportInMemory(handle: StagedOfficeImport, sourceReport: ExchangeReport): { id: string; report: ExchangeReport } {
+  const { candidate, report } = consumeReviewedOfficeInstallation(handle, sourceReport);
+  useStudioStore.getState().loadPreparedManuscript(candidate);
+  return { id: candidate.id, report: { ...report, localPersistence: { status: 'memory-only' } } };
+}
+
+export async function commitReviewedOfficeImport(handle: StagedOfficeImport, sourceReport: ExchangeReport, signal: AbortSignal): Promise<{ id: string; report: ExchangeReport }> {
+  const expected = currentOfficeWorkspace();
+  const { candidate, validation, report } = consumeReviewedOfficeInstallation(handle, sourceReport);
+  const { transactionId } = await finalizeValidatedOfficeRecovery(expected, candidate, validation, sourceReport.source.digest, signal,
+    (exact) => useStudioStore.getState().loadPreparedManuscript(exact));
+  return { id: candidate.id, report: { ...report, localPersistence: { status: 'session-committed', transactionId } } };
 }

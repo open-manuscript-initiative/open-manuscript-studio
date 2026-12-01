@@ -12,7 +12,7 @@ test('closing the final web/native document keeps authentication and clears only
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const storage = new Map([['omi_native_session_token', 'synthetic-native-session']]);
   let reloads = 0;
-  let deletions = 0;
+  const deletedKeys: string[] = [];
   let saved: unknown;
   let failDelete = false;
   const database = {
@@ -25,9 +25,10 @@ test('closing the final web/native document keeps authentication and clears only
             queueMicrotask(() => request.onsuccess()); return request;
           },
           put: (value: unknown) => { saved = value; queueMicrotask(() => transaction.oncomplete()); },
-          delete: () => {
+          delete: (key: string) => {
             if (failDelete) throw new Error('synthetic storage failure');
-            saved = undefined; deletions++; queueMicrotask(() => transaction.oncomplete());
+            if (key === 'last-session') saved = undefined;
+            deletedKeys.push(key); queueMicrotask(() => transaction.oncomplete());
           },
         }),
       };
@@ -74,13 +75,13 @@ test('closing the final web/native document keeps authentication and clears only
       useStudioStore.getState().setTitle('First pending edit');
       useStudioStore.getState().loadManuscript(b);
       useStudioStore.getState().setTitle('Second pending edit');
-      const before = deletions;
+      const before = deletedKeys.length;
       await closeCurrentDocument();
       assert.equal(useStudioStore.getState().hasOpenDocument, true);
       assert.equal(useStudioStore.getState().manuscript.id, a.id);
       assert.equal(useStudioStore.getState().manuscript.title, 'First pending edit');
       assert.equal(manager.getSnapshot().tabs.length, 1);
-      assert.equal(deletions, before, 'Closing one of several documents must preserve other recovery');
+      assert.equal(deletedKeys.length, before, 'Closing one of several documents must preserve other recovery');
       assert.equal(storage.get('omi:document-closed'), undefined);
 
       await closeCurrentDocument();
@@ -89,7 +90,7 @@ test('closing the final web/native document keeps authentication and clears only
       assert.equal(useStudioStore.getState().selectedSectionId, null);
       assert.deepEqual(manager.getSnapshot(), { tabs: [], activeTabId: '' });
       assert.equal(saved, undefined);
-      assert.equal(deletions, before + 1);
+      assert.deepEqual(deletedKeys.slice(before), ['last-session', 'office-import-recovery-v1']);
       assert.equal(storage.get('omi:document-closed'), '1');
       assert.equal(useAuthStore.getState().session, session);
       assert.equal(getCurrentUser(useAuthStore.getState())?.id, user.id);
@@ -99,7 +100,7 @@ test('closing the final web/native document keeps authentication and clears only
       await Promise.resolve();
       assert.equal(useStudioStore.getState().hasOpenDocument, false, 'No delayed checkpoint can reopen a closed document');
       await closeCurrentDocument();
-      assert.equal(deletions, before + 1, 'Empty-workspace close is idempotent');
+      assert.equal(deletedKeys.length, before + 2, 'Empty-workspace close is idempotent');
 
       const next = createVersionedTestManuscript(); next.id = `${a.id}-new`;
       useStudioStore.getState().loadManuscript(next);

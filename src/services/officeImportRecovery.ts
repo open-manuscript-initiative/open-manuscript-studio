@@ -1,0 +1,159 @@
+import type { OmiManuscript } from '../types/omi';
+import { digestBytes } from '../model/exchange';
+import { isValidationReportCurrent, type ValidationReport } from '../model/validation';
+import { assertValidationReport } from './validationReport';
+
+/** Local IndexedDB recovery only, not a portable OMI package or a server transaction. */
+export interface OfficeRecoverySession {
+  version: 2;
+  manuscript: OmiManuscript;
+  selectedSectionId: string | null;
+  desktopSession: { activeTabId: string; tabs: { id: string; manuscriptId: string; manuscript: OmiManuscript }[] } | null;
+  savedAt: string;
+}
+
+interface RecoveryPayload<T extends OfficeRecoverySession> {
+  version: 1;
+  id: string;
+  createdAt: string;
+  beforeDigest: string | null;
+  sourceDigest: string;
+  validationId: string;
+  candidateDigest: string;
+  nextSession: T;
+}
+export interface OfficeRecoveryRecord<T extends OfficeRecoverySession = OfficeRecoverySession> extends RecoveryPayload<T> {
+  recordDigest: string;
+}
+
+const MAX_RECOVERY_BYTES = 256 * 1024 * 1024;
+const isDigest = (value: unknown): value is string => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
+function digestJson(value: unknown): string {
+  const serialized = JSON.stringify(value);
+  if (!serialized || serialized.length > MAX_RECOVERY_BYTES) throw new Error('IMPORT_RECOVERY_RESOURCE_LIMIT');
+  const bytes = new TextEncoder().encode(serialized);
+  if (bytes.byteLength > MAX_RECOVERY_BYTES) throw new Error('IMPORT_RECOVERY_RESOURCE_LIMIT');
+  return digestBytes(bytes);
+}
+
+/** Exact local serialization; a newer autosave, even with the same manuscript
+ * ID, changes this comparison token. Absence is distinct from any snapshot. */
+export function recoverySessionDigest(value: unknown): string | null {
+  return value == null ? null : digestJson(value);
+}
+
+function assertCandidateSession(session: OfficeRecoverySession, expected: string): void {
+  if (session?.version !== 2 || !session.manuscript?.id || !Number.isFinite(Date.parse(session.savedAt))
+    || digestJson(session.manuscript) !== expected) throw new Error('IMPORT_RECOVERY_CANDIDATE_INVALID');
+  if (session.desktopSession !== null) {
+    const { tabs, activeTabId } = session.desktopSession;
+    if (!Array.isArray(tabs) || new Set(tabs.map(tab => tab.id)).size !== tabs.length
+      || new Set(tabs.map(tab => tab.manuscriptId)).size !== tabs.length
+      || tabs.some(tab => !tab.id || tab.manuscriptId !== tab.manuscript?.id)) {
+      throw new Error('IMPORT_RECOVERY_CANDIDATE_INVALID');
+    }
+    const active = tabs.find(tab => tab.id === activeTabId);
+    if (!active || active.manuscriptId !== session.manuscript.id || digestJson(active.manuscript) !== expected) {
+      throw new Error('IMPORT_RECOVERY_CANDIDATE_INVALID');
+    }
+  }
+}
+
+/** Build only from actual local validated state, not an imported report.
+ * No original Office file, credentials or separate source document is copied
+ * into this journal. The candidate session itself contains private content. */
+export function createOfficeRecoveryRecord<T extends OfficeRecoverySession>(
+  beforeDigest: string | null,
+  sourceDigest: string,
+  validation: ValidationReport,
+  nextSession: T,
+): OfficeRecoveryRecord<T> {
+  assertValidationReport(validation);
+  if ((beforeDigest !== null && !isDigest(beforeDigest)) || !isDigest(sourceDigest)
+    || validation.profile !== 'authoring' || validation.summary.outcome !== 'valid'
+    || !validation.summary.complete || !isValidationReportCurrent(nextSession.manuscript, validation)) {
+    throw new Error('IMPORT_RECOVERY_NOT_VALIDATED');
+  }
+  const candidateDigest = digestJson(nextSession.manuscript);
+  assertCandidateSession(nextSession, candidateDigest);
+  const payload: RecoveryPayload<T> = {
+    version: 1, id: crypto.randomUUID(), createdAt: new Date().toISOString(),
+    beforeDigest, sourceDigest, validationId: validation.id, candidateDigest,
+    nextSession: structuredClone(nextSession),
+  };
+  return { ...payload, recordDigest: digestJson(payload) };
+}
+
+function checkedRecord(value: unknown): OfficeRecoveryRecord {
+  if (!value || typeof value !== 'object') throw new Error('IMPORT_RECOVERY_INVALID');
+  const record = value as OfficeRecoveryRecord;
+  const { recordDigest, ...payload } = record;
+  if (record.version !== 1 || typeof record.id !== 'string' || !record.id
+    || typeof record.validationId !== 'string' || !record.validationId
+    || !Number.isFinite(Date.parse(record.createdAt))
+    || (record.beforeDigest !== null && !isDigest(record.beforeDigest))
+    || !isDigest(record.sourceDigest) || !isDigest(record.candidateDigest)
+    || !isDigest(recordDigest) || digestJson(payload) !== recordDigest) {
+    throw new Error('IMPORT_RECOVERY_INVALID');
+  }
+  assertCandidateSession(record.nextSession, record.candidateDigest);
+  return record;
+}
+
+export type OfficeRecoveryOperation =
+  | { kind: 'baseline' }
+  | { kind: 'inspect' }
+  | { kind: 'prepare'; record: OfficeRecoveryRecord }
+  | { kind: 'commit'; id: string; recordDigest: string }
+  | { kind: 'discard'; id: string; recordDigest: string }
+  | { kind: 'rollback-commit'; expectedDigest: string; previousSession: OfficeRecoverySession | null };
+export type OfficeRecoveryDecision =
+  | { kind: 'baseline'; digest: string | null }
+  | { kind: 'empty' }
+  | { kind: 'pending'; id: string; recordDigest: string; stale: boolean }
+  | { kind: 'prepare'; record: OfficeRecoveryRecord }
+  | { kind: 'commit'; session: OfficeRecoverySession }
+  | { kind: 'discard' }
+  | { kind: 'rollback-commit'; session: OfficeRecoverySession | null };
+
+/** Pure decision for a single storage transaction. The caller must read both
+ * keys and execute the returned writes in that same readwrite transaction.
+ * Discard never restores an old snapshot over a newer autosave. */
+export function decideOfficeRecovery(
+  persistedSession: unknown, persistedJournal: unknown, operation: OfficeRecoveryOperation,
+): OfficeRecoveryDecision {
+  // Compensation is a local CAS, never unconditional restoration. A new
+  // pending transaction or changed last-session blocks compensation.
+  if (operation.kind === 'rollback-commit') {
+    if (persistedJournal != null || !isDigest(operation.expectedDigest)
+      || recoverySessionDigest(persistedSession) !== operation.expectedDigest) {
+      throw new Error('IMPORT_RECOVERY_ROLLBACK_CONFLICT');
+    }
+    return { kind: 'rollback-commit', session: operation.previousSession };
+  }
+  if (operation.kind === 'baseline') return { kind: 'baseline', digest: recoverySessionDigest(persistedSession) };
+  if (operation.kind === 'prepare') {
+    if (persistedJournal != null) throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
+    const record = checkedRecord(operation.record);
+    if (recoverySessionDigest(persistedSession) !== record.beforeDigest) throw new Error('IMPORT_RECOVERY_STALE');
+    if ((persistedSession as { manuscript?: { id?: string } } | null | undefined)?.manuscript?.id === record.nextSession.manuscript.id) {
+      throw new Error('IMPORT_RECOVERY_NEW_COPY_REQUIRED');
+    }
+    return { kind: 'prepare', record };
+  }
+  if (persistedJournal == null) {
+    if (operation.kind === 'inspect') return { kind: 'empty' };
+    throw new Error('IMPORT_RECOVERY_NOT_PENDING');
+  }
+  const record = checkedRecord(persistedJournal);
+  if (operation.kind === 'inspect') {
+    return { kind: 'pending', id: record.id, recordDigest: record.recordDigest,
+      stale: recoverySessionDigest(persistedSession) !== record.beforeDigest };
+  }
+  if (operation.id !== record.id || operation.recordDigest !== record.recordDigest) {
+    throw new Error('IMPORT_RECOVERY_TOKEN_MISMATCH');
+  }
+  if (operation.kind === 'discard') return { kind: 'discard' };
+  if (recoverySessionDigest(persistedSession) !== record.beforeDigest) throw new Error('IMPORT_RECOVERY_STALE');
+  return { kind: 'commit', session: record.nextSession };
+}
