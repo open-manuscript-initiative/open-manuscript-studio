@@ -21,7 +21,7 @@ import { executeValidationChecks, isValidationReportCurrent } from '../src/model
 import { validateStudioManuscript } from '../src/services/manuscriptValidation.ts';
 import { buildWorkingStateReviewReport, currentWorkingStateReviewSubject, workingStateReviewManifest, type WorkingStateReviewReport } from '../src/services/workingStateReviewReport.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
-import { currentOfficeWorkspace } from '../src/app/docxImportActions.ts';
+import { currentOfficeWorkspace, commitReviewedOfficeImportInMemory } from '../src/app/docxImportActions.ts';
 import { confirmReviewedOfficeImport } from '../src/app/useReviewedOfficeConfirmation.ts';
 import { createOfficeRecoveryRecord, decideOfficeRecovery, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
 import { executeOfficeRecoveryTransaction, buildOfficeRecoverySession } from '../src/app/lastSessionPersistence.ts';
@@ -747,12 +747,13 @@ test('shared Office confirmation installs the exact validated candidate and bind
   try {
     const base = currentOfficeWorkspace();
     const receipt = await reviewedApplicationFixture();
-    const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+    const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal, commitReviewedOfficeImportInMemory);
     assert.ok(result?.status === 'committed');
     const installed = useStudioStore.getState().manuscript;
     assert.equal(installed.id, result.id);
     assert.notEqual(installed.id, base.manuscript.id);
     assert.equal(result.report.status, 'completed-with-loss');
+    assert.equal(result.report.localPersistence?.status, 'memory-only');
     assert.equal(result.report.output?.digest, digestBytes(new TextEncoder().encode(JSON.stringify(installed))));
     assert.ok(result.report.workingValidation);
     assert.equal(isValidationReportCurrent(installed, result.report.workingValidation), true);
@@ -766,7 +767,7 @@ test('shared Office confirmation installs the exact validated candidate and bind
 test('shared Office confirmation retains invalid findings without replacing the open manuscript', async () => {
   const base = currentOfficeWorkspace();
   const receipt = await reviewedApplicationFixture('!');
-  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal, commitReviewedOfficeImportInMemory);
   assert.ok(result?.status === 'failed');
   assert.equal(result.report.status, 'failed');
   assert.equal(result.report.output, undefined);
@@ -782,7 +783,7 @@ test('shared Office confirmation ignores cancellation before the workspace write
   const base = currentOfficeWorkspace();
   const receipt = await reviewedApplicationFixture();
   const controller = new AbortController();
-  const pending = confirmReviewedOfficeImport(receipt, reviewedOptions, base, controller.signal);
+  const pending = confirmReviewedOfficeImport(receipt, reviewedOptions, base, controller.signal, commitReviewedOfficeImportInMemory);
   setTimeout(() => controller.abort(), 0);
   assert.equal(await pending, null);
   assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
@@ -1000,4 +1001,102 @@ test('prospective Office recovery preserves desktop tabs and pending outgoing ed
   assert.notEqual(snapshot.manuscript, candidate);
   assert.throws(() => buildOfficeRecoverySession(current, desktop, other), /IMPORT_RECOVERY_NEW_COPY_REQUIRED/);
   assert.equal(buildOfficeRecoverySession(current, null, candidate).desktopSession, null);
+});
+
+test('compensating rollback never overwrites a newer persisted session or another pending journal', async () => {
+  const { after, record } = await officeRecoveryFixture();
+  const previous = { ...after, manuscript: createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Prior' }), desktopSession: null };
+  const expectedDigest = recoverySessionDigest(after)!;
+  const operation = { kind: 'rollback-commit' as const, expectedDigest, previousSession: previous };
+  assert.deepEqual(decideOfficeRecovery(after, undefined, operation), { kind: 'rollback-commit', session: previous });
+  assert.deepEqual(decideOfficeRecovery(after, undefined, { ...operation, previousSession: null }), { kind: 'rollback-commit', session: null });
+  const newer = structuredClone(after);
+  newer.savedAt = '2026-12-01T10:30:00.000Z';
+  assert.throws(() => decideOfficeRecovery(newer, undefined, operation), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+  assert.throws(() => decideOfficeRecovery(after, record, operation), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+});
+
+test('default Office confirmation requires durable storage and never silently falls back to memory', async () => {
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture();
+  assert.equal(typeof indexedDB, 'undefined');
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+  assert.ok(result?.status === 'failed');
+  assert.equal(result.report.output, undefined);
+  assert.equal(result.report.localPersistence, undefined);
+  assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+});
+
+test('durable confirmation installs after transaction completion and compensates late cancellation', async (t) => {
+  const priorStore = useStudioStore.getState();
+  const previousGlobal = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const data = new Map<string, unknown>();
+  let beforeCommitNotification: (() => void) | undefined;
+  let storageCommitted = false;
+  const db = {
+    transaction() {
+      const mutations: (() => void)[] = [];
+      let aborted = false, notified = false, commitQueued = false;
+      const tx = {
+        oncomplete: () => {}, onabort: () => {}, error: null,
+        abort() { aborted = true; queueMicrotask(() => tx.onabort()); },
+        objectStore: () => ({
+          get(key: string) {
+            const request = { result: structuredClone(data.get(key)), onsuccess: () => {} };
+            queueMicrotask(() => request.onsuccess());
+            return request;
+          },
+          put(value: unknown, key: string) {
+            const captured = structuredClone(value);
+            mutations.push(() => { data.set(key, captured); });
+          },
+          delete(key: string) {
+            if (key === 'office-import-recovery-v1' && mutations.length) commitQueued = true;
+            mutations.push(() => { data.delete(key); });
+          },
+        }),
+      };
+      // The mock commits only after request callbacks have queued all writes.
+      setTimeout(() => {
+        if (aborted || notified) return;
+        notified = true;
+        for (const mutate of mutations) mutate();
+        if (commitQueued) {
+          storageCommitted = true;
+          beforeCommitNotification?.();
+        }
+        tx.oncomplete();
+      }, 0);
+      return tx;
+    },
+  };
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
+    open() { const request = { result: db, onsuccess: () => {} }; queueMicrotask(() => request.onsuccess()); return request; },
+  } });
+  t.after(() => {
+    useStudioStore.setState(priorStore);
+    if (previousGlobal) Object.defineProperty(globalThis, 'indexedDB', previousGlobal);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+  const original = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Before import' });
+  useStudioStore.getState().loadManuscript(original);
+  const base = currentOfficeWorkspace();
+  const receipt = await reviewedApplicationFixture();
+  beforeCommitNotification = () => assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
+  const result = await confirmReviewedOfficeImport(receipt, reviewedOptions, base, new AbortController().signal);
+  assert.ok(result?.status === 'committed');
+  assert.equal(storageCommitted, true);
+  assert.equal(result.report.localPersistence?.status, 'session-committed');
+  assert.ok(result.report.localPersistence?.transactionId);
+  assert.equal(data.has('office-import-recovery-v1'), false);
+  assert.deepEqual((data.get('last-session') as OfficeRecoverySession).manuscript, currentOfficeWorkspace().manuscript);
+  const secondBase = currentOfficeWorkspace();
+  const second = await reviewedApplicationFixture();
+  const controller = new AbortController();
+  beforeCommitNotification = () => controller.abort();
+  const cancelled = await confirmReviewedOfficeImport(second, reviewedOptions, secondBase, controller.signal);
+  assert.equal(cancelled, null);
+  assert.equal(currentOfficeWorkspace().manuscript, secondBase.manuscript);
+  assert.deepEqual((data.get('last-session') as OfficeRecoverySession).manuscript, secondBase.manuscript);
+  assert.equal(data.has('office-import-recovery-v1'), false);
 });
