@@ -40,7 +40,8 @@ test('explicit startup recovery installs a revalidated new copy only after stora
           },
         }),
       };
-      queueMicrotask(() => {
+      // IndexedDB completion follows the queued request callbacks and writes.
+      setTimeout(() => {
         if (aborted) return;
         for (const write of writes) write();
         if (journalDeleted && sessionWritten) {
@@ -48,7 +49,7 @@ test('explicit startup recovery installs a revalidated new copy only after stora
           committed = true;
         }
         tx.oncomplete();
-      });
+      }, 0);
       return tx;
     },
   };
