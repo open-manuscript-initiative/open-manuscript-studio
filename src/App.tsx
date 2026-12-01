@@ -61,6 +61,7 @@ import { OjsIssueReimportReview } from './components/OjsIssueReimportReview';
 import { MobileLayout } from './mobile/navigation/MobileLayout';
 import { isMobileStudio } from './mobile/platform/platform';
 import { connectAndroidDocumentOpening } from './services/androidDocumentOpening';
+import { exchangeCopy } from './i18n/exchange';
 import { ExchangeReportView } from './components/ExchangeReportView';
 import { consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from './services/exchangeSession';
 import type { DocumentImportMode } from './model/documentImportMode';
@@ -497,7 +498,7 @@ function StudioApplication() {
           onConfirm={() => {
             try {
               if (androidImportBase.current !== useStudioStore.getState().manuscript) {
-                throw new Error('The active manuscript changed while importing the Word document.');
+                throw new Error(exchangeCopy(locale).changed);
               }
               const approvedPlan = consumeOfficeImportReview(androidDocxReceipt);
               const id = applyDocxImportPlan(approvedPlan, {
@@ -511,7 +512,7 @@ function StudioApplication() {
               setMenuOpen(false);
               setAndroidDocxReceipt(null);
             } catch (error) {
-              setLocalOpenError(error instanceof Error ? error.message : String(error));
+              setLocalOpenError(error instanceof Error && error.message === 'IMPORT_REVIEW_INVALID' ? exchangeCopy(locale).invalidReview : error instanceof Error ? error.message : String(error));
             }
           }}
         />
