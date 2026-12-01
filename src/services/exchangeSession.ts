@@ -14,6 +14,43 @@ export interface OfficeImportReceipt {
   plan: DocxManuscriptImportPlan;
   report: ExchangeReport;
 }
+// The receipt is an application-local review handle, not an authenticated
+// SPEC-340 wire decision. Never accept a reconstructed or replayed handle.
+interface OfficeReviewBinding {
+  original: File;
+  candidateDigest: string;
+  reportDigest: string;
+  consumed: boolean;
+}
+const officeReviewBindings = new WeakMap<OfficeImportReceipt, OfficeReviewBinding>();
+function digestReviewValue(value: unknown): string {
+  return digestBytes(new TextEncoder().encode(JSON.stringify(value)));
+}
+
+/** Synchronous last check immediately before the host's create-copy action.
+ *  The caller must separately check the current workspace and permissions.
+ *  No existing document or original source file may be overwritten here.
+ */
+export function consumeOfficeImportReview(receipt: OfficeImportReceipt): DocxManuscriptImportPlan {
+  const binding = officeReviewBindings.get(receipt);
+  if (!binding || binding.consumed || receipt.original !== binding.original ||
+    receipt.report.status !== 'prepared' ||
+    receipt.report.events.some((event) => event.severity === 'error') ||
+    digestReviewValue(receipt.plan) !== binding.candidateDigest ||
+    digestReviewValue(receipt.report) !== binding.reportDigest) {
+    throw new Error('IMPORT_REVIEW_INVALID');
+  }
+  // Consume before returning, including when a subsequent host action fails.
+  // Retrying requires a fresh preparation and review.
+  binding.consumed = true;
+  return receipt.plan;
+}
+
+export function cancelOfficeImportReview(receipt: OfficeImportReceipt): void {
+  const binding = officeReviewBindings.get(receipt);
+  if (binding) binding.consumed = true;
+}
+
 export class OfficeImportPreparationError extends Error {
   readonly report: ExchangeReport;
   readonly original: File;
@@ -71,7 +108,22 @@ export async function prepareOfficeImport(
     disposition: 'unknown' as const, sourceLocator: warning.sourcePart ?? '/', feature: warning.code,
     consequence: warning.message })));
   report.validation = { status: 'not-run', scope: 'Adapter parsing passed; OMI-SPEC-180 manuscript validation has not run.' };
-  return { original: file, plan, report };
+  // Bind the exact JSON representation used by the Studio import adapter,
+  // not a portable OMI manuscript or an independently validated candidate.
+  const receipt = { original: file, plan, report };
+  try {
+    const candidateDigest = digestReviewValue(plan);
+    report.preparedCandidate = { digest: candidateDigest, representation: 'studio-import-plan-json' };
+    officeReviewBindings.set(receipt, {
+      original: file, candidateDigest, reportDigest: digestReviewValue(report), consumed: false,
+    });
+  } catch {
+    throw new OfficeImportPreparationError({ ...report, status: 'failed', events: [...report.events, {
+      code: 'INVALID_IMPORT_CANDIDATE', severity: 'error', disposition: 'unverifiable',
+      sourceLocator: '/', feature: 'source-mapping', consequence: 'The prepared candidate cannot be bound to a review.',
+    }] }, file);
+  }
+  return receipt;
 }
 export async function reportExportArtifact(report: ExchangeReport, artifact: Blob): Promise<ExchangeReport> {
   const buffer = await artifact.arrayBuffer();
