@@ -911,11 +911,15 @@ test('full line geometry leaves space for a footnote at a page boundary', () => 
 test('live facing-page pagination retains stable block projections and coalesces updates', () => {
   assert.ok(documentCanvas.includes('publicationEditorBlockSelector(child, index)'));
   assert.ok(documentCanvas.includes('element.dataset.blockId'));
-  assert.ok(documentCanvas.includes('if (measuring) { pending = true; return; }'));
+  assert.ok(documentCanvas.includes('if (measuring) { pending = true; pendingReason = reason; return; }'));
   assert.ok(documentCanvas.includes('if (queued) return;'));
   assert.ok(documentCanvas.includes('if (structureChanged) { structureVersion += 1; updateProvisionalProjection(); }'));
   assert.ok(documentCanvas.includes('const paginationDebounceMs = document.nodeCount'));
   assert.ok(documentCanvas.includes('measuredNotes.delete(measuredNote)'));
+  assert.ok(documentCanvas.includes('!(facingPages && uniformProjectionWidth) && !projected && !contentHadProjection'));
+  assert.ok(documentCanvas.includes('target.getAttribute(record.attributeName) === record.oldValue'));
+  assert.ok(documentCanvas.includes('item.element === measuredFlowElements[index]'));
+  assert.ok(documentCanvas.includes("content.dataset.publicationLayoutTrigger = reason"));
 });
 
 test('front-matter autosizing does not reschedule pagination on unrelated renders', () => {
