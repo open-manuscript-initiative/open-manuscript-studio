@@ -141,7 +141,22 @@ function checkedRecord(value: unknown): OfficeRecoveryRecord {
   return record;
 }
 
+/** Optimistic generation for both shared IndexedDB keys. A runtime may advance
+ * only from the generation it actually observed or wrote. */
+export interface SessionStorageGeneration { sessionDigest: string | null; journalDigest: string | null }
+export function sessionStorageGeneration(session: unknown, journal: unknown): SessionStorageGeneration {
+  return { sessionDigest: recoverySessionDigest(session), journalDigest: recoverySessionDigest(journal) };
+}
+export function assertSessionStorageGeneration(session: unknown, journal: unknown, expected: SessionStorageGeneration): void {
+  const actual = sessionStorageGeneration(session, journal);
+  if (actual.sessionDigest !== expected.sessionDigest || actual.journalDigest !== expected.journalDigest) {
+    throw new Error('SESSION_STORAGE_CONFLICT');
+  }
+}
+
 export type OfficeRecoveryOperation =
+  | { kind: 'save-session'; expected: SessionStorageGeneration; session: OfficeRecoverySession }
+  | { kind: 'clear-session'; expected: SessionStorageGeneration }
   | { kind: 'baseline' }
   | { kind: 'inspect' }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
@@ -151,6 +166,8 @@ export type OfficeRecoveryOperation =
   | { kind: 'rollback-commit'; expectedDigest: string; previousSession: OfficeRecoverySession | null }
   | { kind: 'restore-pending'; record: OfficeRecoveryRecord; previousSession: unknown; expectedDigest?: string };
 export type OfficeRecoveryDecision =
+  | { kind: 'save-session'; session: OfficeRecoverySession }
+  | { kind: 'clear-session' }
   | { kind: 'baseline'; digest: string | null }
   | { kind: 'empty' }
   | { kind: 'pending'; id: string; recordDigest: string; stale: boolean }
@@ -167,6 +184,10 @@ export type OfficeRecoveryDecision =
 export function decideOfficeRecovery(
   persistedSession: unknown, persistedJournal: unknown, operation: OfficeRecoveryOperation,
 ): OfficeRecoveryDecision {
+  if (operation.kind === 'save-session' || operation.kind === 'clear-session') {
+    assertSessionStorageGeneration(persistedSession, persistedJournal, operation.expected);
+    return operation.kind === 'save-session' ? { kind: 'save-session', session: operation.session } : { kind: 'clear-session' };
+  }
   // Compensation is a local CAS, never unconditional restoration. A new
   // pending transaction or changed last-session blocks compensation.
   if (operation.kind === 'restore-pending') {
