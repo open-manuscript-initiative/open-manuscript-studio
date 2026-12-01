@@ -85,15 +85,17 @@ export function useReviewedOfficeConfirmation() {
     active.current = controller;
     setBusy(true);
     let result: ConfirmationResult | null;
+    let stillActive = false;
     try {
       result = await confirmReviewedOfficeImport(receipt, options, base, controller.signal);
     } finally {
-      if (active.current === controller) {
+      stillActive = active.current === controller;
+      if (stillActive) {
         active.current = null;
         setBusy(false);
       }
     }
-    if (result && (!controller.signal.aborted || result.report.localPersistence?.status === 'uncertain')) onResult(result);
+    if (stillActive && result && !controller.signal.aborted) onResult(result);
   }
   return { busy, cancel, confirm };
 }
