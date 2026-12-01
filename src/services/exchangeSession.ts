@@ -142,11 +142,14 @@ export async function beginExportReport(format: ExchangeFormat, source: string):
 /** Application-owned report lifecycle; UI adapters own notices and file delivery. */
 export class ExportExchangeSession {
   private report: ExchangeReport;
+  private phase: 'preparing' | 'inspecting' | 'ready' | 'delivering' | 'terminal' = 'preparing';
+  private candidate: Blob | null = null;
   private constructor(report: ExchangeReport) { this.report = report; }
   static async begin(format: ExchangeFormat, source: string): Promise<ExportExchangeSession> {
     return new ExportExchangeSession(await beginExportReport(format, source));
   }
   recordAdapterDiagnostics(result: unknown): void {
+    if (this.phase !== 'preparing') throw new Error('EXPORT_SESSION_CLOSED');
     if (result && typeof result === 'object' && 'metadataConversion' in result && Array.isArray(result.metadataConversion)) {
       const observations = result.metadataConversion.filter((item) => item && typeof item === 'object'
         && ['preserved', 'normalized', 'omitted', 'unverified'].includes(item.disposition)
@@ -160,16 +163,52 @@ export class ExportExchangeSession {
         sourceLocator: '/', feature: `${this.report.mapping.target}-mapping`, consequence: message,
       }))] };
   }
-  async inspectArtifact(blob: Blob): Promise<void> {
-    this.report = await reportExportArtifact(this.report, blob);
-    if (this.report.status === 'failed') throw new Error('OUTPUT_INVALID');
+  async inspectArtifact(blob: Blob): Promise<Blob> {
+    if (this.phase !== 'preparing') throw new Error('EXPORT_SESSION_CLOSED');
+    this.phase = 'inspecting';
+    try {
+      // Snapshot the native immutable Blob once. Slicing preserves bytes and
+      // avoids another full byte-array allocation for large publications.
+      const candidate = Blob.prototype.slice.call(blob, 0, undefined, blob.type);
+      this.report = await reportExportArtifact(this.report, candidate);
+      if (this.report.status === 'failed') throw new Error('OUTPUT_INVALID');
+      this.candidate = candidate;
+      this.phase = 'ready';
+      return candidate;
+    } catch (error) {
+      this.fail();
+      throw error;
+    }
   }
-  finishDelivery(saved: boolean): ExchangeReport {
-    if (this.report.status !== 'completed-with-loss') throw new Error('OUTPUT_NOT_INSPECTED');
-    this.report = { ...this.report, status: saved ? this.report.status : 'cancelled' };
-    return structuredClone(this.report);
+
+  /** Invoke only the trusted delivery port with the exact inspected Blob.
+   * In web builds the callback starts synchronously inside the user gesture.
+   * Browser handoff is not proof of durable storage on the user's device.
+   */
+  async deliverArtifact<T extends { saved: boolean }>(
+    deliver: (candidate: Blob) => T | Promise<T>,
+  ): Promise<{ delivery: T; report: ExchangeReport }> {
+    if (this.phase !== 'ready' || !this.candidate) throw new Error('OUTPUT_NOT_INSPECTED');
+    this.phase = 'delivering';
+    const candidate = this.candidate;
+    try {
+      const delivery = await deliver(candidate);
+      if (!delivery || typeof delivery.saved !== 'boolean') throw new Error('INVALID_DELIVERY_RESULT');
+      if (this.phase !== 'delivering') throw new Error('EXPORT_SESSION_CLOSED');
+      this.report = { ...this.report, status: delivery.saved ? 'completed-with-loss' : 'cancelled' };
+      this.phase = 'terminal';
+      this.candidate = null;
+      return { delivery, report: structuredClone(this.report) };
+    } catch (error) {
+      this.fail();
+      throw error;
+    }
   }
+
   fail(): ExchangeReport {
+    if (this.phase === 'terminal') return structuredClone(this.report);
+    this.phase = 'terminal';
+    this.candidate = null;
     this.report = { ...this.report, status: 'failed', events: [...this.report.events, {
       code: 'EXPORT_EXECUTION_FAILED', severity: 'error', disposition: 'unverifiable',
       sourceLocator: '/', feature: 'output', consequence: 'Artifact generation or delivery failed; the source remains available.',
