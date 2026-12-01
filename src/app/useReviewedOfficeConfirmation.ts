@@ -19,7 +19,7 @@ export async function confirmReviewedOfficeImport(
   const sourceReport = structuredClone(receipt.report);
   let staged: StagedOfficeImport | undefined;
   try {
-    const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const yieldToUi = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
     await yieldToUi();
     if (signal.aborted) return null;
     const current = currentOfficeWorkspace();
