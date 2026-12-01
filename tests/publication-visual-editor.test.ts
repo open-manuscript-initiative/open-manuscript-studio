@@ -995,3 +995,13 @@ test('pagination ignores ProseMirror caret separators while preserving authored 
   assert.ok(tabs.indexOf('if (!tabs.length) return;') < tabs.indexOf('const rootRect = root.getBoundingClientRect()'));
   assert.ok(tabs.includes('if (tab.style.width !== nextWidth) tab.style.width = nextWidth;'));
 });
+
+test('medium-long publications use worker pagination and retain measured plain-text geometry', () => {
+  const canvas = readFileSync(new URL('../src/components/PublicationDocumentCanvas.tsx', import.meta.url), 'utf8');
+  assert.match(canvas, /const LARGE_PUBLICATION_DOCUMENT_NODE_COUNT = 256;/);
+  assert.match(canvas, /worker\?\.available && measuredBlocks\.length > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT/);
+  assert.ok(canvas.includes('if (uniformProjectionWidth && target === measuredEditor'));
+  assert.ok(canvas.includes('if (uniformProjectionWidth && block && content.contains(block)'));
+  assert.ok(canvas.includes("span.omi-publication-flow-break, img.ProseMirror-separator"));
+  assert.ok(canvas.includes('textCharacterTop(range, textNode, middle)'));
+});
