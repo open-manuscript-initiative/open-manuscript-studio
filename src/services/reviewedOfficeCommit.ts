@@ -2,6 +2,7 @@ import type { OmiManuscript } from '../types/omi';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 import { consumeOfficeImportReview, type OfficeImportReceipt } from './exchangeSession';
 import { validateStudioManuscript } from './manuscriptValidation';
+import { buildWorkingStateReviewReport, type WorkingStateReviewReport } from './workingStateReviewReport';
 import { fingerprintValidationSubject, isValidationReportCurrent, type ValidationReport, type ValidationSubject } from '../model/validation';
 
 /** Application-local staged transaction. The handle exposes findings, never the
@@ -11,6 +12,7 @@ export interface StagedOfficeImport {
   readonly sourceDigest: string;
   readonly preparedPlanDigest: string;
   readonly validation: ValidationReport;
+  readonly review: WorkingStateReviewReport;
 }
 export interface OfficeImportWorkspace {
   manuscript: OmiManuscript;
@@ -21,6 +23,7 @@ interface Binding {
   subject: ValidationSubject;
   candidate: OmiManuscript;
   validation: ValidationReport;
+  review: WorkingStateReviewReport;
 }
 const staged = new WeakMap<StagedOfficeImport, Binding>();
 
@@ -41,10 +44,11 @@ export async function stageOfficeImportCommit(
   const candidate = structuredClone(build(structuredClone(plan), structuredClone(base.manuscript)));
   if (!candidate.id || candidate.id === base.manuscript.id) throw new Error('IMPORT_NEW_COPY_REQUIRED');
   const validation = await validateStudioManuscript(candidate, { profile: 'authoring', yieldBetweenChecks });
+  const review = buildWorkingStateReviewReport(validation);
   const handle: StagedOfficeImport = {
-    original: receipt.original, sourceDigest, preparedPlanDigest, validation: structuredClone(validation),
+    original: receipt.original, sourceDigest, preparedPlanDigest, validation: structuredClone(validation), review: structuredClone(review),
   };
-  staged.set(handle, { base: capturedBase, subject, candidate, validation });
+  staged.set(handle, { base: capturedBase, subject, candidate, validation, review });
   return handle;
 }
 
@@ -55,7 +59,7 @@ export async function stageOfficeImportCommit(
 export function commitStagedOfficeImport(
   handle: StagedOfficeImport,
   current: OfficeImportWorkspace,
-  loadNewCopy: (candidate: OmiManuscript, validation: ValidationReport) => void,
+  loadNewCopy: (candidate: OmiManuscript, validation: ValidationReport, review: WorkingStateReviewReport) => void,
 ): string {
   const binding = staged.get(handle);
   if (!binding) throw new Error('IMPORT_STAGE_INVALID');
@@ -73,7 +77,7 @@ export function commitStagedOfficeImport(
     throw new Error('IMPORT_WORKING_STATE_NOT_VALIDATED');
   }
   const id = binding.candidate.id;
-  loadNewCopy(structuredClone(binding.candidate), structuredClone(binding.validation));
+  loadNewCopy(structuredClone(binding.candidate), structuredClone(binding.validation), structuredClone(binding.review));
   return id;
 }
 
