@@ -1,6 +1,7 @@
 import { canonicalExchangeReadiness, type CanonicalExchangeReadiness } from './canonicalExchangeReadiness';
 import { resolveStudioExchangeAdapter, type StudioExchangeAdapter } from './exchangeAdapterRegistry';
 import { sha256HexSync } from './stateDigest';
+import type { AdapterLossObservation } from './structuredExchangeLoss';
 import type { MetadataConversionObservation } from './metadataConversion';
 
 /** Studio-owned vocabulary for the Draft; not a canonical OMI wire schema. */
@@ -67,6 +68,7 @@ export interface ExchangeReport {
   roundTrip: 'not-assessed';
   events: ExchangeEvent[];
   metadataConversion?: MetadataConversionObservation[];
+  adapterLossObservations?: AdapterLossObservation[];
   validation: { status: 'not-run' | 'passed' | 'failed'; scope: string; evidenceId?: string };
   confidentiality: { policy: 'existing-adapter-policy'; reviewIdentities: 'not-assessed'; credentials: 'not-part-of-report' };
 }
