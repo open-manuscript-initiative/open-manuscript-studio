@@ -522,6 +522,7 @@ export function PublicationDocumentCanvas({
     let measuring = false;
     let queued = false;
     let pending = false;
+    let pendingReason = 'pending';
     let fontsPrepared = false;
     let structureVersion = 0;
     // Keep the last completed projection for unchanged block IDs. A newly
@@ -561,6 +562,8 @@ export function PublicationDocumentCanvas({
     const dirtyBlocks = new WeakSet<HTMLElement>();
     const measuredPlainText = new WeakMap<HTMLElement, string>();
     let uniformProjectionWidth = false;
+    let measuredFlowElements: HTMLElement[] = [];
+    let measuredEditor: HTMLElement | null = null;
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
       if (content.ownerDocument.visibilityState !== 'hidden') return;
@@ -570,7 +573,7 @@ export function PublicationDocumentCanvas({
     content.ownerDocument.addEventListener('visibilitychange', visibilityChanged);
     const finish = () => {
       measuring = false;
-      if (pending && !cancelled) { pending = false; schedule(); }
+      if (pending && !cancelled) { pending = false; schedule(pendingReason); }
     };
     const update = () => {
       queued = false;
@@ -578,6 +581,8 @@ export function PublicationDocumentCanvas({
       measuring = true;
       const version = structureVersion;
       const flow = collectPublicationFlowElements(content);
+      measuredFlowElements = flow.map(item => item.element);
+      measuredEditor = content.querySelector<HTMLElement>('.omi-continuous-tiptap-editor');
       const noteElements = Array.from(
         noteMeasureRef.current?.querySelectorAll<HTMLElement>('[data-publication-note-id]') ?? [],
       );
@@ -891,13 +896,15 @@ export function PublicationDocumentCanvas({
 
       measureNotesChunk();
     };
-    const schedule = () => {
+    const schedule = (reason = 'initial-fonts') => {
       if (cancelled || !fontsPrepared) return;
       // Do not repeatedly cancel an in-flight chunk or postpone the next frame
       // during typing. Finish this pass, then process accumulated edits.
-      if (measuring) { pending = true; return; }
+      if (measuring) { pending = true; pendingReason = reason; return; }
       if (queued) return;
       queued = true;
+      // A bounded, content-free diagnostic for browser smoke tests and support.
+      content.dataset.publicationLayoutTrigger = reason;
       if (paginationDebounceMs > 0) {
         scheduleTimer = setTimeout(() => {
           scheduleTimer = null;
@@ -922,6 +929,7 @@ export function PublicationDocumentCanvas({
       ? null
       : new ResizeObserver(entries => {
         let changed = false;
+        let reason = 'resize';
         for (const entry of entries) {
           if (entry.target !== content) {
             const { width, height } = entry.contentRect;
@@ -935,6 +943,7 @@ export function PublicationDocumentCanvas({
               if (block) dirtyBlocks.add(block);
             }
             changed = true;
+            reason = observedMedia.has(entry.target) ? 'media-resize' : entry.target === frontMatter ? 'front-matter-resize' : 'notes-resize';
             continue;
           }
           const { width, height } = entry.contentRect;
@@ -943,14 +952,19 @@ export function PublicationDocumentCanvas({
           // change to our own projection. The authored mutation, media, front
           // matter and note observers continue to handle independent changes.
           const widthChanged = contentWidthSeen === undefined || Math.abs(width - contentWidthSeen) >= 0.01;
-          const naturalHeightChanged = !projected && !contentHadProjection
+          // For a uniform-width facing spread, aggregate height is a derived
+          // projection, not an independent input: continuation widgets may be
+          // removed and reinserted between observer deliveries. Authored DOM,
+          // front matter, media, notes, width and font changes are observed
+          // independently. Keep the conservative height path for mixed widths.
+          const naturalHeightChanged = !(facingPages && uniformProjectionWidth) && !projected && !contentHadProjection
             && (contentHeightSeen === undefined || Math.abs(height - contentHeightSeen) >= 0.01);
-          if (widthChanged || naturalHeightChanged) changed = true;
+          if (widthChanged || naturalHeightChanged) { changed = true; reason = widthChanged ? 'content-width' : 'content-height'; }
           contentWidthSeen = width;
           contentHeightSeen = height;
           contentHadProjection = projected;
         }
-        if (changed) schedule();
+        if (changed) schedule(reason);
       });
     const syncObservedMedia = () => {
       if (!resizeObserver) return;
@@ -971,7 +985,7 @@ export function PublicationDocumentCanvas({
       // Font metrics can change line breaks without changing a block's width.
       measuredLines = new WeakMap();
       measuredNotes = new WeakMap();
-      schedule();
+      schedule('font-metrics');
     };
     fonts?.addEventListener('loadingdone', fontsLoaded);
     const mutationObserver = typeof MutationObserver === 'undefined'
@@ -979,12 +993,19 @@ export function PublicationDocumentCanvas({
       : new MutationObserver((records) => {
           let changed = false;
           let structureChanged = false;
+          let reason = 'authored-dom';
+          let sameFlow: boolean | undefined;
           const plainTextChecks = new Map<HTMLElement, boolean>();
           for (const record of records) {
             const target = record.target instanceof Element
               ? record.target
               : record.target.parentElement;
             if (target?.closest('.omi-publication-flow-break')) continue;
+            // DOM APIs may emit records for writes of an identical value.
+            // Compare against the delivered final value, not just its type.
+            if (record.type === 'attributes' && target && record.attributeName
+              && target.getAttribute(record.attributeName) === record.oldValue) continue;
+            if (record.type === 'characterData' && record.target.nodeValue === record.oldValue) continue;
             // Continuation offsets are emitted by the pagination engine, not
             // authored formatting. Their style writes must not dirty line caches.
             if (record.type === 'attributes' && record.attributeName === 'style'
@@ -997,6 +1018,17 @@ export function PublicationDocumentCanvas({
             if (changedNodes.length > 0 && changedNodes.every((node) => (
               node instanceof HTMLElement && node.matches('.omi-publication-flow-break')
             ))) continue;
+            // Reparenting existing top-level editor children without changing
+            // their final identity or order is not a structural edit. Actual
+            // insertions/deletions and all descendant mutations still count.
+            if (facingPages && uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
+              && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowElements.includes(node))) {
+              if (sameFlow === undefined) {
+                const next = collectPublicationFlowElements(content);
+                sameFlow = next.length === measuredFlowElements.length && next.every((item, index) => item.element === measuredFlowElements[index]);
+              }
+              if (sameFlow) continue;
+            }
             const block = target?.closest<HTMLElement>('[data-block-id]');
             // ProseMirror may split or join text nodes when it inserts/removes
             // a page continuation span. Those childList/characterData records
@@ -1015,7 +1047,7 @@ export function PublicationDocumentCanvas({
             }
             changed = true;
             const measuredNote = target?.closest<HTMLElement>('[data-publication-note-id]');
-            if (measuredNote && noteMeasureRef.current?.contains(measuredNote)) measuredNotes.delete(measuredNote);
+            if (measuredNote && noteMeasureRef.current?.contains(measuredNote)) { measuredNotes.delete(measuredNote); reason = 'note-dom'; }
             if (target?.matches('.omi-continuous-tiptap-editor') || record.attributeName === 'data-block-id') structureChanged = true;
             if (block && content.contains(block)) dirtyBlocks.add(block);
           }
@@ -1024,13 +1056,15 @@ export function PublicationDocumentCanvas({
             // Newly inserted or removed visual resources can resize after the
             // mutation itself; register their independent geometry sources.
             if (records.some(record => record.type === 'childList')) syncObservedMedia();
-            schedule();
+            schedule(structureChanged ? 'structure-dom' : reason);
           }
         });
     mutationObserver?.observe(content, {
       childList: true,
       characterData: true,
       attributes: true,
+      attributeOldValue: true,
+      characterDataOldValue: true,
       attributeFilter: ['data-block-id', 'data-paragraph-style-id', 'style'],
       subtree: true,
     });
@@ -1038,6 +1072,7 @@ export function PublicationDocumentCanvas({
       mutationObserver?.observe(noteMeasureRef.current, {
         childList: true,
         characterData: true,
+        characterDataOldValue: true,
         subtree: true,
       });
     }
