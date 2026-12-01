@@ -1,3 +1,4 @@
+import { canonicalExchangeReadiness, type CanonicalExchangeReadiness } from './canonicalExchangeReadiness';
 import { resolveStudioExchangeAdapter, type StudioExchangeAdapter } from './exchangeAdapterRegistry';
 import { sha256HexSync } from './stateDigest';
 import type { MetadataConversionObservation } from './metadataConversion';
@@ -58,6 +59,7 @@ export interface ExchangeReport {
   mapping: ExchangeProfile;
   source: { digest: string; bytes: number; retained: boolean };
   output?: { digest: string; bytes: number };
+  canonicalContract?: CanonicalExchangeReadiness;
   preparedCandidate?: { digest: string; representation: 'studio-import-plan-json' };
   status: 'prepared' | 'completed' | 'completed-with-loss' | 'failed' | 'cancelled';
   coverage: 'incomplete';
@@ -74,6 +76,7 @@ export function createExchangeReport(mapping: ExchangeProfile, source: Uint8Arra
     format: 'omi-studio-exchange-report', version: '0.1.0', relatedSpecification: 'OMI-SPEC-340', specVersion: '0.1.0', experimental: true,
     id: crypto.randomUUID(), createdAt: new Date().toISOString(), mapping,
     source: { digest: digestBytes(source), bytes: source.byteLength, retained },
+    canonicalContract: canonicalExchangeReadiness(mapping),
     status: 'prepared', coverage: 'incomplete', lossless: false, roundTrip: 'not-assessed',
     events: [{ code: 'INSPECTION_INCOMPLETE', severity: 'warning', disposition: 'unverifiable', sourceLocator: '/',
       feature: 'feature-inventory', consequence: 'Uninspected features may be lost; zero loss cannot be asserted.' }],
