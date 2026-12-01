@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmanuscript.org/schemas/omi-mapping-profile-0.1.schema.json",
+  "title": "OMI candidate canonical mapping profile",
+  "description": "Unapproved declarative contract; no native converter or conformance claim.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "profile": {
+      "const": "urn:omi:profile:mapping-profile:0.1.0"
+    },
+    "specVersion": {
+      "const": "0.7.0"
+    },
+    "id": {
+      "$ref": "#/$defs/mappingId"
+    },
+    "version": {
+      "$ref": "#/$defs/version"
+    },
+    "status": {
+      "const": "draft"
+    },
+    "operation": {
+      "enum": [
+        "import",
+        "export"
+      ]
+    },
+    "source": {
+      "$ref": "#/$defs/endpoint"
+    },
+    "target": {
+      "$ref": "#/$defs/endpoint"
+    },
+    "canonicalVersion": {
+      "$ref": "#/$defs/version"
+    },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/identifier"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "unsupportedPolicy": {
+      "enum": [
+        "reject",
+        "report",
+        "opaque"
+      ]
+    },
+    "invariants": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "optional": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "required",
+        "optional"
+      ]
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "profile",
+    "specVersion",
+    "id",
+    "version",
+    "status",
+    "operation",
+    "source",
+    "target",
+    "canonicalVersion",
+    "preconditions",
+    "unsupportedPolicy",
+    "invariants",
+    "rules"
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{0,95}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+    },
+    "mappingId": {
+      "type": "string",
+      "pattern": "^urn:omi:mapping:[a-z0-9][a-z0-9:-]{0,127}$"
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "omi",
+            "docx",
+            "odt",
+            "jats",
+            "html",
+            "epub",
+            "idml"
+          ]
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "format",
+        "versions"
+      ]
+    },
+    "construct": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "feature": {
+          "$ref": "#/$defs/identifier"
+        },
+        "sourceConstructs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/construct"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "targetConstructs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/construct"
+          },
+          "maxItems": 32,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "cardinality": {
+          "enum": [
+            "one-to-one",
+            "one-to-many",
+            "many-to-one",
+            "many-to-many",
+            "none"
+          ]
+        },
+        "disposition": {
+          "enum": [
+            "preserved",
+            "normalized",
+            "degraded",
+            "omitted",
+            "opaque",
+            "rejected"
+          ]
+        },
+        "identity": {
+          "enum": [
+            "preserve",
+            "generate",
+            "remap",
+            "none"
+          ]
+        },
+        "order": {
+          "enum": [
+            "preserve",
+            "normalize",
+            "not-applicable"
+          ]
+        },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "transformation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-z][a-z0-9.-]{0,255}$"
+        }
+      },
+      "required": [
+        "id",
+        "feature",
+        "sourceConstructs",
+        "targetConstructs",
+        "cardinality",
+        "disposition",
+        "identity",
+        "order",
+        "invariants",
+        "transformation"
+      ]
+    }
+  }
+}
