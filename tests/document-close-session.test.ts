@@ -18,10 +18,11 @@ test('closing the final web/native document keeps authentication and clears only
   const database = {
     transaction: () => {
       const transaction = {
-        oncomplete: () => {},
+        oncomplete: () => {}, onabort: () => {}, error: null,
+        abort() { queueMicrotask(() => transaction.onabort()); },
         objectStore: () => ({
-          get: () => {
-            const request = { result: undefined, onsuccess: () => {} };
+          get: (key: string) => {
+            const request = { result: key === 'last-session' ? structuredClone(saved) : undefined, onsuccess: () => {} };
             queueMicrotask(() => request.onsuccess()); return request;
           },
           put: (value: unknown) => { saved = value; queueMicrotask(() => transaction.oncomplete()); },
