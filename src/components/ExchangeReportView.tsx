@@ -23,6 +23,11 @@ export function ExchangeReportView({ report, original }: { report: ExchangeRepor
       <ul>{report.events.map((event, index) => <li key={index}><code>{event.code}</code> · {event.disposition}<p>{event.consequence}</p><code>{event.sourceLocator}</code></li>)}</ul>
       <p><code>{report.mapping.id}@{report.mapping.version}</code></p>
       <ul>{report.mapping.limitations.map((limit) => <li key={limit}>{limit}</li>)}</ul>
+      {report.canonicalContract ? <>
+        <p>{copy.canonicalNotRun}</p>
+        <p><code>{report.canonicalContract.contract.specification}@{report.canonicalContract.contract.specVersion}</code></p>
+        <ul>{report.canonicalContract.blockers.map(code => <li key={code}><code>{code}</code></li>)}</ul>
+      </> : null}
     </details>
     <div className="studio-tool-actions">
       <button type="button" className="studio-menu-secondary-action" onClick={() => void save()}>{copy.export}</button>
