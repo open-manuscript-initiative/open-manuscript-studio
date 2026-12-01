@@ -198,8 +198,24 @@ test('damaged Office journal requires confirmation and leaves the previous saved
   expect(await activeManuscriptId(restored)).toBe(fixture.priorId);
 });
 
+/** Reserve a separate-site recovery target before fault injection. Some
+ * headless Chromium/Playwright combinations cannot attach a new recorded
+ * page while a crashed target is still present. The reserved target has not
+ * loaded Studio, its origin storage or any manuscript before the crash. */
+async function reserveRecoveryPage(page: Page): Promise<Page> {
+  const restored = await page.context().newPage();
+  const observerUrl = 'http://recovery-observer.invalid/';
+  await restored.route(observerUrl, route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>Recovery observer</title>',
+  }));
+  await restored.goto(observerUrl);
+  await installMockStudioApi(restored, { authenticated: true });
+  await page.bringToFront();
+  return restored;
+}
+
 /** Kill the Chromium renderer, not merely close or reload its document.
- * Observe the crash event before creating the replacement application page.
+ * Observe the crash event before navigating the reserved recovery page.
  * The browser process and origin's storage partition remain alive. */
 async function crashRenderer(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
@@ -212,7 +228,8 @@ async function crashRenderer(page: Page): Promise<void> {
 }
 
 for (const mode of ['prepared', 'committed-first-open'] as const) {
-  test(`renderer crash after ${mode} storage boundary preserves Office recovery`, async ({ context, page }) => {
+  test(`renderer crash after ${mode} storage boundary preserves Office recovery`, async ({ page }) => {
+    const restored = await reserveRecoveryPage(page);
     await openFixturePage(page);
     const fixture = await seedRecovery(page, mode);
     const expectedBefore = mode === 'prepared'
@@ -220,8 +237,7 @@ for (const mode of ['prepared', 'committed-first-open'] as const) {
       : { manuscriptId: fixture.candidateId, journalPresent: false };
     expect(await readPersisted(page)).toEqual(expectedBefore);
     await crashRenderer(page);
-    const restored = await context.newPage();
-    await installMockStudioApi(restored, { authenticated: true });
+    expect(await restored.title()).toBe('Recovery observer');
     await restored.goto('/');
     if (mode === 'prepared') {
       const review = restored.locator('[data-office-recovery="pending"]');
@@ -294,7 +310,8 @@ test('real IndexedDB abort after both commit requests succeed leaves both recove
   expect(await readPersisted(observer)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
 });
 
-test('live Studio editor restores an acknowledged autosave after renderer termination', async ({ context, page }) => {
+test('live Studio editor restores an acknowledged autosave after renderer termination', async ({ page }) => {
+  const restored = await reserveRecoveryPage(page);
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
@@ -327,8 +344,7 @@ test('live Studio editor restores an acknowledged autosave after renderer termin
     } finally { db.close(); }
   }, { manuscriptId, sentinel })).toBe(true);
   await crashRenderer(page);
-  const restored = await context.newPage();
-  await installMockStudioApi(restored, { authenticated: true });
+  expect(await restored.title()).toBe('Recovery observer');
   await restored.goto('/');
   const restoredEditor = restored.locator('.omi-tiptap-editor[contenteditable="true"]').first();
   await expect(restoredEditor).toBeVisible();
