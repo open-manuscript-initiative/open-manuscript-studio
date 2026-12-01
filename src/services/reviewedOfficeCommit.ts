@@ -33,7 +33,7 @@ export async function stageOfficeImportCommit(
   build: (plan: DocxManuscriptImportPlan, current: OmiManuscript) => OmiManuscript,
 ): Promise<StagedOfficeImport> {
   const subject = fingerprintValidationSubject(base.manuscript);
-  const capturedBase = { ...base };
+  const capturedBase = { manuscript: base.manuscript, hasOpenDocument: base.hasOpenDocument };
   const plan = consumeOfficeImportReview(receipt);
   const sourceDigest = receipt.report.source.digest;
   const preparedPlanDigest = receipt.report.preparedCandidate!.digest;
