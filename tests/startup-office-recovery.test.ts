@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
-import { createOfficeRecoveryRecord, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
+import { createOfficeRecoveryRecord, decideOfficeRecovery, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
 import { validateStudioManuscript } from '../src/services/manuscriptValidation.ts';
 import { inspectStartupOfficeRecovery, createStartupOfficeRecoveryStatus } from '../src/services/startupOfficeRecovery.ts';
-import { initializeLastSessionPersistence, resumeLastSessionPersistence, startupOfficeRecovery } from '../src/app/lastSessionPersistence.ts';
+import { initializeLastSessionPersistence, resumeLastSessionPersistence, resolveStartupOfficeRecovery, startupOfficeRecovery } from '../src/app/lastSessionPersistence.ts';
 import { createStudioDocumentSessions } from '../src/app/documentSessions.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 
@@ -62,6 +62,7 @@ test('bootstrap keeps a pending recovery journal and unchanged prior session; ed
             queueMicrotask(() => request.onsuccess());
             return request;
           },
+          delete(key: string) { data.delete(key); queueMicrotask(() => tx.oncomplete()); },
           put(value: unknown, key: string) {
             writes++;
             data.set(key, structuredClone(value));
@@ -101,5 +102,24 @@ test('bootstrap keeps a pending recovery journal and unchanged prior session; ed
     assert.equal((data.get('last-session') as OfficeRecoverySession).manuscript.title, 'Newer work');
     assert.deepEqual(data.get('office-import-recovery-v1'), record);
     assert.deepEqual(startupOfficeRecovery.getSnapshot(), { status: 'pending', id: record.id, recordDigest: record.recordDigest, stale: true });
+    const token = { id: record.id, recordDigest: record.recordDigest };
+    await assert.rejects(resolveStartupOfficeRecovery('resume', token, new AbortController().signal), /IMPORT_RECOVERY_STALE/);
+    const newer = structuredClone(data.get('last-session'));
+    await resolveStartupOfficeRecovery('discard', token, new AbortController().signal);
+    assert.deepEqual(data.get('last-session'), newer);
+    assert.equal(data.has('office-import-recovery-v1'), false);
+    assert.deepEqual(startupOfficeRecovery.getSnapshot(), { status: 'empty' });
   } finally { disconnect(); }
+});
+
+test('recovery read and compensation bind both persisted keys and the exact prior session', async () => {
+  const { before, after, record } = await fixture();
+  const token = { id: record.id, recordDigest: record.recordDigest };
+  assert.deepEqual(decideOfficeRecovery(before, record, { kind: 'read-pending', ...token }), { kind: 'read-pending', record, previousSession: before });
+  assert.throws(() => decideOfficeRecovery(after, record, { kind: 'read-pending', ...token }), /IMPORT_RECOVERY_STALE/);
+  const undo = { kind: 'restore-pending' as const, record, previousSession: before };
+  assert.deepEqual(decideOfficeRecovery(after, undefined, undo), undo);
+  assert.throws(() => decideOfficeRecovery(before, undefined, undo), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+  assert.throws(() => decideOfficeRecovery(after, record, undo), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+  assert.throws(() => decideOfficeRecovery(after, undefined, { ...undo, previousSession: null }), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
 });
