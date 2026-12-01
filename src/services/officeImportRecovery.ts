@@ -158,6 +158,7 @@ export function corruptOfficeJournalDiscardDigest(journal: unknown): string | nu
       if (original === undefined) return 'u:';
       if (typeof original === 'string') return 's:' + original;
       if (typeof original === 'number' && (!Number.isFinite(original) || Object.is(original, -0))) throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
+      if (Array.isArray(original) && Object.keys(original).length !== original.length) throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
       if (typeof original === 'object' && original !== null
         && !Array.isArray(original) && Object.getPrototypeOf(original) !== Object.prototype) throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
       if (typeof original === 'bigint' || typeof original === 'symbol' || typeof original === 'function') throw new Error('IMPORT_RECOVERY_UNSUPPORTED_VALUE');
