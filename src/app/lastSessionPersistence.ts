@@ -2,8 +2,8 @@ import { workingSession, restoredWorkingSession, type DocumentWorkingSession } f
 import { getDocumentClosedToken, markDocumentClosedState } from './documentCloseState';
 import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
-import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, canRestoreCommittedOfficeSession, sessionStorageGeneration, type SessionStorageGeneration, type OfficeInstallationMarker, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
-import { createSessionStorageQueue } from '../services/sessionStorageQueue';
+import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, canRestoreCommittedOfficeSession, sessionStorageGeneration, nextSessionStorageGeneration, requiresStrictSessionDurability, type SessionStorageGeneration, type OfficeInstallationMarker, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
+import { createSessionStorageQueue, createCoalescedSessionSave } from '../services/sessionStorageQueue';
 import { isValidationReportCurrent, type ValidationReport } from '../model/validation';
 import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
 import { createStartupOfficeRecoveryStatus, inspectStartupOfficeRecovery } from '../services/startupOfficeRecovery';
@@ -59,6 +59,20 @@ export const sessionStorageConflict = {
     return () => { storageConflictListeners.delete(listener); };
   },
 };
+let storageSaveFailed = false;
+const saveFailureListeners = new Set<() => void>();
+export const sessionStorageSaveFailure = {
+  getSnapshot: () => storageSaveFailed,
+  subscribe(listener: () => void) {
+    saveFailureListeners.add(listener);
+    return () => { saveFailureListeners.delete(listener); };
+  },
+};
+function setStorageSaveFailure(failed: boolean): void {
+  if (storageSaveFailed === failed) return;
+  storageSaveFailed = failed;
+  for (const listener of saveFailureListeners) listener();
+}
 function reportStorageConflict(): void {
   if (storageConflict) return;
   storageConflict = true;
@@ -221,6 +235,7 @@ export async function clearLastSessionPersistence(): Promise<void> {
   await storageQueue.run(async () => {
     await runTrackedRecoveryTransaction(await openDatabase(), { kind: 'clear-session', expected: requireWritableStorageGeneration() });
     startupRecoveryWorkspaceDigest = null;
+    setStorageSaveFailure(false);
     startupOfficeRecovery.set({ status: 'empty' });
   });
 }
@@ -252,7 +267,7 @@ function normalizeDesktopSession(
 }
 
 function scheduleSave(): void {
-  if (sessionClosed) return;
+  if (sessionClosed || storageConflict) return;
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -260,12 +275,13 @@ function scheduleSave(): void {
   }, SAVE_DELAY_MS);
 }
 
-function saveCurrentSession(): void {
-  if (sessionClosed) return;
+const backgroundSave = createCoalescedSessionSave(storageQueue, async () => {
+  if (!sessionClosed && !storageConflict) await writeCurrentSessionDirect();
+}, error => { console.warn('Unable to persist the last Studio session.', error); });
 
-  void writeCurrentSession().catch((error) => {
-    console.warn('Unable to persist the last Studio session.', error);
-  });
+function saveCurrentSession(): void {
+  if (sessionClosed || storageConflict) return;
+  backgroundSave.request();
 }
 
 function writeCurrentSession(): Promise<void> {
@@ -289,7 +305,13 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
     savedAt: new Date().toISOString(),
   };
 
-  await writeLastSession(session);
+  try {
+    await writeLastSession(session);
+    setStorageSaveFailure(false);
+  } catch (error) {
+    setStorageSaveFailure(true);
+    throw error;
+  }
   if (recovery.status === 'pending' && !recovery.stale) {
     startupRecoveryWorkspaceDigest = null;
     startupOfficeRecovery.set({ ...recovery, stale: true });
@@ -297,7 +319,7 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
   return session;
 }
 
-async function readStartupSession(): Promise<{ session: PersistedStudioSession | null; recovery: ReturnType<typeof inspectStartupOfficeRecovery>; generation: SessionStorageGeneration }> {
+async function readStartupSession(): Promise<{ session: PersistedStudioSession | null; recovery: ReturnType<typeof inspectStartupOfficeRecovery>; generation: SessionStorageGeneration | null }> {
   const database = await openDatabase();
 
   return await new Promise((resolve, reject) => {
@@ -310,11 +332,13 @@ async function readStartupSession(): Promise<{ session: PersistedStudioSession |
       remaining -= 1;
       if (remaining !== 0) return;
       const value = request.result as PersistedStudioSession | undefined;
-      try {
-        resolve({ session: value?.version === 1 || value?.version === 2 ? value : null,
-          recovery: inspectStartupOfficeRecovery(request.result, journal.result),
-          generation: sessionStorageGeneration(request.result, journal.result) });
-      } catch (error) { reject(error); }
+      const recovery = inspectStartupOfficeRecovery(request.result, journal.result);
+      let generation: SessionStorageGeneration | null = null;
+      try { generation = sessionStorageGeneration(request.result, journal.result); }
+      catch { /* Restore readable prior work; fail closed for storage writes. */ }
+      resolve({ session: value?.version === 1 || value?.version === 2 ? value : null,
+        recovery: !generation && recovery.status === 'corrupt' ? { status: 'corrupt' } : recovery,
+        generation });
     };
     request.onsuccess = finish;
     journal.onsuccess = finish;
@@ -362,6 +386,21 @@ export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOper
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
   const captured = structuredClone(operation);
   return storageQueue.run(async () => runTrackedRecoveryTransaction(await openDatabase(), captured));
+}
+
+/** Remove only the observed damaged journal, never the prior session. */
+export function discardCorruptStartupOfficeRecovery(discardDigest: string, signal: AbortSignal): Promise<void> {
+  return storageQueue.run(async () => {
+    const status = startupOfficeRecovery.getSnapshot();
+    if (status.status !== 'corrupt' || status.discardDigest !== discardDigest) throw new Error('IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH');
+    const expected = requireWritableStorageGeneration();
+    const guard = () => { if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED'); };
+    guard();
+    const database = await openDatabase();
+    await runTrackedRecoveryTransaction(database, { kind: 'discard-corrupt', expected, discardDigest }, guard);
+    startupRecoveryWorkspaceDigest = null;
+    startupOfficeRecovery.set({ status: 'empty' });
+  });
 }
 
 /** Explicit startup recovery action. The status shown to the user is not
@@ -413,7 +452,7 @@ export function resolveStartupOfficeRecovery(
           // A change during IndexedDB completion may not replace the runtime
           // workspace. Restore the exact previous snapshot AND pending journal
           // only if another context has not changed either persisted key.
-          try { await run({ kind: 'restore-pending', record: pending.record, previousSession: pending.previousSession, expectedDigest: recoverySessionDigest(committed.session)! }); }
+          try { await run({ kind: 'restore-pending', record: pending.record, previousSession: pending.previousSession, expectedDigest: requireStorageGeneration().sessionDigest! }); }
           catch { throw new Error('IMPORT_RECOVERY_OUTCOME_UNCERTAIN'); }
           throw error;
         }
@@ -511,14 +550,13 @@ async function prepareOfficeRecoveryDirect(
   const previous = base.hasOpenDocument ? await writeCurrentSessionDirect() : null;
   if (base.hasOpenDocument && !previous) throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
   assertCurrent();
-  // Compare against the actual snapshot written, not a possibly foreign
-  // autosave read later. On first open expect an absent persisted session.
-  const baseline = await run({ kind: 'baseline' });
-  if (baseline.kind !== 'baseline' || baseline.digest !== recoverySessionDigest(previous)) {
-    throw new Error('IMPORT_RECOVERY_STALE');
-  }
+  // The preceding write acknowledged this exact generation. Prepare itself
+  // checks it against IndexedDB inside the atomic transaction, so another
+  // whole-snapshot read/hash here is redundant. A first-open must be empty.
+  const beforeDigest = requireStorageGeneration().sessionDigest;
+  if (!base.hasOpenDocument && beforeDigest !== null) throw new Error('IMPORT_RECOVERY_STALE');
   assertCurrent();
-  const record = createOfficeRecoveryRecord(baseline.digest, sourceDigest, validation, next);
+  const record = createOfficeRecoveryRecord(beforeDigest, sourceDigest, validation, next);
   const token = { id: record.id, recordDigest: record.recordDigest };
   await run({ kind: 'prepare', record }, assertCurrent);
   try { assertCurrent(); }
@@ -551,7 +589,7 @@ export function finalizeValidatedOfficeRecovery(
       assertCurrent();
       const committed = await run({ kind: 'commit', ...token, closedToken: getDocumentClosedToken() }, assertCurrent);
       if (committed.kind !== 'commit') throw new Error('IMPORT_RECOVERY_NO_DECISION');
-      committedDigest = recoverySessionDigest(committed.session)!;
+      committedDigest = requireStorageGeneration().sessionDigest!;
     } catch (error) {
       // If the commit transaction aborted, its prepared record remains.
       // Do not touch another import or an already replaced session.
@@ -578,46 +616,32 @@ export function finalizeValidatedOfficeRecovery(
  * Reads and conflicts never silently acquire another context's generation. */
 async function runTrackedRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation, guard?: () => void): Promise<OfficeRecoveryDecision> {
   const prior = requireStorageGeneration();
-  // Compute the next save digest before writing, so a resource-limit failure
-  // never happens for the first time after the durable transaction commits.
+  // For ordinary autosave, precompute outside the database write lock.
   const nextSaveDigest = operation.kind === 'save-session' ? recoverySessionDigest(operation.session) : null;
   try {
-    const decision = await executeOfficeRecoveryTransaction(database, operation, guard);
-    switch (decision.kind) {
-      case 'save-session':
-        storageGeneration = { ...prior, sessionDigest: nextSaveDigest };
-        break;
-      case 'clear-session':
-        storageGeneration = { sessionDigest: null, journalDigest: null };
-        break;
-      case 'prepare':
-        storageGeneration = { ...prior, journalDigest: recoverySessionDigest(decision.record) };
-        break;
-      case 'commit':
-        storageGeneration = sessionStorageGeneration(decision.session, null);
-        break;
-      case 'discard':
-        storageGeneration = { ...prior, journalDigest: null };
-        break;
-      case 'restore-pending':
-        storageGeneration = sessionStorageGeneration(decision.previousSession, decision.record);
-        break;
-      case 'rollback-commit':
-        storageGeneration = sessionStorageGeneration(decision.session, null);
-        break;
-    }
+    let next = prior;
+    const decision = await executeOfficeRecoveryTransaction(database, operation, guard, value => {
+      next = value.kind === 'save-session'
+        ? { ...prior, sessionDigest: nextSaveDigest }
+        : nextSessionStorageGeneration(prior, value);
+    });
+    storageGeneration = next;
     return decision;
   } catch (error) {
-    if (error instanceof Error && (error.message === 'SESSION_STORAGE_CONFLICT' || error.message === 'IMPORT_RECOVERY_STALE' || error.message === 'IMPORT_RECOVERY_ROLLBACK_CONFLICT')) reportStorageConflict();
+    if (error instanceof Error && (error.message === 'IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH' || error.message === 'SESSION_STORAGE_CONFLICT' || error.message === 'IMPORT_RECOVERY_STALE' || error.message === 'IMPORT_RECOVERY_ROLLBACK_CONFLICT')) reportStorageConflict();
     throw error;
   }
 }
 
 /** Testable IndexedDB boundary; completion is reported only on transaction.oncomplete. */
-export function executeOfficeRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation, guard?: () => void): Promise<OfficeRecoveryDecision> {
+export function executeOfficeRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation, guard?: () => void, beforeWrite?: (decision: OfficeRecoveryDecision) => void): Promise<OfficeRecoveryDecision> {
   const capturedOperation = structuredClone(operation);
   return new Promise<OfficeRecoveryDecision>((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, 'readwrite');
+    const strict = requiresStrictSessionDurability(capturedOperation)
+      && typeof IDBTransaction !== 'undefined' && 'durability' in IDBTransaction.prototype;
+    const transaction = strict
+      ? database.transaction(STORE_NAME, 'readwrite', { durability: 'strict' })
+      : database.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
     let decision: OfficeRecoveryDecision | undefined;
     let failure: unknown;
@@ -630,6 +654,7 @@ export function executeOfficeRecoveryTransaction(database: IDBDatabase, operatio
       try {
         guard?.();
         decision = decideOfficeRecovery(session.result, journal.result, capturedOperation);
+        beforeWrite?.(decision);
         if (decision.kind === 'save-session') store.put(decision.session, SESSION_KEY);
         else if (decision.kind === 'clear-session') {
           // Set the explicit close flag only after the two-key CAS succeeded.
@@ -643,7 +668,7 @@ export function executeOfficeRecoveryTransaction(database: IDBDatabase, operatio
         else if (decision.kind === 'commit') {
           store.put(decision.session, SESSION_KEY);
           store.delete(OFFICE_RECOVERY_KEY);
-        } else if (decision.kind === 'discard') store.delete(OFFICE_RECOVERY_KEY);
+        } else if (decision.kind === 'discard' || decision.kind === 'discard-corrupt') store.delete(OFFICE_RECOVERY_KEY);
         else if (decision.kind === 'restore-pending') {
           if (decision.previousSession != null) store.put(decision.previousSession, SESSION_KEY);
           else store.delete(SESSION_KEY);

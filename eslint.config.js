@@ -32,6 +32,7 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '**/dist-native-recovery/**',
       '**/coverage/**',
       'src-tauri/gen/**',
       'src-tauri/target/**',
@@ -83,7 +84,7 @@ export default tseslint.config(
   },
   {
     name: 'omi/playwright',
-    files: ['e2e/**/*.{ts,tsx,mts,cts}'],
+    files: ['e2e/**/*.{ts,tsx,mts,cts}', 'tests/native-recovery/**/*.{ts,tsx,mts,cts}'],
     languageOptions: {
       globals: {
         ...globals.browser,

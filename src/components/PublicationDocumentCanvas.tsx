@@ -97,7 +97,10 @@ export type PublicationDocumentViewMode = 'print' | 'html';
 const EMPTY_PUBLICATION_CORRECTIONS = [] as const;
 const EMPTY_BIBLIOGRAPHIC_RECORDS: readonly OmiBibliographicRecord[] = [];
 const EMPTY_PUBLICATION_FLOW_BREAKS: readonly OmiPublicationFlowBreak[] = [];
-const LARGE_PUBLICATION_DOCUMENT_NODE_COUNT = 400;
+// The 320-paragraph volume regression already exceeds the interactive
+// budget on slower hosts. Route medium-long volumes through the same
+// debounced worker path as larger ones.
+const LARGE_PUBLICATION_DOCUMENT_NODE_COUNT = 256;
 const LARGE_PUBLICATION_PAGINATION_DEBOUNCE_MS = 120;
 
 interface NoteAnchorCacheEntry {
@@ -1024,7 +1027,7 @@ export function PublicationDocumentCanvas({
             // Reparenting existing top-level editor children without changing
             // their final identity or order is not a structural edit. Actual
             // insertions/deletions and all descendant mutations still count.
-            if (facingPages && uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
+            if (uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
               && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowElements.includes(node))) {
               if (sameFlow === undefined) {
                 const next = collectPublicationFlowElements(content);
@@ -1038,7 +1041,7 @@ export function PublicationDocumentCanvas({
             // are not authored edits if the previously measured plain text is
             // identical and no page-master width changed. Rich text, root
             // style attributes, and all real text changes still invalidate.
-            if (facingPages && uniformProjectionWidth && block && content.contains(block)
+            if (uniformProjectionWidth && block && content.contains(block)
               && (record.type === 'childList' || record.type === 'characterData')
               && measuredPlainText.has(block) && !dirtyBlocks.has(block)) {
               let unchanged = plainTextChecks.get(block);
@@ -1842,7 +1845,7 @@ function isSplittablePublicationParagraph(element: HTMLElement): boolean {
 function plainPublicationProjectionText(element: HTMLElement): string | undefined {
   if (element.tagName !== 'P' && element.tagName !== 'BLOCKQUOTE') return undefined;
   for (const child of element.querySelectorAll('*')) {
-    if (child.matches('span.omi-publication-flow-break') && !child.textContent) continue;
+    if (child.matches('span.omi-publication-flow-break, img.ProseMirror-separator') && !child.textContent) continue;
     if (child.matches('span.omi-publication-spread-continuation') && child.classList.length === 1
       && Array.from(child.attributes).every(attribute => attribute.name === 'class' || attribute.name === 'style')) continue;
     return undefined;
@@ -1926,7 +1929,7 @@ function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
     ));
     for (const rect of lineRects) {
       const localOffset = firstTextOffsetAtVerticalPosition(
-        ownerDocument,
+        range,
         run.node,
         rect.top,
       );
@@ -1965,7 +1968,7 @@ function publicationFlowBreakHeight(element: HTMLElement): number {
 }
 
 function firstTextOffsetAtVerticalPosition(
-  ownerDocument: Document,
+  range: Range,
   textNode: Text,
   targetTop: number,
 ): number {
@@ -1973,7 +1976,7 @@ function firstTextOffsetAtVerticalPosition(
   let upper = textNode.data.length;
   while (lower < upper) {
     const middle = Math.floor((lower + upper) / 2);
-    const top = textCharacterTop(ownerDocument, textNode, middle);
+    const top = textCharacterTop(range, textNode, middle);
     if (top < targetTop - 0.5) lower = middle + 1;
     else upper = middle;
   }
@@ -1981,13 +1984,12 @@ function firstTextOffsetAtVerticalPosition(
 }
 
 function textCharacterTop(
-  ownerDocument: Document,
+  range: Range,
   textNode: Text,
   offset: number,
 ): number {
   if (!textNode.data.length) return 0;
   const start = Math.max(0, Math.min(textNode.data.length - 1, offset));
-  const range = ownerDocument.createRange();
   range.setStart(textNode, start);
   range.setEnd(textNode, start + 1);
   const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();

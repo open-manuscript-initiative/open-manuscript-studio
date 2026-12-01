@@ -88,11 +88,15 @@ for (const viewport of viewports) {
   });
 }
 
-test('large volume cover transitions suspend the body editor and preserve its instance and edits', async ({ page }) => {
+test('large volume cover transitions suspend the body editor and preserve its instance and edits', async ({ page }, testInfo) => {
   // Initial pagination has its own 30s bound; leave room for typing and two
   // suspend/resume cycles on the same 320-paragraph editor in slower CI jobs.
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
+  const started = Date.now();
+  const mark = (phase: string) => {
+    testInfo.annotations.push({ type: 'layout-phase', description: phase + ': ' + (Date.now() - started) + ' ms' });
+  };
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
@@ -115,6 +119,7 @@ test('large volume cover transitions suspend the body editor and preserve its in
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
   const canvas = menu.locator('.publication-document-canvas');
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 30_000 });
+  mark('initial pagination ready');
   const body = canvas.locator('.omi-continuous-tiptap-editor');
   await expect(body).toBeVisible();
   // Retain the store before editing so persistence checks do not wait for a
@@ -138,11 +143,13 @@ test('large volume cover transitions suspend the body editor and preserve its in
     // projected document. The test exercises suspension, not hit testing.
     editor.view.focus();
   });
+  mark('caret positioned');
   await expect(body).toBeFocused();
   expect(await handle.evaluate(({ editor }) => editor.state.selection.$anchor.node(1).attrs.omiBlockId)).toBe('cover-body-0');
   // One native input transaction marks the edit without repaginating the
   // entire volume between individual synthetic key events.
   await page.keyboard.insertText(' EDITED');
+  mark('native edit dispatched');
   await expect(target).toContainText('EDITED');
   // Projection materializes the named section's heading as its first block.
   // Locate the edited paragraph by stable identity, not by its old array slot.
@@ -152,9 +159,12 @@ test('large volume cover transitions suspend the body editor and preserve its in
       .find(block => block.id === 'cover-body-0')?.content,
   );
   await expect.poll(savedBody).toContain('EDITED');
+  mark('body edit stored');
   for (let cycle = 0; cycle < 2; cycle++) {
     await test.step(`Cover/body transition ${cycle + 1}`, async () => {
+    mark('cover transition ' + (cycle + 1) + ' begins');
     await menu.getByRole('tab', { name: 'Covers and title pages', exact: true }).click();
+    mark('cover transition ' + (cycle + 1) + ' clicked');
     const matter = menu.locator('.omi-publication-matter-editor');
     await expect(matter.locator('.omi-publication-matter-paper')).toBeInViewport({ ratio: .95 });
     expect(await handle.evaluate(({ editor }) => editor.isEditable)).toBe(false);
@@ -165,6 +175,7 @@ test('large volume cover transitions suspend the body editor and preserve its in
     await expect(target).toContainText('EDITED');
     await expect.poll(savedBody).toContain('EDITED');
     expect(await handle.evaluate(({ editor, element }) => editor.isEditable && editor.view.dom === element && element.isConnected)).toBe(true);
+    mark('body transition ' + (cycle + 1) + ' completed');
     });
   }
   expect(errors).toEqual([]);

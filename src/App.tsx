@@ -190,7 +190,7 @@ function StudioApplication() {
   );
   const recoveryStatus = useSyncExternalStore(startupOfficeRecovery.subscribe, startupOfficeRecovery.getSnapshot);
   const [deferredRecovery, setDeferredRecovery] = useState<string | null>(null);
-  const recoveryKey = recoveryStatus.status === 'pending' ? recoveryStatus.recordDigest : recoveryStatus.status;
+  const recoveryKey = recoveryStatus.status === 'pending' ? recoveryStatus.recordDigest : recoveryStatus.status === 'corrupt' ? recoveryStatus.discardDigest ?? 'corrupt' : recoveryStatus.status;
   const [menuOpen, setMenuOpen] = useState(false);
   const [localOpenError, setLocalOpenError] = useState<string | null>(null);
   const [androidDocxReceipt, setAndroidDocxReceipt] = useState<OfficeImportReceipt | null>(null);
