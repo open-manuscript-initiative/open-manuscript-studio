@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
-import { createOfficeRecoveryRecord, decideOfficeRecovery, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
+import { createOfficeRecoveryRecord, corruptOfficeJournalDiscardDigest, decideOfficeRecovery, recoverySessionDigest, sessionStorageGeneration, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
 import { validateStudioManuscript } from '../src/services/manuscriptValidation.ts';
 import { inspectStartupOfficeRecovery, createStartupOfficeRecoveryStatus } from '../src/services/startupOfficeRecovery.ts';
 import { initializeLastSessionPersistence, resumeLastSessionPersistence, resolveStartupOfficeRecovery, startupOfficeRecovery } from '../src/app/lastSessionPersistence.ts';
@@ -26,7 +26,10 @@ test('startup recovery classifies current, stale, corrupt and first-open journal
   assert.deepEqual(inspectStartupOfficeRecovery(before, undefined), { status: 'empty' });
   assert.deepEqual(inspectStartupOfficeRecovery(before, record), expected);
   assert.deepEqual(inspectStartupOfficeRecovery(after, record), { ...expected, stale: true });
-  assert.deepEqual(inspectStartupOfficeRecovery(before, { ...record, recordDigest: 'sha256:' + '0'.repeat(64) }), { status: 'corrupt' });
+  const damaged = { ...record, recordDigest: 'sha256:' + '0'.repeat(64) };
+  const discardDigest = corruptOfficeJournalDiscardDigest(damaged);
+  assert.ok(discardDigest);
+  assert.deepEqual(inspectStartupOfficeRecovery(before, damaged), { status: 'corrupt', discardDigest });
   const first = createOfficeRecoveryRecord(null, sourceDigest, validation, after);
   assert.deepEqual(inspectStartupOfficeRecovery(undefined, first), { status: 'pending', id: first.id, recordDigest: first.recordDigest, stale: false });
   assert.ok(!JSON.stringify(expected).includes('Interrupted import'));
@@ -122,4 +125,29 @@ test('recovery read and compensation bind both persisted keys and the exact prio
   assert.throws(() => decideOfficeRecovery(before, undefined, undo), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
   assert.throws(() => decideOfficeRecovery(after, record, undo), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
   assert.throws(() => decideOfficeRecovery(after, undefined, { ...undo, previousSession: null }), /IMPORT_RECOVERY_ROLLBACK_CONFLICT/);
+});
+
+test('damaged journal deletion requires explicit matching evidence and never authorizes valid recovery', async () => {
+  const { before, after, record } = await fixture();
+  const damaged = { ...record, recordDigest: 'sha256:' + '0'.repeat(64) };
+  const discardDigest = corruptOfficeJournalDiscardDigest(damaged);
+  assert.ok(discardDigest);
+  const operation = { kind: 'discard-corrupt' as const, expected: sessionStorageGeneration(before, damaged), discardDigest };
+  assert.deepEqual(decideOfficeRecovery(before, damaged, operation), { kind: 'discard-corrupt' });
+  assert.equal(corruptOfficeJournalDiscardDigest(record), null);
+  assert.throws(() => decideOfficeRecovery(after, damaged, operation), /SESSION_STORAGE_CONFLICT/);
+  assert.throws(() => decideOfficeRecovery(before, record, { ...operation, expected: sessionStorageGeneration(before, record) }), /IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH/);
+  assert.throws(() => decideOfficeRecovery(before, damaged, { ...operation, discardDigest: 'sha256:' + 'f'.repeat(64) }), /IMPORT_RECOVERY_CORRUPT_TOKEN_MISMATCH/);
+  assert.throws(() => decideOfficeRecovery(before, undefined, operation), /SESSION_STORAGE_CONFLICT/);
+});
+
+test('damaged-journal identification rejects lossy structured values and distinguishes absent fields', () => {
+  assert.notEqual(corruptOfficeJournalDiscardDigest({ field: undefined }), corruptOfficeJournalDiscardDigest({}));
+  assert.notEqual(corruptOfficeJournalDiscardDigest({ field: undefined }), corruptOfficeJournalDiscardDigest({ field: 'u:' }));
+  assert.notEqual(corruptOfficeJournalDiscardDigest({ field: null }), corruptOfficeJournalDiscardDigest({ field: undefined }));
+  const cycle: Record<string, unknown> = {}; cycle.self = cycle;
+  for (const damaged of [cycle, new Map([['field', 1]]), { field: 1n }, { field: NaN }, { field: new Date() }, new Array(2)]) {
+    assert.equal(corruptOfficeJournalDiscardDigest(damaged), null);
+    assert.deepEqual(inspectStartupOfficeRecovery(undefined, damaged), { status: 'corrupt' });
+  }
 });
