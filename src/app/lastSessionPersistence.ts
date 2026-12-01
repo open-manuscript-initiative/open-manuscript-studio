@@ -323,6 +323,8 @@ async function readStartupSession(): Promise<{ session: PersistedStudioSession |
 async function writeLastSession(session: PersistedStudioSessionV2): Promise<void> {
   const database = await openDatabase();
 
+  // Reject oversized/nonserializable snapshots before a durable write.
+  recoverySessionDigest(session);
   await runTrackedRecoveryTransaction(database, { kind: 'save-session', expected: requireStorageGeneration(), session });
 }
 
