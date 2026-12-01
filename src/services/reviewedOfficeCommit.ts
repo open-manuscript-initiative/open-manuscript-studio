@@ -54,7 +54,7 @@ export async function stageOfficeImportCommit(
 export function commitStagedOfficeImport(
   handle: StagedOfficeImport,
   current: OfficeImportWorkspace,
-  loadNewCopy: (candidate: OmiManuscript) => void,
+  loadNewCopy: (candidate: OmiManuscript, validation: ValidationReport) => void,
 ): string {
   const binding = staged.get(handle);
   if (!binding) throw new Error('IMPORT_STAGE_INVALID');
@@ -72,7 +72,7 @@ export function commitStagedOfficeImport(
     throw new Error('IMPORT_WORKING_STATE_NOT_VALIDATED');
   }
   const id = binding.candidate.id;
-  loadNewCopy(structuredClone(binding.candidate));
+  loadNewCopy(structuredClone(binding.candidate), structuredClone(binding.validation));
   return id;
 }
 
