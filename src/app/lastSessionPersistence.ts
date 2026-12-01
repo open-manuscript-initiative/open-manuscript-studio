@@ -2,7 +2,10 @@ import { workingSession, restoredWorkingSession, type DocumentWorkingSession } f
 import { isDocumentClosedState } from './documentCloseState';
 import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
-import { decideOfficeRecovery, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
+import { decideOfficeRecovery, createOfficeRecoveryRecord, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
+import { createSessionStorageQueue } from '../services/sessionStorageQueue';
+import type { ValidationReport } from '../model/validation';
+import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
 
 const DB_NAME = 'omi-studio-session';
 const DB_VERSION = 1;
@@ -40,6 +43,7 @@ interface PersistedStudioSessionV2 {
 
 type PersistedStudioSession = PersistedStudioSessionV1 | PersistedStudioSessionV2;
 
+const storageQueue = createSessionStorageQueue();
 let databasePromise: Promise<IDBDatabase> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let persistenceStarted = false;
@@ -153,16 +157,17 @@ export async function clearLastSessionPersistence(): Promise<void> {
   }
 
   if (typeof indexedDB === 'undefined') return;
-  const database = await openDatabase();
-
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(STORE_NAME);
-    store.delete(SESSION_KEY);
-    store.delete(OFFICE_RECOVERY_KEY);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
+  await storageQueue.run(async () => {
+    const database = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      store.delete(SESSION_KEY);
+      store.delete(OFFICE_RECOVERY_KEY);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
   });
 }
 
@@ -209,7 +214,12 @@ function saveCurrentSession(): void {
   });
 }
 
-async function writeCurrentSession(): Promise<void> {
+function writeCurrentSession(): Promise<void> {
+  return storageQueue.run(writeCurrentSessionDirect);
+}
+
+async function writeCurrentSessionDirect(): Promise<void> {
+  if (sessionClosed || typeof indexedDB === 'undefined') return;
   const state = useStudioStore.getState();
   if (!state.hasOpenDocument) return;
   const session: PersistedStudioSessionV2 = {
@@ -281,8 +291,86 @@ function openDatabase(): Promise<IDBDatabase> {
  * independent asynchronous requests. No UI/startup replay is enabled here. */
 export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOperation): Promise<OfficeRecoveryDecision> {
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
-  const database = await openDatabase();
-  return executeOfficeRecoveryTransaction(database, operation);
+  const captured = structuredClone(operation);
+  return storageQueue.run(async () => executeOfficeRecoveryTransaction(await openDatabase(), captured));
+}
+
+/** Construct a recovery snapshot without installing the candidate in the
+ * editor. Preserve existing desktop tabs and pending outgoing edits. */
+export function buildOfficeRecoverySession(
+  current: DocumentWorkingSession & { hasOpenDocument: boolean },
+  desktop: PersistedDesktopSession | null,
+  candidate: OmiManuscript,
+  newId: () => string = () => crypto.randomUUID(),
+): PersistedStudioSessionV2 {
+  if (candidate.id === current.manuscript.id || desktop?.tabs.some(tab => tab.manuscriptId === candidate.id)) {
+    throw new Error('IMPORT_RECOVERY_NEW_COPY_REQUIRED');
+  }
+  const fresh = restoredWorkingSession(candidate);
+  let nextDesktop: PersistedDesktopSession | null = null;
+  if (desktop) {
+    const tabs = desktop.tabs.map(tab => current.hasOpenDocument && tab.manuscriptId === current.manuscript.id
+      ? { ...tab, ...workingSession(current), title: current.manuscript.title?.trim() || 'Untitled manuscript' } : tab);
+    if (current.hasOpenDocument && !tabs.some(tab => tab.manuscriptId === current.manuscript.id)) {
+      tabs.push({ ...workingSession(current), id: newId(), manuscriptId: current.manuscript.id, title: current.manuscript.title?.trim() || 'Untitled manuscript' });
+    }
+    const activeTabId = newId();
+    tabs.push({ ...fresh, id: activeTabId, manuscriptId: candidate.id, title: candidate.title?.trim() || 'Untitled manuscript' });
+    nextDesktop = { tabs, activeTabId };
+  }
+  return structuredClone({ version: 2, manuscript: candidate, selectedSectionId: fresh.selectedSectionId,
+    desktopSession: nextDesktop, savedAt: new Date().toISOString() });
+}
+
+/** Application-side preparation port. Drain earlier autosaves, persist the
+ * outgoing workspace, then prepare the recovery journal under the same local
+ * queue. No candidate installation or automatic replay occurs here.
+ * Other browser contexts are still guarded by the journal baseline CAS. */
+export function prepareValidatedOfficeRecovery(
+  expected: OfficeImportWorkspace,
+  candidate: OmiManuscript,
+  validation: ValidationReport,
+  sourceDigest: string,
+  signal: AbortSignal,
+): Promise<{ id: string; recordDigest: string }> {
+  const capturedCandidate = structuredClone(candidate);
+  const capturedValidation = structuredClone(validation);
+  return storageQueue.run(async () => {
+    if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
+    const base = useStudioStore.getState();
+    const desktop = currentDesktopSession;
+    const assertCurrent = () => {
+      if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED');
+      if (base.manuscript !== expected.manuscript || base.hasOpenDocument !== expected.hasOpenDocument
+        || useStudioStore.getState() !== base || currentDesktopSession !== desktop) {
+        throw new Error('IMPORT_WORKSPACE_CHANGED');
+      }
+    };
+    assertCurrent();
+    const database = await openDatabase();
+    const run = (operation: OfficeRecoveryOperation) => executeOfficeRecoveryTransaction(database, operation);
+    const existing = await run({ kind: 'inspect' });
+    if (existing.kind !== 'empty') throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
+    assertCurrent();
+    const next = buildOfficeRecoverySession(base, desktop, capturedCandidate);
+    // Persist the outgoing working copy first. A later autosave is allowed
+    // to invalidate the baseline, but cannot overwrite the journal itself.
+    if (base.hasOpenDocument) await writeCurrentSessionDirect();
+    assertCurrent();
+    const baseline = await run({ kind: 'baseline' });
+    if (baseline.kind !== 'baseline') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+    assertCurrent();
+    const record = createOfficeRecoveryRecord(baseline.digest, sourceDigest, capturedValidation, next);
+    const token = { id: record.id, recordDigest: record.recordDigest };
+    await run({ kind: 'prepare', record });
+    try { assertCurrent(); }
+    catch (error) {
+      // Delete only our own pending record, never a newer session.
+      await run({ kind: 'discard', ...token });
+      throw error;
+    }
+    return token;
+  });
 }
 
 /** Testable IndexedDB boundary; completion is reported only on transaction.oncomplete. */
