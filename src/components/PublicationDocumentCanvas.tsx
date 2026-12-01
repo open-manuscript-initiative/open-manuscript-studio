@@ -923,7 +923,10 @@ export function PublicationDocumentCanvas({
     let contentHeightSeen: number | undefined;
     let contentHadProjection = false;
     const independentSizes = new WeakMap<Element, { width: number; height: number }>();
-    const mediaSelector = 'img, video, svg, canvas, iframe';
+    // ProseMirror inserts empty IMG separators next to inline atoms and
+    // trailing BRs for caret placement. They are editor scaffolding, not
+    // authored media, and their replacement must not feed pagination.
+    const mediaSelector = 'img:not(.ProseMirror-separator), video, svg, canvas, iframe';
     const observedMedia = new Set<Element>();
     const resizeObserver = typeof ResizeObserver === 'undefined'
       ? null
@@ -1016,7 +1019,7 @@ export function PublicationDocumentCanvas({
             if (target?.closest('.publication-document-front-matter textarea')) continue;
             const changedNodes = [...record.addedNodes, ...record.removedNodes];
             if (changedNodes.length > 0 && changedNodes.every((node) => (
-              node instanceof HTMLElement && node.matches('.omi-publication-flow-break')
+              node instanceof HTMLElement && node.matches('.omi-publication-flow-break, img.ProseMirror-separator, br.ProseMirror-trailingBreak')
             ))) continue;
             // Reparenting existing top-level editor children without changing
             // their final identity or order is not a structural edit. Actual
