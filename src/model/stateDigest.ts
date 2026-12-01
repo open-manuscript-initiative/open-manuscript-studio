@@ -115,16 +115,17 @@ export function verifyManuscriptStateDigest(
 export function sha256HexSync(bytes: Uint8Array): string {
   const constants = SHA256_CONSTANTS;
   const bitLength = bytes.byteLength * 8;
-  const paddedLength = Math.ceil((bytes.byteLength + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLength);
-  padded.set(bytes);
-  padded[bytes.byteLength] = 0x80;
-
-  const paddedView = new DataView(padded.buffer);
-  const highBits = Math.floor(bitLength / 0x100000000);
-  const lowBits = bitLength >>> 0;
-  paddedView.setUint32(paddedLength - 8, highBits, false);
-  paddedView.setUint32(paddedLength - 4, lowBits, false);
+  // Read complete input blocks directly. Only the final one or two blocks
+  // require padding; avoid allocating a second copy of a large manuscript.
+  const fullLength = Math.floor(bytes.byteLength / 64) * 64;
+  const remainder = bytes.byteLength - fullLength;
+  const tail = new Uint8Array(remainder <= 55 ? 64 : 128);
+  tail.set(bytes.subarray(fullLength));
+  tail[remainder] = 0x80;
+  const inputView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tailView = new DataView(tail.buffer);
+  tailView.setUint32(tail.byteLength - 8, Math.floor(bitLength / 0x100000000), false);
+  tailView.setUint32(tail.byteLength - 4, bitLength >>> 0, false);
 
   let h0 = 0x6a09e667;
   let h1 = 0xbb67ae85;
@@ -136,9 +137,11 @@ export function sha256HexSync(bytes: Uint8Array): string {
   let h7 = 0x5be0cd19;
   const words = new Uint32Array(64);
 
-  for (let offset = 0; offset < paddedLength; offset += 64) {
+  for (let offset = 0; offset < fullLength + tail.byteLength; offset += 64) {
+    const view = offset < fullLength ? inputView : tailView;
+    const blockOffset = offset < fullLength ? offset : offset - fullLength;
     for (let index = 0; index < 16; index += 1) {
-      words[index] = paddedView.getUint32(offset + index * 4, false);
+      words[index] = view.getUint32(blockOffset + index * 4, false);
     }
     for (let index = 16; index < 64; index += 1) {
       const word15 = words[index - 15] ?? 0;
@@ -151,12 +154,7 @@ export function sha256HexSync(bytes: Uint8Array): string {
         rotateRight(word2, 17) ^
         rotateRight(word2, 19) ^
         (word2 >>> 10);
-      words[index] = add32(
-        words[index - 16] ?? 0,
-        sigma0,
-        words[index - 7] ?? 0,
-        sigma1,
-      );
+      words[index] = ((words[index - 16] ?? 0) + sigma0 + (words[index - 7] ?? 0) + sigma1) >>> 0;
     }
 
     let a = h0;
@@ -172,36 +170,30 @@ export function sha256HexSync(bytes: Uint8Array): string {
       const bigSigma1 =
         rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
       const choice = (e & f) ^ (~e & g);
-      const temporary1 = add32(
-        h,
-        bigSigma1,
-        choice,
-        constants[index] ?? 0,
-        words[index] ?? 0,
-      );
+      const temporary1 = (h + bigSigma1 + choice + (constants[index] ?? 0) + (words[index] ?? 0)) >>> 0;
       const bigSigma0 =
         rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
       const majority = (a & b) ^ (a & c) ^ (b & c);
-      const temporary2 = add32(bigSigma0, majority);
+      const temporary2 = (bigSigma0 + majority) >>> 0;
 
       h = g;
       g = f;
       f = e;
-      e = add32(d, temporary1);
+      e = (d + temporary1) >>> 0;
       d = c;
       c = b;
       b = a;
-      a = add32(temporary1, temporary2);
+      a = (temporary1 + temporary2) >>> 0;
     }
 
-    h0 = add32(h0, a);
-    h1 = add32(h1, b);
-    h2 = add32(h2, c);
-    h3 = add32(h3, d);
-    h4 = add32(h4, e);
-    h5 = add32(h5, f);
-    h6 = add32(h6, g);
-    h7 = add32(h7, h);
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
   }
 
   return [h0, h1, h2, h3, h4, h5, h6, h7]
@@ -276,12 +268,6 @@ function compareCodeUnits(left: string, right: string): number {
 
 function rotateRight(value: number, amount: number): number {
   return (value >>> amount) | (value << (32 - amount));
-}
-
-function add32(...values: number[]): number {
-  let sum = 0;
-  for (const value of values) sum = (sum + (value >>> 0)) >>> 0;
-  return sum;
 }
 
 const SHA256_CONSTANTS = new Uint32Array([

@@ -207,6 +207,29 @@ export type OfficeRecoveryDecision =
   | { kind: 'discard' }
   | { kind: 'rollback-commit'; session: OfficeRecoverySession | null };
 
+/** Compute the observed next generation before queuing any database write.
+ * A digest/resource failure must abort the transaction, not occur after its
+ * successful commit. Read decisions never adopt an unobserved generation. */
+export function nextSessionStorageGeneration(prior: SessionStorageGeneration, decision: OfficeRecoveryDecision): SessionStorageGeneration {
+  switch (decision.kind) {
+    case 'save-session': return { ...prior, sessionDigest: recoverySessionDigest(decision.session) };
+    case 'clear-session': return sessionStorageGeneration(null, null);
+    case 'prepare': return { ...prior, journalDigest: recoverySessionDigest(decision.record) };
+    case 'commit': return sessionStorageGeneration(decision.session, null);
+    case 'discard':
+    case 'discard-corrupt': return { ...prior, journalDigest: null };
+    case 'restore-pending': return sessionStorageGeneration(decision.previousSession, decision.record);
+    case 'rollback-commit': return sessionStorageGeneration(decision.session, null);
+    default: return prior;
+  }
+}
+
+/** Strict durability is requested where the WebView/browser supports it.
+ * A legacy engine still uses its default IndexedDB durability semantics. */
+export function requiresStrictSessionDurability(operation: OfficeRecoveryOperation): boolean {
+  return operation.kind !== 'baseline' && operation.kind !== 'inspect' && operation.kind !== 'read-pending';
+}
+
 /** Pure decision for a single storage transaction. The caller must read both
  * keys and execute the returned writes in that same readwrite transaction.
  * Discard never restores an old snapshot over a newer autosave. */
