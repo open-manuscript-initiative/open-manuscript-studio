@@ -64,6 +64,10 @@ function reportStorageConflict(): void {
   storageConflict = true;
   for (const listener of storageConflictListeners) listener();
 }
+function requireWritableStorageGeneration(): SessionStorageGeneration {
+  if (storageConflict) throw new Error('SESSION_STORAGE_CONFLICT');
+  return requireStorageGeneration();
+}
 function requireStorageGeneration(): SessionStorageGeneration {
   if (!storageGeneration) throw new Error('SESSION_STORAGE_BASELINE_UNAVAILABLE');
   return storageGeneration;
@@ -215,7 +219,7 @@ export async function clearLastSessionPersistence(): Promise<void> {
 
   if (typeof indexedDB === 'undefined') return;
   await storageQueue.run(async () => {
-    await runTrackedRecoveryTransaction(await openDatabase(), { kind: 'clear-session', expected: requireStorageGeneration() });
+    await runTrackedRecoveryTransaction(await openDatabase(), { kind: 'clear-session', expected: requireWritableStorageGeneration() });
     startupRecoveryWorkspaceDigest = null;
     startupOfficeRecovery.set({ status: 'empty' });
   });
@@ -323,9 +327,7 @@ async function readStartupSession(): Promise<{ session: PersistedStudioSession |
 async function writeLastSession(session: PersistedStudioSessionV2): Promise<void> {
   const database = await openDatabase();
 
-  // Reject oversized/nonserializable snapshots before a durable write.
-  recoverySessionDigest(session);
-  await runTrackedRecoveryTransaction(database, { kind: 'save-session', expected: requireStorageGeneration(), session });
+  await runTrackedRecoveryTransaction(database, { kind: 'save-session', expected: requireWritableStorageGeneration(), session });
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -392,6 +394,7 @@ export function resolveStartupOfficeRecovery(
       if (choice === 'discard') {
         await run({ kind: 'discard', ...captured }, assertNotCancelled);
       } else {
+        requireWritableStorageGeneration();
         assertCurrent();
         const pending = await run({ kind: 'read-pending', ...captured }, assertCurrent);
         if (pending.kind !== 'read-pending') throw new Error('IMPORT_RECOVERY_NO_DECISION');
@@ -488,6 +491,7 @@ async function prepareOfficeRecoveryDirect(
   signal: AbortSignal,
 ) {
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
+  requireWritableStorageGeneration();
   const base = useStudioStore.getState();
   const desktop = currentDesktopSession;
   const assertCurrent = () => {
@@ -574,11 +578,14 @@ export function finalizeValidatedOfficeRecovery(
  * Reads and conflicts never silently acquire another context's generation. */
 async function runTrackedRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation, guard?: () => void): Promise<OfficeRecoveryDecision> {
   const prior = requireStorageGeneration();
+  // Compute the next save digest before writing, so a resource-limit failure
+  // never happens for the first time after the durable transaction commits.
+  const nextSaveDigest = operation.kind === 'save-session' ? recoverySessionDigest(operation.session) : null;
   try {
     const decision = await executeOfficeRecoveryTransaction(database, operation, guard);
     switch (decision.kind) {
       case 'save-session':
-        storageGeneration = { ...prior, sessionDigest: recoverySessionDigest(decision.session) };
+        storageGeneration = { ...prior, sessionDigest: nextSaveDigest };
         break;
       case 'clear-session':
         storageGeneration = { sessionDigest: null, journalDigest: null };
