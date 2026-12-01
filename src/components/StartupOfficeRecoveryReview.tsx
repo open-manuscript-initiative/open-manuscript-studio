@@ -47,8 +47,6 @@ export function StartupOfficeRecoveryReview({ status, locale, onLater, onError }
     heading.current?.focus();
     return () => { active.current?.abort(); };
   }, []);
-  const token = status.status === 'pending' ? status.recordDigest : '';
-  useEffect(() => { setDiscardConfirmed(false); }, [token]);
 
   async function decide(choice: 'resume' | 'discard') {
     if (active.current || status.status !== 'pending' || (choice === 'resume' && status.stale)
