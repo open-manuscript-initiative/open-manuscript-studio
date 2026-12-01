@@ -13,21 +13,21 @@ const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
 
 test('export application session binds inspected bytes and separates delivery, cancellation and failure', async () => {
   const job = await ExportExchangeSession.begin('pdf', 'synthetic source');
-  assert.throws(() => job.finishDelivery(true), /OUTPUT_NOT_INSPECTED/);
+  await assert.rejects(job.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
   job.recordAdapterDiagnostics({ warnings: ['Known limitation', 42] });
   await job.inspectArtifact(new Blob(['%PDF-1.7 synthetic']));
-  const cancelled = job.finishDelivery(false);
+  const { report: cancelled } = await job.deliverArtifact(() => ({ saved: false }));
   assert.equal(cancelled.status, 'cancelled');
   assert.equal(cancelled.lossless, false);
   assert.ok(cancelled.events.some((item) => item.code === 'ADAPTER_WARNING'));
   const invalid = await ExportExchangeSession.begin('pdf', 'synthetic source');
   await assert.rejects(invalid.inspectArtifact(new Blob(['not a PDF'])), /OUTPUT_INVALID/);
-  assert.throws(() => invalid.finishDelivery(true), /OUTPUT_NOT_INSPECTED/);
+  await assert.rejects(invalid.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
   assert.ok(invalid.fail().events.some((item) => item.code === 'INVALID_ARTIFACT_ENVELOPE'));
   const valid = await ExportExchangeSession.begin('omi-json', 'exact source');
   const artifact = new Blob([JSON.stringify(toPortableOmiManuscript(createVersionedTestManuscript()))]);
   await valid.inspectArtifact(artifact);
-  const saved = valid.finishDelivery(true);
+  const { report: saved } = await valid.deliverArtifact(() => ({ saved: true }));
   assert.equal(saved.status, 'completed-with-loss');
   assert.equal(saved.output?.digest, digestBytes(new Uint8Array(await artifact.arrayBuffer())));
   saved.events.length = 0;
@@ -315,4 +315,56 @@ test('Office review cannot be consumed after cancellation or known adapter error
   assert.throws(() => consumeOfficeImportReview(failed), /IMPORT_REVIEW_INVALID/);
   assert.equal(failed.report.status, 'prepared');
   assert.ok(failed.report.events.some((event) => event.severity === 'error'));
+});
+
+test('reviewed export delivers only the original inspected immutable Blob', async () => {
+  const job = await ExportExchangeSession.begin('pdf', 'source');
+  const bytes = new TextEncoder().encode('%PDF-1.7 reviewed content');
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const inspected = await job.inspectArtifact(blob);
+  assert.notEqual(inspected, blob);
+  assert.equal(inspected.type, 'application/pdf');
+  let calls = 0;
+  let received: Blob | undefined;
+  const delivery = job.deliverArtifact((candidate) => {
+    calls++;
+    received = candidate;
+    return { saved: true, path: 'example.pdf' };
+  });
+  assert.equal(calls, 1, 'trusted browser delivery port runs synchronously within click');
+  await assert.rejects(job.deliverArtifact(() => { calls++; return { saved: true }; }), /OUTPUT_NOT_INSPECTED/);
+  const result = await delivery;
+  assert.equal(received, inspected);
+  assert.deepEqual(new Uint8Array(await inspected.arrayBuffer()), bytes);
+  assert.equal(result.report.output?.digest, digestBytes(bytes));
+  assert.equal(result.delivery.path, 'example.pdf');
+  assert.equal(calls, 1);
+  assert.throws(() => job.recordAdapterDiagnostics({ warnings: ['late warning'] }), /EXPORT_SESSION_CLOSED/);
+  await assert.rejects(job.inspectArtifact(new Blob(['%PDF-1.7 substitute'])), /EXPORT_SESSION_CLOSED/);
+  assert.equal(job.fail().status, 'completed-with-loss', 'terminal result cannot be rewritten');
+});
+
+test('export inspection and delivery reject replay, late inspection and failed ports', async () => {
+  const job = await ExportExchangeSession.begin('pdf', 'source');
+  const inspection = job.inspectArtifact(new Blob(['%PDF-1.7 approved']));
+  await assert.rejects(job.inspectArtifact(new Blob(['%PDF-1.7 replaced'])), /EXPORT_SESSION_CLOSED/);
+  await assert.rejects(job.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
+  await inspection;
+  await assert.rejects(job.deliverArtifact(() => { throw new Error('write failed'); }), /write failed/);
+  assert.equal(job.fail().status, 'failed');
+  await assert.rejects(job.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
+
+  const abandoned = await ExportExchangeSession.begin('pdf', 'source');
+  const pending = abandoned.inspectArtifact(new Blob(['%PDF-1.7 abandoned']));
+  abandoned.fail();
+  await assert.rejects(pending, /EXPORT_SESSION_CLOSED/);
+  await assert.rejects(abandoned.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
+  assert.equal(abandoned.fail().status, 'failed');
+});
+
+test('export delivery cannot claim success when the port returns an invalid receipt', async () => {
+  const job = await ExportExchangeSession.begin('pdf', 'source');
+  await job.inspectArtifact(new Blob(['%PDF-1.7 candidate']));
+  await assert.rejects(job.deliverArtifact(() => ({ saved: 'yes' } as unknown as { saved: boolean })), /INVALID_DELIVERY_RESULT/);
+  assert.equal(job.fail().status, 'failed');
 });
