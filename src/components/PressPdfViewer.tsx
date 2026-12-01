@@ -12,18 +12,24 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
   const c = printProductionCopy(locale);
   const canvas = useRef<HTMLCanvasElement>(null);
   const container = useRef<HTMLDivElement>(null);
-  const [document, setDocument] = useState<pdfjs.PDFDocumentProxy | null>(null);
+  const [loaded, setLoaded] = useState<{ source: Blob; document: pdfjs.PDFDocumentProxy } | null>(null);
+  const document = loaded?.source === pdf ? loaded.document : null;
   const [page, setPage] = useState(1), [zoom, setZoom] = useState(1), [width, setWidth] = useState(600);
-  const [rendered, setRendered] = useState(false), [error, setError] = useState('');
+  const [completed, setCompleted] = useState<{ document: pdfjs.PDFDocumentProxy; page: number; width: number; zoom: number } | null>(null);
+  const [error, setError] = useState('');
+  // Readiness describes the current render input, not a previous effect's
+  // boolean. Navigation/resize/zoom invalidates it in the same React render.
+  const rendered = document !== null && completed?.document === document && completed.page === page
+    && completed.width === width && completed.zoom === zoom;
   useEffect(() => {
     let disposed = false, loading: pdfjs.PDFDocumentLoadingTask | undefined;
-    setDocument(null); setPage(1); setError(''); setRendered(false);
+    setLoaded(null); setPage(1); setError(''); setCompleted(null);
     void pdf.arrayBuffer().then(async bytes => {
       if (disposed) return;
       loading = pdfjs.getDocument({ data: new Uint8Array(bytes), disableWorkerRendering: true, stopAtErrors: true,
         enableXfa: false, useWorkerFetch: false, useWasm: false, canvasMaxAreaInBytes: 32_000_000 });
       const result = await loading.promise;
-      if (!disposed) setDocument(result);
+      if (!disposed) setLoaded({ source: pdf, document: result });
     }).catch(e => { if (!disposed) setError(e instanceof Error ? e.message : String(e)); });
     return () => { disposed = true; void loading?.destroy().catch(() => {}); };
   }, [pdf]);
@@ -38,7 +44,7 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
     if (!document || !canvas.current) return;
     const target = canvas.current;
     let disposed = false, task: pdfjs.RenderTask | undefined;
-    setRendered(false); setError('');
+    setCompleted(null); setError('');
     void document.getPage(page).then(async pdfPage => {
       if (disposed) return;
       const base = pdfPage.getViewport({ scale: 1 });
@@ -53,7 +59,7 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
       task = pdfPage.render({ canvas: target, canvasContext: context, viewport,
         transform: [ratio, 0, 0, ratio, 0, 0], annotationMode: pdfjs.AnnotationMode.DISABLE });
       await task.promise;
-      if (!disposed) setRendered(true);
+      if (!disposed) setCompleted({ document, page, width, zoom });
     }).catch(e => { if (!disposed) setError(e instanceof Error ? e.message : String(e)); });
     return () => { disposed = true; task?.cancel(); };
   }, [document, page, width, zoom]);
@@ -71,7 +77,8 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
     {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered ? <p role="status">{c.loadingPdf}</p> : null}
     <div ref={container} className="press-pdf-scroll" aria-busy={!rendered && !error}>
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
-        data-rendered={rendered ? 'true' : 'false'} style={{ visibility: rendered ? 'visible' : 'hidden' }} />
+        data-rendered={rendered ? 'true' : 'false'} data-rendered-page={rendered ? page : undefined}
+        data-rendered-zoom={rendered ? zoom : undefined} style={{ visibility: rendered ? 'visible' : 'hidden' }} />
     </div>
   </div>;
 }
