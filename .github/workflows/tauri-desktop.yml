@@ -200,6 +200,10 @@ jobs:
           read -r -a build_args <<< "$TAURI_BUILD_ARGS"
           bash scripts/tauri-build-with-download-retry.sh npm run tauri -- build "${build_args[@]}"
 
+      - name: Test Linux anonymous-inode manuscript publication
+        if: matrix.artifact == 'linux-x86_64'
+        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::tests
+
       - name: Package macOS DMG with bounded contention retries
         if: startsWith(matrix.platform, 'macos')
         shell: bash

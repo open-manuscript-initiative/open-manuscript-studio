@@ -38,6 +38,27 @@ export function isNativeStudio(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+// Linux desktop only. No ordinary Save path is silently redirected.
+export function isLinuxAtomicCopyAvailable(): boolean {
+  return getStudioPlatform() === 'desktop'
+    && typeof navigator !== 'undefined'
+    && /Linux/i.test(navigator.userAgent);
+}
+
+export interface AtomicNewCopyReceipt {
+  directorySynced: boolean;
+  locationCurrent: boolean;
+}
+
+/** One-off new copy; Rust owns the picker and never accepts a destination from JS. */
+export async function saveAtomicNewManuscriptCopy(manuscript: OmiManuscript): Promise<AtomicNewCopyReceipt | null> {
+  if (!isLinuxAtomicCopyAvailable()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<AtomicNewCopyReceipt | null>('save_atomic_new_copy', {
+    serialized: serializeOmiJson(manuscript),
+  });
+}
+
 /**
  * Compatibility helper retained for existing UI call sites. Android document
  * providers return content:// and iOS/iPadOS Files returns file://. Both are

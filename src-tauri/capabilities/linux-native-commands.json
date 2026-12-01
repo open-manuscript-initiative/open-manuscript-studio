@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "linux-native-commands",
+  "description": "Local main WebView only. Atomic copy obtains its destination from a fresh native save dialog; no caller-supplied path or additional filesystem scope.",
+  "local": true,
+  "webviews": [
+    "main"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "permissions": [
+    "allow-check-for-update",
+    "allow-install-update",
+    "allow-save-atomic-new-copy"
+  ]
+}

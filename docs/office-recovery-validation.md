@@ -157,3 +157,31 @@ compare-and-swap. ACLs, extended attributes, directory substitution races
 and Windows security descriptors are not covered, so production atomic
 replacement is still disabled. Tests do not establish native WebView or
 power-loss durability.
+
+### Linux: explicit safe new copy (production opt-in)
+
+The installed Linux Studio now offers a Safe new copy action separately from
+normal Save, Save As and portable backup. It obtains the destination through
+a new native save dialog on each call; the IPC accepts manuscript JSON only,
+never a path. Its Linux capability is local-main-only and retains explicit
+permissions for the two existing updater commands. It grants no additional
+generic filesystem scope and does not change the working file association.
+
+The Rust implementation uses the existing locked libc version, a held
+directory descriptor, an anonymous private O_TMPFILE inode, sync and bounded
+read-back comparison, then publishes the name using a no-clobber linkat call.
+A crash before publication leaves no named partial file; an existing name
+(including a symlink) cannot be replaced. If O_TMPFILE, procfs or hard links
+are unsupported, the operation fails without a direct-write fallback.
+A directory-sync or location uncertainty after successful publication is
+reported separately. This does not guarantee hardware power-loss survival or
+protection against arbitrary hostile processes with the same OS identity.
+
+Five Linux unit tests exercise the actual filesystem behavior in the
+existing desktop CI workflow: anonymous cancellation, content and private
+mode, existing-file collision, symlink collision and directory substitution.
+The local-main IPC/dialog and actual installed Studio UI must still be
+validated on a Linux desktop. Windows, macOS and mobile are unchanged.
+Existing-file replacement, full ACL/xattr preservation and normal Save
+atomicity remain separate work. HU/EN/DE action strings; English fallback
+for other UI locales.

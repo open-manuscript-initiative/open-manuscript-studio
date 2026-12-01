@@ -17,7 +17,7 @@ mock.module('@tauri-apps/plugin-fs', { namedExports: {
   },
   writeTextFile: async (path: string, raw: string) => { saved.push({ path, raw }); written.set(path, raw); },
 } });
-const { openLocalManuscript, saveLocalManuscript, saveLocalManuscriptAs, savePortableManuscriptCopy, clearCurrentManuscriptFilePath, getCurrentManuscriptFilePath } = await import('../src/services/nativeManuscriptFile.ts');
+const { openLocalManuscript, saveLocalManuscript, saveLocalManuscriptAs, savePortableManuscriptCopy, clearCurrentManuscriptFilePath, getCurrentManuscriptFilePath, isLinuxAtomicCopyAvailable } = await import('../src/services/nativeManuscriptFile.ts');
 test('actual native IO saves the selected manuscript to its own path after another file opens', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
@@ -207,5 +207,23 @@ test('explicitly opened staging files are validated but never become a working o
     clearCurrentManuscriptFilePath();
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
     else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('atomic new copy is offered only for installed Linux desktop, not Android or web', () => {
+  const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+    for (const [ua, expected] of [['Linux x86_64', true], ['Linux Android', false], ['Windows NT', false], ['Macintosh', false]] as const) {
+      Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua }, configurable: true });
+      assert.equal(isLinuxAtomicCopyAvailable(), expected);
+    }
+    Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
+    Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Linux x86_64' }, configurable: true });
+    assert.equal(isLinuxAtomicCopyAvailable(), false);
+  } finally {
+    if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+    if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
   }
 });

@@ -2506,6 +2506,7 @@ dependencies = [
 name = "open-manuscript-studio"
 version = "1.0.0-rc.6"
 dependencies = [
+ "libc",
  "rustls",
  "serde",
  "serde_json",
