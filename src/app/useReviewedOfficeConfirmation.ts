@@ -14,6 +14,7 @@ export async function confirmReviewedOfficeImport(
   options: ApplyDocxImportOptions,
   base: OfficeImportWorkspace,
   signal: AbortSignal,
+  commit: (handle: StagedOfficeImport, report: ExchangeReport, signal: AbortSignal) => Promise<{ id: string; report: ExchangeReport }> | { id: string; report: ExchangeReport } = commitReviewedOfficeImport,
 ): Promise<ConfirmationResult | null> {
   if (signal.aborted) return null;
   const sourceReport = structuredClone(receipt.report);
@@ -31,25 +32,27 @@ export async function confirmReviewedOfficeImport(
       cancelStagedOfficeImport(staged);
       return null;
     }
-    const result = commitReviewedOfficeImport(staged, sourceReport);
+    const result = await commit(staged, sourceReport, signal);
     return { status: 'committed', ...result };
   } catch (cause) {
     if (staged) cancelStagedOfficeImport(staged);
-    if (signal.aborted) return null;
     const code = cause instanceof Error ? cause.message : '';
+    const uncertain = code === 'IMPORT_RECOVERY_OUTCOME_UNCERTAIN' || code === 'IMPORT_RECOVERY_INSTALL_UNCERTAIN';
+    if (signal.aborted && !uncertain) return null;
     const error = code === 'IMPORT_WORKSPACE_CHANGED' ? 'changed' :
       code.startsWith('IMPORT_') ? 'invalidReview' : 'failed';
     const validation = staged?.validation;
     return {
       status: 'failed', error,
       report: { ...sourceReport, status: 'failed',
+        ...(uncertain ? { localPersistence: { status: 'uncertain' as const } } : {}),
         ...(validation ? { workingValidation: validation, workingStateReview: staged?.review, validation: {
           status: validation.summary.outcome === 'valid' ? 'passed' : 'failed',
           scope: 'Studio authoring checks only; no canonical exchange or persistence validation.',
           evidenceId: validation.id,
         } } : {}),
         events: [...sourceReport.events, {
-          code: error === 'changed' ? 'IMPORT_WORKSPACE_CHANGED' : 'IMPORT_CONFIRMATION_FAILED',
+          code: uncertain ? code : error === 'changed' ? 'IMPORT_WORKSPACE_CHANGED' : 'IMPORT_CONFIRMATION_FAILED',
           severity: 'error', disposition: 'unverifiable', sourceLocator: '/',
           feature: 'office-confirmation', consequence: 'Import confirmation did not complete; no durable rollback is asserted.',
         }],
@@ -90,7 +93,7 @@ export function useReviewedOfficeConfirmation() {
         setBusy(false);
       }
     }
-    if (!controller.signal.aborted && result) onResult(result);
+    if (result && (!controller.signal.aborted || result.report.localPersistence?.status === 'uncertain')) onResult(result);
   }
   return { busy, cancel, confirm };
 }
