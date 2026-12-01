@@ -29,11 +29,14 @@ for (const facing of [false, true]) {
     await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 30_000 });
     const probe = await canvas.evaluateHandle(root => {
       const content = root.querySelector<HTMLElement>('.publication-document-content')!;
-      const state = { reads: 0, lastRead: performance.now(), mutations: [] as { type: string; name: string; attribute: string | null }[] };
+      const state = { reads: 0, lastRead: performance.now(), mutations: [] as { type: string; name: string; attribute: string | null }[], triggers: {} as Record<string, number>, samples: [] as { trigger: string; stack?: string }[] };
       const original = Element.prototype.getBoundingClientRect;
       Element.prototype.getBoundingClientRect = function () {
         if (this.hasAttribute('data-block-id') && content.contains(this)) {
           state.reads++; state.lastRead = performance.now();
+          const trigger = content.dataset.publicationLayoutTrigger ?? 'external';
+          state.triggers[trigger] = (state.triggers[trigger] ?? 0) + 1;
+          if (state.triggers[trigger] === 1 && state.samples.length < 16) state.samples.push({ trigger, stack: new Error().stack });
         }
         return original.call(this);
       };
@@ -45,11 +48,19 @@ for (const facing of [false, true]) {
         }
       });
       observer.observe(content, { childList: true, characterData: true, attributes: true, attributeFilter: ['style'], subtree: true });
-      return { state, quiet: () => performance.now() - state.lastRead, reset: () => { state.reads = 0; state.mutations = []; },
+      return { state, quiet: () => performance.now() - state.lastRead, reset: () => { state.reads = 0; state.mutations = []; state.triggers = {}; state.samples = []; },
         stop: () => { Element.prototype.getBoundingClientRect = original; observer.disconnect(); } };
     });
     try {
       await expect.poll(() => probe.evaluate(value => value.quiet()), { timeout: 30_000 }).toBeGreaterThan(300);
+      // Identical DOM attribute writes must not invalidate an already settled layout.
+      await probe.evaluate(value => { value.reset(); value.state.lastRead = performance.now(); });
+      await canvas.locator('.publication-document-content').evaluate(element => {
+        const style = element.getAttribute('style');
+        if (style !== null) element.setAttribute('style', style);
+      });
+      await expect.poll(() => probe.evaluate(value => value.quiet())).toBeGreaterThan(300);
+      expect(await probe.evaluate(value => value.state.reads)).toBe(0);
       const before = await page.evaluate(async () => {
         const { useStudioStore } = await import('/src/app/useStudioStore.ts');
         return JSON.stringify(useStudioStore.getState().manuscript.sections);
