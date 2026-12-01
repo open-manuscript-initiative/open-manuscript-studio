@@ -77,6 +77,8 @@ export interface ExchangeReport {
   workingValidation?: ValidationReport;
   /** SPEC-180 review representation of the local authoring observations. */
   workingStateReview?: WorkingStateReviewReport;
+  /** Local session recovery outcome, never server/native-file persistence. */
+  localPersistence?: { status: 'memory-only' | 'session-committed' | 'uncertain'; transactionId?: string };
   validation: { status: 'not-run' | 'passed' | 'failed'; scope: string; evidenceId?: string };
   confidentiality: { policy: 'existing-adapter-policy'; reviewIdentities: 'not-assessed'; credentials: 'not-part-of-report' };
 }
