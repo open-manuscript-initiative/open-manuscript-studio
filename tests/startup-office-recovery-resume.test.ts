@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
-import { createOfficeRecoveryRecord, recoverySessionDigest, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
+import { createOfficeRecoveryRecord, recoverySessionDigest, withoutOfficeInstallation, type OfficeRecoverySession } from '../src/services/officeImportRecovery.ts';
 import { validateStudioManuscript } from '../src/services/manuscriptValidation.ts';
 import { initializeLastSessionPersistence, resolveStartupOfficeRecovery, startupOfficeRecovery, clearLastSessionPersistence } from '../src/app/lastSessionPersistence.ts';
 import { createStudioDocumentSessions } from '../src/app/documentSessions.ts';
@@ -71,7 +71,9 @@ test('explicit startup recovery installs a revalidated new copy only after stora
     await resolveStartupOfficeRecovery('resume', token, new AbortController().signal);
     assert.equal(committed, true);
     assert.deepEqual(useStudioStore.getState().manuscript, candidate);
-    assert.deepEqual(data.get('last-session'), after);
+    const saved = data.get('last-session') as OfficeRecoverySession;
+    assert.deepEqual(withoutOfficeInstallation(saved), after);
+    assert.equal(saved.pendingInstallation?.transactionId, record.id);
     assert.equal(data.has('office-import-recovery-v1'), false);
     assert.deepEqual(manager.getSnapshot().tabs.map(tab => tab.manuscriptId), [prior.id, candidate.id]);
     assert.deepEqual(startupOfficeRecovery.getSnapshot(), { status: 'empty' });
