@@ -9,7 +9,7 @@ import type { DocxManuscriptImportPlan } from '../services/docxManuscriptImport'
 import { parseOdtForStudio } from '../services/odtImport';
 import { ExternalDocumentSourceReview } from './ExternalDocumentSourceReview';
 import { ExchangeReportView } from './ExchangeReportView';
-import { OfficeImportPreparationError, prepareOfficeImport, type OfficeImportReceipt } from '../services/exchangeSession';
+import { OfficeImportPreparationError, prepareOfficeImport, consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from '../services/exchangeSession';
 import { finishExchangeReport } from '../model/exchange';
 import { useStudioStore } from '../app/useStudioStore';
 import { exchangeCopy } from '../i18n/exchange';
@@ -52,10 +52,11 @@ export function OdtImportPanel({ onImported, workflowRole = 'general' }: { onImp
     finally { setBusy(false); if (inputRef.current) inputRef.current.value = ''; }
   }
   function confirm(): void {
-    if (!plan || (documentImportSourcePolicy({ importMode, includeSource }).includeSource && !source.trim())) return;
+    if (!receipt || !plan || (documentImportSourcePolicy({ importMode, includeSource }).includeSource && !source.trim())) return;
     try {
       if (base.current !== useStudioStore.getState().manuscript) throw new Error(exchangeCopy(locale).changed);
-      applyDocxImportPlan(plan, { importDetectedAuthors: plan.authors.length > 0, source, importMode, includeSource });
+      const approvedPlan = consumeOfficeImportReview(receipt);
+      applyDocxImportPlan(approvedPlan, { importDetectedAuthors: plan.authors.length > 0, source, importMode, includeSource });
       if (receipt) setReceipt({ ...receipt, report: finishExchangeReport(receipt.report,
         new TextEncoder().encode(JSON.stringify(useStudioStore.getState().manuscript))) });
       setPlan(null); clearDocumentClosedState(); onImported?.();
@@ -80,7 +81,7 @@ export function OdtImportPanel({ onImported, workflowRole = 'general' }: { onImp
         <strong>{plan.title}</strong><p>{outline}</p>
         {plan.warnings.length ? <><strong>{copy.warnings}</strong><ul>{plan.warnings.map((item) => <li key={`${item.code}:${item.message}`}>{item.message}</li>)}</ul></> : null}
       </section>
-      <ExternalDocumentSourceReview key={plan.fileName} locale={locale} summary={plan.title} source={source} importMode={importMode} includeSource={includeSource} onImportModeChange={setImportMode} onIncludeSourceChange={setIncludeSource} onSourceChange={setSource} onConfirm={confirm} onCancel={() => { setPlan(null); setSource(''); if (receipt) setReceipt({ ...receipt, report: { ...receipt.report, status: 'cancelled' } }); }} />
+      <ExternalDocumentSourceReview key={plan.fileName} locale={locale} summary={plan.title} source={source} importMode={importMode} includeSource={includeSource} onImportModeChange={setImportMode} onIncludeSourceChange={setIncludeSource} onSourceChange={setSource} onConfirm={confirm} onCancel={() => { setPlan(null); setSource(''); if (receipt) { cancelOfficeImportReview(receipt); setReceipt({ ...receipt, report: { ...receipt.report, status: 'cancelled' } }); } }} />
     </> : null}
   </>;
 }
