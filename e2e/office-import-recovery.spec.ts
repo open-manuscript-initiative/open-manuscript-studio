@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi } from './support/mockStudioApi';
+import { createCrashBrowser } from './support/crashBrowser';
 
 const FIXTURE_ROUTE = '/__office-recovery-test';
 const DB_NAME = 'omi-studio-session';
@@ -11,11 +12,11 @@ test.describe.configure({ retries: 0 });
 
 // Same origin, real IndexedDB, no app-level autosave while arranging the
 // interruption. No production test hook and no mocked database methods.
-async function openFixturePage(page: Page) {
+async function openFixturePage(page: Page, baseURL?: string) {
   await page.route('**' + FIXTURE_ROUTE, route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><title>Office recovery fixture</title>',
   }));
-  await page.goto(FIXTURE_ROUTE);
+  await page.goto(baseURL ? new URL(FIXTURE_ROUTE, baseURL).href : FIXTURE_ROUTE);
 }
 
 async function seedRecovery(page: Page, mode: 'prepared' | 'committed-first-open' | 'damaged') {
@@ -198,59 +199,38 @@ test('damaged Office journal requires confirmation and leaves the previous saved
   expect(await activeManuscriptId(restored)).toBe(fixture.priorId);
 });
 
-/** Reserve a separate-site recovery target before fault injection. Some
- * headless Chromium/Playwright combinations cannot attach a new recorded
- * page while a crashed target is still present. The reserved target has not
- * loaded Studio, its origin storage or any manuscript before the crash. */
-async function reserveRecoveryPage(page: Page): Promise<Page> {
-  const restored = await page.context().newPage();
-  const observerUrl = 'http://recovery-observer.invalid/';
-  await restored.route(observerUrl, route => route.fulfill({
-    contentType: 'text/html', body: '<!doctype html><title>Recovery observer</title>',
-  }));
-  await restored.goto(observerUrl);
-  await installMockStudioApi(restored, { authenticated: true });
-  await page.bringToFront();
-  return restored;
-}
-
-/** Kill the Chromium renderer, not merely close or reload its document.
- * Observe the crash event before navigating the reserved recovery page.
- * The browser process and origin's storage partition remain alive. */
-async function crashRenderer(page: Page): Promise<void> {
-  const cdp = await page.context().newCDPSession(page);
-  const crashed = page.waitForEvent('crash', { timeout: 10_000 });
-  // Chromium may reject the command itself when its target dies; the actual
-  // Playwright crash event, not the command response, establishes success.
-  void cdp.send('Page.crash').catch(() => undefined);
-  try { await crashed; }
-  finally { await cdp.detach().catch(() => undefined); }
-}
-
+// Unlike Page.crash on the shared Playwright connection, this kills the
+// independent browser process and reconnects to a fresh process using the
+// same real profile. No storage state export, graceful shutdown, or replay.
 for (const mode of ['prepared', 'committed-first-open'] as const) {
-  test(`renderer crash after ${mode} storage boundary preserves Office recovery`, async ({ page }) => {
-    const restored = await reserveRecoveryPage(page);
-    await openFixturePage(page);
-    const fixture = await seedRecovery(page, mode);
-    const expectedBefore = mode === 'prepared'
-      ? { manuscriptId: fixture.priorId, journalPresent: true }
-      : { manuscriptId: fixture.candidateId, journalPresent: false };
-    expect(await readPersisted(page)).toEqual(expectedBefore);
-    await crashRenderer(page);
-    expect(await restored.title()).toBe('Recovery observer');
-    await restored.goto('/');
-    if (mode === 'prepared') {
-      const review = restored.locator('[data-office-recovery="pending"]');
-      await expect(review).toBeVisible();
-      expect(await activeManuscriptId(restored)).toBe(fixture.priorId);
-      expect(await readPersisted(restored)).toEqual(expectedBefore);
-      await review.getByRole('button', { name: 'Recover import', exact: true }).click();
-      await expect(review).toHaveCount(0);
-    }
-    await expect.poll(() => activeManuscriptId(restored)).toBe(fixture.candidateId);
-    expect(await readPersisted(restored)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
-    await expect.poll(() => restored.evaluate(() => localStorage.getItem('omi:document-closed'))).toBeNull();
-    await expect(restored.locator('[data-office-recovery]')).toHaveCount(0);
+  test(`browser process crash after ${mode} storage boundary preserves Office recovery`, async ({ baseURL }) => {
+    if (!baseURL) throw new Error('Missing Studio baseURL');
+    const crashBrowser = await createCrashBrowser();
+    try {
+      const page = await crashBrowser.start();
+      await openFixturePage(page, baseURL);
+      const fixture = await seedRecovery(page, mode);
+      const expectedBefore = mode === 'prepared'
+        ? { manuscriptId: fixture.priorId, journalPresent: true }
+        : { manuscriptId: fixture.candidateId, journalPresent: false };
+      expect(await readPersisted(page)).toEqual(expectedBefore);
+      await crashBrowser.crash();
+      const restored = await crashBrowser.start();
+      await installMockStudioApi(restored, { authenticated: true });
+      await restored.goto(new URL('/', baseURL).href);
+      if (mode === 'prepared') {
+        const review = restored.locator('[data-office-recovery="pending"]');
+        await expect(review).toBeVisible();
+        expect(await activeManuscriptId(restored)).toBe(fixture.priorId);
+        expect(await readPersisted(restored)).toEqual(expectedBefore);
+        await review.getByRole('button', { name: 'Recover import', exact: true }).click();
+        await expect(review).toHaveCount(0);
+      }
+      await expect.poll(() => activeManuscriptId(restored)).toBe(fixture.candidateId);
+      expect(await readPersisted(restored)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
+      await expect.poll(() => restored.evaluate(() => localStorage.getItem('omi:document-closed'))).toBeNull();
+      await expect(restored.locator('[data-office-recovery]')).toHaveCount(0);
+    } finally { await crashBrowser.dispose(); }
   });
 }
 
@@ -310,44 +290,49 @@ test('real IndexedDB abort after both commit requests succeed leaves both recove
   expect(await readPersisted(observer)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
 });
 
-test('live Studio editor restores an acknowledged autosave after renderer termination', async ({ page }) => {
-  const restored = await reserveRecoveryPage(page);
-  await installMockStudioApi(page);
-  await signInToStudio(page);
-  await page.getByRole('button', { name: /^New OMI study/ }).click();
-  const editor = page.locator('.omi-tiptap-editor[contenteditable="true"]').first();
-  await expect(editor).toBeVisible();
-  await editor.click();
-  await page.keyboard.press('Control+End');
-  await page.keyboard.press('Enter');
-  const sentinel = 'RendererCrashRecoverySentinel';
-  await page.keyboard.insertText(sentinel);
-  await expect(editor).toContainText(sentinel);
-  const manuscriptId = await activeManuscriptId(page);
-  expect(manuscriptId).not.toBeNull();
-  // Observe a completed real readonly transaction rather than sleeping
-  // for the debounce interval or relying on a pagehide save.
-  await expect.poll(() => page.evaluate(async ({ manuscriptId, sentinel }) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await new Promise<boolean>((resolve, reject) => {
-        const transaction = db.transaction('session', 'readonly');
-        const request = transaction.objectStore('session').get('last-session');
-        transaction.oncomplete = () => resolve(request.result?.manuscript?.id === manuscriptId
-          && JSON.stringify(request.result.manuscript).includes(sentinel));
-        transaction.onabort = () => reject(transaction.error);
+test('live Studio editor restores an acknowledged autosave after browser process termination', async ({ baseURL }) => {
+  if (!baseURL) throw new Error('Missing Studio baseURL');
+  const crashBrowser = await createCrashBrowser();
+  try {
+    const page = await crashBrowser.start();
+    await installMockStudioApi(page, { authenticated: true });
+    await page.goto(new URL('/', baseURL).href);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
+    const editor = page.locator('.omi-tiptap-editor[contenteditable="true"]').first();
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    const sentinel = 'RendererCrashRecoverySentinel';
+    await page.keyboard.insertText(sentinel);
+    await expect(editor).toContainText(sentinel);
+    const manuscriptId = await activeManuscriptId(page);
+    expect(manuscriptId).not.toBeNull();
+    // Observe a completed real readonly transaction rather than sleeping
+    // for the debounce interval or relying on a pagehide save.
+    await expect.poll(() => page.evaluate(async ({ manuscriptId, sentinel }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('omi-studio-session', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
       });
-    } finally { db.close(); }
-  }, { manuscriptId, sentinel })).toBe(true);
-  await crashRenderer(page);
-  expect(await restored.title()).toBe('Recovery observer');
-  await restored.goto('/');
-  const restoredEditor = restored.locator('.omi-tiptap-editor[contenteditable="true"]').first();
-  await expect(restoredEditor).toBeVisible();
-  await expect(restoredEditor).toContainText(sentinel);
-  expect(await activeManuscriptId(restored)).toBe(manuscriptId);
+      try {
+        return await new Promise<boolean>((resolve, reject) => {
+          const transaction = db.transaction('session', 'readonly');
+          const request = transaction.objectStore('session').get('last-session');
+          transaction.oncomplete = () => resolve(request.result?.manuscript?.id === manuscriptId
+            && JSON.stringify(request.result.manuscript).includes(sentinel));
+          transaction.onabort = () => reject(transaction.error);
+        });
+      } finally { db.close(); }
+    }, { manuscriptId, sentinel })).toBe(true);
+    await crashBrowser.crash();
+    const restored = await crashBrowser.start();
+    await installMockStudioApi(restored, { authenticated: true });
+    await restored.goto(new URL('/', baseURL).href);
+    const restoredEditor = restored.locator('.omi-tiptap-editor[contenteditable="true"]').first();
+    await expect(restoredEditor).toBeVisible();
+    await expect(restoredEditor).toContainText(sentinel);
+    expect(await activeManuscriptId(restored)).toBe(manuscriptId);
+  } finally { await crashBrowser.dispose(); }
 });
