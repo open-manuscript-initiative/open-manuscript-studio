@@ -157,7 +157,9 @@ export async function clearLastSessionPersistence(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
-    transaction.objectStore(STORE_NAME).delete(SESSION_KEY);
+    const store = transaction.objectStore(STORE_NAME);
+    store.delete(SESSION_KEY);
+    store.delete(OFFICE_RECOVERY_KEY);
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
@@ -280,7 +282,13 @@ function openDatabase(): Promise<IDBDatabase> {
 export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOperation): Promise<OfficeRecoveryDecision> {
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
   const database = await openDatabase();
-  return await new Promise<OfficeRecoveryDecision>((resolve, reject) => {
+  return executeOfficeRecoveryTransaction(database, operation);
+}
+
+/** Testable IndexedDB boundary; completion is reported only on transaction.oncomplete. */
+export function executeOfficeRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation): Promise<OfficeRecoveryDecision> {
+  const capturedOperation = structuredClone(operation);
+  return new Promise<OfficeRecoveryDecision>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
     let decision: OfficeRecoveryDecision | undefined;
@@ -292,7 +300,7 @@ export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOper
       remaining -= 1;
       if (remaining !== 0) return;
       try {
-        decision = decideOfficeRecovery(session.result, journal.result, operation);
+        decision = decideOfficeRecovery(session.result, journal.result, capturedOperation);
         if (decision.kind === 'prepare') store.put(decision.record, OFFICE_RECOVERY_KEY);
         else if (decision.kind === 'commit') {
           store.put(decision.session, SESSION_KEY);
