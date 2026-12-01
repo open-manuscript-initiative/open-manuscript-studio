@@ -56,6 +56,7 @@ export interface ExchangeReport {
   mapping: ExchangeProfile;
   source: { digest: string; bytes: number; retained: boolean };
   output?: { digest: string; bytes: number };
+  preparedCandidate?: { digest: string; representation: 'studio-import-plan-json' };
   status: 'prepared' | 'completed' | 'completed-with-loss' | 'failed' | 'cancelled';
   coverage: 'incomplete';
   lossless: false;
