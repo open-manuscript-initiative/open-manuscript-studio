@@ -130,10 +130,10 @@ export function currentOfficeWorkspace(): OfficeImportWorkspace {
 export function commitReviewedOfficeImport(handle: StagedOfficeImport, sourceReport: ExchangeReport): { id: string; report: ExchangeReport } {
   const current = useStudioStore.getState();
   let report: ExchangeReport | undefined;
-  const id = commitStagedOfficeImport(handle, current, (candidate, validation) => {
+  const id = commitStagedOfficeImport(handle, current, (candidate, validation, review) => {
     // Build the receipt before the sole workspace write; do not report an
     // output if serialization or report construction failed.
-    report = finishExchangeReport({ ...sourceReport, workingValidation: validation,
+    report = finishExchangeReport({ ...sourceReport, workingValidation: validation, workingStateReview: review,
       validation: { status: 'passed', scope: 'Studio authoring checks only; no canonical exchange or persistence validation.', evidenceId: validation.id },
     }, new TextEncoder().encode(JSON.stringify(candidate)));
     if (report.status !== 'completed-with-loss') throw new Error('IMPORT_WORKING_STATE_NOT_VALIDATED');
