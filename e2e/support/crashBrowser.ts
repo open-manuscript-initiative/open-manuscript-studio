@@ -61,6 +61,7 @@ export async function createCrashBrowser() {
       const context = current.browser.contexts()[0];
       if (!context) throw new Error('Persistent Chromium context missing');
       const page = context.pages()[0] ?? await context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
       // This context came from CDP, not the Playwright test baseURL fixture.
       // All application navigations are supplied as absolute URLs.
       return page;
