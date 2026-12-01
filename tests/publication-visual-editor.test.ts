@@ -984,3 +984,14 @@ test('mobile device policy separates the presentation workspace from editable de
   assert.equal(isPublicationPresentationDevice('desktop', 'Windows NT', 0, false), false);
   assert.equal(isPublicationPresentationDevice('web', 'Macintosh', 0, false), false);
 });
+
+test('pagination ignores ProseMirror caret separators while preserving authored media and tab layout', () => {
+  const canvas = readFileSync(new URL('../src/components/PublicationDocumentCanvas.tsx', import.meta.url), 'utf8');
+  const tabs = readFileSync(new URL('../src/editor/extensions/OmiTabExtension.ts', import.meta.url), 'utf8');
+  assert.ok(canvas.includes("img:not(.ProseMirror-separator), video, svg, canvas, iframe"));
+  assert.ok(canvas.includes('img.ProseMirror-separator, br.ProseMirror-trailingBreak'));
+  assert.ok(canvas.includes('resizeObserver.observe(element)'));
+  assert.ok(tabs.includes("if (!view.dom.querySelector('[data-omi-tab]')) return;"));
+  assert.ok(tabs.indexOf('if (!tabs.length) return;') < tabs.indexOf('const rootRect = root.getBoundingClientRect()'));
+  assert.ok(tabs.includes('if (tab.style.width !== nextWidth) tab.style.width = nextWidth;'));
+});
