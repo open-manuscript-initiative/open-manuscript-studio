@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import Ajv2020 from 'ajv2020/dist/2020.js';
+import { validateReviewReport, reviewReportFreshness } from './fixtures/spec-340-contract/static/tools/validation-report-review-0.1.mjs';
+import { artifactValidationManifest, type ArtifactValidationEvidence } from '../src/model/artifactValidationEvidence.ts';
+import type { ExchangeFormat } from '../src/model/exchange.ts';
 import { reviewStudioCanonicalExchange } from '../scripts/review-studio-canonical-exchange.mjs';
 import { summarizeStructuredLoss } from '../src/model/structuredExchangeLoss.ts';
 import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants } from '../src/model/exchange.ts';
@@ -562,4 +566,91 @@ test('registered Office export retains typed adapter observations alongside lega
   assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING'));
   assert.ok(!JSON.stringify(summary).includes('Andere Zusammenfassung'));
   assert.equal(summary.totalMaterialLosses, null);
+});
+
+
+const artifactSchemaAjv = new Ajv2020({ strict: true });
+artifactSchemaAjv.addFormat('date-time', { type: 'string', validate: (value: string) => {
+  try { return new Date(value).toISOString() === value; } catch { return false; }
+} });
+const validateArtifactReportSchema = artifactSchemaAjv.compile(JSON.parse(readFileSync(
+  new URL('./fixtures/spec-340-contract/static/schemas/omi-validation-report-0.1.schema.json', import.meta.url), 'utf8',
+)));
+function checkArtifactEvidence(evidence: ArtifactValidationEvidence, format: ExchangeFormat, actual: Uint8Array) {
+  const report = evidence.report, manifest = artifactValidationManifest(format);
+  assert.equal(validateArtifactReportSchema(report), true, JSON.stringify(validateArtifactReportSchema.errors));
+  assert.equal(validateReviewReport(report, manifest).outcome, 'valid-within-scope');
+  assert.equal(report.subject.stateDigest.value, digestBytes(actual).slice(7));
+  assert.equal(report.subject.representation, format);
+  assert.equal(report.summary.complete, false);
+  assert.equal(report.checks[1]?.status, 'skipped');
+  assert.equal(report.checks[2]?.status, 'skipped');
+  assert.equal(reviewReportFreshness(report, manifest, report.subject, manifest), 'current');
+  const stale = { ...report.subject, stateDigest: { ...report.subject.stateDigest, value: digestBytes(new TextEncoder().encode('substitute')).slice(7) } };
+  assert.equal(reviewReportFreshness(report, manifest, stale, manifest), 'stale');
+  return report;
+}
+
+test('Office preparation records actual source-byte validation evidence without claiming native conformance', async () => {
+  const source = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([source.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const evidence = receipt.report.artifactValidation![0]!;
+  assert.equal(evidence.role, 'source');
+  const report = checkArtifactEvidence(evidence, 'docx', source);
+  assert.equal(report.checks[0]?.status, 'pass');
+  assert.equal(report.summary.outcome, 'indeterminate');
+  assert.equal(receipt.report.validation.status, 'not-run');
+  assert.equal(receipt.report.canonicalContract?.status, 'not-run');
+  assert.equal(consumeOfficeImportReview(receipt).title, 'Reviewed');
+
+  const invalid = new TextEncoder().encode('PRIVATE_CONTENT');
+  await assert.rejects(prepareOfficeImport(new File([invalid], 'bad.docx'), 'docx', async () => {
+    throw new Error('Parser must not run');
+  }), (error: unknown) => {
+    assert.ok(error instanceof OfficeImportPreparationError);
+    const failed = checkArtifactEvidence(error.report.artifactValidation![0]!, 'docx', invalid);
+    assert.equal(failed.summary.outcome, 'invalid');
+    assert.equal(failed.checks[0]?.status, 'fail');
+    assert.ok(!JSON.stringify(failed).includes('PRIVATE_CONTENT'));
+    return true;
+  });
+});
+
+test('export evidence is bound to the exact delivered or rejected candidate bytes', async () => {
+  const session = await ExportExchangeSession.begin('pdf', 'source');
+  const candidate = await session.inspectArtifact(new Blob(['%PDF-1.7 reviewed']));
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  const evidence = report.artifactValidation![0]!;
+  assert.equal(evidence.role, 'target');
+  const verified = checkArtifactEvidence(evidence, 'pdf', new Uint8Array(await candidate.arrayBuffer()));
+  assert.equal('sha256:' + verified.subject.stateDigest.value, report.output?.digest);
+  assert.equal(verified.summary.outcome, 'indeterminate');
+  assert.equal(verified.checks[0]?.status, 'pass');
+
+  const failed = await ExportExchangeSession.begin('pdf', 'source');
+  const invalid = new TextEncoder().encode('not a PDF');
+  await assert.rejects(failed.inspectArtifact(new Blob([invalid])), /OUTPUT_INVALID/);
+  const failure = failed.fail();
+  assert.equal(failure.output, undefined);
+  assert.equal(checkArtifactEvidence(failure.artifactValidation![0]!, 'pdf', invalid).summary.outcome, 'invalid');
+});
+
+test('unsupported preflight never reports a pass and portable JSON parsing is scoped', async () => {
+  const unsupported = await ExportExchangeSession.begin('latex', 'source');
+  const latex = await unsupported.inspectArtifact(new Blob(['\\documentclass{article}']));
+  const { report } = await unsupported.deliverArtifact(() => ({ saved: true }));
+  const skipped = checkArtifactEvidence(report.artifactValidation![0]!, 'latex', new Uint8Array(await latex.arrayBuffer()));
+  assert.equal(skipped.checks[0]?.status, 'skipped');
+  assert.equal(skipped.summary.outcome, 'indeterminate');
+
+  const actual = await buildRegisteredExport('omi-json', createVersionedTestManuscript());
+  const portable = await ExportExchangeSession.begin('omi-json', 'source');
+  await portable.inspectArtifact(actual.blob);
+  const { report: result } = await portable.deliverArtifact(() => ({ saved: true }));
+  const checked = checkArtifactEvidence(result.artifactValidation![0]!, 'omi-json', new Uint8Array(await actual.blob.arrayBuffer()));
+  assert.equal(checked.checks[0]?.id, 'studio-portable-json-parser');
+  assert.equal(checked.checks[0]?.status, 'pass');
+  assert.equal(checked.summary.outcome, 'indeterminate');
 });
