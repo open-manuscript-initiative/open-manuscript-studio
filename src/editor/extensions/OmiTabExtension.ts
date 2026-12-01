@@ -36,6 +36,9 @@ export const OmiTabExtension = Node.create({
           let frame = 0;
           const schedule = () => {
             cancelAnimationFrame(frame);
+            // Decoration-only transactions are frequent in facing-page layout.
+            // Do not request geometry at all unless authored tabs exist.
+            if (!view.dom.querySelector('[data-omi-tab]')) return;
             frame = requestAnimationFrame(() => layoutTabNodes(view.dom));
           };
 
@@ -76,6 +79,8 @@ export const OmiTabExtension = Node.create({
 });
 
 function layoutTabNodes(root: HTMLElement): void {
+  const tabs = root.querySelectorAll<HTMLElement>('[data-omi-tab]');
+  if (!tabs.length) return;
   const rootRect = root.getBoundingClientRect();
   if (rootRect.width <= 0) return;
 
@@ -88,7 +93,7 @@ function layoutTabNodes(root: HTMLElement): void {
   );
   const columnStride = columnWidth + columnGap;
 
-  for (const tab of root.querySelectorAll<HTMLElement>('[data-omi-tab]')) {
+  for (const tab of tabs) {
     const block = tab.closest<HTMLElement>('[data-tab-stops-mm]');
     const stops = parseTabStops(block?.dataset.tabStopsMm);
     const tabRect = tab.getBoundingClientRect();
@@ -104,7 +109,8 @@ function layoutTabNodes(root: HTMLElement): void {
     const remaining = Math.max(2, columnWidth - columnX);
     const width = Math.max(2, Math.min(remaining, targetPx - columnX));
 
-    tab.style.width = `${width}px`;
+    const nextWidth = `${width}px`;
+    if (tab.style.width !== nextWidth) tab.style.width = nextWidth;
   }
 }
 
