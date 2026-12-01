@@ -115,11 +115,11 @@ export function applyDocxImportPlan(plan: DocxManuscriptImportPlan, options: App
 
 /** Staged application adapter for the reviewed Office routes. Normalize the
  * candidate before validation, not after producing the validation evidence. */
-export function stageReviewedOfficeImport(receipt: OfficeImportReceipt, options: ApplyDocxImportOptions): Promise<StagedOfficeImport> {
+export function stageReviewedOfficeImport(receipt: OfficeImportReceipt, options: ApplyDocxImportOptions, yieldBetweenChecks?: () => Promise<void>): Promise<StagedOfficeImport> {
   const base = useStudioStore.getState();
   const capturedOptions = { ...options };
   return stageOfficeImportCommit(receipt, base, (plan, current) =>
-    migrateVersioningModel(migrateIdentityModel(buildDocxImportManuscript(plan, capturedOptions, current))));
+    migrateVersioningModel(migrateIdentityModel(buildDocxImportManuscript(plan, capturedOptions, current))), yieldBetweenChecks);
 }
 
 export function currentOfficeWorkspace(): OfficeImportWorkspace {
