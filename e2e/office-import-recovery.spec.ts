@@ -6,6 +6,9 @@ const DB_NAME = 'omi-studio-session';
 const SESSION_KEY = 'last-session';
 const JOURNAL_KEY = 'office-import-recovery-v1';
 
+// A transaction regression must fail on its first attempt, not be hidden by retries.
+test.describe.configure({ retries: 0 });
+
 // Same origin, real IndexedDB, no app-level autosave while arranging the
 // interruption. No production test hook and no mocked database methods.
 async function openFixturePage(page: Page) {
@@ -97,9 +100,27 @@ test('real IndexedDB serializes competing session writes in two browser tabs', a
   await seedRecovery(page, 'prepared');
   const other = await context.newPage();
   await openFixturePage(other);
-  const write = (target: Page, title: string) => target.evaluate(async title => {
-    const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
+  const capture = (target: Page) => target.evaluate(async () => {
     const { sessionStorageGeneration } = await import('/src/services/officeImportRecovery.ts');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('omi-studio-session', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<ReturnType<typeof sessionStorageGeneration>>((resolve, reject) => {
+        const transaction = db.transaction('session', 'readonly');
+        const store = transaction.objectStore('session');
+        const session = store.get('last-session'), journal = store.get('office-import-recovery-v1');
+        transaction.oncomplete = () => resolve(sessionStorageGeneration(session.result, journal.result));
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally { db.close(); }
+  });
+  const [generationA, generationB] = await Promise.all([capture(page), capture(other)]);
+  expect(generationA).toEqual(generationB);
+  const write = (target: Page, title: string, expected: typeof generationA) => target.evaluate(async ({ title, expected }) => {
+    const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
     const { executeOfficeRecoveryTransaction } = await import('/src/app/lastSessionPersistence.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('omi-studio-session', 1);
@@ -107,39 +128,18 @@ test('real IndexedDB serializes competing session writes in two browser tabs', a
       request.onerror = () => reject(request.error);
     });
     try {
-      const expected = await new Promise<ReturnType<typeof sessionStorageGeneration>>((resolve, reject) => {
-        const transaction = db.transaction('session', 'readonly');
-        const store = transaction.objectStore('session');
-        const session = store.get('last-session'), journal = store.get('office-import-recovery-v1');
-        transaction.oncomplete = () => resolve(sessionStorageGeneration(session.result, journal.result));
-        transaction.onabort = () => reject(transaction.error);
-      });
-      // Hold the observed generation until both distinct pages have read it.
       const manuscript = createBlankManuscript({ kind: 'study', locale: 'en', title });
-      const channel = new BroadcastChannel('office-recovery-race');
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const interval = setInterval(() => channel.postMessage('ready'), 25);
-          const timeout = setTimeout(() => { clearInterval(interval); reject(new Error('Peer did not reach the race barrier')); }, 10_000);
-          channel.onmessage = event => {
-            if (event.data !== 'ready' && event.data !== 'ack') return;
-            channel.postMessage('ack');
-            clearInterval(interval); clearTimeout(timeout); resolve();
-          };
-          channel.postMessage('ready');
-        });
-        await executeOfficeRecoveryTransaction(db, {
-          kind: 'save-session', expected,
-          session: { version: 2, manuscript, desktopSession: null,
-            selectedSectionId: manuscript.sections[0]?.id ?? null, savedAt: new Date().toISOString() },
-        });
-        return { status: 'committed', id: manuscript.id };
-      } finally { channel.close(); }
+      await executeOfficeRecoveryTransaction(db, {
+        kind: 'save-session', expected,
+        session: { version: 2, manuscript, desktopSession: null,
+          selectedSectionId: manuscript.sections[0]?.id ?? null, savedAt: new Date().toISOString() },
+      });
+      return { status: 'committed', id: manuscript.id };
     } catch (error) {
       return { status: error instanceof Error ? error.message : String(error), id: null };
     } finally { db.close(); }
-  }, title);
-  const outcomes = await Promise.all([write(page, 'Tab A'), write(other, 'Tab B')]);
+  }, { title, expected });
+  const outcomes = await Promise.all([write(page, 'Tab A', generationA), write(other, 'Tab B', generationB)]);
   expect(outcomes.map(result => result.status).sort()).toEqual(['SESSION_STORAGE_CONFLICT', 'committed']);
   const winner = outcomes.find(result => result.status === 'committed')!;
   expect(await readPersisted(page)).toEqual({ manuscriptId: winner.id, journalPresent: true });
