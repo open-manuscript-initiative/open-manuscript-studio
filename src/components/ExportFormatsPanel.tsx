@@ -202,6 +202,7 @@ export function ExportFormatsPanel() {
         case 'jats': {
           const profile = resolvePublicationProfile(manuscript);
           const result = renderJatsArticle(manuscript, profile);
+          recordAdapterDiagnostics(result);
           if (!result.validForExport) throw new Error(result.diagnostics.filter((item) => item.severity === 'error').map((item) => item.message).join('\n'));
           const validation = await validateJatsSchema(result.xml);
           const jats4r = validateJats4rProfile(result.xml);
@@ -234,6 +235,7 @@ export function ExportFormatsPanel() {
           const result = standalone
             ? await buildStandaloneHtmlExport(manuscript, profile)
             : await buildHtmlPackage(manuscript, profile);
+          recordAdapterDiagnostics(result);
           if ('validForExport' in result && !result.validForExport) throw new Error(result.diagnostics.filter((item) => item.severity === 'error').map((item) => item.message).join('\n'));
           await deliverPublication({
             manuscript,
