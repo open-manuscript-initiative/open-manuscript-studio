@@ -6,6 +6,8 @@ import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError,
 import type { DocxManuscriptImportPlan } from '../src/services/docxManuscriptImport.ts';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip.ts';
 import { toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
+import { listStudioExchangeAdapters, resolveStudioExchangeAdapter, isDirectExportFormat, isStudioExportAvailable, type DirectExportFormat, type OfficeImportFormat } from '../src/model/exchangeAdapterRegistry.ts';
+import { buildRegisteredExport, prepareRegisteredOfficeImport } from '../src/services/exchangeAdapters.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
@@ -367,4 +369,47 @@ test('export delivery cannot claim success when the port returns an invalid rece
   await job.inspectArtifact(new Blob(['%PDF-1.7 candidate']));
   await assert.rejects(job.deliverArtifact(() => ({ saved: 'yes' } as unknown as { saved: boolean })), /INVALID_DELIVERY_RESULT/);
   assert.equal(job.fail().status, 'failed');
+});
+
+
+test('Studio adapter registry declares only existing scoped routes and preserves platform eligibility', () => {
+  const routes = listStudioExchangeAdapters();
+  assert.equal(routes.length, 15);
+  assert.equal(new Set(routes.map(route => route.id)).size, routes.length);
+  assert.deepEqual(routes.filter(route => route.direction === 'import').map(route => route.format), ['docx', 'odt']);
+  assert.equal(routes.filter(route => route.invocation === 'direct-export').length, 9);
+  assert.equal(routes.filter(route => route.invocation === 'host-composed-export').length, 4);
+  assert.ok(routes.every(route => route.evidence === 'partial' && route.formatEdition === 'unverified'));
+  assert.ok(Object.isFrozen(routes) && routes.every(Object.isFrozen));
+  assert.deepEqual(routes.filter(route => route.direction === 'export' && !route.mobile).map(route => route.format).sort(), ['idml', 'mif', 'sla', 'xtg']);
+  for (const route of routes) {
+    assert.equal(isStudioExportAvailable(route.format, false), true);
+    assert.deepEqual(exchangeProfile(route.direction, route.format).adapter, route);
+    assert.equal(exchangeProfile(route.direction, route.format).projection, route.projection);
+    if (route.direction === 'export') {
+      assert.equal(isDirectExportFormat(route.format), route.invocation === 'direct-export');
+      assert.equal(isStudioExportAvailable(route.format, true), route.mobile);
+    }
+  }
+  assert.throws(() => resolveStudioExchangeAdapter('import', 'epub'), /MAPPING_UNAVAILABLE/);
+  assert.throws(() => resolveStudioExchangeAdapter('export', '__proto__'), /MAPPING_UNAVAILABLE/);
+});
+
+test('registered direct export generates an actual inspected canonical JSON artifact', async () => {
+  const manuscript = createVersionedTestManuscript();
+  const result = await buildRegisteredExport('omi-json', manuscript);
+  const session = await ExportExchangeSession.begin('omi-json', JSON.stringify(manuscript));
+  await session.inspectArtifact(result.blob);
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  assert.ok(result.fileName.endsWith('.omi.json'));
+  assert.equal(report.output?.digest, digestBytes(new Uint8Array(await result.blob.arrayBuffer())));
+  assert.equal(report.mapping.adapter?.id, 'urn:omi:studio:adapter:export:omi-json');
+  assert.equal(report.lossless, false);
+  await assert.rejects(buildRegisteredExport('pdf' as DirectExportFormat, manuscript), /MAPPING_UNAVAILABLE/);
+});
+
+test('registered Office imports reject wrong routes and malformed source before candidate review', async () => {
+  await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.docx'), 'docx'), OfficeImportPreparationError);
+  await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.odt'), 'odt'), OfficeImportPreparationError);
+  await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.pdf'), 'pdf' as OfficeImportFormat), /MAPPING_UNAVAILABLE/);
 });
