@@ -104,14 +104,18 @@ export type OfficeRecoveryOperation =
   | { kind: 'baseline' }
   | { kind: 'inspect' }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
+  | { kind: 'read-pending'; id: string; recordDigest: string }
   | { kind: 'commit'; id: string; recordDigest: string }
   | { kind: 'discard'; id: string; recordDigest: string }
-  | { kind: 'rollback-commit'; expectedDigest: string; previousSession: OfficeRecoverySession | null };
+  | { kind: 'rollback-commit'; expectedDigest: string; previousSession: OfficeRecoverySession | null }
+  | { kind: 'restore-pending'; record: OfficeRecoveryRecord; previousSession: unknown };
 export type OfficeRecoveryDecision =
   | { kind: 'baseline'; digest: string | null }
   | { kind: 'empty' }
   | { kind: 'pending'; id: string; recordDigest: string; stale: boolean }
   | { kind: 'prepare'; record: OfficeRecoveryRecord }
+  | { kind: 'read-pending'; record: OfficeRecoveryRecord; previousSession: unknown }
+  | { kind: 'restore-pending'; record: OfficeRecoveryRecord; previousSession: unknown }
   | { kind: 'commit'; session: OfficeRecoverySession }
   | { kind: 'discard' }
   | { kind: 'rollback-commit'; session: OfficeRecoverySession | null };
@@ -124,6 +128,14 @@ export function decideOfficeRecovery(
 ): OfficeRecoveryDecision {
   // Compensation is a local CAS, never unconditional restoration. A new
   // pending transaction or changed last-session blocks compensation.
+  if (operation.kind === 'restore-pending') {
+    const record = checkedRecord(operation.record);
+    if (persistedJournal != null || recoverySessionDigest(persistedSession) !== recoverySessionDigest(record.nextSession)
+      || recoverySessionDigest(operation.previousSession) !== record.beforeDigest) {
+      throw new Error('IMPORT_RECOVERY_ROLLBACK_CONFLICT');
+    }
+    return { kind: 'restore-pending', record, previousSession: operation.previousSession };
+  }
   if (operation.kind === 'rollback-commit') {
     if (persistedJournal != null || !isDigest(operation.expectedDigest)
       || recoverySessionDigest(persistedSession) !== operation.expectedDigest) {
@@ -155,5 +167,6 @@ export function decideOfficeRecovery(
   }
   if (operation.kind === 'discard') return { kind: 'discard' };
   if (recoverySessionDigest(persistedSession) !== record.beforeDigest) throw new Error('IMPORT_RECOVERY_STALE');
+  if (operation.kind === 'read-pending') return { kind: 'read-pending', record, previousSession: persistedSession ?? null };
   return { kind: 'commit', session: record.nextSession };
 }
