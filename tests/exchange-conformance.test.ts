@@ -507,7 +507,7 @@ test('structured loss observations distinguish material loss, normalization and 
   const semantic = { code: 'note-not-preserved', targetId: 'note-1', severity: 'warning', message: 'PRIVATE_BODY' };
   const unknown = { code: 'future-adapter-code', targetId: 'object-1', severity: 'warning', message: 'PRIVATE_BODY' };
   session.recordAdapterDiagnostics({
-    semanticLosses: [semantic, semantic, unknown],
+    semanticLosses: [semantic, semantic, unknown, { ...semantic, targetId: 'invalid' + String.fromCharCode(10) + 'locator' }],
     diagnostics: [semantic, { ...unknown, targetId: 'unrelated' }],
     metadataConversion: [
       { code: 'OMITTED', sourceLocator: '/metadata', disposition: 'omitted' },
@@ -529,6 +529,7 @@ test('structured loss observations distinguish material loss, normalization and 
   assert.equal(loss.lossless, false);
   assert.ok(!JSON.stringify(loss).includes('PRIVATE_BODY'));
   assert.ok(!JSON.stringify(loss).includes('unrelated'));
+  assert.ok(!loss.findings.some(item => item.locator.startsWith('invalid')));
   assert.deepEqual(loss, summarizeStructuredLoss(report));
   assert.deepEqual(loss, summarizeStructuredLoss({ ...report, adapterLossObservations: [...report.adapterLossObservations!].reverse() }));
 });
