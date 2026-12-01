@@ -46,3 +46,46 @@ The native runtime cases remain unverified until executed on each target.
 Older WebViews that do not expose the IndexedDB durability option use the
 engine's default transaction durability. A strict durability request is not
 proof that the OS, disk or filesystem survived a power failure.
+
+## Isolated native Linux WebKitGTK fixture (opt-in)
+
+The fixture has a separate Tauri application identifier and separate frontend
+output. It imports the actual Studio storage, validation and startup recovery
+services, but does not load the production editor or authenticate to its server.
+Do not install or publish this fixture as Studio. Use a disposable Linux desktop
+or CI worker with WebKitGTK, WebKitWebDriver and `tauri-driver` installed
+(see https://v2.tauri.app/develop/tests/webdriver/). Build from the repository root:
+
+```sh
+npm ci
+npm run schemas:generate
+npm run i18n:po:compile
+npm run i18n:returned:generate
+CARGO_TARGET_DIR="$PWD/src-tauri/target/native-recovery" npm run tauri -- build --config src-tauri/tauri.recovery-test.conf.json --no-bundle
+npm run test:native-recovery
+```
+
+Use a graphical session (or `xvfb-run -a npm run test:native-recovery`). The
+runner starts its own driver process group and uses fresh XDG directories per
+case; it never connects to an existing user application. It terminates that
+group, restarts with the same case profile, checks the restored manuscript ID
+and journal status, then removes only its disposable profile. Run this only
+with the separately built fixture at the specified target path. The three
+cases cover prepared-resume, prepared-discard and committed-first-open.
+Native execution is not yet verified; Windows, macOS and mobile remain
+separate acceptance work. No test IPC or WebDriver server is added to the
+production application.
+
+## Large-session performance measurements
+
+```sh
+npm run benchmark:session-recovery
+npm run benchmark:session-recovery -- 320 2000 10000
+```
+
+The benchmark uses synthetic documents and reports five samples for each size,
+snapshot bytes, SHA-256 and compare-and-swap decision timing, structured clone
+timing and sampled heap/ArrayBuffer deltas. It asserts exact SHA-256 agreement
+with Node crypto. These are CPU/serialization measurements, not disk flush,
+actual editor latency or peak process-memory measurements; no machine-specific
+time threshold is used. No private manuscript content is emitted.

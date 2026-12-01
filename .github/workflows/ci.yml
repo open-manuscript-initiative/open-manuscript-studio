@@ -265,6 +265,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Compile isolated native recovery fixture
+        run: npm run build:native-recovery-fixture
+
       - name: Verify production locale assets
         run: node scripts/verify-production-locale-assets.mjs
 

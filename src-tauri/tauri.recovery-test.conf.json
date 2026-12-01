@@ -1,0 +1,21 @@
+{
+  "productName": "OMI Recovery Test Fixture",
+  "identifier": "org.openmanuscript.studio.recoverytest",
+  "build": {
+    "beforeBuildCommand": "npm run build:native-recovery-fixture",
+    "frontendDist": "../dist-native-recovery"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OMI Native Recovery Fixture",
+        "width": 900,
+        "height": 640
+      }
+    ]
+  },
+  "bundle": {
+    "active": false
+  }
+}
