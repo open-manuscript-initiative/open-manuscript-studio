@@ -32,6 +32,14 @@ export function ExchangeReportView({ report, original }: { report: ExchangeRepor
         catch { setError(copy.unavailable); }
       }}>{copy.artifactValidationSave}</button>
     </details>)}
+    {report.workingValidation ? <details open={report.status === 'failed'}>
+      <summary>{copy.workingValidation}</summary>
+      <p>{copy.workingScope}</p>
+      <p>{report.workingValidation.summary.outcome === 'valid' ? copy.liveManuscriptValid : report.workingValidation.summary.outcome === 'invalid' ? copy.liveManuscriptInvalid : copy.liveManuscriptIndeterminate}</p>
+      <p>{copy.liveErrors}: {report.workingValidation.summary.errors} · {copy.liveWarnings}: {report.workingValidation.summary.warnings}</p>
+      <p><code>sha256:{report.workingValidation.subject.stateDigest}</code></p>
+      <ul>{report.workingValidation.diagnostics.map(item => <li key={item.id}><code>{item.code}</code> · <code>{item.path}</code></li>)}</ul>
+    </details> : null}
     <details><summary>{copy.lossSummary} ({loss.findings.length})</summary>
       <p>{copy.lossScope}</p>
       <p>{copy.lossReported}: {loss.counts.loss} · {copy.lossNormalized}: {loss.counts.normalized} · {copy.lossUnverified}: {loss.counts.unverified} · {copy.lossPreserved}: {loss.counts.preserved}</p>
