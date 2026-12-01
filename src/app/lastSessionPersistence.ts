@@ -67,7 +67,8 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   const startup = await readStartupSession().catch(() => null);
   const currentClosedToken = getDocumentClosedToken();
   const superseded = useStudioStore.getState().manuscript !== initialManuscript || currentClosedToken !== initialClosedToken;
-  const recoverCommitted = !superseded && canRestoreCommittedOfficeSession(startup?.session, currentClosedToken);
+  const recoverCommitted = !superseded && startup?.recovery.status === 'empty'
+    && canRestoreCommittedOfficeSession(startup.session, currentClosedToken);
   if (recoverCommitted) sessionClosed = false;
   const restored = sessionClosed || superseded ? null : startup?.session;
   const recovery = startup ? startup.recovery : { status: 'unavailable' as const };
