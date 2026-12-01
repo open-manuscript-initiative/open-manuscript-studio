@@ -1,5 +1,6 @@
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 import { createExchangeReport, digestBytes, exchangeProfile, finishExchangeReceipt, type ExchangeFormat, type ExchangeReport } from '../model/exchange';
+import { collectAdapterLossObservations } from '../model/structuredExchangeLoss';
 import { hasExpectedExchangeArtifactEnvelope } from './exchangeArtifactInspection';
 
 async function digestBuffer(buffer: ArrayBuffer): Promise<string> {
@@ -150,6 +151,8 @@ export class ExportExchangeSession {
   }
   recordAdapterDiagnostics(result: unknown): void {
     if (this.phase !== 'preparing') throw new Error('EXPORT_SESSION_CLOSED');
+    const observations = collectAdapterLossObservations(result);
+    if (observations.length) this.report = { ...this.report, adapterLossObservations: [...(this.report.adapterLossObservations ?? []), ...observations] };
     if (result && typeof result === 'object' && 'metadataConversion' in result && Array.isArray(result.metadataConversion)) {
       const observations = result.metadataConversion.filter((item) => item && typeof item === 'object'
         && ['preserved', 'normalized', 'omitted', 'unverified'].includes(item.disposition)
