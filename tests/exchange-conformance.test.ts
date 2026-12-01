@@ -17,7 +17,9 @@ import { buildRegisteredExport, prepareRegisteredOfficeImport } from '../src/ser
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { stageOfficeImportCommit, commitStagedOfficeImport, cancelStagedOfficeImport } from '../src/services/reviewedOfficeCommit.ts';
-import { isValidationReportCurrent } from '../src/model/validation.ts';
+import { executeValidationChecks, isValidationReportCurrent } from '../src/model/validation.ts';
+import { validateStudioManuscript } from '../src/services/manuscriptValidation.ts';
+import { buildWorkingStateReviewReport, currentWorkingStateReviewSubject, workingStateReviewManifest, type WorkingStateReviewReport } from '../src/services/workingStateReviewReport.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 import { currentOfficeWorkspace } from '../src/app/docxImportActions.ts';
 import { confirmReviewedOfficeImport } from '../src/app/useReviewedOfficeConfirmation.ts';
@@ -750,6 +752,9 @@ test('shared Office confirmation installs the exact validated candidate and bind
     assert.equal(result.report.output?.digest, digestBytes(new TextEncoder().encode(JSON.stringify(installed))));
     assert.ok(result.report.workingValidation);
     assert.equal(isValidationReportCurrent(installed, result.report.workingValidation), true);
+    assert.ok(result.report.workingStateReview);
+    assertWorkingReview(result.report.workingStateReview);
+    assert.deepEqual(result.report.workingStateReview.subject, currentWorkingStateReviewSubject(installed));
     assert.equal(result.report.canonicalContract?.status, 'not-run');
   } finally { useStudioStore.setState(previous); }
 });
@@ -762,6 +767,9 @@ test('shared Office confirmation retains invalid findings without replacing the 
   assert.equal(result.report.status, 'failed');
   assert.equal(result.report.output, undefined);
   assert.equal(result.report.workingValidation?.summary.outcome, 'invalid');
+  assert.ok(result.report.workingStateReview);
+  assertWorkingReview(result.report.workingStateReview);
+  assert.equal(result.report.workingStateReview.summary.outcome, 'invalid');
   assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
   assert.equal(currentOfficeWorkspace().hasOpenDocument, base.hasOpenDocument);
 });
@@ -775,4 +783,79 @@ test('shared Office confirmation ignores cancellation before the workspace write
   assert.equal(await pending, null);
   assert.equal(currentOfficeWorkspace().manuscript, base.manuscript);
   assert.equal(currentOfficeWorkspace().hasOpenDocument, base.hasOpenDocument);
+});
+
+function assertWorkingReview(report: WorkingStateReviewReport) {
+  const manifest = workingStateReviewManifest('authoring');
+  assert.equal(validateArtifactReportSchema(report), true, JSON.stringify(validateArtifactReportSchema.errors));
+  assert.equal(validateReviewReport(report, manifest).outcome, 'valid-within-scope');
+}
+
+test('SPEC-180 working review is schema-compatible and becomes stale on state or history changes', async () => {
+  const manuscript = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Private manuscript title' });
+  const local = await validateStudioManuscript(manuscript);
+  const review = buildWorkingStateReviewReport(local);
+  const manifest = workingStateReviewManifest('authoring');
+  assertWorkingReview(review);
+  assert.equal(review.summary.outcome, 'valid');
+  assert.equal(review.subject.stateDigest.value, local.subject.stateDigest);
+  assert.equal(review.subject.evidenceDigest.value, local.subject.evidenceDigest);
+  assert.ok(!JSON.stringify(review).includes('Private manuscript title'));
+  assert.equal(reviewReportFreshness(review, manifest, currentWorkingStateReviewSubject(manuscript), manifest), 'current');
+  const changed = structuredClone(manuscript);
+  changed.title = 'Changed';
+  assert.equal(reviewReportFreshness(review, manifest, currentWorkingStateReviewSubject(changed), manifest), 'stale');
+  const changedHistory = structuredClone(manuscript);
+  changedHistory.revisionHistory.revisions[0]!.snapshot.state.title = 'Modified history';
+  const subject = currentWorkingStateReviewSubject(changedHistory);
+  assert.equal(subject.stateDigest.value, review.subject.stateDigest.value);
+  assert.notEqual(subject.evidenceDigest.value, review.subject.evidenceDigest.value);
+  assert.equal(reviewReportFreshness(review, manifest, subject, manifest), 'stale');
+});
+
+test('wire truncation downgrades a local pass and retains a known error beyond the bound', async () => {
+  const manuscript = createBlankManuscript({ kind: 'study', locale: 'en', title: 'Fixture' });
+  const warning = { code: 'fixture-warning', severity: 'warning' as const, path: '' };
+  const clean = () => ({ findings: [] });
+  const warnings = Array.from({ length: 70 }, () => ({ ...warning }));
+  const adapters = { identifiers: () => ({ findings: warnings }), references: clean, anchors: clean, history: clean,
+    translations: clean, portability: clean, assets: clean, publication: clean };
+  const local = await executeValidationChecks(manuscript, 'authoring', adapters);
+  assert.equal(local.summary.outcome, 'valid');
+  const review = buildWorkingStateReviewReport(local);
+  assertWorkingReview(review);
+  assert.equal(review.summary.outcome, 'indeterminate');
+  assert.equal(review.checks[0]?.status, 'skipped');
+  assert.equal(review.checks[0]?.truncated, true);
+  assert.equal(review.diagnostics.length, 64);
+  const invalid = await executeValidationChecks(manuscript, 'authoring', {
+    ...adapters, identifiers: () => ({ findings: [...warnings, { code: 'fixture-error', severity: 'error' as const, path: '' }] }),
+  });
+  const failed = buildWorkingStateReviewReport(invalid);
+  assertWorkingReview(failed);
+  assert.equal(failed.summary.outcome, 'invalid');
+  assert.equal(failed.checks[0]?.knownError, true);
+  assert.equal(failed.diagnostics[0]?.code, 'FIXTURE-ERROR');
+  const omittedError = await executeValidationChecks(manuscript, 'authoring', {
+    ...adapters, identifiers: () => ({ findings: [...Array.from({ length: 200 }, () => ({ ...warning })), { code: 'fixture-error', severity: 'error' as const, path: '' }] }),
+  });
+  const omitted = buildWorkingStateReviewReport(omittedError);
+  assertWorkingReview(omitted);
+  assert.equal(omitted.summary.outcome, 'invalid');
+  assert.equal(omitted.summary.errors, 0);
+  assert.equal(omitted.checks[0]?.knownError, true);
+  assert.equal(omitted.checks[0]?.truncated, true);
+});
+
+test('SPEC-180 review keeps the privately bound observations on successful commit', async () => {
+  const { receipt, workspace, candidate } = await officeStageFixture();
+  const staged = await stageOfficeImportCommit(receipt, workspace, () => candidate);
+  staged.review.subject.stateDigest.value = '0'.repeat(64);
+  staged.review.summary.outcome = 'invalid';
+  commitStagedOfficeImport(staged, workspace, (installed, local, review) => {
+    assertWorkingReview(review);
+    assert.equal(review.summary.outcome, 'valid');
+    assert.equal(review.subject.stateDigest.value, local.subject.stateDigest);
+    assert.deepEqual(review.subject, currentWorkingStateReviewSubject(installed));
+  });
 });
