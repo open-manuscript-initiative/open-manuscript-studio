@@ -21,7 +21,16 @@ fn inspect_target(path: &Path) -> io::Result<Option<Metadata>> {
         Ok(meta) if !meta.file_type().is_file() || meta.permissions().readonly() => {
             Err(invalid("Target must be a writable regular file"))
         }
-        Ok(meta) => Ok(Some(meta)),
+        Ok(meta) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if meta.nlink() != 1 || meta.mode() & 0o7000 != 0 {
+                    return Err(invalid("Hard-linked or special-mode target is unsupported"));
+                }
+            }
+            Ok(Some(meta))
+        },
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -45,6 +54,8 @@ fn same_observation(before: &Option<Metadata>, after: &Option<Metadata>) -> bool
                 use std::os::unix::fs::MetadataExt;
                 if a.dev() != b.dev() || a.ino() != b.ino()
                     || a.ctime() != b.ctime() || a.ctime_nsec() != b.ctime_nsec()
+                    || a.mode() != b.mode() || a.uid() != b.uid()
+                    || a.gid() != b.gid() || a.nlink() != b.nlink()
                 {
                     return false;
                 }
@@ -59,6 +70,7 @@ struct StagedWrite {
     target: PathBuf,
     temporary: PathBuf,
     original: Option<Metadata>,
+    stage_observation: Option<Metadata>,
     committed: bool,
 }
 
@@ -92,24 +104,70 @@ impl StagedWrite {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             };
-            let staged = Self {
+            let mut staged = Self {
                 target: target.to_owned(),
                 temporary,
                 original,
+                stage_observation: None,
                 committed: false,
             };
             // Close the handle before cleanup, including on Windows.
             let written = file.write_all(bytes).and_then(|_| file.sync_all());
+            // Record the opened file's metadata, never a later occupant of
+            // the pathname. If identity cannot be checked, leave the stage.
+            staged.stage_observation = file.metadata().ok();
             drop(file);
             written?;
+            if !staged.stage_matches() {
+                return Err(invalid("Staging file changed before preparation completed"));
+            }
             return Ok(staged);
         }
         Err(io::Error::new(io::ErrorKind::AlreadyExists, "No staging name available"))
     }
 
+    fn stage_matches(&self) -> bool {
+        let Some(expected) = &self.stage_observation else {
+            return false;
+        };
+        let Ok(current) = fs::symlink_metadata(&self.temporary) else {
+            return false;
+        };
+        if !current.file_type().is_file() {
+            return false;
+        }
+        // On Unix this includes the inode/device, mode, owner and link count.
+        // On other platforms std metadata is a weaker observation.
+        same_observation(&Some(expected.clone()), &Some(current))
+    }
+
     fn commit(mut self) -> io::Result<bool> {
+        if !self.stage_matches() {
+            return Err(invalid("Staging file changed before commit"));
+        }
         if !same_observation(&self.original, &inspect_target(&self.target)?) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "Target changed during staging"));
+        }
+        #[cfg(unix)]
+        if let Some(original) = &self.original {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let stage = self.stage_observation.as_ref().ok_or_else(|| invalid("Missing stage observation"))?;
+            // No chown or ACL rewriting: reject ownership mismatches. Keep
+            // staging private until the last commit preparation step.
+            if original.uid() != stage.uid() || original.gid() != stage.gid() {
+                return Err(invalid("Cannot preserve target owner and group"));
+            }
+            let file = OpenOptions::new().write(true).open(&self.temporary)?;
+            if !same_observation(&self.stage_observation, &Some(file.metadata()?)) {
+                return Err(invalid("Staging file changed before permission preservation"));
+            }
+            file.set_permissions(fs::Permissions::from_mode(original.mode() & 0o777))?;
+            file.sync_all()?;
+            self.stage_observation = Some(file.metadata()?);
+            drop(file);
+        }
+        if !self.stage_matches() || !same_observation(&self.original, &inspect_target(&self.target)?) {
+            return Err(invalid("Target or staging file changed before replacement"));
         }
         // Both files are siblings. Never delete or truncate the old file as
         // a fallback if the filesystem refuses replacement.
@@ -139,9 +197,9 @@ impl StagedWrite {
 
 impl Drop for StagedWrite {
     fn drop(&mut self) {
-        if !self.committed {
-            // A process kill can leave a private stage behind; no automatic
-            // deletion of unrecognized stages is implemented.
+        if !self.committed && self.stage_matches() {
+            // Do not remove a changed or replaced path. A process kill or
+            // uncertain identity can leave a stage for explicit inspection.
             let _ = fs::remove_file(&self.temporary);
         }
     }
@@ -231,6 +289,51 @@ mod tests {
         fs::remove_file(&stage.temporary).unwrap();
         assert!(stage.commit().is_err());
         assert_eq!(fs::read(&target).unwrap(), b"prior");
+    }
+
+    #[test]
+    fn modified_stage_is_never_committed_or_automatically_deleted() {
+        let dir = TestDir::new();
+        let target = dir.target();
+        fs::write(&target, b"prior").unwrap();
+        let stage = StagedWrite::prepare(&target, b"candidate").unwrap();
+        let temporary = stage.temporary.clone();
+        fs::write(&temporary, b"unexpected changed stage bytes").unwrap();
+        assert!(stage.commit().is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"prior");
+        assert_eq!(fs::read(&temporary).unwrap(), b"unexpected changed stage bytes");
+    }
+
+    #[test]
+    fn replaced_stage_is_not_committed_or_cleaned_up_as_ours() {
+        let dir = TestDir::new();
+        let target = dir.target();
+        fs::write(&target, b"prior").unwrap();
+        let stage = StagedWrite::prepare(&target, b"candidate").unwrap();
+        let temporary = stage.temporary.clone();
+        fs::remove_file(&temporary).unwrap();
+        fs::write(&temporary, b"unrelated replacement content").unwrap();
+        assert!(stage.commit().is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"prior");
+        assert_eq!(fs::read(&temporary).unwrap(), b"unrelated replacement content");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_unix_mode_is_preserved_and_hard_link_targets_are_rejected() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new();
+        let target = dir.target();
+        fs::write(&target, b"prior").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        let stage = StagedWrite::prepare(&target, b"candidate").unwrap();
+        assert_eq!(fs::metadata(&stage.temporary).unwrap().permissions().mode() & 0o777, 0o600);
+        stage.commit().unwrap();
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640);
+        let alias = dir.0.join("alias");
+        fs::hard_link(&target, &alias).unwrap();
+        assert!(StagedWrite::prepare(&target, b"next").is_err());
+        assert_eq!(fs::read(alias).unwrap(), b"candidate");
     }
 
     // Spawn only this test binary in an isolated synthetic directory.

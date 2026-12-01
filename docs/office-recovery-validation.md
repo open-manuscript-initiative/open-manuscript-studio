@@ -135,3 +135,25 @@ staging experiment, not a production Tauri/WebView runtime test or a
 power-loss test. New-file publication uses a no-clobber hard link instead of
 a replacement rename; filesystems without hard-link support fail closed.
 Existing-target replacement, ACLs and orphan-stage recovery remain unresolved.
+
+### Explicit recovery of a remaining staging file
+
+The desktop manuscript Open dialog also offers the Interrupted save filter.
+The author can select a known `.omi-stage-<pid>-<sequence>.tmp` file. The
+ordinary local OMI validator must accept its contents; arbitrary temporary
+names are rejected and a staging name does not prove authenticity or
+completeness. Open never installs the stage as a writable working path.
+Save uses a new file picker. There is no auto-discovery, auto-replay,
+automatic deletion, or recovery of broken JSON. The feature adds no Tauri
+filesystem permissions and does not change mobile provider filters.
+
+The staging experiment also rechecks the observed stage before commit and
+only attempts cancellation cleanup for a matching observation. A changed
+or substituted stage is left untouched. Unix tests additionally check
+ordinary permission bits, reject hard-linked or special-mode targets and
+refuse owner/group mismatches; the stage starts private. Windows uses a
+weaker std metadata comparison. Neither comparison is an OS-enforced
+compare-and-swap. ACLs, extended attributes, directory substitution races
+and Windows security descriptors are not covered, so production atomic
+replacement is still disabled. Tests do not establish native WebView or
+power-loss durability.

@@ -15,6 +15,18 @@ const DESKTOP_OMI_FILTERS = [
   },
 ];
 
+// A stage is not a trusted recovery journal or an authorized overwrite target.
+// The author can explicitly open a valid stage as a new working copy.
+const DESKTOP_OMI_OPEN_FILTERS = [
+  ...DESKTOP_OMI_FILTERS,
+  { name: 'Interrupted save (OMI staging file)', extensions: ['tmp'] },
+];
+
+function isRecoveryStagePath(path: string): boolean {
+  const name = path.split(/[\\/]/).at(-1) ?? '';
+  return /^\.omi-stage-[0-9]+-[0-9]+\.tmp$/.test(name);
+}
+
 // Providers often classify downloaded .omi packages as application/octet-stream.
 // Content validation, rather than Android MIME metadata, decides what can open.
 const ANDROID_OPEN_FILTERS = [{ name: 'Open Manuscript', extensions: ['*/*'] }];
@@ -91,7 +103,7 @@ async function openManuscriptWithPicker(
   const selected = await open({
     multiple: false,
     directory: false,
-    filters: android ? ANDROID_OPEN_FILTERS : DESKTOP_OMI_FILTERS,
+    filters: android ? ANDROID_OPEN_FILTERS : ios ? DESKTOP_OMI_FILTERS : DESKTOP_OMI_OPEN_FILTERS,
     ...(mobile ? { pickerMode: 'document' as const } : {}),
     ...(ios ? { fileAccess: 'scoped' as const } : {}),
   });
@@ -100,6 +112,10 @@ async function openManuscriptWithPicker(
     return null;
   }
 
+  const stage = platform === 'desktop' && isRecoveryStagePath(selected);
+  if (platform === 'desktop' && /\.tmp$/i.test(selected) && !stage) {
+    throw new Error('The selected temporary file is not a recognized OMI staging filename.');
+  }
   const bytes = await readFile(selected);
   if (android && isWordDocxPackage(bytes)) {
     // The native document picker accepts arbitrary provider MIME types. Route
@@ -114,7 +130,12 @@ async function openManuscriptWithPicker(
   }
   const { manuscript, isContainer } = await readLocalManuscriptBytes(bytes);
   // Container archives must never be overwritten by JSON Save operations.
-  const digest = rememberPath && !isContainer ? await sha256Hex(bytes) : null;
+  if (stage && isContainer) {
+    throw new Error('A recovered staging file must contain an OMI JSON manuscript.');
+  }
+  // Never bind an interrupted stage to ordinary Save, even if its manuscript
+  // ID matches an existing working file. Save must choose a new destination.
+  const digest = rememberPath && !isContainer && !stage ? await sha256Hex(bytes) : null;
   fileLocations.set(manuscript.id, digest !== null ? selected : null, digest);
 
   return { manuscript, path: selected };

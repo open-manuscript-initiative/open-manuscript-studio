@@ -176,3 +176,36 @@ test('native Save refuses an invalidated working association before writing', as
   }, { binding, isCurrent: () => current }), /changed outside/);
   assert.equal(writes, 0);
 });
+
+test('explicitly opened staging files are validated but never become a working overwrite path', async () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+  const stage = '/synthetic/.omi-stage-234-5.tmp';
+  try {
+    clearCurrentManuscriptFilePath();
+    selected = 'synthetic-a.omi.json';
+    await openLocalManuscript();
+    written.set(stage, serializeOmiJson(a));
+    selected = stage;
+    const opened = await openLocalManuscript();
+    assert.equal(opened?.manuscript.id, a.id);
+    assert.equal(getCurrentManuscriptFilePath(a.id), null);
+    assert.ok((pickerOptions as { filters: Array<{ extensions: string[] }> }).filters.some(filter => filter.extensions.includes('tmp')));
+    selected = 'synthetic-stage-recovery.omi.json';
+    await saveLocalManuscript(a);
+    assert.equal(getCurrentManuscriptFilePath(a.id), selected);
+    assert.equal(written.get(stage), serializeOmiJson(a));
+    selected = '/synthetic/.omi-stage-234-6.tmp';
+    written.set(selected, '{broken JSON');
+    await assert.rejects(openLocalManuscript());
+    assert.equal(getCurrentManuscriptFilePath(a.id), 'synthetic-stage-recovery.omi.json');
+    selected = '/synthetic/other.tmp';
+    written.set(selected, serializeOmiJson(a));
+    await assert.rejects(openLocalManuscript(), /not a recognized OMI staging filename/);
+    assert.equal(getCurrentManuscriptFilePath(a.id), 'synthetic-stage-recovery.omi.json');
+  } finally {
+    clearCurrentManuscriptFilePath();
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
