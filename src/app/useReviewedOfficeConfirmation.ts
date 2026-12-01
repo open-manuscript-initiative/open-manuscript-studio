@@ -43,7 +43,7 @@ export async function confirmReviewedOfficeImport(
     return {
       status: 'failed', error,
       report: { ...sourceReport, status: 'failed',
-        ...(validation ? { workingValidation: validation, validation: {
+        ...(validation ? { workingValidation: validation, workingStateReview: staged?.review, validation: {
           status: validation.summary.outcome === 'valid' ? 'passed' : 'failed',
           scope: 'Studio authoring checks only; no canonical exchange or persistence validation.',
           evidenceId: validation.id,
