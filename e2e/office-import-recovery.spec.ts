@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installMockStudioApi } from './support/mockStudioApi';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 const FIXTURE_ROUTE = '/__office-recovery-test';
 const DB_NAME = 'omi-studio-session';
@@ -292,4 +292,46 @@ test('real IndexedDB abort after both commit requests succeed leaves both recove
   await expect(review).toHaveCount(0);
   await expect.poll(() => activeManuscriptId(observer)).toBe(fixture.candidateId);
   expect(await readPersisted(observer)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
+});
+
+test('live Studio editor restores an acknowledged autosave after renderer termination', async ({ context, page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-tiptap-editor[contenteditable="true"]').first();
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  const sentinel = 'RendererCrashRecoverySentinel';
+  await page.keyboard.insertText(sentinel);
+  await expect(editor).toContainText(sentinel);
+  const manuscriptId = await activeManuscriptId(page);
+  expect(manuscriptId).not.toBeNull();
+  // Observe a completed real readonly transaction rather than sleeping
+  // for the debounce interval or relying on a pagehide save.
+  await expect.poll(() => page.evaluate(async ({ manuscriptId, sentinel }) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('omi-studio-session', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<boolean>((resolve, reject) => {
+        const transaction = db.transaction('session', 'readonly');
+        const request = transaction.objectStore('session').get('last-session');
+        transaction.oncomplete = () => resolve(request.result?.manuscript?.id === manuscriptId
+          && JSON.stringify(request.result.manuscript).includes(sentinel));
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally { db.close(); }
+  }, { manuscriptId, sentinel })).toBe(true);
+  await crashRenderer(page);
+  const restored = await context.newPage();
+  await installMockStudioApi(restored, { authenticated: true });
+  await restored.goto('/');
+  const restoredEditor = restored.locator('.omi-tiptap-editor[contenteditable="true"]').first();
+  await expect(restoredEditor).toBeVisible();
+  await expect(restoredEditor).toContainText(sentinel);
+  expect(await activeManuscriptId(restored)).toBe(manuscriptId);
 });
