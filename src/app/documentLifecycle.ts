@@ -1,5 +1,4 @@
 import { clearLastSessionPersistence } from './lastSessionPersistence';
-import { markDocumentClosedState } from './documentCloseState';
 import { useStudioStore } from './useStudioStore';
 import { forgetManuscriptFilePath } from '../services/nativeManuscriptFile';
 
@@ -14,11 +13,10 @@ export async function closeCurrentDocument(): Promise<void> {
   // Only the final close clears recovery. Authentication stays in memory and
   // neither browser nor native WebView needs to bootstrap its session again.
   if (useStudioStore.getState().hasOpenDocument) return;
-  markDocumentClosedState();
   try {
     await clearLastSessionPersistence();
   } catch {
-    // The closed marker still prevents restoring this document on next start.
+    // A storage conflict must not mark another context's document closed.
     console.warn('Unable to clear closed-document recovery storage.');
   }
 }

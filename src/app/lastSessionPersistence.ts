@@ -1,11 +1,13 @@
 import { workingSession, restoredWorkingSession, type DocumentWorkingSession } from '../services/documentSessionManager';
-import { isDocumentClosedState } from './documentCloseState';
+import { getDocumentClosedToken, markDocumentClosedState } from './documentCloseState';
 import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
-import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
+import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, canRestoreCommittedOfficeSession, sessionStorageGeneration, type SessionStorageGeneration, type OfficeInstallationMarker, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
 import { createSessionStorageQueue } from '../services/sessionStorageQueue';
-import type { ValidationReport } from '../model/validation';
+import { isValidationReportCurrent, type ValidationReport } from '../model/validation';
 import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
+import { createStartupOfficeRecoveryStatus, inspectStartupOfficeRecovery } from '../services/startupOfficeRecovery';
+import { validateStudioManuscript } from '../services/manuscriptValidation';
 
 const DB_NAME = 'omi-studio-session';
 const DB_VERSION = 1;
@@ -39,25 +41,64 @@ interface PersistedStudioSessionV2 {
   selectedSectionId: string | null;
   desktopSession: PersistedDesktopSession | null;
   savedAt: string;
+  pendingInstallation?: OfficeInstallationMarker;
 }
 
 type PersistedStudioSession = PersistedStudioSessionV1 | PersistedStudioSessionV2;
 
 const storageQueue = createSessionStorageQueue();
+// Uninitialized test/host ports can create an empty store but cannot adopt a
+// pre-existing snapshot. Bootstrap replaces this generation with its read.
+let storageGeneration: SessionStorageGeneration | null = { sessionDigest: null, journalDigest: null };
+let storageConflict = false;
+const storageConflictListeners = new Set<() => void>();
+export const sessionStorageConflict = {
+  getSnapshot: () => storageConflict,
+  subscribe(listener: () => void) {
+    storageConflictListeners.add(listener);
+    return () => { storageConflictListeners.delete(listener); };
+  },
+};
+function reportStorageConflict(): void {
+  if (storageConflict) return;
+  storageConflict = true;
+  for (const listener of storageConflictListeners) listener();
+}
+function requireWritableStorageGeneration(): SessionStorageGeneration {
+  if (storageConflict) throw new Error('SESSION_STORAGE_CONFLICT');
+  return requireStorageGeneration();
+}
+function requireStorageGeneration(): SessionStorageGeneration {
+  if (!storageGeneration) throw new Error('SESSION_STORAGE_BASELINE_UNAVAILABLE');
+  return storageGeneration;
+}
 let databasePromise: Promise<IDBDatabase> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let persistenceStarted = false;
 let sessionClosed = false;
 let restoredDesktopSession: PersistedDesktopSession | null = null;
 let currentDesktopSession: PersistedDesktopSession | null = null;
+export const startupOfficeRecovery = createStartupOfficeRecoveryStatus();
+let startupRecoveryWorkspaceDigest: string | null = null;
 
 export async function initializeLastSessionPersistence(): Promise<void> {
-  if (persistenceStarted || typeof indexedDB === 'undefined') return;
+  if (persistenceStarted) return;
+  if (typeof indexedDB === 'undefined') { startupOfficeRecovery.set({ status: 'unavailable' }); return; }
   persistenceStarted = true;
-  sessionClosed = isDocumentClosedState();
+  storageGeneration = null;
+  const initialClosedToken = getDocumentClosedToken();
+  sessionClosed = initialClosedToken !== null;
 
   const initialManuscript = useStudioStore.getState().manuscript;
-  const restored = sessionClosed ? null : await readLastSession().catch(() => null);
+  const startup = await readStartupSession().catch(() => null);
+  storageGeneration = startup?.generation ?? null;
+  const currentClosedToken = getDocumentClosedToken();
+  const superseded = useStudioStore.getState().manuscript !== initialManuscript || currentClosedToken !== initialClosedToken;
+  const recoverCommitted = !superseded && startup?.recovery.status === 'empty'
+    && canRestoreCommittedOfficeSession(startup.session, currentClosedToken);
+  if (recoverCommitted) sessionClosed = false;
+  const restored = sessionClosed || superseded ? null : startup?.session;
+  const recovery = startup ? startup.recovery : { status: 'unavailable' as const };
   // Bootstrap can mount the app before IndexedDB finishes. A newer import or
   // edit must take precedence over the persisted snapshot captured at startup.
   if (restored?.manuscript && !sessionClosed
@@ -77,6 +118,7 @@ export async function initializeLastSessionPersistence(): Promise<void> {
     const store = useStudioStore.getState();
     const activeSession = desktopSession?.tabs.find(tab => tab.id === desktopSession.activeTabId);
     if (activeSession) store.resumeDocumentSession(restoredWorkingSession(manuscript, activeSession));
+    else if (recoverCommitted) store.loadPreparedManuscript(manuscript);
     else store.loadManuscript(manuscript);
 
     if (
@@ -92,6 +134,15 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   if (!useStudioStore.getState().hasOpenDocument) {
     sessionClosed = true;
   }
+
+  // Do not turn a recoverable journal stale merely by re-saving an unchanged
+  // restored workspace with a new savedAt. Actual workspace edits still save.
+  if (recovery.status === 'pending' && !recovery.stale && !superseded && !(sessionClosed && startup?.session)) {
+    try { startupRecoveryWorkspaceDigest = recoveryWorkspaceDigest(); }
+    catch { startupRecoveryWorkspaceDigest = null; }
+  }
+  startupOfficeRecovery.set(recovery.status === 'pending' && (superseded || (sessionClosed && !!startup?.session))
+    ? { ...recovery, stale: true } : recovery);
 
   useStudioStore.subscribe((state, previousState) => {
     if (
@@ -133,6 +184,16 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   if (!sessionClosed) scheduleSave();
 }
 
+/** A startup projection comparison ignores timestamp and tab identifiers.
+ * Manager connection may materialize the already-open single tab; this is not
+ * a new document. Inactive documents and pending edits remain in the digest. */
+function recoveryWorkspaceDigest(): string {
+  const state = useStudioStore.getState();
+  const inactive = currentDesktopSession?.tabs.filter(tab => tab.manuscriptId !== state.manuscript.id)
+    .map(tab => workingSession(restoredWorkingSession(tab.manuscript, tab))) ?? [];
+  return recoverySessionDigest({ open: state.hasOpenDocument, active: state.hasOpenDocument ? workingSession(state) : null, inactive })!;
+}
+
 export function getRestoredDesktopSession(): PersistedDesktopSession | null {
   return restoredDesktopSession
     ? structuredClone(restoredDesktopSession)
@@ -158,16 +219,9 @@ export async function clearLastSessionPersistence(): Promise<void> {
 
   if (typeof indexedDB === 'undefined') return;
   await storageQueue.run(async () => {
-    const database = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(STORE_NAME, 'readwrite');
-      const store = transaction.objectStore(STORE_NAME);
-      store.delete(SESSION_KEY);
-      store.delete(OFFICE_RECOVERY_KEY);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
+    await runTrackedRecoveryTransaction(await openDatabase(), { kind: 'clear-session', expected: requireWritableStorageGeneration() });
+    startupRecoveryWorkspaceDigest = null;
+    startupOfficeRecovery.set({ status: 'empty' });
   });
 }
 
@@ -222,6 +276,11 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
   if (sessionClosed || typeof indexedDB === 'undefined') return;
   const state = useStudioStore.getState();
   if (!state.hasOpenDocument) return;
+  const recovery = startupOfficeRecovery.getSnapshot();
+  if (recovery.status === 'pending' && !recovery.stale && startupRecoveryWorkspaceDigest !== null) {
+    try { if (recoveryWorkspaceDigest() === startupRecoveryWorkspaceDigest) return; }
+    catch { /* Do not block a real autosave because comparison failed. */ }
+  }
   const session: PersistedStudioSessionV2 = {
     version: 2,
     manuscript: state.manuscript,
@@ -231,21 +290,36 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
   };
 
   await writeLastSession(session);
+  if (recovery.status === 'pending' && !recovery.stale) {
+    startupRecoveryWorkspaceDigest = null;
+    startupOfficeRecovery.set({ ...recovery, stale: true });
+  }
   return session;
 }
 
-async function readLastSession(): Promise<PersistedStudioSession | null> {
+async function readStartupSession(): Promise<{ session: PersistedStudioSession | null; recovery: ReturnType<typeof inspectStartupOfficeRecovery>; generation: SessionStorageGeneration }> {
   const database = await openDatabase();
 
   return await new Promise((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readonly');
-    const request = transaction.objectStore(STORE_NAME).get(SESSION_KEY);
-
-    request.onsuccess = () => {
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.get(SESSION_KEY);
+    const journal = store.get(OFFICE_RECOVERY_KEY);
+    let remaining = 2;
+    const finish = () => {
+      remaining -= 1;
+      if (remaining !== 0) return;
       const value = request.result as PersistedStudioSession | undefined;
-      resolve(value?.version === 1 || value?.version === 2 ? value : null);
+      try {
+        resolve({ session: value?.version === 1 || value?.version === 2 ? value : null,
+          recovery: inspectStartupOfficeRecovery(request.result, journal.result),
+          generation: sessionStorageGeneration(request.result, journal.result) });
+      } catch (error) { reject(error); }
     };
+    request.onsuccess = finish;
+    journal.onsuccess = finish;
     request.onerror = () => reject(request.error);
+    journal.onerror = () => reject(journal.error);
     transaction.onabort = () => reject(transaction.error);
   });
 }
@@ -253,13 +327,7 @@ async function readLastSession(): Promise<PersistedStudioSession | null> {
 async function writeLastSession(session: PersistedStudioSessionV2): Promise<void> {
   const database = await openDatabase();
 
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, 'readwrite');
-    transaction.objectStore(STORE_NAME).put(session, SESSION_KEY);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+  await runTrackedRecoveryTransaction(database, { kind: 'save-session', expected: requireWritableStorageGeneration(), session });
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -293,7 +361,80 @@ function openDatabase(): Promise<IDBDatabase> {
 export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOperation): Promise<OfficeRecoveryDecision> {
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
   const captured = structuredClone(operation);
-  return storageQueue.run(async () => executeOfficeRecoveryTransaction(await openDatabase(), captured));
+  return storageQueue.run(async () => runTrackedRecoveryTransaction(await openDatabase(), captured));
+}
+
+/** Explicit startup recovery action. The status shown to the user is not
+ * authorization: re-read the exact token and baseline and revalidate the
+ * candidate before committing. Never replace newer in-memory work. */
+export function resolveStartupOfficeRecovery(
+  choice: 'resume' | 'discard',
+  token: { id: string; recordDigest: string },
+  signal: AbortSignal,
+): Promise<void> {
+  const captured = { ...token };
+  return storageQueue.run(async () => {
+    const status = startupOfficeRecovery.getSnapshot();
+    if (status.status !== 'pending' || status.id !== captured.id || status.recordDigest !== captured.recordDigest) {
+      throw new Error('IMPORT_RECOVERY_TOKEN_MISMATCH');
+    }
+    const database = await openDatabase();
+    const run = (operation: OfficeRecoveryOperation, guard?: () => void) => runTrackedRecoveryTransaction(database, operation, guard);
+    const assertNotCancelled = () => {
+      if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED');
+    };
+    const assertCurrent = () => {
+      assertNotCancelled();
+      if (status.stale || startupRecoveryWorkspaceDigest === null || recoveryWorkspaceDigest() !== startupRecoveryWorkspaceDigest) {
+        throw new Error('IMPORT_RECOVERY_STALE');
+      }
+    };
+    try {
+      assertNotCancelled();
+      if (choice === 'discard') {
+        await run({ kind: 'discard', ...captured }, assertNotCancelled);
+      } else {
+        requireWritableStorageGeneration();
+        assertCurrent();
+        const pending = await run({ kind: 'read-pending', ...captured }, assertCurrent);
+        if (pending.kind !== 'read-pending') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+        const candidate = pending.record.nextSession.manuscript;
+        const validation = await validateStudioManuscript(candidate, {
+          profile: 'authoring', yieldBetweenChecks: () => new Promise<void>(resolve => { setTimeout(resolve, 0); }),
+        });
+        if (validation.summary.outcome !== 'valid' || !validation.summary.complete || !isValidationReportCurrent(candidate, validation)) {
+          throw new Error('IMPORT_RECOVERY_NOT_VALIDATED');
+        }
+        assertCurrent();
+        const committed = await run({ kind: 'commit', ...captured, closedToken: getDocumentClosedToken() }, assertCurrent);
+        if (committed.kind !== 'commit') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+        try { assertCurrent(); }
+        catch (error) {
+          // A change during IndexedDB completion may not replace the runtime
+          // workspace. Restore the exact previous snapshot AND pending journal
+          // only if another context has not changed either persisted key.
+          try { await run({ kind: 'restore-pending', record: pending.record, previousSession: pending.previousSession, expectedDigest: recoverySessionDigest(committed.session)! }); }
+          catch { throw new Error('IMPORT_RECOVERY_OUTCOME_UNCERTAIN'); }
+          throw error;
+        }
+        try { useStudioStore.getState().loadPreparedManuscript(structuredClone(committed.session.manuscript)); }
+        catch { throw new Error('IMPORT_RECOVERY_INSTALL_UNCERTAIN'); }
+      }
+      startupRecoveryWorkspaceDigest = null;
+      startupOfficeRecovery.set({ status: 'empty' });
+    } catch (error) {
+      // Refresh status after storage conflicts; a locally stale observation
+      // must not be upgraded solely because another key still matches.
+      const current = await readStartupSession().catch(() => null);
+      const refreshed = current?.recovery ?? { status: 'unavailable' as const };
+      let stale = true;
+      try { stale = status.stale || startupRecoveryWorkspaceDigest === null || recoveryWorkspaceDigest() !== startupRecoveryWorkspaceDigest; }
+      catch { /* Treat an uninspectable workspace as stale. */ }
+      startupOfficeRecovery.set(refreshed.status === 'pending' && (stale || refreshed.id !== captured.id || refreshed.recordDigest !== captured.recordDigest)
+        ? { ...refreshed, stale: true } : refreshed);
+      throw error;
+    }
+  });
 }
 
 /** Construct a recovery snapshot without installing the candidate in the
@@ -350,6 +491,7 @@ async function prepareOfficeRecoveryDirect(
   signal: AbortSignal,
 ) {
   if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
+  requireWritableStorageGeneration();
   const base = useStudioStore.getState();
   const desktop = currentDesktopSession;
   const assertCurrent = () => {
@@ -361,7 +503,7 @@ async function prepareOfficeRecoveryDirect(
   };
   assertCurrent();
   const database = await openDatabase();
-  const run = (operation: OfficeRecoveryOperation, guard?: () => void) => executeOfficeRecoveryTransaction(database, operation, guard);
+  const run = (operation: OfficeRecoveryOperation, guard?: () => void) => runTrackedRecoveryTransaction(database, operation, guard);
   const existing = await run({ kind: 'inspect' });
   if (existing.kind !== 'empty') throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
   assertCurrent();
@@ -404,10 +546,12 @@ export function finalizeValidatedOfficeRecovery(
   return storageQueue.run(async () => {
     const prepared = await prepareOfficeRecoveryDirect(expected, capturedCandidate, capturedValidation, sourceDigest, signal);
     const { token, run, assertCurrent, previous, next } = prepared;
+    let committedDigest: string;
     try {
       assertCurrent();
-      const committed = await run({ kind: 'commit', ...token }, assertCurrent);
+      const committed = await run({ kind: 'commit', ...token, closedToken: getDocumentClosedToken() }, assertCurrent);
       if (committed.kind !== 'commit') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+      committedDigest = recoverySessionDigest(committed.session)!;
     } catch (error) {
       // If the commit transaction aborted, its prepared record remains.
       // Do not touch another import or an already replaced session.
@@ -418,7 +562,7 @@ export function finalizeValidatedOfficeRecovery(
     try { assertCurrent(); }
     catch (error) {
       try {
-        await run({ kind: 'rollback-commit', expectedDigest: recoverySessionDigest(next)!, previousSession: previous });
+        await run({ kind: 'rollback-commit', expectedDigest: committedDigest, previousSession: previous });
       } catch { throw new Error('IMPORT_RECOVERY_OUTCOME_UNCERTAIN'); }
       throw error;
     }
@@ -428,6 +572,45 @@ export function finalizeValidatedOfficeRecovery(
     catch { throw new Error('IMPORT_RECOVERY_INSTALL_UNCERTAIN'); }
     return { transactionId: token.id };
   });
+}
+
+/** Advance the observed generation only after a successful transaction.
+ * Reads and conflicts never silently acquire another context's generation. */
+async function runTrackedRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation, guard?: () => void): Promise<OfficeRecoveryDecision> {
+  const prior = requireStorageGeneration();
+  // Compute the next save digest before writing, so a resource-limit failure
+  // never happens for the first time after the durable transaction commits.
+  const nextSaveDigest = operation.kind === 'save-session' ? recoverySessionDigest(operation.session) : null;
+  try {
+    const decision = await executeOfficeRecoveryTransaction(database, operation, guard);
+    switch (decision.kind) {
+      case 'save-session':
+        storageGeneration = { ...prior, sessionDigest: nextSaveDigest };
+        break;
+      case 'clear-session':
+        storageGeneration = { sessionDigest: null, journalDigest: null };
+        break;
+      case 'prepare':
+        storageGeneration = { ...prior, journalDigest: recoverySessionDigest(decision.record) };
+        break;
+      case 'commit':
+        storageGeneration = sessionStorageGeneration(decision.session, null);
+        break;
+      case 'discard':
+        storageGeneration = { ...prior, journalDigest: null };
+        break;
+      case 'restore-pending':
+        storageGeneration = sessionStorageGeneration(decision.previousSession, decision.record);
+        break;
+      case 'rollback-commit':
+        storageGeneration = sessionStorageGeneration(decision.session, null);
+        break;
+    }
+    return decision;
+  } catch (error) {
+    if (error instanceof Error && (error.message === 'SESSION_STORAGE_CONFLICT' || error.message === 'IMPORT_RECOVERY_STALE' || error.message === 'IMPORT_RECOVERY_ROLLBACK_CONFLICT')) reportStorageConflict();
+    throw error;
+  }
 }
 
 /** Testable IndexedDB boundary; completion is reported only on transaction.oncomplete. */
@@ -447,11 +630,25 @@ export function executeOfficeRecoveryTransaction(database: IDBDatabase, operatio
       try {
         guard?.();
         decision = decideOfficeRecovery(session.result, journal.result, capturedOperation);
-        if (decision.kind === 'prepare') store.put(decision.record, OFFICE_RECOVERY_KEY);
+        if (decision.kind === 'save-session') store.put(decision.session, SESSION_KEY);
+        else if (decision.kind === 'clear-session') {
+          // Set the explicit close flag only after the two-key CAS succeeded.
+          // If deletion fails, the flag still protects the intentionally closed
+          // workspace, as before; no flag is written on an ownership conflict.
+          markDocumentClosedState();
+          store.delete(SESSION_KEY);
+          store.delete(OFFICE_RECOVERY_KEY);
+        }
+        else if (decision.kind === 'prepare') store.put(decision.record, OFFICE_RECOVERY_KEY);
         else if (decision.kind === 'commit') {
           store.put(decision.session, SESSION_KEY);
           store.delete(OFFICE_RECOVERY_KEY);
         } else if (decision.kind === 'discard') store.delete(OFFICE_RECOVERY_KEY);
+        else if (decision.kind === 'restore-pending') {
+          if (decision.previousSession != null) store.put(decision.previousSession, SESSION_KEY);
+          else store.delete(SESSION_KEY);
+          store.put(decision.record, OFFICE_RECOVERY_KEY);
+        }
         else if (decision.kind === 'rollback-commit') {
           if (decision.session) store.put(decision.session, SESSION_KEY);
           else store.delete(SESSION_KEY);

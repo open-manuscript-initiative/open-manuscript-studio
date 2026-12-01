@@ -766,3 +766,21 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
+
+/* Keep the editor and export controls available after a shared-session conflict. */
+.studio-session-storage-conflict {
+  position: fixed;
+  inset-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 80;
+  max-width: 46rem;
+  margin-inline: auto;
+  padding: .75rem 1rem;
+  border: 1px solid #a16207;
+  border-radius: .5rem;
+  background: #fffbeb;
+  color: #713f12;
+  font-size: .875rem;
+  box-shadow: 0 2px 8px #0002;
+  pointer-events: none;
+}

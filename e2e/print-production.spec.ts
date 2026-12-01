@@ -192,11 +192,14 @@ test('rehydrating the same manuscript does not erase a completed preview and pag
     const canvas=el as HTMLCanvasElement, bytes=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data;
     let sum=0; for(let i=0;i<bytes.length;i+=4)sum+=bytes[i]; return sum;
   });
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-page','1');
   const first=await sum();
   await dialog.getByRole('button',{name:'Next page',exact:true}).click();
   await expect(dialog.getByRole('spinbutton',{name:'PDF page',exact:true})).toHaveValue('2');
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-page','2');
   await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true'); expect(await sum()).not.toBe(first);
   await dialog.getByRole('combobox',{name:'PDF zoom',exact:true}).selectOption('2');
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-zoom','2');
   await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
   expect(await dialog.locator('canvas').evaluate(el => (el as HTMLCanvasElement).width*(el as HTMLCanvasElement).height)).toBeLessThanOrEqual(8_000_000);
   await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0);

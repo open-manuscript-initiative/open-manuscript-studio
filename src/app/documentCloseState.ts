@@ -1,16 +1,19 @@
 const DOCUMENT_CLOSED_STORAGE_KEY = 'omi:document-closed';
 
-export function isDocumentClosedState(): boolean {
+export function getDocumentClosedToken(): string | null {
   try {
-    return window.localStorage.getItem(DOCUMENT_CLOSED_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
+    const value = window.localStorage.getItem(DOCUMENT_CLOSED_STORAGE_KEY);
+    return value === '1' || value?.startsWith('1:') ? value : null;
+  } catch { return null; }
+}
+
+export function isDocumentClosedState(): boolean {
+  return getDocumentClosedToken() !== null;
 }
 
 export function markDocumentClosedState(): void {
   try {
-    window.localStorage.setItem(DOCUMENT_CLOSED_STORAGE_KEY, '1');
+    window.localStorage.setItem(DOCUMENT_CLOSED_STORAGE_KEY, '1:' + crypto.randomUUID());
   } catch {
     // Closing the current in-memory document should still work if storage is unavailable.
   }
