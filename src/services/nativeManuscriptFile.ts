@@ -6,6 +6,7 @@ import { readLocalManuscriptBytes } from './localManuscriptImport';
 import { isWordDocxPackage } from './androidOpenedDocumentType';
 import { prepareRegisteredOfficeImport } from './exchangeAdapters';
 import { persistVerifiedNativeManuscript } from './nativeManuscriptWrite';
+import { sha256Hex } from '../model/assets';
 
 const DESKTOP_OMI_FILTERS = [
   {
@@ -113,7 +114,8 @@ async function openManuscriptWithPicker(
   }
   const { manuscript, isContainer } = await readLocalManuscriptBytes(bytes);
   // Container archives must never be overwritten by JSON Save operations.
-  fileLocations.set(manuscript.id, rememberPath && !isContainer ? selected : null);
+  const digest = rememberPath && !isContainer ? await sha256Hex(bytes) : null;
+  fileLocations.set(manuscript.id, digest !== null ? selected : null, digest);
 
   return { manuscript, path: selected };
 }
@@ -125,15 +127,17 @@ export async function saveLocalManuscript(
     return null;
   }
 
-  const currentFilePath = fileLocations.get(manuscript.id);
-  if (!currentFilePath) {
+  const binding = fileLocations.getBinding(manuscript.id);
+  if (!binding) {
     return saveLocalManuscriptAs(manuscript);
   }
 
   const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
   const serialized = serializeOmiJson(manuscript);
-  await persistVerifiedNativeManuscript(currentFilePath, serialized, { writeTextFile, readFile });
-  return currentFilePath;
+  await persistVerifiedNativeManuscript(binding.path, serialized, { writeTextFile, readFile }, {
+    binding, isCurrent: () => fileLocations.getBinding(manuscript.id) === binding,
+  });
+  return binding.path;
 }
 
 export async function saveLocalManuscriptAs(
@@ -181,8 +185,8 @@ async function saveManuscriptWithPicker(
   }
 
   const serialized = serializeOmiJson(manuscript);
-  await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile });
-  fileLocations.set(manuscript.id, rememberPath ? selected : null);
+  const digest = await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile });
+  fileLocations.set(manuscript.id, rememberPath ? selected : null, rememberPath ? digest : null);
   return selected;
 }
 

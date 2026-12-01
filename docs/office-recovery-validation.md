@@ -117,3 +117,21 @@ preservation, shared/remote filesystem behavior, concurrent path replacement,
 orphan-stage handling and real native process interruption. The current
 production file write can still be interrupted or truncate a target. Mobile
 document-provider guarantees must be evaluated separately.
+
+Ordinary native Save additionally compares the SHA-256 of the current file
+with the last observed or successfully verified bytes for that manuscript.
+The comparison and baseline advance execute within the existing path queue.
+A failed read, changed file, or invalidated association refuses the write;
+Save As remains the explicit way to choose a new destination. This is
+optimistic conflict detection, not a filesystem CAS: a different process can
+still change a file between the comparison and the direct write. The digest
+and path binding remain runtime-only.
+
+The isolated Rust tests also launch a child test executable, wait until the
+prepared or committed storage boundary, then forcibly terminate only that
+child. The parent checks prior bytes and the orphan stage before commit, and
+new bytes after commit. This is an actual process-termination test for the
+staging experiment, not a production Tauri/WebView runtime test or a
+power-loss test. New-file publication uses a no-clobber hard link instead of
+a replacement rename; filesystems without hard-link support fail closed.
+Existing-target replacement, ACLs and orphan-stage recovery remain unresolved.

@@ -134,3 +134,45 @@ test('native verification rejects a BOM, malformed bytes and unreadable content 
     async writeTextFile() {}, async readFile() { return bytes; },
   });
 });
+
+test('ordinary native Save refuses an externally changed file and preserves the working association', async () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+  const path = 'synthetic-external.omi.json';
+  try {
+    clearCurrentManuscriptFilePath();
+    selected = path;
+    written.set(path, serializeOmiJson(a));
+    await openLocalManuscript();
+    // Two ordinary saves advance their observed baseline within the queue.
+    await Promise.all([saveLocalManuscript(a), saveLocalManuscript(a)]);
+    const before = saved.length;
+    written.set(path, 'changed by another application');
+    await assert.rejects(saveLocalManuscript(a), /changed outside/);
+    assert.equal(saved.length, before, 'conflict must precede any write');
+    assert.equal(written.get(path), 'changed by another application');
+    assert.equal(getCurrentManuscriptFilePath(a.id), path);
+    selected = 'synthetic-recovered-copy.omi.json';
+    await saveLocalManuscriptAs(a);
+    await saveLocalManuscript(a);
+    assert.equal(getCurrentManuscriptFilePath(a.id), selected);
+    assert.equal(written.get(path), 'changed by another application');
+  } finally {
+    clearCurrentManuscriptFilePath();
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('native Save refuses an invalidated working association before writing', async () => {
+  const { sha256Hex } = await import('../src/model/assets.ts');
+  const bytes = new TextEncoder().encode('prior');
+  const binding = { path: 'revoked', digest: await sha256Hex(bytes) };
+  let current = true;
+  let writes = 0;
+  await assert.rejects(persistVerifiedNativeManuscript('revoked', 'next', {
+    async readFile() { current = false; return bytes; },
+    async writeTextFile() { writes++; },
+  }, { binding, isCurrent: () => current }), /changed outside/);
+  assert.equal(writes, 0);
+});

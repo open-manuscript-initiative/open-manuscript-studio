@@ -1,3 +1,6 @@
+import { sha256Hex } from '../model/assets';
+import type { NativeFileBinding } from './documentFileLocations';
+
 interface NativeManuscriptIo {
   writeTextFile(path: string, text: string): Promise<void>;
   readFile(path: string): Promise<Uint8Array>;
@@ -7,15 +10,36 @@ interface NativeManuscriptIo {
 // include the read-back in their critical section. A later write must not
 // invalidate an earlier write's verification. Different paths may proceed
 // independently. This is not a cross-process or canonical-path lock.
-const pendingWrites = new Map<string, Promise<void>>();
+const pendingWrites = new Map<string, Promise<string>>();
+
+interface NativeWriteGuard {
+  binding: NativeFileBinding;
+  isCurrent(): boolean;
+}
+
 
 export function persistVerifiedNativeManuscript(
   path: string,
   serialized: string,
   io: NativeManuscriptIo,
-): Promise<void> {
+  guard?: NativeWriteGuard,
+): Promise<string> {
   const preceding = pendingWrites.get(path) ?? Promise.resolve();
   const operation = preceding.catch(() => undefined).then(async () => {
+    if (guard) {
+      if (!guard.isCurrent() || guard.binding.path !== path || guard.binding.digest === null) {
+        throw new Error('The working file association changed or is unverified. Use Save As to save a separate copy.');
+      }
+      let observed: string;
+      try {
+        observed = await sha256Hex(await io.readFile(path));
+      } catch {
+        throw new Error('The existing manuscript could not be checked. Use Save As to save a separate copy.');
+      }
+      if (!guard.isCurrent() || observed !== guard.binding.digest) {
+        throw new Error('The existing manuscript changed outside this working session. Use Save As to save a separate copy.');
+      }
+    }
     await io.writeTextFile(path, serialized);
     let actual: Uint8Array;
     try {
@@ -34,6 +58,9 @@ export function persistVerifiedNativeManuscript(
     if (!verified) {
       throw new Error('Manuscript save failed verification. Keep the editor open and save a separate copy.');
     }
+    const digest = await sha256Hex(actual);
+    if (guard) guard.binding.digest = digest;
+    return digest;
   });
   pendingWrites.set(path, operation);
   return operation.finally(() => {

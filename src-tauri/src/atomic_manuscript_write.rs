@@ -113,8 +113,16 @@ impl StagedWrite {
         }
         // Both files are siblings. Never delete or truncate the old file as
         // a fallback if the filesystem refuses replacement.
-        fs::rename(&self.temporary, &self.target)?;
-        self.committed = true;
+        if self.original.is_none() {
+            // Publish a new name without clobbering a file created after our
+            // last observation. Unsupported filesystems fail closed.
+            fs::hard_link(&self.temporary, &self.target)?;
+            self.committed = true;
+            let _ = fs::remove_file(&self.temporary);
+        } else {
+            fs::rename(&self.temporary, &self.target)?;
+            self.committed = true;
+        }
         // A directory sync happens after the commit. Its failure must not
         // imply that the preceding rename did not occur.
         #[cfg(unix)]
@@ -223,6 +231,73 @@ mod tests {
         fs::remove_file(&stage.temporary).unwrap();
         assert!(stage.commit().is_err());
         assert_eq!(fs::read(&target).unwrap(), b"prior");
+    }
+
+    // Spawn only this test binary in an isolated synthetic directory.
+    // The marker is created strictly after the selected storage boundary.
+    #[test]
+    fn crash_fixture_child() {
+        let Some(target) = std::env::var_os("OMI_ATOMIC_STAGE_TEST_TARGET") else {
+            return;
+        };
+        let target = PathBuf::from(target);
+        let phase = std::env::var("OMI_ATOMIC_STAGE_TEST_PHASE").unwrap();
+        let marker = target.parent().unwrap().join("child-ready");
+        let staged = StagedWrite::prepare(&target, b"candidate").unwrap();
+        let _pending = if phase == "committed" {
+            staged.commit().unwrap();
+            None
+        } else {
+            assert_eq!(phase, "prepared");
+            Some(staged)
+        };
+        File::create(marker).unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[test]
+    fn abrupt_child_termination_preserves_the_observed_commit_boundary() {
+        use std::{process::{Child, Command, Stdio}, time::{Duration, Instant}};
+        struct OwnedChild(Child);
+        impl Drop for OwnedChild {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        for phase in ["prepared", "committed"] {
+            let dir = TestDir::new();
+            let target = dir.target();
+            fs::write(&target, b"prior").unwrap();
+            let marker = dir.0.join("child-ready");
+            let mut child = OwnedChild(Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::crash_fixture_child", "--nocapture"])
+                .env("OMI_ATOMIC_STAGE_TEST_TARGET", &target)
+                .env("OMI_ATOMIC_STAGE_TEST_PHASE", phase)
+                .stdin(Stdio::null())
+                .spawn().unwrap());
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !marker.exists() {
+                assert!(child.0.try_wait().unwrap().is_none(), "child exited before boundary");
+                assert!(Instant::now() < deadline, "child boundary timed out");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            child.0.kill().unwrap();
+            assert!(!child.0.wait().unwrap().success());
+            let expected: &[u8] = if phase == "prepared" { b"prior" } else { b"candidate" };
+            assert_eq!(fs::read(&target).unwrap(), expected);
+            let stages: Vec<_> = fs::read_dir(&dir.0).unwrap().filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(".omi-stage-"))
+                .collect();
+            if phase == "prepared" {
+                assert_eq!(stages.len(), 1);
+                assert_eq!(fs::read(stages[0].path()).unwrap(), b"candidate");
+            } else {
+                assert!(stages.is_empty());
+            }
+        }
     }
 
     #[cfg(unix)]
