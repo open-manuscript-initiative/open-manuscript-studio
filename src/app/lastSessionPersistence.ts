@@ -4,11 +4,10 @@ import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
 import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
 import { createSessionStorageQueue } from '../services/sessionStorageQueue';
-import type { ValidationReport } from '../model/validation';
+import { isValidationReportCurrent, type ValidationReport } from '../model/validation';
 import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
 import { createStartupOfficeRecoveryStatus, inspectStartupOfficeRecovery } from '../services/startupOfficeRecovery';
 import { validateStudioManuscript } from '../services/manuscriptValidation';
-import { isValidationReportCurrent } from '../model/validation';
 
 const DB_NAME = 'omi-studio-session';
 const DB_VERSION = 1;
