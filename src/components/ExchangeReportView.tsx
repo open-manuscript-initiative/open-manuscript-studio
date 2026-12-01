@@ -40,6 +40,18 @@ export function ExchangeReportView({ report, original }: { report: ExchangeRepor
       <p><code>sha256:{report.workingValidation.subject.stateDigest}</code></p>
       <ul>{report.workingValidation.diagnostics.map(item => <li key={item.id}><code>{item.code}</code> · <code>{item.path}</code></li>)}</ul>
     </details> : null}
+    {report.workingStateReview ? <details>
+      <summary>{copy.workingReviewTitle}</summary>
+      <p>{copy.workingScope}</p>
+      <p>{report.workingStateReview.summary.outcome === 'valid' ? copy.workingReviewValid : report.workingStateReview.summary.outcome === 'invalid' ? copy.liveManuscriptInvalid : copy.liveManuscriptIndeterminate}</p>
+      <p><code>{report.workingStateReview.manifest.id}@{report.workingStateReview.manifest.version}</code></p>
+      <p><code>sha256:{report.workingStateReview.subject.evidenceDigest.value}</code></p>
+      <ul>{report.workingStateReview.checks.map(check => <li key={check.id}><code>{check.id}</code> · {check.status === 'pass' ? copy.livePass : check.status === 'fail' ? copy.liveFail : copy.liveCheckSkipped}</li>)}</ul>
+      <button type="button" className="studio-menu-secondary-action" onClick={async () => {
+        try { setError(''); await saveExportText(JSON.stringify(report.workingStateReview, null, 2), `validation-${report.id}-working-state.json`, 'application/json;charset=utf-8'); }
+        catch { setError(copy.unavailable); }
+      }}>{copy.artifactValidationSave}</button>
+    </details> : null}
     <details><summary>{copy.lossSummary} ({loss.findings.length})</summary>
       <p>{copy.lossScope}</p>
       <p>{copy.lossReported}: {loss.counts.loss} · {copy.lossNormalized}: {loss.counts.normalized} · {copy.lossUnverified}: {loss.counts.unverified} · {copy.lossPreserved}: {loss.counts.preserved}</p>
