@@ -169,8 +169,10 @@ export class ExportExchangeSession {
     try {
       // Snapshot the native immutable Blob once. Slicing preserves bytes and
       // avoids another full byte-array allocation for large publications.
-      const candidate = Blob.prototype.slice.call(blob, 0, undefined, blob.type);
-      this.report = await reportExportArtifact(this.report, candidate);
+      const candidate: Blob = Blob.prototype.slice.call(blob, 0, undefined, blob.type);
+      const inspected = await reportExportArtifact(this.report, candidate);
+      if (this.phase !== 'inspecting') throw new Error('EXPORT_SESSION_CLOSED');
+      this.report = inspected;
       if (this.report.status === 'failed') throw new Error('OUTPUT_INVALID');
       this.candidate = candidate;
       this.phase = 'ready';
