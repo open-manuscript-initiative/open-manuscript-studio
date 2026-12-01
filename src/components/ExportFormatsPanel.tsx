@@ -7,9 +7,6 @@ import { getExportFormatCopy } from '../i18n/exportFormats';
 import { getStudioPlatform } from '../mobile/platform/platform';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { ensureManuscriptRevisionStateDigests } from '../model/revisionIntegrity';
-import { buildDocxExport } from '../services/exportDocx';
-import { buildOdtExport } from '../services/exportOdt';
-import { buildEpubExport } from '../services/exportEpub';
 import { saveExportBlob, type ExportDeliveryResult } from '../services/exportFileDelivery';
 import { downloadBlobInBrowser } from '../services/browserBlobDownload';
 import { isNativeStudio } from '../services/nativeManuscriptFile';
@@ -17,13 +14,11 @@ import {
   buildHtmlPackage,
   OMI_HTML_PACKAGE_VERSION,
 } from '../services/exportHtmlPackage';
-import { buildIdmlExport } from '../services/exportIdml';
 import {
   buildStandaloneHtmlExport,
   OMI_STANDALONE_HTML_VERSION,
   type HtmlExportPackaging,
 } from '../services/exportStandaloneHtml';
-import { loadPublicationStyle } from '../services/publicationStyleExport';
 import {
   jatsFileName,
   OMI_JATS_RENDERER_VERSION,
@@ -35,9 +30,6 @@ import {
   jatsPublicationReleaseFailureMessage,
 } from '../services/jatsReleaseGate';
 import { validateJatsSchema } from '../services/jatsValidationApi';
-import { buildLatexExport } from '../services/exportLatex';
-import { buildMifExport } from '../services/exportMif';
-import { omiJsonFileName, serializeOmiJson } from '../services/exportOmi';
 import {
   buildPdfArtifactDocument,
   pdfFileName,
@@ -45,8 +37,6 @@ import {
   type PdfExportMode,
 } from '../services/exportPdf';
 import { renderPdfArtifact } from '../services/vivliostylePdfApi';
-import { buildSlaExport } from '../services/exportSla';
-import { buildXtgExport } from '../services/exportXtg';
 import { buildOmiContainer } from '../services/omiContainer';
 import {
   preparePublicationArtifactWithBuildSidecar,
@@ -58,9 +48,11 @@ import { CustomExportPanel } from './CustomExportPanel';
 import { LongTaskStatus } from './LongTaskStatus';
 import { ExchangeReportView } from './ExchangeReportView';
 import { ExportExchangeSession } from '../services/exchangeSession';
-import type { ExchangeReport } from '../model/exchange';
+import type { ExchangeFormat, ExchangeReport } from '../model/exchange';
+import { isDirectExportFormat, isStudioExportAvailable } from '../model/exchangeAdapterRegistry';
+import { buildRegisteredExport } from '../services/exchangeAdapters';
 
-type ExportId = 'omi' | 'omi-json' | 'jats' | 'html' | 'docx' | 'odt' | 'custom' | 'idml' | 'xtg' | 'mif' | 'sla' | 'latex' | 'epub' | 'pdf';
+type ExportId = ExchangeFormat | 'custom';
 type ExportGroupId = 'portable' | 'publication';
 
 interface ExportFormatOption {
@@ -71,9 +63,7 @@ interface ExportFormatOption {
   extension: string;
 }
 
-const MOBILE_EXPORT_IDS: ReadonlySet<ExportId> = new Set([
-  'omi', 'omi-json', 'jats', 'html', 'docx', 'odt', 'custom', 'latex', 'epub', 'pdf',
-]);
+
 
 export function ExportFormatsPanel() {
   const { locale } = useTranslation();
@@ -112,7 +102,7 @@ export function ExportFormatsPanel() {
     { id: 'epub', group: 'publication', label: copy.epub, description: copy.epubDescription, extension: '.epub' },
     { id: 'pdf', group: 'publication', label: copy.pdf, description: copy.pdfDescription, extension: '.pdf' },
   ];
-  const visibleFormats = mobile ? formats.filter((format) => MOBILE_EXPORT_IDS.has(format.id)) : formats;
+  const visibleFormats = formats.filter((format) => format.id === 'custom' || isStudioExportAvailable(format.id, mobile));
   const selectedFormat = selectedId ? visibleFormats.find((format) => format.id === selectedId) ?? null : null;
   const busyFormat = busy ? visibleFormats.find((format) => format.id === busy) ?? null : null;
   const pdfContentLabel = pdfContentMode === 'editorial' ? copy.pdfEditorial : copy.pdfPublication;
@@ -125,7 +115,7 @@ export function ExportFormatsPanel() {
     : copy.pdfPrintDescription;
 
   const run = async (id: Exclude<ExportId, 'custom'>): Promise<void> => {
-    if (mobile && !MOBILE_EXPORT_IDS.has(id)) return;
+    if (!isStudioExportAvailable(id, mobile)) return;
     const generation = ++exportGeneration.current;
     setError('');
     setNotice('');
@@ -145,7 +135,6 @@ export function ExportFormatsPanel() {
       await job.inspectArtifact(blob);
       return job.deliverArtifact((candidate) => saveExportBlob(candidate, fileName));
     };
-    const deliverText = async (value: string, fileName: string, mediaType: string) => deliverBlob(new Blob([value], { type: mediaType }), fileName);
     const deliverPublication = async (input: PublicationArtifactSidecarInput): Promise<void> => {
       if (!job) throw new Error('MAPPING_UNAVAILABLE');
       const session = job;
@@ -190,6 +179,13 @@ export function ExportFormatsPanel() {
       checkpoint('export');
       const manuscript = useStudioStore.getState().manuscript;
       job = await ExportExchangeSession.begin(id, JSON.stringify(manuscript));
+      if (isDirectExportFormat(id)) {
+        const result = await buildRegisteredExport(id, manuscript);
+        recordAdapterDiagnostics(result);
+        reportDelivery(await deliverBlob(result.blob, result.fileName));
+        if (id === 'odt' && result.warnings?.length) setNotice((current) => `${current} ${result.warnings!.join(' ')}`.trim());
+        return;
+      }
       switch (id) {
         case 'omi': {
           await externalizeActiveManuscriptAssets();
@@ -203,9 +199,6 @@ export function ExportFormatsPanel() {
           reportDelivery(await deliverBlob(result.blob, result.fileName));
           break;
         }
-        case 'omi-json':
-          reportDelivery(await deliverText(serializeOmiJson(manuscript), omiJsonFileName(manuscript), 'application/vnd.openmanuscript+json;charset=utf-8'));
-          break;
         case 'jats': {
           const profile = resolvePublicationProfile(manuscript);
           const result = renderJatsArticle(manuscript, profile);
@@ -252,55 +245,6 @@ export function ExportFormatsPanel() {
             renderer: standalone ? 'open-manuscript-studio-standalone-html' : 'open-manuscript-studio-html-package',
             rendererVersion: standalone ? OMI_STANDALONE_HTML_VERSION : OMI_HTML_PACKAGE_VERSION,
           });
-          break;
-        }
-        case 'docx': {
-          const result = buildDocxExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'odt': {
-          const result = buildOdtExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          if (result.warnings.length) setNotice((current) => `${current} ${result.warnings.join(' ')}`.trim());
-          break;
-        }
-        case 'idml': {
-          const result = buildIdmlExport(manuscript, loadPublicationStyle(manuscript));
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'xtg': {
-          const result = buildXtgExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'mif': {
-          const result = buildMifExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'sla': {
-          const result = buildSlaExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'latex': {
-          const result = buildLatexExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'epub': {
-          const result = buildEpubExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
           break;
         }
         case 'pdf': {
