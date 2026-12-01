@@ -6,10 +6,10 @@ import { applyDocxImportPlan } from '../app/docxImportActions';
 import { clearDocumentClosedState } from '../app/documentCloseState';
 import { useTranslation } from '../i18n';
 import type { DocxManuscriptImportPlan } from '../services/docxManuscriptImport';
-import { parseOdtForStudio } from '../services/odtImport';
+import { prepareRegisteredOfficeImport } from '../services/exchangeAdapters';
 import { ExternalDocumentSourceReview } from './ExternalDocumentSourceReview';
 import { ExchangeReportView } from './ExchangeReportView';
-import { OfficeImportPreparationError, prepareOfficeImport, consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from '../services/exchangeSession';
+import { OfficeImportPreparationError, consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from '../services/exchangeSession';
 import { finishExchangeReport } from '../model/exchange';
 import { useStudioStore } from '../app/useStudioStore';
 import { exchangeCopy } from '../i18n/exchange';
@@ -47,7 +47,7 @@ export function OdtImportPanel({ onImported, workflowRole = 'general' }: { onImp
     if (!file || busy) return;
     setBusy(true); setError(''); setPlan(null); setReceipt(null); setFailedReceipt(null); setImportMode(defaultDocumentImportMode(workflowRole)); setIncludeSource(false);
     base.current = useStudioStore.getState().manuscript;
-    try { const prepared = await prepareOfficeImport(file, 'odt', parseOdtForStudio); setReceipt(prepared); setPlan(prepared.plan); setSource(prepared.plan.fileName); }
+    try { const prepared = await prepareRegisteredOfficeImport(file, 'odt'); setReceipt(prepared); setPlan(prepared.plan); setSource(prepared.plan.fileName); }
     catch (cause) { if (cause instanceof OfficeImportPreparationError) setFailedReceipt(cause); setError(cause instanceof OfficeImportPreparationError ? copy.failure : cause instanceof Error ? cause.message : copy.failure); }
     finally { setBusy(false); if (inputRef.current) inputRef.current.value = ''; }
   }
