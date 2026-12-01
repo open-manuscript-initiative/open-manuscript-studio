@@ -2,11 +2,13 @@ import { workingSession, restoredWorkingSession, type DocumentWorkingSession } f
 import { isDocumentClosedState } from './documentCloseState';
 import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
+import { decideOfficeRecovery, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
 
 const DB_NAME = 'omi-studio-session';
 const DB_VERSION = 1;
 const STORE_NAME = 'session';
 const SESSION_KEY = 'last-session';
+const OFFICE_RECOVERY_KEY = 'office-import-recovery-v1';
 const SAVE_DELAY_MS = 250;
 
 export interface PersistedDesktopTabSession extends Partial<Omit<DocumentWorkingSession, 'manuscript'>> {
@@ -270,4 +272,44 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 
   return databasePromise;
+}
+
+/** Recovery journal and last-session share one IndexedDB object store. The
+ * compare and the writes happen within the same transaction, not across
+ * independent asynchronous requests. No UI/startup replay is enabled here. */
+export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOperation): Promise<OfficeRecoveryDecision> {
+  if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
+  const database = await openDatabase();
+  return await new Promise<OfficeRecoveryDecision>((resolve, reject) => {
+    const transaction = database.transaction(STORE_NAME, 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    let decision: OfficeRecoveryDecision | undefined;
+    let failure: unknown;
+    let remaining = 2;
+    const session = store.get(SESSION_KEY);
+    const journal = store.get(OFFICE_RECOVERY_KEY);
+    const decide = () => {
+      remaining -= 1;
+      if (remaining !== 0) return;
+      try {
+        decision = decideOfficeRecovery(session.result, journal.result, operation);
+        if (decision.kind === 'prepare') store.put(decision.record, OFFICE_RECOVERY_KEY);
+        else if (decision.kind === 'commit') {
+          store.put(decision.session, SESSION_KEY);
+          store.delete(OFFICE_RECOVERY_KEY);
+        } else if (decision.kind === 'discard') store.delete(OFFICE_RECOVERY_KEY);
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
+    };
+    session.onsuccess = decide;
+    journal.onsuccess = decide;
+    transaction.oncomplete = () => {
+      if (decision) resolve(decision);
+      else reject(new Error('IMPORT_RECOVERY_NO_DECISION'));
+    };
+    transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('IMPORT_RECOVERY_ABORTED'));
+    // Request failures retain IndexedDB's default transaction-abort behavior.
+  });
 }
