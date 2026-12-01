@@ -2,7 +2,7 @@ import { workingSession, restoredWorkingSession, type DocumentWorkingSession } f
 import { isDocumentClosedState } from './documentCloseState';
 import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
-import { decideOfficeRecovery, createOfficeRecoveryRecord, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
+import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
 import { createSessionStorageQueue } from '../services/sessionStorageQueue';
 import type { ValidationReport } from '../model/validation';
 import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
@@ -215,10 +215,10 @@ function saveCurrentSession(): void {
 }
 
 function writeCurrentSession(): Promise<void> {
-  return storageQueue.run(writeCurrentSessionDirect);
+  return storageQueue.run(async () => { await writeCurrentSessionDirect(); });
 }
 
-async function writeCurrentSessionDirect(): Promise<void> {
+async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | undefined> {
   if (sessionClosed || typeof indexedDB === 'undefined') return;
   const state = useStudioStore.getState();
   if (!state.hasOpenDocument) return;
@@ -231,6 +231,7 @@ async function writeCurrentSessionDirect(): Promise<void> {
   };
 
   await writeLastSession(session);
+  return session;
 }
 
 async function readLastSession(): Promise<PersistedStudioSession | null> {
@@ -336,45 +337,101 @@ export function prepareValidatedOfficeRecovery(
   const capturedCandidate = structuredClone(candidate);
   const capturedValidation = structuredClone(validation);
   return storageQueue.run(async () => {
-    if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
-    const base = useStudioStore.getState();
-    const desktop = currentDesktopSession;
-    const assertCurrent = () => {
-      if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED');
-      if (base.manuscript !== expected.manuscript || base.hasOpenDocument !== expected.hasOpenDocument
-        || useStudioStore.getState() !== base || currentDesktopSession !== desktop) {
-        throw new Error('IMPORT_WORKSPACE_CHANGED');
-      }
-    };
-    assertCurrent();
-    const database = await openDatabase();
-    const run = (operation: OfficeRecoveryOperation) => executeOfficeRecoveryTransaction(database, operation);
-    const existing = await run({ kind: 'inspect' });
-    if (existing.kind !== 'empty') throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
-    assertCurrent();
-    const next = buildOfficeRecoverySession(base, desktop, capturedCandidate);
-    // Persist the outgoing working copy first. A later autosave is allowed
-    // to invalidate the baseline, but cannot overwrite the journal itself.
-    if (base.hasOpenDocument) await writeCurrentSessionDirect();
-    assertCurrent();
-    const baseline = await run({ kind: 'baseline' });
-    if (baseline.kind !== 'baseline') throw new Error('IMPORT_RECOVERY_NO_DECISION');
-    assertCurrent();
-    const record = createOfficeRecoveryRecord(baseline.digest, sourceDigest, capturedValidation, next);
-    const token = { id: record.id, recordDigest: record.recordDigest };
-    await run({ kind: 'prepare', record });
-    try { assertCurrent(); }
-    catch (error) {
-      // Delete only our own pending record, never a newer session.
-      await run({ kind: 'discard', ...token });
+    const prepared = await prepareOfficeRecoveryDirect(expected, capturedCandidate, capturedValidation, sourceDigest, signal);
+    return prepared.token;
+  });
+}
+
+async function prepareOfficeRecoveryDirect(
+  expected: OfficeImportWorkspace,
+  candidate: OmiManuscript,
+  validation: ValidationReport,
+  sourceDigest: string,
+  signal: AbortSignal,
+) {
+  if (typeof indexedDB === 'undefined') throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
+  const base = useStudioStore.getState();
+  const desktop = currentDesktopSession;
+  const assertCurrent = () => {
+    if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED');
+    if (base.manuscript !== expected.manuscript || base.hasOpenDocument !== expected.hasOpenDocument
+      || useStudioStore.getState() !== base || currentDesktopSession !== desktop) {
+      throw new Error('IMPORT_WORKSPACE_CHANGED');
+    }
+  };
+  assertCurrent();
+  const database = await openDatabase();
+  const run = (operation: OfficeRecoveryOperation, guard?: () => void) => executeOfficeRecoveryTransaction(database, operation, guard);
+  const existing = await run({ kind: 'inspect' });
+  if (existing.kind !== 'empty') throw new Error('IMPORT_RECOVERY_ALREADY_PENDING');
+  assertCurrent();
+  const next = buildOfficeRecoverySession(base, desktop, candidate);
+  const previous = base.hasOpenDocument ? await writeCurrentSessionDirect() : null;
+  if (base.hasOpenDocument && !previous) throw new Error('IMPORT_RECOVERY_STORAGE_UNAVAILABLE');
+  assertCurrent();
+  // Compare against the actual snapshot written, not a possibly foreign
+  // autosave read later. On first open expect an absent persisted session.
+  const baseline = await run({ kind: 'baseline' });
+  if (baseline.kind !== 'baseline' || baseline.digest !== recoverySessionDigest(previous)) {
+    throw new Error('IMPORT_RECOVERY_STALE');
+  }
+  assertCurrent();
+  const record = createOfficeRecoveryRecord(baseline.digest, sourceDigest, validation, next);
+  const token = { id: record.id, recordDigest: record.recordDigest };
+  await run({ kind: 'prepare', record }, assertCurrent);
+  try { assertCurrent(); }
+  catch (error) {
+    await run({ kind: 'discard', ...token });
+    throw error;
+  }
+  return { token, run, assertCurrent, previous: previous ?? null, next };
+}
+
+/** Keep prepare, commit, possible compensation and installation in one
+ * runtime queue. A late cancellation or workspace change after the storage
+ * commit can only restore the exact previous snapshot by CAS. This is not a
+ * distributed transaction, nor a crash-proof rollback of an editor write. */
+export function finalizeValidatedOfficeRecovery(
+  expected: OfficeImportWorkspace,
+  candidate: OmiManuscript,
+  validation: ValidationReport,
+  sourceDigest: string,
+  signal: AbortSignal,
+  install: (candidate: OmiManuscript) => void,
+): Promise<{ transactionId: string }> {
+  const capturedCandidate = structuredClone(candidate);
+  const capturedValidation = structuredClone(validation);
+  return storageQueue.run(async () => {
+    const prepared = await prepareOfficeRecoveryDirect(expected, capturedCandidate, capturedValidation, sourceDigest, signal);
+    const { token, run, assertCurrent, previous, next } = prepared;
+    try {
+      assertCurrent();
+      const committed = await run({ kind: 'commit', ...token }, assertCurrent);
+      if (committed.kind !== 'commit') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+    } catch (error) {
+      // If the commit transaction aborted, its prepared record remains.
+      // Do not touch another import or an already replaced session.
+      try { await run({ kind: 'discard', ...token }); }
+      catch { throw new Error('IMPORT_RECOVERY_OUTCOME_UNCERTAIN'); }
       throw error;
     }
-    return token;
+    try { assertCurrent(); }
+    catch (error) {
+      try {
+        await run({ kind: 'rollback-commit', expectedDigest: recoverySessionDigest(next)!, previousSession: previous });
+      } catch { throw new Error('IMPORT_RECOVERY_OUTCOME_UNCERTAIN'); }
+      throw error;
+    }
+    // No await between the last guard and installation. If a subscriber
+    // throws after the store mutation, do not claim a rollback of the editor.
+    try { install(structuredClone(next.manuscript)); }
+    catch { throw new Error('IMPORT_RECOVERY_INSTALL_UNCERTAIN'); }
+    return { transactionId: token.id };
   });
 }
 
 /** Testable IndexedDB boundary; completion is reported only on transaction.oncomplete. */
-export function executeOfficeRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation): Promise<OfficeRecoveryDecision> {
+export function executeOfficeRecoveryTransaction(database: IDBDatabase, operation: OfficeRecoveryOperation, guard?: () => void): Promise<OfficeRecoveryDecision> {
   const capturedOperation = structuredClone(operation);
   return new Promise<OfficeRecoveryDecision>((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
@@ -388,12 +445,17 @@ export function executeOfficeRecoveryTransaction(database: IDBDatabase, operatio
       remaining -= 1;
       if (remaining !== 0) return;
       try {
+        guard?.();
         decision = decideOfficeRecovery(session.result, journal.result, capturedOperation);
         if (decision.kind === 'prepare') store.put(decision.record, OFFICE_RECOVERY_KEY);
         else if (decision.kind === 'commit') {
           store.put(decision.session, SESSION_KEY);
           store.delete(OFFICE_RECOVERY_KEY);
         } else if (decision.kind === 'discard') store.delete(OFFICE_RECOVERY_KEY);
+        else if (decision.kind === 'rollback-commit') {
+          if (decision.session) store.put(decision.session, SESSION_KEY);
+          else store.delete(SESSION_KEY);
+        }
       } catch (error) {
         failure = error;
         transaction.abort();
