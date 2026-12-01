@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { reviewStudioCanonicalExchange } from '../scripts/review-studio-canonical-exchange.mjs';
 import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants } from '../src/model/exchange.ts';
 import { assessmentOutcome, capabilityStatement, isAssessmentCurrent, MODEL_SUITE, runModelAssessment } from '../src/model/conformance.ts';
 import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact, consumeOfficeImportReview, cancelOfficeImportReview } from '../src/services/exchangeSession.ts';
@@ -412,4 +414,88 @@ test('registered Office imports reject wrong routes and malformed source before 
   await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.docx'), 'docx'), OfficeImportPreparationError);
   await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.odt'), 'odt'), OfficeImportPreparationError);
   await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.pdf'), 'pdf' as OfficeImportFormat), /MAPPING_UNAVAILABLE/);
+});
+
+
+test('local conversion receipts disclose the canonical contract boundary and do not claim a wire result', async () => {
+  const office = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([office.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const canonical = receipt.report.canonicalContract!;
+  assert.equal(canonical.status, 'not-run');
+  assert.equal(canonical.contract.specVersion, '0.7.0');
+  assert.equal(canonical.contract.canonicalVersion, '0.3.0');
+  assert.ok(canonical.blockers.includes('SOURCE_VERSION_UNKNOWN'));
+  assert.ok(canonical.blockers.includes('CANONICAL_ARTIFACT_UNBOUND'));
+  assert.equal(canonical.commitAuthorized, false);
+  const session = await ExportExchangeSession.begin('docx', 'local state');
+  await session.inspectArtifact(new Blob([office]));
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  assert.equal(report.canonicalContract?.status, 'not-run');
+  assert.ok(report.canonicalContract?.blockers.includes('MANDATORY_INVARIANTS_UNPROVEN'));
+  assert.equal(report.canonicalContract?.commitAuthorized, false);
+  const pdf = await beginExportReport('pdf', 'local state');
+  assert.deepEqual(pdf.canonicalContract?.blockers, ['ROUTE_OUTSIDE_CANONICAL_SCOPE']);
+});
+
+function canonicalWireFixture() {
+  const profileBytes = readFileSync(new URL('./fixtures/spec-340-contract/static/examples/omi-exchange/0.1.0/canonical-mapping-profile.json', import.meta.url));
+  const p = JSON.parse(profileBytes.toString('utf8'));
+  const sourceBytes = createStoreZip([textZipEntry('word/document.xml', 'synthetic input')]);
+  const optionsBytes = new TextEncoder().encode('{}');
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  // Real source bytes, but not a proven native edition or authorized mapping.
+  // The only truthful wire result for this blocked preflight is termination.
+  const q = {
+    profile: 'urn:omi:profile:transformation-request:0.1.0', requestId: 'studio-review-test',
+    negotiation: {
+      specVersion: p.specVersion, operation: p.operation, mapping: { id: p.id, version: p.version },
+      source: { format: 'docx', versionDetection: 'unknown' },
+      target: { format: 'omi', version: '0.3.0' }, canonicalVersion: '0.3.0',
+      requiredInvariants: p.invariants.required, satisfiedPreconditions: ['original-retained'],
+      policy: { authorization: 'unknown', externalResources: 'unknown', activeContent: 'unknown', originalRetained: true },
+    },
+    mappingDigest: digestBytes(profileBytes), sourceArtifact: { digest: digestBytes(sourceBytes), bytes: sourceBytes.byteLength },
+    optionsDigest: digestBytes(optionsBytes), engine: { id: 'studio-test', version: 'test' },
+    limits: { maxBytes: 4 * 1024 * 1024, maxDepth: 64, maxTimeMs: 5000 },
+    privateData: 'excluded', purpose: 'semantic-interchange', commitMode: 'review-only',
+  };
+  const requestBytes = encode(q);
+  const r = {
+    profile: 'urn:omi:profile:transformation-result:0.1.0', requestId: q.requestId, requestDigest: digestBytes(requestBytes),
+    mappingDigest: q.mappingDigest, sourceDigest: q.sourceArtifact.digest, engine: q.engine,
+    status: 'failed', coverage: 'incomplete', candidate: null as null | object,
+    validation: { outcome: 'not-run', subjectDigest: null as string | null, evidenceDigest: null as string | null },
+    invariants: [], loss: { state: 'unknown', reportDigest: null },
+    recovery: { originalDigest: q.sourceArtifact.digest, retained: true }, terminationCode: 'FAILED' as string | null,
+  };
+  return { profileBytes, sourceBytes, optionsBytes, requestBytes, q, r, encode };
+}
+test('pinned canonical reviewer accepts bound termination but refuses altered raw source or request', () => {
+  const f = canonicalWireFixture();
+  const input = { profileBytes: f.profileBytes, sourceBytes: f.sourceBytes, optionsBytes: f.optionsBytes, requestBytes: f.requestBytes, resultBytes: f.encode(f.r) };
+  const checked = reviewStudioCanonicalExchange(input);
+  assert.equal(checked.outcome, 'consistent-within-scope', JSON.stringify(checked));
+  assert.equal(checked.evidenceStatus, 'unverified');
+  const altered = reviewStudioCanonicalExchange({ ...input, sourceBytes: new TextEncoder().encode('substitute') });
+  assert.equal(altered.outcome, 'invalid');
+  assert.ok(altered.diagnostics.some((d: { code: string }) => d.code === 'SOURCE_BINDING_MISMATCH'));
+  const ambiguous = new TextEncoder().encode('{"profile":"a","profile":"b"}');
+  assert.equal(reviewStudioCanonicalExchange({ ...input, requestBytes: ambiguous }).outcome, 'invalid');
+});
+test('canonical wire reviewer refuses completed claims without negotiated versions and mandatory evidence', async () => {
+  const f = canonicalWireFixture();
+  const output = await buildRegisteredExport('omi-json', createVersionedTestManuscript());
+  const outputBytes = new Uint8Array(await output.blob.arrayBuffer());
+  f.r.status = 'completed-with-loss';
+  f.r.terminationCode = null;
+  f.r.candidate = { format: 'omi', version: '0.3.0', digest: digestBytes(outputBytes), bytes: outputBytes.byteLength, acceptance: 'review-required' };
+  f.r.validation.subjectDigest = digestBytes(outputBytes);
+  const checked = reviewStudioCanonicalExchange({ profileBytes: f.profileBytes, sourceBytes: f.sourceBytes, optionsBytes: f.optionsBytes,
+    requestBytes: f.requestBytes, resultBytes: f.encode(f.r), outputBytes });
+  assert.equal(checked.outcome, 'invalid');
+  for (const code of ['NEGOTIATION_INCOMPATIBLE', 'COMPLETION_REQUIRES_VALIDATION', 'MANDATORY_INVARIANT_UNPROVEN']) {
+    assert.ok(checked.diagnostics.some((d: { code: string }) => d.code === code), JSON.stringify(checked));
+  }
 });
