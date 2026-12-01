@@ -13,7 +13,12 @@ test('a delayed IndexedDB snapshot cannot replace an OJS article imported during
   const database = {
     transaction: () => ({
       objectStore: () => ({
-        get: () => {
+        get: (key: string) => {
+          if (key === 'office-import-recovery-v1') {
+            const journal = { result: undefined, onsuccess: () => {} };
+            queueMicrotask(() => journal.onsuccess());
+            return journal;
+          }
           const request = { result: { version: 1, manuscript: saved }, onsuccess: () => {} };
           releaseRead = () => request.onsuccess();
           readStarted();
