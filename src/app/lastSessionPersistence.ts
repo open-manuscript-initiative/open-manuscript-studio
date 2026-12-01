@@ -7,6 +7,8 @@ import { createSessionStorageQueue } from '../services/sessionStorageQueue';
 import type { ValidationReport } from '../model/validation';
 import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
 import { createStartupOfficeRecoveryStatus, inspectStartupOfficeRecovery } from '../services/startupOfficeRecovery';
+import { validateStudioManuscript } from '../services/manuscriptValidation';
+import { isValidationReportCurrent } from '../model/validation';
 
 const DB_NAME = 'omi-studio-session';
 const DB_VERSION = 1;
@@ -341,6 +343,78 @@ export async function runOfficeRecoveryTransaction(operation: OfficeRecoveryOper
   return storageQueue.run(async () => executeOfficeRecoveryTransaction(await openDatabase(), captured));
 }
 
+/** Explicit startup recovery action. The status shown to the user is not
+ * authorization: re-read the exact token and baseline and revalidate the
+ * candidate before committing. Never replace newer in-memory work. */
+export function resolveStartupOfficeRecovery(
+  choice: 'resume' | 'discard',
+  token: { id: string; recordDigest: string },
+  signal: AbortSignal,
+): Promise<void> {
+  const captured = { ...token };
+  return storageQueue.run(async () => {
+    const status = startupOfficeRecovery.getSnapshot();
+    if (status.status !== 'pending' || status.id !== captured.id || status.recordDigest !== captured.recordDigest) {
+      throw new Error('IMPORT_RECOVERY_TOKEN_MISMATCH');
+    }
+    const database = await openDatabase();
+    const run = (operation: OfficeRecoveryOperation, guard?: () => void) => executeOfficeRecoveryTransaction(database, operation, guard);
+    const assertNotCancelled = () => {
+      if (signal.aborted) throw new Error('IMPORT_RECOVERY_CANCELLED');
+    };
+    const assertCurrent = () => {
+      assertNotCancelled();
+      if (status.stale || startupRecoveryWorkspaceDigest === null || recoveryWorkspaceDigest() !== startupRecoveryWorkspaceDigest) {
+        throw new Error('IMPORT_RECOVERY_STALE');
+      }
+    };
+    try {
+      assertNotCancelled();
+      if (choice === 'discard') {
+        await run({ kind: 'discard', ...captured }, assertNotCancelled);
+      } else {
+        assertCurrent();
+        const pending = await run({ kind: 'read-pending', ...captured }, assertCurrent);
+        if (pending.kind !== 'read-pending') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+        const candidate = pending.record.nextSession.manuscript;
+        const validation = await validateStudioManuscript(candidate, {
+          profile: 'authoring', yieldBetweenChecks: () => new Promise<void>(resolve => { setTimeout(resolve, 0); }),
+        });
+        if (validation.summary.outcome !== 'valid' || !validation.summary.complete || !isValidationReportCurrent(candidate, validation)) {
+          throw new Error('IMPORT_RECOVERY_NOT_VALIDATED');
+        }
+        assertCurrent();
+        const committed = await run({ kind: 'commit', ...captured }, assertCurrent);
+        if (committed.kind !== 'commit') throw new Error('IMPORT_RECOVERY_NO_DECISION');
+        try { assertCurrent(); }
+        catch (error) {
+          // A change during IndexedDB completion may not replace the runtime
+          // workspace. Restore the exact previous snapshot AND pending journal
+          // only if another context has not changed either persisted key.
+          try { await run({ kind: 'restore-pending', record: pending.record, previousSession: pending.previousSession }); }
+          catch { throw new Error('IMPORT_RECOVERY_OUTCOME_UNCERTAIN'); }
+          throw error;
+        }
+        try { useStudioStore.getState().loadPreparedManuscript(structuredClone(committed.session.manuscript)); }
+        catch { throw new Error('IMPORT_RECOVERY_INSTALL_UNCERTAIN'); }
+      }
+      startupRecoveryWorkspaceDigest = null;
+      startupOfficeRecovery.set({ status: 'empty' });
+    } catch (error) {
+      // Refresh status after storage conflicts; a locally stale observation
+      // must not be upgraded solely because another key still matches.
+      const current = await readStartupSession().catch(() => null);
+      const refreshed = current?.recovery ?? { status: 'unavailable' as const };
+      let stale = true;
+      try { stale = status.stale || startupRecoveryWorkspaceDigest === null || recoveryWorkspaceDigest() !== startupRecoveryWorkspaceDigest; }
+      catch { /* Treat an uninspectable workspace as stale. */ }
+      startupOfficeRecovery.set(refreshed.status === 'pending' && (stale || refreshed.id !== captured.id || refreshed.recordDigest !== captured.recordDigest)
+        ? { ...refreshed, stale: true } : refreshed);
+      throw error;
+    }
+  });
+}
+
 /** Construct a recovery snapshot without installing the candidate in the
  * editor. Preserve existing desktop tabs and pending outgoing edits. */
 export function buildOfficeRecoverySession(
@@ -497,6 +571,11 @@ export function executeOfficeRecoveryTransaction(database: IDBDatabase, operatio
           store.put(decision.session, SESSION_KEY);
           store.delete(OFFICE_RECOVERY_KEY);
         } else if (decision.kind === 'discard') store.delete(OFFICE_RECOVERY_KEY);
+        else if (decision.kind === 'restore-pending') {
+          if (decision.previousSession != null) store.put(decision.previousSession, SESSION_KEY);
+          else store.delete(SESSION_KEY);
+          store.put(decision.record, OFFICE_RECOVERY_KEY);
+        }
         else if (decision.kind === 'rollback-commit') {
           if (decision.session) store.put(decision.session, SESSION_KEY);
           else store.delete(SESSION_KEY);
