@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants } from '../src/model/exchange.ts';
 import { assessmentOutcome, capabilityStatement, isAssessmentCurrent, MODEL_SUITE, runModelAssessment } from '../src/model/conformance.ts';
-import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact } from '../src/services/exchangeSession.ts';
+import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact, consumeOfficeImportReview, cancelOfficeImportReview } from '../src/services/exchangeSession.ts';
 import type { DocxManuscriptImportPlan } from '../src/services/docxManuscriptImport.ts';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip.ts';
 import { toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
@@ -274,4 +274,45 @@ test('SPEC-350 rejects rewritten, incomplete or overclaimed self-assessments eve
   }
   assert.equal(isAssessmentCurrent(original, implementation, 'web'), true,
     'Validation must not mutate the original report');
+});
+
+
+test('Office candidate review is bound to the exact prepared plan and report', async () => {
+  const zip = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const source = new File([zip.buffer as ArrayBuffer], 'review.docx');
+  const prepare = () => prepareOfficeImport(source, 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const receipt = await prepare();
+  assert.equal(receipt.report.preparedCandidate?.digest,
+    digestBytes(new TextEncoder().encode(JSON.stringify(receipt.plan))));
+  assert.throws(() => consumeOfficeImportReview({ ...receipt }), /IMPORT_REVIEW_INVALID/);
+  const tampered = await prepare();
+  tampered.plan.title = 'Replaced candidate';
+  assert.throws(() => consumeOfficeImportReview(tampered), /IMPORT_REVIEW_INVALID/);
+  const changedReport = await prepare();
+  changedReport.report.events.length = 0;
+  assert.throws(() => consumeOfficeImportReview(changedReport), /IMPORT_REVIEW_INVALID/);
+  const changedSource = await prepare();
+  changedSource.original = new File(['different'], 'review.docx');
+  assert.throws(() => consumeOfficeImportReview(changedSource), /IMPORT_REVIEW_INVALID/);
+  assert.equal(consumeOfficeImportReview(receipt).title, 'Reviewed');
+  assert.throws(() => consumeOfficeImportReview(receipt), /IMPORT_REVIEW_INVALID/);
+  assert.deepEqual(new Uint8Array(await source.arrayBuffer()), zip);
+});
+
+test('Office review cannot be consumed after cancellation or known adapter error', async () => {
+  const zip = createStoreZip([textZipEntry('content.xml', 'source')]);
+  const source = new File([zip.buffer as ArrayBuffer], 'review.odt');
+  const receipt = await prepareOfficeImport(source, 'odt', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  cancelOfficeImportReview(receipt);
+  assert.throws(() => consumeOfficeImportReview(receipt), /IMPORT_REVIEW_INVALID/);
+  const failed = await prepareOfficeImport(source, 'odt', async () => ({
+    title: 'Incomplete', sections: [], warnings: [{ code: 'BROKEN_REFERENCE', severity: 'error', message: 'Broken reference' }],
+  } as unknown as DocxManuscriptImportPlan));
+  assert.throws(() => consumeOfficeImportReview(failed), /IMPORT_REVIEW_INVALID/);
+  assert.equal(failed.report.status, 'prepared');
+  assert.ok(failed.report.events.some((event) => event.severity === 'error'));
 });
