@@ -142,7 +142,7 @@ export const coreExtensionCases = [
   { id: 'extension-omission-survives-downloadable-exchange-receipt', requirements: ['REQ-MET-014', 'REQ-PRI-008'], async run() {
     const source = fixture(), output = buildOdtExport(source), session = await ExportExchangeSession.begin('odt', serializeOmiJson(source));
     session.recordAdapterDiagnostics(output); await session.inspectArtifact(output.blob);
-    const report = session.finishDelivery(true);
+    const { report } = await session.deliverArtifact(() => ({ saved: true }));
     assert.ok(report.metadataConversion?.some(item => item.sourceLocator === '/extensions' && item.disposition === 'omitted'));
     assert.equal(report.coverage, 'incomplete'); assert.equal(report.lossless, false);
     assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING' && item.consequence.includes('/extensions')));

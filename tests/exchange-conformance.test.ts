@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { reviewStudioCanonicalExchange } from '../scripts/review-studio-canonical-exchange.mjs';
+import { summarizeStructuredLoss } from '../src/model/structuredExchangeLoss.ts';
 import { digestBytes, createExchangeReport, exchangeProfile, finishExchangeReport, compareRoundTripInvariants } from '../src/model/exchange.ts';
 import { assessmentOutcome, capabilityStatement, isAssessmentCurrent, MODEL_SUITE, runModelAssessment } from '../src/model/conformance.ts';
-import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact } from '../src/services/exchangeSession.ts';
+import { beginExportReport, ExportExchangeSession, OfficeImportPreparationError, prepareOfficeImport, reportExportArtifact, consumeOfficeImportReview, cancelOfficeImportReview } from '../src/services/exchangeSession.ts';
 import type { DocxManuscriptImportPlan } from '../src/services/docxManuscriptImport.ts';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip.ts';
 import { toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
+import { listStudioExchangeAdapters, resolveStudioExchangeAdapter, isDirectExportFormat, isStudioExportAvailable, type DirectExportFormat, type OfficeImportFormat } from '../src/model/exchangeAdapterRegistry.ts';
+import { buildRegisteredExport, prepareRegisteredOfficeImport } from '../src/services/exchangeAdapters.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 
 const implementation = { name: 'Studio test', version: 'test', build: 'test', revision: 'test-sha', dependencies: 'test-deps' };
@@ -13,21 +18,21 @@ const bytes = new TextEncoder().encode('árvíztűrő 中文 العربية');
 
 test('export application session binds inspected bytes and separates delivery, cancellation and failure', async () => {
   const job = await ExportExchangeSession.begin('pdf', 'synthetic source');
-  assert.throws(() => job.finishDelivery(true), /OUTPUT_NOT_INSPECTED/);
+  await assert.rejects(job.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
   job.recordAdapterDiagnostics({ warnings: ['Known limitation', 42] });
   await job.inspectArtifact(new Blob(['%PDF-1.7 synthetic']));
-  const cancelled = job.finishDelivery(false);
+  const { report: cancelled } = await job.deliverArtifact(() => ({ saved: false }));
   assert.equal(cancelled.status, 'cancelled');
   assert.equal(cancelled.lossless, false);
   assert.ok(cancelled.events.some((item) => item.code === 'ADAPTER_WARNING'));
   const invalid = await ExportExchangeSession.begin('pdf', 'synthetic source');
   await assert.rejects(invalid.inspectArtifact(new Blob(['not a PDF'])), /OUTPUT_INVALID/);
-  assert.throws(() => invalid.finishDelivery(true), /OUTPUT_NOT_INSPECTED/);
+  await assert.rejects(invalid.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
   assert.ok(invalid.fail().events.some((item) => item.code === 'INVALID_ARTIFACT_ENVELOPE'));
   const valid = await ExportExchangeSession.begin('omi-json', 'exact source');
   const artifact = new Blob([JSON.stringify(toPortableOmiManuscript(createVersionedTestManuscript()))]);
   await valid.inspectArtifact(artifact);
-  const saved = valid.finishDelivery(true);
+  const { report: saved } = await valid.deliverArtifact(() => ({ saved: true }));
   assert.equal(saved.status, 'completed-with-loss');
   assert.equal(saved.output?.digest, digestBytes(new Uint8Array(await artifact.arrayBuffer())));
   saved.events.length = 0;
@@ -274,4 +279,287 @@ test('SPEC-350 rejects rewritten, incomplete or overclaimed self-assessments eve
   }
   assert.equal(isAssessmentCurrent(original, implementation, 'web'), true,
     'Validation must not mutate the original report');
+});
+
+
+test('Office candidate review is bound to the exact prepared plan and report', async () => {
+  const zip = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const source = new File([zip.buffer as ArrayBuffer], 'review.docx');
+  const prepare = () => prepareOfficeImport(source, 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const receipt = await prepare();
+  assert.equal(receipt.report.preparedCandidate?.digest,
+    digestBytes(new TextEncoder().encode(JSON.stringify(receipt.plan))));
+  assert.throws(() => consumeOfficeImportReview({ ...receipt }), /IMPORT_REVIEW_INVALID/);
+  const tampered = await prepare();
+  tampered.plan.title = 'Replaced candidate';
+  assert.throws(() => consumeOfficeImportReview(tampered), /IMPORT_REVIEW_INVALID/);
+  const changedReport = await prepare();
+  changedReport.report.events.length = 0;
+  assert.throws(() => consumeOfficeImportReview(changedReport), /IMPORT_REVIEW_INVALID/);
+  const changedSource = await prepare();
+  changedSource.original = new File(['different'], 'review.docx');
+  assert.throws(() => consumeOfficeImportReview(changedSource), /IMPORT_REVIEW_INVALID/);
+  assert.equal(consumeOfficeImportReview(receipt).title, 'Reviewed');
+  assert.throws(() => consumeOfficeImportReview(receipt), /IMPORT_REVIEW_INVALID/);
+  assert.deepEqual(new Uint8Array(await source.arrayBuffer()), zip);
+});
+
+test('Office review cannot be consumed after cancellation or known adapter error', async () => {
+  const zip = createStoreZip([textZipEntry('content.xml', 'source')]);
+  const source = new File([zip.buffer as ArrayBuffer], 'review.odt');
+  const receipt = await prepareOfficeImport(source, 'odt', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  cancelOfficeImportReview(receipt);
+  assert.throws(() => consumeOfficeImportReview(receipt), /IMPORT_REVIEW_INVALID/);
+  const failed = await prepareOfficeImport(source, 'odt', async () => ({
+    title: 'Incomplete', sections: [], warnings: [{ code: 'BROKEN_REFERENCE', severity: 'error', message: 'Broken reference' }],
+  } as unknown as DocxManuscriptImportPlan));
+  assert.throws(() => consumeOfficeImportReview(failed), /IMPORT_REVIEW_INVALID/);
+  assert.equal(failed.report.status, 'prepared');
+  assert.ok(failed.report.events.some((event) => event.severity === 'error'));
+});
+
+test('reviewed export delivers only the original inspected immutable Blob', async () => {
+  const job = await ExportExchangeSession.begin('pdf', 'source');
+  const bytes = new TextEncoder().encode('%PDF-1.7 reviewed content');
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const inspected = await job.inspectArtifact(blob);
+  assert.notEqual(inspected, blob);
+  assert.equal(inspected.type, 'application/pdf');
+  let calls = 0;
+  let received: Blob | undefined;
+  const delivery = job.deliverArtifact((candidate) => {
+    calls++;
+    received = candidate;
+    return { saved: true, path: 'example.pdf' };
+  });
+  assert.equal(calls, 1, 'trusted browser delivery port runs synchronously within click');
+  await assert.rejects(job.deliverArtifact(() => { calls++; return { saved: true }; }), /OUTPUT_NOT_INSPECTED/);
+  const result = await delivery;
+  assert.equal(received, inspected);
+  assert.deepEqual(new Uint8Array(await inspected.arrayBuffer()), bytes);
+  assert.equal(result.report.output?.digest, digestBytes(bytes));
+  assert.equal(result.delivery.path, 'example.pdf');
+  assert.equal(calls, 1);
+  assert.throws(() => job.recordAdapterDiagnostics({ warnings: ['late warning'] }), /EXPORT_SESSION_CLOSED/);
+  await assert.rejects(job.inspectArtifact(new Blob(['%PDF-1.7 substitute'])), /EXPORT_SESSION_CLOSED/);
+  assert.equal(job.fail().status, 'completed-with-loss', 'terminal result cannot be rewritten');
+});
+
+test('export inspection and delivery reject replay, late inspection and failed ports', async () => {
+  const job = await ExportExchangeSession.begin('pdf', 'source');
+  const inspection = job.inspectArtifact(new Blob(['%PDF-1.7 approved']));
+  await assert.rejects(job.inspectArtifact(new Blob(['%PDF-1.7 replaced'])), /EXPORT_SESSION_CLOSED/);
+  await assert.rejects(job.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
+  await inspection;
+  await assert.rejects(job.deliverArtifact(() => { throw new Error('write failed'); }), /write failed/);
+  assert.equal(job.fail().status, 'failed');
+  await assert.rejects(job.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
+
+  const abandoned = await ExportExchangeSession.begin('pdf', 'source');
+  const pending = abandoned.inspectArtifact(new Blob(['%PDF-1.7 abandoned']));
+  abandoned.fail();
+  await assert.rejects(pending, /EXPORT_SESSION_CLOSED/);
+  await assert.rejects(abandoned.deliverArtifact(() => ({ saved: true })), /OUTPUT_NOT_INSPECTED/);
+  assert.equal(abandoned.fail().status, 'failed');
+});
+
+test('export delivery cannot claim success when the port returns an invalid receipt', async () => {
+  const job = await ExportExchangeSession.begin('pdf', 'source');
+  await job.inspectArtifact(new Blob(['%PDF-1.7 candidate']));
+  await assert.rejects(job.deliverArtifact(() => ({ saved: 'yes' } as unknown as { saved: boolean })), /INVALID_DELIVERY_RESULT/);
+  assert.equal(job.fail().status, 'failed');
+});
+
+
+test('Studio adapter registry declares only existing scoped routes and preserves platform eligibility', () => {
+  const routes = listStudioExchangeAdapters();
+  assert.equal(routes.length, 15);
+  assert.equal(new Set(routes.map(route => route.id)).size, routes.length);
+  assert.deepEqual(routes.filter(route => route.direction === 'import').map(route => route.format), ['docx', 'odt']);
+  assert.equal(routes.filter(route => route.invocation === 'direct-export').length, 9);
+  assert.equal(routes.filter(route => route.invocation === 'host-composed-export').length, 4);
+  assert.ok(routes.every(route => route.evidence === 'partial' && route.formatEdition === 'unverified'));
+  assert.ok(Object.isFrozen(routes) && routes.every(Object.isFrozen));
+  assert.deepEqual(routes.filter(route => route.direction === 'export' && !route.mobile).map(route => route.format).sort(), ['idml', 'mif', 'sla', 'xtg']);
+  for (const route of routes) {
+    assert.equal(isStudioExportAvailable(route.format, false), true);
+    assert.deepEqual(exchangeProfile(route.direction, route.format).adapter, route);
+    assert.equal(exchangeProfile(route.direction, route.format).projection, route.projection);
+    if (route.direction === 'export') {
+      assert.equal(isDirectExportFormat(route.format), route.invocation === 'direct-export');
+      assert.equal(isStudioExportAvailable(route.format, true), route.mobile);
+    }
+  }
+  assert.throws(() => resolveStudioExchangeAdapter('import', 'epub'), /MAPPING_UNAVAILABLE/);
+  assert.throws(() => resolveStudioExchangeAdapter('export', '__proto__'), /MAPPING_UNAVAILABLE/);
+});
+
+test('registered direct export generates an actual inspected canonical JSON artifact', async () => {
+  const manuscript = createVersionedTestManuscript();
+  const result = await buildRegisteredExport('omi-json', manuscript);
+  const session = await ExportExchangeSession.begin('omi-json', JSON.stringify(manuscript));
+  await session.inspectArtifact(result.blob);
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  assert.ok(result.fileName.endsWith('.omi.json'));
+  assert.equal(report.output?.digest, digestBytes(new Uint8Array(await result.blob.arrayBuffer())));
+  assert.equal(report.mapping.adapter?.id, 'urn:omi:studio:adapter:export:omi-json');
+  assert.equal(report.lossless, false);
+  await assert.rejects(buildRegisteredExport('pdf' as DirectExportFormat, manuscript), /MAPPING_UNAVAILABLE/);
+});
+
+test('registered Office imports reject wrong routes and malformed source before candidate review', async () => {
+  await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.docx'), 'docx'), OfficeImportPreparationError);
+  await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.odt'), 'odt'), OfficeImportPreparationError);
+  await assert.rejects(prepareRegisteredOfficeImport(new File(['fake'], 'test.pdf'), 'pdf' as OfficeImportFormat), /MAPPING_UNAVAILABLE/);
+});
+
+
+test('local conversion receipts disclose the canonical contract boundary and do not claim a wire result', async () => {
+  const office = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([office.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [],
+  } as unknown as DocxManuscriptImportPlan));
+  const canonical = receipt.report.canonicalContract!;
+  assert.equal(canonical.status, 'not-run');
+  assert.equal(canonical.contract.specVersion, '0.7.0');
+  assert.equal(canonical.contract.canonicalVersion, '0.3.0');
+  assert.ok(canonical.blockers.includes('SOURCE_VERSION_UNKNOWN'));
+  assert.ok(canonical.blockers.includes('CANONICAL_ARTIFACT_UNBOUND'));
+  assert.equal(canonical.commitAuthorized, false);
+  const session = await ExportExchangeSession.begin('docx', 'local state');
+  await session.inspectArtifact(new Blob([office]));
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  assert.equal(report.canonicalContract?.status, 'not-run');
+  assert.ok(report.canonicalContract?.blockers.includes('MANDATORY_INVARIANTS_UNPROVEN'));
+  assert.equal(report.canonicalContract?.commitAuthorized, false);
+  const pdf = await beginExportReport('pdf', 'local state');
+  assert.deepEqual(pdf.canonicalContract?.blockers, ['ROUTE_OUTSIDE_CANONICAL_SCOPE']);
+});
+
+function canonicalWireFixture() {
+  const profileBytes = readFileSync(new URL('./fixtures/spec-340-contract/static/examples/omi-exchange/0.1.0/canonical-mapping-profile.json', import.meta.url));
+  const p = JSON.parse(profileBytes.toString('utf8'));
+  const sourceBytes = createStoreZip([textZipEntry('word/document.xml', 'synthetic input')]);
+  const optionsBytes = new TextEncoder().encode('{}');
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  // Real source bytes, but not a proven native edition or authorized mapping.
+  // The only truthful wire result for this blocked preflight is termination.
+  const q = {
+    profile: 'urn:omi:profile:transformation-request:0.1.0', requestId: 'studio-review-test',
+    negotiation: {
+      specVersion: p.specVersion, operation: p.operation, mapping: { id: p.id, version: p.version },
+      source: { format: 'docx', versionDetection: 'unknown' },
+      target: { format: 'omi', version: '0.3.0' }, canonicalVersion: '0.3.0',
+      requiredInvariants: p.invariants.required, satisfiedPreconditions: ['original-retained'],
+      policy: { authorization: 'unknown', externalResources: 'unknown', activeContent: 'unknown', originalRetained: true },
+    },
+    mappingDigest: digestBytes(profileBytes), sourceArtifact: { digest: digestBytes(sourceBytes), bytes: sourceBytes.byteLength },
+    optionsDigest: digestBytes(optionsBytes), engine: { id: 'studio-test', version: 'test' },
+    limits: { maxBytes: 4 * 1024 * 1024, maxDepth: 64, maxTimeMs: 5000 },
+    privateData: 'excluded', purpose: 'semantic-interchange', commitMode: 'review-only',
+  };
+  const requestBytes = encode(q);
+  const r = {
+    profile: 'urn:omi:profile:transformation-result:0.1.0', requestId: q.requestId, requestDigest: digestBytes(requestBytes),
+    mappingDigest: q.mappingDigest, sourceDigest: q.sourceArtifact.digest, engine: q.engine,
+    status: 'failed', coverage: 'incomplete', candidate: null as null | object,
+    validation: { outcome: 'not-run', subjectDigest: null as string | null, evidenceDigest: null as string | null },
+    invariants: [], loss: { state: 'unknown', reportDigest: null },
+    recovery: { originalDigest: q.sourceArtifact.digest, retained: true }, terminationCode: 'FAILED' as string | null,
+  };
+  return { profileBytes, sourceBytes, optionsBytes, requestBytes, q, r, encode };
+}
+test('pinned canonical reviewer accepts bound termination but refuses altered raw source or request', () => {
+  const f = canonicalWireFixture();
+  const input = { profileBytes: f.profileBytes, sourceBytes: f.sourceBytes, optionsBytes: f.optionsBytes, requestBytes: f.requestBytes, resultBytes: f.encode(f.r) };
+  const checked = reviewStudioCanonicalExchange(input);
+  assert.equal(checked.outcome, 'consistent-within-scope', JSON.stringify(checked));
+  assert.equal(checked.evidenceStatus, 'unverified');
+  const altered = reviewStudioCanonicalExchange({ ...input, sourceBytes: new TextEncoder().encode('substitute') });
+  assert.equal(altered.outcome, 'invalid');
+  assert.ok(altered.diagnostics.some((d: { code: string }) => d.code === 'SOURCE_BINDING_MISMATCH'));
+  const ambiguous = new TextEncoder().encode('{"profile":"a","profile":"b"}');
+  assert.equal(reviewStudioCanonicalExchange({ ...input, requestBytes: ambiguous }).outcome, 'invalid');
+});
+test('canonical wire reviewer refuses completed claims without negotiated versions and mandatory evidence', async () => {
+  const f = canonicalWireFixture();
+  const output = await buildRegisteredExport('omi-json', createVersionedTestManuscript());
+  const outputBytes = new Uint8Array(await output.blob.arrayBuffer());
+  f.r.status = 'completed-with-loss';
+  f.r.terminationCode = null;
+  f.r.candidate = { format: 'omi', version: '0.3.0', digest: digestBytes(outputBytes), bytes: outputBytes.byteLength, acceptance: 'review-required' };
+  f.r.validation.subjectDigest = digestBytes(outputBytes);
+  const checked = reviewStudioCanonicalExchange({ profileBytes: f.profileBytes, sourceBytes: f.sourceBytes, optionsBytes: f.optionsBytes,
+    requestBytes: f.requestBytes, resultBytes: f.encode(f.r), outputBytes });
+  assert.equal(checked.outcome, 'invalid');
+  for (const code of ['NEGOTIATION_INCOMPATIBLE', 'COMPLETION_REQUIRES_VALIDATION', 'MANDATORY_INVARIANT_UNPROVEN']) {
+    assert.ok(checked.diagnostics.some((d: { code: string }) => d.code === code), JSON.stringify(checked));
+  }
+});
+
+
+test('structured loss observations distinguish material loss, normalization and uncertainty', async () => {
+  const session = await ExportExchangeSession.begin('pdf', 'source');
+  const semantic = { code: 'note-not-preserved', targetId: 'note-1', severity: 'warning', message: 'PRIVATE_BODY' };
+  const unknown = { code: 'future-adapter-code', targetId: 'object-1', severity: 'warning', message: 'PRIVATE_BODY' };
+  session.recordAdapterDiagnostics({
+    semanticLosses: [semantic, semantic, unknown, { ...semantic, targetId: 'invalid' + String.fromCharCode(10) + 'locator' }],
+    diagnostics: [semantic, { ...unknown, targetId: 'unrelated' }],
+    metadataConversion: [
+      { code: 'OMITTED', sourceLocator: '/metadata', disposition: 'omitted' },
+      { code: 'NORMALIZED', sourceLocator: '/locale', disposition: 'normalized' },
+      { code: 'PRESERVED', sourceLocator: '/title', disposition: 'preserved' },
+      { code: 'UNVERIFIED', sourceLocator: '/', disposition: 'unverified' },
+    ],
+    warnings: ['Unclassified warning'],
+  });
+  const inspected = await session.inspectArtifact(new Blob(['%PDF-1.7 reviewed']));
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  const loss = summarizeStructuredLoss(report);
+  assert.deepEqual(loss.counts, { loss: 2, normalized: 1, unverified: 2, preserved: 1 });
+  assert.equal(loss.findings.length, 6);
+  assert.equal(loss.sourceDigest, report.source.digest);
+  assert.equal(loss.candidateDigest, digestBytes(new Uint8Array(await inspected.arrayBuffer())));
+  assert.equal(loss.totalMaterialLosses, null);
+  assert.equal(loss.coverage, 'incomplete');
+  assert.equal(loss.lossless, false);
+  assert.ok(!JSON.stringify(loss).includes('PRIVATE_BODY'));
+  assert.ok(!JSON.stringify(loss).includes('unrelated'));
+  assert.ok(!loss.findings.some(item => item.locator.startsWith('invalid')));
+  assert.deepEqual(loss, summarizeStructuredLoss(report));
+  assert.deepEqual(loss, summarizeStructuredLoss({ ...report, adapterLossObservations: [...report.adapterLossObservations!].reverse() }));
+});
+
+test('generic import warnings and absent typed findings cannot imply zero loss', async () => {
+  const source = createStoreZip([textZipEntry('word/document.xml', 'source')]);
+  const receipt = await prepareOfficeImport(new File([source.buffer as ArrayBuffer], 'source.docx'), 'docx', async () => ({
+    title: 'Reviewed', sections: [], warnings: [{ code: 'unknown-construct', severity: 'warning', message: 'Unknown source construct' }],
+  } as unknown as DocxManuscriptImportPlan));
+  const summary = summarizeStructuredLoss(receipt.report);
+  assert.equal(summary.counts.loss, 0);
+  assert.equal(summary.totalMaterialLosses, null);
+  assert.equal(summary.lossless, false);
+  assert.equal(summary.unclassifiedEvents, 2);
+  assert.equal(summary.candidateDigest, receipt.report.preparedCandidate?.digest);
+  assert.equal(consumeOfficeImportReview(receipt).title, 'Reviewed');
+});
+
+test('registered Office export retains typed adapter observations alongside legacy warnings', async () => {
+  const manuscript = createVersionedTestManuscript();
+  manuscript.abstracts = { ...manuscript.abstracts, 'de-DE': 'Andere Zusammenfassung' };
+  manuscript.locale = 'hu';
+  const output = await buildRegisteredExport('odt', manuscript);
+  const session = await ExportExchangeSession.begin('odt', JSON.stringify(manuscript));
+  session.recordAdapterDiagnostics(output);
+  await session.inspectArtifact(output.blob);
+  const { report } = await session.deliverArtifact(() => ({ saved: true }));
+  const summary = summarizeStructuredLoss(report);
+  assert.ok(summary.findings.some(item => item.origin === 'metadata' && item.locator === '/abstracts/de-DE' && item.disposition === 'loss'));
+  assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING'));
+  assert.ok(!JSON.stringify(summary).includes('Andere Zusammenfassung'));
+  assert.equal(summary.totalMaterialLosses, null);
 });

@@ -101,6 +101,11 @@ for (const facing of [false, true]) {
       await expect(first).toContainText(' edited');
       await expect.poll(() => probe.evaluate(value => value.state.reads)).toBeGreaterThan(0);
     } finally {
+      // Preserve the last observer state even if the long-title settling
+      // assertion fails. Do not mask the original assertion or weaken it.
+      try {
+        await testInfo.attach('front-matter-final-observer.json', { body: JSON.stringify(await probe.evaluate(value => ({ ...value.state, quiet: value.quiet() }))), contentType: 'application/json' });
+      } catch { /* The browser may already have closed on a test timeout. */ }
       await probe.evaluate(value => value.stop()); await probe.dispose();
     }
   });

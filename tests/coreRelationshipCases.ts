@@ -134,7 +134,7 @@ export const coreRelationshipCases = [
       noteKind: 'footnote', body: 'PRIVATE_REVIEW_BODY', renderingHint: 'footnote', visibility: 'editor_only' });
     const output = buildLatexExport(source), session = await ExportExchangeSession.begin('latex', serializeOmiJson(source));
     session.recordAdapterDiagnostics(output); await session.inspectArtifact(output.blob);
-    const report = session.finishDelivery(true);
+    const { report } = await session.deliverArtifact(() => ({ saved: true }));
     assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING' && item.consequence.includes('note-role')));
     assert.equal(report.lossless, false); assert.equal(report.coverage, 'incomplete');
     assert.ok(!JSON.stringify(report).includes('PRIVATE_REVIEW_BODY')); assert.ok(!output.text.includes('PRIVATE_REVIEW_BODY'));

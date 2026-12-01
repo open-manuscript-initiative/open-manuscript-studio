@@ -8,6 +8,8 @@ export interface WebPublicationDownload {
   fileName: string;
   sidecarText: string;
   sidecarFileName: string;
+  onArtifactDownload?: () => void;
+  artifactDisabled?: boolean;
 }
 
 /**
@@ -42,7 +44,11 @@ export function WebPublicationDownloads({ download }: { download: WebPublication
         <button
           type="button"
           className="studio-menu-primary-action"
-          onClick={() => downloadBlobInBrowser(download.artifact, download.fileName)}
+          disabled={download.artifactDisabled}
+          onClick={() => {
+            if (download.onArtifactDownload) download.onArtifactDownload();
+            else downloadBlobInBrowser(download.artifact, download.fileName);
+          }}
         >
           <Download size={16} aria-hidden="true" /> {copy.artifact} ({download.fileName})
         </button>

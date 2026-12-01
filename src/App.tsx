@@ -61,7 +61,9 @@ import { OjsIssueReimportReview } from './components/OjsIssueReimportReview';
 import { MobileLayout } from './mobile/navigation/MobileLayout';
 import { isMobileStudio } from './mobile/platform/platform';
 import { connectAndroidDocumentOpening } from './services/androidDocumentOpening';
-import type { OfficeImportReceipt } from './services/exchangeSession';
+import { exchangeCopy } from './i18n/exchange';
+import { ExchangeReportView } from './components/ExchangeReportView';
+import { consumeOfficeImportReview, cancelOfficeImportReview, type OfficeImportReceipt } from './services/exchangeSession';
 import type { DocumentImportMode } from './model/documentImportMode';
 import type { OjsAssignmentLaunchContext } from './services/ojsAssignmentApi';
 import {
@@ -482,6 +484,7 @@ function StudioApplication() {
   if (androidDocxReceipt) {
     return (
       <main className="auth-page" data-android-docx-import="review">
+        <ExchangeReportView report={androidDocxReceipt.report} original={androidDocxReceipt.original} />
         <ExternalDocumentSourceReview
           locale={locale}
           summary={androidDocxReceipt.plan.title}
@@ -491,13 +494,14 @@ function StudioApplication() {
           onImportModeChange={setAndroidImportMode}
           onIncludeSourceChange={setAndroidIncludeSource}
           onSourceChange={setAndroidImportSource}
-          onCancel={() => setAndroidDocxReceipt(null)}
+          onCancel={() => { cancelOfficeImportReview(androidDocxReceipt); setAndroidDocxReceipt(null); }}
           onConfirm={() => {
             try {
               if (androidImportBase.current !== useStudioStore.getState().manuscript) {
-                throw new Error('The active manuscript changed while importing the Word document.');
+                throw new Error(exchangeCopy(locale).changed);
               }
-              const id = applyDocxImportPlan(androidDocxReceipt.plan, {
+              const approvedPlan = consumeOfficeImportReview(androidDocxReceipt);
+              const id = applyDocxImportPlan(approvedPlan, {
                 importDetectedAuthors: androidDocxReceipt.plan.authors.length > 0,
                 source: androidImportSource,
                 importMode: androidImportMode,
@@ -508,7 +512,7 @@ function StudioApplication() {
               setMenuOpen(false);
               setAndroidDocxReceipt(null);
             } catch (error) {
-              setLocalOpenError(error instanceof Error ? error.message : String(error));
+              setLocalOpenError(error instanceof Error && error.message === 'IMPORT_REVIEW_INVALID' ? exchangeCopy(locale).invalidReview : error instanceof Error ? error.message : String(error));
             }
           }}
         />

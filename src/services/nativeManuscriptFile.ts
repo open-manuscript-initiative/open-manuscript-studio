@@ -4,8 +4,7 @@ import type { OmiManuscript } from '../types/omi';
 import { serializeOmiJson } from './exportOmi';
 import { readLocalManuscriptBytes } from './localManuscriptImport';
 import { isWordDocxPackage } from './androidOpenedDocumentType';
-import { prepareOfficeImport } from './exchangeSession';
-import { parseDocxForStudio } from './docxImportStrategy';
+import { prepareRegisteredOfficeImport } from './exchangeAdapters';
 
 const DESKTOP_OMI_FILTERS = [
   {
@@ -107,7 +106,7 @@ async function openManuscriptWithPicker(
     const wordFile = new File([Uint8Array.from(bytes)], 'Android document.docx', {
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     });
-    const receipt = await prepareOfficeImport(wordFile, 'docx', parseDocxForStudio);
+    const receipt = await prepareRegisteredOfficeImport(wordFile, 'docx');
     window.dispatchEvent(new CustomEvent('omi-native-docx-import', { detail: receipt }));
     return null;
   }

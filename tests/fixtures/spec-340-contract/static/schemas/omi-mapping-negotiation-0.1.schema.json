@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmanuscript.org/schemas/omi-mapping-negotiation-0.1.schema.json",
+  "title": "OMI candidate mapping negotiation input",
+  "description": "Preflight declarations only, not a transformation request or proof of policy enforcement.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "specVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+    },
+    "operation": {
+      "enum": [
+        "import",
+        "export"
+      ]
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^urn:omi:mapping:[a-z0-9][a-z0-9:-]{0,127}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "omi",
+            "docx",
+            "odt",
+            "jats",
+            "html",
+            "epub",
+            "idml"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$"
+        },
+        "versionDetection": {
+          "enum": [
+            "declared",
+            "detected",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "format",
+        "versionDetection"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "omi",
+            "docx",
+            "odt",
+            "jats",
+            "html",
+            "epub",
+            "idml"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$"
+        }
+      },
+      "required": [
+        "format",
+        "version"
+      ]
+    },
+    "canonicalVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+    },
+    "requiredInvariants": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{0,95}$"
+      },
+      "maxItems": 128,
+      "uniqueItems": true
+    },
+    "satisfiedPreconditions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{0,95}$"
+      },
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "authorization": {
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "externalResources": {
+          "enum": [
+            "blocked",
+            "allowed",
+            "unknown"
+          ]
+        },
+        "activeContent": {
+          "enum": [
+            "blocked",
+            "allowed",
+            "unknown"
+          ]
+        },
+        "originalRetained": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "authorization",
+        "externalResources",
+        "activeContent",
+        "originalRetained"
+      ]
+    }
+  },
+  "required": [
+    "specVersion",
+    "operation",
+    "mapping",
+    "source",
+    "target",
+    "canonicalVersion",
+    "requiredInvariants",
+    "satisfiedPreconditions",
+    "policy"
+  ]
+}

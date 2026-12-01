@@ -1,8 +1,8 @@
 import { getStudioPlatform } from '../mobile/platform/platform';
 import { readLocalManuscriptBytes } from './localManuscriptImport';
 import { isWordDocxPackage } from './androidOpenedDocumentType';
-import { prepareOfficeImport, type OfficeImportReceipt } from './exchangeSession';
-import { parseDocxForStudio } from './docxImportStrategy';
+import type { OfficeImportReceipt } from './exchangeSession';
+import { prepareRegisteredOfficeImport } from './exchangeAdapters';
 import type { OmiManuscript } from '../types/omi';
 
 interface DocumentReceiverPort {
@@ -43,7 +43,7 @@ export function createAndroidDocumentReceiver(port: DocumentReceiverPort) {
             const file = new File([Uint8Array.from(bytes)], 'Android document.docx', {
               type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             });
-            const receipt = await prepareOfficeImport(file, 'docx', parseDocxForStudio);
+            const receipt = await prepareRegisteredOfficeImport(file, 'docx');
             if (receiver !== current) {
               pending.unshift(uri);
               continue;

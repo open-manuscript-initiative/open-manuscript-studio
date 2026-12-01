@@ -133,7 +133,10 @@ test('large volume cover transitions suspend the body editor and preserve its in
       if (node.attrs.omiBlockId === 'cover-body-0') position = offset + node.nodeSize - 1;
     });
     if (position === undefined) throw new Error('Missing cover body fixture paragraph');
-    editor.chain().setTextSelection(position).focus().run();
+    editor.commands.setTextSelection(position);
+    // Focus the existing editor without scrolling through a 320-paragraph
+    // projected document. The test exercises suspension, not hit testing.
+    editor.view.focus();
   });
   await expect(body).toBeFocused();
   expect(await handle.evaluate(({ editor }) => editor.state.selection.$anchor.node(1).attrs.omiBlockId)).toBe('cover-body-0');
@@ -150,6 +153,7 @@ test('large volume cover transitions suspend the body editor and preserve its in
   );
   await expect.poll(savedBody).toContain('EDITED');
   for (let cycle = 0; cycle < 2; cycle++) {
+    await test.step(`Cover/body transition ${cycle + 1}`, async () => {
     await menu.getByRole('tab', { name: 'Covers and title pages', exact: true }).click();
     const matter = menu.locator('.omi-publication-matter-editor');
     await expect(matter.locator('.omi-publication-matter-paper')).toBeInViewport({ ratio: .95 });
@@ -161,6 +165,7 @@ test('large volume cover transitions suspend the body editor and preserve its in
     await expect(target).toContainText('EDITED');
     await expect.poll(savedBody).toContain('EDITED');
     expect(await handle.evaluate(({ editor, element }) => editor.isEditable && editor.view.dom === element && element.isConnected)).toBe(true);
+    });
   }
   expect(errors).toEqual([]);
   await handle.dispose();

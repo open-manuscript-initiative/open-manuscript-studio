@@ -631,14 +631,15 @@ export function PublicationDocumentCanvas({
               (correction) => correction.targetBlockId === blockId,
             );
             const table = element.querySelector<HTMLTableElement>('.omi-visual-block--table .omi-table-editor');
-            const tableHeight = element.getBoundingClientRect().height - publicationFlowBreakHeight(element);
+            const elementRect = element.getBoundingClientRect();
+            const tableHeight = elementRect.height - publicationFlowBreakHeight(element);
             const splittable = isSplittablePublicationParagraph(element) || Boolean(table && tableHeight > usablePageHeight);
             let lines: PublicationFlowLine[] = [];
             const flowBreakElements = Array.from(
               element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
             );
             if (splittable) {
-              const width = element.getBoundingClientRect().width;
+              const width = elementRect.width;
               const cachedLines = measuredLines.get(element);
               if (cachedLines && !dirtyBlocks.has(element) && measuredWidths.get(element) === width) {
                 lines = cachedLines.map((line) => ({ ...line }));
@@ -657,7 +658,6 @@ export function PublicationDocumentCanvas({
               if (plainText === undefined) measuredPlainText.delete(element);
               else measuredPlainText.set(element, plainText);
             }
-            const elementRect = element.getBoundingClientRect();
             const flowBreaks = flowBreakElements.map((spacer) => {
               const rect = spacer.getBoundingClientRect();
               return { top: rect.top, height: rect.height };
@@ -858,19 +858,23 @@ export function PublicationDocumentCanvas({
           projectionRulesRef.current = projectionRules;
           updateProvisionalProjection();
           pageCountChange.current?.(manuscriptId, layout.pageCount);
-          setPagination((current) => (
-            current.preparedManuscriptId === manuscriptId
+          setPagination((current) => {
+            const sameBreaks = publicationFlowBreaksEqual(current.flowBreaks, flowBreaks);
+            if (current.preparedManuscriptId === manuscriptId
               && current.pageCount === layout.pageCount
               && JSON.stringify(current.pageNotes) === JSON.stringify(layout.pageNotes ?? [])
               && JSON.stringify(current.pageSectionIds) === JSON.stringify(layout.pageSectionIds)
               && JSON.stringify(current.insertedPages) === JSON.stringify(layout.insertedPages)
               && JSON.stringify(current.sectionWarnings) === JSON.stringify(sectionWarnings)
               && JSON.stringify(current.thumbnails) === JSON.stringify(thumbnails)
-              && current.css === css
-              && publicationFlowBreaksEqual(current.flowBreaks, flowBreaks)
-              ? current
-              : { preparedManuscriptId: manuscriptId, pageCount: layout.pageCount, css, flowBreaks, pageNotes: layout.pageNotes ?? [], pageSectionIds: layout.pageSectionIds, insertedPages: layout.insertedPages, sectionWarnings, thumbnails }
-          ));
+              && current.css === css && sameBreaks) return current;
+            // Do not dispatch a new ProseMirror decoration payload just because
+            // thumbnails or page metadata changed. Reuse unchanged breaks.
+            return { preparedManuscriptId: manuscriptId, pageCount: layout.pageCount, css,
+              flowBreaks: sameBreaks ? current.flowBreaks : flowBreaks,
+              pageNotes: layout.pageNotes ?? [], pageSectionIds: layout.pageSectionIds,
+              insertedPages: layout.insertedPages, sectionWarnings, thumbnails };
+          });
           finish();
         };
         // DOM measurement stays on the main thread; only numeric pagination
@@ -910,6 +914,8 @@ export function PublicationDocumentCanvas({
     // resize entries instead, and observe independent geometry sources.
     let contentWidthSeen: number | undefined;
     let contentHeightSeen: number | undefined;
+    let contentHadProjection = false;
+    const independentSizes = new WeakMap<Element, { width: number; height: number }>();
     const mediaSelector = 'img, video, svg, canvas, iframe';
     const observedMedia = new Set<Element>();
     const resizeObserver = typeof ResizeObserver === 'undefined'
@@ -918,6 +924,12 @@ export function PublicationDocumentCanvas({
         let changed = false;
         for (const entry of entries) {
           if (entry.target !== content) {
+            const { width, height } = entry.contentRect;
+            const previous = independentSizes.get(entry.target);
+            independentSizes.set(entry.target, { width, height });
+            // A re-observed or unchanged geometry is not a new layout edit.
+            if (previous && Math.abs(width - previous.width) < 0.01
+              && Math.abs(height - previous.height) < 0.01) continue;
             if (observedMedia.has(entry.target)) {
               const block = entry.target.closest<HTMLElement>('[data-block-id]');
               if (block) dirtyBlocks.add(block);
@@ -927,16 +939,23 @@ export function PublicationDocumentCanvas({
           }
           const { width, height } = entry.contentRect;
           const projected = content.querySelector('.omi-publication-flow-break, .omi-publication-spread-continuation') !== null;
-          if (width !== contentWidthSeen || (!projected && height !== contentHeightSeen)) changed = true;
+          // When the last spacer disappears, aggregate height is still a
+          // change to our own projection. The authored mutation, media, front
+          // matter and note observers continue to handle independent changes.
+          const widthChanged = contentWidthSeen === undefined || Math.abs(width - contentWidthSeen) >= 0.01;
+          const naturalHeightChanged = !projected && !contentHadProjection
+            && (contentHeightSeen === undefined || Math.abs(height - contentHeightSeen) >= 0.01);
+          if (widthChanged || naturalHeightChanged) changed = true;
           contentWidthSeen = width;
           contentHeightSeen = height;
+          contentHadProjection = projected;
         }
         if (changed) schedule();
       });
     const syncObservedMedia = () => {
       if (!resizeObserver) return;
       for (const element of observedMedia) {
-        if (!content.contains(element)) { resizeObserver.unobserve(element); observedMedia.delete(element); }
+        if (!content.contains(element)) { resizeObserver.unobserve(element); observedMedia.delete(element); independentSizes.delete(element); }
       }
       for (const element of content.querySelectorAll(mediaSelector)) {
         if (!observedMedia.has(element)) { observedMedia.add(element); resizeObserver.observe(element); }

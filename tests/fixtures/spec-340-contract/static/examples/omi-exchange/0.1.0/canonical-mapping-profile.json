@@ -1,0 +1,111 @@
+{
+  "profile": "urn:omi:profile:mapping-profile:0.1.0",
+  "specVersion": "0.7.0",
+  "id": "urn:omi:mapping:docx-import-example",
+  "version": "0.1.0",
+  "status": "draft",
+  "operation": "import",
+  "source": {
+    "format": "docx",
+    "versions": [
+      "ECMA-376-5"
+    ]
+  },
+  "target": {
+    "format": "omi",
+    "versions": [
+      "0.3.0"
+    ]
+  },
+  "canonicalVersion": "0.3.0",
+  "preconditions": [
+    "safe-source",
+    "original-retained",
+    "source-validated"
+  ],
+  "unsupportedPolicy": "report",
+  "invariants": {
+    "required": [
+      "text",
+      "note-linkage",
+      "language"
+    ],
+    "optional": [
+      "pagination"
+    ]
+  },
+  "rules": [
+    {
+      "id": "body-text",
+      "feature": "text",
+      "sourceConstructs": [
+        "w:p/w:r/w:t"
+      ],
+      "targetConstructs": [
+        "omi:block/text"
+      ],
+      "cardinality": "one-to-one",
+      "disposition": "preserved",
+      "identity": "none",
+      "order": "preserve",
+      "invariants": [
+        "text"
+      ],
+      "transformation": null
+    },
+    {
+      "id": "note-link",
+      "feature": "notes",
+      "sourceConstructs": [
+        "w:footnoteReference",
+        "w:footnote"
+      ],
+      "targetConstructs": [
+        "omi:note-call",
+        "omi:note"
+      ],
+      "cardinality": "many-to-many",
+      "disposition": "normalized",
+      "identity": "remap",
+      "order": "preserve",
+      "invariants": [
+        "note-linkage"
+      ],
+      "transformation": "note-id-remapping"
+    },
+    {
+      "id": "language",
+      "feature": "language",
+      "sourceConstructs": [
+        "w:lang"
+      ],
+      "targetConstructs": [
+        "omi:language"
+      ],
+      "cardinality": "one-to-one",
+      "disposition": "normalized",
+      "identity": "none",
+      "order": "not-applicable",
+      "invariants": [
+        "language"
+      ],
+      "transformation": "language-tag-normalization"
+    },
+    {
+      "id": "unsupported-layout",
+      "feature": "pagination",
+      "sourceConstructs": [
+        "w:sectPr/w:pgSz"
+      ],
+      "targetConstructs": [],
+      "cardinality": "none",
+      "disposition": "omitted",
+      "identity": "none",
+      "order": "not-applicable",
+      "invariants": [
+        "pagination"
+      ],
+      "transformation": null
+    }
+  ]
+}

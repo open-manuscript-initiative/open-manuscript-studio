@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
 import { useStudioStore } from '../app/useStudioStore';
@@ -7,22 +7,18 @@ import { getExportFormatCopy } from '../i18n/exportFormats';
 import { getStudioPlatform } from '../mobile/platform/platform';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { ensureManuscriptRevisionStateDigests } from '../model/revisionIntegrity';
-import { buildDocxExport } from '../services/exportDocx';
-import { buildOdtExport } from '../services/exportOdt';
-import { buildEpubExport } from '../services/exportEpub';
 import { saveExportBlob, type ExportDeliveryResult } from '../services/exportFileDelivery';
+import { downloadBlobInBrowser } from '../services/browserBlobDownload';
 import { isNativeStudio } from '../services/nativeManuscriptFile';
 import {
   buildHtmlPackage,
   OMI_HTML_PACKAGE_VERSION,
 } from '../services/exportHtmlPackage';
-import { buildIdmlExport } from '../services/exportIdml';
 import {
   buildStandaloneHtmlExport,
   OMI_STANDALONE_HTML_VERSION,
   type HtmlExportPackaging,
 } from '../services/exportStandaloneHtml';
-import { loadPublicationStyle } from '../services/publicationStyleExport';
 import {
   jatsFileName,
   OMI_JATS_RENDERER_VERSION,
@@ -34,9 +30,6 @@ import {
   jatsPublicationReleaseFailureMessage,
 } from '../services/jatsReleaseGate';
 import { validateJatsSchema } from '../services/jatsValidationApi';
-import { buildLatexExport } from '../services/exportLatex';
-import { buildMifExport } from '../services/exportMif';
-import { omiJsonFileName, serializeOmiJson } from '../services/exportOmi';
 import {
   buildPdfArtifactDocument,
   pdfFileName,
@@ -44,8 +37,6 @@ import {
   type PdfExportMode,
 } from '../services/exportPdf';
 import { renderPdfArtifact } from '../services/vivliostylePdfApi';
-import { buildSlaExport } from '../services/exportSla';
-import { buildXtgExport } from '../services/exportXtg';
 import { buildOmiContainer } from '../services/omiContainer';
 import {
   preparePublicationArtifactWithBuildSidecar,
@@ -57,9 +48,11 @@ import { CustomExportPanel } from './CustomExportPanel';
 import { LongTaskStatus } from './LongTaskStatus';
 import { ExchangeReportView } from './ExchangeReportView';
 import { ExportExchangeSession } from '../services/exchangeSession';
-import type { ExchangeReport } from '../model/exchange';
+import type { ExchangeFormat, ExchangeReport } from '../model/exchange';
+import { isDirectExportFormat, isStudioExportAvailable } from '../model/exchangeAdapterRegistry';
+import { buildRegisteredExport } from '../services/exchangeAdapters';
 
-type ExportId = 'omi' | 'omi-json' | 'jats' | 'html' | 'docx' | 'odt' | 'custom' | 'idml' | 'xtg' | 'mif' | 'sla' | 'latex' | 'epub' | 'pdf';
+type ExportId = ExchangeFormat | 'custom';
 type ExportGroupId = 'portable' | 'publication';
 
 interface ExportFormatOption {
@@ -70,9 +63,7 @@ interface ExportFormatOption {
   extension: string;
 }
 
-const MOBILE_EXPORT_IDS: ReadonlySet<ExportId> = new Set([
-  'omi', 'omi-json', 'jats', 'html', 'docx', 'odt', 'custom', 'latex', 'epub', 'pdf',
-]);
+
 
 export function ExportFormatsPanel() {
   const { locale } = useTranslation();
@@ -89,6 +80,7 @@ export function ExportFormatsPanel() {
   const [notice, setNotice] = useState('');
   const [exchangeReport, setExchangeReport] = useState<ExchangeReport | null>(null);
   const [webDownload, setWebDownload] = useState<WebPublicationDownload | null>(null);
+  const exportGeneration = useRef(0);
   const customCopy = locale === 'hu'
     ? { label: 'Sablonalapú export', description: 'Egyéni blokksorrenddel, tipográfiával és saját fej-/lábléccel készített DOCX, PDF vagy HTML. Nem azonos a teljes kézirat DOCX-szel, a szemantikus HTML5-csomaggal vagy az alap PDF-exporttal.' }
     : locale === 'de'
@@ -110,7 +102,7 @@ export function ExportFormatsPanel() {
     { id: 'epub', group: 'publication', label: copy.epub, description: copy.epubDescription, extension: '.epub' },
     { id: 'pdf', group: 'publication', label: copy.pdf, description: copy.pdfDescription, extension: '.pdf' },
   ];
-  const visibleFormats = mobile ? formats.filter((format) => MOBILE_EXPORT_IDS.has(format.id)) : formats;
+  const visibleFormats = formats.filter((format) => format.id === 'custom' || isStudioExportAvailable(format.id, mobile));
   const selectedFormat = selectedId ? visibleFormats.find((format) => format.id === selectedId) ?? null : null;
   const busyFormat = busy ? visibleFormats.find((format) => format.id === busy) ?? null : null;
   const pdfContentLabel = pdfContentMode === 'editorial' ? copy.pdfEditorial : copy.pdfPublication;
@@ -123,7 +115,8 @@ export function ExportFormatsPanel() {
     : copy.pdfPrintDescription;
 
   const run = async (id: Exclude<ExportId, 'custom'>): Promise<void> => {
-    if (mobile && !MOBILE_EXPORT_IDS.has(id)) return;
+    if (!isStudioExportAvailable(id, mobile)) return;
+    const generation = ++exportGeneration.current;
     setError('');
     setNotice('');
     setBusy(id);
@@ -133,32 +126,51 @@ export function ExportFormatsPanel() {
     const recordAdapterDiagnostics = (result: unknown) => {
       job?.recordAdapterDiagnostics(result);
     };
-    const inspectArtifact = async (blob: Blob) => {
-      if (!job) throw new Error('MAPPING_UNAVAILABLE');
-      await job.inspectArtifact(blob);
-    };
-    const reportDelivery = (delivery: ExportDeliveryResult): void => {
-      if (job) setExchangeReport(job.finishDelivery(delivery.saved));
+    const reportDelivery = ({ delivery, report }: { delivery: ExportDeliveryResult; report: ExchangeReport }): void => {
+      setExchangeReport(report);
       setNotice(!delivery.saved ? copy.cancelled : delivery.path ? `${copy.saved} ${delivery.path}` : copy.saved);
     };
     const deliverBlob = async (blob: Blob, fileName: string) => {
-      await inspectArtifact(blob);
-      return saveExportBlob(blob, fileName);
+      if (!job) throw new Error('MAPPING_UNAVAILABLE');
+      await job.inspectArtifact(blob);
+      return job.deliverArtifact((candidate) => saveExportBlob(candidate, fileName));
     };
-    const deliverText = async (value: string, fileName: string, mediaType: string) => deliverBlob(new Blob([value], { type: mediaType }), fileName);
     const deliverPublication = async (input: PublicationArtifactSidecarInput): Promise<void> => {
+      if (!job) throw new Error('MAPPING_UNAVAILABLE');
+      const session = job;
+      const candidate = await session.inspectArtifact(input.artifact);
       if (!isNativeStudio()) {
-        const prepared = await preparePublicationArtifactWithBuildSidecar(input);
-        setWebDownload({
-          artifact: input.artifact,
+        const prepared = await preparePublicationArtifactWithBuildSidecar({ ...input, artifact: candidate });
+        let started = false;
+        const download: WebPublicationDownload = {
+          artifact: candidate,
           fileName: input.fileName,
           sidecarText: prepared.sidecarText,
           sidecarFileName: prepared.sidecarFileName,
-        });
+          onArtifactDownload: () => {
+            if (started || exportGeneration.current !== generation) return;
+            started = true;
+            setWebDownload((current) => current === download ? { ...current, artifactDisabled: true } : current);
+            // The delivery callback is invoked before the first await: retain
+            // the actual click's browser activation, even on mobile.
+            void session.deliverArtifact((inspected) => {
+              downloadBlobInBrowser(inspected, input.fileName);
+              return { saved: true };
+            }).then(({ report }) => {
+              if (exportGeneration.current === generation) setExchangeReport(report);
+            }).catch((cause: unknown) => {
+              if (exportGeneration.current !== generation) return;
+              setExchangeReport(session.fail());
+              setError(cause instanceof Error && cause.message ? cause.message : copy.failed);
+            });
+          },
+        };
+        setWebDownload(download);
         return;
       }
-      const saved = await savePublicationArtifactWithBuildSidecar(input);
-      reportDelivery(saved.delivery);
+      reportDelivery(await session.deliverArtifact(async (inspected) => (
+        await savePublicationArtifactWithBuildSidecar({ ...input, artifact: inspected })
+      ).delivery));
     };
     await new Promise<void>((resolve) => {
       window.setTimeout(resolve, 0);
@@ -167,6 +179,13 @@ export function ExportFormatsPanel() {
       checkpoint('export');
       const manuscript = useStudioStore.getState().manuscript;
       job = await ExportExchangeSession.begin(id, JSON.stringify(manuscript));
+      if (isDirectExportFormat(id)) {
+        const result = await buildRegisteredExport(id, manuscript);
+        recordAdapterDiagnostics(result);
+        reportDelivery(await deliverBlob(result.blob, result.fileName));
+        if (id === 'odt' && result.warnings?.length) setNotice((current) => `${current} ${result.warnings!.join(' ')}`.trim());
+        return;
+      }
       switch (id) {
         case 'omi': {
           await externalizeActiveManuscriptAssets();
@@ -180,12 +199,10 @@ export function ExportFormatsPanel() {
           reportDelivery(await deliverBlob(result.blob, result.fileName));
           break;
         }
-        case 'omi-json':
-          reportDelivery(await deliverText(serializeOmiJson(manuscript), omiJsonFileName(manuscript), 'application/vnd.openmanuscript+json;charset=utf-8'));
-          break;
         case 'jats': {
           const profile = resolvePublicationProfile(manuscript);
           const result = renderJatsArticle(manuscript, profile);
+          recordAdapterDiagnostics(result);
           if (!result.validForExport) throw new Error(result.diagnostics.filter((item) => item.severity === 'error').map((item) => item.message).join('\n'));
           const validation = await validateJatsSchema(result.xml);
           const jats4r = validateJats4rProfile(result.xml);
@@ -198,7 +215,6 @@ export function ExportFormatsPanel() {
             throw new Error(jatsPublicationReleaseFailureMessage(release));
           }
           const fileName = jatsFileName(manuscript);
-          await inspectArtifact(new Blob([result.xml]));
           await deliverPublication({
             manuscript,
             profile,
@@ -219,8 +235,8 @@ export function ExportFormatsPanel() {
           const result = standalone
             ? await buildStandaloneHtmlExport(manuscript, profile)
             : await buildHtmlPackage(manuscript, profile);
+          recordAdapterDiagnostics(result);
           if ('validForExport' in result && !result.validForExport) throw new Error(result.diagnostics.filter((item) => item.severity === 'error').map((item) => item.message).join('\n'));
-          await inspectArtifact(result.blob);
           await deliverPublication({
             manuscript,
             profile,
@@ -233,55 +249,6 @@ export function ExportFormatsPanel() {
           });
           break;
         }
-        case 'docx': {
-          const result = buildDocxExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'odt': {
-          const result = buildOdtExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          if (result.warnings.length) setNotice((current) => `${current} ${result.warnings.join(' ')}`.trim());
-          break;
-        }
-        case 'idml': {
-          const result = buildIdmlExport(manuscript, loadPublicationStyle(manuscript));
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'xtg': {
-          const result = buildXtgExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'mif': {
-          const result = buildMifExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'sla': {
-          const result = buildSlaExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'latex': {
-          const result = buildLatexExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
-        case 'epub': {
-          const result = buildEpubExport(manuscript);
-          recordAdapterDiagnostics(result);
-          reportDelivery(await deliverBlob(result.blob, result.fileName));
-          break;
-        }
         case 'pdf': {
           const profile = resolvePublicationProfile(manuscript);
           const fileName = pdfFileName(manuscript, pdfMode);
@@ -292,7 +259,6 @@ export function ExportFormatsPanel() {
             pdfContentMode,
           );
           const artifact = await renderPdfArtifact(html, fileName);
-          await inspectArtifact(artifact.blob);
           await deliverPublication({
             manuscript,
             profile,
@@ -322,14 +288,14 @@ export function ExportFormatsPanel() {
     <section className="studio-export-formats" aria-labelledby="studio-export-formats-title" aria-busy={busy !== null}>
       <div className="studio-settings-card-header"><div><h4 id="studio-export-formats-title">{copy.title}</h4><p>{copy.description}</p></div></div>
       <div className="studio-manuscript-fields">
-        <label><span>{copy.format}</span><select value={selectedId} disabled={busy !== null} onChange={(event) => { setSelectedId(event.target.value as ExportId | ''); setError(''); setNotice(''); setWebDownload(null); }}>
+        <label><span>{copy.format}</span><select value={selectedId} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setSelectedId(event.target.value as ExportId | ''); setError(''); setNotice(''); setWebDownload(null); }}>
           <option value="">{copy.chooseFormat}</option>
           <optgroup label={copy.portable}>{visibleFormats.filter((format) => format.group === 'portable').map((format) => <option value={format.id} key={format.id}>{format.label} ({format.extension})</option>)}</optgroup>
           <optgroup label={copy.publication}>{visibleFormats.filter((format) => format.group === 'publication').map((format) => <option value={format.id} key={format.id}>{format.label} ({format.extension})</option>)}</optgroup>
         </select></label>
-        {selectedId === 'pdf' ? <label><span>{copy.pdfContent}</span><select value={pdfContentMode} disabled={busy !== null} onChange={(event) => setPdfContentMode(event.target.value as PdfContentMode)}><option value="publication">{copy.pdfPublication}</option><option value="editorial">{copy.pdfEditorial}</option></select></label> : null}
-        {selectedId === 'pdf' ? <label><span>{copy.pdfMode}</span><select value={pdfMode} disabled={busy !== null} onChange={(event) => setPdfMode(event.target.value as PdfExportMode)}><option value="print">{copy.pdfPrint}</option><option value="interactive">{copy.pdfInteractive}</option></select></label> : null}
-        {selectedId === 'html' ? <label><span>{copy.htmlPackaging}</span><select value={htmlPackaging} disabled={busy !== null} onChange={(event) => { setHtmlPackaging(event.target.value as HtmlExportPackaging); setWebDownload(null); }}><option value="standalone">{copy.htmlStandalone}</option><option value="package">{copy.htmlPackage}</option></select></label> : null}
+        {selectedId === 'pdf' ? <label><span>{copy.pdfContent}</span><select value={pdfContentMode} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setPdfContentMode(event.target.value as PdfContentMode); setWebDownload(null); }}><option value="publication">{copy.pdfPublication}</option><option value="editorial">{copy.pdfEditorial}</option></select></label> : null}
+        {selectedId === 'pdf' ? <label><span>{copy.pdfMode}</span><select value={pdfMode} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setPdfMode(event.target.value as PdfExportMode); setWebDownload(null); }}><option value="print">{copy.pdfPrint}</option><option value="interactive">{copy.pdfInteractive}</option></select></label> : null}
+        {selectedId === 'html' ? <label><span>{copy.htmlPackaging}</span><select value={htmlPackaging} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setHtmlPackaging(event.target.value as HtmlExportPackaging); setWebDownload(null); }}><option value="standalone">{copy.htmlStandalone}</option><option value="package">{copy.htmlPackage}</option></select></label> : null}
       </div>
       {selectedFormat ? <div className="studio-settings-hint"><strong>{selectedFormat.label}</strong><p>{selectedFormat.description}</p></div> : null}
       {selectedId === 'pdf' ? <div className="studio-settings-hint" data-pdf-content={pdfContentMode}><strong>{pdfContentLabel}</strong><p>{pdfContentDescription}</p></div> : null}

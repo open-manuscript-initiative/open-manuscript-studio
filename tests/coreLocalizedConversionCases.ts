@@ -137,7 +137,7 @@ export const coreLocalizedConversionCases = [
     const source = fixture(), output = buildDocxExport(source);
     const session = await ExportExchangeSession.begin('docx', serializeOmiJson(source));
     session.recordAdapterDiagnostics(output); await session.inspectArtifact(output.blob);
-    const report = session.finishDelivery(true);
+    const { report } = await session.deliverArtifact(() => ({ saved: true }));
     assert.deepEqual(report.metadataConversion, output.metadataConversion);
     assert.equal(report.lossless, false); assert.equal(report.coverage, 'incomplete'); assert.equal(report.status, 'completed-with-loss');
     assert.ok(report.events.some(item => item.code === 'ADAPTER_WARNING' && item.consequence.includes('/abstracts/en-GB')));
