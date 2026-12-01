@@ -197,3 +197,99 @@ test('damaged Office journal requires confirmation and leaves the previous saved
   expect(await readPersisted(restored)).toEqual({ manuscriptId: fixture.priorId, journalPresent: false });
   expect(await activeManuscriptId(restored)).toBe(fixture.priorId);
 });
+
+/** Kill the Chromium renderer, not merely close or reload its document.
+ * Observe the crash event before creating the replacement application page.
+ * The browser process and origin's storage partition remain alive. */
+async function crashRenderer(page: Page): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  const crashed = page.waitForEvent('crash', { timeout: 10_000 });
+  // Chromium may reject the command itself when its target dies; the actual
+  // Playwright crash event, not the command response, establishes success.
+  void cdp.send('Page.crash').catch(() => undefined);
+  try { await crashed; }
+  finally { await cdp.detach().catch(() => undefined); }
+}
+
+for (const mode of ['prepared', 'committed-first-open'] as const) {
+  test(`renderer crash after ${mode} storage boundary preserves Office recovery`, async ({ context, page }) => {
+    await openFixturePage(page);
+    const fixture = await seedRecovery(page, mode);
+    const expectedBefore = mode === 'prepared'
+      ? { manuscriptId: fixture.priorId, journalPresent: true }
+      : { manuscriptId: fixture.candidateId, journalPresent: false };
+    expect(await readPersisted(page)).toEqual(expectedBefore);
+    await crashRenderer(page);
+    const restored = await context.newPage();
+    await installMockStudioApi(restored, { authenticated: true });
+    await restored.goto('/');
+    if (mode === 'prepared') {
+      const review = restored.locator('[data-office-recovery="pending"]');
+      await expect(review).toBeVisible();
+      expect(await activeManuscriptId(restored)).toBe(fixture.priorId);
+      expect(await readPersisted(restored)).toEqual(expectedBefore);
+      await review.getByRole('button', { name: 'Recover import', exact: true }).click();
+      await expect(review).toHaveCount(0);
+    }
+    await expect.poll(() => activeManuscriptId(restored)).toBe(fixture.candidateId);
+    expect(await readPersisted(restored)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
+    await expect.poll(() => restored.evaluate(() => localStorage.getItem('omi:document-closed'))).toBeNull();
+    await expect(restored.locator('[data-office-recovery]')).toHaveCount(0);
+  });
+}
+
+test('real IndexedDB abort after both commit requests succeed leaves both recovery keys unchanged', async ({ context, page }) => {
+  await openFixturePage(page);
+  const fixture = await seedRecovery(page, 'prepared');
+  const result = await page.evaluate(async () => {
+    const { decideOfficeRecovery } = await import('/src/services/officeImportRecovery.ts');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('omi-studio-session', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise<{ successfulWrites: number; outcome: string }>((resolve, reject) => {
+        const transaction = db.transaction('session', 'readwrite');
+        const store = transaction.objectStore('session');
+        const session = store.get('last-session'), journal = store.get('office-import-recovery-v1');
+        let successfulWrites = 0;
+        journal.onsuccess = () => {
+          try {
+            const record = journal.result;
+            const decision = decideOfficeRecovery(session.result, record, {
+              kind: 'commit', id: record.id, recordDigest: record.recordDigest, closedToken: null,
+            });
+            if (decision.kind !== 'commit') throw new Error('Expected commit decision');
+            const put = store.put(decision.session, 'last-session');
+            const remove = store.delete('office-import-recovery-v1');
+            const observe = () => {
+              successfulWrites++;
+              // Both requests have succeeded but the transaction itself
+              // has not committed. Abort inside the last request callback.
+              if (successfulWrites === 2) transaction.abort();
+            };
+            put.onsuccess = observe;
+            remove.onsuccess = observe;
+          } catch (error) { reject(error); transaction.abort(); }
+        };
+        transaction.oncomplete = () => reject(new Error('Fault-injected transaction unexpectedly committed'));
+        transaction.onabort = () => resolve({ successfulWrites, outcome: 'aborted' });
+      });
+    } finally { db.close(); }
+  });
+  expect(result).toEqual({ successfulWrites: 2, outcome: 'aborted' });
+  // Read through another tab, not through the aborted transaction or cache.
+  const observer = await context.newPage();
+  await openFixturePage(observer);
+  expect(await readPersisted(observer)).toEqual({ manuscriptId: fixture.priorId, journalPresent: true });
+  await page.close();
+  await installMockStudioApi(observer, { authenticated: true });
+  await observer.goto('/');
+  const review = observer.locator('[data-office-recovery="pending"]');
+  await expect(review).toBeVisible();
+  await review.getByRole('button', { name: 'Recover import', exact: true }).click();
+  await expect(review).toHaveCount(0);
+  await expect.poll(() => activeManuscriptId(observer)).toBe(fixture.candidateId);
+  expect(await readPersisted(observer)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
+});
