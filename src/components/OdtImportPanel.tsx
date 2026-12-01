@@ -60,7 +60,7 @@ export function OdtImportPanel({ onImported, workflowRole = 'general' }: { onImp
       if (receipt) setReceipt({ ...receipt, report: finishExchangeReport(receipt.report,
         new TextEncoder().encode(JSON.stringify(useStudioStore.getState().manuscript))) });
       setPlan(null); clearDocumentClosedState(); onImported?.();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : copy.failure); }
+    } catch (cause) { setError(cause instanceof Error && cause.message === 'IMPORT_REVIEW_INVALID' ? exchangeCopy(locale).invalidReview : cause instanceof Error ? cause.message : copy.failure); }
   }
 
   return <>
