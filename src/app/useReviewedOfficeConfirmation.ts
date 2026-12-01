@@ -19,11 +19,14 @@ export async function confirmReviewedOfficeImport(
   const sourceReport = structuredClone(receipt.report);
   let staged: StagedOfficeImport | undefined;
   try {
+    const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await yieldToUi();
+    if (signal.aborted) return null;
     const current = currentOfficeWorkspace();
     if (current.manuscript !== base.manuscript || current.hasOpenDocument !== base.hasOpenDocument) {
       throw new Error('IMPORT_WORKSPACE_CHANGED');
     }
-    staged = await stageReviewedOfficeImport(receipt, options);
+    staged = await stageReviewedOfficeImport(receipt, options, yieldToUi);
     if (signal.aborted) {
       cancelStagedOfficeImport(staged);
       return null;
