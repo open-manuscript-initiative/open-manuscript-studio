@@ -40,6 +40,13 @@ export const printSettingsSchema = z.object({
   bleedMm: z.number().min(0).max(20), cropMarks: z.boolean(), maxInkPercent: z.number().min(100).max(400),
   marks: printControlMarksSchema.optional(),
   screening: printScreeningSchema.optional(),
+  preflightProfile: z.object({
+    name: z.string().regex(/^[\p{L}\p{N} ._+-]{1,80}$/u),
+    maxVectorCmykPercent: z.number().min(0).max(400).nullable(),
+    maxSampledCmykPercent: z.number().min(0).max(400).nullable(),
+    minImageAxisDpi: z.number().min(1).max(9600).nullable(),
+    warnInvalidOverprint: z.boolean(),
+  }).strict().optional(),
   inks: z.array(inkSchema).max(32),
 }).strict().superRefine((s, ctx) => {
   const names = new Set<string>(), colors = new Set<string>();
