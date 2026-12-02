@@ -36,7 +36,8 @@ jobs:
       - name: Install system test ICC profile
         run: sudo apt-get update && sudo apt-get install -y ghostscript
       - name: Install independent PDF parser
-        run: python -m pip install --only-binary=:all: --require-hashes -r scripts/pdfx-preflight-requirements.lock
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r scripts/pdfx-preflight-requirements.lock
       - name: Test positive and negative specimens
         run: python scripts/test-partial-pdfx-preflight.py
       - name: Test full-validator bridge contract (synthetic only)
