@@ -281,3 +281,22 @@ This preserves the existing distance fallback and reuses the bounding rectangle
 already collected. [Evidence](performance/publication-note-line-2026-11-27.md)
 records the formerly failing note/page boundary and passing default/raised-marker,
 zoom, formatting, continuation, table, page-style and HTML regression checks.
+
+## Phase 4 — press preview hot-path reductions (2026-12-02)
+
+An open but idle press export panel no longer calculates two full canonical
+manuscript digests on every store edit. The active review keeps the original
+source key, compares a changed manuscript against it, and performs a fresh
+comparison before final adoption. Base64 decoding uses 64 KiB character
+chunks with cooperative yields for large inputs. The reviewed PDF remains an
+immutable Blob; the ZIP is assembled only on acceptance with 1 MiB CRC reads
+and Blob parts instead of whole-archive JS concatenation. The synchronous
+STORE writer uses the same headers and table-driven CRC. Exact reviewed bytes,
+SHA-256 and report checks are unchanged. The asynchronous finalization rechecks
+ticket, source and cancellation before applying draft settings.
+
+This reduces specific main-thread work and JS allocations, not the underlying
+server rendering time or all long-document editor costs. No measured latency,
+peak RSS or device speedup is claimed. Next: use the existing publication
+performance harness and a real long issue to identify pagination, editor
+projection and import hotspots.
