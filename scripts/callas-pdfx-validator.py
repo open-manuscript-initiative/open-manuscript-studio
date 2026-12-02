@@ -102,10 +102,11 @@ def validate(binary, profile, version, standard, pdf, report):
         actual = " ".join(version_file.read_text(encoding="utf-8").split())
         if actual != version:
             raise ValueError("version mismatch")
-        # -r creates an XML report beside the input even on a clean result.
+        # Request a named XML report even on a clean result.
         # Only vendor code 0 means no hits and no fixups. 1/2/3 and 5-8
         # are intentionally not accepted, although CLI processing succeeded.
-        result = subprocess.run([str(binary), "-r", str(profile), str(source)],
+        result = subprocess.run([str(binary), "--report=XML,ALWAYS,NONE,PATH=" + str(job / "input.xml"),
+                                 str(profile), str(source)],
                                 cwd=job, env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=100)
         if result.returncode != 0:
@@ -140,7 +141,7 @@ def main():
         if args.pdf.resolve() == args.report.resolve():
             raise ValueError("same input/output")
         binary, profile, version = load_config(args.standard)
-        validate(binary, profile, version, args.standard, args.pdf.resolve(), args.report.resolve())
+        validate(binary, profile, version, args.standard, args.pdf.resolve(), args.report.absolute())
     except Exception:
         print("Independent callas PDF/X validation failed or is unavailable.", file=sys.stderr)
         return 1
