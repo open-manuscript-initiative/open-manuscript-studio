@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Run only from a reviewed checkout in a root terminal.
-set -euo pipefail
+set -Eeuo pipefail
 umask 022
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 unset PYTHONPATH PYTHONHOME PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_TRUSTED_HOST PIP_CONFIG_FILE
 prefix=/opt/omi-print/preflight
 source_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+die() { printf 'PDF/X preflight installer: %s\n' "$*" >&2; exit 1; }
+trap 'rc=$?; printf "PDF/X preflight installer: failure on line %s (exit %s)\\n" "$LINENO" "$rc" >&2' ERR
 check() {
   test -x "$prefix/bin/omi-partial-preflight"
   test -x "$prefix/bin/omi-callas-validator"
@@ -29,8 +31,11 @@ case "$(uname -m)" in x86_64|aarch64) ;; *) echo "Unsupported CPU architecture" 
 # Refuse to overwrite any existing prefix; upgrades need an explicit reviewed replacement.
 for p in /opt /opt/omi-print; do
   if test -e "$p" || test -L "$p"; then
-    test -d "$p" && test ! -L "$p" && test "$(stat -c %u "$p")" = 0
-    test $(( 8#$(stat -c %a "$p") & 022 )) -eq 0
+    test -d "$p" && test ! -L "$p" || die "$p must be a real directory, not a symlink"
+    owner="$(stat -c %u "$p")"
+    mode="$(stat -c %a "$p")"
+    test "$owner" = 0 || die "$p must be root-owned (found uid=$owner)"
+    test $(( 8#$mode & 022 )) -eq 0 || die "$p must not be group/other writable (found mode=$mode)"
   fi
 done
 install -d -o root -g root -m 0755 /opt/omi-print
@@ -39,7 +44,7 @@ test ! -e "$prefix" && test ! -L "$prefix" || { echo "Existing installation; run
 apt-get update
 apt-get install -y --no-install-recommends python3-venv
 mkdir -m 0755 "$prefix"
-trap 'rm -rf -- "$prefix"' ERR
+trap 'rc=$?; printf "PDF/X preflight installation failed on line %s (exit %s); removing incomplete prefix\\n" "$LINENO" "$rc" >&2; rm -rf -- "$prefix"' ERR
 /usr/bin/python3 -m venv "$prefix/venv"
 # All application wheel dependencies must match the reviewed lock.
 install -m 0644 "$source_dir/pdfx-preflight-requirements.lock" "$prefix/requirements.lock"
