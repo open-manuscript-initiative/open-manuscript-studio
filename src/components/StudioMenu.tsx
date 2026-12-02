@@ -38,7 +38,7 @@ import { closeCurrentDocument } from '../app/documentLifecycle';
 import { useStudioStore } from '../app/useStudioStore';
 import { HeaderFormattingButton } from './HeaderFormattingPanel';
 import { translateCatalog, useTranslation } from '../i18n';
-import { getLocalFileLabels, getLinuxAtomicCopyLabels, type LocalFileLabels } from '../i18n/nativeStorageTranslations';
+import { getLocalFileLabels, getDesktopAtomicCopyLabels, type LocalFileLabels } from '../i18n/nativeStorageTranslations';
 import { getCloudStorageCopy } from '../i18n/cloudStorageTranslations';
 import { getPublicationProfileCopy } from '../i18n/publicationProfile';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
@@ -62,7 +62,7 @@ import {
   saveLocalManuscript,
   saveLocalManuscriptAs,
   savePortableManuscriptCopy,
-  isLinuxAtomicCopyAvailable,
+  isDesktopAtomicCopyAvailable,
   saveAtomicNewManuscriptCopy,
 } from '../services/nativeManuscriptFile';
 import type { OjsAssignmentLaunchContext } from '../services/ojsAssignmentApi';
@@ -384,8 +384,8 @@ function DocumentMenuView({
   const ownDevice = useOwnDeviceStorage();
   const platform = getStudioPlatform();
   const labels = getLocalFileLabels(locale, platform);
-  const atomicCopyAvailable = isLinuxAtomicCopyAvailable();
-  const atomicCopy = getLinuxAtomicCopyLabels(locale);
+  const atomicCopyAvailable = isDesktopAtomicCopyAvailable();
+  const atomicCopy = getDesktopAtomicCopyLabels(locale);
   const closeCopy = getCloseDocumentCopy(locale);
 
   async function openDocument(file?: File): Promise<void> {

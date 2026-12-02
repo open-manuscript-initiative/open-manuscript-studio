@@ -38,11 +38,11 @@ export function isNativeStudio(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-// Linux desktop only. No ordinary Save path is silently redirected.
-export function isLinuxAtomicCopyAvailable(): boolean {
+// Supported installed desktop platforms only. No ordinary Save is redirected.
+export function isDesktopAtomicCopyAvailable(): boolean {
   return getStudioPlatform() === 'desktop'
     && typeof navigator !== 'undefined'
-    && /Linux/i.test(navigator.userAgent);
+    && /Linux|Windows NT/i.test(navigator.userAgent);
 }
 
 export interface AtomicNewCopyReceipt {
@@ -52,7 +52,7 @@ export interface AtomicNewCopyReceipt {
 
 /** One-off new copy; Rust owns the picker and never accepts a destination from JS. */
 export async function saveAtomicNewManuscriptCopy(manuscript: OmiManuscript): Promise<AtomicNewCopyReceipt | null> {
-  if (!isLinuxAtomicCopyAvailable()) return null;
+  if (!isDesktopAtomicCopyAvailable()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<AtomicNewCopyReceipt | null>('save_atomic_new_copy', {
     serialized: serializeOmiJson(manuscript),

@@ -185,3 +185,26 @@ validated on a Linux desktop. Windows, macOS and mobile are unchanged.
 Existing-file replacement, full ACL/xattr preservation and normal Save
 atomicity remain separate work. HU/EN/DE action strings; English fallback
 for other UI locales.
+
+### Windows: explicit safe new copy
+
+The same native picker action is available on Windows. The first implementation
+requires a canonical drive directory and NTFS. UNC and device paths are refused;
+mapped/network-drive and reparse-provider behavior is not established.
+The stage uses exclusive CREATE_NEW access, inherits the selected directory's
+ACL, and stays open with no sharing while content is written, flushed and
+verified. Publication uses SetFileInformationByHandle/FileRenameInfo with a
+held directory handle and ReplaceIfExists false. The action does not accept a
+path via IPC. Existing files, including hard-linked destinations, are never
+intentionally replaced. Cancellation requests deletion via the owned handle,
+not by pathname. A killed process or failed deletion may leave a named stage;
+the explicit validated-open flow can inspect a complete one.
+
+Unlike Linux O_TMPFILE, the Windows temporary name can survive a crash. Its
+inherited ACL is not a private owner-only guarantee; permissions are those of
+the chosen folder. Existing file ACL/security-descriptor preservation is not
+implemented because existing-file replacement is intentionally not allowed.
+Directory durability is reported as unconfirmed on Windows even after
+publication; no hardware power-loss guarantee. Five Windows filesystem tests
+join the existing desktop CI gate. Actual Windows UI/picker and process-kill
+acceptance remain unverified. macOS and mobile are unchanged.
