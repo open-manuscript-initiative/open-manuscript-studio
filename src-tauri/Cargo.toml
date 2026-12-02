@@ -1,6 +1,6 @@
 [package]
 name = "open-manuscript-studio"
-version = "1.0.0-rc.6"
+version = "1.0.0-rc.7"
 description = "Open Manuscript Studio desktop shell"
 authors = ["Open Manuscript Initiative"]
 edition = "2021"

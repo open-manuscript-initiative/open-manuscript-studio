@@ -4,9 +4,9 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 
 **Open Manuscript Studio** is the open-source reference implementation of the **Open Manuscript Initiative (OMI)**: a structured, multilingual scholarly authoring environment for writing, reviewing, exchanging and preparing manuscripts for publication without locking the manuscript to one application, operating system or publishing platform.
 
-> **Current status:** `1.0.0-rc.6` · release-candidate source preparation, not a public release; distribution requires exact-build acceptance and owner approval.
+> **Current status:** `1.0.0-rc.7` · release-candidate source preparation, not a public release; distribution requires exact-build acceptance and owner approval.
 >
-> This candidate adds native OJS/OMP role workflows, full-volume import and bound publication delivery, reviewed chapter PDFs, standalone chapter HTML/JATS, and multi-document EPUB 3 (#1107), in addition to RC5. Use OJS plugin 1.13.0 and OMP plugin 1.8.0 for the coordinated workflow. Native production acceptance, store checks and device measurements remain pending. Specifications remain Draft and the portable format stays at `OMI-SPEC-320@0.3.0`. See [RC6 preparation notes](docs/release/1.0.0-rc.6.md) for package identities and release gates.
+> This candidate includes RC6 and merged #1148/#1149: verified native saves, external-edit detection, pre-overwrite recovery checkpoint, safe new desktop copies, verified mobile copies and bounded UTF-8 verification. Existing-file atomic replacement and device acceptance remain open. Specifications remain Draft, portable format `OMI-SPEC-320@0.3.0`. See [RC7 preparation notes](docs/release/1.0.0-rc.7.md) for package identities and release gates.
 
 - Web Studio: https://studio.openmanuscript.org
 - Project website and specifications: https://openmanuscript.org

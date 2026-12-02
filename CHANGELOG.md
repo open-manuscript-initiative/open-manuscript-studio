@@ -1,3 +1,12 @@
+## 1.0.0-rc.7 — 2026-12-02 (candidate builds; public release not yet approved)
+
+- Include merged #1148/#1149: verified native saves, SHA-256 external-edit detection, acknowledged recovery checkpoint, explicit stage recovery, safe desktop new copies and verified mobile provider copies.
+- Bound UTF-8 verification to 64 KiB chunks, reduce redundant hash copies, preflight JSON size and add process-boundary tests and synthetic native-save benchmark.
+- Fix Tauri workflow YAML and Windows native publication; previous source CI passed, not exact RC7 acceptance.
+- Align npm, Cargo and Tauri at **1.0.0-rc.7**; Windows **1.0.6.0**, Android direct code and workflow offset **3000**, iOS **1.0.0 / 32**. Verify actual store counters.
+- Existing-file atomic replacement, provider durability and physical-device acceptance remain open. Preserve Draft specifications, OMI-SPEC-320@0.3.0, exact-SHA evidence, 14 manual receipts and owner Go/No-Go.
+- See [RC7 packaging and release gates](docs/release/1.0.0-rc.7.md).
+
 ## 1.0.0-rc.6 — 2026-11-28 (candidate builds; public release not yet approved)
 
 - Includes merged OMP and OJS editorial workflow parity, complete volume import, exact destination binding, staged multi-format volume proof delivery, reviewed physical chapter PDFs, standalone HTML/JATS chapter outputs and native chapter proof writeback.
