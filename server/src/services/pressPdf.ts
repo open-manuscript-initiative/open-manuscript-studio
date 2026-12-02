@@ -40,6 +40,13 @@ export const printSettingsSchema = z.object({
   bleedMm: z.number().min(0).max(20), cropMarks: z.boolean(), maxInkPercent: z.number().min(100).max(400),
   marks: printControlMarksSchema.optional(),
   screening: printScreeningSchema.optional(),
+  preflightProfile: z.object({
+    name: z.string().regex(/^[\p{L}\p{N} ._+-]{1,80}$/u),
+    maxVectorCmykPercent: z.number().min(0).max(400).nullable(),
+    maxSampledCmykPercent: z.number().min(0).max(400).nullable(),
+    minImageAxisDpi: z.number().min(1).max(9600).nullable(),
+    warnInvalidOverprint: z.boolean(),
+  }).strict().optional(),
   inks: z.array(inkSchema).max(32),
 }).strict().superRefine((s, ctx) => {
   const names = new Set<string>(), colors = new Set<string>();
@@ -76,6 +83,28 @@ export function configuredPressValidator(environment: NodeJS.ProcessEnv = proces
   return { required: policy === 'required', executable };
 }
 
+/** Separate partial preflight: must never satisfy the full ISO validator policy. */
+export function configuredPartialPressPreflight(environment: NodeJS.ProcessEnv = process.env): string | undefined {
+  const executable = environment.PRINT_PARTIAL_PREFLIGHT_BIN;
+  if (executable !== undefined && !isAbsolute(executable)) throw new Error('Partial preflight must be an absolute executable path.');
+  if (executable && executable === environment.PRINT_PDFX_VALIDATOR_BIN) throw new Error('Partial preflight and full validator must be separate executables.');
+  return executable;
+}
+const observedCount = z.number().int().min(0).max(1_000_000);
+const observedCmyk = z.number().min(0).max(400).nullable();
+const productionMetricsSchema = z.object({
+  scope: z.literal('observations'), status: z.enum(['sampled', 'incomplete']),
+  vectorCmykOperatorCount: observedCount, maxExplicitVectorCmykPercent: observedCmyk,
+  imagePlacementCount: observedCount, minImageAxisDpi: z.number().min(0).max(1e9).nullable(),
+  sampledCmykImageCount: observedCount, maxSampledCmykPercent: observedCmyk,
+  unsampledImageCount: observedCount, unsupportedPlacementCount: observedCount,
+  overprintStateCount: observedCount, invalidOverprintStateCount: observedCount,
+}).strict().refine(m => m.invalidOverprintStateCount <= m.overprintStateCount
+  && (m.vectorCmykOperatorCount === 0) === (m.maxExplicitVectorCmykPercent === null)
+  && (m.imagePlacementCount === 0) === (m.minImageAxisDpi === null)
+  && (m.sampledCmykImageCount === 0) === (m.maxSampledCmykPercent === null)
+  && (m.status === 'incomplete' || (!m.unsampledImageCount && !m.unsupportedPlacementCount)));
+const partialCheckNames = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments', 'icc-transform', 'color-spaces', 'transparency'] as const;
 const validatorIdentityField = z.string().min(1).max(120)
   .refine(value => value === value.trim() && Array.from(value).every(character => {
     const code = character.charCodeAt(0);
@@ -126,6 +155,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
   const s = printSettingsSchema.parse(settings);
   const validationPolicy = configuredPressValidator();
+  const partialExecutable = configuredPartialPressPreflight();
   if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
   const key = s.condition.toUpperCase().replaceAll('-', '_');
   const profilePath = process.env[`PRINT_ICC_${key}`];
@@ -181,6 +211,18 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       if (ink.kind === 'spot' && mapping.matchedVectorColors[index] > 0 && !inspection.spotPlates.includes(ink.name)) throw new Error('Requested spot plate was lost during conversion.');
     }
     const pdfDigest = sha256(pdf);
+    let partialPreflight: object | undefined;
+    if (partialExecutable) {
+      stage = 'partial-preflight';
+      await run(partialExecutable, [s.standard, 'press.pdf', 'partial-preflight.json']);
+      const checks = z.object(Object.fromEntries(partialCheckNames.map(name => [name, z.literal('passed')]))).strict();
+      partialPreflight = z.object({
+        protocol: z.literal('omi-partial-preflight/1'), scope: z.literal('partial'),
+        standard: z.literal(s.standard), sha256: z.literal(pdfDigest), engine: z.literal('pikepdf'),
+        version: validatorIdentityField, status: z.literal('passed'), checks, productionMetrics: productionMetricsSchema,
+      }).strict().parse(JSON.parse((await boundedFile(join(directory, 'partial-preflight.json'), 8192)).toString()));
+      if (await hashBoundedPressFile(join(directory, 'press.pdf'), MAX_PRESS_PDF) !== pdfDigest) throw new Error('Partial preflight modified the reviewed PDF.');
+    }
     let validator: { name: string; version: string; standard: PrintSettings['standard']; sha256: string } | undefined;
     if (validationPolicy.executable) {
       stage = 'independent-validation';
@@ -197,6 +239,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
       pdfSha256: pdfDigest, sourcePdfSha256: sha256(source), iccSha256,
       engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
+      ...(partialPreflight ? { partialPreflight } : {}),
       independentPdfXValidation: validator ? 'passed' : 'not-run',
       independentPdfXValidationRequired: validationPolicy.required, ...(validator ? { validator } : {}),
       limitations: [...(validator ? [] : ['Independent ISO PDF/X validation has not run.']), 'Image TAC, effective image resolution, trapping and artwork bleed coverage require printer preflight.',
@@ -227,6 +270,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
     stage = 'validation-policy';
     configuredPressValidator();
+    configuredPartialPressPreflight();
     stage = 'render-html';
     const renderStarted = performance.now();
     const artifact = await renderVivliostylePdfLocally(html);

@@ -85,6 +85,28 @@ export interface PrintInk {
   cmyk: [number, number, number, number];
   overprint: boolean;
 }
+/** Advisory printer-defined limits for measured subsets, never an ISO gate. */
+export interface PrintPreflightProfile {
+  name: string;
+  maxVectorCmykPercent: number | null;
+  maxSampledCmykPercent: number | null;
+  minImageAxisDpi: number | null;
+  warnInvalidOverprint: boolean;
+}
+export function defaultPrintPreflightProfile(): PrintPreflightProfile {
+  return { name: 'Custom', maxVectorCmykPercent: null, maxSampledCmykPercent: null,
+    minImageAxisDpi: null, warnInvalidOverprint: true };
+}
+export function validatePrintPreflightProfile(value: unknown): asserts value is PrintPreflightProfile {
+  const p = value as PrintPreflightProfile;
+  const limit = (v: unknown, min: number, max: number) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max);
+  if (!p || typeof p.name !== 'string' || !/^[\p{L}\p{N} ._+-]{1,80}$/u.test(p.name)
+    || !limit(p.maxVectorCmykPercent, 0, 400) || !limit(p.maxSampledCmykPercent, 0, 400)
+    || !limit(p.minImageAxisDpi, 1, 9600) || typeof p.warnInvalidOverprint !== 'boolean'
+    || Object.keys(p).some(k => !['name','maxVectorCmykPercent','maxSampledCmykPercent','minImageAxisDpi','warnInvalidOverprint'].includes(k))) {
+    throw new Error('Invalid printer preflight profile.');
+  }
+}
 export interface PrintProductionSettings {
   version: 1;
   standard: PrintStandard;
@@ -99,6 +121,7 @@ export interface PrintProductionSettings {
   marks?: PrintControlMarks;
   /** Requested printer/RIP setup, carried in the job ticket, not applied to PDF objects. */
   screening?: PrintScreening;
+  preflightProfile?: PrintPreflightProfile;
   /** A printer limit for explicit process swatches; not a fabricated image TAC measurement. */
   maxInkPercent: number;
   inks: PrintInk[];
@@ -118,9 +141,10 @@ export function validatePrintProductionSettings(value: unknown): asserts value i
     || !Number.isFinite(s.bleedMm) || s.bleedMm < 0 || s.bleedMm > 20
     || !Number.isFinite(s.maxInkPercent) || s.maxInkPercent < 100 || s.maxInkPercent > 400
     || !Array.isArray(s.inks) || s.inks.length > 32) throw new Error('Invalid print production settings.');
-  if (Object.keys(s).some(key => !['version','standard','condition','intent','blackPointCompensation','preserveBlack','overprint','bleedMm','cropMarks','marks','screening','maxInkPercent','inks'].includes(key))) throw new Error('Unknown print production setting.');
+  if (Object.keys(s).some(key => !['version','standard','condition','intent','blackPointCompensation','preserveBlack','overprint','bleedMm','cropMarks','marks','screening','preflightProfile','maxInkPercent','inks'].includes(key))) throw new Error('Unknown print production setting.');
   if (s.marks !== undefined) validatePrintControlMarks(s.marks);
   if (s.screening !== undefined) validatePrintScreening(s.screening);
+  if (s.preflightProfile !== undefined) validatePrintPreflightProfile(s.preflightProfile);
   const names = new Set<string>(), colors = new Set<string>();
   for (const ink of s.inks) {
     if (!ink || typeof ink.name !== 'string' || !/^[\p{L}\p{N} ._+-]{1,80}$/u.test(ink.name)
@@ -153,11 +177,13 @@ export function cmykScreenPreview(cmyk: readonly number[]): string {
 /** Stable comparison across JSON objects with different insertion order. */
 export function canonicalPrintSettings(s: PrintProductionSettings): string {
   const m = s.marks ?? defaultPrintControlMarks();
+  const preflight = s.preflightProfile;
   const screen = s.screening ?? { method: 'printer-default' };
   return JSON.stringify([s.version,s.standard,s.condition,s.intent,s.blackPointCompensation,s.preserveBlack,s.overprint,s.bleedMm,s.cropMarks,s.maxInkPercent,
     s.inks.map(ink => [ink.name,ink.kind,ink.sourceRgb,ink.cmyk,ink.overprint]),
     [m.registrationMarks,m.bleedMarks,m.colorBars,m.grayScale,m.pageInformation,m.offsetMm,m.lengthMm,m.lineWidthPt,
       m.foldMarks.map(fold => [fold.axis,fold.positionMm])],
     [screen.method, 'frequencyLpi' in screen ? screen.frequencyLpi : null, 'dotSizeUm' in screen ? screen.dotSizeUm : null,
-      'dotShape' in screen ? screen.dotShape : null, 'angles' in screen ? [screen.angles.cyan,screen.angles.magenta,screen.angles.yellow,screen.angles.black] : null]]);
+      'dotShape' in screen ? screen.dotShape : null, 'angles' in screen ? [screen.angles.cyan,screen.angles.magenta,screen.angles.yellow,screen.angles.black] : null],
+    preflight ? [preflight.name,preflight.maxVectorCmykPercent,preflight.maxSampledCmykPercent,preflight.minImageAxisDpi,preflight.warnInvalidOverprint] : null]);
 }

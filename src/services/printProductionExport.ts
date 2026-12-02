@@ -7,6 +7,7 @@ import { loadPublicationStyle, renderStyleBasedHtml } from './publicationStyleEx
 import { applyPdfInteractionMode } from './exportPdf';
 import type { OmiManuscript } from '../types/omi';
 import type { OmiPublicationProfile } from '../model/publicationProfile';
+import { assessPrinterProfile, buildPrintValidationPdf } from './printValidationReport';
 import { buildPrintJobTicket, printJobTicketText } from './printProductionJobTicket';
 
 export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPublicationProfile, settings: PrintProductionSettings): Promise<string> {
@@ -22,10 +23,20 @@ export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPubl
   return applyPdfInteractionMode(await renderStyleBasedHtml(source, profile, 'print'), 'print', 'publication');
 }
 
+export interface PartialProductionMetrics {
+  scope: 'observations'; status: 'sampled' | 'incomplete';
+  vectorCmykOperatorCount: number; maxExplicitVectorCmykPercent: number | null;
+  imagePlacementCount: number; minImageAxisDpi: number | null;
+  sampledCmykImageCount: number; maxSampledCmykPercent: number | null;
+  unsampledImageCount: number; unsupportedPlacementCount: number;
+  overprintStateCount: number; invalidOverprintStateCount: number;
+}
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
   independentPdfXValidationRequired?: boolean;
+  partialPreflight?: { protocol: 'omi-partial-preflight/1'; scope: 'partial'; standard: string; sha256: string;
+    engine: 'pikepdf'; version: string; status: 'passed'; checks: Record<string, 'passed'>; productionMetrics?: PartialProductionMetrics };
   validator?: { name: string; version: string; standard?: string; sha256?: string };
   pages: { trimMm: [number, number]; bleedMm: number; mediaMm?: [number, number] }[];
   embeddedFontCount: number; spotPlates: string[];
@@ -41,6 +52,34 @@ export function validatePressValidatorEvidence(report: PressOutputReport): void 
     const code = character.charCodeAt(0);
     return code >= 32 && code !== 127;
   });
+  const partial = report.partialPreflight;
+  if (partial !== undefined) {
+    const keys = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments'];
+    const extended = [...keys, 'icc-transform', 'color-spaces', 'transparency'];
+    const expected = partial?.checks && Object.keys(partial.checks).length === extended.length ? extended : keys;
+    if (!partial || partial.protocol !== 'omi-partial-preflight/1' || partial.scope !== 'partial'
+      || partial.standard !== report.standard || partial.sha256 !== report.pdfSha256 || partial.engine !== 'pikepdf'
+      || !identity(partial.version) || partial.status !== 'passed' || !partial.checks
+      || Object.keys(partial.checks).length !== expected.length || expected.some(key => partial.checks[key] !== 'passed')) {
+      throw new Error('Invalid partial preflight evidence.');
+    }
+  }
+  const m = partial?.productionMetrics;
+  if (m !== undefined) {
+    const count = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1_000_000;
+    const metric = (v: unknown, max: number) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
+    if (!m || m.scope !== 'observations' || !['sampled', 'incomplete'].includes(m.status)
+      || ![m.vectorCmykOperatorCount, m.imagePlacementCount, m.sampledCmykImageCount, m.unsampledImageCount,
+        m.unsupportedPlacementCount, m.overprintStateCount, m.invalidOverprintStateCount].every(count)
+      || !metric(m.maxExplicitVectorCmykPercent, 400) || !metric(m.maxSampledCmykPercent, 400) || !metric(m.minImageAxisDpi, 1e9)
+      || m.invalidOverprintStateCount > m.overprintStateCount
+      || (m.vectorCmykOperatorCount === 0) !== (m.maxExplicitVectorCmykPercent === null)
+      || (m.imagePlacementCount === 0) !== (m.minImageAxisDpi === null)
+      || (m.sampledCmykImageCount === 0) !== (m.maxSampledCmykPercent === null)
+      || (m.status === 'sampled' && (m.unsampledImageCount || m.unsupportedPlacementCount))) {
+      throw new Error('Invalid production metric evidence.');
+    }
+  }
   if (required !== undefined && typeof required !== 'boolean') throw new Error('Invalid independent PDF/X validation evidence.');
   if (report.independentPdfXValidation === 'not-run') {
     if (required || validator !== undefined) throw new Error('Invalid independent PDF/X validation evidence.');
@@ -80,7 +119,7 @@ export async function decodePressPdfBase64(value: string, signal?: AbortSignal):
 }
 
 export interface PreparedPressPackage {
-  pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  pdf: Blob; validationPdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
 export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
@@ -130,12 +169,14 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   // until acceptance. Capture the small evidence texts now so finalization
   // cannot substitute a later report or ticket.
   const textEntry = (name: string, value: string) => ({ name, blob: new Blob([value]) });
-  const entries = [{ name: 'publication.pdf', blob: pdf },
+  const validationPdf = buildPrintValidationPdf(result.report);
+  const entries = [{ name: 'publication.pdf', blob: pdf }, { name: 'print-validation.pdf', blob: validationPdf },
+    textEntry('printer-checks.json', JSON.stringify({ scope: 'advisory', pdfSha256: digest, profile: settings.preflightProfile ?? null, checks: assessPrinterProfile(settings.preflightProfile, result.report.partialPreflight?.productionMetrics) }, null, 2)),
     textEntry('print-report.json', JSON.stringify(result.report, null, 2)),
     textEntry('print-job.json', JSON.stringify(jobTicket, null, 2)),
     textEntry('print-job.txt', printJobTicketText(jobTicket)),
-    textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
+    textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-validation.pdf: English advisory summary, not a certificate.\nprinter-checks.json: printer-defined advisory observations.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ];
-  return { pdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
+  return { pdf, validationPdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
     buildArchive: signal => createStoreZipBlob(entries, signal) };
 }

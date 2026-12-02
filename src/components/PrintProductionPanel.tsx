@@ -4,12 +4,13 @@ import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
-import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
+import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, defaultPrintPreflightProfile, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
 import { preparePressPreviewManuscript, pressPreviewSourceKey, hasActivePressSourceChanged } from '../services/printProductionPreview';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { buildPressHtml, requestPressPackage, type PreparedPressPackage } from '../services/printProductionExport';
+import { assessPrinterProfile } from '../services/printValidationReport';
 import type { OmiManuscript } from '../types/omi';
 import type { PublicationArtifactSidecarInput } from '../services/publicationBuildSidecar';
 
@@ -206,6 +207,24 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
     <div className="print-production-basic-checks">
     {(['cropMarks','blackPointCompensation','preserveBlack'] as const).map((key,i) => <label key={key} className="print-production-check"><input type="checkbox" checked={settings[key]} onChange={e => change({ ...settings, [key]: e.target.checked })} />{[c.marks,c.bpc,c.black][i]}</label>)}
     </div>
+    <fieldset>
+      <legend>{c.printerProfile}</legend>
+      <p className="studio-settings-hint">{c.profileHelp}</p>
+      <label className="print-production-check"><input type="checkbox" checked={!!settings.preflightProfile}
+        onChange={e => { if (e.target.checked) change({ ...settings, preflightProfile: defaultPrintPreflightProfile() });
+          else { const { preflightProfile: _unused, ...rest } = settings; void _unused; change(rest); } }} />{c.profileEnable}</label>
+      {settings.preflightProfile && <div className="studio-manuscript-fields">
+        <label>{c.profileName}<input maxLength={80} value={settings.preflightProfile.name}
+          onChange={e => change({ ...settings, preflightProfile: { ...settings.preflightProfile!, name: e.target.value } })} /></label>
+        {(['maxVectorCmykPercent','maxSampledCmykPercent','minImageAxisDpi'] as const).map((key,i) =>
+          <label key={key}>{[c.profileVector,c.profileImage,c.profileDpi][i]}
+            <input type="number" min={i===2?1:0} max={i===2?9600:400} step="any"
+              value={settings.preflightProfile![key] ?? ''}
+              onChange={e => change({ ...settings, preflightProfile: { ...settings.preflightProfile!, [key]: e.target.value === '' ? null : e.target.valueAsNumber } })} /></label>)}
+        <label className="print-production-check"><input type="checkbox" checked={settings.preflightProfile.warnInvalidOverprint}
+          onChange={e => change({ ...settings, preflightProfile: { ...settings.preflightProfile!, warnInvalidOverprint: e.target.checked } })} />{c.profileOverprint}</label>
+      </div>}
+    </fieldset>
     <div className="print-production-technical-grid">
     <fieldset className="print-production-control-marks">
       <legend>{c.controlMarks}</legend>
@@ -297,6 +316,28 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <dt>{c.fonts}</dt><dd>{review.result.report.embeddedFontCount}</dd>
         <dt>{c.plates}</dt><dd>{review.result.report.spotPlates.join(', ') || c.noSpots}</dd>
         <dt>{c.checks}</dt><dd>{c.checksPassed}</dd>
+        <dt>{c.partialPreflight}</dt><dd>{review.result.report.partialPreflight ? `${c.checksPassed} (${Object.keys(review.result.report.partialPreflight.checks).length}/${Object.keys(review.result.report.partialPreflight.checks).length}) · pikepdf ${review.result.report.partialPreflight.version}` : c.notRun}</dd>
+        {review.result.report.partialPreflight?.productionMetrics && (() => {
+          const m = review.result.report.partialPreflight?.productionMetrics;
+          if (!m) return null;
+          const show = (v: number | null, suffix = '') => v === null ? c.notRun : v.toLocaleString() + suffix;
+          return <>
+            <dt>{c.productionObservations}</dt><dd>{m.status === 'incomplete' ? c.observationIncomplete : c.observationSampled}</dd>
+            <dt>{c.observedVector}</dt><dd>{show(m.maxExplicitVectorCmykPercent, '%')} ({m.vectorCmykOperatorCount})</dd>
+            <dt>{c.observedImage}</dt><dd>{show(m.maxSampledCmykPercent, '%')} ({m.sampledCmykImageCount})</dd>
+            <dt>{c.observedDpi}</dt><dd>{show(m.minImageAxisDpi)} ({m.imagePlacementCount})</dd>
+            <dt>{c.observedSkipped}</dt><dd>{m.unsampledImageCount} / {m.unsupportedPlacementCount}</dd>
+            <dt>{c.observedOverprint}</dt><dd>{m.overprintStateCount} / {m.invalidOverprintStateCount}</dd>
+          </>;
+        })()}
+        {review.result.report.settings.preflightProfile && <>
+          <dt>{c.printerProfile}</dt><dd>{review.result.report.settings.preflightProfile.name}</dd>
+          {assessPrinterProfile(review.result.report.settings.preflightProfile, review.result.report.partialPreflight?.productionMetrics).map(check =>
+            <div key={check.key} style={{ display: 'contents' }}>
+              <dt>{({vector:c.profileVector,image:c.profileImage,dpi:c.profileDpi,overprint:c.profileOverprint})[check.key]}</dt>
+              <dd>{check.observed ?? '—'} / {check.limit} · {check.status === 'warning' ? c.profileWarning : check.status === 'not-measured' ? c.profileMissing : c.profileWithin}</dd>
+            </div>)}
+        </>}
         <dt>{c.independent}</dt><dd>{review.result.report.independentPdfXValidation === 'passed' ? c.checksPassed : c.notRun}</dd>
         <dt>{c.validationPolicy}</dt><dd>{review.result.report.independentPdfXValidationRequired === true ? c.validationRequired : review.result.report.independentPdfXValidationRequired === false ? c.validationOptional : c.validationUnknown}</dd>
         {review.result.report.validator && <><dt>{c.validatorIdentity}</dt><dd>{review.result.report.validator.name} · {review.result.report.validator.version}</dd></>}
@@ -306,7 +347,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>
         <tbody>{review.result.report.pages.map((page,i) => <tr key={i}><td>{i+1}</td><td>{page.trimMm.join(' × ')} mm</td><td>{page.bleedMm} mm</td><td>{page.mediaMm ? page.mediaMm.join(' × ') + ' mm' : '—'}</td></tr>)}</tbody>
       </table></div></details>
-      <p>{c.contents}: <code>publication.pdf</code>, <code>print-report.json</code>, <code>print-job.json</code>, <code>print-job.txt</code>, <code>README.txt</code></p>
+      <p>{c.contents}: <code>publication.pdf</code>, <code>print-report.json</code>, <code>print-validation.pdf</code>, <code>printer-checks.json</code>, <code>print-job.json</code>, <code>print-job.txt</code>, <code>README.txt</code></p>
       <h5>{c.screening}</h5>
       <p>{({ 'printer-default': c.screenDefault, am: c.screenAm, fm: c.screenFm, hybrid: c.screenHybrid })[review.result.jobTicket.screening.requested.method]}</p>
       {reviewScreen && <dl className="print-production-summary">
@@ -317,7 +358,12 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       </dl>}
       <p className="studio-settings-hint">{c.screeningHelp}</p>
       <details><summary>{c.jobInstructions}</summary><pre>{JSON.stringify(review.result.jobTicket, null, 2)}</pre></details>
-      <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
+      <button type="button" onClick={() => {
+         const url = URL.createObjectURL(review.result.validationPdf);
+         const link = document.createElement('a'); link.href = url; link.download = 'print-validation.pdf';
+         document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
+       }}>{c.validationPdf}</button>
+       <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
       <p className="studio-settings-hint">{c.validation}</p>
         </div>
       </details>

@@ -1,0 +1,68 @@
+name: Independent partial PDF preflight
+on:
+  pull_request:
+    paths:
+      - 'scripts/partial-pdfx-preflight.py'
+      - 'scripts/pdfx-preflight-requirements.lock'
+      - 'scripts/test-partial-pdfx-preflight.py'
+      - 'scripts/callas-validator.example.json'
+      - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
+      - 'scripts/test-callas-pdfx-validator.py'
+      - 'scripts/callas-pdfx-validator.py'
+      - '.github/workflows/partial-pdfx-preflight.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/partial-pdfx-preflight.py'
+      - 'scripts/pdfx-preflight-requirements.lock'
+      - 'scripts/test-partial-pdfx-preflight.py'
+      - 'scripts/callas-validator.example.json'
+      - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
+      - 'scripts/test-callas-pdfx-validator.py'
+      - 'scripts/callas-pdfx-validator.py'
+      - '.github/workflows/partial-pdfx-preflight.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  partial-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install system test ICC profile
+        run: sudo apt-get update && sudo apt-get install -y ghostscript
+      - name: Install independent PDF parser
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r scripts/pdfx-preflight-requirements.lock
+      - name: Test positive and negative specimens
+        run: python scripts/test-partial-pdfx-preflight.py
+      - name: Test full-validator bridge contract (synthetic only)
+        run: python scripts/test-callas-pdfx-validator.py
+      - name: Check installer syntax
+        run: bash -n scripts/prepare-pdfx-preflight-ubuntu2404.sh
+  ubuntu-install-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare trusted installation parent on disposable hosted runner
+        if: runner.environment == 'github-hosted'
+        run: |
+          stat -c '%n owner=%u group=%g mode=%a' /opt
+          test -d /opt && test ! -L /opt
+          sudo chown root:root /opt
+          sudo chmod go-w /opt
+          stat -c '%n owner=%u group=%g mode=%a' /opt
+      - name: Install tools into isolated prefix
+        run: sudo bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --install
+      - name: Check installed launchers as unprivileged user
+        run: bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --check
+      - name: Exercise installed Python environment
+        run: |
+          sudo apt-get install -y --no-install-recommends ghostscript
+          /opt/omi-print/preflight/venv/bin/python scripts/test-partial-pdfx-preflight.py
+          /usr/bin/python3 scripts/test-callas-pdfx-validator.py

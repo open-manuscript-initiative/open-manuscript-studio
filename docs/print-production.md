@@ -47,7 +47,7 @@ rendering intent, black-point compensation, bleed and crop marks. ISO A3–A6 an
 B4–B6, US Letter/Legal and 6 × 9 inch presets set the actual finished page size;
 custom sizes remain available. The inch formats are not labeled ISO formats.
 
-The ZIP contains `publication.pdf`, `print-report.json`, `print-job.json`,
+The ZIP contains `publication.pdf`, `print-report.json`, `print-validation.pdf`, `printer-checks.json`, `print-job.json`,
 `print-job.txt` and delivery notes. The
 normal OMI build sidecar identifies the exact ZIP and renderer input. The report
 also hashes the PDF, pre-conversion PDF and actual embedded ICC profile, records
@@ -345,3 +345,158 @@ seek I/O; no speedup is assumed without measurements. Rebuild and deploy the
 isolated worker modules (services/pressPdf.js, services/pressPdfPython.js,
 services/vivliostylePdfRenderer.js, workers/pdfWorkerServer.js) and restart the
 service using the existing deployment procedure after the release is verified.
+
+## Independent open-source partial preflight
+
+The optional `scripts/partial-pdfx-preflight.py` runs a separate QPDF-based
+parser (pikepdf 10.18.3) against the final PDF without rewriting it. Ten
+check groups cover strict parsing/syntax, encryption, OMI PDF/X declaration,
+embedded CMYK printer ICC header, explicit and nested page boxes, stored font
+program presence, embedded attachments, ICC tag table bounds and usable
+Little CMS CMYK/Lab transforms (Pillow 12.3.0), selected color-space rules
+and transparency checks. These are conservative OMI press
+delivery rules, **not all ISO 15930 requirements**. In particular, full ICC tag semantics, XMP consistency, actual glyph usage, complete
+color-space resolution, all transparency semantics, TAC, image resolution
+and full PDF/X compliance are not established. The PDF/X-1a check rejects
+explicit RGB operators, disallowed resource color spaces and selected live
+transparency features. PDF/X-4 permits live transparency; selected structural
+checks do not establish its complete conformance. The
+synthetic tests deliberately do not represent certified PDF/X specimens.
+
+Run the standalone command in a disposable, resource-limited environment:
+```bash
+python scripts/partial-pdfx-preflight.py pdfx-4 publication.pdf partial-report.json
+```
+The report path must be new. Exit codes: 0 = listed partial checks passed,
+1 = checks failed, 2 = error/incomplete. JSON records exact PDF SHA-256,
+parser version, scope and per-group status; it never emits a full-validator
+`valid:true` claim.
+
+For an administrator-reviewed worker deployment, create a separate root-owned
+Python 3.12 virtual environment with pikepdf 10.18.3 and Pillow 12.3.0 (verify package provenance
+and dependencies) and install the script in that prefix. Use a root-owned
+executable launcher calling that environment's absolute Python binary with
+`-I` and the script's absolute path, forwarding exactly the three arguments.
+Set in the isolated worker's press.env:
+
+```ini
+PRINT_PARTIAL_PREFLIGHT_BIN=/opt/omi-print/preflight/bin/omi-partial-preflight
+```
+
+The example path is not automatically installed. Deploy the updated compiled
+pressPdf.js and restart the isolated worker after testing the launcher under
+the worker account and sandbox. No change to Ghostscript, pypdf or the API
+environment is required. Unconfigured installations continue to work.
+A configured partial checker fails closed on failure, timeout, malformed
+evidence or PDF mutation. Successful evidence is included in print-report.json
+and displayed separately in the preview. It never satisfies
+PRINT_PDFX_VALIDATION_POLICY=required, which still requires a genuine
+full-standard validator. Qualify against real output before production use.
+
+References: [pikepdf syntax checks](https://pikepdf.readthedocs.io/en/stable/api/main.html),
+[PDF Association technical requirements](https://pdfa.org/technical-side-and-requirements-of-pdfx).
+
+### Advisory production observations
+
+The partial checker now reports `productionMetrics` separately from the ten
+pass/fail groups. It records the largest explicit DeviceCMYK operator sum
+(not necessarily painted), largest encoded pixel sum for a bounded subset of
+unfiltered or single Flate-compressed 8-bit DeviceCMYK images with default
+decoding, no predictors and no masks, and
+minimum measured image-axis DPI across page/Form placements (including nested
+matrix transforms, repeated placements and page UserUnit). The image sample
+budget is one million pixels. Other compressed images, alternate color spaces,
+patterns, Type 3 glyphs, soft-mask and annotation rendering and complex RIP
+operations are not comprehensively measured. Skipped images and unsupported
+placements are counted; missing measurements remain null, not zero. The
+overprint declaration counts inspect /OP, /op and /OPM types and values, not
+actual plate interaction. All observations are advisory, not a RIP simulation,
+a global maximum TAC, a printer-specific DPI threshold or an ISO pass claim.
+The preview shows observations separately and reports incomplete samples.
+No fixed TAC or DPI threshold blocks delivery; printer requirements differ.
+
+### Printer-defined advisory profile and downloadable summary
+
+An optional named profile travels with the publication print settings and publisher profile. Each limit can be disabled independently (null): explicit vector CMYK sum, sampled image CMYK sum, minimum measured image-axis DPI, plus a warning for invalid overprint declarations. Results distinguish measured within limit, warning and not measured. They do not block delivery, certify the PDF or imply complete sampling. The profile does not change ink conversion or replace the existing explicit-swatch limit. The ZIP additionally contains printer-checks.json (thresholds and exact PDF digest) and print-validation.pdf (fixed English, one-page human-readable advisory summary, ordinary PDF, not PDF/X or a certificate). The PDF is also downloadable from the review. The detailed print-report.json remains authoritative. No new runtime PDF library or network service is required.
+
+### Ubuntu 24.04 tools-only installation and licensed callas bridge
+
+From a reviewed checkout in the root terminal:
+
+```bash
+bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --install
+bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --check
+```
+
+This installs python3-venv if needed, a separate virtual environment under
+/opt/omi-print/preflight, the pinned direct dependencies pikepdf 10.18.3 and
+Pillow 12.3.0 and root-owned executable launchers. All four application wheel dependencies (including lxml and packaging) are
+version- and SHA-256-locked for CPython 3.12 on Linux x86-64 and ARM64.
+The OS packages and Python bootstrap pip are managed by Ubuntu, not this lock. It refuses to
+overwrite an existing installation. No worker environment, API configuration,
+service restart, vendor binary, proprietary profile or license is installed.
+Use the printed partial launcher in the worker press.env after deploying the
+matching worker code and testing the actual sandbox.
+
+For the optional full validator, install and license the vendor CLI using
+the vendor's instructions, then obtain independent check-only full-standard
+profiles from the vendor or a qualified prepress specialist. The stock
+"Verify compliance with PDF/X-1a" profile is documented as checking the 2003
+edition, whereas OMI targets PDF/X-1a:2001; do not substitute that profile as
+evidence of exact 2001 conformance. The PDF/X-4 profile must likewise match the
+target, not PDF/X-4p or a conversion profile.
+
+Use scripts/callas-validator.example.json as a template for
+/etc/omi-pdf-worker/callas-validator.json. Pin the absolute binary and each
+profile to administrator-approved SHA-256 values, and record the exact
+whitespace-normalized output of pdfToolbox --version. The executable, config,
+profiles and their ancestors must be root-owned and not group/other writable;
+symlinks are refused. Keep vendor libraries, resources and licenses protected
+as well. The example deliberately contains no usable hashes and qualified=false.
+
+Before setting qualified=true, independently qualify the exact CLI version
+and exact profiles against known-conforming and known-nonconforming PDFs for
+each edition (including a wrong-edition specimen, a missing output intent,
+unembedded fonts and other standard-specific failures). Review that the
+profiles contain no fixups, no skip paths and all required checks. Record the
+specimen provenance, hashes, expected outcomes and actual vendor results.
+Repeat qualification on any vendor/profile update. No synthetic adapter test
+can establish this. The operator's approval is a trust boundary, not a proof
+generated by the bridge.
+
+After qualification, install the completed JSON file root-owned, readable by
+the isolated worker, and configure:
+
+```ini
+PRINT_PDFX_VALIDATOR_BIN=/opt/omi-print/preflight/bin/omi-callas-validator
+# Only after successful sandbox smoke testing:
+PRINT_PDFX_VALIDATION_POLICY=required
+```
+
+The bridge uses the documented callas profile return code 0 (no hits or
+fixups); even informational hits (1) are rejected conservatively. It also
+requires a fresh well-formed XML report, the approved version, matching hashes,
+no new PDF and an unchanged private input copy and original. It does not infer
+a verdict from an invented XML schema. The original XML report is temporary;
+the existing worker JSON stores the normalized vendor identity and PDF digest.
+A full raw vendor report archive would require a separate protocol extension.
+The CLI is given a filtered environment, runs within the existing isolated
+worker and must operate without network access. Verify licensing and resource
+access under the actual worker account; do not weaken sandboxing to make a
+license server work. The vendor process has a 100-second timeout, additionally
+bounded by the worker's existing per-stage and overall deadlines.
+
+Vendor references:
+- https://help.callassoftware.com/m/pdftoolbox/l/658832-results-return-codes-error-codes-and-reason-codes
+- https://help.callassoftware.com/a/660095-creating-a-report-using-profiles
+- https://help.callassoftware.com/m/pdftoolbox/l/1578544-predefined-profiles
+
+### Generated artifact qualification in CI
+
+The existing Debian press-production job retains its generated font/spot and
+printer-mark fixtures for both target standards. A separate Ubuntu 24.04 job
+installs the hash-locked independent checker and checks those exact PDFs,
+including the real Ghostscript output, not merely synthetic headers. Reports
+are uploaded as CI artifacts, including available failed reports; the job fails
+if any required generated specimen is missing or fails a partial check. This
+is still not independent full ISO certification or real-issue qualification.
