@@ -1,0 +1,19 @@
+# CPython 3.12, glibc Linux x86_64/aarch64 only.
+# SHA-256 values from the PyPI release-file details (2026-12-02).
+# https://pypi.org/project/pikepdf/10.18.3/
+# https://pypi.org/project/pillow/12.3.0/
+# https://pypi.org/project/lxml/6.2.1/
+# https://pypi.org/project/packaging/26.4/
+pikepdf==10.18.3 \
+    --hash=sha256:0ef30739c76ab41811dd2037e74766d440d4ae3de55416a540a2f8b9eaef8c22 \
+    --hash=sha256:b791944e554640f704cb41b835e35eb2d75d75408c674867184051bbf627e0ff
+Pillow==12.3.0 \
+    --hash=sha256:78cb2c6865a35ab8ff8b75fd122f6033b92a62c82801110e48ddd6c936a45d91 \
+    --hash=sha256:d9c7f76c0673154f044e9d78c8655fb4213f6ca31a836df48b40fe5d187717b9
+lxml==6.2.1 \
+    --hash=sha256:0871dd64bfd2e230a8ed6d05edcd94add024f8449f973a19dfec53708917ffc8 \
+    --hash=sha256:b9f181f15e04b7e06730c87d437a0b97fbc38d11c46ccf38fdf29af5185bdc7b \
+    --hash=sha256:dbddc40890ba9aa021709f81f74ece3af741cdcc49c2e385822c455695ad37d8 \
+    --hash=sha256:1bd7b07157545941773780dbf29556fa6ff6fb09c84fcf3338e3398c6a8c4e50
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
