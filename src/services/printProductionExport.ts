@@ -37,7 +37,10 @@ export function validatePressValidatorEvidence(report: PressOutputReport): void 
   const required = report.independentPdfXValidationRequired;
   const validator = report.validator;
   const identity = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= 120
-    && value === value.trim() && !/[\x00-\x1f\x7f]/.test(value);
+    && value === value.trim() && Array.from(value).every(character => {
+    const code = character.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  });
   if (required !== undefined && typeof required !== 'boolean') throw new Error('Invalid independent PDF/X validation evidence.');
   if (report.independentPdfXValidation === 'not-run') {
     if (required || validator !== undefined) throw new Error('Invalid independent PDF/X validation evidence.');

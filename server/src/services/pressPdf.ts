@@ -65,7 +65,7 @@ export function pressGhostscriptTimeoutMs(environment: NodeJS.ProcessEnv = proce
 /** Deployment policy only; never controlled by the document or request.
  * Default preserves existing installations. A configured validator always
  * fails closed, even in optional mode. */
-export function configuredPressValidator(environment: NodeJS.ProcessEnv = process.env): { required: boolean; executable?: string } {
+export function configuredPressValidator(environment: NodeJS.ProcessEnv = process.env): { required: boolean; executable: string | undefined } {
   const policy = environment.PRINT_PDFX_VALIDATION_POLICY ?? 'optional';
   if (policy !== 'optional' && policy !== 'required') throw new Error('Invalid PDF/X validation policy.');
   const executable = environment.PRINT_PDFX_VALIDATOR_BIN;
@@ -75,7 +75,10 @@ export function configuredPressValidator(environment: NodeJS.ProcessEnv = proces
 }
 
 const validatorIdentityField = z.string().min(1).max(120)
-  .refine(value => value === value.trim() && !/[\x00-\x1f\x7f]/.test(value), 'Invalid validator identity.');
+  .refine(value => value === value.trim() && Array.from(value).every(character => {
+    const code = character.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  }), 'Invalid validator identity.');
 
 class PressSubprocessExitError extends Error {
   constructor(readonly exitCode: number) { super('Press subprocess failed.'); }
