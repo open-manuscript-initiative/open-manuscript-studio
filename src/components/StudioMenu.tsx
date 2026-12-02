@@ -38,7 +38,7 @@ import { closeCurrentDocument } from '../app/documentLifecycle';
 import { useStudioStore } from '../app/useStudioStore';
 import { HeaderFormattingButton } from './HeaderFormattingPanel';
 import { translateCatalog, useTranslation } from '../i18n';
-import { getLocalFileLabels, getDesktopAtomicCopyLabels, type LocalFileLabels } from '../i18n/nativeStorageTranslations';
+import { getLocalFileLabels, getDesktopAtomicCopyLabels, getMobileVerifiedCopyLabels, type LocalFileLabels } from '../i18n/nativeStorageTranslations';
 import { getCloudStorageCopy } from '../i18n/cloudStorageTranslations';
 import { getPublicationProfileCopy } from '../i18n/publicationProfile';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
@@ -64,6 +64,8 @@ import {
   savePortableManuscriptCopy,
   isDesktopAtomicCopyAvailable,
   saveAtomicNewManuscriptCopy,
+  isMobileVerifiedCopyAvailable,
+  saveMobileVerifiedManuscriptCopy,
 } from '../services/nativeManuscriptFile';
 import type { OjsAssignmentLaunchContext } from '../services/ojsAssignmentApi';
 import { buildOmiContainer } from '../services/omiContainer';
@@ -386,6 +388,8 @@ function DocumentMenuView({
   const labels = getLocalFileLabels(locale, platform);
   const atomicCopyAvailable = isDesktopAtomicCopyAvailable();
   const atomicCopy = getDesktopAtomicCopyLabels(locale);
+  const mobileCopyAvailable = isMobileVerifiedCopyAvailable();
+  const mobileCopy = getMobileVerifiedCopyLabels(locale);
   const closeCopy = getCloseDocumentCopy(locale);
 
   async function openDocument(file?: File): Promise<void> {
@@ -468,6 +472,21 @@ function DocumentMenuView({
     }
   }
 
+  async function saveMobileCopy(): Promise<void> {
+    if (documentClosed || !mobileCopyAvailable) return;
+    setFileBusy('atomic');
+    setFileMessage('');
+    try {
+      checkpoint('manual');
+      const current = useStudioStore.getState().manuscript;
+      setFileMessage(await saveMobileVerifiedManuscriptCopy(current) ? mobileCopy.saved : labels.cancelled);
+    } catch (error) {
+      setFileMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFileBusy(null);
+    }
+  }
+
   async function savePortableCopy(): Promise<void> {
     if (documentClosed) return;
     setFileBusy('portable');
@@ -516,6 +535,13 @@ function DocumentMenuView({
     </button>
   ) : null;
 
+  const mobileCopyAction = mobileCopyAvailable ? (
+    <button type="button" className="studio-menu-secondary-action" disabled={fileBusy !== null || documentClosed}
+      title={mobileCopy.description} onClick={() => void saveMobileCopy()}>
+      <SaveAll size={16} aria-hidden="true" />{fileBusy === 'atomic' ? labels.saving : mobileCopy.label}
+    </button>
+  ) : null;
+
   const ownDeviceSaveCard = native && ownDevice ? (
     <div className="studio-tool-card">
       <div>
@@ -533,6 +559,7 @@ function DocumentMenuView({
           <SaveAll size={16} aria-hidden="true" />{labels.saveAs}
         </button>
         {atomicCopyAction}
+        {mobileCopyAction}
         {platform === 'android' ? (
           <button type="button" className="studio-menu-secondary-action" disabled={fileBusy !== null || documentClosed} onClick={() => void savePortableBackup()}>
             <SaveAll size={16} aria-hidden="true" />{fileBusy === 'backup' ? labels.backupSaving : labels.portableBackup}
@@ -554,6 +581,7 @@ function DocumentMenuView({
           <Usb size={16} aria-hidden="true" />{fileBusy === 'portable' ? labels.saving : labels.savePortable}
         </button>
         {atomicCopyAction}
+        {mobileCopyAction}
         <button type="button" className="studio-menu-secondary-action" disabled={fileBusy !== null || documentClosed} onClick={() => void savePortableBackup()}>
           <SaveAll size={16} aria-hidden="true" />{fileBusy === 'backup' ? labels.backupSaving : labels.portableBackup}
         </button>

@@ -233,3 +233,29 @@ file and symlink collisions, and parent substitution. The existing macOS
 desktop runner jobs execute these tests for the runner's host architecture;
 cross-built bundles alone are not runtime evidence. Actual installed
 application/picker and process-kill tests remain pending. Mobile unchanged.
+
+### Android/iOS: verified new provider copy (not atomic)
+
+A separate mobile action prepares valid portable JSON and checks its UTF-8
+size against the import limit before opening the OS save picker. A fresh
+random default name avoids reusing iOS placeholder names. Android uses
+ACTION_CREATE_DOCUMENT through Tauri and content://; iOS uses the Files
+picker and file://. The selected path must not be a known working path and
+must read as empty before any write, within the same-path queue. Unreadable
+or nonempty targets fail closed. After writing, exact content read-back is
+mandatory. The original working association is unchanged on success,
+failure and cancellation. iPadOS desktop-style user agents with multitouch
+are classified as mobile, not macOS.
+
+This is a provider-mediated verified copy, not atomic publication: the
+picker may itself create/export an empty placeholder (or offer replacement
+confirmation), and the provider may change data after the preflight or
+fail midway. Exact URI comparisons cannot detect all aliases. Read-back
+is not evidence of remote upload, cloud sync or power-loss durability.
+No automatic deletion, new generic scope, app-private persistent copy,
+or native provider atomicity claim. The user must select a new name, not
+confirm replacement of an existing document. Real Android SAF and iOS
+File Provider tests with local and cloud targets are still required.
+Mocked provider regressions cover bound/nonempty/unreadable targets,
+cancellation, unique names, iPadOS detection, verified copies and same-path
+queue collisions. English/Hungarian/German action text, English fallback.

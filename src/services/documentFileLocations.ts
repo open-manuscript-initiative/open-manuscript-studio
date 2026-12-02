@@ -13,5 +13,8 @@ export class DocumentFileLocations {
     if (location === null) this.locations.delete(manuscriptId);
     else this.locations.set(manuscriptId, { path: location, digest });
   }
+  hasPath(path: string): boolean {
+    return Array.from(this.locations.values()).some(binding => binding.path === path);
+  }
   clear(): void { this.locations.clear(); }
 }

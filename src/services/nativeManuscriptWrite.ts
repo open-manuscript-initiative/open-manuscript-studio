@@ -23,6 +23,7 @@ export function persistVerifiedNativeManuscript(
   serialized: string,
   io: NativeManuscriptIo,
   guard?: NativeWriteGuard,
+  newCopy?: { isUnbound(): boolean },
 ): Promise<string> {
   const preceding = pendingWrites.get(path) ?? Promise.resolve();
   const operation = preceding.catch(() => undefined).then(async () => {
@@ -38,6 +39,18 @@ export function persistVerifiedNativeManuscript(
       }
       if (!guard.isCurrent() || observed !== guard.binding.digest) {
         throw new Error('The existing manuscript changed outside this working session. Use Save As to save a separate copy.');
+      }
+    }
+    if (newCopy) {
+      if (!newCopy.isUnbound()) throw new Error('Choose a different destination, not an open working file.');
+      let empty: boolean;
+      try {
+        empty = (await io.readFile(path)).byteLength === 0;
+      } catch {
+        throw new Error('The new document could not be checked. No write was attempted.');
+      }
+      if (!empty || !newCopy.isUnbound()) {
+        throw new Error('The selected document is not empty or is already a working file. Choose a new destination.');
       }
     }
     await io.writeTextFile(path, serialized);

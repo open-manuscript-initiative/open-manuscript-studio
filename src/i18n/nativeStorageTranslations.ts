@@ -146,3 +146,24 @@ export function getDesktopAtomicCopyLabels(locale: string) {
     };
   }
 }
+
+/** Mobile provider read-back is not an atomic publication guarantee. */
+export function getMobileVerifiedCopyLabels(locale: string) {
+  switch (locale.toLowerCase().split(/[-_]/)[0]) {
+    case 'hu': return {
+      label: 'Ellenőrzött új példány',
+      description: 'Külön, üres dokumentumba mentés és visszaolvasás. A szolgáltató atomi mentése és tartós szinkronizálása nem garantált.',
+      saved: 'Az új példány tartalma visszaellenőrizve. A szolgáltató tartós szinkronizálása nem igazolt.',
+    };
+    case 'de': return {
+      label: 'Geprüfte neue Kopie',
+      description: 'In ein separates leeres Dokument schreiben und zurücklesen. Atomare Speicherung und dauerhafte Synchronisierung des Anbieters sind nicht garantiert.',
+      saved: 'Neue Kopie zurückgelesen und geprüft. Dauerhafte Synchronisierung des Anbieters nicht bestätigt.',
+    };
+    default: return {
+      label: 'Verified new copy',
+      description: 'Write to a separate empty document and read it back. Provider atomicity and durable synchronization are not guaranteed.',
+      saved: 'New copy read back and verified. Durable provider synchronization not confirmed.',
+    };
+  }
+}

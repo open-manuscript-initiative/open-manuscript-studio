@@ -7,6 +7,7 @@ import { isWordDocxPackage } from './androidOpenedDocumentType';
 import { prepareRegisteredOfficeImport } from './exchangeAdapters';
 import { persistVerifiedNativeManuscript } from './nativeManuscriptWrite';
 import { sha256Hex } from '../model/assets';
+import { MAX_OMI_IMPORT_BYTES } from './omiContainerImport';
 
 const DESKTOP_OMI_FILTERS = [
   {
@@ -48,6 +49,50 @@ export function isDesktopAtomicCopyAvailable(): boolean {
 export interface AtomicNewCopyReceipt {
   directorySynced: boolean;
   locationCurrent: boolean;
+}
+
+export function isMobileVerifiedCopyAvailable(): boolean {
+  const platform = getStudioPlatform();
+  return platform === 'android' || platform === 'ios';
+}
+
+/** Provider-mediated new copy, not an atomic filesystem transaction.
+ * Preflight the serialized document before opening the provider picker.
+ * A new path must be empty and not an active working file; the existing
+ * path association is never modified, even on failure or cancellation.
+ */
+export async function saveMobileVerifiedManuscriptCopy(manuscript: OmiManuscript): Promise<boolean> {
+  if (!isMobileVerifiedCopyAvailable()) return false;
+  const serialized = serializeOmiJson(manuscript);
+  if (serialized.length > MAX_OMI_IMPORT_BYTES
+    || new Blob([serialized]).size > MAX_OMI_IMPORT_BYTES) {
+    throw new Error('Manuscript exceeds the supported local import size limit.');
+  }
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
+  const android = getStudioPlatform() === 'android';
+  // The iOS plugin creates/exports a placeholder using the requested name.
+  // Never reuse a previous placeholder name, including after cancellation.
+  const defaultPath = 'manuscript-copy-' + crypto.randomUUID() + '.omi.json';
+  let selected: string | null;
+  try {
+    selected = await save({
+      defaultPath,
+      filters: android ? ANDROID_SAVE_FILTERS : DESKTOP_OMI_FILTERS,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === 'File picker cancelled') return false;
+    throw error;
+  }
+  if (!selected) return false;
+  if (android ? !selected.startsWith('content://') : !selected.startsWith('file://')) {
+    throw new Error('The selected destination is not a supported mobile document-provider URI.');
+  }
+  await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile }, undefined, {
+    isUnbound: () => !fileLocations.hasPath(selected),
+  });
+  return true;
 }
 
 /** One-off new copy; Rust owns the picker and never accepts a destination from JS. */

@@ -9,7 +9,9 @@ let pickerOptions: unknown;
 const saved: Array<{ path: string; raw: string }> = [];
 const written = new Map<string, string>();
 let corruptNextRead = false;
-mock.module('@tauri-apps/plugin-dialog', { namedExports: { open: async (options: unknown) => { pickerOptions = options; return selected; }, save: async () => selected } });
+let savePickerError: string | null = null;
+let savePickerOptions: unknown;
+mock.module('@tauri-apps/plugin-dialog', { namedExports: { open: async (options: unknown) => { pickerOptions = options; return selected; }, save: async (options: unknown) => { savePickerOptions = options; if (savePickerError) throw savePickerError; return selected; } } });
 mock.module('@tauri-apps/plugin-fs', { namedExports: {
   readFile: async (path: string) => {
     if (corruptNextRead) { corruptNextRead = false; return Uint8Array.of(0xff); }
@@ -17,7 +19,7 @@ mock.module('@tauri-apps/plugin-fs', { namedExports: {
   },
   writeTextFile: async (path: string, raw: string) => { saved.push({ path, raw }); written.set(path, raw); },
 } });
-const { openLocalManuscript, saveLocalManuscript, saveLocalManuscriptAs, savePortableManuscriptCopy, clearCurrentManuscriptFilePath, getCurrentManuscriptFilePath, isDesktopAtomicCopyAvailable } = await import('../src/services/nativeManuscriptFile.ts');
+const { openLocalManuscript, saveLocalManuscript, saveLocalManuscriptAs, savePortableManuscriptCopy, clearCurrentManuscriptFilePath, getCurrentManuscriptFilePath, isDesktopAtomicCopyAvailable, isMobileVerifiedCopyAvailable, saveMobileVerifiedManuscriptCopy } = await import('../src/services/nativeManuscriptFile.ts');
 test('actual native IO saves the selected manuscript to its own path after another file opens', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
@@ -226,4 +228,81 @@ test('atomic new copy is offered only for installed supported desktops, not mobi
     if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
     if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
   }
+});
+
+test('mobile new-copy path is checked before writes, verified and never becomes the working path', async () => {
+  const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+    Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Android' }, configurable: true });
+    clearCurrentManuscriptFilePath();
+    selected = 'content://synthetic/working';
+    written.set(selected, serializeOmiJson(a));
+    await openLocalManuscript();
+    let before = saved.length;
+    await assert.rejects(saveMobileVerifiedManuscriptCopy(a), /different destination/);
+    assert.equal(saved.length, before);
+    selected = 'content://synthetic/existing';
+    written.set(selected, 'existing content');
+    await assert.rejects(saveMobileVerifiedManuscriptCopy(a), /not empty/);
+    assert.equal(saved.length, before);
+    selected = 'content://synthetic/new';
+    written.set(selected, '');
+    assert.equal(await saveMobileVerifiedManuscriptCopy(a), true);
+    assert.equal(written.get(selected), serializeOmiJson(a));
+    assert.equal(getCurrentManuscriptFilePath(a.id), 'content://synthetic/working');
+    const first = (savePickerOptions as { defaultPath: string }).defaultPath;
+    selected = 'content://synthetic/new-second';
+    written.set(selected, '');
+    assert.equal(await saveMobileVerifiedManuscriptCopy(a), true);
+    assert.notEqual((savePickerOptions as { defaultPath: string }).defaultPath, first);
+    before = saved.length;
+    savePickerError = 'File picker cancelled';
+    assert.equal(await saveMobileVerifiedManuscriptCopy(a), false);
+    assert.equal(saved.length, before);
+    savePickerError = null;
+    Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Macintosh', maxTouchPoints: 5 }, configurable: true });
+    assert.equal(isMobileVerifiedCopyAvailable(), true);
+    assert.equal(isDesktopAtomicCopyAvailable(), false);
+    selected = 'file:///synthetic/ios-copy.omi.json';
+    written.set(selected, '');
+    assert.equal(await saveMobileVerifiedManuscriptCopy(a), true);
+    assert.equal(getCurrentManuscriptFilePath(a.id), 'content://synthetic/working');
+  } finally {
+    clearCurrentManuscriptFilePath();
+    savePickerError = null;
+    if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+    if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+test('new-copy guard refuses unreadable or populated provider targets before write', async () => {
+  let writes = 0;
+  const writeTextFile = async () => { writes++; };
+  const guard = { isUnbound: () => true };
+  await assert.rejects(persistVerifiedNativeManuscript('new-unreadable', 'candidate', {
+    writeTextFile, async readFile() { throw new Error('provider read denied'); },
+  }, undefined, guard), /No write was attempted/);
+  await assert.rejects(persistVerifiedNativeManuscript('new-populated', 'candidate', {
+    writeTextFile, async readFile() { return new TextEncoder().encode('prior'); },
+  }, undefined, guard), /not empty/);
+  assert.equal(writes, 0);
+});
+
+test('queued new-copy writes to the same provider path cannot overwrite the first verified copy', async () => {
+  let current = '';
+  let writes = 0;
+  const io = {
+    async writeTextFile(_path: string, value: string) { writes++; current = value; },
+    async readFile() { return new TextEncoder().encode(current); },
+  };
+  const guard = { isUnbound: () => true };
+  const first = persistVerifiedNativeManuscript('same-provider-new', 'first', io, undefined, guard);
+  const second = persistVerifiedNativeManuscript('same-provider-new', 'second', io, undefined, guard);
+  const results = await Promise.allSettled([first, second]);
+  assert.equal(results[0]!.status, 'fulfilled');
+  assert.equal(results[1]!.status, 'rejected');
+  assert.equal(writes, 1);
+  assert.equal(current, 'first');
 });
