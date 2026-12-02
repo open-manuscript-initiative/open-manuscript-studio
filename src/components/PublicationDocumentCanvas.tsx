@@ -7,6 +7,7 @@ import { placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumb
 import { getStudyRootSectionId, partitionManuscriptStudies } from '../model/sectionStructure';
 import { stageMoveSectionToSibling } from '../app/sectionActions';
 import { arrangePublicationSheets, publicationFirstPageNumber, type PublicationSheetPosition } from '../model/publicationSpreads';
+import { createPublicationVisiblePageIndex, groupPublicationItemsByKey } from '../model/publicationSpreads';
 import { createPublicationPageStyleResolver, PUBLICATION_BODY_START, publicationPageStyles, publicationSectionLayoutKey } from '../model/publicationPageStyles';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
@@ -289,9 +290,11 @@ export function PublicationDocumentCanvas({
   const styledSheetLayout = useMemo(() => {
     const pages = [];
     const seenHeaders = new Set<string | undefined>();
+    // Keep first-match semantics even for repeated page indices.
+    const insertedByIndex = groupPublicationItemsByKey(pagination.insertedPages ?? [], item => item.pageIndex);
     for (let index = 0; index < pageCount; index += 1) {
       const sectionId = pagination.pageSectionIds?.[index];
-      const insertedPage = pagination.insertedPages?.find((item) => item.pageIndex === index);
+      const insertedPage = insertedByIndex.get(index)?.[0];
       const insertedStyleId = insertedPage ? insertedPage.styleId ?? '' : undefined;
       const resolved = preparedPageStyles.resolve(index, sectionId, insertedStyleId);
       const geometry = canvasPageGeometry(resolved, scale);
@@ -303,6 +306,7 @@ export function PublicationDocumentCanvas({
     return { ...arranged, pages: pages.map((page, index) => ({ ...page, ...arranged.pages[index]! })) };
   }, [preparedPageStyles, pagination.pageSectionIds, pagination.insertedPages, pageCount, scale, pageGap, facingPages]);
   const styledPages = styledSheetLayout.pages;
+  const visiblePageIndex = useMemo(() => createPublicationVisiblePageIndex(styledPages), [styledPages]);
   const fitWarningCss = viewMode === 'print' ? (pagination.sectionWarnings ?? []).map((warning) =>
     `#${canvasId} :is(h1,h2,h3,h4,h5,h6)[data-section-id=${cssStringLiteral(warning.sectionId)}]{position:relative}#${canvasId} :is(h1,h2,h3,h4,h5,h6)[data-section-id=${cssStringLiteral(warning.sectionId)}]::after{content:"⚠";position:absolute;right:100%;top:0;margin-right:.35em;color:#b45309;font:14px sans-serif;pointer-events:none}`,
   ).join('\n') : '';
@@ -473,11 +477,8 @@ export function PublicationDocumentCanvas({
         const paperTop = paperRect.top - stageRect.top + stage.scrollTop;
         const viewportTop = stage.scrollTop - paperTop;
         const overscan = Math.max(stage.clientHeight * 1.5, pageStride * 2);
-        const first = styledPages.findIndex((page) => page.top + page.height >= viewportTop - overscan);
-        const start = first < 0 ? Math.max(0, pageCount - 1) : first;
-        const end = Math.min(
-          pageCount,
-          styledPages.filter((page) => page.top <= viewportTop + stage.clientHeight + overscan).length + 1,
+        const { start, end } = visiblePageIndex.range(
+          viewportTop - overscan, viewportTop + stage.clientHeight + overscan,
         );
         setVisiblePageRange((current) => (
           current.start === start && current.end === end
@@ -493,7 +494,7 @@ export function PublicationDocumentCanvas({
       stage.removeEventListener('scroll', updateVisiblePages);
       cancelAnimationFrame(frame);
     };
-  }, [active, pageCount, pageStride, styledPages, viewMode]);
+  }, [active, pageCount, pageStride, visiblePageIndex, viewMode]);
 
   useLayoutEffect(() => {
     // Disconnect observers and cancel queued/worker pagination while the cover
@@ -613,7 +614,12 @@ export function PublicationDocumentCanvas({
         measureBlocksChunk();
       };
 
-      const corrections = publicationCorrections;
+      // Index the immutable inputs once per measurement pass instead of
+      // scanning every correction and insertion for every flow block.
+      const correctionsByBlock = groupPublicationItemsByKey(publicationCorrections, item => item.targetBlockId);
+      const insertions = style.pageStyles?.insertions;
+      const beforeByBlock = groupPublicationItemsByKey(insertions ?? [], item => item.beforeBlockId);
+      const afterByBlock = groupPublicationItemsByKey(insertions ?? [], item => item.afterBlockId);
       const measuredBlocks: PublicationFlowBlock[] = [];
       let flowIndex = 0;
       let existingFlowBreakHeight = 0;
@@ -634,10 +640,8 @@ export function PublicationDocumentCanvas({
           while (flowIndex < flow.length
             && (flowIndex === 0 || performance.now() - startedAt < 8)) {
             const { element } = flow[flowIndex]!;
-            const blockId = publicationFlowBlockId(element) ?? '';
-            const blockCorrections = corrections.filter(
-              (correction) => correction.targetBlockId === blockId,
-            );
+            const flowBlockId = publicationFlowBlockId(element);
+            const blockCorrections = correctionsByBlock.get(flowBlockId ?? '') ?? [];
             const table = element.querySelector<HTMLTableElement>('.omi-visual-block--table .omi-table-editor');
             const elementRect = element.getBoundingClientRect();
             const tableHeight = elementRect.height - publicationFlowBreakHeight(element);
@@ -704,8 +708,9 @@ export function PublicationDocumentCanvas({
                 || blockCorrections.some((item) => item.kind === 'keep-together'),
               keepSectionTogether: keepRule?.keepTogether,
               keepSectionId: keepRule?.keepTogether ? keepRule.sectionId : undefined,
-              insertedPagesBefore: (publicationFlowBlockId(element) || element.classList.contains('publication-document-front-matter')) ? style.pageStyles?.insertions?.filter((item) => item.beforeBlockId === (publicationFlowBlockId(element) ?? PUBLICATION_BODY_START)) : undefined,
-              insertedPagesAfter: publicationFlowBlockId(element) ? style.pageStyles?.insertions?.filter((item) => item.afterBlockId === publicationFlowBlockId(element)) : undefined,
+              insertedPagesBefore: insertions && (flowBlockId || element.classList.contains('publication-document-front-matter'))
+                ? beforeByBlock.get(flowBlockId ?? PUBLICATION_BODY_START) ?? [] : undefined,
+              insertedPagesAfter: insertions && flowBlockId ? afterByBlock.get(flowBlockId) ?? [] : undefined,
               forcePageBreakBefore: blockCorrections.some((item) => item.kind === 'page-break-before')
                 || Boolean(element.dataset.sectionId && element.dataset.sectionId !== flow[flowIndex - 1]?.element.dataset.sectionId
                   && preparedPageStyles.rules(element.dataset.sectionId).some((rule) => rule.sectionId === element.dataset.sectionId && (rule.startNewPage || rule.styleId || rule.runningHeaders))),

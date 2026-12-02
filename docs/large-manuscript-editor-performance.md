@@ -300,3 +300,21 @@ server rendering time or all long-document editor costs. No measured latency,
 peak RSS or device speedup is claimed. Next: use the existing publication
 performance harness and a real long issue to identify pagination, editor
 projection and import hotspots.
+
+### Phase 4 — indexed pagination inputs and visible sheet ranges (2026-12-02)
+
+The existing incremental paginator, worker and line-measurement caches
+remain unchanged. Each DOM measurement pass indexes publication corrections
+and page insertions by block ID once; styled-sheet assembly indexes inserted
+pages by page number. Original item order, absent anchors and first-match
+semantics are preserved. The scroll handler uses an index of sorted sheet
+tops and prefix maximum bottoms to find the original overscanned visible
+range in logarithmic time, including unequal facing-page heights. Unexpected
+unordered/non-finite geometry falls back to the original scan. The index is
+recreated only when the sheet arrangement changes.
+
+Equivalence tests compare against the original scans on 1,000 mixed-height
+single/facing sheets, repeated tops, empty and unordered geometry and verify
+stable grouped input order. This removes repeated searches, not all DOM
+measurement, and does not change page breaks, notes or editable DOM mounting.
+Actual latency and memory measurements remain pending.

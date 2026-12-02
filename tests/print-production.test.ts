@@ -139,9 +139,9 @@ test('press source invalidation avoids full-state hashing outside active review'
   const { createBlankManuscript } = await import('../src/document/createBlankManuscript.ts');
   const { pressPreviewSourceKey, hasActivePressSourceChanged } = await import('../src/services/printProductionPreview.ts');
   const source = createBlankManuscript({title:'Original'});
-  const invalid = {...source, extensions:{...source.extensions, 'test:invalid':{number:NaN}}};
+  const invalid = {...source, extensions:{...source.extensions, 'test:invalid':{number:1n}}};
   assert.equal(hasActivePressSourceChanged(null, invalid, source), false);
-  assert.throws(() => pressPreviewSourceKey(invalid), /non-finite/);
+  assert.throws(() => pressPreviewSourceKey(invalid), /BigInt/);
   const key = pressPreviewSourceKey(source);
   assert.equal(hasActivePressSourceChanged(key, structuredClone(source), source), false);
   assert.equal(hasActivePressSourceChanged(key, {...source,title:'Changed'}, source), true);

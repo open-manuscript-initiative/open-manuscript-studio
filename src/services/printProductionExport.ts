@@ -71,7 +71,7 @@ export async function decodePressPdfBase64(value: string, signal?: AbortSignal):
     const decoded = atob(chunk);
     for (let index = 0; index < decoded.length; index++) output[written++] = decoded.charCodeAt(index);
     if ((offset + chunkSize) % (4 * 1024 * 1024) === 0 && offset + chunkSize < value.length) {
-      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      await new Promise<void>(resolve => { setTimeout(resolve, 0); });
     }
   }
   signal?.throwIfAborted();
