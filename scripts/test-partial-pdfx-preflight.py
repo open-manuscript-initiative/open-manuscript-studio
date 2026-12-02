@@ -53,7 +53,7 @@ class PartialPreflightTests(unittest.TestCase):
                 state = pikepdf.Dictionary(ca=0.5 if defect == "alpha" else 1.5)
                 page.obj.Resources = pikepdf.Dictionary(ExtGState=pikepdf.Dictionary(GS=state))
                 page.obj.Contents = pdf.make_stream(b"/GS gs 10 10 20 20 re f")
-            if defect == "metrics":
+            if defect in ("metrics", "metrics-flate"):
                 image = pdf.make_stream(bytes([255, 255, 128, 0] * 4))
                 image.Type = pikepdf.Name("/XObject")
                 image.Subtype = pikepdf.Name("/Image")
@@ -124,6 +124,12 @@ class PartialPreflightTests(unittest.TestCase):
         self.assertAlmostEqual(m["maxSampledCmykPercent"], 250.196, places=3)
         self.assertEqual(m["overprintStateCount"], 1)
         self.assertEqual(m["invalidOverprintStateCount"], 0)
+
+    def test_flate_production_observations(self):
+        value = self.run_check(self.fixture(defect="metrics-flate"), "pdfx-4", 0)
+        m = value["productionMetrics"]
+        self.assertEqual(m["sampledCmykImageCount"], 1)
+        self.assertAlmostEqual(m["maxSampledCmykPercent"], 250.196, places=3)
 
     def test_wrong_profile(self):
         self.run_check(self.fixture(), "pdfx-1a", 1, "identification")
