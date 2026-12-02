@@ -318,3 +318,26 @@ single/facing sheets, repeated tops, empty and unordered geometry and verify
 stable grouped input order. This removes repeated searches, not all DOM
 measurement, and does not change page breaks, notes or editable DOM mounting.
 Actual latency and memory measurements remain pending.
+
+### Phase 4 — bounded citation history and note measurement
+
+The live publication note cache now stores only preceding citation targets
+that also occur in that note, rather than a copy of every target previously
+seen in the document. Membership alone selects first/subsequent citation
+style, and the renderer retains rich-body citation order and repeated
+citations. Unrelated earlier citations no longer invalidate later cached
+bodies. The common style/locale context is serialized once per note pass.
+This removes potentially quadratic citation-history copying; it does not
+change note numbering, citation formatting or the bibliographic source.
+The note line lookup stops at the first zero-distance match, preserving
+the former closest-line and tie rules. Width changes to the hidden note
+measurement container invalidate the cached heights even if DOM identities
+are unchanged. Existing mutation and font invalidation remain in place.
+
+Regression tests compare full-history and note-local rendering for legacy
+and rich notes, different citation styles and repeated citations. A 5,000
+target test forbids history enumeration and counts only note-local lookups.
+Line ownership tests cover overlapping and unordered boxes, boundaries and
+long line arrays. Also consolidate the duplicate publicationSpreads import
+that failed the preceding CI lint run. No measured device speedup or
+physical-device acceptance is claimed.

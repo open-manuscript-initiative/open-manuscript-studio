@@ -6,13 +6,12 @@ import { createPortal } from 'react-dom';
 import { placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumbnailBoundaries, type PublicationBodyPageThumbnail } from '../model/publicationPageNavigation';
 import { getStudyRootSectionId, partitionManuscriptStudies } from '../model/sectionStructure';
 import { stageMoveSectionToSibling } from '../app/sectionActions';
-import { arrangePublicationSheets, publicationFirstPageNumber, type PublicationSheetPosition } from '../model/publicationSpreads';
-import { createPublicationVisiblePageIndex, groupPublicationItemsByKey } from '../model/publicationSpreads';
+import { arrangePublicationSheets, publicationFirstPageNumber, createPublicationVisiblePageIndex, groupPublicationItemsByKey, type PublicationSheetPosition } from '../model/publicationSpreads';
 import { createPublicationPageStyleResolver, PUBLICATION_BODY_START, publicationPageStyles, publicationSectionLayoutKey } from '../model/publicationPageStyles';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
 import type { PublicationLayoutIssue, PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
-import { renderPublicationNoteBody, type PublicationNoteBody } from '../services/publicationNoteBody';
+import { renderPublicationNoteBody, publicationNotePriorTargets, type PublicationNoteBody } from '../services/publicationNoteBody';
 import { PublicationPreviewContext, usePublicationPreview } from './PublicationPreviewContext';
 import type { JSONContent } from '@tiptap/core';
 import { createTextProjectionCache, editorMemoryPool } from '../model/derivedMemoryCache';
@@ -400,18 +399,20 @@ export function PublicationDocumentCanvas({
     const cache = noteBodyCacheRef.current;
     const activeIds = new Set<string>();
     const previousTargets = new Set<string>();
+    const citationContext = JSON.stringify([citationRules, noteLocale]);
     const occurrences = manuscriptSections.flatMap((section) => section.blocks.flatMap((block) =>
       noteAnchorCacheRef.current.get(block.id)?.occurrences ?? [],
     ));
     const result = sortNotesByDocumentOrder({ sections: manuscriptSections, annotations: manuscriptAnnotations }, occurrences)
       .map((annotation, index) => {
         activeIds.add(annotation.id);
+        const priorTargets = publicationNotePriorTargets(annotation, previousTargets);
         const key = JSON.stringify([annotation.body, annotation.bodyContent, annotation.noteCitations,
-          citationRules, noteLocale, [...previousTargets]]);
+          citationContext, priorTargets]);
         const cached = cache.get(annotation.id);
         const body = cached?.key === key && cached.records === records ? cached.body : renderPublicationNoteBody(
           annotation, records, citationRules.noteFirstStyle ?? citationRules.style, noteLocale,
-          { subsequentStyle: citationRules.noteSubsequentStyle, previouslyCitedTargets: [...previousTargets] },
+          { subsequentStyle: citationRules.noteSubsequentStyle, previouslyCitedTargets: priorTargets },
         );
         for (const citation of annotation.noteCitations ?? []) previousTargets.add(citation.target);
         cache.set(annotation.id, { key, records, body });
@@ -949,6 +950,11 @@ export function PublicationDocumentCanvas({
             // A re-observed or unchanged geometry is not a new layout edit.
             if (previous && Math.abs(width - previous.width) < 0.01
               && Math.abs(height - previous.height) < 0.01) continue;
+            // A width change can redistribute note line breaks even when
+            // individual DOM nodes retain identity. Height-only changes are
+            // handled by note mutations and font invalidation.
+            if (entry.target === noteMeasureRef.current
+              && (!previous || Math.abs(width - previous.width) >= 0.01)) measuredNotes = new WeakMap();
             if (observedMedia.has(entry.target)) {
               const block = entry.target.closest<HTMLElement>('[data-block-id]');
               if (block) dirtyBlocks.add(block);

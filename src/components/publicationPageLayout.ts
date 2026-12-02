@@ -725,9 +725,19 @@ export function findPublicationNoteLine(
   const distance = (line: PublicationFlowLine) => Math.max(
     line.top - markerBottom, markerBottom - line.top - line.height, 0,
   );
-  return lines.reduce<PublicationFlowLine | undefined>((nearest, line) => (
-    !nearest || distance(line) < distance(nearest) ? line : nearest
-  ), undefined);
+  let nearest: PublicationFlowLine | undefined;
+  let nearestDistance = Infinity;
+  for (const line of lines) {
+    const currentDistance = distance(line);
+    if (!nearest || currentDistance < nearestDistance) {
+      nearest = line;
+      nearestDistance = currentDistance;
+      // Zero is the minimum possible distance. Preserve the first match
+      // when boxes overlap or a marker lies exactly on a shared edge.
+      if (nearestDistance === 0) break;
+    }
+  }
+  return nearest;
 }
 
 /**

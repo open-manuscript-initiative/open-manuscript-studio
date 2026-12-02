@@ -38,3 +38,17 @@ test('empty lines and markers outside or between measured ranges have bounded fa
   assert.strictEqual(findPublicationNoteLine(lines, 70), lines[1]);
   assert.strictEqual(findPublicationNoteLine(lines, 35), lines[1]);
 });
+
+test('early note-line matching preserves original closest-line and tie rules', () => {
+  const cases: PublicationFlowLine[][] = [
+    Array.from({length:2000},(_,i)=>({textOffset:i*10,top:i*17.25,height:18})),
+    [{textOffset:0,top:40,height:20},{textOffset:1,top:10,height:20},{textOffset:2,top:20,height:30}],
+    [{textOffset:0,top:0,height:10},{textOffset:1,top:10,height:10}],
+    [],
+  ];
+  for (const lines of cases) for (const markerBottom of [-1,0,10,20,30,40,50,100.5,999.5,5000,35000,NaN]) {
+    const distance=(line:PublicationFlowLine)=>Math.max(line.top-markerBottom,markerBottom-line.top-line.height,0);
+    const expected=lines.reduce<PublicationFlowLine|undefined>((nearest,line)=>!nearest||distance(line)<distance(nearest)?line:nearest,undefined);
+    assert.strictEqual(findPublicationNoteLine(lines,markerBottom),expected);
+  }
+});
