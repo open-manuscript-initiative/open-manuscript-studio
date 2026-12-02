@@ -83,6 +83,20 @@ export function configuredPartialPressPreflight(environment: NodeJS.ProcessEnv =
   if (executable && executable === environment.PRINT_PDFX_VALIDATOR_BIN) throw new Error('Partial preflight and full validator must be separate executables.');
   return executable;
 }
+const observedCount = z.number().int().min(0).max(1_000_000);
+const observedCmyk = z.number().min(0).max(400).nullable();
+const productionMetricsSchema = z.object({
+  scope: z.literal('observations'), status: z.enum(['sampled', 'incomplete']),
+  vectorCmykOperatorCount: observedCount, maxExplicitVectorCmykPercent: observedCmyk,
+  imagePlacementCount: observedCount, minImageAxisDpi: z.number().min(0).max(1e9).nullable(),
+  sampledCmykImageCount: observedCount, maxSampledCmykPercent: observedCmyk,
+  unsampledImageCount: observedCount, unsupportedPlacementCount: observedCount,
+  overprintStateCount: observedCount, invalidOverprintStateCount: observedCount,
+}).strict().refine(m => m.invalidOverprintStateCount <= m.overprintStateCount
+  && (m.vectorCmykOperatorCount === 0) === (m.maxExplicitVectorCmykPercent === null)
+  && (m.imagePlacementCount === 0) === (m.minImageAxisDpi === null)
+  && (m.sampledCmykImageCount === 0) === (m.maxSampledCmykPercent === null)
+  && (m.status === 'incomplete' || (!m.unsampledImageCount && !m.unsupportedPlacementCount)));
 const partialCheckNames = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments', 'icc-transform', 'color-spaces', 'transparency'] as const;
 const validatorIdentityField = z.string().min(1).max(120)
   .refine(value => value === value.trim() && Array.from(value).every(character => {
@@ -198,7 +212,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       partialPreflight = z.object({
         protocol: z.literal('omi-partial-preflight/1'), scope: z.literal('partial'),
         standard: z.literal(s.standard), sha256: z.literal(pdfDigest), engine: z.literal('pikepdf'),
-        version: validatorIdentityField, status: z.literal('passed'), checks,
+        version: validatorIdentityField, status: z.literal('passed'), checks, productionMetrics: productionMetricsSchema,
       }).strict().parse(JSON.parse((await boundedFile(join(directory, 'partial-preflight.json'), 8192)).toString()));
       if (await hashBoundedPressFile(join(directory, 'press.pdf'), MAX_PRESS_PDF) !== pdfDigest) throw new Error('Partial preflight modified the reviewed PDF.');
     }
