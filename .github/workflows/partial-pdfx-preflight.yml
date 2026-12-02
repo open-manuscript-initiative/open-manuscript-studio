@@ -41,3 +41,17 @@ jobs:
         run: python scripts/test-callas-pdfx-validator.py
       - name: Check installer syntax
         run: bash -n scripts/prepare-pdfx-preflight-ubuntu2404.sh
+  ubuntu-install-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools into isolated prefix
+        run: sudo bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --install
+      - name: Check installed launchers as unprivileged user
+        run: bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --check
+      - name: Exercise installed Python environment
+        run: |
+          sudo apt-get install -y --no-install-recommends ghostscript
+          /opt/omi-print/preflight/venv/bin/python scripts/test-partial-pdfx-preflight.py
+          /usr/bin/python3 scripts/test-callas-pdfx-validator.py
