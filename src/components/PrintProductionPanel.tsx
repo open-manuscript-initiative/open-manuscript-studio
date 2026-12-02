@@ -347,7 +347,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>
         <tbody>{review.result.report.pages.map((page,i) => <tr key={i}><td>{i+1}</td><td>{page.trimMm.join(' × ')} mm</td><td>{page.bleedMm} mm</td><td>{page.mediaMm ? page.mediaMm.join(' × ') + ' mm' : '—'}</td></tr>)}</tbody>
       </table></div></details>
-      <p>{c.contents}: <code>publication.pdf</code>, <code>print-report.json</code>, <code>print-job.json</code>, <code>print-job.txt</code>, <code>README.txt</code></p>
+      <p>{c.contents}: <code>publication.pdf</code>, <code>print-report.json</code>, <code>print-validation.pdf</code>, <code>printer-checks.json</code>, <code>print-job.json</code>, <code>print-job.txt</code>, <code>README.txt</code></p>
       <h5>{c.screening}</h5>
       <p>{({ 'printer-default': c.screenDefault, am: c.screenAm, fm: c.screenFm, hybrid: c.screenHybrid })[review.result.jobTicket.screening.requested.method]}</p>
       {reviewScreen && <dl className="print-production-summary">
@@ -358,7 +358,12 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       </dl>}
       <p className="studio-settings-hint">{c.screeningHelp}</p>
       <details><summary>{c.jobInstructions}</summary><pre>{JSON.stringify(review.result.jobTicket, null, 2)}</pre></details>
-      <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
+      <button type="button" onClick={() => {
+         const url = URL.createObjectURL(review.result.validationPdf);
+         const link = document.createElement('a'); link.href = url; link.download = 'print-validation.pdf';
+         document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
+       }}>{c.validationPdf}</button>
+       <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
       <p className="studio-settings-hint">{c.validation}</p>
         </div>
       </details>
