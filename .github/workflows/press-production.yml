@@ -60,11 +60,13 @@ jobs:
         run: |
           set -e
           mkdir -p reports
+          failed=0
           for standard in pdfx-4 pdfx-1a; do
             for kind in specimen marks; do
-              python scripts/partial-pdfx-preflight.py "$standard" "generated-press-specimens/$kind-$standard.pdf" "reports/$kind-$standard.json"
+              python scripts/partial-pdfx-preflight.py "$standard" "generated-press-specimens/$kind-$standard.pdf" "reports/$kind-$standard.json" || failed=1
             done
           done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
