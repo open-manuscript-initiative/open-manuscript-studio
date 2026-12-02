@@ -430,8 +430,9 @@ bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --check
 
 This installs python3-venv if needed, a separate virtual environment under
 /opt/omi-print/preflight, the pinned direct dependencies pikepdf 10.18.3 and
-Pillow 12.3.0 and root-owned executable launchers. It records transitive
-dependency versions, but is not a hash-locked dependency build. It refuses to
+Pillow 12.3.0 and root-owned executable launchers. All four application wheel dependencies (including lxml and packaging) are
+version- and SHA-256-locked for CPython 3.12 on Linux x86-64 and ARM64.
+The OS packages and Python bootstrap pip are managed by Ubuntu, not this lock. It refuses to
 overwrite an existing installation. No worker environment, API configuration,
 service restart, vendor binary, proprietary profile or license is installed.
 Use the printed partial launcher in the worker press.env after deploying the
