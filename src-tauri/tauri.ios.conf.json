@@ -4,7 +4,7 @@
   "bundle": {
     "iOS": {
       "minimumSystemVersion": "14.0",
-      "bundleVersion": "31",
+      "bundleVersion": "32",
       "infoPlist": "Info.ios.plist"
     }
   }
