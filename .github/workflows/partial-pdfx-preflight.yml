@@ -9,6 +9,7 @@ on:
       - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
       - 'scripts/test-callas-pdfx-validator.py'
       - 'scripts/callas-pdfx-validator.py'
+      - 'scripts/acceptance/press-validation-live-smoke.mjs'
       - '.github/workflows/partial-pdfx-preflight.yml'
   push:
     branches: [main]
@@ -20,6 +21,7 @@ on:
       - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
       - 'scripts/test-callas-pdfx-validator.py'
       - 'scripts/callas-pdfx-validator.py'
+      - 'scripts/acceptance/press-validation-live-smoke.mjs'
       - '.github/workflows/partial-pdfx-preflight.yml'
   workflow_dispatch:
 permissions:
@@ -42,6 +44,11 @@ jobs:
         run: python scripts/test-partial-pdfx-preflight.py
       - name: Test full-validator bridge contract (synthetic only)
         run: python scripts/test-callas-pdfx-validator.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test live smoke evidence contract (no service contacted)
+        run: node scripts/acceptance/press-validation-live-smoke.mjs --self-test
       - name: Check installer syntax
         run: bash -n scripts/prepare-pdfx-preflight-ubuntu2404.sh
   ubuntu-install-smoke:
