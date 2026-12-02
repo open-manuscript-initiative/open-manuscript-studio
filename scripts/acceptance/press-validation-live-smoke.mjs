@@ -9,7 +9,7 @@ const socketPath = '/run/omi-pdf-worker.sock';
 const checks = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments', 'icc-transform', 'color-spaces', 'transparency'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const isHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const identity = value => typeof value === 'string' && value.length > 0 && value.length <= 120 && value.trim() === value && !/[\x00-\x1f\x7f]/.test(value);
+const identity = value => typeof value === 'string' && value.length > 0 && value.length <= 120 && value.trim() === value && Array.from(value).every(character => { const code = character.charCodeAt(0); return code >= 32 && code !== 127; });
 
 function options(args) {
   const values = new Map();
@@ -128,6 +128,8 @@ function selfTest() {
   assert.throws(()=>verify(bytes({...valid,validator:{...valid.validator,sha256:'0'.repeat(64)}}),required));
   assert.throws(()=>verify(bytes({...valid,independentPdfXValidationRequired:false}),required));
   assert.throws(()=>verify(bytes(report),required));
+  for (const invalid of ['', ' leading', 'trailing ', 'bad\u0000name', 'bad\u001fname', 'bad\u007fname', 'a'.repeat(121)]) assert.equal(identity(invalid), false);
+  assert.equal(identity('callas pdfToolbox CLI 1.0'), true);
   assert.throws(()=>options([]));
   assert.throws(()=>options(['--icc-sha256='+config.icc,'--expect-full=anything']));
   console.log('Synthetic evidence self-test passed; no worker contacted.');
