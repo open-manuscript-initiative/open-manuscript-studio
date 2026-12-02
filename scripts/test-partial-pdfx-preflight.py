@@ -53,6 +53,20 @@ class PartialPreflightTests(unittest.TestCase):
                 state = pikepdf.Dictionary(ca=0.5 if defect == "alpha" else 1.5)
                 page.obj.Resources = pikepdf.Dictionary(ExtGState=pikepdf.Dictionary(GS=state))
                 page.obj.Contents = pdf.make_stream(b"/GS gs 10 10 20 20 re f")
+            if defect == "metrics":
+                image = pdf.make_stream(bytes([255, 255, 128, 0] * 4))
+                image.Type = pikepdf.Name("/XObject")
+                image.Subtype = pikepdf.Name("/Image")
+                image.Width = image.Height = 2
+                image.BitsPerComponent = 8
+                image.ColorSpace = pikepdf.Name("/DeviceCMYK")
+                form = pdf.make_stream(b"q 36 0 0 36 0 0 cm /Im Do Q")
+                form.Subtype = pikepdf.Name("/Form")
+                form.BBox = pikepdf.Array([0, 0, 36, 36])
+                form.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im=image))
+                page.obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Fm=form),
+                    ExtGState=pikepdf.Dictionary(GS=pikepdf.Dictionary(OP=True, OPM=1)))
+                page.obj.Contents = pdf.make_stream(b"0.8 0.9 1 0.5 k /GS gs q 2 0 0 2 0 0 cm /Fm Do Q")
             if defect == "boxes":
                 page.obj.TrimBox = pikepdf.Array([0, 0, 200, 300])
             if defect == "intent":
@@ -63,7 +77,7 @@ class PartialPreflightTests(unittest.TestCase):
                         Subtype=pikepdf.Name("/Type1"), BaseFont=pikepdf.Name("/Helvetica")))))
             if defect == "attachment":
                 pdf.attachments["test.txt"] = b"test"
-            pdf.save(path, **({"encryption": pikepdf.Encryption(owner="owner", user="secret", R=6)}
+            pdf.save(path, compress_streams=defect != "metrics", **({"encryption": pikepdf.Encryption(owner="owner", user="secret", R=6)}
                              if defect == "encrypted" else {}))
         return path
 
@@ -98,6 +112,18 @@ class PartialPreflightTests(unittest.TestCase):
 
     def test_invalid_icc_tag_table(self):
         self.run_check(self.fixture(defect="icc"), "pdfx-4", 1, "icc-transform")
+
+    def test_production_observations(self):
+        value = self.run_check(self.fixture(defect="metrics"), "pdfx-4", 0)
+        m = value["productionMetrics"]
+        self.assertEqual(m["scope"], "observations")
+        self.assertEqual(m["maxExplicitVectorCmykPercent"], 320)
+        self.assertEqual(m["imagePlacementCount"], 1)
+        self.assertEqual(m["minImageAxisDpi"], 2)
+        self.assertEqual(m["sampledCmykImageCount"], 1)
+        self.assertAlmostEqual(m["maxSampledCmykPercent"], 250.196, places=3)
+        self.assertEqual(m["overprintStateCount"], 1)
+        self.assertEqual(m["invalidOverprintStateCount"], 0)
 
     def test_wrong_profile(self):
         self.run_check(self.fixture(), "pdfx-1a", 1, "identification")
