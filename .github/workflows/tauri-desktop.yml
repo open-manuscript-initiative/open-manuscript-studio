@@ -41,6 +41,10 @@ on:
       - 'src-tauri/icons/icon.svg'
       - 'src-tauri/Cargo.toml'
       - 'src-tauri/Cargo.lock'
+      - 'src-tauri/src/atomic_manuscript_write.rs'
+      - 'src/services/nativeManuscriptWrite.ts'
+      - 'src/services/nativeManuscriptFile.ts'
+      - 'tests/native-file-session.test.ts'
       - 'scripts/check-tauri-glib-risk.mjs'
       - 'tests/tauri-glib-risk.test.mjs'
       - 'src-tauri/tauri.conf.json'
@@ -133,6 +137,12 @@ jobs:
         with:
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
+      - name: Test isolated atomic manuscript staging
+        shell: bash
+        run: |
+          rustc --edition=2021 --test src-tauri/src/atomic_manuscript_write.rs -o "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
+          "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
+
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
         with:
@@ -189,6 +199,11 @@ jobs:
           set -euo pipefail
           read -r -a build_args <<< "$TAURI_BUILD_ARGS"
           bash scripts/tauri-build-with-download-retry.sh npm run tauri -- build "${build_args[@]}"
+
+      - name: Test native atomic manuscript publication
+        # macOS cross-architecture bundle jobs cannot execute foreign binaries.
+        # Each runner tests its own host architecture before bundling.
+        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
 
       - name: Package macOS DMG with bounded contention retries
         if: startsWith(matrix.platform, 'macos')

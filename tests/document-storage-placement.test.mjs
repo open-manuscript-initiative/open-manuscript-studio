@@ -14,7 +14,8 @@ test('Document menu owns Save, Save As and existing portable backup action', () 
   const document = between(menu, 'function DocumentMenuView(', 'function ManuscriptDataView(');
   const tools = between(menu, 'function ToolsView()', 'function SettingsView()');
   assert.match(document, /saveLocalManuscriptAs\(current\)/);
-  assert.match(document, /saveLocalManuscript\(current\)/);
+  assert.match(document, /saveLocalManuscript\(current,\s*async\s*\(\)\s*=>\s*\{/);
+  assert.match(document, /await flushNativeSaveRecoveryCheckpoint\(current\)/);
   assert.match(document, /savePortableManuscriptCopy\(current\)/);
   assert.match(document, /savePortableBackup\(\)/);
   // Check ownership and the collapsed-state guard while permitting callbacks

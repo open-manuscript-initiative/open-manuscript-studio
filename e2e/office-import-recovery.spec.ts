@@ -339,3 +339,55 @@ test('live Studio editor restores an acknowledged autosave after browser process
     expect(await activeManuscriptId(restored)).toBe(manuscriptId);
   } finally { await crashBrowser.dispose(); }
 });
+
+test('explicit native-save recovery checkpoint commits current manuscript before acknowledgement', async ({ page }) => {
+  await openFixturePage(page);
+  const expected = await page.evaluate(async () => {
+    const { initializeLastSessionPersistence, flushNativeSaveRecoveryCheckpoint } = await import('/src/app/lastSessionPersistence.ts');
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
+    await initializeLastSessionPersistence();
+    useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'en', title: 'Before native save' }));
+    useStudioStore.getState().setTitle('Checkpoint before native write');
+    const manuscript = useStudioStore.getState().manuscript;
+    await flushNativeSaveRecoveryCheckpoint(manuscript);
+    // Independent read of the actual IndexedDB record immediately after
+    // acknowledgement, not polling the debounce or mocking storage.
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('omi-studio-session', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const persisted = await new Promise<{ id: string; title: string }>((resolve, reject) => {
+        const transaction = db.transaction('session', 'readonly');
+        const request = transaction.objectStore('session').get('last-session');
+        transaction.oncomplete = () => resolve({ id: request.result.manuscript.id, title: request.result.manuscript.title });
+        transaction.onabort = () => reject(transaction.error);
+      });
+      useStudioStore.getState().setTitle('Newer edit');
+      let staleRejected = false;
+      try { await flushNativeSaveRecoveryCheckpoint(manuscript); }
+      catch { staleRejected = true; }
+      return { id: manuscript.id, persisted, staleRejected };
+    } finally { db.close(); }
+  });
+  expect(expected.persisted).toEqual({ id: expected.id, title: 'Checkpoint before native write' });
+  expect(expected.staleRejected).toBe(true);
+});
+
+test('native-save recovery checkpoint refuses to consume an unresolved Office journal', async ({ page }) => {
+  await openFixturePage(page);
+  const fixture = await seedRecovery(page, 'prepared');
+  const rejected = await page.evaluate(async () => {
+    const { initializeLastSessionPersistence, flushNativeSaveRecoveryCheckpoint, startupOfficeRecovery } = await import('/src/app/lastSessionPersistence.ts');
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    await initializeLastSessionPersistence();
+    if (startupOfficeRecovery.getSnapshot().status !== 'pending') throw new Error('Expected pending Office journal');
+    try { await flushNativeSaveRecoveryCheckpoint(useStudioStore.getState().manuscript); }
+    catch { return true; }
+    return false;
+  });
+  expect(rejected).toBe(true);
+  expect(await readPersisted(page)).toEqual({ manuscriptId: fixture.priorId, journalPresent: true });
+});

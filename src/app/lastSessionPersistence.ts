@@ -245,6 +245,34 @@ export async function resumeLastSessionPersistence(): Promise<void> {
   await writeCurrentSession();
 }
 
+/**
+ * Before a destructive native working-file write, acknowledge the exact
+ * current manuscript in the existing recovery store. No new retained copy,
+ * destination path or storage schema. Do not silently consume an Office
+ * recovery journal or bypass a conflicting storage generation.
+ */
+export function flushNativeSaveRecoveryCheckpoint(manuscript: OmiManuscript): Promise<void> {
+  const assertCurrent = () => {
+    const state = useStudioStore.getState();
+    if (!persistenceStarted || sessionClosed || !state.hasOpenDocument
+      || state.manuscript !== manuscript || getDocumentClosedToken() !== null
+      || startupOfficeRecovery.getSnapshot().status !== 'empty') {
+      throw new Error('NATIVE_SAVE_RECOVERY_UNAVAILABLE');
+    }
+    requireWritableStorageGeneration();
+  };
+  return storageQueue.run(async () => {
+    assertCurrent();
+    // The usual debounce may still be pending. This explicit flush is
+    // serialized with autosave and uses the same generation CAS.
+    const committed = await writeCurrentSessionDirect();
+    if (!committed || committed.manuscript !== manuscript) {
+      throw new Error('NATIVE_SAVE_RECOVERY_UNAVAILABLE');
+    }
+    assertCurrent();
+  });
+}
+
 function normalizeDesktopSession(
   session: PersistedDesktopSession | null | undefined,
 ): PersistedDesktopSession | null {

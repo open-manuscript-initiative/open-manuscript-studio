@@ -119,3 +119,61 @@ export function getLocalFileLabels(locale: string, platform: StudioPlatform): Lo
 }
 
 export const nativeStorageTranslationLocales = Object.freeze(Object.keys(BASE));
+
+/** Separate desktop optional action; primary UI locales, English fallback. */
+export function getDesktopAtomicCopyLabels(locale: string) {
+  switch (locale.toLowerCase().split(/[-_]/)[0]) {
+    case 'hu': return {
+      label: 'Biztonságos új példány',
+      description: 'Új OMI JSON-fájl atomi létrehozása támogatott asztali fájlrendszeren; meglévő fájlt nem ír felül.',
+      saved: 'Az új példány elkészült és a könyvtár szinkronizálása sikerült.',
+      syncWarning: 'Az új példány elkészült, de a könyvtár tartós szinkronizálása nem igazolt.',
+      locationWarning: 'Az új példány létrejött, de a kiválasztott könyvtár helye közben megváltozott. Ellenőrizd a fájl helyét.',
+    };
+    case 'de': return {
+      label: 'Sichere neue Kopie',
+      description: 'Neue OMI-JSON-Datei atomar auf einem unterstützten Desktop-Dateisystem erstellen; vorhandene Dateien bleiben unverändert.',
+      saved: 'Neue Kopie erstellt und Verzeichnis erfolgreich synchronisiert.',
+      syncWarning: 'Neue Kopie erstellt; dauerhafte Verzeichnissynchronisierung nicht bestätigt.',
+      locationWarning: 'Neue Kopie erstellt, aber der Verzeichnispfad hat sich geändert. Bitte den Speicherort prüfen.',
+    };
+    default: return {
+      label: 'Safe new copy',
+      description: 'Create a new OMI JSON file atomically on a supported desktop filesystem, without replacing an existing file.',
+      saved: 'New copy created and directory synchronized.',
+      syncWarning: 'New copy created, but durable directory synchronization was not confirmed.',
+      locationWarning: 'New copy created, but the selected directory moved. Check the file location.',
+    };
+  }
+}
+
+/** Mobile provider read-back is not an atomic publication guarantee. */
+export function getMobileVerifiedCopyLabels(locale: string) {
+  switch (locale.toLowerCase().split(/[-_]/)[0]) {
+    case 'hu': return {
+      label: 'Ellenőrzött új példány',
+      description: 'Külön, üres dokumentumba mentés és visszaolvasás. A szolgáltató atomi mentése és tartós szinkronizálása nem garantált.',
+      saved: 'Az új példány tartalma visszaellenőrizve. A szolgáltató tartós szinkronizálása nem igazolt.',
+    };
+    case 'de': return {
+      label: 'Geprüfte neue Kopie',
+      description: 'In ein separates leeres Dokument schreiben und zurücklesen. Atomare Speicherung und dauerhafte Synchronisierung des Anbieters sind nicht garantiert.',
+      saved: 'Neue Kopie zurückgelesen und geprüft. Dauerhafte Synchronisierung des Anbieters nicht bestätigt.',
+    };
+    default: return {
+      label: 'Verified new copy',
+      description: 'Write to a separate empty document and read it back. Provider atomicity and durable synchronization are not guaranteed.',
+      saved: 'New copy read back and verified. Durable provider synchronization not confirmed.',
+    };
+  }
+}
+
+/** A failed recovery checkpoint blocks ordinary in-place Save only.
+ * Explicit new copies/exports remain available as escape routes. */
+export function getNativeSaveCheckpointFailureLabel(locale: string): string {
+  switch (locale.toLowerCase().split(/[-_]/)[0]) {
+    case 'hu': return 'A helyi helyreállítási mentés nem igazolható, vagy a kézirat időközben változott. A munkafájlba nem történt írás. Próbáld újra, vagy ments külön példányt.';
+    case 'de': return 'Die lokale Wiederherstellung konnte nicht bestätigt werden oder das Manuskript wurde geändert. Die Arbeitsdatei wurde nicht beschrieben. Erneut versuchen oder eine separate Kopie speichern.';
+    default: return 'Local recovery could not be confirmed or the manuscript changed. No write to the working file was attempted. Retry or save a separate copy.';
+  }
+}

@@ -22,6 +22,8 @@ export function getStudioPlatform(): StudioPlatform {
   const ua = userAgent();
   if (/Android/i.test(ua)) return 'android';
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+  // iPadOS can request a desktop Macintosh user agent.
+  if (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) return 'ios';
 
   return 'desktop';
 }

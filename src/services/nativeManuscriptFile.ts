@@ -5,6 +5,10 @@ import { serializeOmiJson } from './exportOmi';
 import { readLocalManuscriptBytes } from './localManuscriptImport';
 import { isWordDocxPackage } from './androidOpenedDocumentType';
 import { prepareRegisteredOfficeImport } from './exchangeAdapters';
+import { persistVerifiedNativeManuscript } from './nativeManuscriptWrite';
+import { sha256Hex } from '../model/assets';
+import { MAX_OMI_IMPORT_BYTES } from './omiContainerImport';
+import { fitsSerializedUtf8Limit } from './nativeSaveUtf8';
 
 const DESKTOP_OMI_FILTERS = [
   {
@@ -12,6 +16,18 @@ const DESKTOP_OMI_FILTERS = [
     extensions: ['omi', 'omi.json', 'json'],
   },
 ];
+
+// A stage is not a trusted recovery journal or an authorized overwrite target.
+// The author can explicitly open a valid stage as a new working copy.
+const DESKTOP_OMI_OPEN_FILTERS = [
+  ...DESKTOP_OMI_FILTERS,
+  { name: 'Interrupted save (OMI staging file)', extensions: ['tmp'] },
+];
+
+function isRecoveryStagePath(path: string): boolean {
+  const name = path.split(/[\\/]/).at(-1) ?? '';
+  return /^\.omi-stage-[0-9]+-[0-9]+\.tmp$/.test(name);
+}
 
 // Providers often classify downloaded .omi packages as application/octet-stream.
 // Content validation, rather than Android MIME metadata, decides what can open.
@@ -22,6 +38,67 @@ const fileLocations = new DocumentFileLocations();
 
 export function isNativeStudio(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+// Supported installed desktop platforms only. No ordinary Save is redirected.
+export function isDesktopAtomicCopyAvailable(): boolean {
+  return getStudioPlatform() === 'desktop'
+    && typeof navigator !== 'undefined'
+    && /Linux|Windows NT|Macintosh|Mac OS X/i.test(navigator.userAgent);
+}
+
+export interface AtomicNewCopyReceipt {
+  directorySynced: boolean;
+  locationCurrent: boolean;
+}
+
+export function isMobileVerifiedCopyAvailable(): boolean {
+  const platform = getStudioPlatform();
+  return platform === 'android' || platform === 'ios';
+}
+
+/** Provider-mediated new copy, not an atomic filesystem transaction.
+ * Preflight the serialized document before opening the provider picker.
+ * A new path must be empty and not an active working file; the existing
+ * path association is never modified, even on failure or cancellation.
+ */
+export async function saveMobileVerifiedManuscriptCopy(manuscript: OmiManuscript): Promise<boolean> {
+  if (!isMobileVerifiedCopyAvailable()) return false;
+  const serialized = serializeNativeManuscript(manuscript);
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
+  const android = getStudioPlatform() === 'android';
+  // The iOS plugin creates/exports a placeholder using the requested name.
+  // Never reuse a previous placeholder name, including after cancellation.
+  const defaultPath = 'manuscript-copy-' + crypto.randomUUID() + '.omi.json';
+  let selected: string | null;
+  try {
+    selected = await save({
+      defaultPath,
+      filters: android ? ANDROID_SAVE_FILTERS : DESKTOP_OMI_FILTERS,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === 'File picker cancelled') return false;
+    throw error;
+  }
+  if (!selected) return false;
+  if (android ? !selected.startsWith('content://') : !selected.startsWith('file://')) {
+    throw new Error('The selected destination is not a supported mobile document-provider URI.');
+  }
+  await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile }, undefined, {
+    isUnbound: () => !fileLocations.hasPath(selected),
+  });
+  return true;
+}
+
+/** One-off new copy; Rust owns the picker and never accepts a destination from JS. */
+export async function saveAtomicNewManuscriptCopy(manuscript: OmiManuscript): Promise<AtomicNewCopyReceipt | null> {
+  if (!isDesktopAtomicCopyAvailable()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<AtomicNewCopyReceipt | null>('save_atomic_new_copy', {
+    serialized: serializeNativeManuscript(manuscript),
+  });
 }
 
 /**
@@ -89,7 +166,7 @@ async function openManuscriptWithPicker(
   const selected = await open({
     multiple: false,
     directory: false,
-    filters: android ? ANDROID_OPEN_FILTERS : DESKTOP_OMI_FILTERS,
+    filters: android ? ANDROID_OPEN_FILTERS : ios ? DESKTOP_OMI_FILTERS : DESKTOP_OMI_OPEN_FILTERS,
     ...(mobile ? { pickerMode: 'document' as const } : {}),
     ...(ios ? { fileAccess: 'scoped' as const } : {}),
   });
@@ -98,6 +175,10 @@ async function openManuscriptWithPicker(
     return null;
   }
 
+  const stage = platform === 'desktop' && isRecoveryStagePath(selected);
+  if (platform === 'desktop' && /\.tmp$/i.test(selected) && !stage) {
+    throw new Error('The selected temporary file is not a recognized OMI staging filename.');
+  }
   const bytes = await readFile(selected);
   if (android && isWordDocxPackage(bytes)) {
     // The native document picker accepts arbitrary provider MIME types. Route
@@ -112,28 +193,37 @@ async function openManuscriptWithPicker(
   }
   const { manuscript, isContainer } = await readLocalManuscriptBytes(bytes);
   // Container archives must never be overwritten by JSON Save operations.
-  fileLocations.set(manuscript.id, rememberPath && !isContainer ? selected : null);
+  if (stage && isContainer) {
+    throw new Error('A recovered staging file must contain an OMI JSON manuscript.');
+  }
+  // Never bind an interrupted stage to ordinary Save, even if its manuscript
+  // ID matches an existing working file. Save must choose a new destination.
+  const digest = rememberPath && !isContainer && !stage ? await sha256Hex(bytes) : null;
+  fileLocations.set(manuscript.id, digest !== null ? selected : null, digest);
 
   return { manuscript, path: selected };
 }
 
 export async function saveLocalManuscript(
   manuscript: OmiManuscript,
+  beforeOverwrite?: () => Promise<void>,
 ): Promise<string | null> {
   if (!isNativeStudio()) {
     return null;
   }
 
-  const currentFilePath = fileLocations.get(manuscript.id);
-  if (!currentFilePath) {
+  const binding = fileLocations.getBinding(manuscript.id);
+  if (!binding) {
     return saveLocalManuscriptAs(manuscript);
   }
 
   const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
-  const serialized = serializeOmiJson(manuscript);
-  await writeTextFile(currentFilePath, serialized);
-  if (getStudioPlatform() === 'android') await verifySavedJson(currentFilePath, serialized, readFile);
-  return currentFilePath;
+  const serialized = serializeNativeManuscript(manuscript);
+  await persistVerifiedNativeManuscript(binding.path, serialized, { writeTextFile, readFile }, {
+    binding, isCurrent: () => fileLocations.getBinding(manuscript.id) === binding,
+    beforeOverwrite,
+  });
+  return binding.path;
 }
 
 export async function saveLocalManuscriptAs(
@@ -171,6 +261,9 @@ async function saveManuscriptWithPicker(
   // content:// URI. iOS/iPadOS invokes the Files/UIDocumentPicker surface and
   // returns a file:// URI. tauri-plugin-fs can write both directly, so Studio
   // does not request broad shared-storage access on either mobile platform.
+  // Preflight before the mobile picker can create a placeholder or the
+  // desktop picker can prompt to replace an existing destination.
+  const serialized = serializeNativeManuscript(manuscript);
   const selected = await save({
     defaultPath: `${slugify(manuscript.title || 'manuscript')}.omi.json`,
     filters: android ? ANDROID_SAVE_FILTERS : DESKTOP_OMI_FILTERS,
@@ -180,11 +273,17 @@ async function saveManuscriptWithPicker(
     return null;
   }
 
-  const serialized = serializeOmiJson(manuscript);
-  await writeTextFile(selected, serialized);
-  if (android) await verifySavedJson(selected, serialized, readFile);
-  fileLocations.set(manuscript.id, rememberPath ? selected : null);
+  const digest = await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile });
+  fileLocations.set(manuscript.id, rememberPath ? selected : null, rememberPath ? digest : null);
   return selected;
+}
+
+function serializeNativeManuscript(manuscript: OmiManuscript): string {
+  const serialized = serializeOmiJson(manuscript);
+  if (!fitsSerializedUtf8Limit(serialized, MAX_OMI_IMPORT_BYTES)) {
+    throw new Error('Manuscript exceeds the supported local import size limit.');
+  }
+  return serialized;
 }
 
 function slugify(input: string): string {
@@ -195,17 +294,4 @@ function slugify(input: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80) || 'manuscript';
-}
-
-async function verifySavedJson(
-  uri: string,
-  expected: string,
-  readFile: (path: string) => Promise<Uint8Array>,
-): Promise<void> {
-  const actual = await readFile(uri).catch(() => {
-    throw new Error('Android manuscript save could not be verified by reading the document back.');
-  });
-  if (new TextDecoder('utf-8', { fatal: true }).decode(actual) !== expected) {
-    throw new Error(`Android manuscript save failed verification (${actual.byteLength} bytes read).`);
-  }
 }

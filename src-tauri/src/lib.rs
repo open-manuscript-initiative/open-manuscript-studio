@@ -1,6 +1,9 @@
 #[cfg(desktop)]
 mod updater;
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod atomic_new_copy;
+
 #[cfg(target_os = "android")]
 mod opened_documents;
 
@@ -36,10 +39,17 @@ pub fn run() {
         .manage(opened_documents::OpenedDocuments::default())
         .invoke_handler(tauri::generate_handler![opened_documents::take_opened_documents, editor_memory::editor_memory_info]);
 
-    #[cfg(desktop)]
+    #[cfg(all(desktop, not(any(target_os = "linux", target_os = "windows", target_os = "macos"))))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         updater::check_for_update,
         updater::install_update,
+    ]);
+
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        updater::check_for_update,
+        updater::install_update,
+        atomic_new_copy::save_atomic_new_copy,
     ]);
 
     builder
