@@ -299,7 +299,8 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <dt>{c.checks}</dt><dd>{c.checksPassed}</dd>
         <dt>{c.partialPreflight}</dt><dd>{review.result.report.partialPreflight ? `${c.checksPassed} (${Object.keys(review.result.report.partialPreflight.checks).length}/${Object.keys(review.result.report.partialPreflight.checks).length}) · pikepdf ${review.result.report.partialPreflight.version}` : c.notRun}</dd>
         {review.result.report.partialPreflight?.productionMetrics && (() => {
-          const m = review.result.report.partialPreflight.productionMetrics;
+          const m = review.result.report.partialPreflight?.productionMetrics;
+          if (!m) return null;
           const show = (v: number | null, suffix = '') => v === null ? c.notRun : v.toLocaleString() + suffix;
           return <>
             <dt>{c.productionObservations}</dt><dd>{m.status === 'incomplete' ? c.observationIncomplete : c.observationSampled}</dd>
