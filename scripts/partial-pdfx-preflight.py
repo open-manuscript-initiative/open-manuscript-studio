@@ -2,6 +2,7 @@
 """Independent, read-only OMI press checks. NOT a complete ISO 15930 validator."""
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
@@ -9,10 +10,12 @@ from pathlib import Path
 import sys
 
 import pikepdf
+from PIL import Image, ImageCms
 
 LIMIT = 64 * 1024 * 1024
 CHECKS = ("syntax", "encryption", "identification", "output-intent",
-          "page-boxes", "font-programs", "attachments")
+          "page-boxes", "font-programs", "attachments", "icc-transform",
+          "color-spaces", "transparency")
 
 
 def digest(path):
@@ -74,6 +77,154 @@ def check_intent(pdf):
             and int.from_bytes(data[:4], "big") == len(data)
             and data[12:16] == b"prtr" and data[16:20] == b"CMYK"
             and data[36:40] == b"acsp")
+
+
+
+def check_icc_transform(pdf):
+    if not check_intent(pdf):
+        return False
+    data = pdf.Root.OutputIntents[0].DestOutputProfile.read_bytes()
+    count = int.from_bytes(data[128:132], "big")
+    end = 132 + count * 12
+    if not count or count > 4096 or end > len(data):
+        return False
+    tags = set()
+    for pos in range(132, end, 12):
+        name = data[pos:pos + 4]
+        offset = int.from_bytes(data[pos + 4:pos + 8], "big")
+        size = int.from_bytes(data[pos + 8:pos + 12], "big")
+        if name in tags or offset < end or size < 8 or offset + size > len(data):
+            return False
+        tags.add(name)
+    try:
+        profile = ImageCms.getOpenProfile(io.BytesIO(data))
+        lab = ImageCms.createProfile("LAB")
+        # Require a usable relative-colorimetric transform in both directions.
+        # This is not a measurement of the actual printing condition.
+        for src, dst, src_mode, dst_mode in ((profile, lab, "CMYK", "LAB"),
+                                             (lab, profile, "LAB", "CMYK")):
+            transform = ImageCms.buildTransform(src, dst, src_mode, dst_mode,
+                                                renderingIntent=1)
+            ImageCms.applyTransform(Image.new(src_mode, (1, 1)), transform)
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        return False
+    return True
+
+
+def dictionaries(pdf):
+    """Inspect direct dictionaries as well as indirect objects, with bounds."""
+    seen = set()
+    stack = [(obj, 0) for obj in pdf.objects]
+    count = 0
+    while stack:
+        obj, depth = stack.pop()
+        if not isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream, pikepdf.Array)):
+            continue
+        if obj.is_indirect:
+            if obj.objgen in seen:
+                continue
+            seen.add(obj.objgen)
+        count += 1
+        if depth > 64 or count > 500000:
+            raise ValueError("object traversal limit")
+        if isinstance(obj, pikepdf.Array):
+            stack.extend((v, depth + 1) for v in obj)
+        else:
+            yield obj
+            stack.extend((v, depth + 1) for v in obj.values())
+
+
+def color_space_allowed(space, standard, depth=0):
+    if depth > 16:
+        raise ValueError("color space nesting")
+    if isinstance(space, pikepdf.Array):
+        if not len(space):
+            return False
+        kind = str(space[0])
+        if kind == "/ICCBased":
+            return (standard == "pdfx-4" and len(space) == 2
+                    and isinstance(space[1], pikepdf.Stream)
+                    and int(space[1].get("/N", 0)) in (1, 3, 4))
+        if kind in ("/Indexed", "/I", "/Pattern"):
+            if kind == "/Pattern" and len(space) == 1:
+                return True
+            return len(space) > 1 and color_space_allowed(space[1], standard, depth + 1)
+        if kind in ("/Separation", "/DeviceN"):
+            return len(space) >= 4 and color_space_allowed(space[2], standard, depth + 1)
+        return standard == "pdfx-4" and kind in ("/CalGray", "/CalRGB", "/Lab") and len(space) == 2
+    if not isinstance(space, pikepdf.Name):
+        return False
+    return str(space) in ("/DeviceGray", "/G", "/DeviceCMYK", "/CMYK", "/Pattern") or (
+        standard == "pdfx-4" and str(space) in ("/DeviceRGB", "/RGB"))
+
+
+def check_colors(pdf, standard):
+    for obj in dictionaries(pdf):
+        if "/ColorSpace" in obj:
+            cs = obj["/ColorSpace"]
+            # In resource dictionaries ColorSpace maps aliases to definitions.
+            spaces = cs.values() if isinstance(cs, pikepdf.Dictionary) else [cs]
+            if not all(color_space_allowed(v, standard) for v in spaces):
+                return False
+        if str(obj.get("/S", "")) == "/Transparency" and "/CS" in obj:
+            if not color_space_allowed(obj["/CS"], standard):
+                return False
+    if standard != "pdfx-1a":
+        return True
+    streams = list(pdf.pages)
+    for obj in dictionaries(pdf):
+        if isinstance(obj, pikepdf.Stream) and (
+            str(obj.get("/Subtype", "")) == "/Form" or obj.get("/PatternType") == 1
+        ):
+            streams.append(obj)
+        if str(obj.get("/Subtype", "")) == "/Type3":
+            streams.extend(obj.get("/CharProcs", {}).values())
+    for stream in streams:
+        for instruction in pikepdf.parse_content_stream(stream, operators="rg RG cs CS BI ID EI"):
+            op = str(instruction.operator)
+            if op in ("rg", "RG"):
+                return False
+            if op in ("cs", "CS") and str(instruction.operands[0]) in (
+                "/DeviceRGB", "/RGB", "/CalRGB", "/CalGray", "/Lab", "/ICCBased"
+            ):
+                return False
+            if op == "INLINE IMAGE":
+                # Named or ambiguous inline image spaces need a deeper check.
+                # Refuse an unsupported representation rather than assert success.
+                image = instruction.iimage
+                if not image.image_mask and not color_space_allowed(image.colorspace, standard):
+                    return False
+    return True
+
+
+def check_transparency(pdf, standard):
+    for obj in dictionaries(pdf):
+        if str(obj.get("/S", "")) == "/Transparency" and standard == "pdfx-1a":
+            return False
+        if "/SMask" in obj and str(obj["/SMask"]) != "/None":
+            if standard == "pdfx-1a":
+                return False
+            if not isinstance(obj["/SMask"], (pikepdf.Dictionary, pikepdf.Stream)):
+                return False
+        if "/SMaskInData" in obj:
+            val = int(obj["/SMaskInData"])
+            if val not in (0, 1, 2) or (standard == "pdfx-1a" and val != 0):
+                return False
+        for key in ("/ca", "/CA"):
+            if key in obj:
+                alpha = float(obj[key])
+                if not math.isfinite(alpha) or not 0 <= alpha <= 1:
+                    return False
+                if standard == "pdfx-1a" and alpha != 1:
+                    return False
+        if "/BM" in obj:
+            modes = obj["/BM"]
+            modes = modes if isinstance(modes, pikepdf.Array) else [modes]
+            if not len(modes) or not all(isinstance(mode, pikepdf.Name) for mode in modes):
+                return False
+            if standard == "pdfx-1a" and any(str(mode) not in ("/Normal", "/Compatible") for mode in modes):
+                return False
+    return True
 
 
 def check_fonts(pdf):
@@ -139,6 +290,9 @@ def inspect(path, standard):
             check("page-boxes", lambda: check_boxes(pdf))
             check("font-programs", lambda: check_fonts(pdf))
             check("attachments", lambda: check_attachments(pdf))
+            check("icc-transform", lambda: check_icc_transform(pdf))
+            check("color-spaces", lambda: check_colors(pdf, standard))
+            check("transparency", lambda: check_transparency(pdf, standard))
     except pikepdf.PasswordError:
         results["encryption"] = "failed"
     except pikepdf.PdfError:
