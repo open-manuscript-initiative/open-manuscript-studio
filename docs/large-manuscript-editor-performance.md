@@ -396,3 +396,13 @@ an original block during assembly, exercise failure without input mutation,
 and check an ordered 41-article issue with one initial revision. This removes
 repeated accumulated-collection work, not all per-article processing. No
 end-to-end time or heap improvement has been measured yet.
+
+### Phase 4 — bounded PDF worker copies and stage observability
+
+File-backed pypdf readers, byte views across the Vivliostyle/worker boundary,
+streamed validator rehash, one ICC digest, and bounded base64 encoding reduce
+avoidable complete-file copies. The existing transport is unchanged. The worker
+logs per-stage elapsed times without manuscript content, allowing the next
+representative issue run to identify the dominant stage. Real PDF/X smoke tests
+remain enabled; new unit tests verify exact JSON bytes and the streamed hash
+size limit. No actual deployment or physical production measurement is claimed.

@@ -6,7 +6,8 @@ from pypdf.generic import DictionaryObject, NameObject, ArrayObject, FloatObject
 if int(__version__.split('.')[0]) < 5: raise ValueError('pypdf 5 or newer is required')
 source, target, config, report_path = sys.argv[1:]
 s = json.load(open(config))
-r = PdfReader(source, strict=True)
+source_file = open(source, 'rb')
+r = PdfReader(source_file, strict=True)
 if r.is_encrypted or not 0 < len(r.pages) <= 2000: raise ValueError('PDF page limit')
 w = PdfWriter()
 w.clone_document_from_reader(r)
@@ -260,7 +261,7 @@ export const INSPECT_PRESS_PDF = String.raw`
 import sys, json, hashlib, math, xml.etree.ElementTree as ET
 from pypdf import PdfReader, __version__
 pdf, target, config = sys.argv[1:]
-s = json.load(open(config)); r = PdfReader(pdf, strict=True)
+s = json.load(open(config)); pdf_file = open(pdf, 'rb'); r = PdfReader(pdf_file, strict=True)
 if r.is_encrypted or not 0 < len(r.pages) <= 2000: raise ValueError('PDF envelope')
 root = r.trailer['/Root']
 if any(k in root for k in ['/OpenAction','/AA','/AcroForm']): raise ValueError('Active PDF')
@@ -334,7 +335,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject, DecodedStreamObject, NameObject
 source, converted, target, config = sys.argv[1:]
 s=json.load(open(config))
-a=PdfReader(source,strict=True); b=PdfReader(converted,strict=True)
+source_file=open(source,'rb'); converted_file=open(converted,'rb')
+a=PdfReader(source_file,strict=True); b=PdfReader(converted_file,strict=True)
 if len(a.pages)!=len(b.pages): raise ValueError('Press page count changed')
 w=PdfWriter(); w.clone_document_from_reader(b)
 if s['standard']=='pdfx-1a':
