@@ -42,7 +42,7 @@ export function isNativeStudio(): boolean {
 export function isDesktopAtomicCopyAvailable(): boolean {
   return getStudioPlatform() === 'desktop'
     && typeof navigator !== 'undefined'
-    && /Linux|Windows NT/i.test(navigator.userAgent);
+    && /Linux|Windows NT|Macintosh|Mac OS X/i.test(navigator.userAgent);
 }
 
 export interface AtomicNewCopyReceipt {

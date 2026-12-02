@@ -26,6 +26,10 @@ mod platform;
 #[path = "atomic_new_copy_windows.rs"]
 mod platform;
 
+#[cfg(target_os = "macos")]
+#[path = "atomic_new_copy_macos.rs"]
+mod platform;
+
 use platform::PreparedCopy;
 
 struct DialogGuard;

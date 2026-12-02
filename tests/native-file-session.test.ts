@@ -210,12 +210,12 @@ test('explicitly opened staging files are validated but never become a working o
   }
 });
 
-test('atomic new copy is offered only for installed Linux and Windows desktop, not Android or web', () => {
+test('atomic new copy is offered only for installed supported desktops, not mobile or web', () => {
   const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   try {
     Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
-    for (const [ua, expected] of [['Linux x86_64', true], ['Linux Android', false], ['Windows NT', true], ['Macintosh', false]] as const) {
+    for (const [ua, expected] of [['Linux x86_64', true], ['Linux Android', false], ['Windows NT', true], ['Macintosh', true], ['iPhone Mac OS X', false], ['iPad Mac OS X', false]] as const) {
       Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua }, configurable: true });
       assert.equal(isDesktopAtomicCopyAvailable(), expected);
     }

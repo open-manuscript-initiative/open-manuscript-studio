@@ -125,21 +125,21 @@ export function getDesktopAtomicCopyLabels(locale: string) {
   switch (locale.toLowerCase().split(/[-_]/)[0]) {
     case 'hu': return {
       label: 'Biztonságos új példány',
-      description: 'Új OMI JSON-fájl atomi létrehozása támogatott Linux- vagy Windows-fájlrendszeren; meglévő fájlt nem ír felül.',
+      description: 'Új OMI JSON-fájl atomi létrehozása támogatott asztali fájlrendszeren; meglévő fájlt nem ír felül.',
       saved: 'Az új példány elkészült és a könyvtár szinkronizálása sikerült.',
       syncWarning: 'Az új példány elkészült, de a könyvtár tartós szinkronizálása nem igazolt.',
       locationWarning: 'Az új példány létrejött, de a kiválasztott könyvtár helye közben megváltozott. Ellenőrizd a fájl helyét.',
     };
     case 'de': return {
       label: 'Sichere neue Kopie',
-      description: 'Neue OMI-JSON-Datei atomar auf einem unterstützten Linux- oder Windows-Dateisystem erstellen; vorhandene Dateien bleiben unverändert.',
+      description: 'Neue OMI-JSON-Datei atomar auf einem unterstützten Desktop-Dateisystem erstellen; vorhandene Dateien bleiben unverändert.',
       saved: 'Neue Kopie erstellt und Verzeichnis erfolgreich synchronisiert.',
       syncWarning: 'Neue Kopie erstellt; dauerhafte Verzeichnissynchronisierung nicht bestätigt.',
       locationWarning: 'Neue Kopie erstellt, aber der Verzeichnispfad hat sich geändert. Bitte den Speicherort prüfen.',
     };
     default: return {
       label: 'Safe new copy',
-      description: 'Create a new OMI JSON file atomically on a supported Linux or Windows filesystem, without replacing an existing file.',
+      description: 'Create a new OMI JSON file atomically on a supported desktop filesystem, without replacing an existing file.',
       saved: 'New copy created and directory synchronized.',
       syncWarning: 'New copy created, but durable directory synchronization was not confirmed.',
       locationWarning: 'New copy created, but the selected directory moved. Check the file location.',

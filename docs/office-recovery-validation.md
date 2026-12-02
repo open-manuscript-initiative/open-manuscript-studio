@@ -208,3 +208,28 @@ Directory durability is reported as unconfirmed on Windows even after
 publication; no hardware power-loss guarantee. Five Windows filesystem tests
 join the existing desktop CI gate. Actual Windows UI/picker and process-kill
 acceptance remain unverified. macOS and mobile are unchanged.
+
+### macOS: explicit safe new copy
+
+The shared desktop action is now also implemented for macOS. It restricts
+the destination to a local APFS or HFS+ volume. It creates a private sibling
+staging directory (0700) and exclusive staging file (0600), relative to held
+directory descriptors. Owner/mode and Darwin extended ACL checks reject
+inherited ACLs or uncertain permissions before manuscript bytes are written.
+After file sync and bounded exact read-back, renameatx_np(RENAME_EXCL)
+publishes the new name without replacing an existing entry. Both affected
+directories are synced where supported; unsuccessful sync is reported as
+uncertain durability, not rollback. No caller-supplied path, no new generic
+filesystem scope, no direct-write fallback, no existing-file replacement.
+A process kill can leave a hidden staging directory and possibly incomplete
+temporary file; a complete stage may be explicitly selected and validated
+through the existing desktop Open filter. Cleanup is non-recursive and only
+uses observed object identities. Remote and unsupported filesystems are
+rejected; File Provider behavior, extended ACL preservation on existing
+files, hostile same-user writers and power loss are not certified.
+
+Five macOS filesystem tests cover cancellation, private verified content,
+file and symlink collisions, and parent substitution. The existing macOS
+desktop runner jobs execute these tests for the runner's host architecture;
+cross-built bundles alone are not runtime evidence. Actual installed
+application/picker and process-kill tests remain pending. Mobile unchanged.
