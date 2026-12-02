@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
+import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -267,4 +267,13 @@ test('streamed independent validator hash matches full buffer and enforces the f
     await assert.rejects(hashBoundedPressFile(path,pdf.length),/artifact size/);
     await assert.rejects(hashBoundedPressFile(dir,pdf.length),/artifact size/);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('partial preflight configuration cannot satisfy the full ISO validation policy', () => {
+  const partial = join(tmpdir(), 'partial-preflight');
+  assert.equal(configuredPartialPressPreflight({}), undefined);
+  assert.equal(configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: partial}), partial);
+  assert.throws(() => configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: 'relative'}));
+  assert.throws(() => configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: partial, PRINT_PDFX_VALIDATOR_BIN: partial}));
+  assert.throws(() => configuredPressValidator({PRINT_PARTIAL_PREFLIGHT_BIN: partial, PRINT_PDFX_VALIDATION_POLICY: 'required'}), /required but not configured/);
 });
