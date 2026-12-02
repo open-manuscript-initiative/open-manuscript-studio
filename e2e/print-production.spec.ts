@@ -119,6 +119,8 @@ for (const badDigest of [false,true]) {
       const bytes=await readFile((await download.path())!);
       expect(bytes.includes(previewPdf())).toBe(true);
       expect(bytes.includes(Buffer.from('print-report.json'))).toBe(true);
+      expect(bytes.includes(Buffer.from('print-validation.pdf'))).toBe(true);
+      expect(bytes.includes(Buffer.from('printer-checks.json'))).toBe(true);
       expect(bytes.includes(Buffer.from('print-job.json'))).toBe(true);
       expect(bytes.includes(Buffer.from('175 lpi'))).toBe(true);
       expect(bytes.includes(Buffer.from('NOT been applied to this PDF'))).toBe(true);
