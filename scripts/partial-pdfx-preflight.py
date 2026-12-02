@@ -265,7 +265,7 @@ def check_attachments(pdf):
 
 def production_metrics(pdf):
     """Bounded observations, not a RIP simulation or a PDF/X pass criterion."""
-    out = {"scope": "observations", "status": "complete-sample",
+    out = {"scope": "observations", "status": "sampled",
            "vectorCmykOperatorCount": 0, "maxExplicitVectorCmykPercent": None,
            "imagePlacementCount": 0, "minImageAxisDpi": None,
            "sampledCmykImageCount": 0, "maxSampledCmykPercent": None,
@@ -289,7 +289,7 @@ def production_metrics(pdf):
 
     def sample_image(obj, resources):
         nonlocal pixel_budget
-        key = obj.objgen
+        key = (obj.objgen, '/DefaultCMYK' in resources.get('/ColorSpace', {}))
         if key in sampled:
             return
         sampled.add(key)
@@ -329,12 +329,11 @@ def production_metrics(pdf):
         value = round(dpi, 3)
         out[key] = value if out[key] is None else min(out[key],value)
 
-    def walk(stream, resources, m, unit, active, depth):
+    def walk(stream, resources, m, unit, active, depth, fill='/DeviceGray', stroke='/DeviceGray'):
         nonlocal budget
         if depth > 32:
             raise ValueError("form depth")
         states = []
-        fill = stroke = "/DeviceGray"
         for ins in pikepdf.parse_content_stream(stream):
             budget -= 1
             if budget < 0:
@@ -391,7 +390,7 @@ def production_metrics(pdf):
                     if key in active:
                         raise ValueError("form cycle")
                     fm = tuple(float(v) for v in obj.get("/Matrix", [1,0,0,1,0,0])[:4])
-                    walk(obj, obj.get("/Resources", resources), compose(m,fm), unit, active|{key}, depth+1)
+                    walk(obj, obj.get("/Resources", resources), compose(m,fm), unit, active|{key}, depth+1, fill, stroke)
                 else:
                     out["unsupportedPlacementCount"] += 1
 
