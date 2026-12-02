@@ -231,7 +231,7 @@ def check_transparency(pdf, standard):
 def check_fonts(pdf):
     # Conservative OMI policy: inspect stored font dictionaries (including
     # descendants), not just page-level resources. Type 3 has no font program.
-    for obj in pdf.objects:
+    for obj in dictionaries(pdf):
         if not isinstance(obj, pikepdf.Dictionary) or str(obj.get("/Type", "")) != "/Font":
             continue
         subtype = str(obj.get("/Subtype", ""))
@@ -256,7 +256,7 @@ def check_attachments(pdf):
     names = pdf.Root.get("/Names", {})
     if "/EmbeddedFiles" in names or "/AF" in pdf.Root:
         return False
-    for obj in pdf.objects:
+    for obj in dictionaries(pdf):
         if isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
             if str(obj.get("/Type", "")) == "/EmbeddedFile" or "/EF" in obj or "/AF" in obj:
                 return False
@@ -420,7 +420,7 @@ def production_metrics(pdf):
             unit = float(page.obj.get("/UserUnit",1))
             if not math.isfinite(unit) or unit <= 0:
                 raise ValueError("UserUnit")
-            walk(page, page.resources, identity, unit, set(), 0)
+            walk(page, page.resources or {}, identity, unit, set(), 0)
     except Exception:
         out["status"] = "incomplete"
     if out["unsupportedPlacementCount"] or out["unsampledImageCount"]:
