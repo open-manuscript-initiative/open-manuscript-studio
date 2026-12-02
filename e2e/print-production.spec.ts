@@ -342,22 +342,30 @@ test('press preview occupies the entire viewport across desktop, portrait and la
   const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
   await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
   for(const size of [{width:1440,height:900},{width:800,height:900},{width:390,height:844},{width:844,height:390}]) {
-    await page.setViewportSize(size);
-    await expect.poll(async () => {
-      const box=await dialog.boundingBox();
-      return box && [Math.round(box.x),Math.round(box.y),Math.round(box.width),Math.round(box.height)];
-    }).toEqual([0,0,size.width,size.height]);
-    await expect(dialog.getByRole('button',{name:'Close preview',exact:true})).toBeInViewport();
-    await expect(dialog.locator('.press-pdf-scroll')).toBeVisible();
-    await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
-    const details=dialog.locator('.print-production-preview-details');
-    await expect(details).not.toHaveAttribute('open','');
-    await details.locator('summary').click();
-    await expect(dialog.locator('.print-production-preview-report')).toBeVisible();
-    await expect(dialog.locator('.print-production-preview-report')).toContainText('Not run');
-    await details.locator('summary').click();
-    await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
-    await expect(dialog.getByRole('link',{name:'Download preview PDF',exact:true})).toBeVisible();
+    await test.step(`Full-screen preview at ${size.width} × ${size.height}`, async () => {
+      await page.setViewportSize(size);
+      await expect.poll(async () => {
+        const box=await dialog.boundingBox();
+        return box && [Math.round(box.x),Math.round(box.y),Math.round(box.width),Math.round(box.height)];
+      }).toEqual([0,0,size.width,size.height]);
+      await expect(dialog.getByRole('button',{name:'Close preview',exact:true})).toBeInViewport();
+      await expect(dialog.locator('.press-pdf-scroll')).toBeVisible();
+      await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+      const details=dialog.locator('.print-production-preview-details');
+      // Only the outer summary: the report contains three nested details
+      // elements with summaries of their own.
+      const toggle=details.locator(':scope > summary');
+      await expect(toggle).toHaveCount(1);
+      await expect(details).toHaveJSProperty('open',false);
+      await toggle.click();
+      await expect(details).toHaveJSProperty('open',true);
+      await expect(dialog.locator('.print-production-preview-report')).toBeVisible();
+      await expect(dialog.locator('.print-production-preview-report')).toContainText('Not run');
+      await toggle.click();
+      await expect(details).toHaveJSProperty('open',false);
+      await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
+      await expect(dialog.getByRole('link',{name:'Download preview PDF',exact:true})).toBeVisible();
+    });
   }
   await dialog.getByRole('button',{name:'Next page',exact:true}).click();
   await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-page','2');
