@@ -57,9 +57,10 @@ export function mergeOmiDocumentAsStudy(
   source: OmiManuscriptState,
   options: OmiStudyImportOptions = {},
 ): OmiStudyImportResult {
-  const batch = createOmiStudyImportBatch(volume);
-  const result = batch.append(source, options);
-  return { state: batch.finish(), ...result };
+  const { additions, ...result } = prepareStudyImport(source, options, collectReservedIds(volume));
+  const collections = copyImportPayload(volume);
+  appendImportPayload(collections, additions);
+  return { state: { ...volume, ...collections }, ...result };
 }
 
 /** Private, one-shot assembly for an ordered sequence of studies. The
@@ -73,14 +74,22 @@ export function createOmiStudyImportBatch(volume: OmiManuscriptState) {
   return {
     append(source: OmiManuscriptState, options: OmiStudyImportOptions = {}): Omit<OmiStudyImportResult, 'state'> {
       if (finished) throw new Error('Study import batch is already finished.');
-      const { additions, ...result } = prepareStudyImport(source, options, reserved);
-      // Reserve exactly the IDs present in the appended collections, including
-      // structured content and metadata. IDs allocated for discarded objects
-      // are not carried forward, matching separate sequential imports.
-      for (const id of collectDeclaredIds(additions)) reserved.add(id);
-      collections ??= copyImportPayload(volume);
-      appendImportPayload(collections, additions);
-      return result;
+      try {
+        const { additions, ...result } = prepareStudyImport(source, options, reserved);
+        // Reserve exactly the IDs present in the appended collections, including
+        // structured content and metadata. IDs allocated for discarded objects
+        // are not carried forward, matching separate sequential imports.
+        for (const id of collectDeclaredIds(additions)) reserved.add(id);
+        collections ??= copyImportPayload(volume);
+        appendImportPayload(collections, additions);
+        return result;
+      } catch (error) {
+        // Poison a failed batch so a caller cannot accidentally finalize
+        // only its successfully processed prefix.
+        finished = true;
+        collections = undefined;
+        throw error;
+      }
     },
     finish(): OmiManuscriptState {
       if (finished) throw new Error('Study import batch is already finished.');

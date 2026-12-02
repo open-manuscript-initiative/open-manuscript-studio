@@ -224,7 +224,7 @@ test('ordered batch assembly matches sequential imports without rescanning the o
     source.id='source';
     source.sections=[{id:'section',title:'Body',blocks:[{id:'block',type:'paragraph',
       content:JSON.stringify({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Study '+index}]}]})}]}];
-    source.annotations=[{id:'note',type:'note',targetBlockId:'block',anchorId:'anchor',body:'Note '+index}];
+    source.annotations=[{id:'note',type:'note',targetBlockId:'block',anchorId:'anchor',body:'Note '+index,renderingHint:'footnote'}];
     source.agents=[]; source.contributions=[];
     return source;
   });
@@ -254,5 +254,7 @@ test('failed batch append does not mutate destination or prior source objects',(
   const batch=createOmiStudyImportBatch(volume);
   batch.append(source);
   assert.throws(()=>batch.append(source,{createId:()=>{throw new Error('ID allocation failed');}}),/ID allocation failed/);
+  assert.throws(()=>batch.finish(),/already finished/);
+  assert.throws(()=>batch.append(source),/already finished/);
   assert.equal(JSON.stringify({volume,source}),before);
 });
