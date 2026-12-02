@@ -25,8 +25,33 @@ export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPubl
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
+  independentPdfXValidationRequired?: boolean;
+  validator?: { name: string; version: string; standard?: string; sha256?: string };
   pages: { trimMm: [number, number]; bleedMm: number; mediaMm?: [number, number] }[];
   embeddedFontCount: number; spotPlates: string[];
+}
+/** Older workers reported name/version only. Accept that legacy evidence
+ * for optional validation; new required-mode evidence must bind both the
+ * standard and digest explicitly. Never show a bare 'passed' assertion. */
+export function validatePressValidatorEvidence(report: PressOutputReport): void {
+  const required = report.independentPdfXValidationRequired;
+  const validator = report.validator;
+  const identity = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= 120
+    && value === value.trim() && Array.from(value).every(character => {
+    const code = character.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  });
+  if (required !== undefined && typeof required !== 'boolean') throw new Error('Invalid independent PDF/X validation evidence.');
+  if (report.independentPdfXValidation === 'not-run') {
+    if (required || validator !== undefined) throw new Error('Invalid independent PDF/X validation evidence.');
+    return;
+  }
+  if (report.independentPdfXValidation !== 'passed' || !validator || !identity(validator.name) || !identity(validator.version)
+    || (validator.standard !== undefined && validator.standard !== report.standard)
+    || (validator.sha256 !== undefined && validator.sha256 !== report.pdfSha256)
+    || (required !== undefined && (validator.standard !== report.standard || validator.sha256 !== report.pdfSha256))) {
+    throw new Error('Invalid independent PDF/X validation evidence.');
+  }
 }
 export interface PreparedPressPackage {
   blob: Blob; pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
@@ -58,6 +83,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
     || !/^[a-f0-9]{64}$/.test(result.report.iccSha256)
     || !/^10\.\d+\.\d+$/.test(result.report.engine?.version)) throw new Error('Invalid press output report.');
+  validatePressValidatorEvidence(result.report);
   validatePrintProductionSettings(result.report.settings);
   if (canonicalPrintSettings(result.report.settings) !== canonicalPrintSettings(settings)) throw new Error('Press settings mismatch.');
   if (!Array.isArray(result.report.pages) || !result.report.pages.length || result.report.pages.length > 2000

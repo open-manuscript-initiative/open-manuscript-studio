@@ -269,6 +269,26 @@ A missing, negative, stale, malformed or mismatched configured validator report
 blocks delivery. The adapter runs with the same filtered environment, timeout
 and worker isolation. No validator is automatically selected or simulated.
 
+Set `PRINT_PDFX_VALIDATION_POLICY=required` in the isolated worker environment
+(not the API or manuscript) to refuse jobs before rendering when the adapter is
+missing. The default is `optional`; an invalid policy, relative/empty executable,
+or any configured validator failure blocks delivery in either mode. The adapter
+must be check-only: a changed PDF digest after validation rejects the artifact.
+The report records policy and validator identity, version, standard and exact PDF
+SHA-256. The frontend rejects contradictory evidence; older optional workers
+with only validator name/version remain readable. The review distinguishes
+structural success, independent validation, and an unverified ISO claim.
+
+For deployment, choose a real licensed PDF/X validator (for example [callas
+pdfToolbox CLI](https://callassoftware.com/products/pdftoolbox/)) with the full
+check-only profiles for both requested standards. Verify licensing and operation
+inside the network-denied worker; do not enable fixups, and qualify the adapter
+with known valid and invalid specimens for each profile before requiring it.
+[veraPDF](https://docs.verapdf.org/validation/) supports PDF/A and PDF/UA, not a
+substitute for PDF/X conformance validation. The synthetic test adapter exercises
+only the integration contract, not ISO conformance. No vendor binary, license,
+or production configuration is installed by this change.
+
 ## Verification and sources
 
 The `Press PDF and ink production` workflow installs real tools in Debian 13 and
