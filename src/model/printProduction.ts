@@ -100,7 +100,7 @@ export function defaultPrintPreflightProfile(): PrintPreflightProfile {
 export function validatePrintPreflightProfile(value: unknown): asserts value is PrintPreflightProfile {
   const p = value as PrintPreflightProfile;
   const limit = (v: unknown, min: number, max: number) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max);
-  if (!p || typeof p.name !== 'string' || !/^[\\p{L}\\p{N} ._+-]{1,80}$/u.test(p.name)
+  if (!p || typeof p.name !== 'string' || !/^[\p{L}\p{N} ._+-]{1,80}$/u.test(p.name)
     || !limit(p.maxVectorCmykPercent, 0, 400) || !limit(p.maxSampledCmykPercent, 0, 400)
     || !limit(p.minImageAxisDpi, 1, 9600) || typeof p.warnInvalidOverprint !== 'boolean'
     || Object.keys(p).some(k => !['name','maxVectorCmykPercent','maxSampledCmykPercent','minImageAxisDpi','warnInvalidOverprint'].includes(k))) {
