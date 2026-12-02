@@ -395,3 +395,21 @@ full-standard validator. Qualify against real output before production use.
 
 References: [pikepdf syntax checks](https://pikepdf.readthedocs.io/en/stable/api/main.html),
 [PDF Association technical requirements](https://pdfa.org/technical-side-and-requirements-of-pdfx).
+
+### Advisory production observations
+
+The partial checker now reports `productionMetrics` separately from the ten
+pass/fail groups. It records the largest explicit DeviceCMYK operator sum
+(not necessarily painted), largest encoded pixel sum for a bounded subset of
+unfiltered 8-bit DeviceCMYK images with default decoding and no masks, and
+minimum measured image-axis DPI across page/Form placements (including nested
+matrix transforms, repeated placements and page UserUnit). The image sample
+budget is one million pixels. Compressed images, alternate color spaces,
+patterns, Type 3 glyphs, soft-mask and annotation rendering and complex RIP
+operations are not comprehensively measured. Skipped images and unsupported
+placements are counted; missing measurements remain null, not zero. The
+overprint declaration counts inspect /OP, /op and /OPM types and values, not
+actual plate interaction. All observations are advisory, not a RIP simulation,
+a global maximum TAC, a printer-specific DPI threshold or an ISO pass claim.
+The preview shows observations separately and reports incomplete samples.
+No fixed TAC or DPI threshold blocks delivery; printer requirements differ.
