@@ -298,6 +298,18 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <dt>{c.plates}</dt><dd>{review.result.report.spotPlates.join(', ') || c.noSpots}</dd>
         <dt>{c.checks}</dt><dd>{c.checksPassed}</dd>
         <dt>{c.partialPreflight}</dt><dd>{review.result.report.partialPreflight ? `${c.checksPassed} (${Object.keys(review.result.report.partialPreflight.checks).length}/${Object.keys(review.result.report.partialPreflight.checks).length}) · pikepdf ${review.result.report.partialPreflight.version}` : c.notRun}</dd>
+        {review.result.report.partialPreflight?.productionMetrics && (() => {
+          const m = review.result.report.partialPreflight.productionMetrics;
+          const show = (v: number | null, suffix = '') => v === null ? c.notRun : v.toLocaleString() + suffix;
+          return <>
+            <dt>{c.productionObservations}</dt><dd>{m.status === 'incomplete' ? c.observationIncomplete : c.observationSampled}</dd>
+            <dt>{c.observedVector}</dt><dd>{show(m.maxExplicitVectorCmykPercent, '%')} ({m.vectorCmykOperatorCount})</dd>
+            <dt>{c.observedImage}</dt><dd>{show(m.maxSampledCmykPercent, '%')} ({m.sampledCmykImageCount})</dd>
+            <dt>{c.observedDpi}</dt><dd>{show(m.minImageAxisDpi)} ({m.imagePlacementCount})</dd>
+            <dt>{c.observedSkipped}</dt><dd>{m.unsampledImageCount} / {m.unsupportedPlacementCount}</dd>
+            <dt>{c.observedOverprint}</dt><dd>{m.overprintStateCount} / {m.invalidOverprintStateCount}</dd>
+          </>;
+        })()}
         <dt>{c.independent}</dt><dd>{review.result.report.independentPdfXValidation === 'passed' ? c.checksPassed : c.notRun}</dd>
         <dt>{c.validationPolicy}</dt><dd>{review.result.report.independentPdfXValidationRequired === true ? c.validationRequired : review.result.report.independentPdfXValidationRequired === false ? c.validationOptional : c.validationUnknown}</dd>
         {review.result.report.validator && <><dt>{c.validatorIdentity}</dt><dd>{review.result.report.validator.name} · {review.result.report.validator.version}</dd></>}
