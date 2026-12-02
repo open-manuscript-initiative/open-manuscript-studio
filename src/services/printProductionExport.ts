@@ -46,10 +46,12 @@ export function validatePressValidatorEvidence(report: PressOutputReport): void 
   const partial = report.partialPreflight;
   if (partial !== undefined) {
     const keys = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments'];
+    const extended = [...keys, 'icc-transform', 'color-spaces', 'transparency'];
+    const expected = partial?.checks && Object.keys(partial.checks).length === extended.length ? extended : keys;
     if (!partial || partial.protocol !== 'omi-partial-preflight/1' || partial.scope !== 'partial'
       || partial.standard !== report.standard || partial.sha256 !== report.pdfSha256 || partial.engine !== 'pikepdf'
       || !identity(partial.version) || partial.status !== 'passed' || !partial.checks
-      || Object.keys(partial.checks).length !== keys.length || keys.some(key => partial.checks[key] !== 'passed')) {
+      || Object.keys(partial.checks).length !== expected.length || expected.some(key => partial.checks[key] !== 'passed')) {
       throw new Error('Invalid partial preflight evidence.');
     }
   }
