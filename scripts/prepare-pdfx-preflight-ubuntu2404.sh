@@ -9,7 +9,7 @@ source_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 check() {
   test -x "$prefix/bin/omi-partial-preflight"
   test -x "$prefix/bin/omi-callas-validator"
-  "$prefix/venv/bin/python" -I -c 'import pikepdf, PIL; from PIL import features; assert pikepdf.__version__ == "10.18.3"; assert PIL.__version__ == "12.3.0"; assert features.check("littlecms2"); print("pikepdf",pikepdf.__version__,"Pillow",PIL.__version__,"Little CMS",features.version("littlecms2"))'
+  "$prefix/venv/bin/python" -I -c 'import pikepdf, PIL, lxml, packaging; assert lxml.__version__ == "6.2.1"; assert packaging.__version__ == "26.4"; from PIL import features; assert pikepdf.__version__ == "10.18.3"; assert PIL.__version__ == "12.3.0"; assert features.check("littlecms2"); print("pikepdf",pikepdf.__version__,"Pillow",PIL.__version__,"Little CMS",features.version("littlecms2"))'
   "$prefix/venv/bin/python" -I -m pip --isolated check
   "$prefix/bin/omi-partial-preflight" --help >/dev/null
   "$prefix/bin/omi-callas-validator" --help >/dev/null
@@ -23,6 +23,8 @@ esac
 test "$EUID" -eq 0 || { echo "Root required" >&2; exit 1; }
 . /etc/os-release
 test "$ID" = ubuntu && test "$VERSION_ID" = 24.04 || { echo "Ubuntu 24.04 required" >&2; exit 1; }
+case "$(uname -m)" in x86_64|aarch64) ;; *) echo "Unsupported CPU architecture" >&2; exit 1 ;; esac
+/usr/bin/python3 -I -c 'import sys; assert sys.version_info[:2] == (3,12) and sys.implementation.name == "cpython"'
 # The source is intentionally never executed from a mutable web directory after install.
 # Refuse to overwrite any existing prefix; upgrades need an explicit reviewed replacement.
 for p in /opt /opt/omi-print; do
@@ -39,11 +41,11 @@ apt-get install -y --no-install-recommends python3-venv
 mkdir -m 0755 "$prefix"
 trap 'rm -rf -- "$prefix"' ERR
 /usr/bin/python3 -m venv "$prefix/venv"
-# Exact direct dependencies; pip resolves transitive wheel dependencies from
-# PyPI. The resolved versions are recorded; this is not a hash-locked build.
+# All application wheel dependencies must match the reviewed lock.
+install -m 0644 "$source_dir/pdfx-preflight-requirements.lock" "$prefix/requirements.lock"
 "$prefix/venv/bin/python" -I -m pip --isolated install --disable-pip-version-check \
-  --index-url https://pypi.org/simple --only-binary=:all: \
-  'pikepdf==10.18.3' 'Pillow==12.3.0'
+  --index-url https://pypi.org/simple --only-binary=:all: --require-hashes \
+  -r "$prefix/requirements.lock"
 "$prefix/venv/bin/python" -I -m pip --isolated freeze > "$prefix/installed-versions.txt"
 install -d -m 0755 "$prefix/bin" "$prefix/lib"
 install -m 0644 "$source_dir/partial-pdfx-preflight.py" "$prefix/lib/partial-pdfx-preflight.py"
