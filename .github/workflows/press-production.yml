@@ -27,9 +27,48 @@ jobs:
         run: bash -n scripts/prepare-press-tools-ubuntu2404.sh
       - name: Test page formats and portable print settings
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/print-production.test.ts
+      - name: Create generated specimen directory
+        run: mkdir -p "$GITHUB_WORKSPACE/press-test-output"
       - name: Produce actual PDF/X-4 and PDF/X-1a artifacts with embedded fonts, ICC, boxes and spot plate
         working-directory: server
         env:
           OMI_RUN_PRESS_SMOKE: '1'
           PRINT_PYTHON_BIN: /usr/bin/python3
+          OMI_PRESS_TEST_OUTPUT_DIR: ${{ github.workspace }}/press-test-output
         run: node --import tsx --test src/services/pressPdf.test.ts src/services/pressPdfWorker.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-press-specimens
+          path: press-test-output/*.pdf
+          if-no-files-found: error
+          retention-days: 7
+  independent-generated-press-check:
+    needs: press-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --only-binary=:all: --require-hashes -r scripts/pdfx-preflight-requirements.lock
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-press-specimens
+          path: generated-press-specimens
+      - name: Independently inspect exact generated PDFs
+        run: |
+          set -e
+          mkdir -p reports
+          for standard in pdfx-4 pdfx-1a; do
+            for kind in specimen marks; do
+              python scripts/partial-pdfx-preflight.py "$standard" "generated-press-specimens/$kind-$standard.pdf" "reports/$kind-$standard.json"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-generated-press-reports
+          path: reports/*.json
+          if-no-files-found: warn
+          retention-days: 7
