@@ -262,6 +262,158 @@ def check_attachments(pdf):
     return True
 
 
+
+def production_metrics(pdf):
+    """Bounded observations, not a RIP simulation or a PDF/X pass criterion."""
+    out = {"scope": "observations", "status": "complete-sample",
+           "vectorCmykOperatorCount": 0, "maxExplicitVectorCmykPercent": None,
+           "imagePlacementCount": 0, "minImageAxisDpi": None,
+           "sampledCmykImageCount": 0, "maxSampledCmykPercent": None,
+           "unsampledImageCount": 0, "unsupportedPlacementCount": 0,
+           "overprintStateCount": 0, "invalidOverprintStateCount": 0}
+    identity = (1., 0., 0., 1.)
+    sampled = set()
+    budget = 1000000
+    pixel_budget = 1000000
+
+    def maximum(key, value):
+        out[key] = value if out[key] is None else max(out[key], value)
+
+    def compose(m, n):
+        a,b,c,d = m
+        e,f,g,h = n
+        result = (a*e+c*f, b*e+d*f, a*g+c*h, b*g+d*h)
+        if not all(math.isfinite(x) for x in result):
+            raise ValueError("matrix")
+        return result
+
+    def sample_image(obj, resources):
+        nonlocal pixel_budget
+        key = obj.objgen
+        if key in sampled:
+            return
+        sampled.add(key)
+        w,h = int(obj.Width), int(obj.Height)
+        # Exact decoded samples only for bounded, unfiltered, default-decode
+        # DeviceCMYK images. Never call a compressed image decoder here.
+        if (str(obj.get("/ColorSpace", "")) != "/DeviceCMYK"
+            or "/DefaultCMYK" in resources.get("/ColorSpace", {})
+            or int(obj.get("/BitsPerComponent", 0)) != 8
+            or any(k in obj for k in ("/Filter", "/Decode", "/Mask", "/SMask"))
+            or w <= 0 or h <= 0 or w*h > pixel_budget):
+            out["unsampledImageCount"] += 1
+            return
+        if int(obj.get("/Length", 0)) != 4*w*h:
+            out["unsampledImageCount"] += 1
+            return
+        raw = obj.read_raw_bytes()
+        if len(raw) != 4*w*h:
+            out["unsampledImageCount"] += 1
+            return
+        pixel_budget -= w*h
+        value = max(sum(raw[i:i+4]) for i in range(0, len(raw), 4))*100/255
+        maximum("maxSampledCmykPercent", round(value, 3))
+        out["sampledCmykImageCount"] += 1
+
+    def placement(w,h,m,unit):
+        x,y = math.hypot(m[0],m[1])*unit, math.hypot(m[2],m[3])*unit
+        if min(w,h,x,y) <= 0 or abs(m[0]*m[3]-m[1]*m[2]) == 0:
+            out["unsupportedPlacementCount"] += 1
+            return
+        dpi = min(72*w/x, 72*h/y)
+        if not math.isfinite(dpi) or dpi > 1e9:
+            out["unsupportedPlacementCount"] += 1
+            return
+        out["imagePlacementCount"] += 1
+        key = "minImageAxisDpi"
+        value = round(dpi, 3)
+        out[key] = value if out[key] is None else min(out[key],value)
+
+    def walk(stream, resources, m, unit, active, depth):
+        nonlocal budget
+        if depth > 32:
+            raise ValueError("form depth")
+        states = []
+        fill = stroke = "/DeviceGray"
+        for ins in pikepdf.parse_content_stream(stream):
+            budget -= 1
+            if budget < 0:
+                raise ValueError("instruction budget")
+            op = str(ins.operator)
+            if op == "INLINE IMAGE":
+                image = ins.iimage
+                placement(int(image.width), int(image.height), m, unit)
+                out["unsampledImageCount"] += 1
+                continue
+            args = ins.operands
+            if op == "q":
+                states.append((m, fill, stroke))
+            elif op == "Q":
+                if not states:
+                    raise ValueError("unbalanced graphics state")
+                m,fill,stroke = states.pop()
+            elif op == "cm":
+                m = compose(m, tuple(float(v) for v in args[:4]))
+            elif op in ("cs","CS"):
+                name = str(args[0])
+                resolved = resources.get("/ColorSpace", {}).get(name, args[0])
+                if op == "cs":
+                    fill = str(resolved)
+                else:
+                    stroke = str(resolved)
+            elif op in ("g","rg","G","RG"):
+                if op.islower():
+                    fill = "/DeviceGray" if op == "g" else "/DeviceRGB"
+                else:
+                    stroke = "/DeviceGray" if op == "G" else "/DeviceRGB"
+            elif op in ("k","K","sc","scn","SC","SCN"):
+                if op == "k":
+                    fill = "/DeviceCMYK"
+                elif op == "K":
+                    stroke = "/DeviceCMYK"
+                cs = fill if op.islower() else stroke
+                if cs == "/DeviceCMYK" and "/DefaultCMYK" not in resources.get("/ColorSpace", {}):
+                    vals = tuple(float(v) for v in args)
+                    if len(vals) == 4 and all(math.isfinite(v) and 0 <= v <= 1 for v in vals):
+                        out["vectorCmykOperatorCount"] += 1
+                        maximum("maxExplicitVectorCmykPercent", round(100*sum(vals),3))
+            elif op == "Do":
+                obj = resources.get("/XObject", {}).get(str(args[0]))
+                if obj is None:
+                    out["unsupportedPlacementCount"] += 1
+                    continue
+                subtype = str(obj.get("/Subtype", ""))
+                if subtype == "/Image":
+                    placement(int(obj.Width),int(obj.Height),m,unit)
+                    sample_image(obj, resources)
+                elif subtype == "/Form":
+                    key = obj.objgen
+                    if key in active:
+                        raise ValueError("form cycle")
+                    fm = tuple(float(v) for v in obj.get("/Matrix", [1,0,0,1,0,0])[:4])
+                    walk(obj, obj.get("/Resources", resources), compose(m,fm), unit, active|{key}, depth+1)
+                else:
+                    out["unsupportedPlacementCount"] += 1
+
+    try:
+        for obj in dictionaries(pdf):
+            if any(k in obj for k in ("/OP","/op","/OPM")):
+                out["overprintStateCount"] += 1
+                if (any(k in obj and type(obj[k]) is not bool for k in ("/OP","/op"))
+                    or ("/OPM" in obj and (type(obj["/OPM"]) is not int or obj["/OPM"] not in (0,1)))):
+                    out["invalidOverprintStateCount"] += 1
+        for page in pdf.pages:
+            unit = float(page.obj.get("/UserUnit",1))
+            if not math.isfinite(unit) or unit <= 0:
+                raise ValueError("UserUnit")
+            walk(page, page.resources, identity, unit, set(), 0)
+    except Exception:
+        out["status"] = "incomplete"
+    if out["unsupportedPlacementCount"] or out["unsampledImageCount"]:
+        out["status"] = "incomplete"
+    return out
+
+
 def inspect(path, standard):
     results = dict.fromkeys(CHECKS, "not-run")
     report = {"protocol": "omi-partial-preflight/1", "scope": "partial",
@@ -293,6 +445,7 @@ def inspect(path, standard):
             check("icc-transform", lambda: check_icc_transform(pdf))
             check("color-spaces", lambda: check_colors(pdf, standard))
             check("transparency", lambda: check_transparency(pdf, standard))
+            report["productionMetrics"] = production_metrics(pdf)
     except pikepdf.PasswordError:
         results["encryption"] = "failed"
     except pikepdf.PdfError:
