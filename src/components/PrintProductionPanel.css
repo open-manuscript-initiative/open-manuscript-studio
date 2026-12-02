@@ -21,10 +21,18 @@
 
 /* A full-viewport review workspace at every breakpoint. Native dialog top
    layer keeps the background inert and preserves focus/Escape behavior. */
+/* Suppress the underlying workspace scrollbar for the lifetime of the
+   top-layer review. Closing the dialog restores the normal scroll rules. */
+html:has(> body > dialog.print-production-preview-dialog[open]),
+body:has(> dialog.print-production-preview-dialog[open]) {
+  overflow: hidden;
+}
 dialog.print-production-preview-dialog {
-  position: fixed; inset: 0; margin: 0; padding: 0;
-  width: 100%; max-width: none; height: 100vh; height: 100dvh;
-  max-height: none; box-sizing: border-box; border: 0; border-radius: 0;
+  position: fixed; top: 0; left: 0; right: auto; bottom: auto;
+  margin: 0; padding: 0;
+  width: 100vw; min-width: 0; max-width: none;
+  height: 100vh; height: 100dvh; min-height: 0; max-height: none;
+  box-sizing: border-box; border: 0; border-radius: 0;
   color: var(--text-color, #172033); background: var(--surface-color, #fff);
   overflow: hidden;
 }

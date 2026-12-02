@@ -344,10 +344,28 @@ test('press preview occupies the entire viewport across desktop, portrait and la
   for(const size of [{width:1440,height:900},{width:800,height:900},{width:390,height:844},{width:844,height:390}]) {
     await test.step(`Full-screen preview at ${size.width} × ${size.height}`, async () => {
       await page.setViewportSize(size);
-      await expect.poll(async () => {
-        const box=await dialog.boundingBox();
-        return box && [Math.round(box.x),Math.round(box.y),Math.round(box.width),Math.round(box.height)];
-      }).toEqual([0,0,size.width,size.height]);
+      await expect(dialog, 'Preview must remain mounted and open after resizing').toBeVisible();
+      const bounds = async () => dialog.evaluate(el => {
+        const box=el.getBoundingClientRect();
+        const style=getComputedStyle(el);
+        return {
+          bounds: [Math.round(box.x),Math.round(box.y),Math.round(box.width),Math.round(box.height)],
+          inner: [window.innerWidth,window.innerHeight],
+          root: [document.documentElement.clientWidth,document.documentElement.clientHeight],
+          css: { width:style.width,height:style.height,position:style.position,
+            top:style.top,left:style.left,margin:style.margin,maxWidth:style.maxWidth,
+            maxHeight:style.maxHeight,overflow:style.overflow },
+        };
+      });
+      try {
+        await expect.poll(async () => (await bounds()).bounds).toEqual([0,0,size.width,size.height]);
+      } catch (error) {
+        const diagnostic=await bounds().catch(() => null);
+        await test.info().attach('press-preview-viewport', {
+          body:JSON.stringify({expected:size,actual:diagnostic},null,2),contentType:'application/json',
+        });
+        throw new Error(`Full-screen geometry mismatch: expected ${JSON.stringify(size)}, actual ${JSON.stringify(diagnostic)}`,{cause:error});
+      }
       await expect(dialog.getByRole('button',{name:'Close preview',exact:true})).toBeInViewport();
       await expect(dialog.locator('.press-pdf-scroll')).toBeVisible();
       await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
