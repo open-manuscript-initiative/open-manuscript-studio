@@ -401,10 +401,11 @@ References: [pikepdf syntax checks](https://pikepdf.readthedocs.io/en/stable/api
 The partial checker now reports `productionMetrics` separately from the ten
 pass/fail groups. It records the largest explicit DeviceCMYK operator sum
 (not necessarily painted), largest encoded pixel sum for a bounded subset of
-unfiltered 8-bit DeviceCMYK images with default decoding and no masks, and
+unfiltered or single Flate-compressed 8-bit DeviceCMYK images with default
+decoding, no predictors and no masks, and
 minimum measured image-axis DPI across page/Form placements (including nested
 matrix transforms, repeated placements and page UserUnit). The image sample
-budget is one million pixels. Compressed images, alternate color spaces,
+budget is one million pixels. Other compressed images, alternate color spaces,
 patterns, Type 3 glyphs, soft-mask and annotation rendering and complex RIP
 operations are not comprehensively measured. Skipped images and unsupported
 placements are counted; missing measurements remain null, not zero. The
