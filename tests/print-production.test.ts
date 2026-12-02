@@ -169,3 +169,34 @@ test('bounded press base64 decoder preserves bytes across chunk boundaries and r
   const controller = new AbortController(); controller.abort();
   await assert.rejects(decodePressPdfBase64('AAAA',controller.signal),{name:'AbortError'});
 });
+
+test('printer advisory thresholds persist and distinguish observations from absent measurements', async () => {
+  const { defaultPrintPreflightProfile } = await import('../src/model/printProduction.ts');
+  const { assessPrinterProfile, buildPrintValidationPdf } = await import('../src/services/printValidationReport.ts');
+  const preflightProfile = { ...defaultPrintPreflightProfile(), name: 'Saját nyomda', maxVectorCmykPercent: 300, maxSampledCmykPercent: 280, minImageAxisDpi: 300 };
+  const settings = { ...defaultPrintProductionSettings(), preflightProfile };
+  validatePrintProductionSettings(settings);
+  const publisher = { ...BUILTIN_PUBLICATION_PROFILES[0], publicationStyle: { ...clonePublicationStyleTemplate(), printProduction: settings } };
+  assert.deepEqual(validatePublisherProfile(JSON.parse(JSON.stringify(publisher))).publicationStyle?.printProduction, settings);
+  assert.notEqual(canonicalPrintSettings(settings), canonicalPrintSettings(defaultPrintProductionSettings()));
+  assert.throws(() => validatePrintProductionSettings({ ...settings, preflightProfile: { ...preflightProfile, minImageAxisDpi: 0 } }));
+  assert.throws(() => validatePrintProductionSettings({ ...settings, preflightProfile: { ...preflightProfile, maxVectorCmykPercent: 401 } }));
+  assert.deepEqual(assessPrinterProfile(preflightProfile, undefined).map(c => c.status), Array(4).fill('not-measured'));
+  const productionMetrics = { scope: 'observations' as const, status: 'incomplete' as const,
+    vectorCmykOperatorCount: 1, maxExplicitVectorCmykPercent: 320, imagePlacementCount: 1, minImageAxisDpi: 300,
+    sampledCmykImageCount: 0, maxSampledCmykPercent: null, unsampledImageCount: 1, unsupportedPlacementCount: 0,
+    overprintStateCount: 1, invalidOverprintStateCount: 0 };
+  assert.deepEqual(assessPrinterProfile(preflightProfile, productionMetrics).map(c => c.status),
+    ['warning','not-measured','observed-within-limit','not-measured']);
+  const digest = 'a'.repeat(64);
+  const pdf = buildPrintValidationPdf({ protocol: 'omi-press-pdf/1', pdfSha256: digest, iccSha256: 'b'.repeat(64),
+    standard: 'pdfx-4', settings, engine: { version: '10.08.0' }, structuralChecks: 'passed',
+    independentPdfXValidation: 'not-run', pages: [{ trimMm: [148,210], bleedMm:3 }], embeddedFontCount: 2, spotPlates: [] });
+  assert.equal(pdf.type, 'application/pdf');
+  const content = await pdf.text();
+  assert.ok(content.startsWith('%PDF-1.4'));
+  assert.ok(content.includes(digest));
+  assert.ok(content.includes('not a certificate'));
+  const offset = Number(content.split('startxref\n')[1]?.split('\n')[0]);
+  assert.equal(content.slice(offset,offset+4),'xref');
+});
