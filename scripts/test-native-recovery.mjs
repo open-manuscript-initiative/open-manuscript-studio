@@ -13,7 +13,7 @@ if (process.platform !== 'linux') throw new Error('Native recovery runner curren
 const buildRoot = await realpath(resolve('src-tauri/target/native-recovery'));
 const binary = await realpath(join(buildRoot, 'release', 'open-manuscript-studio'));
 assert.ok(binary.startsWith(buildRoot + sep), 'Use the isolated fixture build');
-const cases = ['resume', 'discard', 'committed'];
+const cases = ['resume', 'discard', 'committed', 'checkpoint'];
 const results = [];
 
 async function unusedPort() {
@@ -136,13 +136,20 @@ for (const mode of cases) {
     const before = await active.phase('ready');
     assert.equal(before.title, null);
     assert.equal(before.recovery, 'empty');
-    await active.click(mode === 'committed' ? 'commit' : 'prepare');
-    const boundary = await active.phase(mode === 'committed' ? 'committed' : 'prepared');
+    const action = mode === 'checkpoint' ? 'checkpoint' : mode === 'committed' ? 'commit' : 'prepare';
+    await active.click(action);
+    const boundary = await active.phase(mode === 'checkpoint' ? 'checkpointed' : mode === 'committed' ? 'committed' : 'prepared');
     await active.crash();
     active = undefined;
     active = await start(profile);
     const restored = await active.phase('ready');
-    if (mode === 'committed') {
+    if (mode === 'checkpoint') {
+      assert.ok(boundary.manuscriptId);
+      assert.equal(restored.manuscriptId, boundary.manuscriptId);
+      assert.equal(restored.title, 'Native save checkpoint sentinel');
+      assert.equal(restored.recovery, 'empty');
+      assert.equal(restored.closeTokenPresent, false);
+    } else if (mode === 'committed') {
       assert.equal(restored.manuscriptId, boundary.candidateId);
       assert.equal(restored.recovery, 'empty');
       assert.equal(restored.closeTokenPresent, false);

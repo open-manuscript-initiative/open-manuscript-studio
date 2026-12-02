@@ -308,3 +308,25 @@ regressions for UTF-8 boundaries, malformed sequences, BOM, length limits,
 subarray digests and shared buffers. Updated the document-menu placement
 test to require the newly introduced recovery callback rather than its old
 single-argument call signature. No checks disabled.
+
+### Native process-boundary regression coverage
+
+The desktop cargo test gate now executes the shared atomic-new-copy process
+tests in addition to the platform filesystem tests. A child of the actual
+test executable invokes the production PreparedCopy backend in an isolated
+synthetic directory. The parent waits for acknowledgement, kills only the
+owned child, then inspects destination bytes and remaining staging objects.
+Three boundaries are covered: prepared but unpublished, published, and
+destination collision after preparation. Linux must leave no named stage;
+Windows/macOS must retain the verified stage at the prepared boundary.
+The collision must preserve the other writer's bytes. This tests actual
+process termination on the CI runner's filesystem, not the native picker,
+full production UI, mid-syscall termination or hardware power loss.
+
+The opt-in Linux/WebKitGTK isolated fixture now also tests the actual
+flushNativeSaveRecoveryCheckpoint boundary: load and edit a synthetic
+manuscript, await the IndexedDB transaction, kill the owned process group,
+then restart with the same isolated profile and verify the restored ID and
+title. No external working-file write is simulated or claimed in this case.
+The runner remains opt-in (see earlier commands); full native fixture
+execution and physical-device tests are separate from cargo test evidence.

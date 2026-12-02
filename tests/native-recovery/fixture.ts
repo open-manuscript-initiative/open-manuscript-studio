@@ -1,5 +1,5 @@
 import { createBlankManuscript } from '../../src/document/createBlankManuscript';
-import { executeOfficeRecoveryTransaction, initializeLastSessionPersistence, resolveStartupOfficeRecovery, startupOfficeRecovery } from '../../src/app/lastSessionPersistence';
+import { executeOfficeRecoveryTransaction, initializeLastSessionPersistence, resolveStartupOfficeRecovery, startupOfficeRecovery, flushNativeSaveRecoveryCheckpoint } from '../../src/app/lastSessionPersistence';
 import { createOfficeRecoveryRecord, recoverySessionDigest, sessionStorageGeneration } from '../../src/services/officeImportRecovery';
 import { validateStudioManuscript } from '../../src/services/manuscriptValidation';
 import { useStudioStore } from '../../src/app/useStudioStore';
@@ -70,6 +70,19 @@ async function seed(commit: boolean) {
 
 bind('prepare', () => seed(false));
 bind('commit', () => seed(true));
+bind('checkpoint', async () => {
+  const state = useStudioStore.getState();
+  if (state.hasOpenDocument || startupOfficeRecovery.getSnapshot().status !== 'empty') {
+    throw new Error('Checkpoint fixture requires an empty workspace');
+  }
+  state.loadManuscript(createBlankManuscript({ kind: 'study', locale: 'en', title: PRIOR }));
+  useStudioStore.getState().setTitle('Native save checkpoint sentinel');
+  const current = useStudioStore.getState().manuscript;
+  await flushNativeSaveRecoveryCheckpoint(current);
+  // Acknowledge the real production checkpoint before any external write.
+  // The driver kills the entire owned fixture process group here.
+  show('checkpointed');
+});
 for (const choice of ['resume', 'discard'] as const) {
   bind(choice, async () => {
     const recovery = startupOfficeRecovery.getSnapshot();
@@ -89,6 +102,7 @@ async function bootstrap() {
   } else if (recovery.status === 'empty' && !useStudioStore.getState().hasOpenDocument) {
     (document.getElementById('prepare') as HTMLButtonElement).disabled = false;
     (document.getElementById('commit') as HTMLButtonElement).disabled = false;
+    (document.getElementById('checkpoint') as HTMLButtonElement).disabled = false;
   }
 }
 void bootstrap().catch(error => {

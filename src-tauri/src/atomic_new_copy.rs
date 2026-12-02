@@ -72,3 +72,7 @@ pub async fn save_atomic_new_copy(
     }).await.map_err(|error| format!("Atomic copy task did not complete: {error}"))?
 }
 
+
+#[cfg(test)]
+#[path = "atomic_new_copy_crash_tests.rs"]
+mod crash_tests;
