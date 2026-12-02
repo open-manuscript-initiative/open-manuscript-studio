@@ -83,7 +83,7 @@ export function configuredPartialPressPreflight(environment: NodeJS.ProcessEnv =
   if (executable && executable === environment.PRINT_PDFX_VALIDATOR_BIN) throw new Error('Partial preflight and full validator must be separate executables.');
   return executable;
 }
-const partialCheckNames = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments'] as const;
+const partialCheckNames = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments', 'icc-transform', 'color-spaces', 'transparency'] as const;
 const validatorIdentityField = z.string().min(1).max(120)
   .refine(value => value === value.trim() && Array.from(value).every(character => {
     const code = character.charCodeAt(0);
