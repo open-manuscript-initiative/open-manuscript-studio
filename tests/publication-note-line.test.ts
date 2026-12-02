@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findPublicationNoteLine, type PublicationFlowLine } from '../src/components/publicationPageLayout.ts';
+import { findPublicationNoteLine, measurePublicationSpacers, type PublicationFlowLine } from '../src/components/publicationPageLayout.ts';
 
 // Recorded at the note-5 boundary in the browser's 18-note stress fixture.
 const measured: PublicationFlowLine[] = [
@@ -37,4 +37,41 @@ test('empty lines and markers outside or between measured ranges have bounded fa
   assert.strictEqual(findPublicationNoteLine(lines, 0), lines[0]);
   assert.strictEqual(findPublicationNoteLine(lines, 70), lines[1]);
   assert.strictEqual(findPublicationNoteLine(lines, 35), lines[1]);
+});
+
+test('early note-line matching preserves original closest-line and tie rules', () => {
+  const cases: PublicationFlowLine[][] = [
+    Array.from({length:2000},(_,i)=>({textOffset:i*10,top:i*17.25,height:18})),
+    [{textOffset:0,top:40,height:20},{textOffset:1,top:10,height:20},{textOffset:2,top:20,height:30}],
+    [{textOffset:0,top:0,height:10},{textOffset:1,top:10,height:10}],
+    [],
+  ];
+  for (const lines of cases) for (const markerBottom of [-1,0,10,20,30,40,50,100.5,999.5,5000,35000,NaN]) {
+    const distance=(line:PublicationFlowLine)=>Math.max(line.top-markerBottom,markerBottom-line.top-line.height,0);
+    const expected=lines.reduce<PublicationFlowLine|undefined>((nearest,line)=>!nearest||distance(line)<distance(nearest)?line:nearest,undefined);
+    assert.strictEqual(findPublicationNoteLine(lines,markerBottom),expected);
+  }
+});
+
+test('one synchronous spacer snapshot shares exact geometry across line, table and note calculations', () => {
+  for (const rects of [
+    [],
+    [{top:20.25,height:12.5},{top:10,height:2.25},{top:20.25,height:3.75},{top:60,height:0}],
+    Array.from({length:1000},(_,i)=>({top:(i%31)*17.25,height:i%9+0.125})),
+  ]) {
+    let reads=0;
+    const elements=rects.map(rect=>({getBoundingClientRect(){reads++;return {...rect};}}));
+    const measured=measurePublicationSpacers(elements);
+    assert.equal(reads,rects.length);
+    assert.equal(measured.totalHeight,rects.reduce((sum,rect)=>sum+rect.height,0));
+    for (const top of [-1,0,10,10.5,10.5001,20.75,20.751,61,10000,NaN]) {
+      assert.equal(measured.heightBefore(top),rects.filter(rect=>rect.top<top-0.5).reduce((sum,rect)=>sum+rect.height,0));
+    }
+    assert.equal(reads,rects.length);
+    if(elements.length) {
+      const next=measurePublicationSpacers(elements);
+      assert.equal(reads,rects.length*2);
+      assert.equal(next.totalHeight,measured.totalHeight);
+    }
+  }
 });

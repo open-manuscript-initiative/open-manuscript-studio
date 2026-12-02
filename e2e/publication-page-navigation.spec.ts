@@ -187,8 +187,17 @@ test('thumbnail navigation keeps distant page buttons while deferring their SVG 
     element.scrollTop = 0;
   });
   await expect(pages.last()).toHaveAttribute('data-thumbnail-artwork', 'false');
+  await expect(pages.last().locator('svg')).toHaveCount(0);
+  const placeholder = await pages.last().locator('.publication-page-thumbnail-artwork').boundingBox();
+  expect(placeholder).not.toBeNull();
+  const buttonSize = await pages.last().boundingBox();
   await pages.last().scrollIntoViewIfNeeded();
   await expect(pages.last()).toHaveAttribute('data-thumbnail-artwork', 'true');
+  await expect(pages.last().locator('svg')).toHaveCount(1);
+  const artwork = await pages.last().locator('.publication-page-thumbnail-artwork').boundingBox();
+  const renderedButton = await pages.last().boundingBox();
+  expect([artwork?.width,artwork?.height]).toEqual([placeholder?.width,placeholder?.height]);
+  expect([renderedButton?.width,renderedButton?.height]).toEqual([buttonSize?.width,buttonSize?.height]);
   await pages.last().click();
   await expect(pages.last()).toHaveAttribute('aria-current', 'page');
   await expect(pages).toHaveCount(24);

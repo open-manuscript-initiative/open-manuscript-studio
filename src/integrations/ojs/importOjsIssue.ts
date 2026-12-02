@@ -1,6 +1,6 @@
 import { createBlankManuscript } from '../../document/createBlankManuscript';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
-import { mergeOmiDocumentAsStudy } from '../../model/studyImport';
+import { createOmiStudyImportBatch } from '../../model/studyImport';
 import { createInitialVersioningEnvelope, extractManuscriptState } from '../../model/versioning';
 import { sha256HexSync } from '../../model/stateDigest';
 import type { OmiManuscript } from '../../types/omi';
@@ -74,7 +74,7 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
     titleMatter: { seriesTitle: journal, publicationYear: scalar(issue.year), issn: scalar(issue.printIssn),
       eissn: scalar(issue.onlineIssn), doi: scalar(issue.doi) },
   });
-  let state = extractManuscriptState(blank);
+  const batch = createOmiStudyImportBatch(extractManuscriptState(blank));
   const seenSections = new Set<string>();
   const seenArticles = new Set<string>();
   const origins: Array<{ externalId: string; title: Record<string, unknown>; sequence: number;
@@ -98,8 +98,7 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
         submission: article.submission, contributors: article.contributors, sourceDocument: article.sourceDocument,
       }, { includeSourceNotice: false });
       if (!manuscript) throw new Error(`Could not import OJS article ${article.submissionExternalId}.`);
-      const merged = mergeOmiDocumentAsStudy(state, extractManuscriptState(manuscript), { importedAt });
-      state = merged.state;
+      const merged = batch.append(extractManuscriptState(manuscript), { importedAt });
       origin.articles.push({ rootSectionId: merged.rootSectionId,
         submissionExternalId: article.submissionExternalId, publicationExternalId: article.publicationExternalId,
         sequence: article.sequence, sourceFileExternalId: article.sourceDocument.fileExternalId, sourceFingerprint: fingerprintOjsArticle(article),
@@ -107,10 +106,11 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
     }
     origins.push(origin);
   }
-  state = {
-    ...state,
+  const assembled = batch.finish();
+  const state = {
+    ...assembled,
     extensions: {
-      ...state.extensions,
+      ...assembled.extensions,
       [OJS_ISSUE_ORIGIN]: {
         version: 1, installationId: launch.installation.installationId, context: structuredClone(launch.context),
         issue: structuredClone(issue), sections: origins, importedAt,

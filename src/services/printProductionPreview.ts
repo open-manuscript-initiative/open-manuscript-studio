@@ -38,3 +38,10 @@ export function preparePressPreviewManuscript(
 export function pressPreviewSourceKey(manuscript: OmiManuscript): string {
   return `${manuscript.id}:${manuscript.headRevisionId}:${calculateManuscriptStateDigestValue(extractManuscriptState(manuscript))}`;
 }
+
+/** No full-manuscript fingerprint work while no press preview is active.
+ * Active previews compare against the original reviewed source, not a
+ * second full digest of the previous store state. */
+export function hasActivePressSourceChanged(activeKey: string | null, next: OmiManuscript, previous: OmiManuscript): boolean {
+  return activeKey !== null && next !== previous && pressPreviewSourceKey(next) !== activeKey;
+}

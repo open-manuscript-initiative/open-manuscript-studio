@@ -6,7 +6,7 @@ import { renderJatsArticle } from '../src/services/exportJats.ts';
 
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { createContribution, createPersonAgent } from '../src/model/identity.ts';
-import { mergeOmiDocumentAsStudy } from '../src/model/studyImport.ts';
+import { mergeOmiDocumentAsStudy, createOmiStudyImportBatch } from '../src/model/studyImport.ts';
 import { getParentSectionId } from '../src/model/sectionStructure.ts';
 import { extractManuscriptState } from '../src/model/versioning.ts';
 
@@ -212,4 +212,49 @@ test('editorial assembly recognizes a formatted opening title paragraph but not 
   const prose = mergeOmiDocumentAsStudy(volume, source);
   assert.equal(prose.importedSections.length, 2);
   assert.equal(prose.importedSections[1]?.blocks[0]?.content, fullTitle);
+});
+
+test('ordered batch assembly matches sequential imports without rescanning the original volume', () => {
+  const timestamp='2026-12-02T10:00:00.000Z';
+  const volume=extractManuscriptState(createBlankManuscript({kind:'volume',title:'Issue'}));
+  volume.sections=[{id:'reserved-section',title:'Original',blocks:[{id:'reserved-block',type:'paragraph',content:'Original text'}]}];
+  const sources=Array.from({length:24},(_,index)=>{
+    const source=extractManuscriptState(createBlankManuscript({title:'Study '+index}));
+    // Identical local IDs in every source exercise cross-study remapping.
+    source.id='source';
+    source.sections=[{id:'section',title:'Body',blocks:[{id:'block',type:'paragraph',
+      content:JSON.stringify({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Study '+index}]}]})}]}];
+    source.annotations=[{id:'note',type:'note',targetBlockId:'block',anchorId:'anchor',body:'Note '+index,renderingHint:'footnote'}];
+    source.agents=[]; source.contributions=[];
+    return source;
+  });
+  const generator=()=>{let index=0;return ()=>index++===0?'reserved-block':'batch-'+index;};
+  const sequentialId=generator(),batchId=generator();
+  let sequential=volume;
+  const before=JSON.stringify({volume,sources});
+  for(const source of sources) sequential=mergeOmiDocumentAsStudy(sequential,source,{importedAt:timestamp,createId:sequentialId}).state;
+  let baseReads=0;
+  Object.defineProperty(volume.sections[0]!.blocks[0]!,'content',{enumerable:true,configurable:true,get(){baseReads++;return 'Original text';}});
+  const batch=createOmiStudyImportBatch(volume);
+  const roots=sources.map(source=>batch.append(source,{importedAt:timestamp,createId:batchId}).rootSectionId);
+  assert.equal(baseReads,1,'original structured content must not be scanned again on each append');
+  const result=batch.finish();
+  assert.deepEqual(result,sequential);
+  assert.equal(new Set(roots).size,sources.length);
+  assert.equal(new Set(result.annotations.map(note=>note.id)).size,sources.length);
+  assert.equal(JSON.stringify({volume,sources}),before);
+  assert.throws(()=>batch.append(sources[0]!),/already finished/);
+  assert.throws(()=>batch.finish(),/already finished/);
+});
+
+test('failed batch append does not mutate destination or prior source objects',()=>{
+  const volume=extractManuscriptState(createBlankManuscript({kind:'volume',title:'Destination'}));
+  const source=extractManuscriptState(createBlankManuscript({title:'Valid'}));
+  const before=JSON.stringify({volume,source});
+  const batch=createOmiStudyImportBatch(volume);
+  batch.append(source);
+  assert.throws(()=>batch.append(source,{createId:()=>{throw new Error('ID allocation failed');}}),/ID allocation failed/);
+  assert.throws(()=>batch.finish(),/already finished/);
+  assert.throws(()=>batch.append(source),/already finished/);
+  assert.equal(JSON.stringify({volume,source}),before);
 });

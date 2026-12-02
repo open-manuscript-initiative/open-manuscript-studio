@@ -318,3 +318,30 @@ For the Plesk API proxy, use a dedicated `/api/publication/render/press` locatio
 The press worker allows 240 seconds for Ghostscript by default. Operators may set `PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS` (integer 120–300) in the isolated worker's `press.env`. Each conversion subprocess is additionally limited by the remaining press job budget (600 seconds minus a 15-second cleanup reserve, counted from worker execution including HTML rendering). Other subprocess defaults, the 64 MiB PDF limit, worker admission and sandbox are unchanged. This is not a durable async queue or a guarantee of completion for all long documents. The worker logs fixed stage names, timeout/exit/size categories and elapsed milliseconds only; it does not log subprocess output, manuscript text or file paths. After deploying, synchronize `services/pressPdf.js` into the isolated worker and restart it. A Ghostscript output size check uses file metadata rather than loading a second unused PDF buffer.
 
 The compact web layout keeps the active export panel mounted when crossing the 720px preview-only breakpoint. Hiding the desktop ribbon must not discard the reviewed artifact, revoke its URL or cancel generation. A compact export toggle remains available without exposing editing controls; the native mobile reader policy is unchanged. The viewport regression verifies the same PDF URL and request count across resizing, page navigation, cancellation and reopening in the compact layout.
+
+The preview retains the verified PDF Blob and report, not a prebuilt ZIP. On finalization, the STORE package is assembled with bounded CRC reads and immutable Blob parts; a changed source or unmounted review rejects the result before adopting settings. No second PDF request is made. The JSON/base64 transport still requires the complete response, and renderer memory and long-volume pagination remain separate performance concerns.
+
+### Reduced worker memory copies and stage timing
+
+The worker retains the existing JSON/base64 wire format and exact PDF/X checks.
+The Python readers receive open seekable file handles rather than path strings
+(which pypdf can eagerly copy into memory); these remain open until the isolated
+subprocess exits. The renderer rejects oversized artifacts before the normal
+read and retains a post-read bound. The source PDF is passed through byte views
+instead of copied, and the ICC digest is calculated once. Validator mutation
+checks hash the complete output using 256 KiB reads with a strict size bound.
+The response encoder uses 768 KiB input chunks (1 MiB base64 strings) and one
+preallocated response buffer. The original full PDF and response buffer still
+coexist; this is not a streaming HTTP protocol. Worker sandbox, quotas, PDF size
+limit, Ghostscript flags and independent validation remain unchanged.
+
+Successful stage logs now include fixed names and elapsed milliseconds for
+render-html, ghostscript-version, prepare-pdf, ghostscript-conversion,
+normalize-boxes, inspect-pdf, optional independent-validation and build-report
+(response encoding plus total conversion time). They contain no document text,
+paths or subprocess output. Compare the same issue on the same host with the
+same profiles and validator policy. File-backed parsing may trade memory for
+seek I/O; no speedup is assumed without measurements. Rebuild and deploy the
+isolated worker modules (services/pressPdf.js, services/pressPdfPython.js,
+services/vivliostylePdfRenderer.js, workers/pdfWorkerServer.js) and restart the
+service using the existing deployment procedure after the release is verified.

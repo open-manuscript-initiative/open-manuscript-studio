@@ -134,3 +134,38 @@ test('press preview identity survives rehydration but rejects changes of content
   assert.notEqual(pressPreviewSourceKey({...source,headRevisionId:'another-head'}),key);
   assert.notEqual(pressPreviewSourceKey({...source,extensions:{...source.extensions,'test:changed-layout':{width:100}}}),key);
 });
+
+test('press source invalidation avoids full-state hashing outside active review', async () => {
+  const { createBlankManuscript } = await import('../src/document/createBlankManuscript.ts');
+  const { pressPreviewSourceKey, hasActivePressSourceChanged } = await import('../src/services/printProductionPreview.ts');
+  const source = createBlankManuscript({title:'Original'});
+  const invalid = {...source, extensions:{...source.extensions, 'test:invalid':{number:1n}}};
+  assert.equal(hasActivePressSourceChanged(null, invalid, source), false);
+  assert.throws(() => pressPreviewSourceKey(invalid), /BigInt/);
+  const key = pressPreviewSourceKey(source);
+  assert.equal(hasActivePressSourceChanged(key, structuredClone(source), source), false);
+  assert.equal(hasActivePressSourceChanged(key, {...source,title:'Changed'}, source), true);
+});
+
+test('blob-backed STORE archive is byte-equivalent to byte archive and handles abort', async () => {
+  const { createStoreZip, createStoreZipBlob, crc32, textZipEntry } = await import('../src/services/simpleZip.ts');
+  const entries = [{name:'publication.pdf',bytes:Uint8Array.from({length:2*1024*1024+17},(_,i)=>i&255)},textZipEntry('Árvíztűrő.txt','Exact report'),textZipEntry('empty','')];
+  const timestamp = new Date(2026,11,2,12,0,0);
+  assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926);
+  const blobs = entries.map(e=>({name:e.name,blob:new Blob([new Uint8Array(e.bytes)])}));
+  const archive = await createStoreZipBlob(blobs,undefined,timestamp);
+  assert.deepEqual(new Uint8Array(await archive.arrayBuffer()),createStoreZip(entries,timestamp));
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(createStoreZipBlob(blobs,controller.signal),{name:'AbortError'});
+});
+
+test('bounded press base64 decoder preserves bytes across chunk boundaries and rejects malformed data', async () => {
+  const { decodePressPdfBase64 } = await import('../src/services/printProductionExport.ts');
+  const bytes = Buffer.from(Uint8Array.from({length:2*1024*1024+1},(_,i)=>i&255));
+  assert.deepEqual(await decodePressPdfBase64(bytes.toString('base64')),new Uint8Array(bytes));
+  for (const value of ['abc','ab=c','a===','a b=','AAAA====','AAAA'.repeat(16383)+'YQ==AAAA']) {
+    await assert.rejects(decodePressPdfBase64(value));
+  }
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(decodePressPdfBase64('AAAA',controller.signal),{name:'AbortError'});
+});

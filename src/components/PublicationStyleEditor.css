@@ -2333,7 +2333,7 @@
     gap: 2px;
     padding: 2px;
   }
-  .publication-style-ribbon-panel--thumbnails .publication-page-thumbnail svg {
+  .publication-style-ribbon-panel--thumbnails .publication-page-thumbnail .publication-page-thumbnail-artwork {
     width: 44px;
     height: 58px;
   }
@@ -2342,7 +2342,7 @@
     line-height: 1.1;
   }
   @container (min-width: 340px) {
-    .publication-page-thumbnail svg { width: 65px; height: 90px; }
+    .publication-page-thumbnail .publication-page-thumbnail-artwork { width: 65px; height: 90px; }
     .publication-page-thumbnail-caption { width: 65px; }
   }
   .publication-style-ribbon-panel--thumbnails .publication-page-style-legend {

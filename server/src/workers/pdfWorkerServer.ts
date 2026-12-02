@@ -29,7 +29,7 @@ export async function executePdfWorkerJob(kind: PdfWorkerOperation, bytes: Buffe
   if (kind === 'page-text') return executeIssuePdfPageText(bytes);
   if (kind === 'render') {
     const artifact = await renderVivliostylePdfLocally(bytes.toString('utf8'));
-    const output = Buffer.from(artifact.bytes);
+    const output = Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength);
     if (output.length > MAX_RENDER_PDF_BYTES || output.subarray(0, 5).toString('ascii') !== '%PDF-') {
       throw new Error('PDF renderer produced an invalid or oversized artifact.');
     }

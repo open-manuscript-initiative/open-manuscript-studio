@@ -11,17 +11,42 @@ export function textZipEntry(name: string, value: string): StoreZipEntry {
  * Small dependency-free ZIP writer using the STORE method.
  * Suitable for DOCX/EPUB/OMI browser exports where compression is optional.
  */
-export function createStoreZip(entries: readonly StoreZipEntry[]): Uint8Array {
-  const localParts: Uint8Array[] = [];
-  const centralParts: Uint8Array[] = [];
+export function createStoreZip(entries: readonly StoreZipEntry[], timestamp = new Date()): Uint8Array {
+  return concatBytes(storeZipParts(entries.map(entry => ({
+    name: entry.name, payload: entry.bytes, size: entry.bytes.byteLength, crc: crc32(entry.bytes),
+  })), timestamp));
+}
+
+/** STORE archive backed by immutable Blob parts, without concatenating the
+ * entire archive or reading a complete PDF back into JS memory. */
+export async function createStoreZipBlob(entries: readonly { name: string; blob: Blob }[],
+  signal?: AbortSignal, timestamp = new Date()): Promise<Blob> {
+  const prepared = [];
+  for (const entry of entries) {
+    let crc = 0xffffffff;
+    for (let offset = 0; offset < entry.blob.size; offset += 1024 * 1024) {
+      signal?.throwIfAborted();
+      const chunk = await entry.blob.slice(offset, offset + 1024 * 1024).arrayBuffer();
+      crc = updateCrc32(crc, new Uint8Array(chunk));
+    }
+    prepared.push({ name: entry.name, payload: entry.blob, size: entry.blob.size, crc: (crc ^ 0xffffffff) >>> 0 });
+  }
+  signal?.throwIfAborted();
+  return new Blob(storeZipParts(prepared, timestamp), { type: 'application/zip' });
+}
+
+function storeZipParts<T>(entries: readonly { name: string; payload: T; size: number; crc: number }[],
+  timestamp: Date): (Uint8Array<ArrayBuffer> | T)[] {
+  const localParts: (Uint8Array<ArrayBuffer> | T)[] = [];
+  const centralParts: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
-  const { time, date } = dosDateTime(new Date());
+  const { time, date } = dosDateTime(timestamp);
 
   for (const entry of entries) {
     const name = new TextEncoder().encode(entry.name);
-    const crc = crc32(entry.bytes);
+    const crc = entry.crc;
 
-    const local = new Uint8Array(30 + name.length + entry.bytes.length);
+    const local = new Uint8Array(30 + name.length);
     const localView = new DataView(local.buffer);
     localView.setUint32(0, 0x04034b50, true);
     localView.setUint16(4, 20, true);
@@ -30,13 +55,12 @@ export function createStoreZip(entries: readonly StoreZipEntry[]): Uint8Array {
     localView.setUint16(10, time, true);
     localView.setUint16(12, date, true);
     localView.setUint32(14, crc, true);
-    localView.setUint32(18, entry.bytes.length, true);
-    localView.setUint32(22, entry.bytes.length, true);
+    localView.setUint32(18, entry.size, true);
+    localView.setUint32(22, entry.size, true);
     localView.setUint16(26, name.length, true);
     localView.setUint16(28, 0, true);
     local.set(name, 30);
-    local.set(entry.bytes, 30 + name.length);
-    localParts.push(local);
+    localParts.push(local, entry.payload);
 
     const central = new Uint8Array(46 + name.length);
     const centralView = new DataView(central.buffer);
@@ -48,8 +72,8 @@ export function createStoreZip(entries: readonly StoreZipEntry[]): Uint8Array {
     centralView.setUint16(12, time, true);
     centralView.setUint16(14, date, true);
     centralView.setUint32(16, crc, true);
-    centralView.setUint32(20, entry.bytes.length, true);
-    centralView.setUint32(24, entry.bytes.length, true);
+    centralView.setUint32(20, entry.size, true);
+    centralView.setUint32(24, entry.size, true);
     centralView.setUint16(28, name.length, true);
     centralView.setUint16(30, 0, true);
     centralView.setUint16(32, 0, true);
@@ -60,7 +84,7 @@ export function createStoreZip(entries: readonly StoreZipEntry[]): Uint8Array {
     central.set(name, 46);
     centralParts.push(central);
 
-    offset += local.length;
+    offset += local.length + entry.size;
   }
 
   const centralOffset = offset;
@@ -76,7 +100,7 @@ export function createStoreZip(entries: readonly StoreZipEntry[]): Uint8Array {
   endView.setUint32(16, centralOffset, true);
   endView.setUint16(20, 0, true);
 
-  return concatBytes([...localParts, ...centralParts, end]);
+  return [...localParts, ...centralParts, end];
 }
 
 function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
@@ -104,13 +128,16 @@ function dosDateTime(value: Date): { time: number; date: number } {
   };
 }
 
+const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  return crc >>> 0;
+});
+function updateCrc32(initial: number, bytes: Uint8Array): number {
+  let crc = initial;
+  for (const byte of bytes) crc = (crc >>> 8) ^ CRC32_TABLE[(crc ^ byte) & 0xff]!;
+  return crc;
+}
 export function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
+  return (updateCrc32(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, type PrintSettings } from './pressPdf.js';
+import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -241,4 +241,30 @@ test('independent PDF/X validator configuration fails closed for required or inv
     {PRINT_PDFX_VALIDATOR_BIN:'relative-validator'},
     {PRINT_PDFX_VALIDATOR_BIN:''},
   ]) assert.throws(() => configuredPressValidator(env));
+});
+
+test('bounded press response encoding preserves the exact existing JSON wire bytes', () => {
+  const report={protocol:'omi-press-pdf/1',title:'Árvíztűrő — "quote"',pages:[{trimMm:[150,240]}]};
+  for(const length of [1,2,3,3*256*1024-1,3*256*1024,3*256*1024+1,3*256*1024+2,2*1024*1024+17]){
+    const pdf=Buffer.alloc(length);
+    for(let i=0;i<length;i++)pdf[i]=i%251;
+    const encoded=encodePressPdfResponse(pdf,report);
+    assert.deepEqual(encoded,Buffer.from(JSON.stringify({pdf:pdf.toString('base64'),report})));
+    const parsed=JSON.parse(encoded.toString());
+    assert.deepEqual(Buffer.from(parsed.pdf,'base64'),pdf);
+  }
+  assert.throws(()=>encodePressPdfResponse(Buffer.alloc(0),report),/artifact size/);
+});
+
+test('streamed independent validator hash matches full buffer and enforces the file size bound', async ()=>{
+  const dir=mkdtempSync(join(tmpdir(),'omi-hash-'));
+  try{
+    const path=join(dir,'press.pdf'), pdf=Buffer.alloc(1024*1024+7,93);
+    writeFileSync(path,pdf);
+    assert.equal(await hashBoundedPressFile(path,pdf.length),createHash('sha256').update(pdf).digest('hex'));
+    await assert.rejects(hashBoundedPressFile(path,pdf.length-1),/artifact size/);
+    writeFileSync(path,Buffer.alloc(0));
+    await assert.rejects(hashBoundedPressFile(path,pdf.length),/artifact size/);
+    await assert.rejects(hashBoundedPressFile(dir,pdf.length),/artifact size/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });

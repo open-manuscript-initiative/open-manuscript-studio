@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
-import { createStoreZip, textZipEntry } from './simpleZip';
+import { createStoreZipBlob } from './simpleZip';
 import { getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION } from '../model/publicationTemplates';
 import { canonicalPrintSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
 import { loadPublicationStyle, renderStyleBasedHtml } from './publicationStyleExport';
@@ -53,8 +53,35 @@ export function validatePressValidatorEvidence(report: PressOutputReport): void 
     throw new Error('Invalid independent PDF/X validation evidence.');
   }
 }
+/** The server emits canonical padded base64. Decode into a single output
+ * buffer using bounded temporary strings, yielding between large groups.
+ * The caller still verifies the complete PDF SHA-256 before showing it. */
+export async function decodePressPdfBase64(value: string, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+  if (value.length % 4 !== 0 || value.length > 90 * 1024 * 1024) throw new Error('Invalid press PDF base64.');
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  const output = new Uint8Array(value.length / 4 * 3 - padding);
+  const chunkSize = 64 * 1024;
+  let written = 0;
+  for (let offset = 0; offset < value.length; offset += chunkSize) {
+    signal?.throwIfAborted();
+    const chunk = value.slice(offset, offset + chunkSize);
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(chunk) || (offset + chunkSize < value.length && chunk.includes('='))) {
+      throw new Error('Invalid press PDF base64.');
+    }
+    const decoded = atob(chunk);
+    for (let index = 0; index < decoded.length; index++) output[written++] = decoded.charCodeAt(index);
+    if ((offset + chunkSize) % (4 * 1024 * 1024) === 0 && offset + chunkSize < value.length) {
+      await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    }
+  }
+  signal?.throwIfAborted();
+  if (written !== output.byteLength) throw new Error('Invalid press PDF base64 length.');
+  return output;
+}
+
 export interface PreparedPressPackage {
-  blob: Blob; pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
 export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
@@ -93,17 +120,22 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     || !Number.isInteger(result.report.embeddedFontCount) || result.report.embeddedFontCount < 0
     || !Array.isArray(result.report.spotPlates) || result.report.spotPlates.length > 64
     || !result.report.spotPlates.every(name => typeof name === 'string' && name.length <= 256)) throw new Error('Invalid press output report.');
-  const bytes = Uint8Array.from(atob(result.pdf), char => char.charCodeAt(0));
+  const bytes = await decodePressPdfBase64(result.pdf, signal);
   if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
   if (digest !== result.report.pdfSha256) throw new Error('Press PDF digest mismatch.');
   const jobTicket = buildPrintJobTicket(settings, digest);
-  const archive = createStoreZip([{ name: 'publication.pdf', bytes },
-    textZipEntry('print-report.json', JSON.stringify(result.report, null, 2)),
-    textZipEntry('print-job.json', JSON.stringify(jobTicket, null, 2)),
-    textZipEntry('print-job.txt', printJobTicketText(jobTicket)),
-    textZipEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
-  ]);
-  return { blob: new Blob([new Uint8Array(archive)], { type: 'application/zip' }),
-    pdf: new Blob([bytes], { type: 'application/pdf' }), report: result.report, jobTicket, rendererVersion: result.report.engine.version };
+  const pdf = new Blob([bytes], { type: 'application/pdf' });
+  // The exact reviewed immutable PDF is retained; no ZIP payload is built
+  // until acceptance. Capture the small evidence texts now so finalization
+  // cannot substitute a later report or ticket.
+  const textEntry = (name: string, value: string) => ({ name, blob: new Blob([value]) });
+  const entries = [{ name: 'publication.pdf', blob: pdf },
+    textEntry('print-report.json', JSON.stringify(result.report, null, 2)),
+    textEntry('print-job.json', JSON.stringify(jobTicket, null, 2)),
+    textEntry('print-job.txt', printJobTicketText(jobTicket)),
+    textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
+  ];
+  return { pdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
+    buildArchive: signal => createStoreZipBlob(entries, signal) };
 }

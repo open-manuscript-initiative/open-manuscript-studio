@@ -6,12 +6,12 @@ import { createPortal } from 'react-dom';
 import { placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumbnailBoundaries, type PublicationBodyPageThumbnail } from '../model/publicationPageNavigation';
 import { getStudyRootSectionId, partitionManuscriptStudies } from '../model/sectionStructure';
 import { stageMoveSectionToSibling } from '../app/sectionActions';
-import { arrangePublicationSheets, publicationFirstPageNumber, type PublicationSheetPosition } from '../model/publicationSpreads';
+import { arrangePublicationSheets, publicationFirstPageNumber, createPublicationVisiblePageIndex, groupPublicationItemsByKey, type PublicationSheetPosition } from '../model/publicationSpreads';
 import { createPublicationPageStyleResolver, PUBLICATION_BODY_START, publicationPageStyles, publicationSectionLayoutKey } from '../model/publicationPageStyles';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
 import type { PublicationLayoutIssue, PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
-import { renderPublicationNoteBody, type PublicationNoteBody } from '../services/publicationNoteBody';
+import { renderPublicationNoteBody, publicationNotePriorTargets, type PublicationNoteBody } from '../services/publicationNoteBody';
 import { PublicationPreviewContext, usePublicationPreview } from './PublicationPreviewContext';
 import type { JSONContent } from '@tiptap/core';
 import { createTextProjectionCache, editorMemoryPool } from '../model/derivedMemoryCache';
@@ -80,6 +80,7 @@ import { createPublicationPaginationWorkerClient } from './publicationPagination
 import {
   coalescePublicationTextLines,
   findPublicationNoteLine,
+  measurePublicationSpacers,
   createPublicationPageMetricsResolver,
   createIncrementalPublicationPaginator,
   publicationSectionFitWarnings,
@@ -184,7 +185,7 @@ export function PublicationDocumentCanvas({
   onDisplayOptionChange,
 }: PublicationDocumentCanvasProps) {
   const { locale } = useTranslation();
-  const copy = canvasCopy(locale);
+  const copy = useMemo(() => canvasCopy(locale), [locale]);
   const previewOnly = usePublicationPreview();
   useLayoutEffect(() => previewOnly ? undefined : registerPublicationEditor(), [previewOnly]);
   const canvasId = `publication-canvas-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -289,9 +290,11 @@ export function PublicationDocumentCanvas({
   const styledSheetLayout = useMemo(() => {
     const pages = [];
     const seenHeaders = new Set<string | undefined>();
+    // Keep first-match semantics even for repeated page indices.
+    const insertedByIndex = groupPublicationItemsByKey(pagination.insertedPages ?? [], item => item.pageIndex);
     for (let index = 0; index < pageCount; index += 1) {
       const sectionId = pagination.pageSectionIds?.[index];
-      const insertedPage = pagination.insertedPages?.find((item) => item.pageIndex === index);
+      const insertedPage = insertedByIndex.get(index)?.[0];
       const insertedStyleId = insertedPage ? insertedPage.styleId ?? '' : undefined;
       const resolved = preparedPageStyles.resolve(index, sectionId, insertedStyleId);
       const geometry = canvasPageGeometry(resolved, scale);
@@ -303,6 +306,7 @@ export function PublicationDocumentCanvas({
     return { ...arranged, pages: pages.map((page, index) => ({ ...page, ...arranged.pages[index]! })) };
   }, [preparedPageStyles, pagination.pageSectionIds, pagination.insertedPages, pageCount, scale, pageGap, facingPages]);
   const styledPages = styledSheetLayout.pages;
+  const visiblePageIndex = useMemo(() => createPublicationVisiblePageIndex(styledPages), [styledPages]);
   const fitWarningCss = viewMode === 'print' ? (pagination.sectionWarnings ?? []).map((warning) =>
     `#${canvasId} :is(h1,h2,h3,h4,h5,h6)[data-section-id=${cssStringLiteral(warning.sectionId)}]{position:relative}#${canvasId} :is(h1,h2,h3,h4,h5,h6)[data-section-id=${cssStringLiteral(warning.sectionId)}]::after{content:"⚠";position:absolute;right:100%;top:0;margin-right:.35em;color:#b45309;font:14px sans-serif;pointer-events:none}`,
   ).join('\n') : '';
@@ -396,18 +400,20 @@ export function PublicationDocumentCanvas({
     const cache = noteBodyCacheRef.current;
     const activeIds = new Set<string>();
     const previousTargets = new Set<string>();
+    const citationContext = JSON.stringify([citationRules, noteLocale]);
     const occurrences = manuscriptSections.flatMap((section) => section.blocks.flatMap((block) =>
       noteAnchorCacheRef.current.get(block.id)?.occurrences ?? [],
     ));
     const result = sortNotesByDocumentOrder({ sections: manuscriptSections, annotations: manuscriptAnnotations }, occurrences)
       .map((annotation, index) => {
         activeIds.add(annotation.id);
+        const priorTargets = publicationNotePriorTargets(annotation, previousTargets);
         const key = JSON.stringify([annotation.body, annotation.bodyContent, annotation.noteCitations,
-          citationRules, noteLocale, [...previousTargets]]);
+          citationContext, priorTargets]);
         const cached = cache.get(annotation.id);
         const body = cached?.key === key && cached.records === records ? cached.body : renderPublicationNoteBody(
           annotation, records, citationRules.noteFirstStyle ?? citationRules.style, noteLocale,
-          { subsequentStyle: citationRules.noteSubsequentStyle, previouslyCitedTargets: [...previousTargets] },
+          { subsequentStyle: citationRules.noteSubsequentStyle, previouslyCitedTargets: priorTargets },
         );
         for (const citation of annotation.noteCitations ?? []) previousTargets.add(citation.target);
         cache.set(annotation.id, { key, records, body });
@@ -473,11 +479,8 @@ export function PublicationDocumentCanvas({
         const paperTop = paperRect.top - stageRect.top + stage.scrollTop;
         const viewportTop = stage.scrollTop - paperTop;
         const overscan = Math.max(stage.clientHeight * 1.5, pageStride * 2);
-        const first = styledPages.findIndex((page) => page.top + page.height >= viewportTop - overscan);
-        const start = first < 0 ? Math.max(0, pageCount - 1) : first;
-        const end = Math.min(
-          pageCount,
-          styledPages.filter((page) => page.top <= viewportTop + stage.clientHeight + overscan).length + 1,
+        const { start, end } = visiblePageIndex.range(
+          viewportTop - overscan, viewportTop + stage.clientHeight + overscan,
         );
         setVisiblePageRange((current) => (
           current.start === start && current.end === end
@@ -493,7 +496,7 @@ export function PublicationDocumentCanvas({
       stage.removeEventListener('scroll', updateVisiblePages);
       cancelAnimationFrame(frame);
     };
-  }, [active, pageCount, pageStride, styledPages, viewMode]);
+  }, [active, pageCount, pageStride, visiblePageIndex, viewMode]);
 
   useLayoutEffect(() => {
     // Disconnect observers and cancel queued/worker pagination while the cover
@@ -566,6 +569,7 @@ export function PublicationDocumentCanvas({
     const measuredPlainText = new WeakMap<HTMLElement, string>();
     let uniformProjectionWidth = false;
     let measuredFlowElements: HTMLElement[] = [];
+    let measuredFlowSet = new Set<HTMLElement>();
     let measuredEditor: HTMLElement | null = null;
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
@@ -585,6 +589,7 @@ export function PublicationDocumentCanvas({
       const version = structureVersion;
       const flow = collectPublicationFlowElements(content);
       measuredFlowElements = flow.map(item => item.element);
+      measuredFlowSet = new Set(measuredFlowElements);
       measuredEditor = content.querySelector<HTMLElement>('.omi-continuous-tiptap-editor');
       const noteElements = Array.from(
         noteMeasureRef.current?.querySelectorAll<HTMLElement>('[data-publication-note-id]') ?? [],
@@ -613,7 +618,18 @@ export function PublicationDocumentCanvas({
         measureBlocksChunk();
       };
 
-      const corrections = publicationCorrections;
+      // Index the immutable inputs once per measurement pass instead of
+      // scanning every correction and insertion for every flow block.
+      const correctionsByBlock = groupPublicationItemsByKey(publicationCorrections, item => item.targetBlockId);
+      const insertions = style.pageStyles?.insertions;
+      const beforeByBlock = groupPublicationItemsByKey(insertions ?? [], item => item.beforeBlockId);
+      const afterByBlock = groupPublicationItemsByKey(insertions ?? [], item => item.afterBlockId);
+      const sectionRuleCache = new Map<string | undefined, ReturnType<typeof preparedPageStyles.rules>>();
+      const rulesFor = (id: string | undefined) => {
+        let rules = sectionRuleCache.get(id);
+        if (!rules) { rules = preparedPageStyles.rules(id); sectionRuleCache.set(id, rules); }
+        return rules;
+      };
       const measuredBlocks: PublicationFlowBlock[] = [];
       let flowIndex = 0;
       let existingFlowBreakHeight = 0;
@@ -634,25 +650,22 @@ export function PublicationDocumentCanvas({
           while (flowIndex < flow.length
             && (flowIndex === 0 || performance.now() - startedAt < 8)) {
             const { element } = flow[flowIndex]!;
-            const blockId = publicationFlowBlockId(element) ?? '';
-            const blockCorrections = corrections.filter(
-              (correction) => correction.targetBlockId === blockId,
-            );
+            const flowBlockId = publicationFlowBlockId(element);
+            const blockCorrections = correctionsByBlock.get(flowBlockId ?? '') ?? [];
             const table = element.querySelector<HTMLTableElement>('.omi-visual-block--table .omi-table-editor');
             const elementRect = element.getBoundingClientRect();
-            const tableHeight = elementRect.height - publicationFlowBreakHeight(element);
+            const flowBreaks = measurePublicationSpacers(element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'));
+            const ownFlowBreakHeight = flowBreaks.totalHeight;
+            const tableHeight = elementRect.height - ownFlowBreakHeight;
             const splittable = isSplittablePublicationParagraph(element) || Boolean(table && tableHeight > usablePageHeight);
             let lines: PublicationFlowLine[] = [];
-            const flowBreakElements = Array.from(
-              element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
-            );
             if (splittable) {
               const width = elementRect.width;
               const cachedLines = measuredLines.get(element);
               if (cachedLines && !dirtyBlocks.has(element) && measuredWidths.get(element) === width) {
                 lines = cachedLines.map((line) => ({ ...line }));
               } else {
-                lines = table ? measurePublicationTableRows(element, table) : measurePublicationLines(element);
+                lines = table ? measurePublicationTableRows(table, elementRect) : measurePublicationLines(element, elementRect, flowBreaks);
                 measuredLines.set(
                   element,
                   lines.map((line) => ({ ...line, noteIds: undefined })),
@@ -666,26 +679,19 @@ export function PublicationDocumentCanvas({
               if (plainText === undefined) measuredPlainText.delete(element);
               else measuredPlainText.set(element, plainText);
             }
-            const flowBreaks = flowBreakElements.map((spacer) => {
-              const rect = spacer.getBoundingClientRect();
-              return { top: rect.top, height: rect.height };
-            });
-            const ownFlowBreakHeight = flowBreaks.reduce((sum, spacer) => sum + spacer.height, 0);
             const anchors = Array.from(
               element.querySelectorAll<HTMLElement>('[data-omi-note][data-note-id]'),
             ).filter((anchor) => noteHeights.has(anchor.dataset.noteId!));
             for (const anchor of anchors) {
               const rect = anchor.getBoundingClientRect();
-              const removedSpace = flowBreaks
-                .filter((spacer) => spacer.top < rect.top - 0.5)
-                .reduce((sum, spacer) => sum + spacer.height, 0);
+              const removedSpace = flowBreaks.heightBefore(rect.top);
               const bottom = rect.bottom - elementRect.top - removedSpace;
               const line = findPublicationNoteLine(lines, bottom);
               if (line) line.noteIds = [...(line.noteIds ?? []), anchor.dataset.noteId!];
             }
             const paragraphStyle = paragraphStyleFor(element.dataset.paragraphStyleId);
             const sectionId = element.dataset.sectionId ?? element.querySelector<HTMLElement>('[data-section-id]')?.dataset.sectionId;
-            const keepRule = preparedPageStyles.rules(sectionId).filter((rule) => rule.keepTogether !== undefined).at(-1);
+            const keepRule = rulesFor(sectionId).filter((rule) => rule.keepTogether !== undefined).at(-1);
             measuredBlocks.push({
               top: Math.max(
                 0,
@@ -704,11 +710,12 @@ export function PublicationDocumentCanvas({
                 || blockCorrections.some((item) => item.kind === 'keep-together'),
               keepSectionTogether: keepRule?.keepTogether,
               keepSectionId: keepRule?.keepTogether ? keepRule.sectionId : undefined,
-              insertedPagesBefore: (publicationFlowBlockId(element) || element.classList.contains('publication-document-front-matter')) ? style.pageStyles?.insertions?.filter((item) => item.beforeBlockId === (publicationFlowBlockId(element) ?? PUBLICATION_BODY_START)) : undefined,
-              insertedPagesAfter: publicationFlowBlockId(element) ? style.pageStyles?.insertions?.filter((item) => item.afterBlockId === publicationFlowBlockId(element)) : undefined,
+              insertedPagesBefore: insertions && (flowBlockId || element.classList.contains('publication-document-front-matter'))
+                ? beforeByBlock.get(flowBlockId ?? PUBLICATION_BODY_START) ?? [] : undefined,
+              insertedPagesAfter: insertions && flowBlockId ? afterByBlock.get(flowBlockId) ?? [] : undefined,
               forcePageBreakBefore: blockCorrections.some((item) => item.kind === 'page-break-before')
                 || Boolean(element.dataset.sectionId && element.dataset.sectionId !== flow[flowIndex - 1]?.element.dataset.sectionId
-                  && preparedPageStyles.rules(element.dataset.sectionId).some((rule) => rule.sectionId === element.dataset.sectionId && (rule.startNewPage || rule.styleId || rule.runningHeaders))),
+                  && rulesFor(element.dataset.sectionId).some((rule) => rule.sectionId === element.dataset.sectionId && (rule.startNewPage || rule.styleId || rule.runningHeaders))),
             });
             existingFlowBreakHeight += ownFlowBreakHeight;
             flowIndex += 1;
@@ -944,6 +951,11 @@ export function PublicationDocumentCanvas({
             // A re-observed or unchanged geometry is not a new layout edit.
             if (previous && Math.abs(width - previous.width) < 0.01
               && Math.abs(height - previous.height) < 0.01) continue;
+            // A width change can redistribute note line breaks even when
+            // individual DOM nodes retain identity. Height-only changes are
+            // handled by note mutations and font invalidation.
+            if (entry.target === noteMeasureRef.current
+              && (!previous || Math.abs(width - previous.width) >= 0.01)) measuredNotes = new WeakMap();
             if (observedMedia.has(entry.target)) {
               const block = entry.target.closest<HTMLElement>('[data-block-id]');
               if (block) dirtyBlocks.add(block);
@@ -1028,7 +1040,7 @@ export function PublicationDocumentCanvas({
             // their final identity or order is not a structural edit. Actual
             // insertions/deletions and all descendant mutations still count.
             if (uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
-              && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowElements.includes(node))) {
+              && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))) {
               if (sameFlow === undefined) {
                 const next = collectPublicationFlowElements(content);
                 sameFlow = next.length === measuredFlowElements.length && next.every((item, index) => item.element === measuredFlowElements[index]);
@@ -1244,34 +1256,37 @@ export function PublicationDocumentCanvas({
         width: `${contentWidth}px`,
       } as CSSProperties
     : undefined;
-  const studies = partitionManuscriptStudies(manuscript.sections);
-  const pageCollection = publicationPageStyles(style);
-  const studyIndexes = new Map(studies.map((study, index) => [study.rootSectionId, index]));
-  const sectionTitles = new Map(manuscript.sections.map((section) => [section.id, section.title]));
-  const firstPageByStudy = new Map<string | undefined, number>();
-  for (const [index, item] of (pagination.thumbnails ?? []).entries()) {
-    if (!firstPageByStudy.has(item.studyId)) firstPageByStudy.set(item.studyId, index);
-  }
-  const navigationPages = (pagination.thumbnails ?? []).map((item, index) => {
-    const studyIndex = item.studyId === undefined ? -1 : studyIndexes.get(item.studyId) ?? -1;
-    return { ...item,
-      label: item.studyId === undefined ? undefined : sectionTitles.get(item.studyId),
-      canInsert: !!onStyleChange && (pageCollection.insertions?.length ?? 0) < 100 && (!!item.insertionId || !!item.firstBlockId),
-      canDelete: !!onStyleChange && !!item.insertionId,
-      moveUpTarget: item.insertionId ? index - 1 : firstPageByStudy.get(studies[studyIndex - 1]?.rootSectionId) ?? -1,
-      moveDownTarget: item.insertionId ? index + 1 : firstPageByStudy.get(studies[studyIndex + 1]?.rootSectionId) ?? -1,
-      canMoveUp: item.insertionId ? !!onStyleChange && index > 0 : studyIndex > 0,
-      canMoveDown: item.insertionId ? !!onStyleChange && index < pagination.pageCount - 1 : studyIndex >= 0 && studyIndex < studies.length - 1,
-    };
-  });
+  const pageCollection = useMemo(() => publicationPageStyles(style), [style]);
+  const canChangePageStyle = Boolean(onStyleChange);
+  const navigationPages = useMemo(() => {
+    const studies = partitionManuscriptStudies(manuscript.sections);
+    const studyIndexes = new Map(studies.map((study, index) => [study.rootSectionId, index]));
+    const sectionTitles = new Map(manuscript.sections.map((section) => [section.id, section.title]));
+    const firstPageByStudy = new Map<string | undefined, number>();
+    for (const [index, item] of (pagination.thumbnails ?? []).entries()) {
+      if (!firstPageByStudy.has(item.studyId)) firstPageByStudy.set(item.studyId, index);
+    }
+    return (pagination.thumbnails ?? []).map((item, index) => {
+      const studyIndex = item.studyId === undefined ? -1 : studyIndexes.get(item.studyId) ?? -1;
+      return { ...item,
+        label: item.studyId === undefined ? undefined : sectionTitles.get(item.studyId),
+        canInsert: canChangePageStyle && (pageCollection.insertions?.length ?? 0) < 100 && (!!item.insertionId || !!item.firstBlockId),
+        canDelete: canChangePageStyle && !!item.insertionId,
+        moveUpTarget: item.insertionId ? index - 1 : firstPageByStudy.get(studies[studyIndex - 1]?.rootSectionId) ?? -1,
+        moveDownTarget: item.insertionId ? index + 1 : firstPageByStudy.get(studies[studyIndex + 1]?.rootSectionId) ?? -1,
+        canMoveUp: item.insertionId ? canChangePageStyle && index > 0 : studyIndex > 0,
+        canMoveDown: item.insertionId ? canChangePageStyle && index < pagination.pageCount - 1 : studyIndex >= 0 && studyIndex < studies.length - 1,
+      };
+    });
+  }, [manuscript.sections, pagination.thumbnails, pagination.pageCount, pageCollection, canChangePageStyle]);
   const selectedThumbnail = Math.max(0, navigationPages.findIndex((item) => item.id === selectedThumbnailId));
-  function selectThumbnail(index: number) {
+  const selectThumbnail = useCallback((index: number) => {
     const page = navigationPages[index]; if (!page) return;
     setSelectedThumbnailId(page.id);
     setVisiblePageRange({ start: Math.max(0, index - 2), end: Math.min(pageCount, index + 3) });
     requestAnimationFrame(() => stageRef.current?.querySelector<HTMLElement>(`[data-page-number="${firstPageNumber + index}"]`)?.scrollIntoView({ block: 'center', inline: 'nearest' }));
-  }
-  function moveThumbnail(from: number, to: number) {
+  }, [navigationPages, pageCount, firstPageNumber]);
+  const moveThumbnail = useCallback((from: number, to: number) => {
     const source = navigationPages[from], target = navigationPages[to]; if (!source || !target || from === to) return;
     if (source.insertionId) {
       const insertion = pageCollection.insertions?.find((item) => item.id === source.insertionId);
@@ -1288,7 +1303,7 @@ export function PublicationDocumentCanvas({
       if (targetId) stageMoveSectionToSibling(source.studyId, targetId, to > from);
     }
     setSelectedThumbnailId(source.id); pendingThumbnailNavigation.current = source.insertionId ? source.id : `study:${source.studyId}`;
-  }
+  }, [navigationPages, pageCollection, onStyleChange, style]);
   useEffect(() => {
     if (!active) return;
     const id = pendingThumbnailNavigation.current;
@@ -1301,9 +1316,42 @@ export function PublicationDocumentCanvas({
     const frame = requestAnimationFrame(() => stageRef.current?.querySelector<HTMLElement>(`[data-page-number="${firstPageNumber + index}"]`)?.scrollIntoView({ block: 'center', inline: 'nearest' }));
     return () => cancelAnimationFrame(frame);
   }, [active, pagination.thumbnails, pagination.pageCount, firstPageNumber]);
+  // Page scrolling changes only the visible page guides. Keep the read-only
+  // footnote projection intact when its measured fragments and bodies agree,
+  // including offscreen links and browser Find-in-page.
+  const printedFootnotes = useMemo(() => viewMode === 'print' ? pagination.pageNotes.map((fragments, pageIndex) => {
+    if (!fragments?.length) return null;
+    const geometry = styledPages[pageIndex]!;
+    return (
+      <section key={pageIndex} className="publication-page-footnotes" data-footnote-page={pageIndex}
+        aria-label={`${copy.notes} — ${copy.page(firstPageNumber + pageIndex)}`}
+        style={{
+          left: geometry.x + geometry.left,
+          width: geometry.bodyWidth,
+          top: geometry.top + geometry.height - geometry.bottomMargin - noteSeparatorHeight
+            - fragments.reduce((sum, fragment) => sum + fragment.height, 0),
+        }}>
+        {fragments.map((fragment) => {
+          const note = noteById.get(fragment.id);
+          return note ? (
+            <div key={`${fragment.id}-${fragment.offset}`} className="publication-page-note-fragment"
+              data-publication-note-id={note.id} data-note-continuation={fragment.offset > 0 || undefined}
+              style={{ height: fragment.height }}>
+              <div style={{ display: 'flow-root', transform: `translateY(-${fragment.offset}px)` }}>
+                <div className="publication-page-note">
+                  <span className="publication-page-note-label">{note.label}</span><span className="omi-publication-note-body" dangerouslySetInnerHTML={{ __html: note.html }} />
+                </div>
+              </div>
+            </div>
+          ) : null;
+        })}
+      </section>
+    );
+  }) : null,
+    [viewMode, pagination.pageNotes, styledPages, noteById, copy, firstPageNumber, noteSeparatorHeight]);
   // Reuse a single navigator in the preview and the desktop side dock.
   // The portal preserves the canvas context without occupying a toolbar row.
-  const pageNavigator = viewMode === 'print' ? (
+  const pageNavigator = useMemo(() => viewMode === 'print' ? (
     <PublicationPageNavigator pages={navigationPages}
       styles={[{ id: 'default', name: style.name }, ...pageCollection.styles]} selected={selectedThumbnail} help="body"
       onSelect={selectThumbnail} onMove={moveThumbnail}
@@ -1321,7 +1369,7 @@ export function PublicationDocumentCanvas({
         if (id) onStyleChange?.({ ...style, pageStyles: { ...pageCollection, insertions: pageCollection.insertions?.filter((item) => item.id !== id) } });
         setSelectedThumbnailId(navigationPages[Math.max(0, index - 1)]?.id ?? '');
       }} />
-  ) : null;
+  ) : null, [viewMode, navigationPages, style, pageCollection, selectedThumbnail, selectThumbnail, moveThumbnail, onStyleChange]);
   return (
     <PublicationPreviewContext.Provider value={previewOnly || presentation}>
     <section
@@ -1628,35 +1676,7 @@ export function PublicationDocumentCanvas({
               ))}
             </div>
           ) : null}
-          {viewMode === 'print' ? pagination.pageNotes.map((fragments, pageIndex) => {
-            if (!fragments?.length) return null;
-            const geometry = styledPages[pageIndex]!;
-            return (
-              <section key={pageIndex} className="publication-page-footnotes" data-footnote-page={pageIndex}
-                aria-label={`${copy.notes} — ${copy.page(firstPageNumber + pageIndex)}`}
-                style={{
-                  left: geometry.x + geometry.left,
-                  width: geometry.bodyWidth,
-                  top: geometry.top + geometry.height - geometry.bottomMargin - noteSeparatorHeight
-                    - fragments.reduce((sum, fragment) => sum + fragment.height, 0),
-                }}>
-                {fragments.map((fragment) => {
-                  const note = noteById.get(fragment.id);
-                  return note ? (
-                    <div key={`${fragment.id}-${fragment.offset}`} className="publication-page-note-fragment"
-                      data-publication-note-id={note.id} data-note-continuation={fragment.offset > 0 || undefined}
-                      style={{ height: fragment.height }}>
-                      <div style={{ display: 'flow-root', transform: `translateY(-${fragment.offset}px)` }}>
-                        <div className="publication-page-note">
-                          <span className="publication-page-note-label">{note.label}</span><span className="omi-publication-note-body" dangerouslySetInnerHTML={{ __html: note.html }} />
-                        </div>
-                      </div>
-                    </div>
-                  ) : null;
-                })}
-              </section>
-            );
-          }) : null}
+          {printedFootnotes}
         </article>
       </div>
     </section>
@@ -1855,15 +1875,11 @@ function plainPublicationProjectionText(element: HTMLElement): string | undefine
 
 /** Use rows as screen pagination units. Subtract prior presentation spacers
  * before measuring, so repeated layout passes converge without changing data. */
-function measurePublicationTableRows(element: HTMLElement, table: HTMLTableElement): PublicationFlowLine[] {
-  const rootTop = element.getBoundingClientRect().top;
-  const spacers = Array.from(table.querySelectorAll<HTMLElement>('.omi-table-page-break'))
-    .map((spacer) => spacer.getBoundingClientRect());
+function measurePublicationTableRows(table: HTMLTableElement, elementRect: Pick<DOMRect, 'top' | 'height'>): PublicationFlowLine[] {
+  const spacers = measurePublicationSpacers(table.querySelectorAll<HTMLElement>('.omi-table-page-break'));
   const rows = Array.from(table.rows).filter((row) => !row.classList.contains('omi-table-page-break'));
-  const naturalTop = (top: number) => top - rootTop - spacers
-    .filter((spacer) => spacer.top < top - 0.5)
-    .reduce((sum, spacer) => sum + spacer.height, 0);
-  const height = element.getBoundingClientRect().height - spacers.reduce((sum, spacer) => sum + spacer.height, 0);
+  const naturalTop = (top: number) => top - elementRect.top - spacers.heightBefore(top);
+  const height = elementRect.height - spacers.totalHeight;
   const lines = rows.map((row, index) => {
     const rect = row.getBoundingClientRect();
     const top = index === 0 ? 0 : naturalTop(rect.top);
@@ -1878,15 +1894,9 @@ function measurePublicationTableRows(element: HTMLElement, table: HTMLTableEleme
   return lines;
 }
 
-function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
+function measurePublicationLines(element: HTMLElement, elementRect: Pick<DOMRect, 'top' | 'height'>,
+  existingBreaks: ReturnType<typeof measurePublicationSpacers>): PublicationFlowLine[] {
   const ownerDocument = element.ownerDocument;
-  const elementRect = element.getBoundingClientRect();
-  const existingBreaks = Array.from(
-    element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
-  ).map((spacer) => ({
-    top: spacer.getBoundingClientRect().top,
-    height: spacer.getBoundingClientRect().height,
-  }));
   const runs: Array<{ node: Text; start: number }> = [];
   let textOffset = 0;
   let text = '';
@@ -1937,9 +1947,7 @@ function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
         textOffset: run.start + localOffset,
         top: Math.max(
           0,
-          rect.top - elementRect.top - existingBreaks
-            .filter((spacer) => spacer.top < rect.top - 0.5)
-            .reduce((total, spacer) => total + spacer.height, 0),
+          rect.top - elementRect.top - existingBreaks.heightBefore(rect.top),
         ),
         height: rect.height,
       });
@@ -1956,15 +1964,9 @@ function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
       ? lineHeight
       : Math.max(
           0,
-          element.getBoundingClientRect().height - publicationFlowBreakHeight(element),
+          elementRect.height - existingBreaks.totalHeight,
         ),
   }];
-}
-
-function publicationFlowBreakHeight(element: HTMLElement): number {
-  return Array.from(
-    element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
-  ).reduce((total, spacer) => total + spacer.getBoundingClientRect().height, 0);
 }
 
 function firstTextOffsetAtVerticalPosition(

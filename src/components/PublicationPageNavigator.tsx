@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { publicationPageNavigationCopy } from '../i18n/publicationPageNavigation';
@@ -17,7 +17,12 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
   const dragCompleted = useRef(false);
   const navigatorRef = useRef<HTMLDivElement>(null);
   const [visibleArtwork, setVisibleArtwork] = useState<ReadonlySet<string>>(() => new Set());
-  const pageIds = JSON.stringify(pages.map((item) => item.id));
+  const pageIds = useMemo(() => JSON.stringify(pages.map((item) => item.id)), [pages]);
+  const styleIndexes = useMemo(() => {
+    const indexes = new Map<string, number>();
+    styles.forEach((style, index) => { if (!indexes.has(style.id)) indexes.set(style.id, index); });
+    return indexes;
+  }, [styles]);
   const supportsViewportObservation = typeof IntersectionObserver !== 'undefined';
   useEffect(() => {
     const list = navigatorRef.current;
@@ -49,7 +54,7 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
     <p>{help === 'frame' ? copy.frameHelp : copy.bodyHelp}</p>
     <div className="publication-page-thumbnails" role="group" aria-label={copy.title} ref={navigatorRef}>
       {pages.map((item, index) => {
-        const styleIndex = Math.max(0, styles.findIndex((style) => style.id === item.styleId));
+        const styleIndex = styleIndexes.get(item.styleId) ?? 0;
         const name = styles[styleIndex]?.name ?? copy.defaultStyle;
         const renderArtwork = !supportsViewportObservation || selected === index || index < 4 || visibleArtwork.has(item.id);
         return <button type="button" key={item.id} className="publication-page-thumbnail" data-thumbnail-page={index} data-thumbnail-id={item.id}
@@ -105,12 +110,12 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
             dragId.current = null;
             dragTargetId.current = null;
           }}>
-          <svg viewBox={`0 0 ${item.width} ${item.height}`} aria-hidden="true" focusable="false">
+          {renderArtwork ? <svg className="publication-page-thumbnail-artwork" viewBox={`0 0 ${item.width} ${item.height}`} aria-hidden="true" focusable="false">
             <rect width={item.width} height={item.height} fill={item.background ?? '#fff'} />
-            {renderArtwork && item.marks.map((mark, n) => <rect key={n} x={mark.x} y={mark.y} width={mark.width} height={mark.height}
+            {item.marks.map((mark, n) => <rect key={n} x={mark.x} y={mark.y} width={mark.width} height={mark.height}
               fill={mark.graphic ? '#b8cad2' : '#64748b'} opacity={mark.graphic ? 0.75 : 0.6}
               transform={mark.rotation ? `rotate(${mark.rotation} ${mark.x + mark.width / 2} ${mark.y + mark.height / 2})` : undefined} />)}
-          </svg>
+          </svg> : <span className="publication-page-thumbnail-artwork" aria-hidden="true" />}
           <span className="publication-page-thumbnail-caption"><span>{item.number}</span><strong title={name} data-style-letter>{publicationPageStyleLetter(styleIndex)}</strong></span>
         </button>;
       })}

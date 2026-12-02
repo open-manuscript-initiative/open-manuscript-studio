@@ -1,4 +1,4 @@
-import { renderPublicationNoteBody } from '../src/services/publicationNoteBody.ts';
+import { renderPublicationNoteBody, publicationNotePriorTargets } from '../src/services/publicationNoteBody.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -109,4 +109,50 @@ test('read-only hover preview retains formatting and citations without navigable
   assert.match(exported.html, /<a href="https:\/\/example.org\//);
   assert.equal(preview.text, exported.text);
   assert.equal(JSON.stringify(note), before);
+});
+
+test('note-local prior citation membership preserves legacy and rich citation rendering', () => {
+  const second = {...record,id:'bib-two',title:'Another source'};
+  const third = {...record,id:'bib-three',title:'New source'};
+  const citations = [{id:'a',target:record.id},{id:'b',target:second.id},{id:'c',target:record.id},{id:'d',target:third.id}];
+  const note = {id:'local-history',type:'note',body:'References',noteCitations:citations} as OmiAnnotation;
+  const rich = {...note,bodyContent:JSON.stringify({type:'doc',content:[{type:'paragraph',content:[
+    {type:'omiCitation',attrs:{citationId:'d'}},{type:'text',text:'; '},
+    {type:'omiCitation',attrs:{citationId:'a'}},{type:'omiCitation',attrs:{citationId:'d'}},
+    {type:'omiCitation',attrs:{citationId:'b'}},{type:'omiCitation',attrs:{citationId:'c'}},
+    {type:'omiCitation',attrs:{citationId:'unknown',label:'Unresolved'}},
+  ]}]})};
+  const records = [record,second,third];
+  for (const candidate of [note,rich]) {
+    const history = new Set(['unrelated',second.id,record.id,...Array.from({length:2000},(_,i)=>'prior-'+i)]);
+    const local = publicationNotePriorTargets(candidate,history);
+    assert.deepEqual(local,[record.id,second.id]);
+    assert.deepEqual(renderPublicationNoteBody(candidate,records,'apa-7','en',{subsequentStyle:'apa-7',previouslyCitedTargets:local}),
+      renderPublicationNoteBody(candidate,records,'apa-7','en',{subsequentStyle:'apa-7',previouslyCitedTargets:[...history]}));
+    // Different first/subsequent styles are the significant case.
+    assert.deepEqual(renderPublicationNoteBody(candidate,records,'apa-7','en',{subsequentStyle:'mla-9',previouslyCitedTargets:local}),
+      renderPublicationNoteBody(candidate,records,'apa-7','en',{subsequentStyle:'mla-9',previouslyCitedTargets:[...history]}));
+    history.add('unrelated-new');
+    assert.deepEqual(publicationNotePriorTargets(candidate,history),local);
+    history.delete(record.id);
+    assert.deepEqual(publicationNotePriorTargets(candidate,history),[second.id]);
+    history.add(third.id);
+    assert.deepEqual(publicationNotePriorTargets(candidate,history),[second.id,third.id]);
+  }
+  assert.deepEqual(publicationNotePriorTargets({},new Set(['x'])),[]);
+});
+
+test('note-local history lookup scales with citations rather than all preceding targets', () => {
+  const history=new Set(Array.from({length:5000},(_,i)=>'bib-'+i));
+  let checks=0;
+  const observed: ReadonlySet<string> = new Proxy(history,{
+    get(target,key) {
+      if(key==='has') return (value:string)=>{checks++;return target.has(value);};
+      if(key===Symbol.iterator || key==='values' || key==='keys' || key==='entries' || key==='forEach') throw new Error('History must not be enumerated');
+      return Reflect.get(target,key,target);
+    },
+  });
+  const note={noteCitations:[{id:'one',target:'bib-4999'},{id:'two',target:'new'},{id:'three',target:'bib-4999'}]} as Pick<OmiAnnotation,'noteCitations'>;
+  assert.deepEqual(publicationNotePriorTargets(note,observed),['bib-4999']);
+  assert.equal(checks,3);
 });

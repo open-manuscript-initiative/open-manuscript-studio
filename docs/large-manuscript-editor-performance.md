@@ -281,3 +281,128 @@ This preserves the existing distance fallback and reuses the bounding rectangle
 already collected. [Evidence](performance/publication-note-line-2026-11-27.md)
 records the formerly failing note/page boundary and passing default/raised-marker,
 zoom, formatting, continuation, table, page-style and HTML regression checks.
+
+## Phase 4 — press preview hot-path reductions (2026-12-02)
+
+An open but idle press export panel no longer calculates two full canonical
+manuscript digests on every store edit. The active review keeps the original
+source key, compares a changed manuscript against it, and performs a fresh
+comparison before final adoption. Base64 decoding uses 64 KiB character
+chunks with cooperative yields for large inputs. The reviewed PDF remains an
+immutable Blob; the ZIP is assembled only on acceptance with 1 MiB CRC reads
+and Blob parts instead of whole-archive JS concatenation. The synchronous
+STORE writer uses the same headers and table-driven CRC. Exact reviewed bytes,
+SHA-256 and report checks are unchanged. The asynchronous finalization rechecks
+ticket, source and cancellation before applying draft settings.
+
+This reduces specific main-thread work and JS allocations, not the underlying
+server rendering time or all long-document editor costs. No measured latency,
+peak RSS or device speedup is claimed. Next: use the existing publication
+performance harness and a real long issue to identify pagination, editor
+projection and import hotspots.
+
+### Phase 4 — indexed pagination inputs and visible sheet ranges (2026-12-02)
+
+The existing incremental paginator, worker and line-measurement caches
+remain unchanged. Each DOM measurement pass indexes publication corrections
+and page insertions by block ID once; styled-sheet assembly indexes inserted
+pages by page number. Original item order, absent anchors and first-match
+semantics are preserved. The scroll handler uses an index of sorted sheet
+tops and prefix maximum bottoms to find the original overscanned visible
+range in logarithmic time, including unequal facing-page heights. Unexpected
+unordered/non-finite geometry falls back to the original scan. The index is
+recreated only when the sheet arrangement changes.
+
+Equivalence tests compare against the original scans on 1,000 mixed-height
+single/facing sheets, repeated tops, empty and unordered geometry and verify
+stable grouped input order. This removes repeated searches, not all DOM
+measurement, and does not change page breaks, notes or editable DOM mounting.
+Actual latency and memory measurements remain pending.
+
+### Phase 4 — bounded citation history and note measurement
+
+The live publication note cache now stores only preceding citation targets
+that also occur in that note, rather than a copy of every target previously
+seen in the document. Membership alone selects first/subsequent citation
+style, and the renderer retains rich-body citation order and repeated
+citations. Unrelated earlier citations no longer invalidate later cached
+bodies. The common style/locale context is serialized once per note pass.
+This removes potentially quadratic citation-history copying; it does not
+change note numbering, citation formatting or the bibliographic source.
+The note line lookup stops at the first zero-distance match, preserving
+the former closest-line and tie rules. Width changes to the hidden note
+measurement container invalidate the cached heights even if DOM identities
+are unchanged. Existing mutation and font invalidation remain in place.
+
+Regression tests compare full-history and note-local rendering for legacy
+and rich notes, different citation styles and repeated citations. A 5,000
+target test forbids history enumeration and counts only note-local lookups.
+Line ownership tests cover overlapping and unordered boxes, boundaries and
+long line arrays. Also consolidate the duplicate publicationSpreads import
+that failed the preceding CI lint run. No measured device speedup or
+physical-device acceptance is claimed.
+
+### Phase 4 — virtualized thumbnail artwork and stable visual layers
+
+The page navigator keeps every semantic page button, focus target and drag
+target, but no longer mounts even the SVG shell for distant pages. A fixed-size
+inert placeholder uses the same dimensions in horizontal, desktop dock and
+container-responsive layouts. Selected, first four and near-viewport pages
+retain actual SVG artwork; the no-IntersectionObserver fallback still renders
+all artwork. The style-ID index and memoized page metadata avoid repeated
+full-list lookups. The body navigator element and printed footnote projection
+are memoized against their actual source dependencies, rather than recreated
+on every canvas scroll. All printed note links, editable text, selection and
+measurement nodes stay mounted; page geometry and PDF rendering are unchanged.
+The existing browser regression now asserts absent distant SVG, restoration on
+scroll, identical placeholder/artwork and button sizes, and selection. This is
+partial visual virtualization, not full editable-DOM virtualization. Actual
+browser CI and performance measurements remain pending.
+
+### Phase 4 — shared DOM measurement snapshots (2026-12-02)
+
+Within each synchronous measured block, read the root rectangle and each
+inline page-break rectangle once, then reuse the numeric snapshot for line
+measurement, note-anchor correction and the natural block height. Table row
+measurement retains its distinct table-spacer selector and reuses the same
+root geometry. The strict half-pixel boundary and addition order are unchanged.
+No DOM rectangle survives a chunk/frame boundary; existing line-cache width,
+mutation and font invalidation remain authoritative. Natural offsets and root
+geometry are still read for every flow block, because a preceding edit can
+move unchanged blocks. A set of measured flow nodes replaces repeated linear
+membership scans during projection-only mutation handling, while the ordered
+identity check remains intact. Section page-style rules are reused within
+one pass. A regression counts one geometry read per spacer and compares all
+height corrections to the prior formula including unordered and fractional
+coordinates. This is a safe measurement reduction, not dirty-range DOM
+virtualization; representative browser latency measurements remain pending.
+
+### Phase 4 — linear collection assembly for planned OJS issues (2026-12-02)
+
+The shared study importer now has a private one-shot batch assembly API.
+Initial destination collections and reserved IDs are copied/scanned once;
+each appended study remaps local identities and adds its actual declared
+IDs (including structured content and metadata) to the reserved set. The
+batch appends collection elements without repeatedly copying accumulated
+arrays or spreading large arrays into call arguments. The ordinary single
+study path uses the same implementation. Planned OJS issue import and
+explicit additive reimport use the batch API, preserving source order,
+root provenance, existing sections, events and final revision integrity.
+The existing validation-before-adoption behavior is retained. The additive
+reimport still performs its separate validation import; server download,
+DOCX conversion and JSON transport are unchanged.
+Tests compare deterministic sequential and batch output, count one read of
+an original block during assembly, exercise failure without input mutation,
+and check an ordered 41-article issue with one initial revision. This removes
+repeated accumulated-collection work, not all per-article processing. No
+end-to-end time or heap improvement has been measured yet.
+
+### Phase 4 — bounded PDF worker copies and stage observability
+
+File-backed pypdf readers, byte views across the Vivliostyle/worker boundary,
+streamed validator rehash, one ICC digest, and bounded base64 encoding reduce
+avoidable complete-file copies. The existing transport is unchanged. The worker
+logs per-stage elapsed times without manuscript content, allowing the next
+representative issue run to identify the dominant stage. Real PDF/X smoke tests
+remain enabled; new unit tests verify exact JSON bytes and the streamed hash
+size limit. No actual deployment or physical production measurement is claimed.

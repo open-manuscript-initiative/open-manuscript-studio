@@ -34,3 +34,55 @@ export function arrangePublicationSheets(sizes: readonly PublicationSheetSize[],
   return { pages, width: spine * (facingPages ? 2 : 1),
     height: Math.max(0, (facingPages ? top : flowTop) - (sizes.length ? gap : 0)) };
 }
+
+/** Stable ordered grouping. Missing keys are kept distinct; callers decide
+ * whether a missing key is a valid anchor. */
+export function groupPublicationItemsByKey<T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
+}
+
+/** Index one sheet arrangement, then find the same visible range as the
+ * previous linear scan. Facing pages can share a top and have different
+ * heights, so search prefix maximum bottoms, not individual bottoms. */
+export function createPublicationVisiblePageIndex(pages: readonly { top: number; height: number }[]) {
+  const tops: number[] = [];
+  const maxBottoms: number[] = [];
+  let ordered = true;
+  let bottom = -Infinity;
+  for (const page of pages) {
+    if (!Number.isFinite(page.top) || !Number.isFinite(page.height)
+      || (tops.length > 0 && page.top < tops[tops.length - 1]!)) ordered = false;
+    tops.push(page.top);
+    bottom = Math.max(bottom, page.top + page.height);
+    maxBottoms.push(bottom);
+  }
+  const boundary = (values: readonly number[], precedes: (value: number) => boolean) => {
+    let low = 0, high = values.length;
+    while (low < high) {
+      const mid = low + Math.floor((high - low) / 2);
+      if (precedes(values[mid]!)) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+  return {
+    range(minTop: number, maxTop: number): { start: number; end: number } {
+      if (!ordered || !Number.isFinite(minTop) || !Number.isFinite(maxTop)) {
+        const first = pages.findIndex(page => page.top + page.height >= minTop);
+        return { start: first < 0 ? Math.max(0, pages.length - 1) : first,
+          end: Math.min(pages.length, pages.filter(page => page.top <= maxTop).length + 1) };
+      }
+      const first = boundary(maxBottoms, value => value < minTop);
+      const last = boundary(tops, value => value <= maxTop);
+      return { start: first === pages.length ? Math.max(0, pages.length - 1) : first,
+        end: Math.min(pages.length, last + 1) };
+    },
+  };
+}

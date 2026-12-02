@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -75,7 +75,7 @@ export async function renderVivliostylePdf(
     try {
       const bytes = await dispatchPdfWorkerTask('render', Buffer.from(html, 'utf8'), ownerUserId, workerSocket, pdfRendererTimeoutMs() + 15_000);
       if (bytes.byteLength < 5 || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid isolated PDF output.');
-      return { bytes: new Uint8Array(bytes), renderer: VIVLIOSTYLE_PDF_RENDERER, rendererVersion: VIVLIOSTYLE_PDF_RENDERER_VERSION };
+      return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), renderer: VIVLIOSTYLE_PDF_RENDERER, rendererVersion: VIVLIOSTYLE_PDF_RENDERER_VERSION };
     } catch (error) {
       // A required worker becoming unavailable must fail closed: no fallback to
       // local Chromium/Poppler. Return a stable 503 without exposing socket
@@ -140,7 +140,12 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
       );
     }
 
-    const buffer = await readFile(outputPath).catch(() => undefined);
+    // Reject oversized renderer output before allocating a full PDF buffer.
+    const info = await stat(outputPath).catch(() => undefined);
+    if (info && info.size > MAX_VIVLIOSTYLE_PDF_BYTES) {
+      throw new VivliostylePdfError('PDF_RENDER_FAILED', 'The generated PDF exceeds the configured artifact size limit.');
+    }
+    const buffer = info?.isFile() ? await readFile(outputPath).catch(() => undefined) : undefined;
     if (!buffer || buffer.byteLength < 5 || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
       throw new VivliostylePdfError(
         'PDF_RENDER_FAILED',
@@ -155,7 +160,7 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
     }
 
     return {
-      bytes: new Uint8Array(buffer),
+      bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
       renderer: VIVLIOSTYLE_PDF_RENDERER,
       rendererVersion,
     };

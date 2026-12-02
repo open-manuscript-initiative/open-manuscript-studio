@@ -283,3 +283,24 @@ test('planned issue preserves the full opening article title only once when OJS 
   assert.doesNotMatch(JSON.stringify(issue.sections), /Forrás: /);
   assert.equal(issue.contributions[0]?.targetId, root.id);
 });
+
+test('large planned issue preserves article ordering, separate identities and one complete initial revision',()=>{
+  const input=fixture();
+  const original=input.sections[0]!.articles[0]!;
+  input.sections[0]!.articles=Array.from({length:40},(_,index)=>{
+    const id=String(index+100);
+    const article=structuredClone(original);
+    article.submissionExternalId=id; article.publicationExternalId=id; article.sequence=index+1;
+    article.submission={...article.submission,externalId:id,title:{hu:'Tanulmány '+id}};
+    article.sourceDocument={...article.sourceDocument!,fileExternalId:id,paragraphs:[{text:'Unique text '+id}]};
+    return article;
+  });
+  const before=JSON.stringify(input);
+  const issue=createJournalIssueFromOjsHandoff(input,'hu');
+  const roots=issue.sections.filter(section=>!getParentSectionId(section));
+  assert.deepEqual(roots.map(section=>section.title),[...input.sections[0]!.articles.map(article=>'Tanulmány '+article.submissionExternalId),'Recenzió']);
+  assert.equal(new Set(roots.map(section=>section.id)).size,41);
+  assert.equal(issue.revisionHistory.revisions.length,1);
+  assert.deepEqual(compareOjsIssue(issue,input).items.map(item=>item.status),Array(41).fill('unchanged'));
+  assert.equal(JSON.stringify(input),before);
+});

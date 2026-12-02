@@ -1,5 +1,5 @@
 import type { OmiManuscript } from '../../types/omi';
-import { mergeOmiDocumentAsStudy } from '../../model/studyImport';
+import { createOmiStudyImportBatch } from '../../model/studyImport';
 import { commitManuscriptRevision, extractManuscriptState, type CreateChangeEventInput } from '../../model/versioning';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
 import { createJournalIssueFromOjsHandoff, fingerprintOjsArticle, OJS_ISSUE_ORIGIN, type OjsIssueHandoff } from './importOjsIssue';
@@ -104,7 +104,9 @@ export function appendNewOjsStudies(document: OmiManuscript, launch: OjsIssueHan
   })).filter(section => section.articles.length) };
   const validated = originOf(createJournalIssueFromOjsHandoff(filtered, document.locale))!;
   const origin = structuredClone(originOf(document)!);
-  let state = extractManuscriptState(document);
+  const initial = extractManuscriptState(document);
+  const batch = createOmiStudyImportBatch(initial);
+  let sectionCount = initial.sections.length;
   const timestamp = new Date().toISOString();
   const events: CreateChangeEventInput[] = [];
   for (const section of filtered.sections) {
@@ -118,9 +120,9 @@ export function appendNewOjsStudies(document: OmiManuscript, launch: OjsIssueHan
         installation: launch.installation, submission: article.submission, contributors: article.contributors,
         sourceDocument: article.sourceDocument }, { includeSourceNotice: false });
       if (!source) throw new Error('Could not import new OJS article.');
-      const start = state.sections.length;
-      const merged = mergeOmiDocumentAsStudy(state, extractManuscriptState(source), { importedAt: timestamp });
-      state = merged.state;
+      const start = sectionCount;
+      const merged = batch.append(extractManuscriptState(source), { importedAt: timestamp });
+      sectionCount += merged.importedSections.length;
       const entry = validated.sections.find(item => item.externalId === section.externalId)!.articles.find(item => item.submissionExternalId === article.submissionExternalId)!;
       target.articles.push({ ...entry, rootSectionId: merged.rootSectionId });
       events.push(...merged.importedSections.map((item, index): CreateChangeEventInput => ({
@@ -132,6 +134,7 @@ export function appendNewOjsStudies(document: OmiManuscript, launch: OjsIssueHan
       })));
     }
   }
+  const state = batch.finish();
   state.extensions = { ...state.extensions, [OJS_ISSUE_ORIGIN]: origin };
   return ensureManuscriptRevisionStateDigests(commitManuscriptRevision(document, state, {
     summary: 'Added new studies from OJS issue', timestamp, events,

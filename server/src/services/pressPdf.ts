@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -100,9 +102,10 @@ export async function renderPressPdf(html: string, settings: PrintSettings, owne
 export function validatePressIcc(bytes: Buffer, expectedHash: string): string {
   if (!/^[a-f0-9]{64}$/i.test(expectedHash) || bytes.length < 132 || bytes.length > 8 * 1024 * 1024
     || bytes.readUInt32BE(0) !== bytes.length || bytes.toString('ascii', 36, 40) !== 'acsp'
-    || bytes.toString('ascii', 12, 16) !== 'prtr' || bytes.toString('ascii', 16, 20) !== 'CMYK'
-    || sha256(bytes) !== expectedHash.toLowerCase()) throw new Error('Invalid or unpinned printer ICC profile.');
-  return sha256(bytes);
+    || bytes.toString('ascii', 12, 16) !== 'prtr' || bytes.toString('ascii', 16, 20) !== 'CMYK') throw new Error('Invalid or unpinned printer ICC profile.');
+  const digest = sha256(bytes);
+  if (digest !== expectedHash.toLowerCase()) throw new Error('Invalid or unpinned printer ICC profile.');
+  return digest;
 }
 
 /** Fixed PS names and a local ASCII ICC name: no user-controlled PostScript source. */
@@ -131,14 +134,16 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
   const iccSha256 = validatePressIcc(icc, profileHash);
   const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
+  let stage = 'prepare-files';
   const run = async (command: string, args: string[], timeoutMs = 120_000) => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new PdfSubprocessTimeoutError();
+    const started = performance.now();
     const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs: Math.min(timeoutMs, remaining), maxOutputChars: 64 * 1024 });
     if (result.exitCode !== 0) throw new PressSubprocessExitError(result.exitCode);
+    console.info(`[press-worker] ${stage} completed elapsedMs=${Math.round(performance.now() - started)}`);
     return result;
   };
-  let stage = 'prepare-files';
   const conversionStarted = Date.now();
   let ghostscriptStarted: number | undefined;
   const python = process.env.PRINT_PYTHON_BIN || 'python3';
@@ -164,7 +169,6 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       '-dPreserveSeparation=true', '-dPreserveOverprintSettings=true', '-dEmbedAllFonts=true', '-dSubsetFonts=true',
       '-dAutoRotatePages=/None', '-dMaxInlineImageSize=0', '-dDownsampleColorImages=false', '-dDownsampleGrayImages=false', '-dDownsampleMonoImages=false',
       '--permit-file-read=output.icc', '-sOutputFile=converted.pdf', 'prefix.ps', 'prepared.pdf'], pressGhostscriptTimeoutMs());
-    console.info(`[press-worker] ghostscript-conversion completed elapsedMs=${Date.now() - ghostscriptStarted}`);
     stage = 'ghostscript-output-size';
     await checkBoundedFile(join(directory, 'converted.pdf'), MAX_PRESS_PDF);
     stage = 'normalize-boxes';
@@ -186,8 +190,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
         .parse(JSON.parse((await boundedFile(join(directory, 'validation.json'), 8192)).toString()));
       // Preflight must be check-only. Never accept a tool that modifies the
       // file after inspecting it, even if it reports the original digest.
-      const afterValidation = await boundedFile(join(directory, 'press.pdf'), MAX_PRESS_PDF);
-      if (sha256(afterValidation) !== pdfDigest) throw new Error('Independent validator modified the reviewed PDF.');
+      if (await hashBoundedPressFile(join(directory, 'press.pdf'), MAX_PRESS_PDF) !== pdfDigest) throw new Error('Independent validator modified the reviewed PDF.');
       validator = { name: validation.name, version: validation.version, standard: validation.standard, sha256: validation.sha256 };
     }
     stage = 'build-report';
@@ -199,7 +202,10 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       limitations: [...(validator ? [] : ['Independent ISO PDF/X validation has not run.']), 'Image TAC, effective image resolution, trapping and artwork bleed coverage require printer preflight.',
         'Ink limit applies to explicit process swatches; ICC image separation follows the installed profile.', 'Screen RGB previews are not contract proofs.'],
     };
-    return Buffer.from(JSON.stringify({ pdf: pdf.toString('base64'), report }));
+    const encodingStarted = performance.now();
+    const response = encodePressPdfResponse(pdf, report);
+    console.info(`[press-worker] build-report completed elapsedMs=${Math.round(performance.now() - encodingStarted)} totalConversionMs=${Date.now() - conversionStarted}`);
+    return response;
   } catch (error) {
     // Never log subprocess stdout/stderr, document text, file paths or settings.
     const reason = error instanceof PdfSubprocessTimeoutError ? 'timeout'
@@ -222,9 +228,11 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     stage = 'validation-policy';
     configuredPressValidator();
     stage = 'render-html';
+    const renderStarted = performance.now();
     const artifact = await renderVivliostylePdfLocally(html);
+    console.info(`[press-worker] render-html completed elapsedMs=${Math.round(performance.now() - renderStarted)}`);
     stage = 'convert-pdf';
-    return await convertPressPdf(Buffer.from(artifact.bytes), settings, deadline);
+    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
     throw error;
@@ -241,4 +249,44 @@ async function boundedFile(path: string, limit: number): Promise<Buffer> {
   const bytes = await readFile(path);
   if (!bytes.length || bytes.length > limit) throw new PressArtifactSizeError();
   return bytes;
+}
+
+/** Keep the existing JSON wire format, but encode directly into one response
+ * buffer using bounded temporary base64 strings. Chunk lengths are multiples
+ * of three so only the last chunk can contain padding. */
+export function encodePressPdfResponse(pdf: Buffer, report: object): Buffer {
+  if (pdf.length < 1 || pdf.length > MAX_PRESS_PDF) throw new PressArtifactSizeError();
+  const reportJson = JSON.stringify(report);
+  const suffix = Buffer.from('","report":' + reportJson + '}');
+  if (suffix.length > MAX_REPORT * 3) throw new PressArtifactSizeError();
+  const prefix = '{"pdf":"';
+  const encodedLength = 4 * Math.ceil(pdf.length / 3);
+  const response = Buffer.allocUnsafe(prefix.length + encodedLength + suffix.length);
+  let offset = response.write(prefix, 0, 'ascii');
+  const chunkSize = 3 * 256 * 1024;
+  for (let start = 0; start < pdf.length; start += chunkSize) {
+    const encoded = pdf.toString('base64', start, Math.min(pdf.length, start + chunkSize));
+    offset += response.write(encoded, offset, 'ascii');
+  }
+  if (offset !== prefix.length + encodedLength) throw new Error('Invalid press response length.');
+  suffix.copy(response, offset);
+  return response;
+}
+
+/** Check-only validation must verify the complete file, without keeping a
+ * second full copy in memory. Read at most limit + 1 bytes even if it grows
+ * after the size check; never accept an empty or truncated stream. */
+export async function hashBoundedPressFile(path: string, limit: number): Promise<string> {
+  const info = await stat(path);
+  if (!info.isFile() || info.size < 1 || info.size > limit) throw new PressArtifactSizeError();
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for await (const chunk of createReadStream(path, { highWaterMark: 256 * 1024, start: 0, end: limit })) {
+    const part = chunk as Buffer;
+    bytes += part.byteLength;
+    if (bytes > limit) throw new PressArtifactSizeError();
+    hash.update(part);
+  }
+  if (bytes !== info.size) throw new PressArtifactSizeError();
+  return hash.digest('hex');
 }

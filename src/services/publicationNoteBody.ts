@@ -3,6 +3,21 @@ import { authorFontStyle } from './embeddedCss';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
 import type { OmiAnnotation, OmiBibliographicRecord, OmiCitationStyleId } from '../types/omi';
 
+/** A note can only render citations declared on that note, even when its
+ * rich-text body changes their order or repeats a citation ID. Only membership
+ * of those targets in the preceding citation set affects first/subsequent
+ * styles. Keep note-local order and avoid copying the entire history. */
+export function publicationNotePriorTargets(
+  note: Pick<OmiAnnotation, 'noteCitations'>,
+  previousTargets: ReadonlySet<string>,
+): string[] {
+  const relevant = new Set<string>();
+  for (const citation of note.noteCitations ?? []) {
+    if (previousTargets.has(citation.target)) relevant.add(citation.target);
+  }
+  return [...relevant];
+}
+
 export interface PublicationNoteBody {
   text: string;
   html: string;

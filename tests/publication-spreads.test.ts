@@ -90,3 +90,30 @@ test('sequential page metrics resolve geometry once per page and reuse earlier p
   for (let index = 9999; index >= 0; index -= 1) assert.equal(metrics(index).bodyTop, index * 210);
   assert.equal(calls, 10000);
 });
+
+test('indexed visible ranges exactly match the former scan on mixed masters and facing sheets', async () => {
+  const {createPublicationVisiblePageIndex}=await import('../src/model/publicationSpreads.ts');
+  for(const pages of [
+    [],
+    arrangePublicationSheets(Array.from({length:1000},(_,i)=>({width:150,height:150+(i%7)*43})),true,20).pages,
+    arrangePublicationSheets(Array.from({length:1000},(_,i)=>({width:150,height:150+(i%7)*43})),false,20).pages,
+    [{top:0,height:500},{top:0,height:100},{top:600,height:50}],
+    [{top:100,height:10},{top:0,height:200}],
+  ]) {
+    const index=createPublicationVisiblePageIndex(pages);
+    for(let top=-1500;top<400000;top+=177) {
+      const max=top+1800;
+      const first=pages.findIndex(page=>page.top+page.height>=top);
+      assert.deepEqual(index.range(top,max),{
+        start:first<0?Math.max(0,pages.length-1):first,
+        end:Math.min(pages.length,pages.filter(page=>page.top<=max).length+1),
+      });
+    }
+  }
+});
+test('grouped publication corrections and insertions preserve exact key and source order', async () => {
+  const {groupPublicationItemsByKey}=await import('../src/model/publicationSpreads.ts');
+  const items=[{key:'a',id:1},{key:undefined,id:2},{key:'b',id:3},{key:'a',id:4},{key:'',id:5}];
+  const grouped=groupPublicationItemsByKey(items,item=>item.key);
+  for(const key of ['a','b','missing','',undefined]) assert.deepEqual(grouped.get(key)??[],items.filter(item=>item.key===key));
+});
