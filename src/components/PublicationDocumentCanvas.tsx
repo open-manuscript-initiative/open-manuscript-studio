@@ -80,6 +80,7 @@ import { createPublicationPaginationWorkerClient } from './publicationPagination
 import {
   coalescePublicationTextLines,
   findPublicationNoteLine,
+  measurePublicationSpacers,
   createPublicationPageMetricsResolver,
   createIncrementalPublicationPaginator,
   publicationSectionFitWarnings,
@@ -568,6 +569,7 @@ export function PublicationDocumentCanvas({
     const measuredPlainText = new WeakMap<HTMLElement, string>();
     let uniformProjectionWidth = false;
     let measuredFlowElements: HTMLElement[] = [];
+    let measuredFlowSet = new Set<HTMLElement>();
     let measuredEditor: HTMLElement | null = null;
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
@@ -587,6 +589,7 @@ export function PublicationDocumentCanvas({
       const version = structureVersion;
       const flow = collectPublicationFlowElements(content);
       measuredFlowElements = flow.map(item => item.element);
+      measuredFlowSet = new Set(measuredFlowElements);
       measuredEditor = content.querySelector<HTMLElement>('.omi-continuous-tiptap-editor');
       const noteElements = Array.from(
         noteMeasureRef.current?.querySelectorAll<HTMLElement>('[data-publication-note-id]') ?? [],
@@ -621,6 +624,12 @@ export function PublicationDocumentCanvas({
       const insertions = style.pageStyles?.insertions;
       const beforeByBlock = groupPublicationItemsByKey(insertions ?? [], item => item.beforeBlockId);
       const afterByBlock = groupPublicationItemsByKey(insertions ?? [], item => item.afterBlockId);
+      const sectionRuleCache = new Map<string | undefined, ReturnType<typeof preparedPageStyles.rules>>();
+      const rulesFor = (id: string | undefined) => {
+        let rules = sectionRuleCache.get(id);
+        if (!rules) { rules = preparedPageStyles.rules(id); sectionRuleCache.set(id, rules); }
+        return rules;
+      };
       const measuredBlocks: PublicationFlowBlock[] = [];
       let flowIndex = 0;
       let existingFlowBreakHeight = 0;
@@ -645,19 +654,18 @@ export function PublicationDocumentCanvas({
             const blockCorrections = correctionsByBlock.get(flowBlockId ?? '') ?? [];
             const table = element.querySelector<HTMLTableElement>('.omi-visual-block--table .omi-table-editor');
             const elementRect = element.getBoundingClientRect();
-            const tableHeight = elementRect.height - publicationFlowBreakHeight(element);
+            const flowBreaks = measurePublicationSpacers(element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'));
+            const ownFlowBreakHeight = flowBreaks.totalHeight;
+            const tableHeight = elementRect.height - ownFlowBreakHeight;
             const splittable = isSplittablePublicationParagraph(element) || Boolean(table && tableHeight > usablePageHeight);
             let lines: PublicationFlowLine[] = [];
-            const flowBreakElements = Array.from(
-              element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
-            );
             if (splittable) {
               const width = elementRect.width;
               const cachedLines = measuredLines.get(element);
               if (cachedLines && !dirtyBlocks.has(element) && measuredWidths.get(element) === width) {
                 lines = cachedLines.map((line) => ({ ...line }));
               } else {
-                lines = table ? measurePublicationTableRows(element, table) : measurePublicationLines(element);
+                lines = table ? measurePublicationTableRows(table, elementRect) : measurePublicationLines(element, elementRect, flowBreaks);
                 measuredLines.set(
                   element,
                   lines.map((line) => ({ ...line, noteIds: undefined })),
@@ -671,26 +679,19 @@ export function PublicationDocumentCanvas({
               if (plainText === undefined) measuredPlainText.delete(element);
               else measuredPlainText.set(element, plainText);
             }
-            const flowBreaks = flowBreakElements.map((spacer) => {
-              const rect = spacer.getBoundingClientRect();
-              return { top: rect.top, height: rect.height };
-            });
-            const ownFlowBreakHeight = flowBreaks.reduce((sum, spacer) => sum + spacer.height, 0);
             const anchors = Array.from(
               element.querySelectorAll<HTMLElement>('[data-omi-note][data-note-id]'),
             ).filter((anchor) => noteHeights.has(anchor.dataset.noteId!));
             for (const anchor of anchors) {
               const rect = anchor.getBoundingClientRect();
-              const removedSpace = flowBreaks
-                .filter((spacer) => spacer.top < rect.top - 0.5)
-                .reduce((sum, spacer) => sum + spacer.height, 0);
+              const removedSpace = flowBreaks.heightBefore(rect.top);
               const bottom = rect.bottom - elementRect.top - removedSpace;
               const line = findPublicationNoteLine(lines, bottom);
               if (line) line.noteIds = [...(line.noteIds ?? []), anchor.dataset.noteId!];
             }
             const paragraphStyle = paragraphStyleFor(element.dataset.paragraphStyleId);
             const sectionId = element.dataset.sectionId ?? element.querySelector<HTMLElement>('[data-section-id]')?.dataset.sectionId;
-            const keepRule = preparedPageStyles.rules(sectionId).filter((rule) => rule.keepTogether !== undefined).at(-1);
+            const keepRule = rulesFor(sectionId).filter((rule) => rule.keepTogether !== undefined).at(-1);
             measuredBlocks.push({
               top: Math.max(
                 0,
@@ -714,7 +715,7 @@ export function PublicationDocumentCanvas({
               insertedPagesAfter: insertions && flowBlockId ? afterByBlock.get(flowBlockId) ?? [] : undefined,
               forcePageBreakBefore: blockCorrections.some((item) => item.kind === 'page-break-before')
                 || Boolean(element.dataset.sectionId && element.dataset.sectionId !== flow[flowIndex - 1]?.element.dataset.sectionId
-                  && preparedPageStyles.rules(element.dataset.sectionId).some((rule) => rule.sectionId === element.dataset.sectionId && (rule.startNewPage || rule.styleId || rule.runningHeaders))),
+                  && rulesFor(element.dataset.sectionId).some((rule) => rule.sectionId === element.dataset.sectionId && (rule.startNewPage || rule.styleId || rule.runningHeaders))),
             });
             existingFlowBreakHeight += ownFlowBreakHeight;
             flowIndex += 1;
@@ -1039,7 +1040,7 @@ export function PublicationDocumentCanvas({
             // their final identity or order is not a structural edit. Actual
             // insertions/deletions and all descendant mutations still count.
             if (uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
-              && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowElements.includes(node))) {
+              && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))) {
               if (sameFlow === undefined) {
                 const next = collectPublicationFlowElements(content);
                 sameFlow = next.length === measuredFlowElements.length && next.every((item, index) => item.element === measuredFlowElements[index]);
@@ -1874,15 +1875,11 @@ function plainPublicationProjectionText(element: HTMLElement): string | undefine
 
 /** Use rows as screen pagination units. Subtract prior presentation spacers
  * before measuring, so repeated layout passes converge without changing data. */
-function measurePublicationTableRows(element: HTMLElement, table: HTMLTableElement): PublicationFlowLine[] {
-  const rootTop = element.getBoundingClientRect().top;
-  const spacers = Array.from(table.querySelectorAll<HTMLElement>('.omi-table-page-break'))
-    .map((spacer) => spacer.getBoundingClientRect());
+function measurePublicationTableRows(table: HTMLTableElement, elementRect: Pick<DOMRect, 'top' | 'height'>): PublicationFlowLine[] {
+  const spacers = measurePublicationSpacers(table.querySelectorAll<HTMLElement>('.omi-table-page-break'));
   const rows = Array.from(table.rows).filter((row) => !row.classList.contains('omi-table-page-break'));
-  const naturalTop = (top: number) => top - rootTop - spacers
-    .filter((spacer) => spacer.top < top - 0.5)
-    .reduce((sum, spacer) => sum + spacer.height, 0);
-  const height = element.getBoundingClientRect().height - spacers.reduce((sum, spacer) => sum + spacer.height, 0);
+  const naturalTop = (top: number) => top - elementRect.top - spacers.heightBefore(top);
+  const height = elementRect.height - spacers.totalHeight;
   const lines = rows.map((row, index) => {
     const rect = row.getBoundingClientRect();
     const top = index === 0 ? 0 : naturalTop(rect.top);
@@ -1897,15 +1894,9 @@ function measurePublicationTableRows(element: HTMLElement, table: HTMLTableEleme
   return lines;
 }
 
-function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
+function measurePublicationLines(element: HTMLElement, elementRect: Pick<DOMRect, 'top' | 'height'>,
+  existingBreaks: ReturnType<typeof measurePublicationSpacers>): PublicationFlowLine[] {
   const ownerDocument = element.ownerDocument;
-  const elementRect = element.getBoundingClientRect();
-  const existingBreaks = Array.from(
-    element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
-  ).map((spacer) => ({
-    top: spacer.getBoundingClientRect().top,
-    height: spacer.getBoundingClientRect().height,
-  }));
   const runs: Array<{ node: Text; start: number }> = [];
   let textOffset = 0;
   let text = '';
@@ -1956,9 +1947,7 @@ function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
         textOffset: run.start + localOffset,
         top: Math.max(
           0,
-          rect.top - elementRect.top - existingBreaks
-            .filter((spacer) => spacer.top < rect.top - 0.5)
-            .reduce((total, spacer) => total + spacer.height, 0),
+          rect.top - elementRect.top - existingBreaks.heightBefore(rect.top),
         ),
         height: rect.height,
       });
@@ -1975,15 +1964,9 @@ function measurePublicationLines(element: HTMLElement): PublicationFlowLine[] {
       ? lineHeight
       : Math.max(
           0,
-          element.getBoundingClientRect().height - publicationFlowBreakHeight(element),
+          elementRect.height - existingBreaks.totalHeight,
         ),
   }];
-}
-
-function publicationFlowBreakHeight(element: HTMLElement): number {
-  return Array.from(
-    element.querySelectorAll<HTMLElement>('.omi-publication-flow-break'),
-  ).reduce((total, spacer) => total + spacer.getBoundingClientRect().height, 0);
 }
 
 function firstTextOffsetAtVerticalPosition(

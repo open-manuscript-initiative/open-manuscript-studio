@@ -715,6 +715,25 @@ export function publicationSectionFitWarnings(blocks: readonly PublicationFlowBl
 }
 
 
+/** Read each presentation spacer once for a synchronous measurement of
+ * one block. The snapshot is never retained across frames or mutations.
+ * Keep DOM order and the original strict half-pixel comparison. */
+export function measurePublicationSpacers(elements: Iterable<{ getBoundingClientRect(): { top: number; height: number } }>) {
+  const rects = Array.from(elements, element => {
+    const { top, height } = element.getBoundingClientRect();
+    return { top, height };
+  });
+  const totalHeight = rects.reduce((sum, rect) => sum + rect.height, 0);
+  return {
+    totalHeight,
+    heightBefore(top: number): number {
+      let height = 0;
+      for (const rect of rects) if (rect.top < top - 0.5) height += rect.height;
+      return height;
+    },
+  };
+}
+
 /** A superscript marker's top can intrude into the preceding text line's box.
  * Its lower edge locates the line that owns the marker, including table rows.
  */

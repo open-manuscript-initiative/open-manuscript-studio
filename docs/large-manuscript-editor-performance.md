@@ -358,3 +358,21 @@ The existing browser regression now asserts absent distant SVG, restoration on
 scroll, identical placeholder/artwork and button sizes, and selection. This is
 partial visual virtualization, not full editable-DOM virtualization. Actual
 browser CI and performance measurements remain pending.
+
+### Phase 4 — shared DOM measurement snapshots (2026-12-02)
+
+Within each synchronous measured block, read the root rectangle and each
+inline page-break rectangle once, then reuse the numeric snapshot for line
+measurement, note-anchor correction and the natural block height. Table row
+measurement retains its distinct table-spacer selector and reuses the same
+root geometry. The strict half-pixel boundary and addition order are unchanged.
+No DOM rectangle survives a chunk/frame boundary; existing line-cache width,
+mutation and font invalidation remain authoritative. Natural offsets and root
+geometry are still read for every flow block, because a preceding edit can
+move unchanged blocks. A set of measured flow nodes replaces repeated linear
+membership scans during projection-only mutation handling, while the ordered
+identity check remains intact. Section page-style rules are reused within
+one pass. A regression counts one geometry read per spacer and compares all
+height corrections to the prior formula including unordered and fractional
+coordinates. This is a safe measurement reduction, not dirty-range DOM
+virtualization; representative browser latency measurements remain pending.
