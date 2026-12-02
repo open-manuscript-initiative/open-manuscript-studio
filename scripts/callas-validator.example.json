@@ -1,0 +1,21 @@
+{
+  "binary": {
+    "path": "/opt/callas/pdfToolbox",
+    "sha256": "REPLACE_WITH_APPROVED_SHA256"
+  },
+  "version": "REPLACE_WITH_EXACT_NORMALIZED_VERSION_BANNER",
+  "profiles": {
+    "pdfx-4": {
+      "path": "/opt/callas/profiles/pdfx-4-check-only.kfpx",
+      "sha256": "REPLACE_WITH_APPROVED_SHA256",
+      "edition": "ISO 15930-7 PDF/X-4",
+      "qualified": false
+    },
+    "pdfx-1a": {
+      "path": "/opt/callas/profiles/pdfx-1a-2001-check-only.kfpx",
+      "sha256": "REPLACE_WITH_APPROVED_SHA256",
+      "edition": "ISO 15930-1 PDF/X-1a:2001",
+      "qualified": false
+    }
+  }
+}
