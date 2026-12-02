@@ -490,3 +490,13 @@ Vendor references:
 - https://help.callassoftware.com/m/pdftoolbox/l/658832-results-return-codes-error-codes-and-reason-codes
 - https://help.callassoftware.com/a/660095-creating-a-report-using-profiles
 - https://help.callassoftware.com/m/pdftoolbox/l/1578544-predefined-profiles
+
+### Generated artifact qualification in CI
+
+The existing Debian press-production job retains its generated font/spot and
+printer-mark fixtures for both target standards. A separate Ubuntu 24.04 job
+installs the hash-locked independent checker and checks those exact PDFs,
+including the real Ghostscript output, not merely synthetic headers. Reports
+are uploaded as CI artifacts, including available failed reports; the job fails
+if any required generated specimen is missing or fails a partial check. This
+is still not independent full ISO certification or real-issue qualification.
