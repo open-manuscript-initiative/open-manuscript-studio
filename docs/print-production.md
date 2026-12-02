@@ -349,13 +349,18 @@ service using the existing deployment procedure after the release is verified.
 ## Independent open-source partial preflight
 
 The optional `scripts/partial-pdfx-preflight.py` runs a separate QPDF-based
-parser (pikepdf 10.18.3) against the final PDF without rewriting it. Seven
+parser (pikepdf 10.18.3) against the final PDF without rewriting it. Ten
 check groups cover strict parsing/syntax, encryption, OMI PDF/X declaration,
 embedded CMYK printer ICC header, explicit and nested page boxes, stored font
-program presence, and embedded attachments. These are conservative OMI press
-delivery rules, **not all ISO 15930 requirements**. In particular, ICC tag
-validity, XMP consistency, actual glyph usage, inline colors, transparency,
-TAC, image resolution and full PDF/X compliance are not established. The
+program presence, embedded attachments, ICC tag table bounds and usable
+Little CMS CMYK/Lab transforms (Pillow 12.3.0), selected color-space rules
+and transparency checks. These are conservative OMI press
+delivery rules, **not all ISO 15930 requirements**. In particular, full ICC tag semantics, XMP consistency, actual glyph usage, complete
+color-space resolution, all transparency semantics, TAC, image resolution
+and full PDF/X compliance are not established. The PDF/X-1a check rejects
+explicit RGB operators, disallowed resource color spaces and selected live
+transparency features. PDF/X-4 permits live transparency; selected structural
+checks do not establish its complete conformance. The
 synthetic tests deliberately do not represent certified PDF/X specimens.
 
 Run the standalone command in a disposable, resource-limited environment:
@@ -368,7 +373,7 @@ parser version, scope and per-group status; it never emits a full-validator
 `valid:true` claim.
 
 For an administrator-reviewed worker deployment, create a separate root-owned
-Python 3.12 virtual environment with pikepdf 10.18.3 (verify package provenance
+Python 3.12 virtual environment with pikepdf 10.18.3 and Pillow 12.3.0 (verify package provenance
 and dependencies) and install the script in that prefix. Use a root-owned
 executable launcher calling that environment's absolute Python binary with
 `-I` and the script's absolute path, forwarding exactly the three arguments.
