@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, type PrintSettings } from './pressPdf.js';
+import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -79,20 +79,32 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
     }
     await assert.rejects(convertPressPdf(source, { ...settings, condition: 'fogra52' }), /not configured/);
     const directory=mkdtempSync(join(tmpdir(),'omi-validator-test-'));
-    const oldValidator=process.env.PRINT_PDFX_VALIDATOR_BIN;
-    t.after(() => { rmSync(directory,{recursive:true,force:true}); if(oldValidator===undefined) delete process.env.PRINT_PDFX_VALIDATOR_BIN; else process.env.PRINT_PDFX_VALIDATOR_BIN=oldValidator; });
+    const oldValidator=process.env.PRINT_PDFX_VALIDATOR_BIN, oldPolicy=process.env.PRINT_PDFX_VALIDATION_POLICY;
+    t.after(() => {
+      rmSync(directory,{recursive:true,force:true});
+      if(oldValidator===undefined) delete process.env.PRINT_PDFX_VALIDATOR_BIN; else process.env.PRINT_PDFX_VALIDATOR_BIN=oldValidator;
+      if(oldPolicy===undefined) delete process.env.PRINT_PDFX_VALIDATION_POLICY; else process.env.PRINT_PDFX_VALIDATION_POLICY=oldPolicy;
+    });
+    delete process.env.PRINT_PDFX_VALIDATOR_BIN;
+    process.env.PRINT_PDFX_VALIDATION_POLICY='required';
+    await assert.rejects(convertPressPdf(source,settings), /required but not configured/);
     const executable=join(directory,'validator.mjs');
-    const adapter=(bad:boolean) => `#!/usr/bin/env node
+    const adapter=(bad:boolean, mutate=false) => `#!/usr/bin/env node
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const [standard,pdf,report]=process.argv.slice(2);
 writeFileSync(report,JSON.stringify({valid:true,standard,sha256:${bad ? "'0'.repeat(64)" : "createHash('sha256').update(readFileSync(pdf)).digest('hex')"},name:'Test adapter only',version:'1.0.0'}));
+${mutate ? "writeFileSync(pdf,Buffer.concat([readFileSync(pdf),Buffer.from('changed')]));" : ''}
 `;
     writeFileSync(executable,adapter(false),{mode:0o700}); process.env.PRINT_PDFX_VALIDATOR_BIN=executable;
     const checked=JSON.parse((await convertPressPdf(source,settings)).toString());
     assert.equal(checked.report.independentPdfXValidation,'passed');
+    assert.equal(checked.report.independentPdfXValidationRequired,true);
+    assert.deepEqual(checked.report.validator,{name:'Test adapter only',version:'1.0.0',standard:settings.standard,sha256:checked.report.pdfSha256});
     writeFileSync(executable,adapter(true),{mode:0o700});
     await assert.rejects(convertPressPdf(source,settings), /Invalid input/);
+    writeFileSync(executable,adapter(false,true),{mode:0o700});
+    await assert.rejects(convertPressPdf(source,settings), /modified the reviewed PDF/);
 
   });
 
@@ -217,4 +229,16 @@ test('press Ghostscript timeout is bounded and operator controlled', () => {
   for (const value of ['0', '119', '301', '240.5', 'NaN', 'Infinity', '']) {
     assert.throws(() => pressGhostscriptTimeoutMs({ PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS: value }), /Invalid press Ghostscript timeout/);
   }
+});
+
+test('independent PDF/X validator configuration fails closed for required or invalid policies', () => {
+  assert.deepEqual(configuredPressValidator({}), {required:false, executable:undefined});
+  assert.deepEqual(configuredPressValidator({PRINT_PDFX_VALIDATION_POLICY:'required',PRINT_PDFX_VALIDATOR_BIN:join(tmpdir(),'validator')}), {required:true,executable:join(tmpdir(),'validator')});
+  for (const env of [
+    {PRINT_PDFX_VALIDATION_POLICY:'required'},
+    {PRINT_PDFX_VALIDATION_POLICY:'typo'},
+    {PRINT_PDFX_VALIDATION_POLICY:''},
+    {PRINT_PDFX_VALIDATOR_BIN:'relative-validator'},
+    {PRINT_PDFX_VALIDATOR_BIN:''},
+  ]) assert.throws(() => configuredPressValidator(env));
 });

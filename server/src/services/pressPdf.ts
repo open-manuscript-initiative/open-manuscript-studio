@@ -62,6 +62,21 @@ export function pressGhostscriptTimeoutMs(environment: NodeJS.ProcessEnv = proce
   return seconds * 1000;
 }
 
+/** Deployment policy only; never controlled by the document or request.
+ * Default preserves existing installations. A configured validator always
+ * fails closed, even in optional mode. */
+export function configuredPressValidator(environment: NodeJS.ProcessEnv = process.env): { required: boolean; executable?: string } {
+  const policy = environment.PRINT_PDFX_VALIDATION_POLICY ?? 'optional';
+  if (policy !== 'optional' && policy !== 'required') throw new Error('Invalid PDF/X validation policy.');
+  const executable = environment.PRINT_PDFX_VALIDATOR_BIN;
+  if (executable !== undefined && !isAbsolute(executable)) throw new Error('Validator must be an absolute executable path.');
+  if (policy === 'required' && !executable) throw new Error('Independent PDF/X validator is required but not configured.');
+  return { required: policy === 'required', executable };
+}
+
+const validatorIdentityField = z.string().min(1).max(120)
+  .refine(value => value === value.trim() && !/[\x00-\x1f\x7f]/.test(value), 'Invalid validator identity.');
+
 class PressSubprocessExitError extends Error {
   constructor(readonly exitCode: number) { super('Press subprocess failed.'); }
 }
@@ -104,6 +119,7 @@ export function pressPdfPrefix(s: PrintSettings, title = 'OMI press publication'
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
   const s = printSettingsSchema.parse(settings);
+  const validationPolicy = configuredPressValidator();
   if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
   const key = s.condition.toUpperCase().replaceAll('-', '_');
   const profilePath = process.env[`PRINT_ICC_${key}`];
@@ -157,21 +173,26 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     for (const [index, ink] of s.inks.entries()) {
       if (ink.kind === 'spot' && mapping.matchedVectorColors[index] > 0 && !inspection.spotPlates.includes(ink.name)) throw new Error('Requested spot plate was lost during conversion.');
     }
-    let validator: { name: string; version: string } | undefined;
-    if (process.env.PRINT_PDFX_VALIDATOR_BIN) {
+    const pdfDigest = sha256(pdf);
+    let validator: { name: string; version: string; standard: PrintSettings['standard']; sha256: string } | undefined;
+    if (validationPolicy.executable) {
       stage = 'independent-validation';
-      if (!isAbsolute(process.env.PRINT_PDFX_VALIDATOR_BIN)) throw new Error('Validator must be an absolute executable path.');
-      await run(process.env.PRINT_PDFX_VALIDATOR_BIN, [s.standard, 'press.pdf', 'validation.json']);
-      const validation = z.object({ valid: z.literal(true), standard: z.literal(s.standard), sha256: z.literal(sha256(pdf)),
-        name: z.string().min(1).max(120), version: z.string().min(1).max(120) }).strict()
+      await run(validationPolicy.executable, [s.standard, 'press.pdf', 'validation.json']);
+      const validation = z.object({ valid: z.literal(true), standard: z.literal(s.standard), sha256: z.literal(pdfDigest),
+        name: validatorIdentityField, version: validatorIdentityField }).strict()
         .parse(JSON.parse((await boundedFile(join(directory, 'validation.json'), 8192)).toString()));
-      validator = { name: validation.name, version: validation.version };
+      // Preflight must be check-only. Never accept a tool that modifies the
+      // file after inspecting it, even if it reports the original digest.
+      const afterValidation = await boundedFile(join(directory, 'press.pdf'), MAX_PRESS_PDF);
+      if (sha256(afterValidation) !== pdfDigest) throw new Error('Independent validator modified the reviewed PDF.');
+      validator = { name: validation.name, version: validation.version, standard: validation.standard, sha256: validation.sha256 };
     }
     stage = 'build-report';
     const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
-      pdfSha256: sha256(pdf), sourcePdfSha256: sha256(source), iccSha256,
+      pdfSha256: pdfDigest, sourcePdfSha256: sha256(source), iccSha256,
       engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
-      independentPdfXValidation: validator ? 'passed' : 'not-run', ...(validator ? { validator } : {}),
+      independentPdfXValidation: validator ? 'passed' : 'not-run',
+      independentPdfXValidationRequired: validationPolicy.required, ...(validator ? { validator } : {}),
       limitations: [...(validator ? [] : ['Independent ISO PDF/X validation has not run.']), 'Image TAC, effective image resolution, trapping and artwork bleed coverage require printer preflight.',
         'Ink limit applies to explicit process swatches; ICC image separation follows the installed profile.', 'Screen RGB previews are not contract proofs.'],
     };
@@ -195,6 +216,8 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
   const deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS;
   try {
     const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
+    stage = 'validation-policy';
+    configuredPressValidator();
     stage = 'render-html';
     const artifact = await renderVivliostylePdfLocally(html);
     stage = 'convert-pdf';

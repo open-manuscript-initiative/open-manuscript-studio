@@ -419,3 +419,38 @@ test('press preview occupies the entire viewport across desktop, portrait and la
   await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
   expect(await savedState(page)).toBe(original);
 });
+
+test('independent validation evidence is displayed and inconsistent reports cannot be finalized', async ({page}) => {
+  const {group}=await openPanel(page);
+  const original=await savedState(page);
+  let mode:'missing'|'mismatch'|'required-not-run'|'valid'='missing';
+  await page.route('**/api/publication/render/press',route => {
+    const response=reply(route.request().postDataJSON().settings);
+    const report=response.report;
+    const evidence={name:'Synthetic test validator',version:'1.2.3',standard:report.standard,sha256:report.pdfSha256};
+    return route.fulfill({json:{...response,report:{...report,
+      independentPdfXValidationRequired:true,
+      independentPdfXValidation:mode==='required-not-run'?'not-run':'passed',
+      ...(mode==='valid'?{validator:evidence}:mode==='mismatch'?{validator:{...evidence,sha256:'0'.repeat(64)}}:{}),
+    }}});
+  });
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  for (const invalid of ['missing','mismatch','required-not-run'] as const) {
+    mode=invalid;
+    await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toContainText('Invalid independent PDF/X validation evidence');
+    await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toHaveCount(0);
+    await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+    expect(await savedState(page)).toBe(original);
+  }
+  mode='valid';
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  await dialog.locator('.print-production-preview-details > summary').click();
+  const report=dialog.locator('.print-production-preview-report');
+  await expect(report).toContainText('Synthetic test validator · 1.2.3');
+  await expect(report).toContainText('Required');
+  await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
+  await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+  expect(await savedState(page)).toBe(original);
+});
