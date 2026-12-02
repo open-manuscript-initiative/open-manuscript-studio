@@ -7,6 +7,7 @@ import { loadPublicationStyle, renderStyleBasedHtml } from './publicationStyleEx
 import { applyPdfInteractionMode } from './exportPdf';
 import type { OmiManuscript } from '../types/omi';
 import type { OmiPublicationProfile } from '../model/publicationProfile';
+import { assessPrinterProfile, buildPrintValidationPdf } from './printValidationReport';
 import { buildPrintJobTicket, printJobTicketText } from './printProductionJobTicket';
 
 export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPublicationProfile, settings: PrintProductionSettings): Promise<string> {
@@ -118,7 +119,7 @@ export async function decodePressPdfBase64(value: string, signal?: AbortSignal):
 }
 
 export interface PreparedPressPackage {
-  pdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  pdf: Blob; validationPdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
 export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
@@ -168,12 +169,14 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   // until acceptance. Capture the small evidence texts now so finalization
   // cannot substitute a later report or ticket.
   const textEntry = (name: string, value: string) => ({ name, blob: new Blob([value]) });
-  const entries = [{ name: 'publication.pdf', blob: pdf },
+  const validationPdf = buildPrintValidationPdf(result.report);
+  const entries = [{ name: 'publication.pdf', blob: pdf }, { name: 'print-validation.pdf', blob: validationPdf },
+    textEntry('printer-checks.json', JSON.stringify({ scope: 'advisory', pdfSha256: digest, profile: settings.preflightProfile ?? null, checks: assessPrinterProfile(settings.preflightProfile, result.report.partialPreflight?.productionMetrics) }, null, 2)),
     textEntry('print-report.json', JSON.stringify(result.report, null, 2)),
     textEntry('print-job.json', JSON.stringify(jobTicket, null, 2)),
     textEntry('print-job.txt', printJobTicketText(jobTicket)),
-    textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
+    textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-validation.pdf: English advisory summary, not a certificate.\nprinter-checks.json: printer-defined advisory observations.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ];
-  return { pdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
+  return { pdf, validationPdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
     buildArchive: signal => createStoreZipBlob(entries, signal) };
 }
