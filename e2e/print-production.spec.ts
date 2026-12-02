@@ -337,10 +337,16 @@ test('viewer module failure preserves the completed proof download and reports a
 test('press preview occupies the entire viewport across desktop, portrait and landscape sizes', async ({page}) => {
   const {group}=await openPanel(page);
   const original=await savedState(page);
-  await page.route('**/api/publication/render/press', route => route.fulfill({json:reply(route.request().postDataJSON().settings)}));
+  let requests=0;
+  await page.route('**/api/publication/render/press', route => {
+    requests++;
+    return route.fulfill({json:reply(route.request().postDataJSON().settings)});
+  });
   await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
   await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  const proof=await dialog.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href');
+  expect(proof).toMatch(/^blob:/);
   for(const size of [{width:1440,height:900},{width:800,height:900},{width:390,height:844},{width:844,height:390}]) {
     await test.step(`Full-screen preview at ${size.width} × ${size.height}`, async () => {
       await page.setViewportSize(size);
@@ -382,12 +388,34 @@ test('press preview occupies the entire viewport across desktop, portrait and la
       await toggle.click();
       await expect(details).toHaveJSProperty('open',false);
       await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
-      await expect(dialog.getByRole('link',{name:'Download preview PDF',exact:true})).toBeVisible();
+      const download=dialog.getByRole('link',{name:'Download preview PDF',exact:true});
+      await expect(download).toBeVisible();
+      await expect(download).toHaveAttribute('href',proof!);
+      expect(requests).toBe(1);
     });
   }
   await dialog.getByRole('button',{name:'Next page',exact:true}).click();
   await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-page','2');
+  await page.setViewportSize({width:390,height:844});
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-page','2');
   await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
   await expect(dialog).toHaveCount(0);
+  expect(await savedState(page)).toBe(original);
+  // A compact viewport can reopen export without enabling desktop editing.
+  const compactToggle=page.locator('.publication-compact-export-toggle');
+  await expect(compactToggle).toBeVisible();
+  await expect(compactToggle).toHaveAttribute('aria-expanded','true');
+  await compactToggle.click();
+  await expect(compactToggle).toHaveAttribute('aria-expanded','false');
+  await compactToggle.click();
+  await expect(compactToggle).toHaveAttribute('aria-expanded','true');
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  await expect.poll(async () => {
+    const box=await dialog.boundingBox();
+    return box && [Math.round(box.x),Math.round(box.y),Math.round(box.width),Math.round(box.height)];
+  }).toEqual([0,0,390,844]);
+  expect(requests).toBe(2);
+  await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
   expect(await savedState(page)).toBe(original);
 });

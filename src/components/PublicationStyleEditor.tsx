@@ -951,10 +951,21 @@ function PublicationStyleEditorWorkspace() {
           {ojsPublicationCopy(locale).title}
         </button>
       ) : null}
-      <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}`}
+      {previewOnly && !matterToolsOpen ? (
+        <button type="button" className="studio-menu-secondary-action publication-compact-export-toggle"
+          aria-controls="publication-style-ribbon-panel-export" aria-expanded={openPanel === 'export'}
+          onClick={() => toggleSidebarPanel('export')}>
+          <Download size={16} aria-hidden="true" />{copy.export}
+        </button>
+      ) : null}
+      <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
         style={{ '--omi-publication-panel-width': `${sidebarWidth}px` } as CSSProperties}>
-      {!previewOnly && !matterToolsOpen ? <div className="publication-style-ribbon" ref={ribbonRef}>
-        <div className="publication-style-ribbon-row">
+      {/* Keep the same export subtree alive when the viewport crosses the
+          preview-only breakpoint. It owns the reviewed PDF, abort controller,
+          draft settings, and delivery state. Native mobile reader selection
+          remains independent; compact web only exposes export controls. */}
+      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" ref={ribbonRef}>
+        <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
             <PublicationRibbonMenuButton
               panelId="styles"
