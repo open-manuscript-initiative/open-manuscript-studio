@@ -297,7 +297,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <dt>{c.fonts}</dt><dd>{review.result.report.embeddedFontCount}</dd>
         <dt>{c.plates}</dt><dd>{review.result.report.spotPlates.join(', ') || c.noSpots}</dd>
         <dt>{c.checks}</dt><dd>{c.checksPassed}</dd>
-        <dt>{c.partialPreflight}</dt><dd>{review.result.report.partialPreflight ? `${c.checksPassed} (7/7) · pikepdf ${review.result.report.partialPreflight.version}` : c.notRun}</dd>
+        <dt>{c.partialPreflight}</dt><dd>{review.result.report.partialPreflight ? `${c.checksPassed} (${Object.keys(review.result.report.partialPreflight.checks).length}/${Object.keys(review.result.report.partialPreflight.checks).length}) · pikepdf ${review.result.report.partialPreflight.version}` : c.notRun}</dd>
         <dt>{c.independent}</dt><dd>{review.result.report.independentPdfXValidation === 'passed' ? c.checksPassed : c.notRun}</dd>
         <dt>{c.validationPolicy}</dt><dd>{review.result.report.independentPdfXValidationRequired === true ? c.validationRequired : review.result.report.independentPdfXValidationRequired === false ? c.validationOptional : c.validationUnknown}</dd>
         {review.result.report.validator && <><dt>{c.validatorIdentity}</dt><dd>{review.result.report.validator.name} · {review.result.report.validator.version}</dd></>}
