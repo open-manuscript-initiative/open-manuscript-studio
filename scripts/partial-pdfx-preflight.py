@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import zlib
 
 import pikepdf
 from PIL import Image, ImageCms
@@ -294,20 +295,34 @@ def production_metrics(pdf):
             return
         sampled.add(key)
         w,h = int(obj.Width), int(obj.Height)
-        # Exact decoded samples only for bounded, unfiltered, default-decode
-        # DeviceCMYK images. Never call a compressed image decoder here.
+        # Exact samples for bounded default-decode DeviceCMYK images.
+        # Only unfiltered or single Flate streams without predictors.
         if (str(obj.get("/ColorSpace", "")) != "/DeviceCMYK"
             or "/DefaultCMYK" in resources.get("/ColorSpace", {})
             or int(obj.get("/BitsPerComponent", 0)) != 8
-            or any(k in obj for k in ("/Filter", "/Decode", "/Mask", "/SMask"))
+            or any(k in obj for k in ("/DecodeParms", "/Decode", "/Mask", "/SMask"))
             or w <= 0 or h <= 0 or w*h > pixel_budget):
             out["unsampledImageCount"] += 1
             return
-        if int(obj.get("/Length", 0)) != 4*w*h:
+        expected = 4*w*h
+        filters = str(obj.get("/Filter", ""))
+        if filters not in ("", "/FlateDecode") or not 0 < int(obj.get("/Length", 0)) <= 4*1024*1024:
             out["unsampledImageCount"] += 1
             return
         raw = obj.read_raw_bytes()
-        if len(raw) != 4*w*h:
+        if len(raw) > 4*1024*1024:
+            out["unsampledImageCount"] += 1
+            return
+        if filters:
+            try:
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(raw, expected+1)
+                if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+                    raise ValueError("incomplete or excess image data")
+            except (ValueError, zlib.error):
+                out["unsampledImageCount"] += 1
+                return
+        if len(raw) != expected:
             out["unsampledImageCount"] += 1
             return
         pixel_budget -= w*h
