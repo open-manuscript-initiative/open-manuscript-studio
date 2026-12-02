@@ -83,6 +83,23 @@ The public Partner Center identity confirmed on 8 November 2026 is:
 
 These values are application identifiers, not secrets. Keep Name and Publisher stable for updates and increase the four-part numeric MSIX version.
 
+## IARC age-rating record
+
+Publisher-supplied IARC Live Rating Notice, recorded on 2 December 2026:
+
+| Field | Value |
+| --- | --- |
+| Product | Open Manuscript Studio |
+| Publisher (Company field) | Varga István |
+| Originating storefront | Microsoft |
+| Questionnaire and rating date | 2026-11-09 |
+| Global Rating ID / IARC Certificate ID | `c3156e1c-d656-8515-8250-3fbeb14e5f5d` |
+| Notice status | Live |
+
+The notice does not enumerate individual regional rating values. The separately documented Microsoft Store screenshot shows PEGI 3; do not infer other regional ratings from it.
+
+For the same product, reuse the Global Rating ID during onboarding on an IARC-licensed storefront if that storefront supports the identifier. Follow each storefront's own submission requirements. Do not apply IARC ratings to physical products or unlicensed storefronts. Recomplete the questionnaire and obtain new ratings whenever an update changes the original questionnaire answers; routine version increments alone do not require a new rating. Review interactive features, user-generated content, sharing and communication when preparing releases, and update displayed ratings if a rating authority revises them. This record is not evidence of certification or approval of any later package or release.
+
 ## Build failure recovery
 
 If an older run reports `azure/trusted-signing-action@v0 is not allowed`, merge the Store-only workflow fix and start a **new Run workflow on main**. **Re-run all jobs** reuses the old workflow revision and will repeat the startup failure. No action allowlist change or Azure provisioning is required for this Store path.
