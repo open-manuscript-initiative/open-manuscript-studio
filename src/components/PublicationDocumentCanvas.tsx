@@ -184,7 +184,7 @@ export function PublicationDocumentCanvas({
   onDisplayOptionChange,
 }: PublicationDocumentCanvasProps) {
   const { locale } = useTranslation();
-  const copy = canvasCopy(locale);
+  const copy = useMemo(() => canvasCopy(locale), [locale]);
   const previewOnly = usePublicationPreview();
   useLayoutEffect(() => previewOnly ? undefined : registerPublicationEditor(), [previewOnly]);
   const canvasId = `publication-canvas-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -1255,34 +1255,37 @@ export function PublicationDocumentCanvas({
         width: `${contentWidth}px`,
       } as CSSProperties
     : undefined;
-  const studies = partitionManuscriptStudies(manuscript.sections);
-  const pageCollection = publicationPageStyles(style);
-  const studyIndexes = new Map(studies.map((study, index) => [study.rootSectionId, index]));
-  const sectionTitles = new Map(manuscript.sections.map((section) => [section.id, section.title]));
-  const firstPageByStudy = new Map<string | undefined, number>();
-  for (const [index, item] of (pagination.thumbnails ?? []).entries()) {
-    if (!firstPageByStudy.has(item.studyId)) firstPageByStudy.set(item.studyId, index);
-  }
-  const navigationPages = (pagination.thumbnails ?? []).map((item, index) => {
-    const studyIndex = item.studyId === undefined ? -1 : studyIndexes.get(item.studyId) ?? -1;
-    return { ...item,
-      label: item.studyId === undefined ? undefined : sectionTitles.get(item.studyId),
-      canInsert: !!onStyleChange && (pageCollection.insertions?.length ?? 0) < 100 && (!!item.insertionId || !!item.firstBlockId),
-      canDelete: !!onStyleChange && !!item.insertionId,
-      moveUpTarget: item.insertionId ? index - 1 : firstPageByStudy.get(studies[studyIndex - 1]?.rootSectionId) ?? -1,
-      moveDownTarget: item.insertionId ? index + 1 : firstPageByStudy.get(studies[studyIndex + 1]?.rootSectionId) ?? -1,
-      canMoveUp: item.insertionId ? !!onStyleChange && index > 0 : studyIndex > 0,
-      canMoveDown: item.insertionId ? !!onStyleChange && index < pagination.pageCount - 1 : studyIndex >= 0 && studyIndex < studies.length - 1,
-    };
-  });
+  const pageCollection = useMemo(() => publicationPageStyles(style), [style]);
+  const canChangePageStyle = Boolean(onStyleChange);
+  const navigationPages = useMemo(() => {
+    const studies = partitionManuscriptStudies(manuscript.sections);
+    const studyIndexes = new Map(studies.map((study, index) => [study.rootSectionId, index]));
+    const sectionTitles = new Map(manuscript.sections.map((section) => [section.id, section.title]));
+    const firstPageByStudy = new Map<string | undefined, number>();
+    for (const [index, item] of (pagination.thumbnails ?? []).entries()) {
+      if (!firstPageByStudy.has(item.studyId)) firstPageByStudy.set(item.studyId, index);
+    }
+    return (pagination.thumbnails ?? []).map((item, index) => {
+      const studyIndex = item.studyId === undefined ? -1 : studyIndexes.get(item.studyId) ?? -1;
+      return { ...item,
+        label: item.studyId === undefined ? undefined : sectionTitles.get(item.studyId),
+        canInsert: canChangePageStyle && (pageCollection.insertions?.length ?? 0) < 100 && (!!item.insertionId || !!item.firstBlockId),
+        canDelete: canChangePageStyle && !!item.insertionId,
+        moveUpTarget: item.insertionId ? index - 1 : firstPageByStudy.get(studies[studyIndex - 1]?.rootSectionId) ?? -1,
+        moveDownTarget: item.insertionId ? index + 1 : firstPageByStudy.get(studies[studyIndex + 1]?.rootSectionId) ?? -1,
+        canMoveUp: item.insertionId ? canChangePageStyle && index > 0 : studyIndex > 0,
+        canMoveDown: item.insertionId ? canChangePageStyle && index < pagination.pageCount - 1 : studyIndex >= 0 && studyIndex < studies.length - 1,
+      };
+    });
+  }, [manuscript.sections, pagination.thumbnails, pagination.pageCount, pageCollection, canChangePageStyle]);
   const selectedThumbnail = Math.max(0, navigationPages.findIndex((item) => item.id === selectedThumbnailId));
-  function selectThumbnail(index: number) {
+  const selectThumbnail = useCallback((index: number) => {
     const page = navigationPages[index]; if (!page) return;
     setSelectedThumbnailId(page.id);
     setVisiblePageRange({ start: Math.max(0, index - 2), end: Math.min(pageCount, index + 3) });
     requestAnimationFrame(() => stageRef.current?.querySelector<HTMLElement>(`[data-page-number="${firstPageNumber + index}"]`)?.scrollIntoView({ block: 'center', inline: 'nearest' }));
-  }
-  function moveThumbnail(from: number, to: number) {
+  }, [navigationPages, pageCount, firstPageNumber]);
+  const moveThumbnail = useCallback((from: number, to: number) => {
     const source = navigationPages[from], target = navigationPages[to]; if (!source || !target || from === to) return;
     if (source.insertionId) {
       const insertion = pageCollection.insertions?.find((item) => item.id === source.insertionId);
@@ -1299,7 +1302,7 @@ export function PublicationDocumentCanvas({
       if (targetId) stageMoveSectionToSibling(source.studyId, targetId, to > from);
     }
     setSelectedThumbnailId(source.id); pendingThumbnailNavigation.current = source.insertionId ? source.id : `study:${source.studyId}`;
-  }
+  }, [navigationPages, pageCollection, onStyleChange, style]);
   useEffect(() => {
     if (!active) return;
     const id = pendingThumbnailNavigation.current;
@@ -1312,9 +1315,42 @@ export function PublicationDocumentCanvas({
     const frame = requestAnimationFrame(() => stageRef.current?.querySelector<HTMLElement>(`[data-page-number="${firstPageNumber + index}"]`)?.scrollIntoView({ block: 'center', inline: 'nearest' }));
     return () => cancelAnimationFrame(frame);
   }, [active, pagination.thumbnails, pagination.pageCount, firstPageNumber]);
+  // Page scrolling changes only the visible page guides. Keep the read-only
+  // footnote projection intact when its measured fragments and bodies agree,
+  // including offscreen links and browser Find-in-page.
+  const printedFootnotes = useMemo(() => viewMode === 'print' ? pagination.pageNotes.map((fragments, pageIndex) => {
+    if (!fragments?.length) return null;
+    const geometry = styledPages[pageIndex]!;
+    return (
+      <section key={pageIndex} className="publication-page-footnotes" data-footnote-page={pageIndex}
+        aria-label={`${copy.notes} — ${copy.page(firstPageNumber + pageIndex)}`}
+        style={{
+          left: geometry.x + geometry.left,
+          width: geometry.bodyWidth,
+          top: geometry.top + geometry.height - geometry.bottomMargin - noteSeparatorHeight
+            - fragments.reduce((sum, fragment) => sum + fragment.height, 0),
+        }}>
+        {fragments.map((fragment) => {
+          const note = noteById.get(fragment.id);
+          return note ? (
+            <div key={`${fragment.id}-${fragment.offset}`} className="publication-page-note-fragment"
+              data-publication-note-id={note.id} data-note-continuation={fragment.offset > 0 || undefined}
+              style={{ height: fragment.height }}>
+              <div style={{ display: 'flow-root', transform: `translateY(-${fragment.offset}px)` }}>
+                <div className="publication-page-note">
+                  <span className="publication-page-note-label">{note.label}</span><span className="omi-publication-note-body" dangerouslySetInnerHTML={{ __html: note.html }} />
+                </div>
+              </div>
+            </div>
+          ) : null;
+        })}
+      </section>
+    );
+  }) : null,
+    [viewMode, pagination.pageNotes, styledPages, noteById, copy, firstPageNumber, noteSeparatorHeight]);
   // Reuse a single navigator in the preview and the desktop side dock.
   // The portal preserves the canvas context without occupying a toolbar row.
-  const pageNavigator = viewMode === 'print' ? (
+  const pageNavigator = useMemo(() => viewMode === 'print' ? (
     <PublicationPageNavigator pages={navigationPages}
       styles={[{ id: 'default', name: style.name }, ...pageCollection.styles]} selected={selectedThumbnail} help="body"
       onSelect={selectThumbnail} onMove={moveThumbnail}
@@ -1332,7 +1368,7 @@ export function PublicationDocumentCanvas({
         if (id) onStyleChange?.({ ...style, pageStyles: { ...pageCollection, insertions: pageCollection.insertions?.filter((item) => item.id !== id) } });
         setSelectedThumbnailId(navigationPages[Math.max(0, index - 1)]?.id ?? '');
       }} />
-  ) : null;
+  ) : null, [viewMode, navigationPages, style, pageCollection, selectedThumbnail, selectThumbnail, moveThumbnail, onStyleChange]);
   return (
     <PublicationPreviewContext.Provider value={previewOnly || presentation}>
     <section
@@ -1639,35 +1675,7 @@ export function PublicationDocumentCanvas({
               ))}
             </div>
           ) : null}
-          {viewMode === 'print' ? pagination.pageNotes.map((fragments, pageIndex) => {
-            if (!fragments?.length) return null;
-            const geometry = styledPages[pageIndex]!;
-            return (
-              <section key={pageIndex} className="publication-page-footnotes" data-footnote-page={pageIndex}
-                aria-label={`${copy.notes} — ${copy.page(firstPageNumber + pageIndex)}`}
-                style={{
-                  left: geometry.x + geometry.left,
-                  width: geometry.bodyWidth,
-                  top: geometry.top + geometry.height - geometry.bottomMargin - noteSeparatorHeight
-                    - fragments.reduce((sum, fragment) => sum + fragment.height, 0),
-                }}>
-                {fragments.map((fragment) => {
-                  const note = noteById.get(fragment.id);
-                  return note ? (
-                    <div key={`${fragment.id}-${fragment.offset}`} className="publication-page-note-fragment"
-                      data-publication-note-id={note.id} data-note-continuation={fragment.offset > 0 || undefined}
-                      style={{ height: fragment.height }}>
-                      <div style={{ display: 'flow-root', transform: `translateY(-${fragment.offset}px)` }}>
-                        <div className="publication-page-note">
-                          <span className="publication-page-note-label">{note.label}</span><span className="omi-publication-note-body" dangerouslySetInnerHTML={{ __html: note.html }} />
-                        </div>
-                      </div>
-                    </div>
-                  ) : null;
-                })}
-              </section>
-            );
-          }) : null}
+          {printedFootnotes}
         </article>
       </div>
     </section>

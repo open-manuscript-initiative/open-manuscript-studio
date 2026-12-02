@@ -341,3 +341,20 @@ Line ownership tests cover overlapping and unordered boxes, boundaries and
 long line arrays. Also consolidate the duplicate publicationSpreads import
 that failed the preceding CI lint run. No measured device speedup or
 physical-device acceptance is claimed.
+
+### Phase 4 — virtualized thumbnail artwork and stable visual layers
+
+The page navigator keeps every semantic page button, focus target and drag
+target, but no longer mounts even the SVG shell for distant pages. A fixed-size
+inert placeholder uses the same dimensions in horizontal, desktop dock and
+container-responsive layouts. Selected, first four and near-viewport pages
+retain actual SVG artwork; the no-IntersectionObserver fallback still renders
+all artwork. The style-ID index and memoized page metadata avoid repeated
+full-list lookups. The body navigator element and printed footnote projection
+are memoized against their actual source dependencies, rather than recreated
+on every canvas scroll. All printed note links, editable text, selection and
+measurement nodes stay mounted; page geometry and PDF rendering are unchanged.
+The existing browser regression now asserts absent distant SVG, restoration on
+scroll, identical placeholder/artwork and button sizes, and selection. This is
+partial visual virtualization, not full editable-DOM virtualization. Actual
+browser CI and performance measurements remain pending.

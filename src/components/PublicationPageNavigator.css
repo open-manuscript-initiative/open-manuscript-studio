@@ -6,7 +6,8 @@
 .publication-page-thumbnail[draggable=true]{cursor:grab}
 .publication-page-thumbnails .publication-page-thumbnail[aria-current=page]{border-color:var(--omi-academic-burgundy,#7c2d3f);background:#f5e9ec;color:#172033}
 .publication-page-thumbnail:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
-.publication-page-thumbnail svg{width:70px;height:100px;object-fit:contain;filter:drop-shadow(0 1px 2px #0004);overflow:hidden}
+.publication-page-thumbnail .publication-page-thumbnail-artwork{display:block;flex-shrink:0;width:70px;height:100px;object-fit:contain;overflow:hidden}
+.publication-page-thumbnail svg.publication-page-thumbnail-artwork{filter:drop-shadow(0 1px 2px #0004)}
 .publication-page-thumbnail-caption{display:flex;justify-content:space-between;width:70px;font-size:.8rem}
 .publication-page-thumbnail-caption strong,.publication-page-style-legend strong{display:inline-block;background:#e2e8f0;color:#172033;border-radius:3px;padding:0 4px}
 .publication-page-style-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.75rem;margin:4px 0 8px}
