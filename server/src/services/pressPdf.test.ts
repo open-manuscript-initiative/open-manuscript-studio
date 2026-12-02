@@ -244,7 +244,7 @@ test('independent PDF/X validator configuration fails closed for required or inv
 });
 
 test('bounded press response encoding preserves the exact existing JSON wire bytes', () => {
-  const report={protocol:'omi-press-pdf/1',title:'Árvíztűrő — \"quote\"',pages:[{trimMm:[150,240]}]};
+  const report={protocol:'omi-press-pdf/1',title:'Árvíztűrő — "quote"',pages:[{trimMm:[150,240]}]};
   for(const length of [1,2,3,3*256*1024-1,3*256*1024,3*256*1024+1,3*256*1024+2,2*1024*1024+17]){
     const pdf=Buffer.alloc(length);
     for(let i=0;i<length;i++)pdf[i]=i%251;
