@@ -376,3 +376,23 @@ one pass. A regression counts one geometry read per spacer and compares all
 height corrections to the prior formula including unordered and fractional
 coordinates. This is a safe measurement reduction, not dirty-range DOM
 virtualization; representative browser latency measurements remain pending.
+
+### Phase 4 — linear collection assembly for planned OJS issues (2026-12-02)
+
+The shared study importer now has a private one-shot batch assembly API.
+Initial destination collections and reserved IDs are copied/scanned once;
+each appended study remaps local identities and adds its actual declared
+IDs (including structured content and metadata) to the reserved set. The
+batch appends collection elements without repeatedly copying accumulated
+arrays or spreading large arrays into call arguments. The ordinary single
+study path uses the same implementation. Planned OJS issue import and
+explicit additive reimport use the batch API, preserving source order,
+root provenance, existing sections, events and final revision integrity.
+The existing validation-before-adoption behavior is retained. The additive
+reimport still performs its separate validation import; server download,
+DOCX conversion and JSON transport are unchanged.
+Tests compare deterministic sequential and batch output, count one read of
+an original block during assembly, exercise failure without input mutation,
+and check an ordered 41-article issue with one initial revision. This removes
+repeated accumulated-collection work, not all per-article processing. No
+end-to-end time or heap improvement has been measured yet.

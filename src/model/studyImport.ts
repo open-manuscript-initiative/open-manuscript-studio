@@ -57,9 +57,47 @@ export function mergeOmiDocumentAsStudy(
   source: OmiManuscriptState,
   options: OmiStudyImportOptions = {},
 ): OmiStudyImportResult {
+  const batch = createOmiStudyImportBatch(volume);
+  const result = batch.append(source, options);
+  return { state: batch.finish(), ...result };
+}
+
+/** Private, one-shot assembly for an ordered sequence of studies. The
+ * destination's collections are copied only once; source and destination
+ * objects are never mutated. Publish the result only after every append
+ * succeeds. Returned study objects must not be modified during assembly. */
+export function createOmiStudyImportBatch(volume: OmiManuscriptState) {
+  const reserved = collectReservedIds(volume);
+  let collections: ImportPayload | undefined;
+  let finished = false;
+  return {
+    append(source: OmiManuscriptState, options: OmiStudyImportOptions = {}): Omit<OmiStudyImportResult, 'state'> {
+      if (finished) throw new Error('Study import batch is already finished.');
+      const { additions, ...result } = prepareStudyImport(source, options, reserved);
+      // Reserve exactly the IDs present in the appended collections, including
+      // structured content and metadata. IDs allocated for discarded objects
+      // are not carried forward, matching separate sequential imports.
+      for (const id of collectDeclaredIds(additions)) reserved.add(id);
+      collections ??= copyImportPayload(volume);
+      appendImportPayload(collections, additions);
+      return result;
+    },
+    finish(): OmiManuscriptState {
+      if (finished) throw new Error('Study import batch is already finished.');
+      finished = true;
+      return collections ? { ...volume, ...collections } : volume;
+    },
+  };
+}
+
+function prepareStudyImport(
+  source: OmiManuscriptState,
+  options: OmiStudyImportOptions,
+  reserved: ReadonlySet<string>,
+): Omit<OmiStudyImportResult, 'state'> & { additions: ImportPayload } {
   const createId = options.createId ?? (() => crypto.randomUUID());
-  const usedIds = collectReservedIds(volume);
-  const nextId = () => uniqueId(createId, usedIds);
+  const allocated = new Set<string>();
+  const nextId = () => uniqueId(createId, reserved, allocated);
   const rootSectionId = nextId();
   const payload = importPayload(source);
   const title = normalizedStudyTitle(source.title, options.sourceFileName);
@@ -135,47 +173,12 @@ export function mergeOmiDocumentAsStudy(
   }
 
   return {
-    state: {
-      ...volume,
-      sections: [...volume.sections, ...importedSections],
-      agents: [...volume.agents, ...importedAgents],
-      contributions: [...volume.contributions, ...importedContributions],
-      annotations: [...volume.annotations, ...remapped.annotations],
-      bibliographicRecords: [
-        ...(volume.bibliographicRecords ?? []),
-        ...remapped.bibliographicRecords,
-      ],
-      citations: [...volume.citations, ...remapped.citations],
-      citationClusters: [
-        ...(volume.citationClusters ?? []),
-        ...remapped.citationClusters,
-      ],
-      crossReferences: [
-        ...(volume.crossReferences ?? []),
-        ...remapped.crossReferences,
-      ],
-      assets: [...(volume.assets ?? []), ...remapped.assets],
-      namedAnchors: [
-        ...(volume.namedAnchors ?? []),
-        ...remapped.namedAnchors,
-      ],
-      indexDefinitions: [
-        ...(volume.indexDefinitions ?? []),
-        ...remapped.indexDefinitions,
-      ],
-      indexEntries: [...(volume.indexEntries ?? []), ...remapped.indexEntries],
-      generatedIndexes: [
-        ...(volume.generatedIndexes ?? []),
-        ...remapped.generatedIndexes,
-      ],
-      semanticFields: [
-        ...(volume.semanticFields ?? []),
-        ...retargetManuscriptSemanticFields(remapped.semanticFields, rootSectionId),
-      ],
-      computedFields: [
-        ...(volume.computedFields ?? []),
-        ...remapped.computedFields,
-      ],
+    additions: {
+      ...remapped,
+      sections: importedSections,
+      agents: importedAgents,
+      contributions: importedContributions,
+      semanticFields: retargetManuscriptSemanticFields(remapped.semanticFields, rootSectionId),
     },
     rootSectionId,
     importedSections,
@@ -204,6 +207,49 @@ function importPayload(source: OmiManuscriptState): ImportPayload {
     semanticFields: source.semanticFields ?? [],
     computedFields: source.computedFields ?? [],
   };
+}
+
+function copyImportPayload(state: OmiManuscriptState): ImportPayload {
+  const payload = importPayload(state);
+  return {
+    sections: [...payload.sections],
+    agents: [...payload.agents],
+    contributions: [...payload.contributions],
+    annotations: [...payload.annotations],
+    bibliographicRecords: [...payload.bibliographicRecords],
+    citations: [...payload.citations],
+    citationClusters: [...payload.citationClusters],
+    crossReferences: [...payload.crossReferences],
+    assets: [...payload.assets],
+    namedAnchors: [...payload.namedAnchors],
+    indexDefinitions: [...payload.indexDefinitions],
+    indexEntries: [...payload.indexEntries],
+    generatedIndexes: [...payload.generatedIndexes],
+    semanticFields: [...payload.semanticFields],
+    computedFields: [...payload.computedFields],
+  };
+}
+
+function appendImportPayload(target: ImportPayload, additions: ImportPayload): void {
+  // Avoid spreading potentially very large arrays into function arguments.
+  const append = <T>(destination: T[], items: readonly T[]) => {
+    for (const item of items) destination.push(item);
+  };
+  append(target.sections, additions.sections);
+  append(target.agents, additions.agents);
+  append(target.contributions, additions.contributions);
+  append(target.annotations, additions.annotations);
+  append(target.bibliographicRecords, additions.bibliographicRecords);
+  append(target.citations, additions.citations);
+  append(target.citationClusters, additions.citationClusters);
+  append(target.crossReferences, additions.crossReferences);
+  append(target.assets, additions.assets);
+  append(target.namedAnchors, additions.namedAnchors);
+  append(target.indexDefinitions, additions.indexDefinitions);
+  append(target.indexEntries, additions.indexEntries);
+  append(target.generatedIndexes, additions.generatedIndexes);
+  append(target.semanticFields, additions.semanticFields);
+  append(target.computedFields, additions.computedFields);
 }
 
 function studyMetadata(
@@ -426,9 +472,9 @@ function parsePortableJson(value: string): unknown | undefined {
   }
 }
 
-function uniqueId(createId: () => string, usedIds: Set<string>): string {
+function uniqueId(createId: () => string, reserved: ReadonlySet<string>, allocated: Set<string>): string {
   let candidate = createId().trim();
-  while (!candidate || usedIds.has(candidate)) candidate = createId().trim();
-  usedIds.add(candidate);
+  while (!candidate || reserved.has(candidate) || allocated.has(candidate)) candidate = createId().trim();
+  allocated.add(candidate);
   return candidate;
 }
