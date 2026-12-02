@@ -1,0 +1,18 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.openmanuscript.studio",
+      "sha256_cert_fingerprints": [
+        "14:B1:C7:D7:0A:3D:47:6F:0A:14:71:D1:A9:FD:90:76:AF:1E:C6:DA:09:9F:45:48:60:0F:52:07:E1:D0:72:45",
+        "F8:16:EB:77:2E:69:31:40:28:9B:93:B6:8C:E2:BA:20:F4:D5:9C:08:50:66:6D:46:A9:FC:42:0E:2F:E4:4C:4C",
+        "CF:54:DE:6E:00:89:BA:B0:A4:FC:8F:07:71:51:8F:63:0B:E4:E8:61:64:B7:DA:BB:ED:F2:2B:F4:0F:BC:34:DB",
+        "A7:34:97:E9:C3:E3:51:CF:02:39:09:92:5C:9B:08:80:5F:5D:6A:EB:C7:96:5C:24:BD:E3:61:66:86:99:C6:78"
+      ]
+    }
+  }
+]
