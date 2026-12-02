@@ -22,12 +22,20 @@ export async function buildPressHtml(manuscript: OmiManuscript, profile: OmiPubl
   return applyPdfInteractionMode(await renderStyleBasedHtml(source, profile, 'print'), 'print', 'publication');
 }
 
+export interface PartialProductionMetrics {
+  scope: 'observations'; status: 'sampled' | 'incomplete';
+  vectorCmykOperatorCount: number; maxExplicitVectorCmykPercent: number | null;
+  imagePlacementCount: number; minImageAxisDpi: number | null;
+  sampledCmykImageCount: number; maxSampledCmykPercent: number | null;
+  unsampledImageCount: number; unsupportedPlacementCount: number;
+  overprintStateCount: number; invalidOverprintStateCount: number;
+}
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
   independentPdfXValidationRequired?: boolean;
   partialPreflight?: { protocol: 'omi-partial-preflight/1'; scope: 'partial'; standard: string; sha256: string;
-    engine: 'pikepdf'; version: string; status: 'passed'; checks: Record<string, 'passed'> };
+    engine: 'pikepdf'; version: string; status: 'passed'; checks: Record<string, 'passed'>; productionMetrics?: PartialProductionMetrics };
   validator?: { name: string; version: string; standard?: string; sha256?: string };
   pages: { trimMm: [number, number]; bleedMm: number; mediaMm?: [number, number] }[];
   embeddedFontCount: number; spotPlates: string[];
@@ -53,6 +61,22 @@ export function validatePressValidatorEvidence(report: PressOutputReport): void 
       || !identity(partial.version) || partial.status !== 'passed' || !partial.checks
       || Object.keys(partial.checks).length !== expected.length || expected.some(key => partial.checks[key] !== 'passed')) {
       throw new Error('Invalid partial preflight evidence.');
+    }
+  }
+  const m = partial?.productionMetrics;
+  if (m !== undefined) {
+    const count = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1_000_000;
+    const metric = (v: unknown, max: number) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
+    if (!m || m.scope !== 'observations' || !['sampled', 'incomplete'].includes(m.status)
+      || ![m.vectorCmykOperatorCount, m.imagePlacementCount, m.sampledCmykImageCount, m.unsampledImageCount,
+        m.unsupportedPlacementCount, m.overprintStateCount, m.invalidOverprintStateCount].every(count)
+      || !metric(m.maxExplicitVectorCmykPercent, 400) || !metric(m.maxSampledCmykPercent, 400) || !metric(m.minImageAxisDpi, 1e9)
+      || m.invalidOverprintStateCount > m.overprintStateCount
+      || (m.vectorCmykOperatorCount === 0) !== (m.maxExplicitVectorCmykPercent === null)
+      || (m.imagePlacementCount === 0) !== (m.minImageAxisDpi === null)
+      || (m.sampledCmykImageCount === 0) !== (m.maxSampledCmykPercent === null)
+      || (m.status === 'sampled' && (m.unsampledImageCount || m.unsupportedPlacementCount))) {
+      throw new Error('Invalid production metric evidence.');
     }
   }
   if (required !== undefined && typeof required !== 'boolean') throw new Error('Invalid independent PDF/X validation evidence.');
