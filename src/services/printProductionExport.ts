@@ -26,6 +26,8 @@ export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
   independentPdfXValidationRequired?: boolean;
+  partialPreflight?: { protocol: 'omi-partial-preflight/1'; scope: 'partial'; standard: string; sha256: string;
+    engine: 'pikepdf'; version: string; status: 'passed'; checks: Record<string, 'passed'> };
   validator?: { name: string; version: string; standard?: string; sha256?: string };
   pages: { trimMm: [number, number]; bleedMm: number; mediaMm?: [number, number] }[];
   embeddedFontCount: number; spotPlates: string[];
@@ -41,6 +43,16 @@ export function validatePressValidatorEvidence(report: PressOutputReport): void 
     const code = character.charCodeAt(0);
     return code >= 32 && code !== 127;
   });
+  const partial = report.partialPreflight;
+  if (partial !== undefined) {
+    const keys = ['syntax', 'encryption', 'identification', 'output-intent', 'page-boxes', 'font-programs', 'attachments'];
+    if (!partial || partial.protocol !== 'omi-partial-preflight/1' || partial.scope !== 'partial'
+      || partial.standard !== report.standard || partial.sha256 !== report.pdfSha256 || partial.engine !== 'pikepdf'
+      || !identity(partial.version) || partial.status !== 'passed' || !partial.checks
+      || Object.keys(partial.checks).length !== keys.length || keys.some(key => partial.checks[key] !== 'passed')) {
+      throw new Error('Invalid partial preflight evidence.');
+    }
+  }
   if (required !== undefined && typeof required !== 'boolean') throw new Error('Invalid independent PDF/X validation evidence.');
   if (report.independentPdfXValidation === 'not-run') {
     if (required || validator !== undefined) throw new Error('Invalid independent PDF/X validation evidence.');
