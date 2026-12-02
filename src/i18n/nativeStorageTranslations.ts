@@ -167,3 +167,13 @@ export function getMobileVerifiedCopyLabels(locale: string) {
     };
   }
 }
+
+/** A failed recovery checkpoint blocks ordinary in-place Save only.
+ * Explicit new copies/exports remain available as escape routes. */
+export function getNativeSaveCheckpointFailureLabel(locale: string): string {
+  switch (locale.toLowerCase().split(/[-_]/)[0]) {
+    case 'hu': return 'A helyi helyreállítási mentés nem igazolható, vagy a kézirat időközben változott. A munkafájlba nem történt írás. Próbáld újra, vagy ments külön példányt.';
+    case 'de': return 'Die lokale Wiederherstellung konnte nicht bestätigt werden oder das Manuskript wurde geändert. Die Arbeitsdatei wurde nicht beschrieben. Erneut versuchen oder eine separate Kopie speichern.';
+    default: return 'Local recovery could not be confirmed or the manuscript changed. No write to the working file was attempted. Retry or save a separate copy.';
+  }
+}

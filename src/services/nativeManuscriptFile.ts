@@ -209,6 +209,7 @@ async function openManuscriptWithPicker(
 
 export async function saveLocalManuscript(
   manuscript: OmiManuscript,
+  beforeOverwrite?: () => Promise<void>,
 ): Promise<string | null> {
   if (!isNativeStudio()) {
     return null;
@@ -223,6 +224,7 @@ export async function saveLocalManuscript(
   const serialized = serializeOmiJson(manuscript);
   await persistVerifiedNativeManuscript(binding.path, serialized, { writeTextFile, readFile }, {
     binding, isCurrent: () => fileLocations.getBinding(manuscript.id) === binding,
+    beforeOverwrite,
   });
   return binding.path;
 }

@@ -15,6 +15,7 @@ const pendingWrites = new Map<string, Promise<string>>();
 interface NativeWriteGuard {
   binding: NativeFileBinding;
   isCurrent(): boolean;
+  beforeOverwrite?(): Promise<void>;
 }
 
 
@@ -30,6 +31,12 @@ export function persistVerifiedNativeManuscript(
     if (guard) {
       if (!guard.isCurrent() || guard.binding.path !== path || guard.binding.digest === null) {
         throw new Error('The working file association changed or is unverified. Use Save As to save a separate copy.');
+      }
+      // Wait for the application's existing recovery checkpoint before any
+      // external working-file write. A rejection is not a successful save.
+      await guard.beforeOverwrite?.();
+      if (!guard.isCurrent()) {
+        throw new Error('The working file association changed. Use Save As to save a separate copy.');
       }
       let observed: string;
       try {

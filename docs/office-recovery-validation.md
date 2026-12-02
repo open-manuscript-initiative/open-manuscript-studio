@@ -259,3 +259,30 @@ File Provider tests with local and cloud targets are still required.
 Mocked provider regressions cover bound/nonempty/unreadable targets,
 cancellation, unique names, iPadOS detection, verified copies and same-path
 queue collisions. English/Hungarian/German action text, English fallback.
+
+### Acknowledged recovery checkpoint before ordinary native Save
+
+The own-device document menu's ordinary Save to an existing working path
+now supplies a pre-overwrite callback. Within the existing exact-path
+queue it waits for an explicit flush of the current immutable manuscript
+to the existing last-session IndexedDB store. The flush shares the session
+queue, generation checks, transaction-completion boundary and existing
+strict-durability request. An unresolved Office journal, unavailable
+storage, storage conflict, closed workspace or superseded manuscript fails
+closed. The normal external-file digest check follows the checkpoint.
+The prior working-file path is not changed by rejection.
+
+This is protection of the in-memory manuscript through existing session
+recovery, not an atomic replacement or a retained backup of the previous
+external file. The usual close/clear policy still applies; no new storage
+record or path is retained. Explicit Save As, separate copy and export
+remain available if local recovery storage fails, including on shared
+devices. The check is wired through the own-device document menu; the
+low-level native save helper accepts an optional callback for that caller.
+A later session change or power failure may still affect recovery.
+
+Two native-service regressions check that a rejected or pending checkpoint
+prevents an external write and that changes during the checkpoint are
+detected. Two real IndexedDB browser regressions check acknowledged current
+content, rejection of a superseded manuscript and preservation of a
+pending Office journal. Native WebView execution is still required.

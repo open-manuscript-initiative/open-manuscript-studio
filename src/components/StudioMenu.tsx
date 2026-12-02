@@ -35,10 +35,11 @@ import {
   clearDocumentClosedState,
 } from '../app/documentCloseState';
 import { closeCurrentDocument } from '../app/documentLifecycle';
+import { flushNativeSaveRecoveryCheckpoint } from '../app/lastSessionPersistence';
 import { useStudioStore } from '../app/useStudioStore';
 import { HeaderFormattingButton } from './HeaderFormattingPanel';
 import { translateCatalog, useTranslation } from '../i18n';
-import { getLocalFileLabels, getDesktopAtomicCopyLabels, getMobileVerifiedCopyLabels, type LocalFileLabels } from '../i18n/nativeStorageTranslations';
+import { getLocalFileLabels, getDesktopAtomicCopyLabels, getMobileVerifiedCopyLabels, getNativeSaveCheckpointFailureLabel, type LocalFileLabels } from '../i18n/nativeStorageTranslations';
 import { getCloudStorageCopy } from '../i18n/cloudStorageTranslations';
 import { getPublicationProfileCopy } from '../i18n/publicationProfile';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
@@ -399,7 +400,7 @@ function DocumentMenuView({
         const result = ownDevice ? await openLocalManuscript() : await openPortableManuscript();
         if (!result) return;
         loadManuscript(result.manuscript);
-        setLocalPath(ownDevice ? result.path : null);
+        setLocalPath(ownDevice ? getCurrentManuscriptFilePath(result.manuscript.id) : null);
         setFileMessage(ownDevice ? labels.opened : labels.portableOpened);
       } else {
         if (!file) {
@@ -438,7 +439,13 @@ function DocumentMenuView({
     try {
       checkpoint('manual');
       const current = useStudioStore.getState().manuscript;
-      const path = asNewFile ? await saveLocalManuscriptAs(current) : await saveLocalManuscript(current);
+      const path = asNewFile ? await saveLocalManuscriptAs(current) : await saveLocalManuscript(current, async () => {
+        try {
+          await flushNativeSaveRecoveryCheckpoint(current);
+        } catch {
+          throw new Error(getNativeSaveCheckpointFailureLabel(locale));
+        }
+      });
       if (!path) {
         setFileMessage(labels.cancelled);
         return;

@@ -306,3 +306,47 @@ test('queued new-copy writes to the same provider path cannot overwrite the firs
   assert.equal(writes, 1);
   assert.equal(current, 'first');
 });
+
+test('normal working-file Save awaits recovery checkpoint and does not write after its rejection', async () => {
+  const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+  try {
+    clearCurrentManuscriptFilePath();
+    selected = 'synthetic-recovery-checkpoint.omi.json';
+    written.set(selected, serializeOmiJson(a));
+    await openLocalManuscript();
+    const before = saved.length;
+    await assert.rejects(saveLocalManuscript(a, async () => {
+      throw new Error('checkpoint rejected');
+    }), /checkpoint rejected/);
+    assert.equal(saved.length, before);
+    assert.equal(getCurrentManuscriptFilePath(a.id), selected);
+    let release!: () => void;
+    let entered!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    const operation = saveLocalManuscript(a, async () => { entered(); await wait; });
+    await ready;
+    try {
+      assert.equal(saved.length, before);
+    } finally { release(); await operation; }
+    assert.equal(saved.length, before + 1);
+  } finally {
+    clearCurrentManuscriptFilePath();
+    if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('working-file external change during checkpoint is detected before overwrite', async () => {
+  const { sha256Hex } = await import('../src/model/assets.ts');
+  let data = 'prior';
+  let writes = 0;
+  const bytes = () => new TextEncoder().encode(data);
+  const binding = { path: 'checkpoint-external', digest: await sha256Hex(bytes()) };
+  await assert.rejects(persistVerifiedNativeManuscript(binding.path, 'next', {
+    async readFile() { return bytes(); },
+    async writeTextFile(_path, value) { writes++; data = value; },
+  }, { binding, isCurrent: () => true, async beforeOverwrite() { data = 'external edit'; } }), /changed outside/);
+  assert.equal(writes, 0);
+  assert.equal(data, 'external edit');
+});
