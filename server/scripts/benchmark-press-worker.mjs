@@ -199,7 +199,9 @@ async function main() {
     if (!report.passed) process.exitCode = 1;
   } finally {
     try {
-      if (server.listening) await new Promise((ok, reject) => server.close(error => error ? reject(error) : ok()));
+      if (server.listening) await new Promise((ok, reject) => {
+        server.close(error => error ? reject(error) : ok());
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
       await writeFile(config.output, JSON.stringify(report, null, 2));
