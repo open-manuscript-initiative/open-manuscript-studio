@@ -192,7 +192,7 @@ def check_colors(pdf, standard):
                 # Named or ambiguous inline image spaces need a deeper check.
                 # Refuse an unsupported representation rather than assert success.
                 image = instruction.iimage
-                if not image.image_mask and not color_space_allowed(image.colorspace, standard):
+                if not image.image_mask and image.colorspace not in ('/DeviceGray', '/DeviceCMYK', '/G', '/CMYK'):
                     return False
     return True
 
