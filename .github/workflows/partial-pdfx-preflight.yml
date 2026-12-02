@@ -49,6 +49,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare trusted installation parent on disposable hosted runner
+        if: runner.environment == 'github-hosted'
+        run: |
+          stat -c '%n owner=%u group=%g mode=%a' /opt
+          test -d /opt && test ! -L /opt
+          sudo chown root:root /opt
+          sudo chmod go-w /opt
+          stat -c '%n owner=%u group=%g mode=%a' /opt
       - name: Install tools into isolated prefix
         run: sudo bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --install
       - name: Check installed launchers as unprivileged user
