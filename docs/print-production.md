@@ -8,8 +8,14 @@ Ordinary and interactive PDF exports retain their existing behavior.
 ## Preview and final acceptance
 
 Page dimensions and press settings are local drafts while editing the press
-panel. **Prepare print preview** immediately opens a separate modal with source
-preparation / worker progress and a cancel action. It renders the actual ICC-converted PDF and shows
+panel. **Prepare print preview** immediately opens a full-viewport review
+workspace at every screen size, with source preparation / worker progress and
+a cancel action. It retains native dialog focus isolation, not browser fullscreen
+permissions. The PDF uses remaining viewport space, with separately scrollable
+inspection details collapsed by default; the structural and independent
+validation status remain visible in the summary. Paging, zoom, proof links
+and explicit finalization remain available. On very short screens the body can
+scroll to keep all controls accessible. It renders the actual ICC-converted PDF and shows
 it with the structural inspection, independent-validation status, page count,
 page sizes/bleed, embedded-font count, retained spot plates and package contents.
 The full print report is expandable. A lazily loaded, pinned PDF.js viewer draws
@@ -290,3 +296,5 @@ For the Plesk API proxy, use a dedicated `/api/publication/render/press` locatio
 ### Long-document Ghostscript conversion
 
 The press worker allows 240 seconds for Ghostscript by default. Operators may set `PRINT_GHOSTSCRIPT_TIMEOUT_SECONDS` (integer 120–300) in the isolated worker's `press.env`. Each conversion subprocess is additionally limited by the remaining press job budget (600 seconds minus a 15-second cleanup reserve, counted from worker execution including HTML rendering). Other subprocess defaults, the 64 MiB PDF limit, worker admission and sandbox are unchanged. This is not a durable async queue or a guarantee of completion for all long documents. The worker logs fixed stage names, timeout/exit/size categories and elapsed milliseconds only; it does not log subprocess output, manuscript text or file paths. After deploying, synchronize `services/pressPdf.js` into the isolated worker and restart it. A Ghostscript output size check uses file metadata rather than loading a second unused PDF buffer.
+
+The compact web layout keeps the active export panel mounted when crossing the 720px preview-only breakpoint. Hiding the desktop ribbon must not discard the reviewed artifact, revoke its URL or cancel generation. A compact export toggle remains available without exposing editing controls; the native mobile reader policy is unchanged. The viewport regression verifies the same PDF URL and request count across resizing, page navigation, cancellation and reopening in the compact layout.

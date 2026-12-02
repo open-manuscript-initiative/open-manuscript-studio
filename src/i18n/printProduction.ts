@@ -24,7 +24,7 @@ const en = {
   screeningHelp: 'This is a printer/RIP request recorded in the job instructions. The PDF preview keeps vector text and graphics; screening is not applied to it. Numeric starting values must be agreed with the printer. FM screening has no AM screen angles.',
 
   draftHelp: 'Changes remain a draft until you review the generated PDF and finalize the settings.',
-  previewAction: 'Prepare print preview', reviewTitle: 'Review press output', pdfPreview: 'Generated press PDF preview',
+  previewAction: 'Prepare print preview', reviewTitle: 'Review press output', reviewDetails: 'Inspection details', pdfPreview: 'Generated press PDF preview',
   exactPreview: 'This is the generated PDF that will be included in the package. Finalizing saves these settings and uses the same PDF without rendering again. The screen view is not a color proof.',
   openPdf: 'Open PDF in a new tab', downloadProof: 'Download preview PDF',
   pageCount: 'Pages', fonts: 'Embedded fonts', plates: 'Additional spot plates', noSpots: 'None',
@@ -72,7 +72,7 @@ const hu: typeof en = {
   screeningHelp: 'Ez a nyomdai munkalapon rögzített kérés a nyomda RIP-je számára. A PDF-előnézet megőrzi a vektoros szöveget és grafikát; a raszterezést nem alkalmazza rá. A számszerű kiinduló értékeket egyeztesd a nyomdával. Az FM-raszterhez nem tartoznak AM-raszterszögek.',
 
   draftHelp: 'A módosítások piszkozatban maradnak, amíg az elkészült PDF ellenőrzése után véglegesíted a beállításokat.',
-  previewAction: 'Nyomdai előnézet készítése', reviewTitle: 'Nyomdai kimenet ellenőrzése', pdfPreview: 'Elkészült nyomdai PDF előnézete',
+  previewAction: 'Nyomdai előnézet készítése', reviewTitle: 'Nyomdai kimenet ellenőrzése', reviewDetails: 'Ellenőrzési részletek', pdfPreview: 'Elkészült nyomdai PDF előnézete',
   exactPreview: 'Ez az elkészült PDF kerül a csomagba. A véglegesítés menti a beállításokat, és ugyanezt a PDF-et használja újragenerálás nélkül. A képernyős nézet nem színhelyes próbanyomat.',
   openPdf: 'PDF megnyitása új lapon', downloadProof: 'Előnézeti PDF letöltése',
   pageCount: 'Oldalszám', fonts: 'Beágyazott betűkészletek', plates: 'További direktfestéklemezek', noSpots: 'Nincs',
@@ -120,7 +120,7 @@ const de: typeof en = {
   screeningHelp: 'Dies ist eine RIP-Anforderung im Auftragsblatt. Die PDF-Vorschau erhält Vektortext und Grafik; die Rasterung wird nicht darauf angewendet. Numerische Ausgangswerte mit der Druckerei abstimmen. FM-Raster haben keine AM-Rasterwinkel.',
 
   draftHelp: 'Änderungen bleiben ein Entwurf, bis Sie die erzeugte PDF prüfen und die Einstellungen bestätigen.',
-  previewAction: 'Druckvorschau erstellen', reviewTitle: 'Druckausgabe prüfen', pdfPreview: 'Vorschau der erzeugten Druck-PDF',
+  previewAction: 'Druckvorschau erstellen', reviewTitle: 'Druckausgabe prüfen', reviewDetails: 'Prüfdetails', pdfPreview: 'Vorschau der erzeugten Druck-PDF',
   exactPreview: 'Diese erzeugte PDF wird in das Paket aufgenommen. Die Bestätigung speichert die Einstellungen und übernimmt dieselbe PDF ohne erneute Erzeugung. Die Bildschirmansicht ist kein Farbproof.',
   openPdf: 'PDF in neuem Tab öffnen', downloadProof: 'Vorschau-PDF herunterladen',
   pageCount: 'Seiten', fonts: 'Eingebettete Schriften', plates: 'Zusätzliche Sonderfarbplatten', noSpots: 'Keine',

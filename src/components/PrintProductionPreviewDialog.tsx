@@ -7,8 +7,12 @@ export function PrintProductionPreviewDialog({ title, closeLabel, onClose, child
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const target = dialog.current;
+    const previousFocus = document.activeElement;
     target?.showModal();
-    return () => target?.close();
+    return () => {
+      target?.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+    };
   }, []);
   return createPortal(<dialog ref={dialog} className="print-production-preview-dialog" aria-label={title}
     onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}

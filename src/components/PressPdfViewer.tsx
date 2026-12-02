@@ -36,7 +36,13 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
   useEffect(() => {
     const target = container.current;
     if (!target) return;
-    const resize = new ResizeObserver(() => setWidth(Math.max(100, target.clientWidth - 32)));
+    const measure = () => {
+      const style = getComputedStyle(target);
+      const padding = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+      setWidth(Math.max(1, Math.floor(target.clientWidth - padding)));
+    };
+    const resize = new ResizeObserver(measure);
+    measure();
     resize.observe(target);
     return () => resize.disconnect();
   }, []);
