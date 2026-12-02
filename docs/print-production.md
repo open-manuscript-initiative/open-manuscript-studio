@@ -414,3 +414,7 @@ actual plate interaction. All observations are advisory, not a RIP simulation,
 a global maximum TAC, a printer-specific DPI threshold or an ISO pass claim.
 The preview shows observations separately and reports incomplete samples.
 No fixed TAC or DPI threshold blocks delivery; printer requirements differ.
+
+### Printer-defined advisory profile and downloadable summary
+
+An optional named profile travels with the publication print settings and publisher profile. Each limit can be disabled independently (null): explicit vector CMYK sum, sampled image CMYK sum, minimum measured image-axis DPI, plus a warning for invalid overprint declarations. Results distinguish measured within limit, warning and not measured. They do not block delivery, certify the PDF or imply complete sampling. The profile does not change ink conversion or replace the existing explicit-swatch limit. The ZIP additionally contains printer-checks.json (thresholds and exact PDF digest) and print-validation.pdf (fixed English, one-page human-readable advisory summary, ordinary PDF, not PDF/X or a certificate). The PDF is also downloadable from the review. The detailed print-report.json remains authoritative. No new runtime PDF library or network service is required.
