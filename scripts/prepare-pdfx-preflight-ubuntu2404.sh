@@ -7,7 +7,7 @@ unset PYTHONPATH PYTHONHOME PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_TRUSTED_HOST P
 prefix=/opt/omi-print/preflight
 source_dir="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 die() { printf 'PDF/X preflight installer: %s\n' "$*" >&2; exit 1; }
-trap 'rc=$?; printf "PDF/X preflight installer: failure on line %s (exit %s)\\n" "$LINENO" "$rc" >&2' ERR
+trap 'rc=$?; printf "PDF/X preflight installer: failure on line %s (exit %s)\n" "$LINENO" "$rc" >&2' ERR
 check() {
   test -x "$prefix/bin/omi-partial-preflight"
   test -x "$prefix/bin/omi-callas-validator"
@@ -44,7 +44,7 @@ test ! -e "$prefix" && test ! -L "$prefix" || { echo "Existing installation; run
 apt-get update
 apt-get install -y --no-install-recommends python3-venv
 mkdir -m 0755 "$prefix"
-trap 'rc=$?; printf "PDF/X preflight installation failed on line %s (exit %s); removing incomplete prefix\\n" "$LINENO" "$rc" >&2; rm -rf -- "$prefix"' ERR
+trap 'rc=$?; printf "PDF/X preflight installation failed on line %s (exit %s); removing incomplete prefix\n" "$LINENO" "$rc" >&2; rm -rf -- "$prefix"; exit "$rc"' ERR
 /usr/bin/python3 -m venv "$prefix/venv"
 # All application wheel dependencies must match the reviewed lock.
 install -m 0644 "$source_dir/pdfx-preflight-requirements.lock" "$prefix/requirements.lock"
