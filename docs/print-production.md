@@ -345,3 +345,48 @@ seek I/O; no speedup is assumed without measurements. Rebuild and deploy the
 isolated worker modules (services/pressPdf.js, services/pressPdfPython.js,
 services/vivliostylePdfRenderer.js, workers/pdfWorkerServer.js) and restart the
 service using the existing deployment procedure after the release is verified.
+
+## Independent open-source partial preflight
+
+The optional `scripts/partial-pdfx-preflight.py` runs a separate QPDF-based
+parser (pikepdf 10.18.3) against the final PDF without rewriting it. Seven
+check groups cover strict parsing/syntax, encryption, OMI PDF/X declaration,
+embedded CMYK printer ICC header, explicit and nested page boxes, stored font
+program presence, and embedded attachments. These are conservative OMI press
+delivery rules, **not all ISO 15930 requirements**. In particular, ICC tag
+validity, XMP consistency, actual glyph usage, inline colors, transparency,
+TAC, image resolution and full PDF/X compliance are not established. The
+synthetic tests deliberately do not represent certified PDF/X specimens.
+
+Run the standalone command in a disposable, resource-limited environment:
+```bash
+python scripts/partial-pdfx-preflight.py pdfx-4 publication.pdf partial-report.json
+```
+The report path must be new. Exit codes: 0 = listed partial checks passed,
+1 = checks failed, 2 = error/incomplete. JSON records exact PDF SHA-256,
+parser version, scope and per-group status; it never emits a full-validator
+`valid:true` claim.
+
+For an administrator-reviewed worker deployment, create a separate root-owned
+Python 3.12 virtual environment with pikepdf 10.18.3 (verify package provenance
+and dependencies) and install the script in that prefix. Use a root-owned
+executable launcher calling that environment's absolute Python binary with
+`-I` and the script's absolute path, forwarding exactly the three arguments.
+Set in the isolated worker's press.env:
+
+```ini
+PRINT_PARTIAL_PREFLIGHT_BIN=/opt/omi-print/preflight/bin/omi-partial-preflight
+```
+
+The example path is not automatically installed. Deploy the updated compiled
+pressPdf.js and restart the isolated worker after testing the launcher under
+the worker account and sandbox. No change to Ghostscript, pypdf or the API
+environment is required. Unconfigured installations continue to work.
+A configured partial checker fails closed on failure, timeout, malformed
+evidence or PDF mutation. Successful evidence is included in print-report.json
+and displayed separately in the preview. It never satisfies
+PRINT_PDFX_VALIDATION_POLICY=required, which still requires a genuine
+full-standard validator. Qualify against real output before production use.
+
+References: [pikepdf syntax checks](https://pikepdf.readthedocs.io/en/stable/api/main.html),
+[PDF Association technical requirements](https://pdfa.org/technical-side-and-requirements-of-pdfx).
