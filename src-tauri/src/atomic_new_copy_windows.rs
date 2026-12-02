@@ -79,7 +79,7 @@ impl Drop for Stage {
         if self.published { return; }
         // Delete only the file referenced by our open handle. If the OS
         // refuses cleanup, retain the stage; do not delete by pathname.
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
         unsafe {
             SetFileInformationByHandle(self.file.as_raw_handle(), FileDispositionInfo,
                 (&disposition as *const FILE_DISPOSITION_INFO).cast(),
@@ -91,7 +91,7 @@ impl Drop for Stage {
 pub(super) struct PreparedCopy {
     parent: PathBuf,
     directory: File,
-    name: Vec<u16>,
+    destination: Vec<u16>,
     stage: Stage,
 }
 
@@ -107,7 +107,6 @@ impl PreparedCopy {
         {
             return Err(invalid("Choose an unused ordinary file name ending in .omi.json"));
         }
-        let name = std::ffi::OsStr::new(name).encode_wide().collect::<Vec<_>>();
         let parent = fs::canonicalize(target.parent().ok_or_else(|| invalid("Missing parent"))?)?;
         // Canonical Windows disk paths have a verbatim drive prefix.
         // Exclude UNC and device/volume namespaces from this first implementation.
@@ -118,6 +117,10 @@ impl PreparedCopy {
         }
         let directory = open_directory(&parent)?;
         require_ntfs(&directory)?;
+        // Win32 FileRenameInfo accepts an absolute destination with a NULL
+        // RootDirectory. Retain the canonical drive path, including the
+        // verbatim prefix, so names are not resolved against the process CWD.
+        let destination = parent.join(name).as_os_str().encode_wide().collect::<Vec<_>>();
 
         for _ in 0..128 {
             let id = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -157,7 +160,7 @@ impl PreparedCopy {
             if stage.file.read(&mut buffer[..1])? != 0 {
                 return Err(invalid("Unexpected trailing data"));
             }
-            return Ok(Self { parent, directory, name, stage });
+            return Ok(Self { parent, directory, destination, stage });
         }
         Err(io::Error::new(io::ErrorKind::AlreadyExists, "No staging name available"))
     }
@@ -178,17 +181,19 @@ impl PreparedCopy {
         // Aligned storage for FILE_RENAME_INFO with its variable UTF-16 tail.
         // Zero initialization leaves ReplaceIfExists false. No replace flags.
         let offset = offset_of!(FILE_RENAME_INFO, FileName);
-        let name_bytes = self.name.len() * size_of::<u16>();
+        let name_bytes = self.destination.len() * size_of::<u16>();
         let length = size_of::<FILE_RENAME_INFO>().max(offset + name_bytes + size_of::<u16>());
         let mut storage = vec![0usize; length.div_ceil(size_of::<usize>())];
         let rename = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
         // SAFETY: storage is pointer-aligned, zeroed, and large enough for
         // the C header and UTF-16 tail including a terminating zero.
         let ok = unsafe {
-            (*rename).RootDirectory = self.directory.as_raw_handle();
+            // The held directory is still pinned and checked above. The
+            // non-null relative-root form returned Win32 error 87 in CI.
+            (*rename).RootDirectory = ptr::null_mut();
             (*rename).FileNameLength = name_bytes as u32;
-            ptr::copy_nonoverlapping(self.name.as_ptr(),
-                storage.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>(), self.name.len());
+            ptr::copy_nonoverlapping(self.destination.as_ptr(),
+                storage.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>(), self.destination.len());
             SetFileInformationByHandle(self.stage.file.as_raw_handle(), FileRenameInfo,
                 rename.cast(), length as u32)
         };
@@ -253,7 +258,8 @@ mod tests {
         let target = dir.target();
         let prepared = PreparedCopy::prepare(&target, b"candidate").unwrap();
         fs::write(&target, b"existing").unwrap();
-        assert!(prepared.publish().is_err());
+        let error = prepared.publish().unwrap_err();
+        assert_ne!(error.raw_os_error(), Some(87), "invalid parameters are not a valid collision test");
         assert_eq!(fs::read(&target).unwrap(), b"existing");
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
@@ -266,9 +272,23 @@ mod tests {
         fs::write(&actual, b"existing").unwrap();
         fs::hard_link(&actual, &target).unwrap();
         let prepared = PreparedCopy::prepare(&target, b"candidate").unwrap();
-        assert!(prepared.publish().is_err());
+        let error = prepared.publish().unwrap_err();
+        assert_ne!(error.raw_os_error(), Some(87), "invalid parameters are not a valid collision test");
         assert_eq!(fs::read(&actual).unwrap(), b"existing");
         assert_eq!(fs::read(&target).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn publishes_to_selected_unicode_directory_not_process_cwd() {
+        let dir = TestDir::new();
+        let selected = dir.0.join("Árvíztűrő kéziratok");
+        fs::create_dir(&selected).unwrap();
+        let target = selected.join("Tanulmány ő.omi.json");
+        let receipt = PreparedCopy::prepare(&target, b"candidate").unwrap().publish().unwrap();
+        assert!(receipt.location_current);
+        assert_eq!(fs::read(&target).unwrap(), b"candidate");
+        assert_eq!(fs::read_dir(&selected).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
 
     #[test]

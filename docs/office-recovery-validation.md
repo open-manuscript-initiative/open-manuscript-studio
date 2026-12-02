@@ -330,3 +330,7 @@ then restart with the same isolated profile and verify the restored ID and
 title. No external working-file write is simulated or claimed in this case.
 The runner remains opt-in (see earlier commands); full native fixture
 execution and physical-device tests are separate from cargo test evidence.
+
+### Windows CI correction: FileRenameInfo destination
+
+The Windows run 46799511368 compiled successfully but the successful-publication and process-boundary tests failed with Win32 error 87. Switch the rename request from a relative name and non-null RootDirectory to the documented absolute UTF-16 destination with RootDirectory NULL (Microsoft FILE_RENAME_INFO). Keep the source handle, no-replace semantics, directory pin and identity check. The destination path is resolved by Win32, not relative to the directory handle; this is not protection against arbitrary ancestor namespace substitution. Collision tests now reject error 87 as false evidence of collision protection; add a Unicode directory/name test. No fallback to overwrite or direct write. The new Windows runtime result is pending.

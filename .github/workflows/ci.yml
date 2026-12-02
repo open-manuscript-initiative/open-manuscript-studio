@@ -78,6 +78,10 @@ jobs:
       - name: Verify native bundler download recovery
         run: node --test tests/tauri-download-retry.test.mjs tests/native-ci-downloads.test.mjs
 
+      - name: Validate GitHub Actions workflow YAML
+        run: |
+          ruby -rpsych -e 'Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |file| Psych.parse_file(file) or abort("Empty YAML: #{file}"); puts "Parsed #{file}" }'
+
       - name: Run tests
         run: npm test
 

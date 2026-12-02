@@ -42,6 +42,10 @@ on:
       - 'src-tauri/Cargo.toml'
       - 'src-tauri/Cargo.lock'
       - 'src-tauri/src/atomic_manuscript_write.rs'
+      - 'src-tauri/src/atomic_new_copy*.rs'
+      - 'src-tauri/build.rs'
+      - 'src-tauri/src/lib.rs'
+      - 'src-tauri/capabilities/**'
       - 'src/services/nativeManuscriptWrite.ts'
       - 'src/services/nativeManuscriptFile.ts'
       - 'tests/native-file-session.test.ts'
@@ -203,7 +207,8 @@ jobs:
       - name: Test native atomic manuscript publication
         # macOS cross-architecture bundle jobs cannot execute foreign binaries.
         # Each runner tests its own host architecture before bundling.
-        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
+        run: |
+          cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
 
       - name: Package macOS DMG with bounded contention retries
         if: startsWith(matrix.platform, 'macos')
