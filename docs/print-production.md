@@ -47,7 +47,7 @@ rendering intent, black-point compensation, bleed and crop marks. ISO A3–A6 an
 B4–B6, US Letter/Legal and 6 × 9 inch presets set the actual finished page size;
 custom sizes remain available. The inch formats are not labeled ISO formats.
 
-The ZIP contains `publication.pdf`, `print-report.json`, `print-job.json`,
+The ZIP contains `publication.pdf`, `print-report.json`, `print-validation.pdf`, `printer-checks.json`, `print-job.json`,
 `print-job.txt` and delivery notes. The
 normal OMI build sidecar identifies the exact ZIP and renderer input. The report
 also hashes the PDF, pre-conversion PDF and actual embedded ICC profile, records
