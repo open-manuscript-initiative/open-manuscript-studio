@@ -2465,3 +2465,25 @@
   block-size: 0.5rem;
   accent-color: currentColor;
 }
+
+/* Compact web preview: preserve an open export subtree across the 720px
+   breakpoint, without exposing the desktop editing ribbon. The native
+   mobile reader is a separate component and does not mount this workspace. */
+.publication-style-editor-shell--compact-export > .publication-style-ribbon {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.publication-style-editor-shell--compact-export .publication-style-ribbon-row[hidden] {
+  display: none;
+}
+.publication-style-editor-shell--compact-export .publication-style-ribbon-panel--export {
+  position: static;
+  inset: auto;
+  width: 100%;
+  max-width: 100%;
+  max-height: 65vh;
+  max-height: 65dvh;
+  box-sizing: border-box;
+  overflow: auto;
+}
