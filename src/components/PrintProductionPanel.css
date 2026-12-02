@@ -19,20 +19,76 @@
 .print-production-control-marks, .print-production-screening { min-width: 0; margin: 1rem 0; padding: .75rem; border: 1px solid var(--border-color, #cbd5e1); border-radius: .4rem; }
 .print-production-control-marks [role="group"] { margin: .75rem 0; }
 
-.print-production-preview-dialog { width: min(72rem, 96vw); max-width: 96vw; height: min(90dvh, 64rem); max-height: 94dvh; padding: 0; border: 1px solid #64748b; border-radius: .6rem; color: var(--text-color, #172033); background: var(--surface-color, #fff); }
-.print-production-preview-dialog::backdrop { background: #0f172ab3; }
-.print-production-preview-dialog > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1rem; background: var(--surface-color, #fff); border-bottom: 1px solid #cbd5e1; }
-.print-production-preview-dialog h2 { margin: 0; font-size: 1.15rem; }
-.print-production-preview-body { padding: 1rem; }
-.print-production-preview-dialog .print-production-review { margin: 0; padding: 0; border: 0; }
+/* A full-viewport review workspace at every breakpoint. Native dialog top
+   layer keeps the background inert and preserves focus/Escape behavior. */
+dialog.print-production-preview-dialog {
+  position: fixed; inset: 0; margin: 0; padding: 0;
+  width: 100%; max-width: none; height: 100vh; height: 100dvh;
+  max-height: none; box-sizing: border-box; border: 0; border-radius: 0;
+  color: var(--text-color, #172033); background: var(--surface-color, #fff);
+  overflow: hidden;
+}
+dialog.print-production-preview-dialog[open] { display: flex; flex-direction: column; }
+.print-production-preview-dialog::backdrop { background: var(--surface-color, #fff); }
+.print-production-preview-dialog > header {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+  gap: .5rem; padding: .5rem .75rem;
+  padding-top: max(.5rem, env(safe-area-inset-top, 0px));
+  padding-inline-start: max(.75rem, env(safe-area-inset-left, 0px));
+  padding-inline-end: max(.75rem, env(safe-area-inset-right, 0px));
+  background: var(--surface-color, #fff); border-bottom: 1px solid #cbd5e1;
+}
+.print-production-preview-dialog h2 { margin: 0; font-size: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.print-production-preview-dialog > header button { flex: 0 0 auto; max-width: 50%; min-height: 2.5rem; overflow-wrap: anywhere; }
+.print-production-preview-body {
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0;
+  padding: .5rem; padding-bottom: max(.5rem, env(safe-area-inset-bottom, 0px));
+  padding-inline-start: max(.5rem, env(safe-area-inset-left, 0px));
+  padding-inline-end: max(.5rem, env(safe-area-inset-right, 0px));
+  overflow: auto; overscroll-behavior: contain; box-sizing: border-box;
+}
+.print-production-preview-dialog .print-production-review {
+  display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; border: 0; gap: .4rem;
+}
 .print-production-preview-dialog :is(button, input, select) { font: inherit; padding: .35rem .55rem; }
-.press-pdf-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
-.press-pdf-toolbar label { display: flex; align-items: center; gap: .4rem; }
-.press-pdf-toolbar input { width: 5rem; }
-.press-pdf-scroll { height: min(62dvh, 45rem); overflow: auto; background: #cbd5e1; padding: 1rem; box-sizing: border-box; }
-.press-pdf-scroll canvas { display: block; margin: auto; background: #fff; box-shadow: 0 1px 6px #0004; }
-.print-production-preview-dialog [role="alert"] { padding: .75rem; border: 1px solid #b91c1c; border-radius: .3rem; }
-@media (max-width: 600px) { .print-production-preview-dialog { width: 98vw; max-width: 98vw; } .print-production-preview-body { padding: .5rem; } .press-pdf-toolbar { font-size: .85rem; } }
+.press-pdf-viewer { display: flex; flex-direction: column; flex: 1 1 0; min-height: 7rem; min-width: 0; gap: .25rem; }
+.press-pdf-toolbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: 0; }
+.press-pdf-toolbar label { display: flex; align-items: center; gap: .3rem; min-width: 0; }
+.press-pdf-toolbar input { width: 4.5rem; max-width: 100%; box-sizing: border-box; }
+.press-pdf-viewer > p { flex: 0 0 auto; margin: .2rem 0; }
+.press-pdf-scroll {
+  flex: 1 1 0; min-height: 3rem; min-width: 0;
+  overflow: auto; overscroll-behavior: contain; background: #cbd5e1;
+  padding: .5rem; box-sizing: border-box;
+}
+.press-pdf-scroll canvas { display: block; margin: auto; max-width: none; background: #fff; box-shadow: 0 1px 6px #0004; }
+.print-production-proof-links, .print-production-preview-actions {
+  flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; min-width: 0;
+}
+.print-production-proof-links a { overflow-wrap: anywhere; }
+.print-production-preview-actions { justify-content: flex-end; }
+.print-production-preview-actions button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.print-production-preview-details {
+  flex: 0 0 auto; min-width: 0; border: 1px solid var(--border-color, #cbd5e1); border-radius: .25rem;
+}
+.print-production-preview-details > summary { cursor: pointer; padding: .4rem .55rem; font-weight: 600; overflow-wrap: anywhere; }
+.print-production-preview-report {
+  max-height: 32vh; max-height: 32dvh; overflow: auto; overscroll-behavior: contain; padding: .35rem .55rem;
+}
+.print-production-preview-report > :first-child { margin-top: 0; }
+.print-production-summary dt { min-width: 0; overflow-wrap: anywhere; }
+.print-production-preview-dialog [role="alert"] { padding: .75rem; border: 1px solid #b91c1c; border-radius: .3rem; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .press-pdf-toolbar, .print-production-proof-links, .print-production-preview-actions { font-size: .85rem; }
+  .print-production-preview-dialog .print-production-summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: .35rem .5rem; }
+}
+@media (max-height: 450px) {
+  /* On very short landscape viewports let the workspace body scroll rather
+     than clipping the toolbar, proof or acceptance controls. */
+  .print-production-preview-dialog .print-production-review { flex: 1 0 auto; min-height: 17rem; }
+  .press-pdf-viewer { min-height: 10rem; }
+}
 
 /* The technical sections share a row only if their own container is wide enough. */
 .print-production-panel { container-type: inline-size; box-sizing: border-box; }

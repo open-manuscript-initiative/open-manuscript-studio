@@ -257,15 +257,19 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       {busy && phase === 'ready' && !review && <p role="status">{c.finalizing}</p>}
       {error && <p role="alert">{error}</p>}
       {review && phase === 'ready' && <section className="print-production-review" aria-label={c.reviewTitle}>
-      <h5>{c.reviewTitle}</h5>
-      <p>{c.exactPreview}</p>
       {pdfUrl && <>
         {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} />
           : viewerLoadFailed ? <p role="alert">{c.pdfViewerLoadFailed}</p>
           : <p role="status">{c.loadingPdf}</p>}
-        <a href={pdfUrl} target="_blank" rel="noopener noreferrer">{c.openPdf}</a>
-        <a href={pdfUrl} download="publication.pdf">{c.downloadProof}</a>
+        <div className="print-production-proof-links">
+          <a href={pdfUrl} target="_blank" rel="noopener noreferrer">{c.openPdf}</a>
+          <a href={pdfUrl} download="publication.pdf">{c.downloadProof}</a>
+        </div>
       </>}
+      <details className="print-production-preview-details">
+        <summary>{c.reviewDetails} — {review.result.report.standard === 'pdfx-4' ? 'PDF/X-4' : 'PDF/X-1a:2001'} · {c.checks}: {c.checksPassed} · {c.independent}: {review.result.report.independentPdfXValidation === 'passed' ? c.checksPassed : c.notRun}</summary>
+        <div className="print-production-preview-report">
+      <p>{c.exactPreview}</p>
       <dl className="print-production-summary">
         <dt>{c.standard}</dt><dd>{review.result.report.standard === 'pdfx-4' ? 'PDF/X-4' : 'PDF/X-1a:2001'}</dd>
         <dt>{c.condition}</dt><dd>{({ fogra51: c.coated, fogra52: c.uncoated, fogra39: c.legacy, 'printer-cmyk': c.printer })[review.result.report.settings.condition]}</dd>
@@ -292,8 +296,12 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       <details><summary>{c.jobInstructions}</summary><pre>{JSON.stringify(review.result.jobTicket, null, 2)}</pre></details>
       <details><summary>{c.fullReport}</summary><pre>{JSON.stringify(review.result.report, null, 2)}</pre></details>
       <p className="studio-settings-hint">{c.validation}</p>
-      <button type="button" className="studio-menu-primary-action" disabled={disabled || busy} onClick={() => void finalizePress()}>{c.finalize}</button>
-      <button type="button" disabled={busy} onClick={closePreview}>{c.discardPreview}</button>
+        </div>
+      </details>
+      <div className="print-production-preview-actions">
+        <button type="button" className="studio-menu-primary-action" disabled={disabled || busy} onClick={() => void finalizePress()}>{c.finalize}</button>
+        <button type="button" disabled={busy} onClick={closePreview}>{c.discardPreview}</button>
+      </div>
     </section>}
     </PrintProductionPreviewDialog>}
   </fieldset>;

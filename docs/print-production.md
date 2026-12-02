@@ -8,8 +8,14 @@ Ordinary and interactive PDF exports retain their existing behavior.
 ## Preview and final acceptance
 
 Page dimensions and press settings are local drafts while editing the press
-panel. **Prepare print preview** immediately opens a separate modal with source
-preparation / worker progress and a cancel action. It renders the actual ICC-converted PDF and shows
+panel. **Prepare print preview** immediately opens a full-viewport review
+workspace at every screen size, with source preparation / worker progress and
+a cancel action. It retains native dialog focus isolation, not browser fullscreen
+permissions. The PDF uses remaining viewport space, with separately scrollable
+inspection details collapsed by default; the structural and independent
+validation status remain visible in the summary. Paging, zoom, proof links
+and explicit finalization remain available. On very short screens the body can
+scroll to keep all controls accessible. It renders the actual ICC-converted PDF and shows
 it with the structural inspection, independent-validation status, page count,
 page sizes/bleed, embedded-font count, retained spot plates and package contents.
 The full print report is expandable. A lazily loaded, pinned PDF.js viewer draws

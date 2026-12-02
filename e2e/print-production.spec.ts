@@ -93,7 +93,10 @@ for (const badDigest of [false,true]) {
       const pdfUrl = await review.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href'); expect(pdfUrl).toMatch(/^blob:/);
       const previewBytes = await page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),pdfUrl);
       expect(Buffer.from(previewBytes)).toEqual(previewPdf());
-      await expect(review).toContainText('Not run'); await expect(review).toContainText('publication.pdf');
+      await expect(review).toContainText('Not run');
+      await review.locator('.print-production-preview-details > summary').click();
+      await expect(review.locator('.print-production-preview-report')).toContainText('publication.pdf');
+      await review.locator('.print-production-preview-details > summary').click();
       await expect(menu.getByRole('button',{name:/^Download document/})).toHaveCount(0);
       expect(await savedState(page)).toBe(original);
       // Confirm-only flow is also usable in a compact desktop window.
@@ -329,4 +332,36 @@ test('viewer module failure preserves the completed proof download and reports a
   const bytes=await page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),url);
   expect(Buffer.from(bytes)).toEqual(previewPdf());
   await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
+});
+
+test('press preview occupies the entire viewport across desktop, portrait and landscape sizes', async ({page}) => {
+  const {group}=await openPanel(page);
+  const original=await savedState(page);
+  await page.route('**/api/publication/render/press', route => route.fulfill({json:reply(route.request().postDataJSON().settings)}));
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+  for(const size of [{width:1440,height:900},{width:800,height:900},{width:390,height:844},{width:844,height:390}]) {
+    await page.setViewportSize(size);
+    await expect.poll(async () => {
+      const box=await dialog.boundingBox();
+      return box && [Math.round(box.x),Math.round(box.y),Math.round(box.width),Math.round(box.height)];
+    }).toEqual([0,0,size.width,size.height]);
+    await expect(dialog.getByRole('button',{name:'Close preview',exact:true})).toBeInViewport();
+    await expect(dialog.locator('.press-pdf-scroll')).toBeVisible();
+    await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered','true');
+    const details=dialog.locator('.print-production-preview-details');
+    await expect(details).not.toHaveAttribute('open','');
+    await details.locator('summary').click();
+    await expect(dialog.locator('.print-production-preview-report')).toBeVisible();
+    await expect(dialog.locator('.print-production-preview-report')).toContainText('Not run');
+    await details.locator('summary').click();
+    await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
+    await expect(dialog.getByRole('link',{name:'Download preview PDF',exact:true})).toBeVisible();
+  }
+  await dialog.getByRole('button',{name:'Next page',exact:true}).click();
+  await expect(dialog.locator('canvas')).toHaveAttribute('data-rendered-page','2');
+  await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await savedState(page)).toBe(original);
 });
