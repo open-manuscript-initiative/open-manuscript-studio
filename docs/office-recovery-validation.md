@@ -286,3 +286,25 @@ prevents an external write and that changes during the checkpoint are
 detected. Two real IndexedDB browser regressions check acknowledged current
 content, rejection of a superseded manuscript and preservation of a
 pending Office journal. Native WebView execution is still required.
+
+### Native save memory reduction
+
+The read-back comparison now uses a fatal streaming UTF-8 decoder in 64 KiB
+chunks against the existing serialized string; BOM, malformed bytes, content
+and length mismatches still fail. SHA-256 passes a view over an existing
+ordinary ArrayBuffer to WebCrypto rather than allocating another full JS copy.
+Shared/cross-realm backing buffers still use a safe copy. All native JSON
+save actions preflight the same UTF-8 import size ceiling without a full
+Blob/encoding allocation; Save As checks before opening the picker.
+The underlying Tauri readFile, JSON serializer, IPC and WebCrypto internal
+snapshot still require document-sized allocations. This is not streaming
+filesystem I/O or a measured peak-memory guarantee.
+
+Run `npm run benchmark:native-save` (optional MiB sizes, 1–128) to compare
+full versus bounded decoding and measure SHA-256 with synthetic content.
+Results report sampled heap/ArrayBuffer deltas and elapsed CPU-side time,
+not peak process memory, editor latency or filesystem throughput. Added
+regressions for UTF-8 boundaries, malformed sequences, BOM, length limits,
+subarray digests and shared buffers. Updated the document-menu placement
+test to require the newly introduced recovery callback rather than its old
+single-argument call signature. No checks disabled.

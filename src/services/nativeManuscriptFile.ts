@@ -8,6 +8,7 @@ import { prepareRegisteredOfficeImport } from './exchangeAdapters';
 import { persistVerifiedNativeManuscript } from './nativeManuscriptWrite';
 import { sha256Hex } from '../model/assets';
 import { MAX_OMI_IMPORT_BYTES } from './omiContainerImport';
+import { fitsSerializedUtf8Limit } from './nativeSaveUtf8';
 
 const DESKTOP_OMI_FILTERS = [
   {
@@ -63,11 +64,7 @@ export function isMobileVerifiedCopyAvailable(): boolean {
  */
 export async function saveMobileVerifiedManuscriptCopy(manuscript: OmiManuscript): Promise<boolean> {
   if (!isMobileVerifiedCopyAvailable()) return false;
-  const serialized = serializeOmiJson(manuscript);
-  if (serialized.length > MAX_OMI_IMPORT_BYTES
-    || new Blob([serialized]).size > MAX_OMI_IMPORT_BYTES) {
-    throw new Error('Manuscript exceeds the supported local import size limit.');
-  }
+  const serialized = serializeNativeManuscript(manuscript);
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
   const android = getStudioPlatform() === 'android';
@@ -100,7 +97,7 @@ export async function saveAtomicNewManuscriptCopy(manuscript: OmiManuscript): Pr
   if (!isDesktopAtomicCopyAvailable()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<AtomicNewCopyReceipt | null>('save_atomic_new_copy', {
-    serialized: serializeOmiJson(manuscript),
+    serialized: serializeNativeManuscript(manuscript),
   });
 }
 
@@ -221,7 +218,7 @@ export async function saveLocalManuscript(
   }
 
   const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
-  const serialized = serializeOmiJson(manuscript);
+  const serialized = serializeNativeManuscript(manuscript);
   await persistVerifiedNativeManuscript(binding.path, serialized, { writeTextFile, readFile }, {
     binding, isCurrent: () => fileLocations.getBinding(manuscript.id) === binding,
     beforeOverwrite,
@@ -264,6 +261,9 @@ async function saveManuscriptWithPicker(
   // content:// URI. iOS/iPadOS invokes the Files/UIDocumentPicker surface and
   // returns a file:// URI. tauri-plugin-fs can write both directly, so Studio
   // does not request broad shared-storage access on either mobile platform.
+  // Preflight before the mobile picker can create a placeholder or the
+  // desktop picker can prompt to replace an existing destination.
+  const serialized = serializeNativeManuscript(manuscript);
   const selected = await save({
     defaultPath: `${slugify(manuscript.title || 'manuscript')}.omi.json`,
     filters: android ? ANDROID_SAVE_FILTERS : DESKTOP_OMI_FILTERS,
@@ -273,10 +273,17 @@ async function saveManuscriptWithPicker(
     return null;
   }
 
-  const serialized = serializeOmiJson(manuscript);
   const digest = await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile });
   fileLocations.set(manuscript.id, rememberPath ? selected : null, rememberPath ? digest : null);
   return selected;
+}
+
+function serializeNativeManuscript(manuscript: OmiManuscript): string {
+  const serialized = serializeOmiJson(manuscript);
+  if (!fitsSerializedUtf8Limit(serialized, MAX_OMI_IMPORT_BYTES)) {
+    throw new Error('Manuscript exceeds the supported local import size limit.');
+  }
+  return serialized;
 }
 
 function slugify(input: string): string {

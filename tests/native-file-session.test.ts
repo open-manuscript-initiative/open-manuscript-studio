@@ -350,3 +350,37 @@ test('working-file external change during checkpoint is detected before overwrit
   assert.equal(writes, 0);
   assert.equal(data, 'external edit');
 });
+
+test('native read-back compares exact UTF-8 across chunk boundaries without a full decoded copy', async () => {
+  const { matchesSerializedUtf8, fitsSerializedUtf8Limit } = await import('../src/services/nativeSaveUtf8.ts');
+  const encoder = new TextEncoder();
+  const value = 'a'.repeat(65535) + '😀' + 'ő'.repeat(70000) + 'end';
+  const bytes = encoder.encode(value);
+  assert.equal(matchesSerializedUtf8(bytes, value), true);
+  assert.equal(matchesSerializedUtf8(bytes.subarray(0, bytes.length - 1), value), false);
+  assert.equal(matchesSerializedUtf8(bytes, value + 'x'), false);
+  assert.equal(matchesSerializedUtf8(bytes, value.replace('end', 'bad')), false);
+  const malformed = bytes.slice();
+  malformed[65536] = 0xff;
+  assert.equal(matchesSerializedUtf8(malformed, value), false);
+  assert.equal(matchesSerializedUtf8(encoder.encode('\uFEFF' + value), value), false);
+  assert.equal(matchesSerializedUtf8(encoder.encode('\uFEFF' + value), '\uFEFF' + value), true);
+  assert.equal(matchesSerializedUtf8(new Uint8Array(), ''), true);
+  for (const sample of ['', 'ASCII', 'árvíztűrő', '漢字', '😀', '\ud800', '\udc00', value]) {
+    const length = encoder.encode(sample).length;
+    assert.equal(fitsSerializedUtf8Limit(sample, length), true);
+    if (length) assert.equal(fitsSerializedUtf8Limit(sample, length - 1), false);
+  }
+});
+
+test('SHA-256 respects view offsets and supports shared backing buffers', async () => {
+  const { sha256Hex } = await import('../src/model/assets.ts');
+  const { createHash } = await import('node:crypto');
+  const bytes = new TextEncoder().encode('prefix:manuscript:suffix');
+  const view = bytes.subarray(7, 17);
+  const reference = createHash('sha256').update(view).digest('hex');
+  assert.equal(await sha256Hex(view), reference);
+  const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
+  shared.set(bytes);
+  assert.equal(await sha256Hex(shared.subarray(7, 17)), reference);
+});

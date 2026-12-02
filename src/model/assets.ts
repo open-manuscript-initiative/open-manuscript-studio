@@ -43,9 +43,13 @@ export function decodeDataUrl(value: string): DecodedDataUrl | null {
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const input = new Uint8Array(bytes.byteLength);
-  input.set(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', input.buffer);
+  // WebCrypto snapshots the provided BufferSource before returning its
+  // promise. Use the existing ArrayBuffer view, including its exact offset
+  // and length; only copy shared/cross-realm buffers that cannot be passed.
+  const input = bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : new Uint8Array(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', input);
   return Array.from(new Uint8Array(digest), (value) =>
     value.toString(16).padStart(2, '0'),
   ).join('');

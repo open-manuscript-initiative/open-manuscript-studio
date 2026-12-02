@@ -1,5 +1,6 @@
 import { sha256Hex } from '../model/assets';
 import type { NativeFileBinding } from './documentFileLocations';
+import { matchesSerializedUtf8 } from './nativeSaveUtf8';
 
 interface NativeManuscriptIo {
   writeTextFile(path: string, text: string): Promise<void>;
@@ -67,15 +68,7 @@ export function persistVerifiedNativeManuscript(
     } catch {
       throw new Error('Manuscript was written but could not be verified by reading the document back. Keep the editor open and save a separate copy.');
     }
-    // ignoreBOM=true preserves a leading BOM rather than hiding a byte-level
-    // difference. Fatal UTF-8 decoding rejects truncated or malformed data.
-    let verified = false;
-    try {
-      verified = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(actual) === serialized;
-    } catch {
-      // An invalid encoding is a failed verification, not a successful save.
-    }
-    if (!verified) {
+    if (!matchesSerializedUtf8(actual, serialized)) {
       throw new Error('Manuscript save failed verification. Keep the editor open and save a separate copy.');
     }
     const digest = await sha256Hex(actual);
