@@ -4,12 +4,13 @@ import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
-import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
+import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, defaultPrintPreflightProfile, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
 import { preparePressPreviewManuscript, pressPreviewSourceKey, hasActivePressSourceChanged } from '../services/printProductionPreview';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { buildPressHtml, requestPressPackage, type PreparedPressPackage } from '../services/printProductionExport';
+import { assessPrinterProfile } from '../services/printValidationReport';
 import type { OmiManuscript } from '../types/omi';
 import type { PublicationArtifactSidecarInput } from '../services/publicationBuildSidecar';
 
@@ -206,6 +207,24 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
     <div className="print-production-basic-checks">
     {(['cropMarks','blackPointCompensation','preserveBlack'] as const).map((key,i) => <label key={key} className="print-production-check"><input type="checkbox" checked={settings[key]} onChange={e => change({ ...settings, [key]: e.target.checked })} />{[c.marks,c.bpc,c.black][i]}</label>)}
     </div>
+    <fieldset>
+      <legend>{c.printerProfile}</legend>
+      <p className="studio-settings-hint">{c.profileHelp}</p>
+      <label className="print-production-check"><input type="checkbox" checked={!!settings.preflightProfile}
+        onChange={e => { if (e.target.checked) change({ ...settings, preflightProfile: defaultPrintPreflightProfile() });
+          else { const { preflightProfile: _unused, ...rest } = settings; void _unused; change(rest); } }} />{c.profileEnable}</label>
+      {settings.preflightProfile && <div className="studio-manuscript-fields">
+        <label>{c.profileName}<input maxLength={80} value={settings.preflightProfile.name}
+          onChange={e => change({ ...settings, preflightProfile: { ...settings.preflightProfile!, name: e.target.value } })} /></label>
+        {(['maxVectorCmykPercent','maxSampledCmykPercent','minImageAxisDpi'] as const).map((key,i) =>
+          <label key={key}>{[c.profileVector,c.profileImage,c.profileDpi][i]}
+            <input type="number" min={i===2?1:0} max={i===2?9600:400} step="any"
+              value={settings.preflightProfile![key] ?? ''}
+              onChange={e => change({ ...settings, preflightProfile: { ...settings.preflightProfile!, [key]: e.target.value === '' ? null : e.target.valueAsNumber } })} /></label>)}
+        <label className="print-production-check"><input type="checkbox" checked={settings.preflightProfile.warnInvalidOverprint}
+          onChange={e => change({ ...settings, preflightProfile: { ...settings.preflightProfile!, warnInvalidOverprint: e.target.checked } })} />{c.profileOverprint}</label>
+      </div>}
+    </fieldset>
     <div className="print-production-technical-grid">
     <fieldset className="print-production-control-marks">
       <legend>{c.controlMarks}</legend>
@@ -311,6 +330,14 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
             <dt>{c.observedOverprint}</dt><dd>{m.overprintStateCount} / {m.invalidOverprintStateCount}</dd>
           </>;
         })()}
+        {review.result.report.settings.preflightProfile && <>
+          <dt>{c.printerProfile}</dt><dd>{review.result.report.settings.preflightProfile.name}</dd>
+          {assessPrinterProfile(review.result.report.settings.preflightProfile, review.result.report.partialPreflight?.productionMetrics).map(check =>
+            <div key={check.key} style={{ display: 'contents' }}>
+              <dt>{({vector:c.profileVector,image:c.profileImage,dpi:c.profileDpi,overprint:c.profileOverprint})[check.key]}</dt>
+              <dd>{check.observed ?? '—'} / {check.limit} · {check.status === 'warning' ? c.profileWarning : check.status === 'not-measured' ? c.profileMissing : c.profileWithin}</dd>
+            </div>)}
+        </>}
         <dt>{c.independent}</dt><dd>{review.result.report.independentPdfXValidation === 'passed' ? c.checksPassed : c.notRun}</dd>
         <dt>{c.validationPolicy}</dt><dd>{review.result.report.independentPdfXValidationRequired === true ? c.validationRequired : review.result.report.independentPdfXValidationRequired === false ? c.validationOptional : c.validationUnknown}</dd>
         {review.result.report.validator && <><dt>{c.validatorIdentity}</dt><dd>{review.result.report.validator.name} · {review.result.report.validator.version}</dd></>}
