@@ -73,6 +73,7 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
       assert.equal(artifact.report.independentPdfXValidation, 'not-run');
       assert.deepEqual(artifact.report.spotPlates, ['OMI Red']);
       assert.deepEqual(artifact.report.matchedVectorColors, [2]);
+      if (process.env.OMI_PRESS_TEST_OUTPUT_DIR) writeFileSync(join(process.env.OMI_PRESS_TEST_OUTPUT_DIR, `specimen-${standard}.pdf`), pdf);
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[0]-210)<.1);
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[1]-297)<.1);
       assert.ok(Math.abs(artifact.report.pages[0].bleedMm-3)<.1);
