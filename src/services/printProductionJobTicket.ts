@@ -9,6 +9,7 @@ export function buildPrintJobTicket(settings: PrintProductionSettings, pdfSha256
     screening: { requested: structuredClone(settings.screening ?? { method: 'printer-default' as const }),
       execution: 'printer-rip' as const, appliedToPdf: false as const,
       requiresPrinterConfirmation: (settings.screening?.method ?? 'printer-default') !== 'printer-default' },
+    ...(settings.preflightProfile ? { preflightProfile: structuredClone(settings.preflightProfile) } : {}),
     marks: { cropMarks: settings.cropMarks, ...structuredClone(settings.marks ?? defaultPrintControlMarks()) },
   };
 }
