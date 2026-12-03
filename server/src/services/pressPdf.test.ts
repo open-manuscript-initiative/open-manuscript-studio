@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { PREPARE_PRESS_PDF } from './pressPdfPython.js';
 import { PressStageError } from '../security/pdfWorkerTransport.js';
 import { validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
@@ -60,6 +61,18 @@ p['/Resources'][NameObject('/XObject')]=DictionaryObject({NameObject('/Im1'):w._
 s.set_data(s.get_data()+b' 0 0 0 rg BT /F1 12 Tf 30 120 Td (Print specimen) Tj ET q 40 0 0 40 150 150 cm /Im1 Do Q q 1 0 0 1 220 220 cm /Fm1 Do Q')
 out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
 `]);
+    const paletteDirectory=mkdtempSync(join(tmpdir(),'omi-source-palette-test-'));
+    try {
+      writeFileSync(join(paletteDirectory,'source.pdf'),source);
+      writeFileSync(join(paletteDirectory,'settings.json'),JSON.stringify(settings));
+      execFileSync(process.env.PRINT_PYTHON_BIN || 'python3',['-I','-c',PREPARE_PRESS_PDF,
+        'source.pdf','prepared.pdf','settings.json','mapping.json'],{cwd:paletteDirectory});
+      const palette=JSON.parse(readFileSync(join(paletteDirectory,'mapping.json'),'utf8'));
+      // Black preservation and mapped red are not default ICC-converted swatches.
+      // Image RGB pixels are intentionally outside the declaration scan.
+      assert.deepEqual(palette.sourceGamutPalette,[{rgb16:[65535,65535,65535],declarations:1}]);
+      assert.equal(palette.sourceGamutSkipped,4);
+    } finally { rmSync(paletteDirectory,{recursive:true,force:true}); }
     for (const standard of ['pdfx-4','pdfx-1a'] as const) {
       const artifact = JSON.parse((await convertPressPdf(source, { ...settings, standard })).toString());
       const pdf = Buffer.from(artifact.pdf, 'base64');
@@ -74,6 +87,8 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
       assert.equal(artifact.report.independentPdfXValidation, 'not-run');
       assert.deepEqual(artifact.report.spotPlates, ['OMI Red']);
       assert.deepEqual(artifact.report.matchedVectorColors, [2]);
+      assert.equal(artifact.report.sourceGamutPalette,undefined);
+      assert.equal(artifact.report.sourceGamutSkipped,undefined);
       if (process.env.OMI_PRESS_TEST_OUTPUT_DIR) writeFileSync(join(process.env.OMI_PRESS_TEST_OUTPUT_DIR, `specimen-${standard}.pdf`), pdf);
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[0]-210)<.1);
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[1]-297)<.1);
