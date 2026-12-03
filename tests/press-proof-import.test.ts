@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { importOverprintComparison, decodeAutomaticOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
+import { parseOverprintPaintTrace, importOverprintComparison, decodeAutomaticOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
 
 const binding = { pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), pageCount: 2, spotCount: 0 };
 async function fixture(spots = 0) {
@@ -150,4 +150,17 @@ test('overprint comparison accepts exactly the bound process-only artifacts and 
   await assert.rejects(importOverprintComparison(pack().slice(1),binding));
   const controller=new AbortController(); controller.abort();
   await assert.rejects(importOverprintComparison(pack(),binding,controller.signal),{name:'AbortError'});
+});
+
+
+test('paint trace rejects impossible state, duplicate paths and out-of-budget evidence',()=>{
+  const entry={path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1};
+  const trace={status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,records:[entry]};
+  assert.deepEqual(parseOverprintPaintTrace(trace),trace);
+  assert.deepEqual(parseOverprintPaintTrace({status:'unavailable'}),{status:'unavailable'});
+  for(const changes of [{activePaints:0},{instructions:1},{records:[{...entry,fillOverprint:false}]},
+    {records:[{...entry,path:[0]}]},{records:[{...entry,path:Array(14).fill(1)}]},
+    {records:[{...entry,mode:2}]},{records:[entry,entry],activePaints:2},{records:[{...entry,text:'private'}]}]){
+    assert.throws(()=>parseOverprintPaintTrace({...trace,...changes}));
+  }
 });
