@@ -759,3 +759,57 @@ test('monitor preference is opt-in, restored in a new preview and deleted locall
   await close();
   expect(await savedState(page)).toBe(original);
 });
+
+
+test('source gamut navigation reuses verified source PDF without another press render',async({page})=>{
+  const {menu,group}=await openPanel(page);
+  const source=Buffer.concat([previewPdf(),Buffer.from('\n% original source fixture\n')]);
+  const hash=(value:Buffer)=>createHash('sha256').update(value).digest('hex');
+  const sourcePdfSha256=hash(source),iccSha256='a'.repeat(64);
+  const rgb=Buffer.from([255,0,0,127,127,127]),mask=Buffer.from([128]);
+  const map=(n:number)=>({report:{protocol:'omi-source-gamut-map/1',scope:'preconversion-composite-srgb-raster',
+    status:'rendered',sourcePdfSha256,iccSha256,page:n,dpi:36,width:2,height:1,pixelCount:2,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)},
+    preview:{rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')}});
+  let renders=0,checks=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    const request=route.request().postDataJSON();
+    expect(request.retainGamutSource).toBe(true);
+    const result=reply(request.settings);
+    const first=map(1);
+    await route.fulfill({json:{...result,gamutSourcePdf:source.toString('base64'),report:{...result.report,sourcePdfSha256,
+      sourceGamutMap:first.report,sourceGamutMapPreview:first.preview}}});
+  });
+  await page.route('**/api/publication/render/press-proof',async route=>{
+    checks++;
+    const input=route.request().postDataBuffer()!,n=input.readUInt32BE(0);
+    expect(JSON.parse(input.toString('utf8',4,4+n))).toMatchObject({mode:'source-gamut-map',page:2,pageCount:2000,
+      pdfSha256:sourcePdfSha256,iccSha256,spotCount:0,threshold:0});
+    expect(input.subarray(4+n)).toEqual(source);
+    await route.fulfill({contentType:'application/octet-stream',body:JSON.stringify(map(2))});
+  });
+  await group.getByRole('checkbox',{name:'Keep source temporarily for fast gamut page checks',exact:true}).check();
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.locator('.print-production-preview-details > summary').click();
+  await dialog.getByText('Source page gamut map',{exact:true}).click();
+  const panel=dialog.locator('.press-gamut-navigation');
+  await expect(panel).toContainText('Source page: 1');
+  expect(checks).toBe(0);
+  await panel.getByRole('spinbutton',{name:'Source page to inspect',exact:true}).fill('2');
+  await panel.getByRole('button',{name:'Inspect source page',exact:true}).click();
+  await expect(panel).toContainText('Source page: 2');
+  expect(renders).toBe(1);expect(checks).toBe(1);
+  await dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true}).click();
+  const button=menu.getByRole('button',{name:/^Download document/});
+  await expect(button).toBeVisible();
+  const pending=page.waitForEvent('download');await button.click();
+  const bytes=await readFile((await (await pending).path())!);
+  expect(bytes.includes(previewPdf())).toBe(true);
+  expect(bytes.includes(source)).toBe(false);
+  expect(bytes.includes(Buffer.from('"gamutSourcePdf"'))).toBe(false);
+  expect(bytes.includes(Buffer.from('"sourceGamutMapPreview"'))).toBe(false);
+  expect(renders).toBe(1);
+});
