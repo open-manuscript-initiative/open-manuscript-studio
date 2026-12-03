@@ -154,7 +154,8 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await expect(billing.getByRole('article').getByText('2027-01-01 — 2028-01-01 (Exclusive end)')).toBeVisible();
     await billing.getByRole('button', { name: 'Create draft estimate' }).click();
     await expect(billing.getByRole('article')).toHaveCount(1);
-    expect(billingRequests).toBe(2);
+    await expect.poll(() => billingRequests).toBe(2);
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeEnabled();
     expect(subscription).toEqual(beforeDraft);
     await billing.getByRole('button', { name: 'Delete billing profile' }).click();
     await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeDisabled();
