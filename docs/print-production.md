@@ -947,3 +947,37 @@ use, timeouts, admission limits and the original-versus-alternate fixture.
 The comparison remains a diagnostic explicit-flag override, not a complete
 overprint/knockout or transparency interpreter, contract proof or PDF/X
 validation.
+
+
+### Structural overprint paint-instruction trace
+
+New comparison reports may carry optional paintTrace evidence from the
+original selected page. The isolated helper follows q/Q, gs (including
+the OP fallback for nonstroking state when op is absent), OPM, Tr, path
+painting, text-showing instructions and nested invoked Form XObjects.
+It records the first 100 paint instructions for which at least one
+applicable fill/stroke overprint flag is enabled, and counts applicable
+enabled and disabled paint instructions and overprint state applications.
+A resource declaration not invoked by gs is not counted as an
+application. Reused forms are traced per invocation with inherited state.
+Instruction paths are one-based ordinal sequences, not PDF object IDs,
+coordinates or visible object bounds. No text, arbitrary operands or
+resource labels are returned.
+
+The scan is bounded to 100,000 instructions, 12 nested form levels,
+64 graphics-state stack entries and 8 MiB cumulative decoded content
+(after decoding, within the existing sandbox/process limits). Recursive
+forms, malformed graphics-state stacks or parser/budget failures yield
+unavailable trace evidence rather than misleading zero counts. The
+existing comparison can still provide valid raster evidence. Images and
+shading are counted separately as untracked operations; pattern paint,
+Type 3 glyph internals, clipping, transparency groups, annotations and
+actual visible-pixel attribution are outside this pilot. An enabled
+paint flag is not evidence that an object changed a particular pixel.
+The counts refer to instructions, not glyphs or logical layout objects.
+
+The report schema and browser importer validate the optional trace
+independently; older reports still import. Expand Paint instruction
+diagnostics in the comparison viewer to inspect the state summary and
+ordinal records. This does not change the PDF or its delivery package
+and adds no new endpoint or permission.
