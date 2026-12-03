@@ -622,3 +622,30 @@ plates, expected 100%/300% regions, hash mismatches and spot suppression.
 Live service integration, direct spot plates, selected-plate composites,
 gamut warning, calibrated display profiles and full production acceptance
 remain future work.
+
+
+### Viewing local proof artifacts in Studio
+
+After generating an advisory page proof with the operator helper, open the
+full-screen preview of the same reviewed PDF. Expand **Color separations and
+ICC proof**, select all PNG files plus proof-report.json from the proof
+directory in the multi-file selector. The viewer checks the PDF and ICC
+hashes, page count, spot count, page index, report bounds, static PNG
+geometry and each artifact SHA-256. A proof for another PDF is rejected.
+The imported page is selected automatically. Choose a single process plate,
+TAC map, threshold mask, relative/absolute ICC view (when available), or the
+normal PDF view. Zoom is shared with the PDF viewer. Navigating away from
+the proof page returns to ordinary PDF rendering; navigating back permits
+selection of the imported image again.
+
+The UI retains at most one proof page (64 MiB total selected files,
+16 MiB per PNG, four million pixels). A new import replaces the previous
+one, and changing the reviewed PDF or closing the viewer drops the proof.
+No upload, persistence, changes to the press settings or inclusion in the
+final delivery archive. Hashes bind the local files to the report but
+do not authenticate its author or prove the values were produced by the
+operator helper; import only artifacts from a trusted run. The UI shows
+reported measurements, not independently recomputed TAC. This increment
+does not yet offer automatic proof generation through the isolated worker,
+multiple selected-plate composites, individual spot plates, or calibrated
+monitor proofing.
