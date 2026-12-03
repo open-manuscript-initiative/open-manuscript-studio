@@ -162,3 +162,10 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 .press-overprint-comparison p { margin: .35rem 0; overflow-wrap: anywhere; }
 .press-overprint-comparison label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-bottom: .5rem; }
 .press-overprint-comparison select { max-width: 100%; }
+
+
+.press-paint-trace { margin: .5rem 0; }
+.press-paint-trace-table { max-height: 18rem; overflow: auto; }
+.press-paint-trace-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.press-paint-trace-table th, .press-paint-trace-table td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #aeb8c2; }
+.press-paint-trace-table th { position: sticky; top: 0; background: #e7edf3; color: #202b38; }
