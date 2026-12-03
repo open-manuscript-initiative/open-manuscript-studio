@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { identityPrisma } from '../lib/identityPrisma.js';
 import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
 import { env } from '../config/env.js';
+import { createSandboxPaymentAdapter, paymentOutcomes } from '../services/institutionPaymentPolicy.js';
+import { randomBytes } from 'node:crypto';
+import { applySandboxPaymentEvent } from '../services/institutionPaymentService.js';
 import { draftPriceCatalogue, draftCatalogueVersion, draftBillingIntervals, draftPricedPlans, buildBillingDraft, isBillingDate } from '../services/institutionBillingPolicy.js';
 import { isUsageMonth, usageMetrics, utcUsageMonth, summarizeUsage } from '../services/institutionUsagePolicy.js';
 import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, manualSubscriptionStatuses, canStartInstitutionTrial, institutionTrialWindow, trialDurationDays } from '../services/subscriptionPolicy.js';
@@ -565,6 +568,70 @@ centralAdminRouter.post('/institutions/:institutionId/billing/drafts', async (re
     if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) {
       response.status(409).json({ error: { code: 'BILLING_DRAFT_CONFLICT' } }); return;
     }
+    throw error;
+  }
+});
+
+// Only a process-local synthetic signer. Never reuse this key or adapter for real payments.
+// No public webhook and no client-supplied payment amount, signature or provider identity.
+const sandboxPaymentAdapter = createSandboxPaymentAdapter(randomBytes(32));
+centralAdminRouter.get('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  if (!env.OMI_PAYMENT_SANDBOX_ENABLED) { response.sendStatus(404); return; }
+  const ids = z.object({ institutionId: z.string().uuid(), draftId: z.string().uuid() }).safeParse(request.params);
+  if (!ids.success) { response.sendStatus(400); return; }
+  const draft = await identityPrisma.institutionBillingDraft.findFirst({ where: { id: ids.data.draftId, institutionId: ids.data.institutionId }, select: { sandboxPayment: { include: { events: { orderBy: { createdAt: 'asc' }, take: 10, select: { id: true, outcome: true, createdAt: true } } } } } });
+  if (!draft) { response.sendStatus(404); return; }
+  response.json({ mode: 'sandbox-only', payment: draft.sandboxPayment });
+});
+
+centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  if (!env.OMI_PAYMENT_SANDBOX_ENABLED) { response.sendStatus(404); return; }
+  const ids = z.object({ institutionId: z.string().uuid(), draftId: z.string().uuid() }).safeParse(request.params);
+  if (!ids.success || !z.object({}).strict().safeParse(request.body ?? {}).success) { response.sendStatus(400); return; }
+  const { institutionId, draftId } = ids.data;
+  try {
+    const result = await identityPrisma.$transaction(async tx => {
+      const draft = await tx.institutionBillingDraft.findFirst({ where: { id: draftId, institutionId, institution: { status: 'ACTIVE', billingProfile: { isNot: null } } }, select: { id: true, amountMinor: true, currency: true, sandboxPayment: true } });
+      if (!draft) return null;
+      if (draft.sandboxPayment) return { payment: draft.sandboxPayment, created: false };
+      const payment = await tx.institutionSandboxPayment.create({ data: { draftId, amountMinor: draft.amountMinor, currency: draft.currency } });
+      await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.billing.sandbox_payment.create', targetType: 'institution_sandbox_payment', targetId: payment.id } });
+      return { payment, created: true };
+    }, { isolationLevel: 'Serializable' });
+    if (!result) { response.sendStatus(404); return; }
+    response.status(result.created ? 201 : 200).json({ mode: 'sandbox-only', payment: result.payment });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) { response.sendStatus(409); return; }
+    throw error;
+  }
+});
+
+centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment/simulate', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  if (!env.OMI_PAYMENT_SANDBOX_ENABLED) { response.sendStatus(404); return; }
+  const ids = z.object({ institutionId: z.string().uuid(), draftId: z.string().uuid() }).safeParse(request.params);
+  const input = z.object({ outcome: z.enum(paymentOutcomes) }).strict().safeParse(request.body);
+  if (!ids.success || !input.success) { response.sendStatus(400); return; }
+  const { institutionId, draftId } = ids.data;
+  const payment = await identityPrisma.institutionSandboxPayment.findFirst({ where: { draftId, draft: { institutionId } } });
+  if (!payment || payment.currency !== 'EUR') { response.sendStatus(404); return; }
+  const envelope = sandboxPaymentAdapter.simulate({ paymentId: payment.id, amountMinor: payment.amountMinor, currency: 'EUR', outcome: input.data.outcome });
+  const verified = sandboxPaymentAdapter.verify(envelope);
+  if (!verified) { response.sendStatus(500); return; }
+  try {
+    const result = await applySandboxPaymentEvent({ actorUserId, institutionId, draftId, event: verified });
+    if (result === 'missing') { response.sendStatus(404); return; }
+    if (result === 'conflict') { response.sendStatus(409); return; }
+    response.json({ mode: 'sandbox-only', result });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) { response.sendStatus(409); return; }
     throw error;
   }
 });

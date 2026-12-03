@@ -504,7 +504,32 @@ model InstitutionBillingDraft {
   catalogueVersion String @map("catalogue_version") @db.VarChar(32)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  sandboxPayment InstitutionSandboxPayment?
   @@unique([institutionId, planCode, billingInterval, periodStart, catalogueVersion], map: "institution_billing_drafts_scope_key")
   @@index([institutionId, createdAt])
   @@map("institution_billing_drafts")
+}
+
+model InstitutionSandboxPayment {
+  id String @id @default(uuid()) @db.Uuid
+  draftId String @unique @map("draft_id") @db.Uuid
+  status String @default("pending") @db.VarChar(16)
+  amountMinor Int @map("amount_minor")
+  currency String @db.VarChar(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  draft InstitutionBillingDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  events InstitutionSandboxPaymentEvent[]
+  @@map("institution_sandbox_payments")
+}
+
+model InstitutionSandboxPaymentEvent {
+  id String @id @db.VarChar(100)
+  paymentId String @map("payment_id") @db.Uuid
+  outcome String @db.VarChar(16)
+  fingerprint String @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  payment InstitutionSandboxPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  @@index([paymentId, createdAt])
+  @@map("institution_sandbox_payment_events")
 }
