@@ -28,6 +28,9 @@ const en = {
   stats: 'Reported sampled maximum: {max}%; threshold: {limit}%; samples above: {above} / {total}.',
   scope: 'Imported advisory evidence: 96 DPI, MediaBox including marks. Black on a plate means solid ink; white on the mask means above threshold. Hashes check consistency, not renderer authenticity. Not a calibrated contract proof or a PDF/X validation.',
   spots: 'ICC composite unavailable because spot inks were reported or detected. Process plates and TAC do not include spot coverage.',
+  spotPlate: "Spot plate",
+  spotCount: "Individual renderer-named spot plates: {count}. Process TAC excludes these plates.",
+  noSpotImages: "No individual spot images in this proof. A document-wide spot declaration does not establish a plate on this page.",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -60,6 +63,9 @@ const hu: Copy = {
   stats: 'Jelentett mintavételi maximum: {max}%; határérték: {limit}%; felette: {above} / {total} minta.',
   scope: 'Importált tájékoztató eredmény: 96 DPI, MediaBox a nyomdai jelekkel. A lemezen fekete = tömör festék, a maszkon fehér = határérték felett. A hash az adatok összetartozását, nem a renderelő hitelességét ellenőrzi. Nem kalibrált próbanyomat vagy PDF/X-validálás.',
   spots: 'A direktfestékek miatt az ICC-kompozit nem érhető el. A processzlemezek és a festékösszeg nem tartalmazzák a direktfesték-terhelést.',
+  spotPlate: "Direktfesték-lemez",
+  spotCount: "Egyedi, renderelő által azonosított direktfesték-lemezek: {count}. A processzfesték-összeg ezeket nem tartalmazza.",
+  noSpotImages: "Ebben a próbacsomagban nincs egyedi direktfesték-kép. A dokumentumszintű deklaráció nem igazolja, hogy ezen az oldalon van ilyen lemez.",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -91,5 +97,8 @@ const de: Copy = {
   stats: 'Gemeldetes Stichprobenmaximum: {max}%; Grenzwert: {limit}%; darüber: {above} / {total} Stichproben.',
   scope: 'Importierte Hinweise: 96 DPI, MediaBox mit Druckmarken. Schwarz im Auszug bedeutet Vollton; Weiß in der Maske bedeutet Grenzwertüberschreitung. Prüfsummen belegen Konsistenz, keine Renderer-Authentizität. Kein kalibrierter Kontraktproof und keine PDF/X-Prüfung.',
   spots: 'ICC-Komposit wegen gemeldeter oder erkannter Sonderfarben nicht verfügbar. Prozessauszüge und Farbauftrag enthalten keine Sonderfarbdeckung.',
+  spotPlate: "Sonderfarbauszug",
+  spotCount: "Einzelne vom Renderer benannte Sonderfarbauszüge: {count}. Der Prozessfarbauftrag schließt diese aus.",
+  noSpotImages: "Keine einzelnen Sonderfarbbilder in diesem Proof. Eine dokumentweite Sonderfarbangabe belegt keinen Auszug auf dieser Seite.",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
