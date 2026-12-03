@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -455,4 +456,72 @@ test('independent validation evidence is displayed and inconsistent reports cann
   await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
   await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
   expect(await savedState(page)).toBe(original);
+});
+
+
+function twoPixelPlate(first:number,second:number) {
+  function chunk(name:string,data:Buffer) {
+    const bytes=Buffer.alloc(12+data.length);
+    bytes.writeUInt32BE(data.length); bytes.write(name,4,'ascii'); data.copy(bytes,8);
+    let crc=0xffffffff;
+    for(const byte of bytes.subarray(4,8+data.length)) {
+      crc^=byte;
+      for(let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    bytes.writeUInt32BE((crc^0xffffffff)>>>0,8+data.length);
+    return bytes;
+  }
+  const header=Buffer.alloc(13); header.writeUInt32BE(2); header.writeUInt32BE(1,4); header[8]=8;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),
+    chunk('IDAT',deflateSync(Buffer.from([0,first,second]))),chunk('IEND',Buffer.alloc(0))]);
+}
+test('local process inspector toggles plate display without changing measured TAC or exporting again', async ({page})=>{
+  const {group}=await openPanel(page);
+  let renders=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    await route.fulfill({json:reply(route.request().postDataJSON().settings)});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.getByText('Color separations and ICC proof',{exact:true}).click();
+  const files=[
+    {name:'cyan.png',buffer:twoPixelPlate(0,255)},
+    ...['magenta.png','yellow.png','black.png'].map(name=>({name,buffer:twoPixelPlate(255,0)})),
+    {name:'process-tac.png',buffer:twoPixelPlate(64,191)},
+    {name:'process-over-limit.png',buffer:twoPixelPlate(0,255)},
+  ];
+  const report={protocol:'omi-press-proof-pilot/1',scope:'advisory-rendered-process-plates',
+    pdfSha256:createHash('sha256').update(previewPdf()).digest('hex'),iccSha256:'a'.repeat(64),
+    page:1,dpi:96,width:2,height:1,pixelCount:2,reportedDocumentSpotCount:1,additionalSeparationCount:0,
+    rgbProof:'not-run-spot-inks',processTacMaximumPercent:300,processTacThresholdPercent:250,pixelsAboveThreshold:1,
+    artifacts:Object.fromEntries(files.map(file=>[file.name,createHash('sha256').update(file.buffer).digest('hex')]))};
+  await dialog.getByLabel('Import local proof files',{exact:true}).setInputFiles([
+    ...files.map(file=>({...file,mimeType:'image/png'})),
+    {name:'proof-report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(report))},
+  ]);
+  await dialog.getByLabel('Proof view',{exact:true}).selectOption('process-inspector');
+  const inspector=dialog.getByRole('region',{name:'Process plate inspector',exact:true});
+  const composite=inspector.locator('canvas');
+  const reading=inspector.getByTestId('press-process-reading');
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  await expect(reading).toContainText('Total process TAC: 300%');
+  await expect(reading).toContainText('Above threshold');
+  await inspector.getByRole('button',{name:'No plates',exact:true}).click();
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  expect(await composite.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,2,1).data))).toEqual([255,255,255,255,255,255,255,255]);
+  await expect(reading).toContainText('Total process TAC: 300%');
+  await inspector.getByLabel('Sample X coordinate',{exact:true}).fill('0');
+  await expect(reading).toContainText('Total process TAC: 100%');
+  await expect(reading).toContainText('At or below threshold');
+  await inspector.getByRole('button',{name:'All plates',exact:true}).click();
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  expect(await composite.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,2,1).data))).toEqual([0,255,255,255,0,0,0,255]);
+  await dialog.getByRole('combobox',{name:'PDF zoom',exact:true}).selectOption('2');
+  await expect(reading).toContainText('Total process TAC: 100%');
+  await dialog.getByRole('button',{name:'Next page',exact:true}).click();
+  await expect(inspector).toHaveCount(0);
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered-page','2');
+  expect(renders).toBe(1);
 });
