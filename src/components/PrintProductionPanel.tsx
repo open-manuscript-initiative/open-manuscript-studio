@@ -357,7 +357,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         <p>{gamutCopy.gamutScope}</p>
         {review.result.report.sourceGamut.status==='unavailable' ? <p>{gamutCopy.gamutUnavailable}</p> : (()=>{
           const g=review.result.report.sourceGamut;
-          if(g.status!=='scanned') return null;
+          if(g?.status!=='scanned') return null;
           return <>
             <p>{gamutCopy.gamutAlarm}: {g.colors.filter(color=>color.alarm).length} / {g.colors.length} · {gamutCopy.gamutSkipped}: {g.skippedRgbDeclarations}</p>
             {!g.colors.length && <p>{gamutCopy.gamutNoColors}</p>}
