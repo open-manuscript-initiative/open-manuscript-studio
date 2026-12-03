@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError, PressStageError } from '../security/pdfWorkerTransport.js';
 
 test('isolated worker socket configuration is opt-in and fails closed when required', () => {
   assert.equal(configuredPdfWorkerSocket({}), null);
@@ -226,4 +226,20 @@ test('deployed worker exposes only its loaded press contract and accepts matchin
   assert.equal(executions, 0);
   assert.equal((await dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000)).toString(), 'synthetic');
   assert.equal(executions, 1);
+});
+
+test('press stage errors traverse the socket without leaking internal causes', async t => {
+  if (process.platform === 'win32') return t.skip('Unix socket required');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-stage-error-'));
+  const socket = join(directory, 'worker.sock');
+  let error: Error = new PressStageError('PRESS_ICC_FAILED', new Error('/private/path secret'));
+  const server = createPdfWorkerServer(async () => { throw error; });
+  await new Promise<void>(resolve => { server.listen(socket, resolve); });
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => { server.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
+  const call = () => dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000);
+  await assert.rejects(call(), e => e instanceof PdfWorkerHttpError && e.status === 422 &&
+    e.pressFailureCode === 'PRESS_ICC_FAILED' && !e.message.includes('secret'));
+  error = new Error('PRESS_ICC_FAILED /private/path');
+  await assert.rejects(call(), e => e instanceof PdfWorkerHttpError && e.status === 422 &&
+    e.pressFailureCode === undefined && !e.message.includes('private'));
 });
