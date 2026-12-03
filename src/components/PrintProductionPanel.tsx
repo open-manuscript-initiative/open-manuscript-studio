@@ -39,6 +39,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   const marks = settings.marks ?? defaultPrintControlMarks();
   const screening = settings.screening ?? printScreeningForMethod('printer-default');
   const [error, setError] = useState('');
+  const [gamutPage,setGamutPage] = useState('1');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [Viewer, setViewer] = useState<PressViewer | null>(null);
   const [viewerLoadFailed, setViewerLoadFailed] = useState(false);
@@ -106,6 +107,8 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   }
   async function previewPress() {
     if (disabled || busy || generation.current.controller || generation.current.finalizer) return;
+    const requestedGamutPage=Number(gamutPage);
+    if(!/^\d+$/.test(gamutPage)||!Number.isInteger(requestedGamutPage)||requestedGamutPage<1||requestedGamutPage>2000){setError(gamutCopy.gamutPageInvalid);return;}
     try { validatePrintProductionSettings(settings); } catch { setError(c.invalid); return; }
     if (![size.width,size.height].every(n => Number.isFinite(n) && n >= 20 && n <= 1200)) { setError(c.invalid); return; }
     // Flush existing author edits before capturing the source. Draft press settings
@@ -128,7 +131,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       const html = await buildPressHtml(candidate, profile, settings);
       if (ticket !== generation.current.ticket || controller.signal.aborted || context !== sourceContext(source)) throw new Error(c.stale);
       setPhase('worker');
-      const result = await requestPressPackage(html, settings, controller.signal);
+      const result = await requestPressPackage(html, settings, controller.signal, requestedGamutPage);
       if (ticket !== generation.current.ticket || sourceKey !== pressPreviewSourceKey(useStudioStore.getState().manuscript) || context !== sourceContext(source)) throw new Error(c.stale);
       setReview({ source, sourceKey, context, candidate, html, result }); setPhase('ready');
     } catch (e) {
@@ -299,6 +302,9 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       change({ ...settings, inks: [...settings.inks, { name, sourceRgb: color, kind: 'process', cmyk: rgbToCmykApproximation(color), overprint: false }] });
     }}>{c.add}</button>
     <p className="studio-settings-hint">{c.validation}</p>
+    <label>{gamutCopy.gamutPageSelect}<input type="number" min={1} max={2000} step={1} value={gamutPage} disabled={busy||disabled||dialogOpen}
+      onChange={event=>{setGamutPage(event.currentTarget.value);setError('');}} /></label>
+    <p className="studio-settings-hint">{gamutCopy.gamutPageHelp}</p>
     {error && !dialogOpen && <p role="alert">{error}</p>}
     <button type="button" className="studio-menu-primary-action" onClick={() => void previewPress()}>{busy ? c.preparing : c.previewAction}</button>
     {dialogOpen && <PrintProductionPreviewDialog title={c.reviewTitle} closeLabel={c.closePreview} onClose={closePreview} closeDisabled={Boolean(generation.current.finalizer)}>
@@ -391,7 +397,8 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       {review.result.report.sourceGamutMap && <details>
         <summary>{gamutCopy.gamutMapTitle}</summary>
         {review.result.sourceGamutMapPreview ? <PressSourceGamutMap preview={review.result.sourceGamutMapPreview} locale={locale}/> :
-          <p>{gamutCopy.gamutUnavailable}</p>}
+          <p>{gamutCopy.gamutUnavailable} · {gamutCopy.gamutMapPage}: {gamutPage}</p>}
+        <p>{gamutCopy.gamutPageHelp}</p>
       </details>}
       <details><summary>{c.pageGeometry}</summary><div className="print-production-table-wrap"><table>
         <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>
