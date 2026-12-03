@@ -5,7 +5,8 @@ import {
   frameStyle, frameDisplayText, getFrameLayout, linkFrames, RECTANGLE_POINTS, removeFrame, reorderFrameLayer, unlinkFrames, validateFrameLayout,
   type PublicationFrame, type PublicationFrameLayout,
 } from '../src/model/publicationFrames.ts';
-import { collectFrameLayoutIssues, frameEnvelopeOutsidePage, summarizeLayoutIssues } from '../src/model/publicationLayoutDiagnostics.ts';
+import { collectFrameLayoutIssues, frameEnvelopeOutsidePage, summarizeLayoutIssues, collectFrameImageIssues, estimateFrameImageDpi } from '../src/model/publicationLayoutDiagnostics.ts';
+import { inspectFrameImage, type FrameImageEvidence } from '../src/services/frameImagePreflight.ts';
 import { renderFrameDocument } from '../src/services/publicationFrameRendering.ts';
 import { serializeOmiJson } from '../src/services/exportOmi.ts';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
@@ -245,4 +246,43 @@ test('unplaced text has no invented frame or page location', () => {
   assert.equal(issue?.severity, 'error');
   assert.equal(issue?.frameId, undefined);
   assert.equal(issue?.pageIndex, undefined);
+});
+
+
+test('original raster header evidence is independent of preview dimensions and rejects missing local assets', async () => {
+  const png = Buffer.alloc(24);
+  png.set([137,80,78,71,13,10,26,10],0);
+  png.writeUInt32BE(13,8); png.write('IHDR',12);
+  png.writeUInt32BE(1200,16); png.writeUInt32BE(600,20);
+  const image = { kind: 'image' as const, mediaType: 'image/png', alt: '', src: 'data:image/png;base64,' + png.toString('base64'), width: 10, height: 10 };
+  assert.deepEqual(await inspectFrameImage('doc',image), { status: 'measured', pixels: { width: 1200, height: 600 }, orientationUncertain: true });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, assetId: 'original' }, async (doc,id) => {
+    assert.equal(doc,'doc'); assert.equal(id,'original'); return png;
+  }), { status: 'measured', pixels: { width: 1200, height: 600 }, orientationUncertain: true });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, assetId: 'original' }, async () => undefined), { status: 'missing' });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, assetId: 'original' }, async () => { throw new Error('unavailable'); }), { status: 'unavailable' });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, src: 'https://example.invalid/image.png' }), { status: 'unmeasured' });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, src: '' }), { status: 'missing' });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, mediaType: 'image/jpeg' }), { status: 'unmeasured' });
+  assert.deepEqual(await inspectFrameImage('doc', { ...image, mediaType: 'image/svg+xml', src: 'data:image/svg+xml,%3Csvg%2F%3E' }), { status: 'vector' });
+});
+
+test('frame image DPI follows contain geometry, nonuniform scaling and conservative orientation', () => {
+  const imageFrame: PublicationFrame = { ...frame('image','story-a'), kind: 'graphic', storyId: undefined, sourceBlockId: 'source', widthMm: 101.6, heightMm: 50.8 };
+  const pixels = {width:1200,height:600};
+  assert.ok(Math.abs(estimateFrameImageDpi(imageFrame,pixels)! - 300) < 1e-8);
+  assert.ok(Math.abs(estimateFrameImageDpi({...imageFrame, rotation: 90},pixels)! - 300) < 1e-8);
+  assert.ok(Math.abs(estimateFrameImageDpi({...imageFrame, heightMm: 101.6},pixels,true)! - 300) < 1e-8);
+  const stretched = { ...imageFrame, graphicTransform: { widthMm: 203.2, heightMm: 50.8,
+    intrinsicWidthMm: 101.6, intrinsicHeightMm: 50.8, offsetXMm: 0, offsetYMm: 0, rotation: 0, keepAspectRatio: false } };
+  assert.ok(Math.abs(estimateFrameImageDpi(stretched,pixels)! - 150) < 1e-8);
+  const layout = { ...fixture(), frames: [stretched] };
+  const copy = {imageMissing:'missing',imageUnmeasured:'unknown',imageLowDpi:'{dpi} of {min}'};
+  const measured = new Map<string,FrameImageEvidence>([['source',{status:'measured',pixels,orientationUncertain:false}]]);
+  assert.equal(collectFrameImageIssues(layout,measured,200,new Set(),copy)[0]?.code,'image-low-dpi');
+  assert.equal(collectFrameImageIssues(layout,measured,100,new Set(),copy).length,0);
+  assert.equal(collectFrameImageIssues(layout,measured,null,new Set(),copy).length,0);
+  assert.equal(collectFrameImageIssues(layout,measured,200,new Set(['source']),copy)[0]?.code,'image-unmeasured');
+  assert.equal(collectFrameImageIssues(layout,new Map([['source',{status:'missing'}]]),null,new Set(),copy)[0]?.code,'image-source-missing');
+  assert.equal(collectFrameImageIssues(layout,new Map([['source',{status:'vector'}]]),200,new Set(),copy).length,0);
 });
