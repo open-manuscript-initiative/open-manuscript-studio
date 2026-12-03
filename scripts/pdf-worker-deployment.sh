@@ -55,17 +55,17 @@ smoke() {
   local dir="$1"
   # Use a fixed synthetic HTML source, never a manuscript. The real socket
   # and executor are exercised under the configured systemd sandbox.
-  printf '%s' '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:20mm}</style></head><body><p>OMI synthetic worker deployment probe</p></body></html>' > "$dir/probe.html"
+  printf '%s' '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:20mm}</style></head><body><p>OMI synthetic worker deployment probe</p></body></html>' > "$dir/probe.html" || return 1
   curl --fail --silent --show-error --max-time 150 --max-filesize 1048576 \
     --unix-socket /run/omi-pdf-worker.sock \
     -H 'Content-Type: application/octet-stream' -H 'x-omi-pdf-user: operator-deploy-probe' \
-    --data-binary "@$dir/probe.html" http://localhost/v1/render -o "$dir/probe.pdf"
-  [[ "$(head -c 5 "$dir/probe.pdf")" == '%PDF-' ]]
+    --data-binary "@$dir/probe.html" http://localhost/v1/render -o "$dir/probe.pdf" || return 1
+  [[ "$(head -c 5 "$dir/probe.pdf")" == '%PDF-' ]] || return 1
   curl --fail --silent --show-error --max-time 120 --max-filesize 1048576 \
     --unix-socket /run/omi-pdf-worker.sock \
     -H 'Content-Type: application/octet-stream' -H 'x-omi-pdf-user: operator-deploy-probe' \
-    --data-binary "@$dir/probe.pdf" http://localhost/v1/import -o "$dir/probe-layout.html"
-  grep -Fq 'OMI' "$dir/probe-layout.html"
+    --data-binary "@$dir/probe.pdf" http://localhost/v1/import -o "$dir/probe-layout.html" || return 1
+  grep -Fq 'OMI' "$dir/probe-layout.html" || return 1
   systemctl is-active --quiet omi-pdf-worker.service
 }
 activate() (
