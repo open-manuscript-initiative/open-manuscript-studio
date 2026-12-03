@@ -80,7 +80,7 @@ activate() {
     trusted "$target/$file"
     [[ -f "$source/$file" && -s "$source/$file" && -f "$target/$file" && -s "$target/$file" ]] || die 'Missing regular module.'
     # Syntax check only. Never import or execute candidate JS as root.
-    /opt/plesk/node/24/bin/node --check "$source/$file"
+    env -u NODE_OPTIONS -u NODE_PATH /opt/plesk/node/24/bin/node --check "$source/$file"
   done
   exec 9>/run/omi-pdf-worker-deploy.lock
   flock -n 9 || die 'Another activation is running.'
@@ -106,15 +106,17 @@ activate() {
     if [[ "$rc" != 0 ]]; then
       echo 'Activation failed; restoring previous module set.' >&2
       systemctl stop omi-pdf-worker.socket omi-pdf-worker.service || restore_failed=1
-      for file in "${files[@]}"; do
-        install -o root -g root -m 0644 "$backup/$file" "$target/$file" || restore_failed=1
-      done
+      if [[ "$restore_failed" == 0 ]]; then
+        for file in "${files[@]}"; do
+          install -o root -g root -m 0644 "$backup/$file" "$target/$file" || restore_failed=1
+        done
+      fi
       if [[ "$restore_failed" == 0 ]]; then
         systemctl start omi-pdf-worker.socket && systemctl start omi-pdf-worker.service && smoke "$probe" || restore_failed=1
       fi
       if [[ "$restore_failed" != 0 ]]; then
         systemctl stop omi-pdf-worker.socket omi-pdf-worker.service
-        echo "ROLLBACK FAILED; worker disabled pending manual recovery. Backup: $backup" >&2
+        echo "ROLLBACK FAILED; worker stop requested; verify service state before manual recovery. Backup: $backup" >&2
       else
         echo "Previous modules restored and render/import smoke passed. Backup: $backup" >&2
       fi
