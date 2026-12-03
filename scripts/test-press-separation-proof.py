@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic proof evidence; no manuscript or live worker is contacted."""
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -192,6 +193,44 @@ class ProofTests(unittest.TestCase):
             rotated = proof.trace_overprint_paint(path, 1)
             self.assertEqual(rotated["activePaints"], 5)
             self.assertTrue(all("fillHull" not in entry for entry in rotated["records"]))
+
+    def test_littlecms_source_gamut_flags_and_hash_binding(self):
+        icc = PROFILE.read_bytes()
+        colors = [(65535,0,0), (0,65535,0), (0,0,65535), (32768,32768,32768), (65535,65535,65535)]
+        flags, version = proof.gamut_flags(colors, icc)
+        self.assertEqual(flags, [True, True, True, False, False])
+        self.assertGreaterEqual(version, 2000)
+        self.assertEqual(proof.gamut_flags([], icc)[0], [])
+        with self.assertRaises(ValueError):
+            proof.gamut_flags([(65536,0,0)], icc)
+        with tempfile.TemporaryDirectory() as root:
+            directory = pathlib.Path(root)
+            source = directory / "input.pdf"
+            specimen(source, icc)
+            original = proof.sha(source.read_bytes())
+            (directory / "output.icc").write_bytes(icc)
+            mapping = {"sourceGamutPalette": [{"rgb16": list(rgb), "declarations": i+1}
+                                               for i, rgb in enumerate(colors)],
+                       "sourceGamutSkipped": 2}
+            (directory / "mapping.json").write_text(json.dumps(mapping))
+            out = directory / "gamut.json"
+            with self.assertRaises(ValueError):
+                proof.run_source_gamut(source, out, "0"*64, proof.sha(icc))
+            with self.assertRaises(ValueError):
+                proof.run_source_gamut(source, out, original, "0"*64)
+            self.assertFalse(out.exists())
+            report = proof.run_source_gamut(source, out, original, proof.sha(icc))
+            self.assertEqual(report["status"], "scanned")
+            self.assertEqual([entry["alarm"] for entry in report["colors"]], flags)
+            self.assertEqual(report["skippedRgbDeclarations"], 2)
+            self.assertEqual(proof.sha(source.read_bytes()), original)
+            self.assertEqual(json.loads(out.read_text()), report)
+            with self.assertRaises(FileExistsError):
+                proof.run_source_gamut(source, out, original, proof.sha(icc))
+            mapping["sourceGamutPalette"].append(mapping["sourceGamutPalette"][0])
+            (directory / "mapping.json").write_text(json.dumps(mapping))
+            with self.assertRaises(ValueError):
+                proof.run_source_gamut(source, directory / "bad.json", original, proof.sha(icc))
 
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
