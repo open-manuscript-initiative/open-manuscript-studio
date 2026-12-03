@@ -180,3 +180,29 @@ The browser's proof importer and actual device rendering remain separate
 acceptance tasks. The default probe without --monitor is unchanged.
 The CI self-test exercises the new evidence path and malformed/truncated
 bundles without contacting the deployed worker.
+
+
+### Automated monitor ICC transport qualification in CI
+
+The independent preflight workflow's Ubuntu installation job also
+runs `server/scripts/test-press-monitor-worker-real.mjs` as an
+unprivileged user. It opens a temporary private AF_UNIX socket with
+the actual Node worker handler, uses the installed fixed Python
+launcher and Ghostscript/LittleCMS, and passes the binary response
+through the same client monitor importer used by Studio. No mock
+renderer, physical display or production credentials are involved.
+A generated sRGB display profile and synthetic one-page CMYK PDF are
+used. The test checks opt-in refusal, wrong PDF/ICC binding, rejected
+printer-class ICC as monitor profile, nonexistent physical page,
+correct proof geometry and exact embedded ICC via the client importer,
+truncated response rejection, repeat success after failure, and
+temporary work-directory cleanup. The Python suite separately checks
+reference pixel values for both rendering intents.
+
+The hosted CI process is not the deployed systemd sandbox. Its result
+does not certify actual display calibration, color fidelity on a
+physical monitor, a production ICC profile, or the real deployment's
+isolation and limits. Retain the staging socket and browser acceptance
+steps above. Physical display verification requires the correct
+monitor profile, controlled viewing conditions and a suitable color
+measurement instrument.
