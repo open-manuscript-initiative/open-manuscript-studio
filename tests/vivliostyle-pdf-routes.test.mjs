@@ -259,6 +259,8 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
     const previous = process.env.PRINT_PROOF_ENABLED;
     const previousComparison = process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
     const previousMonitor=process.env.PRINT_MONITOR_PROOF_ENABLED;
+    const previousMap=process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED;
+    const previousNav=process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED;
     const pdf = Buffer.from('%PDF-1.7\n%%EOF\n');
     const metadata = { protocol: 'omi-press-proof-request/1', pdfSha256: createHash('sha256').update(pdf).digest('hex'),
       iccSha256: 'a'.repeat(64), page: 1, pageCount: 2, spotCount: 0, threshold: 300 };
@@ -323,7 +325,22 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
       assert.equal(monitorResponse.status,200);
       assert.deepEqual(pageInspectionCalls.at(-1).input,monitorBody);
       await monitorResponse.arrayBuffer();
+      const sourceBody=envelope({mode:'source-gamut-map',page:2,pageCount:2000,threshold:0});
+      delete process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED;
+      process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED='true';
+      const beforeNav=pageInspectionCalls.length;
+      assert.equal((await post(sourceBody)).status,503);
+      assert.equal(pageInspectionCalls.length,beforeNav);
+      process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED='true';
+      assert.equal((await post(envelope({mode:'source-gamut-map',pageCount:2,threshold:0}))).status,400);
+      assert.equal(pageInspectionCalls.length,beforeNav);
+      const sourceResponse=await post(sourceBody);
+      assert.equal(sourceResponse.status,200);
+      assert.deepEqual(pageInspectionCalls.at(-1).input,sourceBody);
+      await sourceResponse.arrayBuffer();
     } finally {
+      if(previousMap===undefined)delete process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED;else process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED=previousMap;
+      if(previousNav===undefined)delete process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED;else process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED=previousNav;
       if(previousMonitor===undefined)delete process.env.PRINT_MONITOR_PROOF_ENABLED;
       else process.env.PRINT_MONITOR_PROOF_ENABLED=previousMonitor;
       if(previousComparison===undefined) delete process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
