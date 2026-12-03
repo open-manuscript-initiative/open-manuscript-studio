@@ -1052,3 +1052,47 @@ Before production activation, verify the helper and approved profiles
 on staging, including the synthetic saturated/neutral palette fixture,
 source palette extraction, deadline behavior and resource use. This
 does not add an external network connection, endpoint, or root runtime.
+
+
+### Bounded source image gamut sampling
+
+The optional source gamut stage also inspects RGB Image XObject
+resource references in the original preconversion PDF. It visits page
+resources and nested Forms; the records are not a census of visible
+placements. A reused or unpainted resource may be listed, and inline
+images, patterns, shading and annotation appearances are not scanned.
+Page numbers refer to the original source PDF. Resource ordinals are
+diagnostic references, not PDF object IDs or positions on a page.
+
+The supported pilot accepts unmasked, eight-bit DeviceRGB (assumed
+sRGB, without DefaultRGB override) or ICCBased RGB images with a
+readable three-channel embedded ICC profile and no custom Range.
+Unfiltered and single Flate streams without DecodeParms, and
+unambiguous RGB JPEG/DCT streams without DecodeParms, are supported.
+PNG predictor streams, other color spaces, custom Decode arrays,
+alpha/masks, unusual filters and unsupported profiles are skipped.
+PDF color-space declarations determine the source profile; JPEG
+metadata is not substituted for them. The embedded ICC is used
+directly as the LittleCMS input profile and its SHA-256 is recorded.
+The destination remains the approved CMYK printer profile, with the
+same relative-colorimetric two-sentinel gamut-alarm transform.
+
+For each eligible image, at most 256 evenly spaced original pixel
+samples are evaluated, without averaging or resizing; small images
+are sampled in full. Limits: 32 sampled references, 128 examined
+references, four million pixels per image, eight million pixels
+charged across attempted decodes, 512 resource visits, 12 form levels
+and a six-second cooperative scan budget inside the existing
+15-second hard stage timeout. Raw Flate output is bounded directly.
+Skipped counts and truncation are explicit, and structural failures
+may report unavailable. Neither a zero-alarm sample nor an empty
+record list proves that all source images are printable.
+
+The press review displays source page, reference ordinal, dimensions,
+assumed or embedded profile, sample and alarm counts and the ratio
+among samples. It does not claim percentage of visible page or image
+area. Evidence is included in the hash-bound source gamut JSON report;
+older palette-only reports remain usable. No change to the original
+source, delivery PDF or API is required, and the same opt-in worker
+flag applies. Verify the updated helper and actual RGB/JPEG/ICCBased
+fixtures in CI and staging before enabling in production.
