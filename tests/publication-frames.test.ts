@@ -5,6 +5,7 @@ import {
   frameStyle, frameDisplayText, getFrameLayout, linkFrames, RECTANGLE_POINTS, removeFrame, reorderFrameLayer, unlinkFrames, validateFrameLayout,
   type PublicationFrame, type PublicationFrameLayout,
 } from '../src/model/publicationFrames.ts';
+import { collectFrameLayoutIssues, frameEnvelopeOutsidePage, summarizeLayoutIssues } from '../src/model/publicationLayoutDiagnostics.ts';
 import { renderFrameDocument } from '../src/services/publicationFrameRendering.ts';
 import { serializeOmiJson } from '../src/services/exportOmi.ts';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
@@ -210,4 +211,38 @@ test('centered and right-aligned hyphenated lines include the printed hyphen in 
     assert.ok(lines.some((line) => line.hyphenated));
     for (const line of lines) assert.ok(line.x + measure(frameLineDisplayText(line)) <= 12 + .00001);
   }
+});
+
+
+test('live preflight uses measured story tails and identifies missing graphics and rotated frame envelopes', () => {
+  const layout = fixture();
+  layout.frames.push({ ...frame('graphic', 'story-a'), kind: 'graphic', storyId: undefined, sourceBlockId: 'missing', xMm: 145 });
+  const result = collectFrameLayoutIssues(layout, flowFrameStories(layout, measure), new Set(), {
+    overflow: 'overflow', missingGraphic: 'missing', outsidePage: 'outside',
+  });
+  assert.ok(result.some(issue => issue.code === 'story-overflow' && issue.severity === 'error' && issue.frameId === 'a' && issue.pageIndex === 0));
+  assert.ok(result.some(issue => issue.code === 'missing-graphic' && issue.frameId === 'graphic' && issue.severity === 'error'));
+  assert.ok(result.some(issue => issue.code === 'frame-outside-page' && issue.frameId === 'graphic' && issue.severity === 'warning'));
+  const repaired = { ...layout, frames: layout.frames.map(item => item.id === 'graphic' ? { ...item, xMm: 20 } : item) };
+  assert.ok(!collectFrameLayoutIssues(repaired, flowFrameStories(repaired, measure), new Set(['missing']), {
+    overflow: 'overflow', missingGraphic: 'missing', outsidePage: 'outside',
+  }).some(issue => issue.frameId === 'graphic'));
+  assert.equal(frameEnvelopeOutsidePage({ ...frame('rotated', 'story-a'), xMm: 1, yMm: 1, widthMm: 20, heightMm: 20, rotation: 45 }, 150, 240), true);
+  assert.equal(frameEnvelopeOutsidePage({ ...frame('edge', 'story-a'), xMm: 0, yMm: 0, widthMm: 150, heightMm: 240 }, 150, 240), false);
+  assert.deepEqual(summarizeLayoutIssues([
+    { id: 'legacy', message: 'legacy warning' },
+    { id: 'error', message: 'error', severity: 'error' },
+    { id: 'info', message: 'info', severity: 'info' },
+  ]), { error: 1, warning: 1, info: 1 });
+});
+
+test('unplaced text has no invented frame or page location', () => {
+  const layout = fixture();
+  layout.frames = layout.frames.filter(item => item.storyId !== 'story-a');
+  const issue = collectFrameLayoutIssues(layout, flowFrameStories(layout, measure), new Set(), {
+    overflow: 'overflow', missingGraphic: 'missing', outsidePage: 'outside',
+  }).find(item => item.storyId === 'story-a');
+  assert.equal(issue?.severity, 'error');
+  assert.equal(issue?.frameId, undefined);
+  assert.equal(issue?.pageIndex, undefined);
 });
