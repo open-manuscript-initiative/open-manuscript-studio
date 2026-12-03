@@ -841,3 +841,30 @@ to process TAC and are not compared to the printer's CMYK threshold.
 The approximate process composite still excludes spot appearance;
 switching process visibility cannot change either measurement. No new
 server request or PDF export occurs.
+
+
+### Rendered plate overlap diagnostics
+
+The process inspector offers an optional **Rendered ink overlap** mode.
+Select two distinct available process or spot plates. At each original
+96 DPI raster coordinate the diagnostic classifies coverage as first
+only, second only, both or neither, using the same inclusive minimum
+raw ink sample on each plate. The initial minimum is one 8-bit step
+(approximately 0.39%); other selectable thresholds are exact multiples
+of that step. The four counts and percentages refer to the entire
+sampled MediaBox, including print marks. The diagnostic palette is
+unrelated to actual ink appearance. Unknown or unreadable plates cannot
+be selected as evidence. The point readout continues to use the original
+process/spot samples regardless of diagnostic mode or threshold.
+
+The map observes final rendered co-coverage. It cannot infer individual
+PDF object paint order, an ExtGState overprint operator, knockout groups,
+trapping or registration correctness. A lack of overlap alone does not
+prove knockout. A synthetic PDF regression includes the same cyan
+background with magenta objects using explicit /OP, /op and /OPM
+graphics states: the original cyan separation remains below the
+overprinting object but disappears below the knockout object. This tests
+the renderer on that controlled fixture, not every PDF transparency case.
+The mode neither edits the PDF nor rerenders it with changed overprint
+settings. Paired rendering with explicit alternate graphics states and
+object-level overprint provenance remain separate future work.
