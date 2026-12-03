@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
+import PressProcessInspector from './PressProcessInspector';
 import { requestAutomaticPressProof } from '../services/pressProofRequest';
 import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName } from '../services/pressProofImport';
 
@@ -22,7 +23,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   const [completed, setCompleted] = useState<{ document: pdfjs.PDFDocumentProxy; page: number; width: number; zoom: number } | null>(null);
   const [error, setError] = useState('');
   const [proof, setProof] = useState<{ source: Blob; data: ImportedPressProof } | null>(null);
-  const [proofMode, setProofMode] = useState<'pdf' | ProofImageName>('pdf');
+  const [proofMode, setProofMode] = useState<'pdf' | 'process-inspector' | ProofImageName>('pdf');
   const [proofError, setProofError] = useState(false);
   const [proofBusy, setProofBusy] = useState(false);
   const [automaticError, setAutomaticError] = useState(false);
@@ -30,7 +31,8 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   const proofRequest = useRef<AbortController | null>(null);
   const [imageUrl, setImageUrl] = useState<{ image: Blob; url: string } | null>(null);
   const currentProof = proof?.source === pdf && proof.data.page === page ? proof.data : null;
-  const proofImage = proofMode === 'pdf' ? undefined : currentProof?.images.get(proofMode);
+  const inspector = proofMode === 'process-inspector' ? currentProof : null;
+  const proofImage = proofMode === 'pdf' || proofMode === 'process-inspector' ? undefined : currentProof?.images.get(proofMode);
   const activeImageUrl = imageUrl?.image === proofImage ? imageUrl?.url : undefined;
   useEffect(() => {
     setProof(null); setProofMode('pdf'); setProofBusy(false); setProofError(false); setAutomaticError(false);
@@ -180,8 +182,9 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       {proof && <button type="button" onClick={() => { setProof(null); setProofMode('pdf'); setProofError(false); }}>{proofCopy.clear}</button>}
       {proof && !currentProof && <p>{proofCopy.otherPage.replace('{page}', String(proof.data.page))}</p>}
       {currentProof && <>
-        <label>{proofCopy.view}<select value={proofMode} onChange={event => setProofMode(event.target.value as 'pdf' | ProofImageName)}>
+        <label>{proofCopy.view}<select value={proofMode} onChange={event => setProofMode(event.target.value as 'pdf' | 'process-inspector' | ProofImageName)}>
           <option value="pdf">{proofCopy.pdf}</option>
+          <option value="process-inspector">{proofCopy.processInspector}</option>
           {[...currentProof.images.keys()].map(name => <option key={name} value={name}>{proofLabels[name]}</option>)}
         </select></label>
         <p>{proofCopy.stats.replace('{max}', currentProof.processTacMaximumPercent.toLocaleString(locale, { maximumFractionDigits: 2 }))
@@ -192,12 +195,13 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
         {currentProof.rgbProof !== 'rendered' && <p>{proofCopy.spots}</p>}
       </>}
     </details>}
-    {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage ? <p role="status">{c.loadingPdf}</p> : null}
-    <div ref={container} className="press-pdf-scroll" aria-busy={proofImage ? !activeImageUrl : !rendered && !error}>
+    {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage && !inspector ? <p role="status">{c.loadingPdf}</p> : null}
+    <div ref={container} className="press-pdf-scroll" aria-busy={inspector ? false : proofImage ? !activeImageUrl : !rendered && !error}>
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
         data-rendered={rendered ? 'true' : 'false'} data-rendered-page={rendered ? page : undefined}
-        data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
-      {activeImageUrl && proofMode !== 'pdf' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabels[proofMode]} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
+        data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage || inspector ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
+      {activeImageUrl && proofMode !== 'pdf' && proofMode !== 'process-inspector' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabels[proofMode]} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
+      {inspector && <PressProcessInspector proof={inspector} locale={locale} displayWidth={width * zoom} />}
     </div>
   </div>;
 }
