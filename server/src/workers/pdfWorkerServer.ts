@@ -91,10 +91,18 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
         : request.method === 'POST' && request.url === '/v1/slice' ? 'slice' : request.method === 'POST' && request.url === '/v1/page-text' ? 'page-text' : request.method === 'POST' && request.url === '/v1/epub-check' ? 'epub-check' : request.method === 'POST' && request.url === '/v1/press' ? 'press' : null;
     if (!kind) { response.writeHead(404).end(); return; }
 
-    if (kind === 'press' && request.headers['x-omi-press-capability'] !== undefined &&
-        request.headers['x-omi-press-capability'] !== PRESS_WORKER_CAPABILITY) {
-      response.writeHead(409, { 'cache-control': 'no-store' }).end('Incompatible press worker contract.');
-      return;
+    if (kind === 'press' && request.headers['x-omi-press-capability'] !== undefined) {
+      try {
+        const press = await import('../services/pressPdf.js');
+        if (request.headers['x-omi-press-capability'] !== PRESS_WORKER_CAPABILITY ||
+            press.PRESS_REPORT_CAPABILITY !== PRESS_WORKER_CAPABILITY) {
+          response.writeHead(409, { 'cache-control': 'no-store' }).end('Incompatible press worker contract.');
+          return;
+        }
+      } catch {
+        response.writeHead(422, { 'cache-control': 'no-store' }).end('Isolated PDF processing failed.');
+        return;
+      }
     }
     const owner = request.headers['x-omi-pdf-user'];
     if (typeof owner !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(owner)) {
