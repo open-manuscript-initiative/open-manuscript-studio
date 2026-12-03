@@ -68,6 +68,16 @@ export interface CentralAuditEvent {
 
 const NATIVE_SESSION_KEY = 'omi_native_session_token';
 
+export interface SubscriptionAccessOverview {
+  mode: 'advisory';
+  personal: { plan: 'personal'; features: string[] };
+  institutions: { institutionId: string; name: string; planCode: string | null; eligible: boolean; features: string[] }[];
+}
+
+export function getSubscriptionAccess(): Promise<SubscriptionAccessOverview> {
+  return request<SubscriptionAccessOverview>('/api/subscriptions/me');
+}
+
 export async function getCentralAdminContext(): Promise<CentralAdminContext> {
   return request<CentralAdminContext>('/api/central-admin/context');
 }

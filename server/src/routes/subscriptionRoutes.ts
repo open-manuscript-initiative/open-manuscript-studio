@@ -14,5 +14,5 @@ subscriptionRouter.get('/me', requireSession, async (request, response) => {
   if (user?.status !== 'ACTIVE') { response.sendStatus(403); return; }
   const memberships = await identityPrisma.institutionMembership.findMany({ where: { userId, serviceGrant: { is: { enabled: true } } }, select: { institutionId: true, institution: { select: { name: true, status: true, subscription: true } } } });
   const now = new Date();
-  response.json({ mode: 'advisory', personal: { plan: 'personal', features: personalFeatures }, institutions: memberships.map(membership => ({ institutionId: membership.institutionId, name: membership.institution.name, ...resolveInstitutionalServiceAccess({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, subscription: membership.institution.subscription }, now) })) });
+  response.json({ mode: 'advisory', personal: { plan: 'personal', features: personalFeatures }, institutions: memberships.map(membership => ({ institutionId: membership.institutionId, name: membership.institution.name, planCode: membership.institution.subscription?.planCode ?? null, ...resolveInstitutionalServiceAccess({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, subscription: membership.institution.subscription }, now) })) });
 });

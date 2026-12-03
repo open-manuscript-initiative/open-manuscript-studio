@@ -30,7 +30,7 @@ Deploy the additive identity database migration before testing these new endpoin
 
 ## Next increments
 
-1. Localized profile and central administration UI, grant approval/revocation and institution selection.
+1. The institutional profiles tab now displays the free personal plan and explicitly granted institutional service eligibility in English, Hungarian and German. Central administration UI, grant approval/revocation and institution selection remain follow-up tasks; manual provisioning is currently API-only.
 2. Resource-bound checks in selected managed service endpoints, shadow-mode diagnostics and security tests (cross-tenant, revoked grant, expiry, self-declared affiliations, assigned guests, failed database reads). No rollout of enforcement until explicit owner approval and migration acceptance.
 3. Atomic usage accounting and limits, audit retention, export/offboarding and graceful read-only institutional access. Never limit access/export of own personal documents due to subscription expiry.
 4. Billing accounts, payment provider, signed idempotent webhooks, invoices/tax, trial and cancellation rules; decide actual prices and legal terms before activation.
