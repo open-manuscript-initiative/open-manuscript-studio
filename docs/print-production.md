@@ -563,3 +563,41 @@ journalctl -u omi-pdf-worker.service -n 50 --no-pager
 Look for validation-policy, partial-preflight or independent-validation failure
 stages. Do not change the required policy to bypass a failure. The helper's
 `--self-test` uses synthetic evidence only and contacts no service.
+
+
+### API/worker press capability compatibility
+
+The press API now probes `GET /v1/press-capability` on the existing restricted
+Unix socket before uploading a press job. The worker checks that its loaded
+press module advertises the same wire contract as the socket server and
+returns only `press-report/2`. No paths, tool versions, environment, policy,
+owner identifiers or manuscript data are sent by this probe. It has a five
+second deadline and 128-byte response limit. The negotiated marker is checked
+again on the job and on the successful response. Other PDF/EPUB operations
+are unchanged. This is a report compatibility marker, not a build fingerprint,
+runtime dependency test or evidence of PDF/X compliance.
+
+During rolling upgrades only a legacy HTTP 404 is accepted by default.
+Unknown or inconsistent markers fail closed with PRESS_WORKER_INCOMPATIBLE.
+After both API and worker have been updated and the operator smoke test has
+passed, configure the API service environment (not the worker environment):
+
+    PDF_WORKER_PRESS_CAPABILITY_REQUIRED=true
+
+Restart the API under the established procedure. This rejects even legacy
+workers without the probe endpoint. A worker unavailable or unable to load
+its press module is not silently treated as legacy. Do not disable sandboxing
+or fall back to API-side PDF processing.
+
+Operator check through the real socket, as an authorized socket client:
+
+    curl --fail --silent --show-error --max-time 5 \
+      --unix-socket /run/omi-pdf-worker.sock http://localhost/v1/press-capability
+
+Expected body: press-report/2. Update the worker server, transport and press
+module together (and all other changed worker modules through the reviewed
+deployment process). The probe is not a substitute for the live render,
+import, press validation and authenticated preview/package acceptance checks.
+A legacy worker replaced between probe and POST might still process the job;
+a negotiated job's successful response without the expected marker is
+rejected rather than delivered.
