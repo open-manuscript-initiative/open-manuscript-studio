@@ -68,11 +68,13 @@ smoke() {
   grep -Fq 'OMI' "$dir/probe-layout.html"
   systemctl is-active --quiet omi-pdf-worker.service
 }
-activate() {
+activate() (
   [[ "$EUID" == 0 ]] || die 'Root required.'
   # Fixed staging path; root must populate it from an independently reviewed build.
-  local source=/root/omi-pdf-worker-candidate target=/opt/omi-pdf-worker
-  local backup file probe
+  # Trap state must outlive the function frame on bash errexit. The activation
+  # runs in a subshell, so these variables do not leak to the invoking shell.
+  source=/root/omi-pdf-worker-candidate
+  target=/opt/omi-pdf-worker
   trusted "$source"
   trusted "$target"
   for file in "${files[@]}"; do
@@ -137,9 +139,8 @@ activate() {
   smoke "$probe"
   echo "Worker activated; render/import smoke passed. Backup: $backup"
   echo 'Press-specific validation and API compatibility acceptance remain separate.'
-  # EXIT trap must run while local variables are still in scope.
   exit 0
-}
+)
 
 case "${1:-}" in
   --compare) [[ "$#" == 3 ]] || die 'Usage: --compare BUILD_DIR WORKER_DIR'; compare "$2" "$3" ;;
