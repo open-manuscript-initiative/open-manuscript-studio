@@ -1,4 +1,4 @@
-import { PRESS_PROOF_PLATES, type ImportedPressProof } from './pressProofImport.ts';
+import { PRESS_PROOF_PLATES, type ImportedPressProof, type ProofSpotPlate } from './pressProofImport.ts';
 
 export type ProcessPlate = typeof PRESS_PROOF_PLATES[number];
 export type ProcessSamples = { width: number; height: number; planes: readonly Uint8Array[] };
@@ -147,4 +147,41 @@ export function proofPixelAt(clientX: number, clientY: number, rect: {left:numbe
       rect.width <= 0 || rect.height <= 0 || width < 1 || height < 1) return null;
   const x = Math.floor((clientX-rect.left)*width/rect.width), y=Math.floor((clientY-rect.top)*height/rect.height);
   return x>=0 && y>=0 && x<width && y<height ? {x,y}:null;
+}
+
+
+export type SpotSamples = {
+  width: number;
+  height: number;
+  plates: readonly { plate: ProofSpotPlate; ink: Uint8Array | null }[];
+};
+
+/** Independent spot evidence. Decode sequentially within the page budget.
+ * A failed spot plate remains unknown, not zero coverage; process results
+ * remain available independently. */
+export async function loadSpotSamples(proof: ImportedPressProof, signal?: AbortSignal): Promise<SpotSamples> {
+  const spots = proof.spotPlates ?? [];
+  if (spots.length > 8 || proof.width * proof.height > MAX_PIXELS) invalid();
+  const plates: SpotSamples['plates'][number][] = [];
+  for (const plate of spots) {
+    active(signal);
+    const blob = proof.images.get(plate.artifact);
+    let ink: Uint8Array | null = null;
+    if (blob) {
+      try { ink = await decodeProcessPlate(blob, proof.width, proof.height, signal); }
+      catch { active(signal); }
+    }
+    plates.push({ plate, ink });
+  }
+  active(signal);
+  return { width: proof.width, height: proof.height, plates };
+}
+
+/** No spot values are inferred from alternate colors or the process plates. */
+export function sampleSpotInk(samples: SpotSamples, x: number, y: number) {
+  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= samples.width || y >= samples.height) return null;
+  const index = y * samples.width + x;
+  return samples.plates.map(({plate, ink}) => ({
+    ...plate, percent: ink && ink.length === samples.width * samples.height ? ink[index]! * 100 / 255 : null,
+  }));
 }
