@@ -176,3 +176,7 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 .press-fill-hull-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .press-fill-hull-overlay rect { fill: rgba(255, 190, 0, .10); stroke: #b66a00; stroke-width: 1.5px; stroke-dasharray: 4px 3px; }
 .press-fill-hull-overlay rect.selected { fill: rgba(255, 190, 0, .22); stroke: #c64000; stroke-width: 3px; stroke-dasharray: none; }
+
+
+.press-source-gamut .print-production-table-wrap { max-height: 20rem; overflow: auto; }
+.press-gamut-swatch { display: inline-block; vertical-align: middle; width: 1.2rem; height: 1.2rem; margin-inline-end: .45rem; border: 1px solid #7d8794; border-radius: .15rem; }
