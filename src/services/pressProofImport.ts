@@ -178,6 +178,7 @@ export const OVERPRINT_IMAGES: readonly OverprintImageName[] = [
 export interface OverprintPaintRecord {
   path:number[]; kind:'path'|'text'; fill:boolean; stroke:boolean;
   fillOverprint:boolean; strokeOverprint:boolean; mode:0|1;
+  fillHull?: [number,number,number,number];
 }
 export type OverprintPaintTrace = {status:'unavailable'} | {
   status:'scanned'; instructions:number; applications:number;
@@ -194,7 +195,7 @@ export function parseOverprintPaintTrace(value:unknown): OverprintPaintTrace {
   const seen=new Set<string>();
   const records:OverprintPaintRecord[]=t.records.map(raw=>{
     const v=record(raw);
-    if(Object.keys(v).length!==7 || !Array.isArray(v.path) || !v.path.length || v.path.length>13 ||
+    if(Object.keys(v).length!==(v.fillHull===undefined?7:8) || !Array.isArray(v.path) || !v.path.length || v.path.length>13 ||
       (v.kind!=='path'&&v.kind!=='text') || typeof v.fill!=='boolean' || typeof v.stroke!=='boolean' ||
       typeof v.fillOverprint!=='boolean' || typeof v.strokeOverprint!=='boolean' || (v.mode!==0&&v.mode!==1) ||
       !(v.fill&&v.fillOverprint||v.stroke&&v.strokeOverprint)) invalid();
@@ -202,7 +203,15 @@ export function parseOverprintPaintTrace(value:unknown): OverprintPaintTrace {
     const key=path.join('.');
     if(seen.has(key)) invalid();
     seen.add(key);
-    return {path,kind:v.kind,fill:v.fill,stroke:v.stroke,fillOverprint:v.fillOverprint,strokeOverprint:v.strokeOverprint,mode:v.mode};
+    let fillHull:OverprintPaintRecord['fillHull'];
+    if(v.fillHull!==undefined){
+      if(v.kind!=='path'||!v.fill||!v.fillOverprint||v.stroke||!Array.isArray(v.fillHull)||v.fillHull.length!==4) invalid();
+      const [x0,y0,x1,y1]=v.fillHull.map(n=>boundedNumber(n,0,1,false));
+      if(x0!>=x1!||y0!>=y1!) invalid();
+      fillHull=[x0!,y0!,x1!,y1!];
+    }
+    return {path,kind:v.kind,fill:v.fill,stroke:v.stroke,fillOverprint:v.fillOverprint,strokeOverprint:v.strokeOverprint,mode:v.mode,
+      ...(fillHull?{fillHull}:{})};
   });
   return {status:'scanned',instructions,applications,activePaints,inactivePaints,untrackedPaints,records};
 }
