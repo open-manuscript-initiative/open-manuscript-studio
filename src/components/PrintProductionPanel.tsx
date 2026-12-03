@@ -5,6 +5,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
+import PressSourceGamutMap from './PressSourceGamutMap';
 import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, defaultPrintPreflightProfile, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
@@ -386,6 +387,11 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
             </> : <p>{gamutCopy.imageGamutUnavailable}</p>}
           </>;
         })()}
+      </details>}
+      {review.result.report.sourceGamutMap && <details>
+        <summary>{gamutCopy.gamutMapTitle}</summary>
+        {review.result.sourceGamutMapPreview ? <PressSourceGamutMap preview={review.result.sourceGamutMapPreview} locale={locale}/> :
+          <p>{gamutCopy.gamutUnavailable}</p>}
       </details>}
       <details><summary>{c.pageGeometry}</summary><div className="print-production-table-wrap"><table>
         <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>
