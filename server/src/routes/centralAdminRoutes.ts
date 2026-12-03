@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
 import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
-import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, subscriptionStatuses } from '../services/subscriptionPolicy.js';
+import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, manualSubscriptionStatuses, canStartInstitutionTrial, institutionTrialWindow, trialDurationDays } from '../services/subscriptionPolicy.js';
 import { getUserIdForSession } from '../services/authService.js';
 import {
   createInstitutionApiCredential,
@@ -474,7 +474,7 @@ centralAdminRouter.delete('/institutions/:institutionId/api-credentials/:credent
 // Manual pilot provisioning. Existing institutional administrators and API tokens
 // cannot activate commercial service access. Subscription and audit writes are atomic.
 const subscriptionInput = z.object({
-  planCode: z.enum(subscriptionPlanCodes), status: z.enum(subscriptionStatuses),
+  planCode: z.enum(subscriptionPlanCodes), status: z.enum(manualSubscriptionStatuses),
   startsAt: z.string().datetime({ offset: true }), endsAt: z.string().datetime({ offset: true }),
 }).strict().refine(value => Date.parse(value.startsAt) < Date.parse(value.endsAt));
 const serviceGrantInput = z.object({ enabled: z.boolean() }).strict();
@@ -484,9 +484,9 @@ centralAdminRouter.get('/institutions/:institutionId/subscription', async (reque
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
   if (!id.success) { response.sendStatus(400); return; }
-  const row = await identityPrisma.institution.findUnique({ where: { id: id.data }, select: { subscription: true, memberships: { where: { serviceGrant: { isNot: null } }, select: { id: true, serviceGrant: true }, take: 1000, orderBy: { id: 'asc' } } } });
+  const row = await identityPrisma.institution.findUnique({ where: { id: id.data }, select: { status: true, subscription: true, trialStartedAt: true, trialEndsAt: true, memberships: { where: { serviceGrant: { isNot: null } }, select: { id: true, serviceGrant: true }, take: 1000, orderBy: { id: 'asc' } } } });
   if (!row) { response.sendStatus(404); return; }
-  response.json({ subscription: row.subscription, grants: row.memberships });
+  response.json({ subscription: row.subscription, grants: row.memberships, trial: { available: canStartInstitutionTrial({ institutionActive: row.status === 'ACTIVE', trialStartedAt: row.trialStartedAt, hasSubscription: row.subscription !== null }), startedAt: row.trialStartedAt, endsAt: row.trialEndsAt, durationDays: trialDurationDays } });
 });
 
 // Separate bounded search includes members without grants. Affiliation alone is not consent or approval.
@@ -574,6 +574,38 @@ centralAdminRouter.delete('/institutions/:institutionId/service-invitations/:inv
   response.sendStatus(204);
 });
 
+// The only route that can create a trial. The institution marker survives plan changes.
+centralAdminRouter.post('/institutions/:institutionId/trial', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ planCode: z.enum(subscriptionPlanCodes) }).strict().safeParse(request.body);
+  if (!id.success || !input.success) { response.sendStatus(400); return; }
+  const institutionId = id.data;
+  const planCode = input.data.planCode;
+  const { startsAt, endsAt } = institutionTrialWindow(new Date());
+  try {
+    const result = await identityPrisma.$transaction(async tx => {
+      const row = await tx.institution.findUnique({ where: { id: institutionId }, select: { status: true, trialStartedAt: true, subscription: { select: { institutionId: true } } } });
+      if (!row || !canStartInstitutionTrial({ institutionActive: row.status === 'ACTIVE', trialStartedAt: row.trialStartedAt, hasSubscription: row.subscription !== null })) return null;
+      const claimed = await tx.institution.updateMany({ where: { id: institutionId, status: 'ACTIVE', trialStartedAt: null, trialEndsAt: null }, data: { trialStartedAt: startsAt, trialEndsAt: endsAt } });
+      if (claimed.count !== 1) return null;
+      const subscription = await tx.institutionSubscription.create({ data: { institutionId, planCode, status: 'trial', startsAt, endsAt } });
+      await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.trial.start', targetType: 'institution_subscription', targetId: institutionId, details: { planCode, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() } } });
+      return subscription;
+    }, { isolationLevel: 'Serializable' });
+    if (!result) { response.status(409).json({ error: { code: 'TRIAL_NOT_AVAILABLE' } }); return; }
+    response.status(201).json({ subscription: result });
+  } catch (error) {
+    // Concurrent first activation or plan creation: never retry by overwriting a subscription.
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) {
+      response.status(409).json({ error: { code: 'TRIAL_NOT_AVAILABLE' } }); return;
+    }
+    throw error;
+  }
+});
+
 centralAdminRouter.put('/institutions/:institutionId/subscription', async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
@@ -589,7 +621,7 @@ centralAdminRouter.put('/institutions/:institutionId/subscription', async (reque
     const subscription = await tx.institutionSubscription.upsert({ where: { institutionId }, create: { institutionId, ...data }, update: data });
     await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.upsert', targetType: 'institution_subscription', targetId: institutionId, details: { ...input.data } } });
     return subscription;
-  });
+  }, { isolationLevel: 'Serializable' });
   if (!result) { response.sendStatus(404); return; }
   response.json({ subscription: result });
 });

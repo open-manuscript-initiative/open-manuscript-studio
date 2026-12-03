@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { getInstitutionSubscription, getInstitutionServiceMembers, saveInstitutionSubscription, setInstitutionServiceGrant, subscriptionPlans, subscriptionStates, type CentralInstitution, type ServiceMember, type SubscriptionInput, type SubscriptionPlan, type SubscriptionState } from '../services/centralAdminApi';
+import { getInstitutionSubscription, getInstitutionServiceMembers, saveInstitutionSubscription, setInstitutionServiceGrant, subscriptionPlans, subscriptionStates, type CentralInstitution, type ServiceMember, type SubscriptionInput, type SubscriptionPlan, type SubscriptionState, type InstitutionTrialInfo, startInstitutionTrial } from '../services/centralAdminApi';
 import { getCentralSubscriptionCopy } from '../i18n/centralSubscriptionTranslations';
 import { CentralServiceInvitations } from './InstitutionServiceInvitations';
 
-const blank = (): SubscriptionInput => ({ planCode: 'journal', status: 'trial', startsAt: '', endsAt: '' });
+const blank = (): SubscriptionInput => ({ planCode: 'journal', status: 'active', startsAt: '', endsAt: '' });
 function dateInput(value: string) { return value ? new Date(value).toISOString().slice(0, 23).replace(/\.000$/, '') : ''; }
 function toIso(value: string) { return new Date(value + 'Z').toISOString(); }
 
@@ -12,6 +12,7 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
   const [form, setForm] = useState<SubscriptionInput>(blank);
   const [loaded, setLoaded] = useState(false);
   const [stored, setStored] = useState<SubscriptionInput | null>(null);
+  const [trial, setTrial] = useState<InstitutionTrialInfo | null>(null);
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState<string | undefined>();
@@ -28,8 +29,10 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
 
   useEffect(() => {
     let current = true;
-    void getInstitutionSubscription(institution.id).then(value => {
+    void getInstitutionSubscription(institution.id).then(result => {
       if (!current) return;
+      const value = result.subscription;
+      setTrial(result.trial ?? null);
       setStored(value);
       setForm(value ? { planCode: value.planCode, status: value.status, startsAt: dateInput(value.startsAt), endsAt: dateInput(value.endsAt) } : blank());
       setLoaded(true);
@@ -58,7 +61,7 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!loaded || busy) return;
+    if (!loaded || busy || form.status === 'trial') return;
     setActionError(false); setSaved(false);
     let input: SubscriptionInput;
     try {
@@ -71,6 +74,13 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
       const result = await saveInstitutionSubscription(institution.id, input);
       setStored(result); setForm({ planCode: result.planCode, status: result.status, startsAt: dateInput(result.startsAt), endsAt: dateInput(result.endsAt) }); setSaved(true); reloadMembers();
     } catch { setActionError(true); } finally { setBusy(false); }
+  }
+  async function startTrial() {
+    if (busy || !loaded || !trial?.available || institution.status !== 'ACTIVE') return;
+    if (!window.confirm(copy.confirmTrial + '\n' + institution.name + '\n' + copy.plans[form.planCode] + ' · ' + trial.durationDays + ' ' + copy.days)) return;
+    setBusy(true); setActionError(false); setSaved(false);
+    try { await startInstitutionTrial(institution.id, form.planCode); reloadPlan(); reloadMembers(); setSaved(true); }
+    catch { setActionError(true); reloadPlan(); } finally { setBusy(false); }
   }
   async function changeGrant(member: ServiceMember) {
     if (busy || !membersLoaded) return;
@@ -93,12 +103,17 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
       {stored ? <p><small>{stored.startsAt} — {stored.endsAt}</small></p> : null}
       <form className="account-institution-form" onSubmit={event => void save(event)}>
         <label>{copy.plan}<select disabled={busy} value={form.planCode} onChange={event => setForm({ ...form, planCode: event.target.value as SubscriptionPlan })}>{subscriptionPlans.map(plan => <option key={plan} value={plan}>{copy.plans[plan]}</option>)}</select></label>
-        <label>{copy.status}<select disabled={busy} value={form.status} onChange={event => setForm({ ...form, status: event.target.value as SubscriptionState })}>{subscriptionStates.map(status => <option key={status} value={status}>{copy.states[status]}</option>)}</select></label>
+        <label>{copy.status}<select disabled={busy} value={form.status} onChange={event => setForm({ ...form, status: event.target.value as SubscriptionState })}>{subscriptionStates.filter(status => status !== 'trial' || form.status === 'trial').map(status => <option key={status} value={status} disabled={status === 'trial'}>{copy.states[status]}</option>)}</select></label>
         <label>{copy.start}<input required type="datetime-local" step="0.001" disabled={busy} value={form.startsAt} onChange={event => setForm({ ...form, startsAt: event.target.value })} /></label>
         <label>{copy.end}<input required type="datetime-local" step="0.001" disabled={busy} value={form.endsAt} onChange={event => setForm({ ...form, endsAt: event.target.value })} /></label>
         <small>{copy.dateHint}</small>
-        <button className="account-primary" type="submit" disabled={busy || !validRange}>{copy.save}</button>
+        <button className="account-primary" type="submit" disabled={busy || !validRange || form.status === 'trial'}>{copy.save}</button>
       </form>
+      {trial ? <section aria-label={copy.trialTitle}>
+        <h4>{copy.trialTitle}</h4><p>{copy.trialHint} ({trial.durationDays} {copy.days})</p>
+        {trial.startedAt ? <p>{copy.trialUsed}: {trial.startedAt} — {trial.endsAt}</p> : null}
+        <button type="button" className="account-identity-action" disabled={busy || !trial.available || institution.status !== 'ACTIVE'} onClick={() => void startTrial()}>{copy.startTrial}</button>
+      </section> : null}
     </>}
     <button className="account-identity-action" type="button" disabled={busy} onClick={reloadPlan}>{copy.refreshPlan}</button>
     <CentralServiceInvitations institution={institution} locale={locale} />

@@ -16,3 +16,13 @@ export function resolveInstitutionalServiceAccess(input: { accountActive: boolea
   if (!subscriptionPlanCodes.includes(sub.planCode as PlanCode) || !['trial', 'active'].includes(sub.status) || !(sub.startsAt <= now && now < sub.endsAt)) return { eligible: false, features: [] as readonly InstitutionalFeature[] };
   return { eligible: true, features: planFeatures[sub.planCode as PlanCode] as readonly InstitutionalFeature[] };
 }
+
+// Free trial duration is server-owned; clients cannot choose dates or renew it.
+export const trialDurationDays = 30;
+export const manualSubscriptionStatuses = ['active', 'suspended', 'cancelled'] as const;
+export function canStartInstitutionTrial(input: { institutionActive: boolean; trialStartedAt: Date | null; hasSubscription: boolean }): boolean {
+  return input.institutionActive && input.trialStartedAt === null && !input.hasSubscription;
+}
+export function institutionTrialWindow(now: Date) {
+  return { startsAt: new Date(now.getTime()), endsAt: new Date(now.getTime() + trialDurationDays * 86400000) };
+}

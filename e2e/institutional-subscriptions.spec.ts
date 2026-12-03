@@ -25,7 +25,7 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
         commercialReads++;
         if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
         if (method === 'PUT') { subscription = req.postDataJSON(); writes.push('subscription'); }
-        return route.fulfill({ json: { subscription } });
+        return route.fulfill({ json: { subscription, trial: { available: !subscription, startedAt: null, endsAt: null, durationDays: 30 } } });
       }
       if (path.endsWith('/service-members')) {
         commercialReads++;
@@ -53,6 +53,7 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     }
     await expect(panel.getByText('No subscription configured.')).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeEnabled();
     await panel.getByLabel('Plan', { exact: true }).selectOption('publisher');
     await panel.getByLabel('Subscription status').selectOption('active');
     await panel.getByLabel('Starts (UTC)').fill('2026-12-01T00:00');
@@ -60,6 +61,8 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     page.on('dialog', dialog => void dialog.accept());
     await panel.getByRole('button', { name: 'Save subscription' }).click();
     await expect(panel.getByText('Change saved and audited.')).toBeVisible();
+    await panel.getByRole('button', { name: 'Reload subscription' }).click();
+    await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeDisabled();
     await panel.getByRole('button', { name: 'Approve service grant' }).click();
     await expect(panel.getByRole('button', { name: 'Revoke service grant' })).toBeVisible();
     await expect(panel.getByText('Grant enabled · Currently eligible')).toBeVisible();

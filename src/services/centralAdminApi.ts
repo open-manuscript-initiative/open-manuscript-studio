@@ -87,9 +87,12 @@ export interface ServiceMember { membershipId: string; fullName: string; email: 
 function subscriptionPath(institutionId: string): string {
   return `/api/central-admin/institutions/${encodeURIComponent(institutionId)}`;
 }
-export async function getInstitutionSubscription(institutionId: string): Promise<SubscriptionInput | null> {
-  const value = await request<{ subscription: SubscriptionInput | null }>(`${subscriptionPath(institutionId)}/subscription`);
-  return value.subscription;
+export interface InstitutionTrialInfo { available: boolean; startedAt: string | null; endsAt: string | null; durationDays: number }
+export function getInstitutionSubscription(institutionId: string): Promise<{ subscription: SubscriptionInput | null; trial: InstitutionTrialInfo }> {
+  return request(`${subscriptionPath(institutionId)}/subscription`);
+}
+export async function startInstitutionTrial(institutionId: string, planCode: SubscriptionPlan): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/trial`, { method: 'POST', body: JSON.stringify({ planCode }) });
 }
 export async function saveInstitutionSubscription(institutionId: string, input: SubscriptionInput): Promise<SubscriptionInput> {
   const value = await request<{ subscription: SubscriptionInput }>(`${subscriptionPath(institutionId)}/subscription`, { method: 'PUT', body: JSON.stringify(input) });
