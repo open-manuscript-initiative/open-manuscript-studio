@@ -1,0 +1,129 @@
+import { PRESS_PROOF_PLATES, type ImportedPressProof } from './pressProofImport';
+
+export type ProcessPlate = typeof PRESS_PROOF_PLATES[number];
+export type ProcessSamples = { width: number; height: number; planes: readonly Uint8Array[] };
+const MAX_PIXELS = 4_000_000;
+const MAX_PNG_BYTES = 16 * 1024 * 1024;
+function active(signal?: AbortSignal) { signal?.throwIfAborted(); }
+function invalid(): never { throw new Error('Invalid process plate samples.'); }
+async function yieldTask(signal?: AbortSignal) {
+  await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+  active(signal);
+}
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c, pa = Math.abs(p-a), pb = Math.abs(p-b), pc = Math.abs(p-c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+/** Recover raw 8-bit grayscale samples without display color management.
+ * PNG inflation is streamed and bounded to exactly the expected scanlines.
+ * Only the already hash-checked static proof images are passed here. */
+export async function decodeProcessPlate(blob: Blob, width: number, height: number, signal?: AbortSignal): Promise<Uint8Array> {
+  active(signal);
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
+      width * height > MAX_PIXELS || blob.size < 33 || blob.size > MAX_PNG_BYTES) invalid();
+  const buffer = await blob.arrayBuffer();
+  active(signal);
+  const bytes = new Uint8Array(buffer), view = new DataView(buffer);
+  if ([137,80,78,71,13,10,26,10].some((n,i) => bytes[i] !== n) ||
+      view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
+      view.getUint32(16) !== width || view.getUint32(20) !== height ||
+      bytes[24] !== 8 || bytes[25] !== 0 || bytes[26] || bytes[27] || bytes[28]) invalid();
+  const parts: BlobPart[] = [];
+  let offset = 33, chunks = 0, ended = false;
+  while (offset + 12 <= bytes.length && ++chunks <= 4096) {
+    const length = view.getUint32(offset), type = view.getUint32(offset + 4);
+    if (length > bytes.length - offset - 12) invalid();
+    // Reject animation, transparency and unexpected critical chunks.
+    if ([0x6163544c,0x6663544c,0x66644154,0x74524e53,0x49484452].includes(type)) invalid();
+    if (type === 0x49444154) parts.push(buffer.slice(offset+8,offset+8+length));
+    else if (type === 0x49454e44) {
+      if (length || offset + 12 !== bytes.length) invalid();
+      ended = true; break;
+    } else if ((bytes[offset+4]! & 32) === 0) invalid();
+    offset += length + 12;
+  }
+  if (!ended || !parts.length) invalid();
+  const stride = width + 1, expected = stride * height;
+  const raw = new Uint8Array(expected);
+  const reader = new Blob(parts).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+  let length = 0;
+  const abort = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    active(signal);
+    while (true) {
+      const { done, value } = await reader.read();
+      active(signal);
+      if (done) break;
+      if (value.byteLength > expected-length) invalid();
+      raw.set(value,length); length += value.byteLength;
+    }
+    if (length !== expected) invalid();
+  } finally {
+    signal?.removeEventListener('abort',abort);
+    await reader.cancel().catch(() => {}); reader.releaseLock();
+  }
+  const pixels = new Uint8Array(width*height);
+  let work = 0;
+  for (let y=0;y<height;y++) {
+    const src = y*stride, dest = y*width, filter = raw[src]!;
+    if (filter > 4) invalid();
+    for (let x=0;x<width;x++) {
+      const left = x ? pixels[dest+x-1]! : 0, up = y ? pixels[dest+x-width]! : 0;
+      const corner = x && y ? pixels[dest+x-width-1]! : 0;
+      const prediction = filter === 1 ? left : filter === 2 ? up : filter === 3 ? (left+up)>>1 : filter === 4 ? paeth(left,up,corner) : 0;
+      pixels[dest+x] = (raw[src+x+1]! + prediction) & 255;
+    }
+    work += width;
+    if (work >= 131072) { work=0; await yieldTask(signal); }
+  }
+  // Proof TIFF/PNG polarity: zero = solid ink; 255 = no ink.
+  for (let start=0;start<pixels.length;start+=131072) {
+    for(let i=start;i<Math.min(pixels.length,start+131072);i++) pixels[i]=255-pixels[i]!;
+    await yieldTask(signal);
+  }
+  return pixels;
+}
+
+export async function loadProcessSamples(proof: ImportedPressProof, signal?: AbortSignal): Promise<ProcessSamples> {
+  const planes: Uint8Array[] = [];
+  for (const name of PRESS_PROOF_PLATES) {
+    const blob = proof.images.get(name);
+    if (!blob) invalid();
+    planes.push(await decodeProcessPlate(blob,proof.width,proof.height,signal));
+  }
+  return { width: proof.width, height: proof.height, planes };
+}
+
+export function sampleProcessInk(samples: ProcessSamples, x: number, y: number) {
+  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= samples.width || y >= samples.height) return null;
+  const index = y*samples.width+x;
+  const raw = samples.planes.map(plane => plane[index]!);
+  return { channels: raw.map(value => value*100/255), tac: raw.reduce((sum,value)=>sum+value,0)*100/255 };
+}
+
+/** Illustrative subtractive composite of selected process plates only.
+ * Not an ICC transform or simulation of a new overprint/knockout decision. */
+export async function composeProcessPlates(samples: ProcessSamples, selected: readonly boolean[], signal?: AbortSignal): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  if (selected.length !== 4 || samples.planes.length !== 4 ||
+      samples.width*samples.height > MAX_PIXELS || samples.planes.some(p=>p.length !== samples.width*samples.height)) invalid();
+  const rgba = new Uint8ClampedArray(samples.width*samples.height*4);
+  for (let start=0;start<samples.width*samples.height;start+=65536) {
+    active(signal);
+    const end=Math.min(samples.width*samples.height,start+65536);
+    for(let i=start;i<end;i++) {
+      const k=selected[3]?255-samples.planes[3]![i]!:255;
+      for(let j=0;j<3;j++) rgba[4*i+j]=Math.round((selected[j]?255-samples.planes[j]![i]!:255)*k/255);
+      rgba[4*i+3]=255;
+    }
+    await yieldTask(signal);
+  }
+  return rgba;
+}
+export function proofPixelAt(clientX: number, clientY: number, rect: {left:number;top:number;width:number;height:number}, width: number,height:number) {
+  if (![clientX,clientY,rect.left,rect.top,rect.width,rect.height,width,height].every(Number.isFinite) ||
+      rect.width <= 0 || rect.height <= 0 || width < 1 || height < 1) return null;
+  const x = Math.floor((clientX-rect.left)*width/rect.width), y=Math.floor((clientY-rect.top)*height/rect.height);
+  return x>=0 && y>=0 && x<width && y<height ? {x,y}:null;
+}
