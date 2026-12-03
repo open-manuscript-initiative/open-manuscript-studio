@@ -904,6 +904,46 @@ count consistency; only the matching reviewed PDF, ICC and page can
 display the comparison. It does not recompute the reported delta counts.
 The normal PDF remains downloadable unchanged; the comparison is
 temporary, is never uploaded, and replaces the normal proof bundle in
-memory. Changing pages returns to the ordinary view. No API or worker
-route invokes the two-pass mode; automatic server-side comparison
-requires separate resource and admission policy validation.
+memory. Changing pages returns to the ordinary view. The same two-pass mode can also be requested through the optional isolated
+server proof route as described below.
+
+
+### Optional on-demand server overprint comparison
+
+For reviewed process-only PDFs, the full-screen preview offers **Generate
+overprint comparison for this page**. This sends the exact reviewed PDF
+once through the existing authenticated binary proof endpoint with the
+optional fixed mode `overprint-comparison`. The usual proof mode remains
+unchanged. Both the API and worker require `PRINT_PROOF_ENABLED=true`
+and, independently, `PRINT_OVERPRINT_COMPARISON_ENABLED=true` before
+the two-pass mode is permitted. With either flag missing the comparison
+is unavailable; the normal PDF and local comparison import remain usable.
+The worker uses the same fixed installed helper with the additional
+`--compare-overprint` switch and the configured ICC digest allowlist.
+Caller-supplied executable names and filesystem paths are not accepted.
+
+One comparison may execute per worker process, in addition to the existing
+shared worker capacity and per-owner quotas. The total subprocess deadline
+remains 95 seconds (both rendering passes together), with the existing
+110 second transport and 125 second viewer limits. Requests that cannot
+finish within these limits fail instead of increasing the timeout or
+retrying automatically. The 32 MiB PDF and 24 MiB response limits and
+96 DPI / four million raster-pixel budget remain unchanged. No new
+network permission, service privileges or storage persistence is required.
+The normal proof threshold is not applied to comparison counts; the client
+sends zero as an unused threshold placeholder in the common request format.
+The helper rejects actual rendered spot plates even if the request declares
+zero spots.
+
+The worker validates the comparison report and hashes every fixed artifact
+before encoding the bounded binary response. The client verifies the
+comparison protocol, requested physical page and the existing import
+contract before displaying it. The original delivery PDF is unchanged.
+Navigation or cancellation discards a late result; an already admitted
+server job may continue until its existing deadline. Do not enable the
+new flag until coordinated API/worker/client and root-installed helper
+updates have been verified on staging, including two-pass peak resource
+use, timeouts, admission limits and the original-versus-alternate fixture.
+The comparison remains a diagnostic explicit-flag override, not a complete
+overprint/knockout or transparency interpreter, contract proof or PDF/X
+validation.
