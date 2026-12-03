@@ -19,9 +19,9 @@ export default function PressPlateOverlap({ plates, width, height, displayWidth,
   const [result,setResult] = useState<{first:Uint8Array;second:Uint8Array;min:number;counts:Counts} | null>(null);
   const [failure,setFailure] = useState(false);
   const valid = first !== null && second !== null && firstId !== secondId;
-  const ready = valid && result?.first===first && result.second===second && result.min===minSample &&
+  const ready = valid && result !== null && result.first===first && result.second===second && result.min===minSample &&
     result.counts.width===width && result.counts.height===height;
-  const counts = ready ? result.counts : null;
+  const counts = ready && result ? result.counts : null;
   const format = (n:number)=>n.toLocaleString(locale);
   const percentage = (n:number)=>(n*100/(width*height)).toLocaleString(locale,{maximumFractionDigits:2})+'%';
 
