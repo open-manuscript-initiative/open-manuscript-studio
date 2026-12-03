@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { importPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
+import { importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
 
 const binding = { pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), pageCount: 2, spotCount: 0 };
 async function fixture(spots = 0) {
@@ -51,4 +51,29 @@ test('spot declaration prevents CMYK-only ICC view and cancellation rejects resu
   await assert.rejects(importPressProof(f.pack({rgbProof:'rendered'}),{...binding,spotCount:1}));
   const controller = new AbortController(); controller.abort();
   await assert.rejects(importPressProof(f.pack(),{...binding,spotCount:1},controller.signal),{name:'AbortError'});
+});
+
+
+test('server binary proof binds requested page and threshold and rejects truncated or appended blocks', async () => {
+  const f = await fixture();
+  const report = new TextEncoder().encode(JSON.stringify(f.report));
+  const parts: Uint8Array[] = [report];
+  for (const name of Object.keys(f.report.artifacts).sort()) {
+    parts.push(new Uint8Array(await f.files.find(file => file.name === name)!.arrayBuffer()));
+  }
+  const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength + 4, 0));
+  const view = new DataView(bytes.buffer);
+  let offset = 0;
+  for (const part of parts) {
+    view.setUint32(offset, part.byteLength); offset += 4;
+    bytes.set(part, offset); offset += part.byteLength;
+  }
+  const result = await decodeAutomaticPressProof(bytes.buffer, binding, 2, 250);
+  assert.equal(result.images.size, 8);
+  assert.equal(result.page, 2);
+  await assert.rejects(decodeAutomaticPressProof(bytes.buffer, binding, 1, 250));
+  await assert.rejects(decodeAutomaticPressProof(bytes.buffer, binding, 2, 300));
+  await assert.rejects(decodeAutomaticPressProof(bytes.buffer.slice(0, -1), binding, 2, 250));
+  const appended = new Uint8Array(bytes.length + 1); appended.set(bytes);
+  await assert.rejects(decodeAutomaticPressProof(appended.buffer, binding, 2, 250));
 });
