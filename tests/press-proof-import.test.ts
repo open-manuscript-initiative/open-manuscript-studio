@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { inspectMonitorProfile, importMonitorProof, parseOverprintPaintTrace, importOverprintComparison, decodeAutomaticOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
+import { inspectMonitorProfile, importMonitorProof, decodeAutomaticMonitorProof, parseOverprintPaintTrace, importOverprintComparison, decodeAutomaticOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
 
 const binding = { pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), pageCount: 2, spotCount: 0 };
 async function fixture(spots = 0) {
@@ -210,6 +210,15 @@ test('monitor proof checks profile structure, identity, embedded bytes and revie
   const image=png(bytes);
   const proof=await importMonitorProof(pack(image),profile,binding);
   assert.equal(proof.page,2);assert.equal(proof.images.size,2);
+  const files=pack(image);
+  const parts=await Promise.all([files[2]!,files[1]!,files[0]!].map(async file=>Buffer.from(await file.arrayBuffer())));
+  const response=Buffer.concat(parts.flatMap(part=>{const prefix=Buffer.alloc(4);prefix.writeUInt32BE(part.length);return [prefix,part];}));
+  const envelope=Uint8Array.from(response).buffer;
+  assert.equal((await decodeAutomaticMonitorProof(envelope,profile,binding,2)).images.size,2);
+  await assert.rejects(decodeAutomaticMonitorProof(envelope,profile,binding,1));
+  await assert.rejects(decodeAutomaticMonitorProof(envelope.slice(0,-1),profile,binding,2));
+  await assert.rejects(decodeAutomaticMonitorProof(Uint8Array.from(Buffer.concat([response,Buffer.from([0])])).buffer,profile,binding,2));
+  await assert.rejects(decodeAutomaticPressProof(envelope,binding,2,0));
   await assert.rejects(importMonitorProof(pack(image,{page:3}),profile,binding));
   await assert.rejects(importMonitorProof(pack(image,{monitorIccSha256:'c'.repeat(64)}),profile,binding));
   await assert.rejects(importMonitorProof(pack(image),profile,{...binding,spotCount:1}));
