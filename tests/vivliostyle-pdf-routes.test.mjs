@@ -223,6 +223,14 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   assert.equal(response.status,200); assert.equal(response.headers.get('cache-control'),'no-store');
   const call=pageInspectionCalls.at(-1); assert.equal(call.task,'press'); assert.equal(call.owner,'editor');
   assert.deepEqual(JSON.parse(call.input.toString()),request);
+  const selected={...request,sourceGamutPage:2};
+  assert.equal((await press(selected)).status,200);
+  assert.deepEqual(JSON.parse(pageInspectionCalls.at(-1).input.toString()),selected);
+  const beforeInvalidPage=pageInspectionCalls.length;
+  for(const sourceGamutPage of [0,-1,1.5,2001,'2',null]){
+    assert.equal((await press({...request,sourceGamutPage})).status,400);
+  }
+  assert.equal(pageInspectionCalls.length,beforeInvalidPage);
   for (const [failure, code] of [
     [new TestWorkerHttpError(409, 'private worker detail'), 'PRESS_WORKER_INCOMPATIBLE'],
     [new TestWorkerHttpError(503, 'private worker detail'), 'PRESS_WORKER_BUSY'],
