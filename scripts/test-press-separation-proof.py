@@ -87,6 +87,28 @@ class ProofTests(unittest.TestCase):
             with Image.open(out / "cyan.png") as cyan, Image.open(out / "magenta.png") as magenta:
                 self.assertEqual((cyan.getpixel((40,60)), magenta.getpixel((40,60))), (0,0))
                 self.assertEqual((cyan.getpixel((150,60)), magenta.getpixel((150,60))), (255,0))
+            original_hash = proof.sha(pdf.read_bytes())
+            comparison = directory / "comparison"
+            report = proof.run_overprint_comparison(pdf, comparison, 1, original_hash, proof.sha(icc), 0, 250)
+            self.assertEqual(proof.sha(pdf.read_bytes()), original_hash)
+            self.assertEqual(report["pdfSha256"], original_hash)
+            self.assertNotEqual(report["alternatePdfSha256"], original_hash)
+            self.assertEqual(report["modifiedGraphicsStates"], 1)
+            self.assertEqual(report["changedPixels"], 192 * 96)
+            self.assertEqual(report["channels"]["cyan"]["changedPixels"], 192 * 96)
+            self.assertEqual(report["channels"]["cyan"]["maxAbsoluteSampleDelta"], 255)
+            self.assertEqual(report["channels"]["magenta"]["changedPixels"], 0)
+            with Image.open(comparison / "disabled-cyan.png") as cyan:
+                self.assertEqual(cyan.getpixel((40,60)), 255)
+                self.assertEqual(cyan.getpixel((150,60)), 255)
+            with Image.open(comparison / "overprint-changed-mask.png") as mask:
+                self.assertEqual(mask.getpixel((40,60)), 255)
+                self.assertEqual(mask.getpixel((150,60)), 0)
+            for name, digest in report["artifacts"].items():
+                self.assertEqual(proof.sha((comparison / name).read_bytes()), digest)
+            with self.assertRaises(ValueError):
+                proof.run_overprint_comparison(pdf, directory / "bad", 1, original_hash, proof.sha(icc), 1, 250)
+            self.assertFalse((directory / "bad").exists())
 
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
