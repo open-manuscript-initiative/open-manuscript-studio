@@ -1096,3 +1096,46 @@ older palette-only reports remain usable. No change to the original
 source, delivery PDF or API is required, and the same opt-in worker
 flag applies. Verify the updated helper and actual RGB/JPEG/ICCBased
 fixtures in CI and staging before enabling in production.
+
+
+### Optional first-source-page composite gamut map
+
+A separate worker opt-in, `PRINT_SOURCE_GAMUT_MAP_ENABLED=true`,
+enables the first source page map after the updated helper and worker
+are deployed and qualified together. It is independent of the source
+palette/image flag. The helper renders the original preconversion
+PDF's first MediaBox page in composite sRGB at 36 DPI using the
+explicit sRGB input/default and output profile, with annotation
+display disabled. The original source SHA-256 and approved printer
+ICC SHA-256 must match. Every rendered RGB pixel is classified by
+the existing relative-colorimetric LittleCMS two-sentinel gamut
+check; exact RGB colors are deduplicated only to avoid redundant
+native transformations, not sampled or averaged.
+
+The pilot is limited to 262144 pixels (at most 512 by 512), a
+bounded source geometry with default user units, 8-second
+Ghostscript render and 15-second hard helper deadline, and runs
+only when the conversion deadline has sufficient reserve. Larger
+pages, unsupported geometry, renderer diagnostics, missing tools
+and other failures produce unavailable evidence, not an all-clear
+mask. Existing PDF conversion and PDF/X validation are unchanged.
+The two diagnostic stages each observe their existing deadline
+reserve; no automatic multi-page scan is performed.
+
+The result contains raw RGB bytes and a packed binary alarm mask,
+with exact geometry, alarm count, renderer/engine identity and
+SHA-256 hashes. The worker and browser validate the byte lengths,
+canonical base64, both payload digests, bit padding and alarm count.
+The review offers source RGB, colored alarm overlay and binary mask
+views. These are separate from the final press PDF: source page
+geometry may differ because of subsequent marks and preparation.
+The temporary raster and mask bytes are not retained in the delivery
+archive or print-report.json; only diagnostic metadata and hashes
+remain. This is not a full resolution image/source-color census,
+a gamut analysis of original ICCBased/spot color coordinates, a
+contract proof or a guarantee of printable color. The composite
+conversion can obscure colors before testing; low-resolution
+rasterization can miss small features. The alarm color is purely
+a diagnostic indicator. Qualify actual profile behavior, resource
+consumption and the synthetic red/gray page fixture in CI and
+staging before enabling the feature.
