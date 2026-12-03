@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS, PressStageError, type PressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, MAX_PRESS_PROOF_OUTPUT_BYTES } from '../security/pdfWorkerTransport.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { renderVivliostylePdfLocally, validateVivliostyleHtmlInput, MAX_VIVLIOSTYLE_HTML_BYTES } from './vivliostylePdfRenderer.js';
@@ -58,6 +58,8 @@ export const printSettingsSchema = z.object({
   }
 });
 export type PrintSettings = z.infer<typeof printSettingsSchema>;
+// This marker describes the loaded press module, independently of the socket server.
+export const PRESS_REPORT_CAPABILITY = 'press-report/2';
 export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x => Buffer.byteLength(x) <= MAX_VIVLIOSTYLE_HTML_BYTES - 32768),
   settings: printSettingsSchema }).strict();
 const MAX_PRESS_PDF = 64 * 1024 * 1024;
@@ -151,34 +153,62 @@ export function pressPdfPrefix(s: PrintSettings, title = 'OMI press publication'
 }
 
 /** Worker-only conversion. Tests can supply a real rendered fixture without invoking Chromium. */
+function pressStageFailure(stage: string, error: unknown): PressStageError {
+  if (error instanceof PressStageError) return error;
+  if (error instanceof PdfSubprocessTimeoutError) return new PressStageError('PRESS_WORKER_TIMEOUT', error);
+  const codes: Record<string, PressFailureCode> = {
+    'validation-policy': 'PRESS_VALIDATION_POLICY_FAILED',
+    'validate-request': 'PRESS_PREPARATION_FAILED',
+    'render-html': 'PRESS_SOURCE_RENDER_FAILED',
+    'icc-profile': 'PRESS_ICC_FAILED',
+    'prepare-files': 'PRESS_PREPARATION_FAILED',
+    'prepare-pdf': 'PRESS_PREPARATION_FAILED',
+    'ghostscript-version': 'PRESS_GHOSTSCRIPT_FAILED',
+    'ghostscript-conversion': 'PRESS_GHOSTSCRIPT_FAILED',
+    'ghostscript-output-size': 'PRESS_ARTIFACT_FAILED',
+    'normalize-boxes': 'PRESS_STRUCTURE_FAILED',
+    'inspect-pdf': 'PRESS_STRUCTURE_FAILED',
+    'partial-preflight': 'PRESS_PARTIAL_PREFLIGHT_FAILED',
+    'independent-validation': 'PRESS_PDFX_VALIDATION_FAILED',
+    'build-report': 'PRESS_ARTIFACT_FAILED',
+  };
+  return new PressStageError(codes[stage] ?? 'PRESS_PREPARATION_FAILED', error);
+}
+
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
-  const s = printSettingsSchema.parse(settings);
-  const validationPolicy = configuredPressValidator();
-  const partialExecutable = configuredPartialPressPreflight();
-  if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
-  const key = s.condition.toUpperCase().replaceAll('-', '_');
-  const profilePath = process.env[`PRINT_ICC_${key}`];
-  const profileHash = process.env[`PRINT_ICC_${key}_SHA256`];
-  if (!profilePath || !isAbsolute(profilePath) || !profileHash) throw new Error('Printer profile is not configured.');
-  const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
-  const iccSha256 = validatePressIcc(icc, profileHash);
-  const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
-  let stage = 'prepare-files';
-  const run = async (command: string, args: string[], timeoutMs = 120_000) => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new PdfSubprocessTimeoutError();
-    const started = performance.now();
-    const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs: Math.min(timeoutMs, remaining), maxOutputChars: 64 * 1024 });
-    if (result.exitCode !== 0) throw new PressSubprocessExitError(result.exitCode);
-    console.info(`[press-worker] ${stage} completed elapsedMs=${Math.round(performance.now() - started)}`);
-    return result;
-  };
+  let stage = 'validate-request';
+  let cleanupDirectory: string | undefined;
   const conversionStarted = Date.now();
   let ghostscriptStarted: number | undefined;
-  const python = process.env.PRINT_PYTHON_BIN || 'python3';
-  const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
   try {
+    const s = printSettingsSchema.parse(settings);
+    stage = 'validation-policy';
+    const validationPolicy = configuredPressValidator();
+    const partialExecutable = configuredPartialPressPreflight();
+    stage = 'prepare-pdf';
+    if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
+    stage = 'icc-profile';
+    const key = s.condition.toUpperCase().replaceAll('-', '_');
+    const profilePath = process.env[`PRINT_ICC_${key}`];
+    const profileHash = process.env[`PRINT_ICC_${key}_SHA256`];
+    if (!profilePath || !isAbsolute(profilePath) || !profileHash) throw new Error('Printer profile is not configured.');
+    const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
+    const iccSha256 = validatePressIcc(icc, profileHash);
+    stage = 'prepare-files';
+    const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
+    cleanupDirectory = directory;
+    const run = async (command: string, args: string[], timeoutMs = 120_000) => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new PdfSubprocessTimeoutError();
+      const started = performance.now();
+      const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs: Math.min(timeoutMs, remaining), maxOutputChars: 64 * 1024 });
+      if (result.exitCode !== 0) throw new PressSubprocessExitError(result.exitCode);
+      console.info(`[press-worker] ${stage} completed elapsedMs=${Math.round(performance.now() - started)}`);
+      return result;
+    };
+    const python = process.env.PRINT_PYTHON_BIN || 'python3';
+    const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
     await writeFile(join(directory, 'input.pdf'), source, { mode: 0o600 });
     await writeFile(join(directory, 'output.icc'), icc, { mode: 0o600 });
     await writeFile(join(directory, 'settings.json'), JSON.stringify({ ...s, iccSha256 }), { mode: 0o600 });
@@ -259,8 +289,8 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     const ghostscriptElapsedMs = stage === 'ghostscript-conversion' && ghostscriptStarted !== undefined
       ? ` ghostscriptElapsedMs=${Date.now() - ghostscriptStarted}` : '';
     console.warn(`[press-worker] conversion stage failed: ${stage} reason=${reason} elapsedMs=${elapsedMs}${ghostscriptElapsedMs}`);
-    throw error;
-  } finally { await rm(directory, { recursive: true, force: true }); }
+    throw pressStageFailure(stage, error);
+  } finally { if (cleanupDirectory) await rm(cleanupDirectory, { recursive: true, force: true }); }
 }
 
 export async function executePressPdf(input: Buffer): Promise<Buffer> {
@@ -279,7 +309,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
-    throw error;
+    throw pressStageFailure(stage, error);
   }
 }
 
@@ -333,4 +363,96 @@ export async function hashBoundedPressFile(path: string, limit: number): Promise
   }
   if (bytes !== info.size) throw new PressArtifactSizeError();
   return hash.digest('hex');
+}
+
+
+/** Binary envelope: u32be metadata length, bounded JSON, exact reviewed PDF.
+ * Parsing this envelope does not invoke a PDF parser in the API process. */
+const proofMetadataSchema = z.object({
+  protocol: z.literal('omi-press-proof-request/1'),
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  page: z.number().int().min(1).max(2000),
+  pageCount: z.number().int().min(1).max(2000),
+  spotCount: z.number().int().min(0).max(64),
+  threshold: z.number().finite().min(0).max(400),
+}).strict();
+export function decodePressProofRequest(input: unknown) {
+  // The HTTP boundary is untrusted at runtime, even when its caller uses
+  // TypeScript Buffer types. Reject strings, arrays and array-like objects
+  // before accessing length or interpreting the binary framing.
+  if (!Buffer.isBuffer(input)) throw new Error('Invalid proof input type.');
+  if (input.length < 10 || input.length > MAX_PRESS_PROOF_INPUT_BYTES) throw new Error('Invalid proof input.');
+  const length = input.readUInt32BE(0);
+  if (!length || length > 4092 || 4 + length + 5 > input.length) throw new Error('Invalid proof metadata.');
+  const metadata = proofMetadataSchema.parse(JSON.parse(input.toString('utf8', 4, 4 + length)));
+  const pdf = input.subarray(4 + length);
+  if (metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
+      pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
+      createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
+  return { metadata, pdf };
+}
+const proofPlates = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png', 'process-tac.png', 'process-over-limit.png'];
+const proofIccImages = ['icc-relative.png', 'icc-absolute.png'];
+const proofReportSchema = z.object({
+  protocol: z.literal('omi-press-proof-pilot/1'),
+  scope: z.literal('advisory-rendered-process-plates'),
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  page: z.number().int().min(1).max(2000),
+  dpi: z.literal(96),
+  width: z.number().int().min(1).max(4_000_000),
+  height: z.number().int().min(1).max(4_000_000),
+  pixelCount: z.number().int().min(1).max(4_000_000),
+  reportedDocumentSpotCount: z.number().int().min(0).max(64),
+  additionalSeparationCount: z.number().int().min(0).max(64),
+  rgbProof: z.enum(['rendered', 'not-run-spot-inks']),
+  processTacMaximumPercent: z.number().finite().min(0).max(400),
+  processTacThresholdPercent: z.number().finite().min(0).max(400),
+  pixelsAboveThreshold: z.number().int().min(0).max(4_000_000),
+  artifacts: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+});
+
+/** Optional proof rendering runs inside the existing unprivileged,
+ * network-denied worker. No parser or local rendering fallback in the API. */
+export async function executePressProof(input: Buffer): Promise<Buffer> {
+  if (process.env.PRINT_PROOF_ENABLED !== 'true') throw new Error('Press proof disabled.');
+  const { metadata: m, pdf } = decodePressProofRequest(input);
+  const approved = ['FOGRA51', 'FOGRA52', 'FOGRA39', 'PRINTER_CMYK']
+    .some(condition => process.env['PRINT_ICC_' + condition + '_SHA256']?.toLowerCase() === m.iccSha256);
+  if (!approved) throw new Error('Unapproved proof ICC.');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
+  try {
+    await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
+    // Fixed root-installed executable and arguments. Only numeric values and
+    // validated hex strings cross the command boundary.
+    const run = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
+      'input.pdf', 'proof', '--page', String(m.page), '--pdf-sha256', m.pdfSha256,
+      '--icc-sha256', m.iccSha256, '--spot-count', String(m.spotCount), '--tac-limit', String(m.threshold),
+    ], { cwd: directory, timeoutMs: 95_000, maxOutputChars: 8192,
+      env: { ...buildPdfWorkerEnvironment('poppler'), TMPDIR: directory } });
+    if (run.exitCode !== 0) throw new Error('Proof renderer failed.');
+    const report = proofReportSchema.parse(JSON.parse((await boundedFile(join(directory, 'proof', 'proof-report.json'), 64 * 1024)).toString('utf8')));
+    if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 ||
+        report.page !== m.page || report.reportedDocumentSpotCount !== m.spotCount ||
+        report.processTacThresholdPercent !== m.threshold || report.width * report.height !== report.pixelCount ||
+        report.pixelsAboveThreshold > report.pixelCount ||
+        (report.processTacMaximumPercent > m.threshold) !== (report.pixelsAboveThreshold > 0) ||
+        report.rgbProof !== (m.spotCount || report.additionalSeparationCount ? 'not-run-spot-inks' : 'rendered')) throw new Error('Invalid proof evidence.');
+    const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : [])].sort();
+    if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
+    const reportBytes = Buffer.from(JSON.stringify(report));
+    const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
+    const pieces: Buffer[] = [length(reportBytes.length), reportBytes];
+    let size = 4 + reportBytes.length;
+    for (const name of expected) {
+      // Only fixed known image names; never resolve a caller-supplied path.
+      const bytes = await boundedFile(join(directory, 'proof', name), 16 * 1024 * 1024);
+      if (createHash('sha256').update(bytes).digest('hex') !== report.artifacts[name]) throw new Error('Invalid proof image digest.');
+      size += 4 + bytes.length;
+      if (size > MAX_PRESS_PROOF_OUTPUT_BYTES) throw new Error('Proof exceeds output limit.');
+      pieces.push(length(bytes.length), bytes);
+    }
+    return Buffer.concat(pieces, size);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 }

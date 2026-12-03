@@ -133,9 +133,17 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       if (generation.current.mounted && generation.current.controller === controller) {
         generation.current.activeSourceKey = null;
         const detail = e instanceof Error ? e.message : '';
+        const diagnostics: Record<string, string> = {
+          PRESS_WORKER_BUSY: c.workerBusy, PRESS_WORKER_TIMEOUT: c.workerTimeout,
+          PRESS_VALIDATION_POLICY_FAILED: c.policyFailed, PRESS_SOURCE_RENDER_FAILED: c.sourceRenderFailed,
+          PRESS_ICC_FAILED: c.iccFailed, PRESS_PREPARATION_FAILED: c.preparationFailed,
+          PRESS_GHOSTSCRIPT_FAILED: c.ghostscriptFailed, PRESS_ARTIFACT_FAILED: c.artifactFailed,
+          PRESS_STRUCTURE_FAILED: c.structureFailed, PRESS_PARTIAL_PREFLIGHT_FAILED: c.partialFailed,
+          PRESS_PDFX_VALIDATION_FAILED: c.fullValidationFailed,
+        };
         setError(ticket !== generation.current.ticket ? c.stale : timedOut ? c.previewTimeout
-          : detail === 'PRESS_WORKER_UNAVAILABLE' ? c.workerUnavailable : detail === 'PRESS_SESSION_REQUIRED' ? c.sessionRequired
-          : `${c.previewFailed} ${detail}`);
+          : detail === 'PRESS_WORKER_INCOMPATIBLE' ? c.workerIncompatible : detail === 'PRESS_WORKER_UNAVAILABLE' ? c.workerUnavailable : detail === 'PRESS_SESSION_REQUIRED' ? c.sessionRequired
+          : Object.hasOwn(diagnostics, detail) ? `${c.previewFailed} ${diagnostics[detail]}` : `${c.previewFailed} ${detail}`);
         setPhase('error');
       }
     } finally {
@@ -297,7 +305,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       {error && <p role="alert">{error}</p>}
       {review && phase === 'ready' && <section className="print-production-review" aria-label={c.reviewTitle}>
       {pdfUrl && <>
-        {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} />
+        {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} proofDefaultThreshold={review.result.report.settings.preflightProfile?.maxSampledCmykPercent ?? null} proofBinding={{ pdfSha256: review.result.report.pdfSha256, iccSha256: review.result.report.iccSha256, pageCount: review.result.report.pages.length, spotCount: review.result.report.spotPlates.length }} />
           : viewerLoadFailed ? <p role="alert">{c.pdfViewerLoadFailed}</p>
           : <p role="status">{c.loadingPdf}</p>}
         <div className="print-production-proof-links">

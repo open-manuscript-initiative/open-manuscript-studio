@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { parseEpubCheckReport } from '../services/epubCheckExecutor.js';
 import { decodeEpubCheckInput, parseEpubCheckReceipt } from '../services/epubCheckGate.js';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -7,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
+import { decodePressProofRequest } from '../services/pressPdf.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError, PressStageError } from '../security/pdfWorkerTransport.js';
 
 test('isolated worker socket configuration is opt-in and fails closed when required', () => {
   assert.equal(configuredPdfWorkerSocket({}), null);
@@ -170,4 +172,106 @@ test('EPUBCheck 5.4 JSON report uses checkerVersion and ID; invalid input cannot
   assert.equal(valid.valid, true);
   assert.throws(() => parseEpubCheckReport({ checker: { version: '5.4.0' }, messages: [] }, bytes, 0), /Unsupported/);
   assert.throws(() => parseEpubCheckReport(report, bytes, 2), /runtime failed/);
+});
+
+test('press capability recognizes old workers and refuses unknown or oversized contracts before upload', async t => {
+  if (process.platform === 'win32') return t.skip('Unix socket required');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-capability-'));
+  const socket = join(directory, 'worker.sock');
+  let status = 404, marker = '', posts = 0;
+  let echoMarker = true;
+  const server = createServer((request, response) => {
+    if (request.method === 'GET') {
+      assert.equal(request.url, '/v1/press-capability');
+      assert.equal(request.headers['x-omi-pdf-user'], undefined);
+      response.writeHead(status).end(marker);
+      return;
+    }
+    posts++;
+    request.resume();
+    response.writeHead(200, echoMarker ? {'x-omi-press-capability': PRESS_WORKER_CAPABILITY} : {}).end('synthetic');
+  });
+  await new Promise<void>(resolve => { server.listen(socket, resolve); });
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => { server.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
+  const incompatible = (error: unknown) => error instanceof PdfWorkerHttpError && error.status === 409;
+  assert.equal(await probePressWorkerCapability(socket, false), false);
+  await assert.rejects(probePressWorkerCapability(socket, true), incompatible);
+  status = 200; marker = 'future-contract';
+  await assert.rejects(probePressWorkerCapability(socket, false), incompatible);
+  await assert.rejects(dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000), incompatible);
+  assert.equal(posts, 0);
+  marker = 'x'.repeat(129);
+  await assert.rejects(probePressWorkerCapability(socket, false), incompatible);
+  marker = PRESS_WORKER_CAPABILITY;
+  assert.equal(await probePressWorkerCapability(socket, true), true);
+  assert.equal((await dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000)).toString(), 'synthetic');
+  echoMarker = false;
+  await assert.rejects(dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000), incompatible);
+  assert.equal(posts, 2);
+});
+
+test('deployed worker exposes only its loaded press contract and accepts matching transport', async t => {
+  if (process.platform === 'win32') return t.skip('Unix socket required');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-capability-live-'));
+  const socket = join(directory, 'worker.sock');
+  let executions = 0;
+  const server = createPdfWorkerServer(async (kind, input) => {
+    assert.equal(kind, 'press');
+    assert.equal(input.toString(), 'synthetic');
+    executions++;
+    return Buffer.from('synthetic');
+  });
+  await new Promise<void>(resolve => { server.listen(socket, resolve); });
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => { server.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
+  assert.equal(await probePressWorkerCapability(socket, true), true);
+  assert.equal(executions, 0);
+  assert.equal((await dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000)).toString(), 'synthetic');
+  assert.equal(executions, 1);
+});
+
+test('press stage errors traverse the socket without leaking internal causes', async t => {
+  if (process.platform === 'win32') return t.skip('Unix socket required');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-stage-error-'));
+  const socket = join(directory, 'worker.sock');
+  let error: Error = new PressStageError('PRESS_ICC_FAILED', new Error('/private/path secret'));
+  const server = createPdfWorkerServer(async () => { throw error; });
+  await new Promise<void>(resolve => { server.listen(socket, resolve); });
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>(resolve => { server.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
+  const call = () => dispatchPdfWorkerTask('press', Buffer.from('synthetic'), 'owner-1', socket, 2000);
+  await assert.rejects(call(), e => e instanceof PdfWorkerHttpError && e.status === 422 &&
+    e.pressFailureCode === 'PRESS_ICC_FAILED' && !e.message.includes('secret'));
+  error = new Error('PRESS_ICC_FAILED /private/path');
+  await assert.rejects(call(), e => e instanceof PdfWorkerHttpError && e.status === 422 &&
+    e.pressFailureCode === undefined && !e.message.includes('private'));
+});
+
+
+test('press proof uses distinct isolated operation and validates exact PDF request framing', async t => {
+  const pdf = Buffer.from('%PDF-synthetic');
+  const metadata = { protocol: 'omi-press-proof-request/1', pdfSha256: createHash('sha256').update(pdf).digest('hex'),
+    iccSha256: 'a'.repeat(64), page: 1, pageCount: 2, spotCount: 0, threshold: 300 };
+  const make = (overrides = {}) => {
+    const json = Buffer.from(JSON.stringify({ ...metadata, ...overrides }));
+    const prefix = Buffer.alloc(4); prefix.writeUInt32BE(json.length);
+    return Buffer.concat([prefix, json, pdf]);
+  };
+  assert.deepEqual(decodePressProofRequest(make()), { metadata, pdf });
+  for (const invalid of [null, undefined, '0123456789', [1, 2, 3], new Uint8Array(make()), { length: 10, readUInt32BE: () => 1 }]) {
+    assert.throws(() => decodePressProofRequest(invalid), /Invalid proof input type/);
+  }
+  assert.throws(() => decodePressProofRequest(make({ pdfSha256: 'b'.repeat(64) })));
+  assert.throws(() => decodePressProofRequest(make({ page: 3 })));
+  assert.throws(() => decodePressProofRequest(make({ path: '/private' })));
+  if (process.platform === 'win32') return t.skip('Unix socket required');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-test-'));
+  const socket = join(directory, 'worker.sock');
+  const worker = createPdfWorkerServer(async (kind, input) => {
+    assert.equal(kind, 'press-proof');
+    assert.deepEqual(decodePressProofRequest(input), { metadata, pdf });
+    return Buffer.from('synthetic proof response');
+  });
+  await new Promise<void>(resolve => { worker.listen(socket, resolve); });
+  t.after(async () => { await new Promise<void>(resolve => { worker.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
+  const result = await dispatchPdfWorkerTask('press-proof', make(), 'owner-1', socket, 3000);
+  assert.equal(result.toString(), 'synthetic proof response');
 });

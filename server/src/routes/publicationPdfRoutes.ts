@@ -1,6 +1,7 @@
-import { pressRequestSchema, renderPressPdf } from '../services/pressPdf.js';
+import { pressRequestSchema, renderPressPdf, decodePressProofRequest } from '../services/pressPdf.js';
 import { Router, raw } from 'express';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PdfWorkerHttpError } from '../security/pdfWorkerTransport.js';
+import type { IncomingMessage } from 'node:http';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PdfWorkerHttpError, isPressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, PRESS_PROOF_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { encodeIssuePdfSlice, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { z } from 'zod';
 
@@ -191,8 +192,9 @@ publicationPdfRouter.post('/render/press', requireSession, async (request, respo
     const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner);
     response.type('application/json').send(output);
   } catch (error) {
-    const code = error instanceof PdfWorkerHttpError && error.status === 503 ? 'PRESS_WORKER_BUSY'
-      : error instanceof PdfWorkerHttpError && error.status === 422 ? 'PRESS_PROCESSING_FAILED'
+    const code = error instanceof PdfWorkerHttpError && error.status === 409 ? 'PRESS_WORKER_INCOMPATIBLE'
+      : error instanceof PdfWorkerHttpError && error.status === 503 ? 'PRESS_WORKER_BUSY'
+      : error instanceof PdfWorkerHttpError && error.status === 422 ? (isPressFailureCode(error.pressFailureCode) ? error.pressFailureCode : 'PRESS_PROCESSING_FAILED')
       : error instanceof Error && error.message === 'Isolated PDF worker timed out.' ? 'PRESS_WORKER_TIMEOUT'
       : 'PRESS_OUTPUT_UNAVAILABLE';
     // Stable, non-sensitive codes only; never log document content or worker response text.
@@ -200,3 +202,66 @@ publicationPdfRouter.post('/render/press', requireSession, async (request, respo
     response.status(503).json({ error: { code, message: 'Press PDF could not be produced. Check the isolated worker and server diagnostics.' } });
   }
 });
+
+
+// Limit proof uploads before the raw body parser, in addition to the worker's
+// shared cross-replica execution quota. The owner is the authenticated user.
+const activeProofUploads = new Set<string>();
+// Use only the raw parser's binary verify callback, never Express's generic
+// request.body (which may be populated by another parser with arbitrary types).
+const verifiedProofBodies = new WeakMap<IncomingMessage, Buffer>();
+publicationPdfRouter.post('/render/press-proof', requireSession,
+  (request, response, next) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    const owner = (request as AuthenticatedRequest).authUserId;
+    if (!owner) { response.sendStatus(401); return; }
+    if (process.env.PRINT_PROOF_ENABLED !== 'true') {
+      response.status(503).json({ error: { code: 'PRESS_PROOF_UNAVAILABLE' } }); return;
+    }
+    const lengthHeader = request.headers['content-length'];
+    const length = typeof lengthHeader === 'string' && /^[0-9]+$/.test(lengthHeader) ? Number(lengthHeader) : Number.NaN;
+    if (!request.is('application/octet-stream') || !Number.isSafeInteger(length) || length < 10 ||
+        length > MAX_PRESS_PROOF_INPUT_BYTES || request.headers['transfer-encoding']) {
+      response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
+    }
+    if (activeProofUploads.size >= 2 || activeProofUploads.has(owner)) {
+      response.status(503).setHeader('Retry-After', '3');
+      response.json({ error: { code: 'PRESS_PROOF_BUSY' } }); return;
+    }
+    activeProofUploads.add(owner);
+    const release = () => { activeProofUploads.delete(owner); };
+    // A close and a finish may both fire. Remove both listeners at first release.
+    const done = () => { response.off('finish', done); response.off('close', done); release(); };
+    response.once('finish', done); response.once('close', done);
+    next();
+  },
+  raw({ type: 'application/octet-stream', limit: MAX_PRESS_PROOF_INPUT_BYTES, inflate: false,
+    verify: (request, _response, bytes) => {
+      if (!Buffer.isBuffer(bytes)) throw new Error('Invalid raw proof body.');
+      verifiedProofBodies.set(request, bytes);
+    },
+  }),
+  async (request, response) => {
+    const owner = (request as AuthenticatedRequest).authUserId;
+    if (!owner) { response.sendStatus(401); return; }
+    const body = verifiedProofBodies.get(request);
+    verifiedProofBodies.delete(request);
+    if (!body) {
+      response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
+    }
+    try {
+      decodePressProofRequest(body);
+    } catch {
+      response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
+    }
+    try {
+      const socket = configuredPdfWorkerSocket();
+      if (!socket) throw new Error('Missing isolated worker.');
+      const bytes = await dispatchPdfWorkerTask('press-proof', body, owner, socket, PRESS_PROOF_TIMEOUT_MS);
+      if (!response.destroyed) response.status(200).type('application/octet-stream').send(bytes);
+    } catch (error) {
+      const code = error instanceof PdfWorkerHttpError && error.status === 503 ? 'PRESS_PROOF_BUSY' : 'PRESS_PROOF_UNAVAILABLE';
+      if (!response.destroyed) response.status(503).json({ error: { code } });
+    }
+  });

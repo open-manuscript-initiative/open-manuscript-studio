@@ -563,3 +563,202 @@ journalctl -u omi-pdf-worker.service -n 50 --no-pager
 Look for validation-policy, partial-preflight or independent-validation failure
 stages. Do not change the required policy to bypass a failure. The helper's
 `--self-test` uses synthetic evidence only and contacts no service.
+
+
+### API/worker press capability compatibility
+
+The press API now probes `GET /v1/press-capability` on the existing restricted
+Unix socket before uploading a press job. The worker checks that its loaded
+press module advertises the same wire contract as the socket server and
+returns only `press-report/2`. No paths, tool versions, environment, policy,
+owner identifiers or manuscript data are sent by this probe. It has a five
+second deadline and 128-byte response limit. The negotiated marker is checked
+again on the job and on the successful response. Other PDF/EPUB operations
+are unchanged. This is a report compatibility marker, not a build fingerprint,
+runtime dependency test or evidence of PDF/X compliance.
+
+During rolling upgrades only a legacy HTTP 404 is accepted by default.
+Unknown or inconsistent markers fail closed with PRESS_WORKER_INCOMPATIBLE.
+After both API and worker have been updated and the operator smoke test has
+passed, configure the API service environment (not the worker environment):
+
+    PDF_WORKER_PRESS_CAPABILITY_REQUIRED=true
+
+Restart the API under the established procedure. This rejects even legacy
+workers without the probe endpoint. A worker unavailable or unable to load
+its press module is not silently treated as legacy. Do not disable sandboxing
+or fall back to API-side PDF processing.
+
+Operator check through the real socket, as an authorized socket client:
+
+    curl --fail --silent --show-error --max-time 5 \
+      --unix-socket /run/omi-pdf-worker.sock http://localhost/v1/press-capability
+
+Expected body: press-report/2. Update the worker server, transport and press
+module together (and all other changed worker modules through the reviewed
+deployment process). The probe is not a substitute for the live render,
+import, press validation and authenticated preview/package acceptance checks.
+A legacy worker replaced between probe and POST might still process the job;
+a negotiated job's successful response without the expected marker is
+rejected rather than delivered.
+
+
+### Safe stage-level press diagnostics
+
+The worker now transports fixed diagnostic codes for validation policy,
+source rendering, ICC verification, preparation, Ghostscript, artifact
+generation, structural inspection, partial preflight, full independent
+validation and subprocess timeout. The API accepts only exact allowlisted
+codes on a compatible 422 response; old workers and unknown failures retain
+the generic processing error. Subprocess messages, paths, report contents,
+manuscript data and environment variables do not cross this error boundary.
+The preview translates these codes into English, Hungarian or German.
+The codes identify a failed stage, not a proven root cause: for example,
+a failed full-validator invocation does not distinguish an unavailable
+validator from an actually nonconforming document. Font and geometry issues
+are currently grouped under structural inspection. Page/object-level evidence
+and safe per-check failure receipts are future work. No failure produces an
+accepted PDF or weakens a configured validation policy.
+
+
+### Single-page separation and ICC proof pilot
+
+The operator-only pilot can be run separately from the Studio UI and worker endpoint. It reads
+the exact reviewed press PDF and its single embedded CMYK printer OutputIntent,
+verifies both SHA-256 digests, and renders one physical PDF page at 96 DPI
+with Ghostscript 10's tiffsep device. Four actual eight-bit process-plate
+rasters are retained as grayscale PNG (black = solid ink, white = no ink).
+The sampled process TAC map sums inverted CMYK plate values (0–400%);
+its grayscale value 0 denotes 0% and 255 denotes 400%. A separate binary
+mask marks samples strictly above the operator-supplied TAC threshold.
+The MediaBox includes printer marks, which can legitimately produce high TAC.
+
+For a reviewed document with no reported or additionally rendered spot plates,
+Little CMS transforms the assembled CMYK process raster to tagged sRGB
+using relative and absolute colorimetric intents. The absolute rendering
+can illustrate the profile's media-white effect; neither is calibrated
+monitor proofing or a certified contract proof. With spot inks, RGB output
+is deliberately suppressed. Additional spot separation count is recorded
+without exporting spot names or individual spot plates. The process TAC
+does not include spot coverage. This is diagnostic rasterization, not
+production RIP, trapping, screening, a gamut-warning test, or validation
+of PDF/X. No sampled pixel maximum proves that a finer resolution would
+have the same maximum.
+
+Use only reviewed PDF files on a disposable, unprivileged, offline test
+environment with an OS sandbox, private working/output directory and disk
+and memory quotas; never run the helper as root, the API user or a
+privileged live-worker helper. Use the existing pinned preflight Python
+environment and a security-maintained Ghostscript 10. The script does not
+install software, update services, modify the PDF or expose an HTTP endpoint.
+The PDF parser and rasterizer must remain inside the sandbox. Subprocess
+CPU/address-space/file-size limits and a timeout are additional safeguards,
+not a substitute for OS isolation. Single page, 64 MiB input, four million
+pixels and bounded profile size are enforced.
+
+From a reviewed checkout in that environment, substitute the digests and
+document spot count from the reviewed print-report.json; use a new output
+directory under your private working directory:
+
+    /opt/omi-print/preflight/venv/bin/python -I scripts/press-separation-proof.py \
+      publication.pdf proof-page-1 --page 1 \
+      --pdf-sha256 <reviewed-pdf-sha256> \
+      --icc-sha256 <reviewed-icc-sha256> \
+      --spot-count 0 --tac-limit 300
+
+The example threshold and zero spot count are not defaults or universal
+printer recommendations. Use the actual printer threshold and report
+values. Output includes cyan.png, magenta.png, yellow.png, black.png,
+process-tac.png, process-over-limit.png, optional icc-relative.png and
+icc-absolute.png, and proof-report.json containing hashes of the images.
+Failed checks do not publish a completed proof directory. This is separate
+from the press preview and delivery workflow; do not attach the files as
+official production proofs. The synthetic CI fixture checks actual process
+plates, expected 100%/300% regions, hash mismatches and spot suppression.
+Direct spot plates, selected-plate composites,
+gamut warning, calibrated display profiles and full production acceptance
+remain future work.
+
+
+### Viewing local proof artifacts in Studio
+
+After generating an advisory page proof with the operator helper, open the
+full-screen preview of the same reviewed PDF. Expand **Color separations and
+ICC proof**, select all PNG files plus proof-report.json from the proof
+directory in the multi-file selector. The viewer checks the PDF and ICC
+hashes, page count, spot count, page index, report bounds, static PNG
+geometry and each artifact SHA-256. A proof for another PDF is rejected.
+The imported page is selected automatically. Choose a single process plate,
+TAC map, threshold mask, relative/absolute ICC view (when available), or the
+normal PDF view. Zoom is shared with the PDF viewer. Navigating away from
+the proof page returns to ordinary PDF rendering; navigating back permits
+selection of the imported image again.
+
+The UI retains at most one proof page (64 MiB total selected files,
+16 MiB per PNG, four million pixels). A new import replaces the previous
+one, and changing the reviewed PDF or closing the viewer drops the proof.
+No upload, persistence, changes to the press settings or inclusion in the
+final delivery archive. Hashes bind the local files to the report but
+do not authenticate its author or prove the values were produced by the
+operator helper; import only artifacts from a trusted run. The UI shows
+reported measurements, not independently recomputed TAC. This increment
+does not yet offer multiple selected-plate composites, individual spot plates, or calibrated
+monitor proofing.
+
+
+### Optional on-demand server proof
+
+The full-screen viewer also offers **Generate proof for this page**. This
+sends the existing reviewed PDF, not new HTML or a new export, with a
+bounded binary request containing its PDF/ICC hashes, physical page, page
+count, reported spot count and explicit sampled-process-TAC threshold.
+The saved printer profile's sampled-image limit is offered as a starting
+value, if configured; the explicit swatch limit is not silently reused.
+Changing pages does not automatically start a new job. Only one result is
+retained. A cancelled client request discards late results; an already
+admitted worker job can continue until its bounded processing deadline.
+
+Enable only after staging acceptance. Fresh preflight tool installations
+include the fixed root-owned /opt/omi-print/preflight/bin/omi-press-proof
+launcher. For an existing installation, use a reviewed administrator-owned
+copy of scripts/press-separation-proof.py, verify the existing prefix and
+its ancestors are root-owned and not writable by the worker/web account,
+and install the optional files without replacing the existing venv or
+validators. The launcher must run the existing pinned Python interpreter:
+
+    #!/bin/sh
+    exec /opt/omi-print/preflight/venv/bin/python -I /opt/omi-print/preflight/lib/press-separation-proof.py "$@"
+
+Install the script as root:root mode 0644 in lib and the launcher as
+root:root mode 0755 in bin. Do not execute mutable checkout scripts as root
+or grant deployment credentials additional privilege. Use the existing
+controlled rollout to update the compiled API and worker modules together
+(in particular pressPdf.js, pdfWorkerTransport.js and pdfWorkerServer.js).
+Keep both API and worker disabled initially. After checking the installed
+helper and sandbox on staging, set PRINT_PROOF_ENABLED=true independently
+in the API service environment and in the isolated worker's press.env,
+then restart the respective units through the approved procedure. The
+worker only accepts ICC digests from its configured printer-profile SHA-256
+allowlist. No API-side rendering fallback exists.
+
+The authenticated route accepts an uncompressed, known-length octet-stream
+up to 32 MiB of PDF plus 4096 bytes of metadata. It has a process-local
+upload admission gate (two total, one per owner); the Unix socket worker
+also applies its existing shared execution gate (two total, one per owner).
+The proof helper has a 95 second subprocess deadline; the worker transport
+uses a 110 second timeout and the viewer a 125 second deadline. The response
+uses binary blocks rather than base64, limited to 24 MiB. Keep the existing
+OS sandbox, resource limits and network denial unchanged. The reverse
+proxy must support the bounded request length and response time; do not
+raise global upload limits or disable isolation for this feature.
+
+The browser verifies the same proof import contract including requested
+page and threshold, image geometry, PDF/ICC and artifact hashes before
+display. No result is added to the delivery archive or persisted. An old
+worker, disabled feature, unsupported file, failure or quota rejection
+leaves ordinary PDF viewing and local proof import available. The route
+accepts caller-supplied PDF bytes from authenticated users; matching hashes
+establish consistency, not a server-issued attestation of prior review.
+The worker parses those bytes only within its restricted environment.
+This remains advisory sampled process-plate evidence, not a final proof
+certificate, spot-ink composite, or independent PDF/X validation.

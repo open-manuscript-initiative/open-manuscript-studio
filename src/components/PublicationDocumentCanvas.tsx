@@ -750,17 +750,20 @@ export function PublicationDocumentCanvas({
             () => ({ bodyHeight: usablePageHeight, bodyTop: 0 }));
           const diagnosticCopy = publicationPaginationCopy(locale);
           const issues: PublicationLayoutIssue[] = sectionWarnings.map((warning) => ({
-            id: `section:${warning.sectionId}`, sectionId: warning.sectionId,
+            id: `section:${warning.sectionId}`, sectionId: warning.sectionId, source: 'body', code: 'section-fit',
+            severity: warning.reason === 'oversized' ? 'warning' : 'info',
             message: `${layoutSectionsRef.current.find((section) => section.id === warning.sectionId)?.title || diagnosticCopy.untitled}: ${diagnosticCopy[warning.reason]}`,
           }));
           const presentBlocks = new Set(flow.map((item) => publicationFlowBlockId(item.element) ?? (item.element.classList.contains('publication-document-front-matter') ? PUBLICATION_BODY_START : undefined)));
           for (const insertion of style.pageStyles?.insertions ?? []) if (!presentBlocks.has(insertion.beforeBlockId ?? insertion.afterBlockId)) issues.push({
-            id: `insertion:${insertion.id}`, insertionId: insertion.id, message: diagnosticCopy.missingAnchor,
+            id: `insertion:${insertion.id}`, insertionId: insertion.id, source: 'body', code: 'missing-insertion-anchor', severity: 'warning', message: diagnosticCopy.missingAnchor,
           });
           measuredBlocks.forEach((block, index) => {
             const pageIndex = layout.placements[index]?.pageIndex ?? 0;
             if ((!block.splittable || block.keepTogether) && block.height > metrics(pageIndex, layout.pageSectionIds?.[pageIndex]).bodyHeight + 0.5) issues.push({
               id: `block:${index}`, blockId: publicationFlowBlockId(flow[index]!.element), sectionId: block.sectionId,
+              source: 'body', code: 'block-overflow', severity: 'warning',
+              ...(layout.placements[index] ? { pageIndex: layout.placements[index].pageIndex } : {}),
               message: diagnosticCopy.blockOverflow,
             });
           });

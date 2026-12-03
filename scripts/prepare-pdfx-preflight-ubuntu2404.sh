@@ -11,6 +11,11 @@ trap 'rc=$?; printf "PDF/X preflight installer: failure on line %s (exit %s)\n" 
 check() {
   test -x "$prefix/bin/omi-partial-preflight"
   test -x "$prefix/bin/omi-callas-validator"
+  # Older reviewed installations may not yet have the optional proof helper.
+  if test -e "$prefix/bin/omi-press-proof"; then
+    test -x "$prefix/bin/omi-press-proof"
+    "$prefix/bin/omi-press-proof" --help >/dev/null
+  fi
   "$prefix/venv/bin/python" -I -c 'import pikepdf, PIL, lxml, packaging; assert lxml.__version__ == "6.2.1"; assert packaging.__version__ == "26.4"; from PIL import features; assert pikepdf.__version__ == "10.18.3"; assert PIL.__version__ == "12.3.0"; assert features.check("littlecms2"); print("pikepdf",pikepdf.__version__,"Pillow",PIL.__version__,"Little CMS",features.version("littlecms2"))'
   "$prefix/venv/bin/python" -I -m pip --isolated check
   "$prefix/bin/omi-partial-preflight" --help >/dev/null
@@ -55,6 +60,7 @@ install -m 0644 "$source_dir/pdfx-preflight-requirements.lock" "$prefix/requirem
 install -d -m 0755 "$prefix/bin" "$prefix/lib"
 install -m 0644 "$source_dir/partial-pdfx-preflight.py" "$prefix/lib/partial-pdfx-preflight.py"
 install -m 0644 "$source_dir/callas-pdfx-validator.py" "$prefix/lib/callas-pdfx-validator.py"
+install -m 0644 "$source_dir/press-separation-proof.py" "$prefix/lib/press-separation-proof.py"
 cat > "$prefix/bin/omi-partial-preflight" <<'EOF'
 #!/bin/sh
 exec /opt/omi-print/preflight/venv/bin/python -I /opt/omi-print/preflight/lib/partial-pdfx-preflight.py "$@"
@@ -63,7 +69,11 @@ cat > "$prefix/bin/omi-callas-validator" <<'EOF'
 #!/bin/sh
 exec /usr/bin/python3 -I /opt/omi-print/preflight/lib/callas-pdfx-validator.py "$@"
 EOF
-chmod 0755 "$prefix/bin/omi-partial-preflight" "$prefix/bin/omi-callas-validator"
+cat > "$prefix/bin/omi-press-proof" <<'EOF'
+#!/bin/sh
+exec /opt/omi-print/preflight/venv/bin/python -I /opt/omi-print/preflight/lib/press-separation-proof.py "$@"
+EOF
+chmod 0755 "$prefix/bin/omi-partial-preflight" "$prefix/bin/omi-callas-validator" "$prefix/bin/omi-press-proof"
 chmod -R go-w "$prefix"
 check
 trap - ERR

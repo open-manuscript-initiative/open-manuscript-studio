@@ -214,3 +214,92 @@ and cover text.
 values inherit the surrounding note. Its first/subsequent citation format selectors
 inherit the publication profile unless overridden. These presentation preferences
 are saved with the publication style and do not rewrite note text or citation data.
+
+
+## Live publication preflight
+
+Enable **Check layout** in Page styles and section headers. The existing
+layout checker now lists the latest available measurements as error, warning
+or information findings, with counts and a severity filter. Body and frame
+layout findings are distinguished; physical preview page indices are shown
+only when measured or attached to a known frame. These indices are local
+to the respective preview, not the printed folio or final PDF page index.
+Click a finding to navigate using the existing block, section or frame
+navigation mechanism. Frame navigation selects the object and attempts to
+scroll it into view. An unplaced story has no fabricated page or frame.
+
+Existing frame story overflow and missing graphic sources are errors.
+The new rotated rectangular frame envelope check is advisory: intentional
+bleed can be valid, and a bounding rectangle is not proof of actual clipped
+artwork. It uses each page's effective dimensions and does not change the
+export gate. Existing body oversize and missing anchor findings are warnings;
+ordinary section continuation/movement is informational. Local font coverage
+remains a separate, manually initiated inventory check.
+
+This is an editor-side review of available layout findings, not a complete
+or fresh measurement of every hidden or unmounted object. No extra PDF export
+or independent validator is invoked. Image resolution, ink coverage, final
+PDF page geometry and PDF/X compliance are not established by this panel.
+The final press export and independent preflight remain required separately
+according to the configured delivery policy.
+
+
+### Raster image estimates
+
+With layout checking enabled, the frame editor inspects referenced original
+local raster resources (PNG, JPEG and WebP) sequentially after a short
+debounce. It reads image headers, not screen renditions or saved nominal
+dimensions. Inline decoding and header parsing are limited to a 1 MiB
+prefix; the asset repository may still load a complete stored byte array.
+No external URL is fetched for inspection. The original source may be
+reported missing even if a preview fallback remains available.
+
+The estimate uses the original pixel axes, the frame's contain geometry and
+the explicit graphic transform. It evaluates both axis orders conservatively
+where orientation metadata is unparsed. It does not measure rendered PDF
+image objects. Text-box composites, Word picture layouts and unrecognized
+formats are not assigned a DPI estimate. SVG is excluded from raster DPI
+checks; this does not verify its content or embedded rasters.
+
+The minimum comes from the saved print production preflight profile's
+minImageAxisDpi, not an unsaved draft or a global 300 DPI assumption.
+Without a configured minimum, DPI comparison is disabled. Known missing
+original local images are still flagged. The current estimate may be
+unavailable while inspection is pending; source changes invalidate earlier
+evidence. The editor-side result is advisory and does not change press
+validation or export gates. Final PDF preflight is required for actual image
+placement DPI, coverage and PDF/X conformance. Continuous body-image
+placement measurement, full decoding/integrity inspection and printer
+rasterization effects are outside this increment.
+
+
+### Scholarly Unicode and local font inventory
+
+The layout checker offers a one-shot local font inventory scan and an
+explicit opt-in automatic mode while its panel is open. The browser's
+Local Font Access API is invoked by a user action, not silently on edit.
+Automatic mode debounces edits, cancels outdated scans, and caches mapped,
+unmapped or uncertain code-point evidence for the current inventory
+session. It does not cache whole font files. Changed locations are
+recomputed from the current manuscript even when code-point evidence can
+be reused. Stop and restart to refresh the inventory, including after
+installing fonts; closing the panel or disabling the checker ends the
+automatic session.
+
+The existing Unicode cmap inspection now also collects stored frame story
+text, supported text-box content, visual captions and chart cell text.
+The result summarizes distinct code points by broad script groups:
+Latin, Greek, Hebrew, Cyrillic, Arabic, selected historical scripts
+(e.g. Coptic, Gothic and Runic), other combining marks, mathematical
+symbols and other characters. Missing mappings retain block/section or
+story navigation targets where available. Unavailable inventories do not
+display a zero-missing success result; unreadable fonts leave unresolved
+characters uncertain. Group counts are distinct code points, not glyphs
+or occurrences. The current character inventory does not include every
+generated field, equation rendering, unsupported text-box profile or
+print-only source.
+
+This is inventory-wide coverage of inspected local Unicode mappings,
+not verification of a specifically assigned font, face, shaping,
+ligatures, variation sequences, fallback selection, web fonts or
+PDF-worker font embedding. Final PDF inspection remains separate.

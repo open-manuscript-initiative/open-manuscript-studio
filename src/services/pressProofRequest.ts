@@ -1,0 +1,54 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { getStudioApiBaseUrl } from './studioServer';
+import { decodeAutomaticPressProof, MAX_AUTOMATIC_PROOF_BYTES, MAX_AUTOMATIC_PROOF_PDF_BYTES, type PressProofBinding } from './pressProofImport';
+
+export async function requestAutomaticPressProof(pdf: Blob, binding: PressProofBinding,
+  page: number, threshold: number, signal: AbortSignal) {
+  if (pdf.size < 5 || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES ||
+      !Number.isInteger(page) || page < 1 || page > binding.pageCount ||
+      !Number.isFinite(threshold) || threshold < 0 || threshold > 400) throw new Error('INVALID_PRESS_PROOF_REQUEST');
+  signal.throwIfAborted();
+  const metadata = new TextEncoder().encode(JSON.stringify({ protocol: 'omi-press-proof-request/1',
+    ...binding, page, threshold }));
+  if (metadata.byteLength > 4092) throw new Error('INVALID_PRESS_PROOF_REQUEST');
+  const prefix = new ArrayBuffer(4);
+  new DataView(prefix).setUint32(0, metadata.byteLength);
+  const headers = new Headers({ 'Content-Type': 'application/octet-stream', Accept: 'application/octet-stream' });
+  if (isTauri()) {
+    headers.set('X-OMI-Native-Client', '1');
+    const token = globalThis.localStorage?.getItem('omi_native_session_token');
+    if (token) headers.set('Authorization', 'Bearer ' + token);
+  }
+  const response = await fetch(getStudioApiBaseUrl() + '/api/publication/render/press-proof', {
+    method: 'POST', credentials: 'include', headers, signal, body: new Blob([prefix, metadata, pdf]),
+  });
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('application/octet-stream')) {
+    if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
+    // Do not display arbitrary remote error messages.
+    throw new Error('PRESS_PROOF_UNAVAILABLE');
+  }
+  const length = Number(response.headers.get('content-length'));
+  if (length > MAX_AUTOMATIC_PROOF_BYTES) {
+    await response.body.cancel(); throw new Error('INVALID_PRESS_PROOF_RESPONSE');
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_AUTOMATIC_PROOF_BYTES) throw new Error('INVALID_PRESS_PROOF_RESPONSE');
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return decodeAutomaticPressProof(bytes.buffer, binding, page, threshold, signal);
+}

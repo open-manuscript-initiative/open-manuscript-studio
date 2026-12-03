@@ -1,9 +1,12 @@
-import type { OmiBlock, OmiManuscript, OmiSection } from '../types/omi';
+import type { OmiBlock, OmiManuscript, OmiSection, OmiTextBox } from '../types/omi';
 import { extractOmiInlineRuns } from '../model/inlineSemantics';
 import { isNoteAnnotation } from '../model/notes';
 import type { PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
 
-type Location = Pick<PublicationLayoutIssue, 'sectionId' | 'blockId'>;
+import { getFrameLayout } from '../model/publicationFrames';
+import { decodeTextBoxContent } from '../model/textBoxContent';
+
+type Location = Pick<PublicationLayoutIssue, 'sectionId' | 'blockId' | 'storyId'>;
 export interface CharacterOccurrence extends Location { codePoint: number; character: string }
 export interface FontCoverageResult {
   status: 'complete' | 'partial' | 'unavailable';
@@ -12,7 +15,7 @@ export interface FontCoverageResult {
   unreadable: number;
   total: number;
 }
-interface LocalFace { blob(): Promise<Blob> }
+export interface LocalFace { blob(): Promise<Blob> }
 type FontWindow = Window & { queryLocalFonts?: () => Promise<LocalFace[]> };
 
 export function collectPublicationCharacters(manuscript: OmiManuscript): CharacterOccurrence[] {
@@ -23,7 +26,7 @@ export function collectPublicationCharacters(manuscript: OmiManuscript): Charact
       // Formatting controls and variation selectors need shaping, not standalone glyphs.
       if (/[\p{White_Space}\p{Cc}\p{Cf}]/u.test(character) || /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u.test(character)) continue;
       const codePoint = character.codePointAt(0)!;
-      const key = JSON.stringify([location.blockId, location.sectionId, codePoint]);
+      const key = JSON.stringify([location.blockId, location.sectionId, location.storyId, codePoint]);
       if (seen.has(key)) continue;
       seen.add(key);
       result.push({ ...location, codePoint, character });
@@ -32,11 +35,22 @@ export function collectPublicationCharacters(manuscript: OmiManuscript): Charact
   const rich = (content: string, loc: Location) => {
     for (const run of extractOmiInlineRuns(content)) add(run.text, loc);
   };
+  const box = (value: OmiTextBox, loc: Location) => {
+    const decoded = decodeTextBoxContent(value.content, value.contentProfile);
+    if (!decoded.diagnostics.length) rich(JSON.stringify(decoded.document), loc);
+  };
   const block = (b: OmiBlock, sectionId: string) => {
     const loc = { blockId: b.id, sectionId };
     if (!b.visual) rich(b.content, loc);
+    if (b.visual) add(b.visual.caption, loc);
+    if (b.visual?.kind === 'image') for (const item of b.visual.textBoxes ?? []) box(item, loc);
+    if (b.visual?.kind === 'text-box') box(b.visual.textBox, loc);
+    if (b.visual?.kind === 'chart') {
+      add(b.visual.title, loc);
+      for (const row of b.visual.cells) for (const cell of row) add(cell, loc);
+    }
+    if (b.visual?.kind === 'music-score') { add(b.visual.title, loc); add(b.visual.composer, loc); }
     if (b.visual?.kind === 'table') {
-      add(b.visual.caption, loc);
       for (const row of b.visual.cells) for (const cell of row) add(cell, loc);
     }
     for (const child of b.children ?? []) block(child, sectionId);
@@ -58,7 +72,34 @@ export function collectPublicationCharacters(manuscript: OmiManuscript): Charact
     if (note.bodyContent) rich(note.bodyContent, loc);
     else add(note.body, loc);
   }
+  try {
+    for (const story of getFrameLayout(manuscript)?.stories ?? []) add(story.text, { storyId: story.id });
+  } catch { /* Invalid frame layout is handled by layout validation, not cmap. */ }
   return result;
+}
+
+const scriptGroups = [
+  ['latin', /\p{Script=Latin}/u], ['greek', /\p{Script=Greek}/u],
+  ['hebrew', /\p{Script=Hebrew}/u], ['cyrillic', /\p{Script=Cyrillic}/u],
+  ['arabic', /\p{Script=Arabic}/u], ['historical', /[\p{Script=Coptic}\p{Script=Gothic}\p{Script=Old_Italic}\p{Script=Runic}\p{Script=Glagolitic}\p{Script=Old_Persian}\p{Script=Cuneiform}]/u],
+  ['combining', /\p{Mark}/u], ['math', /\p{Math}/u],
+] as const;
+export type FontScriptGroup = typeof scriptGroups[number][0] | 'other';
+export function fontScriptGroup(character: string): FontScriptGroup {
+  return scriptGroups.find(([, pattern]) => pattern.test(character))?.[0] ?? 'other';
+}
+export function summarizeFontScripts(occurrences: readonly CharacterOccurrence[], result: FontCoverageResult) {
+  const groups = new Map<FontScriptGroup, { points: Set<number>; missing: Set<number> }>();
+  const missing = new Set(result.missing.map(item => item.codePoint));
+  for (const item of occurrences) {
+    const group = fontScriptGroup(item.character);
+    const entry = groups.get(group) ?? { points: new Set<number>(), missing: new Set<number>() };
+    entry.points.add(item.codePoint);
+    if (missing.has(item.codePoint)) entry.missing.add(item.codePoint);
+    groups.set(group, entry);
+  }
+  return [...groups].map(([group, value]) => ({ group, total: value.points.size,
+    unmapped: result.status === 'unavailable' ? null : value.missing.size }));
 }
 
 /** Parse Unicode cmap mappings in SFNT (TrueType/OpenType), including TTC.
@@ -162,31 +203,60 @@ export function mappedCodePoints(buffer: ArrayBuffer, wanted: ReadonlySet<number
   return out;
 }
 
-export async function checkLocalPublicationFontCoverage(occurrences: readonly CharacterOccurrence[], signal?: AbortSignal): Promise<FontCoverageResult> {
-  const remaining = new Set(occurrences.map(o => o.codePoint));
-  const unavailable: FontCoverageResult = { status: 'unavailable', missing: [], checked: 0, unreadable: 0, total: remaining.size };
-  if (!remaining.size) return { ...unavailable, status: 'complete' };
+/** Local Font Access permission is requested only by an explicit UI action. */
+export async function requestLocalFontInventory(): Promise<readonly LocalFace[]> {
   const query = typeof window !== 'undefined' ? (window as FontWindow).queryLocalFonts : undefined;
-  if (!query) return unavailable;
-  let faces: LocalFace[];
-  try { faces = await query.call(window); } catch { return unavailable; }
-  if (!faces.length) return unavailable;
-  let unreadable = 0, checked = 0;
-  for (const face of faces) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    if (!remaining.size) break;
-    try {
-      const blob = await face.blob();
-      if (blob.size > 64 * 1024 * 1024) throw new Error('Font exceeds scan budget');
-      for (const cp of mappedCodePoints(await blob.arrayBuffer(), remaining)) remaining.delete(cp);
-      checked++;
-    } catch { unreadable++; }
-    // Allow the editor to remain responsive while a large inventory is read.
-    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
-  }
-  return {
-    status: remaining.size && unreadable ? 'partial' : 'complete',
-    missing: occurrences.filter(o => remaining.has(o.codePoint)),
-    checked, unreadable, total: unavailable.total,
+  if (!query) return [];
+  try { return await query.call(window); } catch { return []; }
+}
+function assertScanActive(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+}
+
+/** A session caches only code-point evidence, not font binaries. Unknown
+ * mappings from an incomplete inventory stay uncertain. Refreshing the
+ * inventory creates a new session. */
+export function createLocalFontCoverageSession(faces: readonly LocalFace[]) {
+  const mapped = new Set<number>(), absent = new Set<number>(), uncertain = new Set<number>();
+  let checked = 0, unreadable = 0;
+  return async (occurrences: readonly CharacterOccurrence[], signal?: AbortSignal): Promise<FontCoverageResult> => {
+    assertScanActive(signal);
+    const wanted = new Set(occurrences.map(o => o.codePoint));
+    if (!wanted.size) return { status: 'complete', missing: [], checked: 0, unreadable: 0, total: 0 };
+    if (!faces.length) return { status: 'unavailable', missing: [], checked: 0, unreadable: 0, total: wanted.size };
+    const remaining = new Set([...wanted].filter(cp => !mapped.has(cp) && !absent.has(cp) && !uncertain.has(cp)));
+    const newPoints = new Set(remaining);
+    if (remaining.size) {
+      let read = 0, failed = 0;
+      for (const face of faces) {
+        assertScanActive(signal);
+        if (!remaining.size) break;
+        try {
+          const blob = await face.blob();
+          assertScanActive(signal);
+          if (blob.size > 64 * 1024 * 1024) throw new Error('Font exceeds scan budget');
+          const buffer = await blob.arrayBuffer();
+          assertScanActive(signal);
+          for (const cp of mappedCodePoints(buffer, remaining)) remaining.delete(cp);
+          read++;
+        } catch { assertScanActive(signal); failed++; }
+        await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+      }
+      assertScanActive(signal);
+      checked = read; unreadable = failed;
+      for (const cp of newPoints) {
+        if (!remaining.has(cp)) mapped.add(cp);
+        else if (failed) uncertain.add(cp);
+        else absent.add(cp);
+      }
+    }
+    const incomplete = [...wanted].some(cp => uncertain.has(cp));
+    return { status: incomplete ? 'partial' : 'complete',
+      missing: occurrences.filter(o => !mapped.has(o.codePoint)), checked, unreadable, total: wanted.size };
   };
+}
+
+export async function checkLocalPublicationFontCoverage(occurrences: readonly CharacterOccurrence[], signal?: AbortSignal): Promise<FontCoverageResult> {
+  const faces = occurrences.length ? await requestLocalFontInventory() : [];
+  return createLocalFontCoverageSession(faces)(occurrences, signal);
 }

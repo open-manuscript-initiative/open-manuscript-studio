@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { PressStageError } from '../security/pdfWorkerTransport.js';
 import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
@@ -78,7 +79,7 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[1]-297)<.1);
       assert.ok(Math.abs(artifact.report.pages[0].bleedMm-3)<.1);
     }
-    await assert.rejects(convertPressPdf(source, { ...settings, condition: 'fogra52' }), /not configured/);
+    await assert.rejects(convertPressPdf(source, { ...settings, condition: 'fogra52' }), error => error instanceof PressStageError && error.code === 'PRESS_ICC_FAILED' && /not configured/.test(error.message));
     const directory=mkdtempSync(join(tmpdir(),'omi-validator-test-'));
     const oldValidator=process.env.PRINT_PDFX_VALIDATOR_BIN, oldPolicy=process.env.PRINT_PDFX_VALIDATION_POLICY;
     t.after(() => {
@@ -88,7 +89,7 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
     });
     delete process.env.PRINT_PDFX_VALIDATOR_BIN;
     process.env.PRINT_PDFX_VALIDATION_POLICY='required';
-    await assert.rejects(convertPressPdf(source,settings), /required but not configured/);
+    await assert.rejects(convertPressPdf(source,settings), error => error instanceof PressStageError && error.code === 'PRESS_VALIDATION_POLICY_FAILED' && /required but not configured/.test(error.message));
     const executable=join(directory,'validator.mjs');
     const adapter=(bad:boolean, mutate=false) => `#!/usr/bin/env node
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -103,9 +104,9 @@ ${mutate ? "writeFileSync(pdf,Buffer.concat([readFileSync(pdf),Buffer.from('chan
     assert.equal(checked.report.independentPdfXValidationRequired,true);
     assert.deepEqual(checked.report.validator,{name:'Test adapter only',version:'1.0.0',standard:settings.standard,sha256:checked.report.pdfSha256});
     writeFileSync(executable,adapter(true),{mode:0o700});
-    await assert.rejects(convertPressPdf(source,settings), /Invalid input/);
+    await assert.rejects(convertPressPdf(source,settings), error => error instanceof PressStageError && error.code === 'PRESS_PDFX_VALIDATION_FAILED' && /Invalid input/.test(error.message));
     writeFileSync(executable,adapter(false,true),{mode:0o700});
-    await assert.rejects(convertPressPdf(source,settings), /modified the reviewed PDF/);
+    await assert.rejects(convertPressPdf(source,settings), error => error instanceof PressStageError && error.code === 'PRESS_PDFX_VALIDATION_FAILED' && /modified the reviewed PDF/.test(error.message));
 
   });
 
