@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
+import { importOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
 
 const binding = { pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), pageCount: 2, spotCount: 0 };
 async function fixture(spots = 0) {
@@ -109,4 +109,32 @@ test('v2 spot artifacts are independently hash-bound and use fixed ordered names
   let offset=0;
   for(const part of parts){view.setUint32(offset,part.byteLength);offset+=4;body.set(part,offset);offset+=part.byteLength;}
   assert.deepEqual((await decodeAutomaticPressProof(body.buffer,b,2,250)).spotPlates,result.spotPlates);
+});
+
+
+test('overprint comparison accepts exactly the bound process-only artifacts and consistent counts',async()=>{
+  const f=await fixture(), files:File[]=[], artifacts:Record<string,string>={};
+  for(const name of OVERPRINT_IMAGES){
+    const from=name.endsWith('-icc.png')?'icc-relative.png':'cyan.png';
+    const bytes=await f.files.find(file=>file.name===from)!.arrayBuffer();
+    files.push(new File([bytes],name,{type:'image/png'})); artifacts[name]=f.report.artifacts[from]!;
+  }
+  const empty={changedPixels:0,maxAbsoluteSampleDelta:0};
+  const report={protocol:'omi-overprint-comparison/1',scope:'explicit-extgstate-override-process-only',
+    pdfSha256:binding.pdfSha256,iccSha256:binding.iccSha256,alternatePdfSha256:'c'.repeat(64),
+    page:2,dpi:96,width:2,height:1,pixelCount:2,modifiedGraphicsStates:1,changedPixels:1,
+    channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},artifacts};
+  const pack=(overrides={})=>[...files,new File([JSON.stringify({...report,...overrides})],'comparison-report.json')];
+  const result=await importOverprintComparison(pack(),binding);
+  assert.equal(result.images.size,12); assert.equal(result.page,2); assert.equal(result.changedPixels,1);
+  assert.equal(result.channels.cyan.maxAbsoluteSampleDelta,255);
+  for(const changes of [{pdfSha256:'d'.repeat(64)},{iccSha256:'d'.repeat(64)},{page:3},{changedPixels:0},
+    {changedPixels:2},{alternatePdfSha256:'invalid'},{width:4_000_001},{channels:{...report.channels,cyan:{changedPixels:1,maxAbsoluteSampleDelta:0}}},
+    {artifacts:{...artifacts,'original-cyan.png':'0'.repeat(64)}}]){
+    await assert.rejects(importOverprintComparison(pack(changes),binding));
+  }
+  await assert.rejects(importOverprintComparison(pack(),{...binding,spotCount:1}));
+  await assert.rejects(importOverprintComparison(pack().slice(1),binding));
+  const controller=new AbortController(); controller.abort();
+  await assert.rejects(importOverprintComparison(pack(),binding,controller.signal),{name:'AbortError'});
 });
