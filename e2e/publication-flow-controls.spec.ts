@@ -62,7 +62,16 @@ test('icon-only section warnings, optional checker navigation, study order and i
   let panel = editor.locator('.publication-page-styles-panel');
   await expect(panel.locator('[data-layout-issue]')).toHaveCount(0);
   await panel.getByRole('checkbox', { name: 'Check layout', exact: true }).check();
-  await panel.locator('[data-layout-issue="section:study-a"]').click();
+  const preflight = panel.locator('.publication-layout-checker');
+  await expect(preflight.getByText('Live preflight', { exact: true })).toBeVisible();
+  const finding = preflight.locator('[data-layout-issue="section:study-a"]');
+  await expect(finding).toBeVisible();
+  const severity = await finding.locator('..').getAttribute('data-layout-severity');
+  expect(['warning', 'info']).toContain(severity);
+  await preflight.getByRole('combobox', { name: 'All findings', exact: true }).selectOption('error');
+  await expect(finding).toHaveCount(0);
+  await preflight.getByRole('combobox', { name: 'All findings', exact: true }).selectOption('all');
+  await finding.click();
   await expect(editor.locator('[data-layout-checker-target="true"]')).toHaveAttribute('data-layout-checker-section', 'study-a');
   await expect(heading).toBeInViewport();
   await editor.getByRole('button', { name: 'Page styles and section headers', exact: true }).click();
