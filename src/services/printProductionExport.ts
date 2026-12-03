@@ -48,7 +48,7 @@ export type SourceGamutReport = {status:'unavailable'} | {
 };
 export type SourceGamutMapReport = {status:'unavailable'} | {
   status:'rendered'; protocol:'omi-source-gamut-map/1'; scope:'preconversion-composite-srgb-raster';
-  sourcePdfSha256:string; iccSha256:string; page:1; dpi:36; width:number; height:number;
+  sourcePdfSha256:string; iccSha256:string; page:number; dpi:36; width:number; height:number;
   pixelCount:number; alarmPixels:number; engineVersion:number; ghostscript:string;
   rgbSha256:string; maskSha256:string;
 };
@@ -201,7 +201,7 @@ export async function decodePressPdfBase64(value: string, signal?: AbortSignal):
   return output;
 }
 
-export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'sourcePdfSha256'|'iccSha256'|'sourceGamutMap'>, payload:unknown, signal?:AbortSignal):Promise<SourceGamutMapPreview|undefined> {
+export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'sourcePdfSha256'|'iccSha256'|'sourceGamutMap'>, payload:unknown, signal?:AbortSignal, expectedPage=1):Promise<SourceGamutMapPreview|undefined> {
   const m=report.sourceGamutMap;
   const fail=():never=>{throw new Error('Invalid source gamut map evidence.');};
   if(m===undefined) { if(payload!==undefined) fail(); return; }
@@ -214,7 +214,7 @@ export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'source
   const digest=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
   if(m.status!=='rendered'||Object.keys(m).length!==15||m.protocol!=='omi-source-gamut-map/1'||
     m.scope!=='preconversion-composite-srgb-raster'||!digest(m.sourcePdfSha256)||!digest(m.iccSha256)||
-    m.sourcePdfSha256!==report.sourcePdfSha256||m.iccSha256!==report.iccSha256||m.page!==1||m.dpi!==36||
+    m.sourcePdfSha256!==report.sourcePdfSha256||m.iccSha256!==report.iccSha256||!integer(m.page,1,2000)||m.page!==expectedPage||m.dpi!==36||
     !integer(m.width,1,512)||!integer(m.height,1,512)||m.pixelCount!==m.width*m.height||
     !integer(m.alarmPixels,0,m.pixelCount)||!integer(m.engineVersion,2000,9999)||
     typeof m.ghostscript!=='string'||!/^10\.\d+\.\d+$/.test(m.ghostscript)||!digest(m.rgbSha256)||!digest(m.maskSha256)||
@@ -248,8 +248,9 @@ export interface PreparedPressPackage {
   pdf: Blob; validationPdf: Blob; report: PressOutputReport; sourceGamutMapPreview?:SourceGamutMapPreview; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
-export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
+export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal, sourceGamutPage=1): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
+  if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
   const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
   if (isTauri()) {
     headers.set('X-OMI-Native-Client', '1');
@@ -257,7 +258,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     if (token) headers.set('Authorization', `Bearer ${token}`);
   }
   const response = await fetch(`${getStudioApiBaseUrl()}/api/publication/render/press`, {
-    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings }),
+    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings, ...(sourceGamutPage===1?{}:{sourceGamutPage}) }),
   });
   if (!response.ok) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
@@ -294,7 +295,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
   if (digest !== result.report.pdfSha256) throw new Error('Press PDF digest mismatch.');
-  const sourceGamutMapPreview=await decodeSourceGamutMap(result.report,result.report.sourceGamutMapPreview,signal);
+  const sourceGamutMapPreview=await decodeSourceGamutMap(result.report,result.report.sourceGamutMapPreview,signal,sourceGamutPage);
   // Raster bytes are temporary review data, never included in the delivery archive.
   delete result.report.sourceGamutMapPreview;
   const jobTicket = buildPrintJobTicket(settings, digest);
