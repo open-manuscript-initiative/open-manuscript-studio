@@ -711,3 +711,51 @@ test('monitor proof sends ICC only on explicit generation and preserves offline 
   await expect(panel.getByLabel('Import monitor proof files',{exact:true})).toBeEnabled();
   await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
 });
+
+
+test('monitor preference is opt-in, restored in a new preview and deleted locally',async({page})=>{
+  const {group}=await openPanel(page);
+  const bytes=Buffer.alloc(152);
+  bytes.writeUInt32BE(bytes.length,0);bytes.write('mntrRGB ',12,'ascii');bytes.write('XYZ ',20,'ascii');
+  bytes.write('acsp',36,'ascii');bytes.writeUInt32BE(1,128);bytes.write('wtpt',132,'ascii');
+  bytes.writeUInt32BE(144,136);bytes.writeUInt32BE(8,140);bytes.write('XYZ ',144,'ascii');
+  const digest=createHash('sha256').update(bytes).digest('hex');
+  const original=await savedState(page);
+  let proofRequests=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    const result=reply(route.request().postDataJSON().settings);
+    await route.fulfill({json:{...result,report:{...result.report,spotPlates:[]}}});
+  });
+  await page.route('**/api/publication/render/press-proof',async route=>{
+    proofRequests++;await route.fulfill({status:503});
+  });
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  async function show(){
+    await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+    await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+    await dialog.getByText('Monitor ICC proof',{exact:true}).click();
+    const panel=dialog.locator('.press-monitor-proof');
+    await expect(panel.getByLabel('Import monitor ICC profile',{exact:true})).toBeEnabled();
+    return panel;
+  }
+  const close=()=>dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+  let panel=await show();
+  await panel.getByLabel('Import monitor ICC profile',{exact:true}).setInputFiles({name:'display.icc',mimeType:'application/octet-stream',buffer:bytes});
+  await expect(panel).toContainText('Profile structure accepted (calibration unverified)');
+  await expect(panel.getByText('Profile remembered locally',{exact:false})).toHaveCount(0);
+  await close();panel=await show();
+  await expect(panel.getByText('Profile structure accepted (calibration unverified)',{exact:false})).toHaveCount(0);
+  await panel.getByLabel('Import monitor ICC profile',{exact:true}).setInputFiles({name:'display.icc',mimeType:'application/octet-stream',buffer:bytes});
+  await panel.getByRole('button',{name:'Remember monitor profile on this device',exact:true}).click();
+  await expect(panel.getByText('Profile remembered locally',{exact:false})).toContainText(digest);
+  await close();panel=await show();
+  await expect(panel.getByText('Profile remembered locally',{exact:false})).toContainText(digest);
+  await expect(panel.getByRole('button',{name:'Remember monitor profile on this device',exact:true})).toBeDisabled();
+  await panel.getByRole('button',{name:'Delete saved monitor profile',exact:true}).click();
+  await expect(panel.getByText('Profile remembered locally',{exact:false})).toHaveCount(0);
+  await close();panel=await show();
+  await expect(panel.getByText('Profile structure accepted (calibration unverified)',{exact:false})).toHaveCount(0);
+  expect(proofRequests).toBe(0);
+  await close();
+  expect(await savedState(page)).toBe(original);
+});
