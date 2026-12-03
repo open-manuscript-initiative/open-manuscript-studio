@@ -114,7 +114,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
           try { results.set(id, await inspectFrameImage(manuscript.id, visual)); }
           catch { results.set(id, { status: 'unavailable' }); }
           // Yield between assets; never decode an entire image for preflight.
-          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          await new Promise<void>(resolve => { setTimeout(resolve, 0); });
         }
         if (!cancelled) setImageScan({ sources: imageSources, manuscriptId: manuscript.id, results });
       })();
