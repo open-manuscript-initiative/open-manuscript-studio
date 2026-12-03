@@ -981,3 +981,30 @@ independently; older reports still import. Expand Paint instruction
 diagnostics in the comparison viewer to inspect the state summary and
 ordinal records. This does not change the PDF or its delivery package
 and adds no new endpoint or permission.
+
+
+### Conservative vector fill location
+
+Active fill-only path instructions may additionally carry a normalized
+fillHull [left, top, right, bottom] on the original selected page.
+The helper accumulates transformed path vertices and Bezier control
+points, tracks cm concatenation and q/Q restoration, and applies
+nested Form matrices at each invocation. The rectangle contains the
+control-point hull, not the exact Bezier extrema or painted pixels.
+Only nondegenerate hulls entirely within a supported origin-zero,
+unrotated, default-user-unit MediaBox receive a location. Unsupported
+geometry leaves the structural finding intact with no location.
+Stroke extent, text glyph geometry, clipping, Form BBox clipping,
+transparency and pattern contents are not inferred. In particular a
+marked fill may be clipped, invisible or subsequently overpainted.
+
+The report schema and browser independently check optional locations:
+four finite ordered coordinates in [0,1] and only a supported active
+fill-only vector record. Existing reports without locations still work.
+In Paint instruction diagnostics, Locate toggles the selected
+instruction's outline, and Show all available fill hulls enables the
+available marks for the listed instructions. The outlines scale with
+the comparison raster and remain diagnostic across image modes. They
+are not written to the PDF and do not attribute changed pixels to an
+object. The list retains the existing first-100 active instruction
+limit, so the count refers only to the listed records.
