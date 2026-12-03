@@ -18,6 +18,10 @@ test('generic UTF-8 mail contains no subscription details and rejects injected h
   assert.ok(body.includes('OMI Personal ingyenes marad'));
   assert.ok(!body.includes('publisher'));
   assert.throws(()=>formatExpiryMail('x@example.test\n','sender@example.test','en'));
+  for (const control of [0, 9, 10, 13, 31, 127]) {
+    assert.throws(()=>formatExpiryMail('x@example.test'+String.fromCharCode(control),'sender@example.test','en'));
+    assert.throws(()=>formatExpiryMail('x@example.test','sender@example.test'+String.fromCharCode(control),'en'));
+  }
   assert.throws(()=>formatExpiryMail('x@example.test\nBcc: other@example.test','sender@example.test','en'));
   assert.throws(()=>formatExpiryMail('x@example.test','sender@example.test\nBcc: other@example.test','en'));
 });
