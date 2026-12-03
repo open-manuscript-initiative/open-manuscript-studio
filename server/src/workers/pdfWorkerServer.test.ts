@@ -303,6 +303,13 @@ test('comparison report requires exact process artifacts and bounded consistent 
     alternatePdfSha256:'c'.repeat(64),dpi:96,width:2,height:1,pixelCount:2,
     modifiedGraphicsStates:1,changedPixels:1,channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},artifacts};
   assert.equal(validatePressComparisonReport(report,binding).changedPixels,1);
+  const entry={path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1};
+  const paintTrace={status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,records:[entry]};
+  assert.deepEqual(validatePressComparisonReport({...report,paintTrace},binding).paintTrace,paintTrace);
+  for(const changes of [{activePaints:2},{instructions:1},{records:[{...entry,fillOverprint:false}]},
+    {records:[{...entry,path:[0]}]},{records:[entry,entry],activePaints:2}]){
+    assert.throws(()=>validatePressComparisonReport({...report,paintTrace:{...paintTrace,...changes}},binding));
+  }
   for(const changes of [{page:2},{changedPixels:2},{pixelCount:3},{artifacts:{...artifacts,'../extra.png':'e'.repeat(64)}},
     {channels:{...report.channels,cyan:{changedPixels:1,maxAbsoluteSampleDelta:0}}}]){
     assert.throws(()=>validatePressComparisonReport({...report,...changes},binding));
