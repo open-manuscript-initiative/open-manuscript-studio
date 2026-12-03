@@ -35,6 +35,22 @@ export default function PressOverprintComparison({ comparison, locale, displayWi
       {OVERPRINT_CHANNELS.map(channel=><span key={channel}>{names[channel]}: {number(comparison.channels[channel].changedPixels)}
         {' · '+copy.comparisonMaxDelta+': '+(comparison.channels[channel].maxAbsoluteSampleDelta*100/255).toLocaleString(locale,{maximumFractionDigits:2})+'%'}</span>)}
     </div>
+    <details className="press-paint-trace">
+      <summary>{copy.paintTraceTitle}</summary>
+      <p>{copy.paintTraceScope}</p>
+      {comparison.paintTrace?.status !== 'scanned' ? <p>{copy.paintTraceUnavailable}</p> : <>
+        <p>{copy.paintTraceApplications}: {number(comparison.paintTrace.applications)} · {copy.paintTraceActive}: {number(comparison.paintTrace.activePaints)} · {copy.paintTraceInactive}: {number(comparison.paintTrace.inactivePaints)} · {copy.paintTraceUntracked}: {number(comparison.paintTrace.untrackedPaints)}</p>
+        {comparison.paintTrace.activePaints>comparison.paintTrace.records.length && <p>{copy.paintTraceTruncated}</p>}
+        {!!comparison.paintTrace.records.length && <div className="press-paint-trace-table"><table>
+          <thead><tr><th scope="col">{copy.paintTracePath}</th><th scope="col">{copy.paintTraceKind}</th><th scope="col">{copy.paintTraceFill}</th><th scope="col">{copy.paintTraceStroke}</th><th scope="col">OPM</th></tr></thead>
+          <tbody>{comparison.paintTrace.records.map(entry=><tr key={entry.path.join('.')}>
+            <td>{entry.path.join('.')}</td><td>{entry.kind==='path'?copy.paintTraceVector:copy.paintTraceText}</td>
+            <td>{entry.fill?(entry.fillOverprint?copy.paintTraceOn:copy.paintTraceOff):'—'}</td>
+            <td>{entry.stroke?(entry.strokeOverprint?copy.paintTraceOn:copy.paintTraceOff):'—'}</td><td>{entry.mode}</td>
+          </tr>)}</tbody>
+        </table></div>}
+      </>}
+    </details>
     <label>{copy.comparisonView}<select value={mode} onChange={event=>setMode(event.target.value as OverprintImageName)}>
       {OVERPRINT_IMAGES.map(name=><option key={name} value={name}>{label(name)}</option>)}
     </select></label>
