@@ -5,7 +5,7 @@ import { planFeatures } from './subscriptionPolicy.js';
 
 const allowedFeatures: ReadonlySet<string> = new Set(planFeatures.institutional);
 const uuid = (value: unknown): value is string => typeof value === 'string' && value.length === 36 && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-export interface CentralEntitlementConfig { origin: string; deploymentId?: string; keyPath?: string }
+export interface CentralEntitlementConfig { origin: string; deploymentId?: string | undefined; keyPath?: string | undefined }
 export interface CentralEntitlementSubject { subjectId: string; institutionId: string }
 export interface CentralEntitlementResult { status: 'eligible' | 'not-eligible' | 'unavailable'; features: string[] }
 const unavailable = (): CentralEntitlementResult => ({ status: 'unavailable', features: [] });
