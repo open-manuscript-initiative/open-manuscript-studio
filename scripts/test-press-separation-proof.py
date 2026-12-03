@@ -296,6 +296,8 @@ class ProofTests(unittest.TestCase):
                 page=pdf.add_blank_page(page_size=(144,144))
                 page.obj["/Contents"]=pdf.make_stream(
                     b"1 0 0 rg 0 0 72 144 re f 0.5 0.5 0.5 rg 72 0 72 144 re f")
+                second=pdf.add_blank_page(page_size=(144,144))
+                second.obj["/Contents"]=pdf.make_stream(b"0.5 0.5 0.5 rg 0 0 144 144 re f")
                 pdf.save(source)
             (directory/"output.icc").write_bytes(icc)
             digest=proof.sha(source.read_bytes())
@@ -303,7 +305,7 @@ class ProofTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proof.run_source_gamut_map(source,output,1,"0"*64,proof.sha(icc))
             with self.assertRaises(ValueError):
-                proof.run_source_gamut_map(source,output,2,digest,proof.sha(icc))
+                proof.run_source_gamut_map(source,output,3,digest,proof.sha(icc))
             self.assertFalse(output.exists())
             report=proof.run_source_gamut_map(source,output,1,digest,proof.sha(icc))
             bundle=json.loads(output.read_text())
@@ -316,6 +318,10 @@ class ProofTests(unittest.TestCase):
             self.assertEqual(proof.sha(mask),report["maskSha256"])
             for index in range(72*72):
                 self.assertEqual(bool(mask[index//8] & (128>>(index%8))),index%72<36)
+            second=proof.run_source_gamut_map(source,directory/"second.json",2,digest,proof.sha(icc))
+            self.assertEqual(second["page"],2)
+            self.assertEqual(second["alarmPixels"],0)
+            self.assertNotEqual(second["rgbSha256"],report["rgbSha256"])
             self.assertEqual(proof.sha(source.read_bytes()),digest)
             with self.assertRaises(ValueError):
                 proof.run_source_gamut_map(source,output,1,digest,proof.sha(icc))
