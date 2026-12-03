@@ -63,10 +63,12 @@ for (const [role, visible, hidden] of [
   ['prepress', '', '[data-modules-navigation]'],
 ] as const) {
   test(`${role} workspace focuses existing tools and retains full menu access`, async ({ page }) => {
-    await installMockStudioApi(page, { authenticated: true, workflowRole: role });
-    await page.goto('/');
+    await installMockStudioApi(page, { workflowRole: role });
+    await signInToStudio(page);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
     await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
     const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await expect(menu.locator('.studio-menu-workflow-role')).toContainText(role === 'researcher' ? 'Researcher' : 'Prepress specialist');
     if (visible) await expect(menu.locator(visible)).toBeVisible();
     if (role === 'researcher') {
       await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toHaveCount(0);
