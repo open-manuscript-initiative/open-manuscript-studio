@@ -175,6 +175,22 @@ function pressStageFailure(stage: string, error: unknown): PressStageError {
   return new PressStageError(codes[stage] ?? 'PRESS_PREPARATION_FAILED', error);
 }
 
+const sourceGamutSchema = z.object({
+  protocol:z.literal('omi-source-gamut/1'), scope:z.literal('unmapped-device-rgb-declarations-assumed-srgb'),
+  status:z.literal('scanned'), sourcePdfSha256:z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256:z.string().regex(/^[a-f0-9]{64}$/), engineVersion:z.number().int().min(2000).max(9999),
+  intent:z.literal('relative'), skippedRgbDeclarations:z.number().int().min(0).max(2_000_000),
+  colors:z.array(z.object({rgb16:z.tuple([z.number().int().min(0).max(65535),z.number().int().min(0).max(65535),z.number().int().min(0).max(65535)]),
+    declarations:z.number().int().min(1).max(2_000_000),alarm:z.boolean()}).strict()).max(256),
+}).strict();
+export function validateSourceGamutReport(value:unknown, sourceHash:string, iccHash:string) {
+  const report=sourceGamutSchema.parse(value);
+  if(report.sourcePdfSha256!==sourceHash || report.iccSha256!==iccHash ||
+    new Set(report.colors.map(color=>color.rgb16.join(','))).size!==report.colors.length ||
+    report.colors.reduce((sum,color)=>sum+color.declarations,report.skippedRgbDeclarations)>2_000_000) throw new Error('Invalid source gamut evidence.');
+  return report;
+}
+
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
   let stage = 'validate-request';
@@ -218,6 +234,9 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     stage = 'prepare-pdf';
     await run(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'prepared.pdf', 'settings.json', 'mapping.json']);
     const mapping = JSON.parse((await boundedFile(join(directory, 'mapping.json'), MAX_REPORT)).toString());
+    // Palette is a private intermediate; only validated diagnostic evidence is returned.
+    delete mapping.sourceGamutPalette;
+    delete mapping.sourceGamutSkipped;
     await writeFile(join(directory, 'prefix.ps'), pressPdfPrefix(s, mapping.sourceTitle), { mode: 0o600 });
     const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
     stage = 'ghostscript-conversion';
@@ -265,9 +284,26 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       if (await hashBoundedPressFile(join(directory, 'press.pdf'), MAX_PRESS_PDF) !== pdfDigest) throw new Error('Independent validator modified the reviewed PDF.');
       validator = { name: validation.name, version: validation.version, standard: validation.standard, sha256: validation.sha256 };
     }
+    // Optional advisory check; reserve time for report encoding and cleanup.
+    const sourcePdfSha256 = sha256(source);
+    let sourceGamut: ReturnType<typeof validateSourceGamutReport> | {status:'unavailable'} | undefined;
+    if (process.env.PRINT_SOURCE_GAMUT_ENABLED === 'true') {
+      sourceGamut = {status:'unavailable'};
+      if (deadline - Date.now() > 25_000) {
+        try {
+          const outcome = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
+            'input.pdf','gamut.json','--page','1','--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
+            '--spot-count','0','--tac-limit','0','--source-gamut',
+          ], {cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
+          if(outcome.exitCode===0) sourceGamut=validateSourceGamutReport(
+            JSON.parse((await boundedFile(join(directory,'gamut.json'),64*1024)).toString('utf8')),sourcePdfSha256,iccSha256);
+        } catch { /* Optional evidence is unavailable, not a successful check. */ }
+      }
+    }
     stage = 'build-report';
     const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
-      pdfSha256: pdfDigest, sourcePdfSha256: sha256(source), iccSha256,
+      pdfSha256: pdfDigest, sourcePdfSha256, iccSha256,
+      ...(sourceGamut ? { sourceGamut } : {}),
       engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
       ...(partialPreflight ? { partialPreflight } : {}),
       independentPdfXValidation: validator ? 'passed' : 'not-run',
