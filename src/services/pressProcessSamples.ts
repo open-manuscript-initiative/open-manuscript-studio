@@ -185,3 +185,38 @@ export function sampleSpotInk(samples: SpotSamples, x: number, y: number) {
     ...plate, percent: ink && ink.length === samples.width * samples.height ? ink[index]! * 100 / 255 : null,
   }));
 }
+
+
+/** Observed co-coverage of two rendered plates, not an operator-level
+ * overprint or knockout diagnosis. A threshold of 1 is one raw 8-bit step. */
+export type PlateOverlap = {
+  width: number; height: number;
+  firstOnly: number; secondOnly: number; both: number; neither: number;
+  rgba: Uint8ClampedArray<ArrayBuffer>;
+};
+export async function inspectPlateOverlap(width: number, height: number,
+  first: Uint8Array, second: Uint8Array, minSample: number, signal?: AbortSignal): Promise<PlateOverlap> {
+  const size = width * height;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
+      size > MAX_PIXELS || first.length !== size || second.length !== size ||
+      !Number.isInteger(minSample) || minSample < 1 || minSample > 255) invalid();
+  active(signal);
+  const rgba = new Uint8ClampedArray(size * 4);
+  let firstOnly = 0, secondOnly = 0, both = 0, neither = 0;
+  // Diagnostic palette, deliberately unrelated to actual ink appearance.
+  const palette = [[255,255,255],[0,110,180],[220,130,0],[100,45,145]] as const;
+  for (let start=0; start<size; start+=65536) {
+    active(signal);
+    for(let i=start;i<Math.min(size,start+65536);i++) {
+      const state = (first[i]! >= minSample ? 1 : 0) + (second[i]! >= minSample ? 2 : 0);
+      if (state === 3) both++;
+      else if (state === 2) secondOnly++;
+      else if (state === 1) firstOnly++;
+      else neither++;
+      const color = palette[state]!;
+      rgba[4*i] = color[0]; rgba[4*i+1] = color[1]; rgba[4*i+2] = color[2]; rgba[4*i+3] = 255;
+    }
+    await yieldTask(signal);
+  }
+  return {width,height,firstOnly,secondOnly,both,neither,rgba};
+}
