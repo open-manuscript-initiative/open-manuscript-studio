@@ -72,7 +72,7 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
     setBusy(true);
     try {
       const result = await saveInstitutionSubscription(institution.id, input);
-      setStored(result); setForm({ planCode: result.planCode, status: result.status, startsAt: dateInput(result.startsAt), endsAt: dateInput(result.endsAt) }); setSaved(true); reloadMembers();
+      setStored(result); setTrial(previous => previous ? { ...previous, available: false } : null); setForm({ planCode: result.planCode, status: result.status, startsAt: dateInput(result.startsAt), endsAt: dateInput(result.endsAt) }); setSaved(true); reloadMembers();
     } catch { setActionError(true); } finally { setBusy(false); }
   }
   async function startTrial() {

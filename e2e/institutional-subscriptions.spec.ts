@@ -10,6 +10,8 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await installMockStudioApi(page);
     let enabled = false;
     let subscription: { planCode: string; status: string; startsAt: string; endsAt: string } | null = null;
+    let trialStartedAt: string | null = null;
+    let trialEndsAt: string | null = null;
     const writes: string[] = [];
     let commercialReads = 0;
     await page.route('**/api/central-admin/**', async route => {
@@ -25,8 +27,19 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
         commercialReads++;
         if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
         if (method === 'PUT') { subscription = req.postDataJSON(); writes.push('subscription'); }
-        return route.fulfill({ json: { subscription, trial: { available: !subscription, startedAt: null, endsAt: null, durationDays: 30 } } });
+        return route.fulfill({ json: { subscription, trial: { available: !subscription && !trialStartedAt, startedAt: trialStartedAt, endsAt: trialEndsAt, durationDays: 30 } } });
       }
+      if (path.endsWith('/trial')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        if (subscription || trialStartedAt) return route.fulfill({ status: 409, json: {} });
+        trialStartedAt = '2026-12-03T12:00:00Z';
+        trialEndsAt = '2027-01-02T12:00:00Z';
+        subscription = { planCode: req.postDataJSON().planCode, status: 'trial', startsAt: trialStartedAt, endsAt: trialEndsAt };
+        writes.push('trial');
+        return route.fulfill({ status: 201, json: { subscription } });
+      }
+      if (path.endsWith('/service-invitations')) return route.fulfill({ json: { invitations: [], nextCursor: null } });
       if (path.endsWith('/service-members')) {
         commercialReads++;
         return route.fulfill({ json: { members: [{ membershipId, fullName: 'Synthetic Researcher', email: 'researcher@example.test', role: 'MEMBER', accountActive: true, enabled, eligible: enabled && subscription?.status === 'active' }], nextCursor: null } });
@@ -55,10 +68,14 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
     await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeEnabled();
     await panel.getByLabel('Plan', { exact: true }).selectOption('publisher');
+    page.on('dialog', dialog => void dialog.accept());
+    await panel.getByRole('button', { name: 'Start free trial' }).click();
+    await expect(panel.getByText('Trial already used:', { exact: false })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
     await panel.getByLabel('Subscription status').selectOption('active');
     await panel.getByLabel('Starts (UTC)').fill('2026-12-01T00:00');
     await panel.getByLabel('Ends (UTC)').fill('2027-01-01T00:00');
-    page.on('dialog', dialog => void dialog.accept());
     await panel.getByRole('button', { name: 'Save subscription' }).click();
     await expect(panel.getByText('Change saved and audited.')).toBeVisible();
     await panel.getByRole('button', { name: 'Reload subscription' }).click();
@@ -68,6 +85,6 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await expect(panel.getByText('Grant enabled · Currently eligible')).toBeVisible();
     await panel.getByRole('button', { name: 'Revoke service grant' }).click();
     await expect(panel.getByRole('button', { name: 'Approve service grant' })).toBeVisible();
-    expect(writes).toEqual(['subscription', 'approve', 'revoke']);
+    expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke']);
   });
 }
