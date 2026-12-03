@@ -247,13 +247,14 @@ publicationPdfRouter.post('/render/press-proof', requireSession,
     if (!owner) { response.sendStatus(401); return; }
     const body = verifiedProofBodies.get(request);
     verifiedProofBodies.delete(request);
+    if (!body) {
+      response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
+    }
     try {
-      if (!body) throw new Error('Missing verified binary proof body.');
       decodePressProofRequest(body);
     } catch {
       response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
     }
-    if (!body) return; // Narrow the verified type independently of the validation try/catch.
     try {
       const socket = configuredPdfWorkerSocket();
       if (!socket) throw new Error('Missing isolated worker.');
