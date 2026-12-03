@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
-import type { PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
+import { layoutIssueSeverity, summarizeLayoutIssues, type LayoutIssueSeverity, type PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
 import type { OmiManuscript } from '../types/omi';
 import { checkLocalPublicationFontCoverage, collectPublicationCharacters, type FontCoverageResult } from '../services/publicationFontCoverage';
 
@@ -22,6 +22,10 @@ export function PublicationLayoutChecker({ locale, enabled, onEnabled, issues, o
 }) {
   const copy = publicationPaginationCopy(locale);
   const fontCopy = FONT_COPY[locale.split(/[-_]/)[0]!] ?? FONT_COPY.en!;
+  const [filter, setFilter] = useState<'all' | LayoutIssueSeverity>('all');
+  const counts = summarizeLayoutIssues(issues);
+  const filtered = filter === 'all' ? issues : issues.filter(issue => layoutIssueSeverity(issue) === filter);
+  const severityLabels = { error: copy.errors, warning: copy.warnings, info: copy.information };
   const [coverage, setCoverage] = useState<FontCoverageResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -47,7 +51,30 @@ export function PublicationLayoutChecker({ locale, enabled, onEnabled, issues, o
   return <fieldset className="publication-layout-checker"><legend>{copy.checker}</legend>
     <label className="publication-style-toggle"><input type="checkbox" checked={enabled} onChange={(event) => onEnabled(event.target.checked)} /><span>{copy.enableChecker}</span></label>
     {enabled ? <>
-      {issues.length ? <ul>{issues.map((issue) => <li key={issue.id}><button type="button" data-layout-issue={issue.id} onClick={() => onNavigate(issue)}><span aria-hidden="true">⚠ </span>{issue.message}</button></li>)}</ul> : <p role="status">{copy.noIssues}</p>}
+      <strong>{copy.livePreflight}</strong>
+      <small>{copy.preflightScope}</small>
+      <p className="publication-preflight-counts" role="status">
+        {copy.errors}: {counts.error} · {copy.warnings}: {counts.warning} · {copy.information}: {counts.info}
+      </p>
+      <label>{copy.allFindings}
+        <select value={filter} onChange={event => setFilter(event.target.value as 'all' | LayoutIssueSeverity)}>
+          <option value="all">{copy.allFindings} ({issues.length})</option>
+          <option value="error">{copy.errors} ({counts.error})</option>
+          <option value="warning">{copy.warnings} ({counts.warning})</option>
+          <option value="info">{copy.information} ({counts.info})</option>
+        </select>
+      </label>
+      {filtered.length ? <ul>{filtered.map(issue => {
+        const severity = layoutIssueSeverity(issue);
+        const location = [issue.source === 'body' ? copy.bodyLayout : issue.source === 'frame' ? copy.frameLayout : '',
+          issue.pageIndex !== undefined ? copy.physicalPreviewPage + ' ' + (issue.pageIndex + 1) : ''].filter(Boolean).join(' · ');
+        return <li key={issue.id} data-layout-severity={severity}>
+          <button type="button" data-layout-issue={issue.id} onClick={() => onNavigate(issue)}>
+            <span className="publication-preflight-severity">{severityLabels[severity]}: </span>{issue.message}
+            {location ? <small className="publication-preflight-location">{location}</small> : null}
+          </button>
+        </li>;
+      })}</ul> : <p>{issues.length ? copy.noFilteredFindings : copy.noIssues}</p>}
       <button type="button" onClick={() => void scan()} disabled={scanning}>{scanning ? fontCopy[1] : fontCopy[0]}</button>
       <small>{fontCopy[6]}</small>
       {coverage ? <div aria-live="polite">
