@@ -237,7 +237,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
         {currentProof.rgbProof !== 'rendered' && !currentProof.spotPlates?.length && <p>{proofCopy.noSpotImages}</p>}
       </>}
     </details>}
-    {proofBinding && proofBinding.spotCount===0 && <PressMonitorProof key={proofBinding.pdfSha256+':'+proofBinding.iccSha256} binding={proofBinding} page={page} locale={locale}/>}
+    {proofBinding && proofBinding.spotCount===0 && <PressMonitorProof key={proofBinding.pdfSha256+':'+proofBinding.iccSha256} binding={proofBinding} page={page} locale={locale} pdf={pdf} disabled={!document||proofBusy||document.numPages!==proofBinding.pageCount}/>}
     {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage && !inspector && !shownComparison ? <p role="status">{c.loadingPdf}</p> : null}
     <div ref={container} className="press-pdf-scroll" aria-busy={inspector || shownComparison ? false : proofImage ? !activeImageUrl : !rendered && !error}>
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
