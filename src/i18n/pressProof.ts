@@ -31,6 +31,10 @@ const en = {
   spotPlate: "Spot plate",
   spotCount: "Individual renderer-named spot plates: {count}. Process TAC excludes these plates.",
   noSpotImages: "No individual spot images in this proof. A document-wide spot declaration does not establish a plate on this page.",
+  spotSampleTitle: "Individual spot ink coverage",
+  spotSampleUnknown: "Unknown",
+  spotSampleLoading: "Preparing spot plate samples…",
+  spotSampleScope: "Measured at the same raster coordinate; these values are not included in process TAC or compared with the CMYK threshold.",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -66,6 +70,10 @@ const hu: Copy = {
   spotPlate: "Direktfesték-lemez",
   spotCount: "Egyedi, renderelő által azonosított direktfesték-lemezek: {count}. A processzfesték-összeg ezeket nem tartalmazza.",
   noSpotImages: "Ebben a próbacsomagban nincs egyedi direktfesték-kép. A dokumentumszintű deklaráció nem igazolja, hogy ezen az oldalon van ilyen lemez.",
+  spotSampleTitle: "Direktfestékek egyedi fedettsége",
+  spotSampleUnknown: "Ismeretlen",
+  spotSampleLoading: "Direktfesték-lemezek előkészítése…",
+  spotSampleScope: "Azonos raszterkoordinátán mért értékek; nem részei a processzfesték-összegnek, és nem hasonlítjuk őket a CMYK-határértékhez.",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -100,5 +108,9 @@ const de: Copy = {
   spotPlate: "Sonderfarbauszug",
   spotCount: "Einzelne vom Renderer benannte Sonderfarbauszüge: {count}. Der Prozessfarbauftrag schließt diese aus.",
   noSpotImages: "Keine einzelnen Sonderfarbbilder in diesem Proof. Eine dokumentweite Sonderfarbangabe belegt keinen Auszug auf dieser Seite.",
+  spotSampleTitle: "Einzelne Sonderfarbdeckung",
+  spotSampleUnknown: "Unbekannt",
+  spotSampleLoading: "Sonderfarbauszüge werden vorbereitet…",
+  spotSampleScope: "An derselben Rasterkoordinate gemessen; nicht im Prozessfarbauftrag enthalten und nicht mit dem CMYK-Grenzwert verglichen.",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
