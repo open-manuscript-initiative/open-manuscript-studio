@@ -409,7 +409,7 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
     if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
     const reportBytes = Buffer.from(JSON.stringify(report));
     const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
-    const pieces = [length(reportBytes.length), reportBytes];
+    const pieces: Buffer[] = [length(reportBytes.length), reportBytes];
     let size = 4 + reportBytes.length;
     for (const name of expected) {
       // Only fixed known image names; never resolve a caller-supplied path.
