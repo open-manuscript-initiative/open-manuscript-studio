@@ -15,6 +15,9 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     const writes: string[] = [];
     let commercialReads = 0;
     let monthlyLimit: number | null = null;
+    let billingProfile: Record<string, unknown> | null = null;
+    let billingDraft: Record<string, unknown> | null = null;
+    let billingRequests = 0;
     await page.route('**/api/central-admin/**', async route => {
       const req = route.request();
       const path = new URL(req.url()).pathname;
@@ -39,6 +42,27 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
         subscription = { planCode: req.postDataJSON().planCode, status: 'trial', startsAt: trialStartedAt, endsAt: trialEndsAt };
         writes.push('trial');
         return route.fulfill({ status: 201, json: { subscription } });
+      }
+      if (path.endsWith('/billing')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { mode: 'draft-only', catalogueVersion: 'draft-2026-12-03', currency: 'EUR', catalogue: { journal: { monthly: 2900, yearly: 29000 }, publisher: { monthly: 7900, yearly: 79000 }, institutional: { monthly: 14900, yearly: 149000 } }, profile: billingProfile, drafts: billingDraft ? [billingDraft] : [] } });
+      }
+      if (path.endsWith('/billing/profile')) {
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        if (method === 'DELETE') { billingProfile = null; writes.push('billing-delete'); return route.fulfill({ status: 204 }); }
+        billingProfile = req.postDataJSON();
+        writes.push('billing-profile');
+        return route.fulfill({ json: { profile: billingProfile } });
+      }
+      if (path.endsWith('/billing/drafts')) {
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        expect(req.postDataJSON()).toEqual({ planCode: 'publisher', billingInterval: 'yearly', periodStart: '2027-01-01' });
+        billingRequests++;
+        if (billingDraft) return route.fulfill({ json: { draft: billingDraft } });
+        billingDraft = { ...req.postDataJSON(), id: 'draft-1', periodEnd: '2028-01-01', currency: 'EUR', amountMinor: 79000, catalogueVersion: 'draft-2026-12-03', createdAt: '2026-12-03T00:00:00Z' };
+        writes.push('billing-draft');
+        return route.fulfill({ status: 201, json: { draft: billingDraft } });
       }
       if (path.endsWith('/service-usage')) {
         commercialReads++;
@@ -111,6 +135,29 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await adminMetric.getByRole('button', { name: 'Clear limit' }).click();
     await expect(adminMetric.getByText('No limit', { exact: true })).toBeVisible();
     await expect(adminMetric.getByText('Observed requests: 6', { exact: true })).toBeVisible();
-    expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke', 'set-limit', 'clear-limit']);
+    const billing = panel.getByRole('region', { name: 'Billing preparation' });
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeDisabled();
+    await billing.getByLabel('Legal name').fill('Synthetic University');
+    await billing.getByLabel('Billing email').fill('billing@example.test');
+    await billing.getByLabel('Country code (2 letters)').fill('HU');
+    await billing.getByLabel('Postal code').fill('0000');
+    await billing.getByLabel('City', { exact: true }).fill('Synthetic City');
+    await billing.getByLabel('Address', { exact: true }).fill('Synthetic Address');
+    await billing.getByRole('button', { name: 'Save billing profile' }).click();
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeEnabled();
+    await billing.getByLabel('Draft plan').selectOption('publisher');
+    await billing.getByLabel('Billing interval').selectOption('yearly');
+    await billing.getByLabel('Start date (UTC)').fill('2027-01-01');
+    const beforeDraft = subscription;
+    await billing.getByRole('button', { name: 'Create draft estimate' }).click();
+    await expect(billing.getByRole('article')).toHaveCount(1);
+    await expect(billing.getByRole('article').getByText('2027-01-01 — 2028-01-01 (Exclusive end)')).toBeVisible();
+    await billing.getByRole('button', { name: 'Create draft estimate' }).click();
+    await expect(billing.getByRole('article')).toHaveCount(1);
+    expect(billingRequests).toBe(2);
+    expect(subscription).toEqual(beforeDraft);
+    await billing.getByRole('button', { name: 'Delete billing profile' }).click();
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeDisabled();
+    expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke', 'set-limit', 'clear-limit', 'billing-profile', 'billing-draft', 'billing-delete']);
   });
 }
