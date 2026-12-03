@@ -762,7 +762,8 @@ export function PublicationDocumentCanvas({
             const pageIndex = layout.placements[index]?.pageIndex ?? 0;
             if ((!block.splittable || block.keepTogether) && block.height > metrics(pageIndex, layout.pageSectionIds?.[pageIndex]).bodyHeight + 0.5) issues.push({
               id: `block:${index}`, blockId: publicationFlowBlockId(flow[index]!.element), sectionId: block.sectionId,
-              source: 'body', code: 'block-overflow', severity: 'warning', pageIndex,
+              source: 'body', code: 'block-overflow', severity: 'warning',
+              ...(layout.placements[index] ? { pageIndex: layout.placements[index].pageIndex } : {}),
               message: diagnosticCopy.blockOverflow,
             });
           });
