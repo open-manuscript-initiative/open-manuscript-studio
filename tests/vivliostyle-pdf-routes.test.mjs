@@ -7,9 +7,10 @@ let failureCode = null;
 let pressWorkerFailure = null;
 
 class TestWorkerHttpError extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, pressFailureCode) {
     super(detail);
     this.status = status;
+    this.pressFailureCode = pressFailureCode;
   }
 }
 const pageInspectionCalls = [];
@@ -63,6 +64,8 @@ mock.module(
     namedExports: {
       PRESS_WORKER_TIMEOUT_MS: 600_000,
       PdfWorkerHttpError: TestWorkerHttpError,
+      PressStageError: class extends Error {},
+      isPressFailureCode: value => ['PRESS_ICC_FAILED', 'PRESS_PARTIAL_PREFLIGHT_FAILED', 'PRESS_PDFX_VALIDATION_FAILED'].includes(value),
       configuredPdfWorkerSocket: () => '/test/pdf-worker.sock',
       dispatchPdfWorkerTask: async (task, input, owner) => {
         pageInspectionCalls.push({ task, input, owner });
@@ -215,6 +218,10 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
     [new TestWorkerHttpError(409, 'private worker detail'), 'PRESS_WORKER_INCOMPATIBLE'],
     [new TestWorkerHttpError(503, 'private worker detail'), 'PRESS_WORKER_BUSY'],
     [new TestWorkerHttpError(422, 'private worker detail'), 'PRESS_PROCESSING_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', 'PRESS_ICC_FAILED'), 'PRESS_ICC_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', 'PRESS_PARTIAL_PREFLIGHT_FAILED'), 'PRESS_PARTIAL_PREFLIGHT_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', 'PRESS_PDFX_VALIDATION_FAILED'), 'PRESS_PDFX_VALIDATION_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', '/etc/private'), 'PRESS_PROCESSING_FAILED'],
     [new Error('Isolated PDF worker timed out.'), 'PRESS_WORKER_TIMEOUT'],
     [new Error('private worker detail'), 'PRESS_OUTPUT_UNAVAILABLE'],
   ]) {
