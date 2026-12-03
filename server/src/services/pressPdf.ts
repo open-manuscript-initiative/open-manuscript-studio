@@ -429,6 +429,7 @@ const paintTraceSchema = z.discriminatedUnion('status', [
       path:z.array(z.number().int().min(1).max(100_000)).min(1).max(13),
       kind:z.enum(['path','text']), fill:z.boolean(), stroke:z.boolean(),
       fillOverprint:z.boolean(), strokeOverprint:z.boolean(), mode:z.union([z.literal(0),z.literal(1)]),
+      fillHull:z.tuple([z.number().min(0).max(1),z.number().min(0).max(1),z.number().min(0).max(1),z.number().min(0).max(1)]).optional(),
     }).strict()).max(100),
   }).strict(),
 ]);
@@ -463,7 +464,9 @@ export function validatePressComparisonReport(value: unknown, m: {pdfSha256:stri
   if (trace?.status === 'scanned') {
     if (trace.applications + trace.activePaints + trace.inactivePaints + trace.untrackedPaints > trace.instructions ||
         trace.records.length !== Math.min(trace.activePaints, 100) ||
-        trace.records.some(entry => !(entry.fill && entry.fillOverprint || entry.stroke && entry.strokeOverprint)) ||
+        trace.records.some(entry => !(entry.fill && entry.fillOverprint || entry.stroke && entry.strokeOverprint) ||
+          (entry.fillHull !== undefined && (entry.kind !== 'path' || !entry.fill || !entry.fillOverprint || entry.stroke ||
+            entry.fillHull[0] >= entry.fillHull[2] || entry.fillHull[1] >= entry.fillHull[3]))) ||
         new Set(trace.records.map(entry => entry.path.join('.'))).size !== trace.records.length) throw new Error('Invalid paint trace.');
   }
   let sum = 0, maximum = 0;
