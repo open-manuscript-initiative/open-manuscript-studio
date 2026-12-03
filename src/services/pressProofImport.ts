@@ -175,9 +175,42 @@ export const OVERPRINT_IMAGES: readonly OverprintImageName[] = [
   'disabled-cyan.png','disabled-magenta.png','disabled-yellow.png','disabled-black.png','disabled-icc.png',
   'overprint-difference.png','overprint-changed-mask.png',
 ];
+export interface OverprintPaintRecord {
+  path:number[]; kind:'path'|'text'; fill:boolean; stroke:boolean;
+  fillOverprint:boolean; strokeOverprint:boolean; mode:0|1;
+}
+export type OverprintPaintTrace = {status:'unavailable'} | {
+  status:'scanned'; instructions:number; applications:number;
+  activePaints:number; inactivePaints:number; untrackedPaints:number; records:OverprintPaintRecord[];
+};
+export function parseOverprintPaintTrace(value:unknown): OverprintPaintTrace {
+  const t=record(value);
+  if(t.status==='unavailable' && Object.keys(t).length===1) return {status:'unavailable'};
+  if(t.status!=='scanned' || Object.keys(t).length!==7 || !Array.isArray(t.records) || t.records.length>100) invalid();
+  const instructions=boundedNumber(t.instructions,0,100_000,true), applications=boundedNumber(t.applications,0,100_000,true);
+  const activePaints=boundedNumber(t.activePaints,0,100_000,true), inactivePaints=boundedNumber(t.inactivePaints,0,100_000,true);
+  const untrackedPaints=boundedNumber(t.untrackedPaints,0,100_000,true);
+  if(applications+activePaints+inactivePaints+untrackedPaints>instructions || t.records.length!==Math.min(activePaints,100)) invalid();
+  const seen=new Set<string>();
+  const records:OverprintPaintRecord[]=t.records.map(raw=>{
+    const v=record(raw);
+    if(Object.keys(v).length!==7 || !Array.isArray(v.path) || !v.path.length || v.path.length>13 ||
+      (v.kind!=='path'&&v.kind!=='text') || typeof v.fill!=='boolean' || typeof v.stroke!=='boolean' ||
+      typeof v.fillOverprint!=='boolean' || typeof v.strokeOverprint!=='boolean' || (v.mode!==0&&v.mode!==1) ||
+      !(v.fill&&v.fillOverprint||v.stroke&&v.strokeOverprint)) invalid();
+    const path=v.path.map(n=>boundedNumber(n,1,100_000,true));
+    const key=path.join('.');
+    if(seen.has(key)) invalid();
+    seen.add(key);
+    return {path,kind:v.kind,fill:v.fill,stroke:v.stroke,fillOverprint:v.fillOverprint,strokeOverprint:v.strokeOverprint,mode:v.mode};
+  });
+  return {status:'scanned',instructions,applications,activePaints,inactivePaints,untrackedPaints,records};
+}
+
 export interface ImportedOverprintComparison {
   page: number; width: number; height: number; pixelCount: number;
   modifiedGraphicsStates: number; changedPixels: number;
+  paintTrace?: OverprintPaintTrace;
   channels: Record<OverprintChannel, {changedPixels:number;maxAbsoluteSampleDelta:number}>;
   images: ReadonlyMap<OverprintImageName,Blob>;
 }
@@ -233,7 +266,8 @@ export async function importOverprintComparison(files: readonly LocalProofFile[]
     assertActive(signal);
     images.set(name,new Blob([bytes],{type:'image/png'}));
   }
-  return {page,width,height,pixelCount,modifiedGraphicsStates,changedPixels,channels,images};
+  const paintTrace=r.paintTrace===undefined?undefined:parseOverprintPaintTrace(r.paintTrace);
+  return {page,width,height,pixelCount,modifiedGraphicsStates,changedPixels,channels,images,paintTrace};
 }
 
 
