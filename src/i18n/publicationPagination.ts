@@ -10,6 +10,17 @@ const en = {
   fit: 'Section fit', continued: 'Continues on the next page', moved: 'Moved to the next page', oversized: 'The section is longer than one page; it continues despite the keep-together setting',
   page: 'Page', untitled: 'Untitled section',
   checker: 'Layout checker', enableChecker: 'Check layout', noIssues: 'No layout issues detected.', blockOverflow: 'This block exceeds the page text area',
+  livePreflight: "Live preflight",
+  allFindings: "All findings",
+  errors: "Errors",
+  warnings: "Warnings",
+  information: "Information",
+  bodyLayout: "Body layout",
+  frameLayout: "Frame layout",
+  physicalPreviewPage: "Physical preview page",
+  frameOutsidePage: "Frame bounding box extends beyond the page; intentional bleed may be valid.",
+  preflightScope: "Latest available editor layout findings only. Unmeasured content, final PDF, ink coverage, image resolution and PDF/X compliance are not verified.",
+  noFilteredFindings: "No findings in this filter.",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -24,6 +35,17 @@ const hu: Copy = {
   fit: 'Szakaszok elférése', continued: 'A szakasz a következő oldalon folytatódik', moved: 'A szakasz a következő oldalra került', oversized: 'A szakasz hosszabb egy teljes oldalnál; az együtt tartás beállítása mellett is folytatódik',
   page: 'Oldal', untitled: 'Névtelen szakasz',
   checker: 'Tördelési ellenőrző', enableChecker: 'Tördelés ellenőrzése', noIssues: 'Nem található tördelési probléma.', blockOverflow: 'Ez a blokk túlnyúlik az oldal szövegtükrén',
+  livePreflight: "Folyamatos kiadványellenőrzés",
+  allFindings: "Összes találat",
+  errors: "Hibák",
+  warnings: "Figyelmeztetések",
+  information: "Tájékoztatások",
+  bodyLayout: "Szövegtördelés",
+  frameLayout: "Keretes elrendezés",
+  physicalPreviewPage: "Előnézeti fizikai oldal",
+  frameOutsidePage: "A keret befoglaló téglalapja túlnyúlik az oldalon; szándékos kifutó esetén ez elfogadható lehet.",
+  preflightScope: "Csak a szerkesztő legutóbbi rendelkezésre álló tördelési eredményei. A nem mért tartalom, a végleges PDF, a festékterhelés, a képfelbontás és a PDF/X-megfelelőség nincs ellenőrizve.",
+  noFilteredFindings: "Ebben a szűrőben nincs találat.",
 };
 const de: Copy = {
   autoContinue: 'Textfluss auf folgenden Seiten automatisch fortsetzen', continuationStyle: 'Seitenstil der Fortsetzung', inherit: 'Aktuellen Seitenstil übernehmen',
@@ -37,5 +59,16 @@ const de: Copy = {
   fit: 'Abschnittsumbruch', continued: 'Abschnitt wird auf der nächsten Seite fortgesetzt', moved: 'Abschnitt auf die nächste Seite verschoben', oversized: 'Abschnitt ist länger als eine Seite und wird trotz Zusammenhalten fortgesetzt',
   page: 'Seite', untitled: 'Unbenannter Abschnitt',
   checker: 'Layoutprüfung', enableChecker: 'Layout prüfen', noIssues: 'Keine Layoutprobleme erkannt.', blockOverflow: 'Dieser Block überschreitet den Satzspiegel',
+  livePreflight: "Laufende Publikationsprüfung",
+  allFindings: "Alle Befunde",
+  errors: "Fehler",
+  warnings: "Warnungen",
+  information: "Hinweise",
+  bodyLayout: "Textlayout",
+  frameLayout: "Rahmenlayout",
+  physicalPreviewPage: "Physische Vorschauseite",
+  frameOutsidePage: "Der Rahmenbegrenzungsbereich ragt über die Seite hinaus; beabsichtigter Beschnitt kann zulässig sein.",
+  preflightScope: "Nur zuletzt verfügbare Layoutbefunde des Editors. Nicht gemessene Inhalte, endgültige PDF, Farbauftrag, Bildauflösung und PDF/X-Konformität sind nicht geprüft.",
+  noFilteredFindings: "Keine Befunde für diesen Filter.",
 };
 export function publicationPaginationCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
