@@ -33,6 +33,9 @@ test('raw grayscale samples recover every PNG filter without display gamma or po
 test('rejects invalid dimensions, transparency, filter, short and excess inflation, cancellation',async()=>{
   const valid=png(2,1,Uint8Array.from([0,0,255]));
   await assert.rejects(decodeProcessPlate(valid,1,2));
+  const corrupt = new Uint8Array(await valid.arrayBuffer()); corrupt[29] = corrupt[29]! ^ 1;
+  await assert.rejects(decodeProcessPlate(new Blob([corrupt]),2,1));
+  await assert.rejects(decodeProcessPlate(png(2,1,Uint8Array.from([0,0,255]),[chunk('IDAT',Buffer.alloc(0)),chunk('tEXt',Buffer.from('x\x00y'))]),2,1));
   await assert.rejects(decodeProcessPlate(valid,4_000_001,1));
   await assert.rejects(decodeProcessPlate(png(2,1,Uint8Array.from([5,0,255])),2,1));
   await assert.rejects(decodeProcessPlate(png(2,1,Uint8Array.from([0,0])),2,1));
