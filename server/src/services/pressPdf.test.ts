@@ -338,3 +338,15 @@ test('source page gamut map validates exact payload lengths, hashes, padding and
   assert.throws(()=>validateSourceGamutMap({report:{...report,maskSha256:hash(badMask)},
     preview:{...preview,maskBase64:badMask.toString('base64')}},source,icc));
 });
+
+
+test('press response optionally carries a separate bounded transient source PDF',()=>{
+  const pdf=Buffer.from('%PDF-1.7 reviewed'),source=Buffer.from('%PDF-1.7 source');
+  const report={pdfSha256:createHash('sha256').update(pdf).digest('hex'),
+    sourcePdfSha256:createHash('sha256').update(source).digest('hex')};
+  assert.deepEqual(JSON.parse(encodePressPdfResponse(pdf,report).toString('utf8')),{pdf:pdf.toString('base64'),report});
+  assert.deepEqual(JSON.parse(encodePressPdfResponse(pdf,report,source).toString('utf8')),
+    {pdf:pdf.toString('base64'),gamutSourcePdf:source.toString('base64'),report});
+  const oversized=Buffer.alloc(16*1024*1024+1);
+  assert.deepEqual(JSON.parse(encodePressPdfResponse(pdf,report,oversized).toString('utf8')),{pdf:pdf.toString('base64'),report});
+});
