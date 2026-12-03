@@ -164,3 +164,74 @@ export async function decodeAutomaticPressProof(buffer: ArrayBuffer, binding: Pr
   if (offset !== buffer.byteLength) invalid();
   return importPressProof(files, binding, signal);
 }
+
+
+export const OVERPRINT_CHANNELS = ['cyan','magenta','yellow','black'] as const;
+export type OverprintChannel = typeof OVERPRINT_CHANNELS[number];
+export type OverprintImageName = `${'original'|'disabled'}-${OverprintChannel|'icc'}.png` |
+  'overprint-difference.png' | 'overprint-changed-mask.png';
+export const OVERPRINT_IMAGES: readonly OverprintImageName[] = [
+  'original-cyan.png','original-magenta.png','original-yellow.png','original-black.png','original-icc.png',
+  'disabled-cyan.png','disabled-magenta.png','disabled-yellow.png','disabled-black.png','disabled-icc.png',
+  'overprint-difference.png','overprint-changed-mask.png',
+];
+export interface ImportedOverprintComparison {
+  page: number; width: number; height: number; pixelCount: number;
+  modifiedGraphicsStates: number; changedPixels: number;
+  channels: Record<OverprintChannel, {changedPixels:number;maxAbsoluteSampleDelta:number}>;
+  images: ReadonlyMap<OverprintImageName,Blob>;
+}
+
+/** Local comparison import; never accept an arbitrary path or identify the
+ * altered copy as the reviewed PDF. Hash consistency is not authentication. */
+export async function importOverprintComparison(files: readonly LocalProofFile[], binding: PressProofBinding,
+  signal?: AbortSignal): Promise<ImportedOverprintComparison> {
+  assertActive(signal);
+  if (!digestPattern.test(binding.pdfSha256) || !digestPattern.test(binding.iccSha256) ||
+      !Number.isInteger(binding.pageCount) || binding.pageCount < 1 || binding.spotCount !== 0 ||
+      files.length !== OVERPRINT_IMAGES.length + 1 ||
+      files.reduce((total,file)=>total+file.size,0) > MAX_AUTOMATIC_PROOF_BYTES) invalid();
+  const byName = new Map(files.map(file=>[file.name,file]));
+  const report = byName.get('comparison-report.json');
+  if (byName.size !== files.length || !report || report.size < 1 || report.size > MAX_REPORT_BYTES) invalid();
+  const r = record(JSON.parse(await report.text()));
+  assertActive(signal);
+  if (r.protocol !== 'omi-overprint-comparison/1' || r.scope !== 'explicit-extgstate-override-process-only' ||
+      r.pdfSha256 !== binding.pdfSha256 || r.iccSha256 !== binding.iccSha256 ||
+      typeof r.alternatePdfSha256 !== 'string' || !digestPattern.test(r.alternatePdfSha256) || r.dpi !== 96) invalid();
+  const page = boundedNumber(r.page,1,binding.pageCount,true);
+  const width = boundedNumber(r.width,1,MAX_PIXELS,true), height = boundedNumber(r.height,1,MAX_PIXELS,true);
+  const pixelCount = width*height;
+  if (pixelCount > MAX_PIXELS || r.pixelCount !== pixelCount) invalid();
+  const modifiedGraphicsStates = boundedNumber(r.modifiedGraphicsStates,0,250_000,true);
+  const changedPixels = boundedNumber(r.changedPixels,0,pixelCount,true);
+  const rawChannels = record(r.channels);
+  if (Object.keys(rawChannels).length !== 4) invalid();
+  const channels = {} as ImportedOverprintComparison['channels'];
+  let sum = 0, maximum = 0;
+  for (const channel of OVERPRINT_CHANNELS) {
+    const entry = record(rawChannels[channel]);
+    if (Object.keys(entry).length !== 2) invalid();
+    const count = boundedNumber(entry.changedPixels,0,pixelCount,true);
+    const delta = boundedNumber(entry.maxAbsoluteSampleDelta,0,255,true);
+    if ((count>0)!==(delta>0)) invalid();
+    channels[channel] = {changedPixels:count,maxAbsoluteSampleDelta:delta};
+    sum += count; maximum = Math.max(maximum,count);
+  }
+  if (changedPixels < maximum || changedPixels > sum) invalid();
+  const artifacts = record(r.artifacts);
+  if (Object.keys(artifacts).length !== OVERPRINT_IMAGES.length) invalid();
+  const images = new Map<OverprintImageName,Blob>();
+  for (const name of OVERPRINT_IMAGES) {
+    assertActive(signal);
+    const file = byName.get(name), hash = artifacts[name];
+    if (!file || file.size < 33 || file.size > MAX_IMAGE_BYTES || typeof hash !== 'string' || !digestPattern.test(hash)) invalid();
+    const bytes = await file.arrayBuffer();
+    assertActive(signal);
+    checkPng(bytes,width,height,name.endsWith('-icc.png'));
+    if (await digest(bytes)!==hash) invalid();
+    assertActive(signal);
+    images.set(name,new Blob([bytes],{type:'image/png'}));
+  }
+  return {page,width,height,pixelCount,modifiedGraphicsStates,changedPixels,channels,images};
+}
