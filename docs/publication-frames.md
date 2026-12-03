@@ -271,3 +271,35 @@ validation or export gates. Final PDF preflight is required for actual image
 placement DPI, coverage and PDF/X conformance. Continuous body-image
 placement measurement, full decoding/integrity inspection and printer
 rasterization effects are outside this increment.
+
+
+### Scholarly Unicode and local font inventory
+
+The layout checker offers a one-shot local font inventory scan and an
+explicit opt-in automatic mode while its panel is open. The browser's
+Local Font Access API is invoked by a user action, not silently on edit.
+Automatic mode debounces edits, cancels outdated scans, and caches mapped,
+unmapped or uncertain code-point evidence for the current inventory
+session. It does not cache whole font files. Changed locations are
+recomputed from the current manuscript even when code-point evidence can
+be reused. Stop and restart to refresh the inventory, including after
+installing fonts; closing the panel or disabling the checker ends the
+automatic session.
+
+The existing Unicode cmap inspection now also collects stored frame story
+text, supported text-box content, visual captions and chart cell text.
+The result summarizes distinct code points by broad script groups:
+Latin, Greek, Hebrew, Cyrillic, Arabic, selected historical scripts
+(e.g. Coptic, Gothic and Runic), other combining marks, mathematical
+symbols and other characters. Missing mappings retain block/section or
+story navigation targets where available. Unavailable inventories do not
+display a zero-missing success result; unreadable fonts leave unresolved
+characters uncertain. Group counts are distinct code points, not glyphs
+or occurrences. The current character inventory does not include every
+generated field, equation rendering, unsupported text-box profile or
+print-only source.
+
+This is inventory-wide coverage of inspected local Unicode mappings,
+not verification of a specifically assigned font, face, shaping,
+ligatures, variation sequences, fallback selection, web fonts or
+PDF-worker font embedding. Final PDF inspection remains separate.
