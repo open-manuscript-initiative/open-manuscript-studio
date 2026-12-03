@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { composeProcessPlates, decodeProcessPlate, loadProcessSamples, loadSpotSamples, proofPixelAt, sampleProcessInk, sampleSpotInk } from '../src/services/pressProcessSamples.ts';
+import { inspectPlateOverlap, composeProcessPlates, decodeProcessPlate, loadProcessSamples, loadSpotSamples, proofPixelAt, sampleProcessInk, sampleSpotInk } from '../src/services/pressProcessSamples.ts';
 import { PRESS_PROOF_PLATES, type ImportedPressProof, type ProofImageName } from '../src/services/pressProofImport.ts';
 
 function chunk(name:string, data:Uint8Array) {
@@ -86,4 +86,22 @@ test('named spot readings are independent of CMYK and missing or corrupt evidenc
   assert.equal(sampleSpotInk(spots,2,0),null);
   const controller=new AbortController(); controller.abort();
   await assert.rejects(loadSpotSamples(proof,controller.signal),{name:'AbortError'});
+});
+
+
+test('overlap classifies two independent plates at the exact raw threshold',async()=>{
+  const a=Uint8Array.of(255,0,128,0,1,13), b=Uint8Array.of(0,255,255,0,1,12);
+  const low=await inspectPlateOverlap(3,2,a,b,1);
+  assert.deepEqual([low.firstOnly,low.secondOnly,low.both,low.neither],[1,1,3,1]);
+  assert.deepEqual([...low.rgba.slice(0,16)],[0,110,180,255,220,130,0,255,100,45,145,255,255,255,255,255]);
+  const higher=await inspectPlateOverlap(3,2,a,b,13);
+  assert.deepEqual([higher.firstOnly,higher.secondOnly,higher.both,higher.neither],[2,1,1,2]);
+  const swapped=await inspectPlateOverlap(3,2,b,a,13);
+  assert.deepEqual([swapped.firstOnly,swapped.secondOnly,swapped.both,swapped.neither],[1,2,1,2]);
+  await assert.rejects(inspectPlateOverlap(3,2,a,b,0));
+  await assert.rejects(inspectPlateOverlap(3,2,a,b,256));
+  await assert.rejects(inspectPlateOverlap(3,2,a,b.subarray(0,5),1));
+  await assert.rejects(inspectPlateOverlap(4_000_001,1,a,b,1));
+  const controller=new AbortController(); controller.abort();
+  await assert.rejects(inspectPlateOverlap(3,2,a,b,1,controller.signal),{name:'AbortError'});
 });
