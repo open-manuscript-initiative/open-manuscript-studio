@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS, MAX_PRESS_PROOF_INPUT_BYTES, MAX_PRESS_PROOF_OUTPUT_BYTES } from '../security/pdfWorkerTransport.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { renderVivliostylePdfLocally, validateVivliostyleHtmlInput, MAX_VIVLIOSTYLE_HTML_BYTES } from './vivliostylePdfRenderer.js';
@@ -333,4 +333,92 @@ export async function hashBoundedPressFile(path: string, limit: number): Promise
   }
   if (bytes !== info.size) throw new PressArtifactSizeError();
   return hash.digest('hex');
+}
+
+
+/** Binary envelope: u32be metadata length, bounded JSON, exact reviewed PDF.
+ * Parsing this envelope does not invoke a PDF parser in the API process. */
+const proofMetadataSchema = z.object({
+  protocol: z.literal('omi-press-proof-request/1'),
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  page: z.number().int().min(1).max(2000),
+  pageCount: z.number().int().min(1).max(2000),
+  spotCount: z.number().int().min(0).max(64),
+  threshold: z.number().finite().min(0).max(400),
+}).strict();
+export function decodePressProofRequest(input: Buffer) {
+  if (input.length < 10 || input.length > MAX_PRESS_PROOF_INPUT_BYTES) throw new Error('Invalid proof input.');
+  const length = input.readUInt32BE(0);
+  if (!length || length > 4092 || 4 + length + 5 > input.length) throw new Error('Invalid proof metadata.');
+  const metadata = proofMetadataSchema.parse(JSON.parse(input.toString('utf8', 4, 4 + length)));
+  const pdf = input.subarray(4 + length);
+  if (metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
+      pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
+      createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
+  return { metadata, pdf };
+}
+const proofPlates = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png', 'process-tac.png', 'process-over-limit.png'];
+const proofIccImages = ['icc-relative.png', 'icc-absolute.png'];
+const proofReportSchema = z.object({
+  protocol: z.literal('omi-press-proof-pilot/1'),
+  scope: z.literal('advisory-rendered-process-plates'),
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  page: z.number().int().min(1).max(2000),
+  dpi: z.literal(96),
+  width: z.number().int().min(1).max(4_000_000),
+  height: z.number().int().min(1).max(4_000_000),
+  pixelCount: z.number().int().min(1).max(4_000_000),
+  reportedDocumentSpotCount: z.number().int().min(0).max(64),
+  additionalSeparationCount: z.number().int().min(0).max(64),
+  rgbProof: z.enum(['rendered', 'not-run-spot-inks']),
+  processTacMaximumPercent: z.number().finite().min(0).max(400),
+  processTacThresholdPercent: z.number().finite().min(0).max(400),
+  pixelsAboveThreshold: z.number().int().min(0).max(4_000_000),
+  artifacts: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+});
+
+/** Optional proof rendering runs inside the existing unprivileged,
+ * network-denied worker. No parser or local rendering fallback in the API. */
+export async function executePressProof(input: Buffer): Promise<Buffer> {
+  if (process.env.PRINT_PROOF_ENABLED !== 'true') throw new Error('Press proof disabled.');
+  const { metadata: m, pdf } = decodePressProofRequest(input);
+  const approved = ['FOGRA51', 'FOGRA52', 'FOGRA39', 'PRINTER_CMYK']
+    .some(condition => process.env['PRINT_ICC_' + condition + '_SHA256']?.toLowerCase() === m.iccSha256);
+  if (!approved) throw new Error('Unapproved proof ICC.');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
+  try {
+    await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
+    // Fixed root-installed executable and arguments. Only numeric values and
+    // validated hex strings cross the command boundary.
+    const run = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
+      'input.pdf', 'proof', '--page', String(m.page), '--pdf-sha256', m.pdfSha256,
+      '--icc-sha256', m.iccSha256, '--spot-count', String(m.spotCount), '--tac-limit', String(m.threshold),
+    ], { cwd: directory, timeoutMs: 95_000, maxOutputChars: 8192,
+      env: { ...buildPdfWorkerEnvironment('poppler'), TMPDIR: directory } });
+    if (run.exitCode !== 0) throw new Error('Proof renderer failed.');
+    const report = proofReportSchema.parse(JSON.parse((await boundedFile(join(directory, 'proof', 'proof-report.json'), 64 * 1024)).toString('utf8')));
+    if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 ||
+        report.page !== m.page || report.reportedDocumentSpotCount !== m.spotCount ||
+        report.processTacThresholdPercent !== m.threshold || report.width * report.height !== report.pixelCount ||
+        report.pixelsAboveThreshold > report.pixelCount ||
+        (report.processTacMaximumPercent > m.threshold) !== (report.pixelsAboveThreshold > 0) ||
+        report.rgbProof !== (m.spotCount || report.additionalSeparationCount ? 'not-run-spot-inks' : 'rendered')) throw new Error('Invalid proof evidence.');
+    const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : [])].sort();
+    if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
+    const reportBytes = Buffer.from(JSON.stringify(report));
+    const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
+    const pieces = [length(reportBytes.length), reportBytes];
+    let size = 4 + reportBytes.length;
+    for (const name of expected) {
+      // Only fixed known image names; never resolve a caller-supplied path.
+      const bytes = await boundedFile(join(directory, 'proof', name), 16 * 1024 * 1024);
+      if (createHash('sha256').update(bytes).digest('hex') !== report.artifacts[name]) throw new Error('Invalid proof image digest.');
+      size += 4 + bytes.length;
+      if (size > MAX_PRESS_PROOF_OUTPUT_BYTES) throw new Error('Proof exceeds output limit.');
+      pieces.push(length(bytes.length), bytes);
+    }
+    return Buffer.concat(pieces, size);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 }
