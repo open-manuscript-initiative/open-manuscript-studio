@@ -97,6 +97,7 @@ model User {
   invitations            UserInvitation[]
   identities             UserIdentity[]
   institutionMemberships InstitutionMembership[]
+  institutionServiceInvitations InstitutionServiceInvitation[]
   centralAdminGrant      CentralAdminGrant?
   oauthStates            OAuthLoginState[]
   passwordResetTokens    PasswordResetToken[]
@@ -323,6 +324,7 @@ model Institution {
   memberships    InstitutionMembership[]
   apiCredentials InstitutionApiCredential[]
   subscription InstitutionSubscription?
+  serviceInvitations InstitutionServiceInvitation[]
 
   @@index([name])
   @@map("institutions")
@@ -440,4 +442,20 @@ model InstitutionServiceGrant {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   membership InstitutionMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
   @@map("institution_service_grants")
+}
+
+model InstitutionServiceInvitation {
+  id String @id @default(uuid()) @db.Uuid
+  institutionId String @map("institution_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  status String @default("pending") @db.VarChar(16)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([institutionId, status, id])
+  @@index([userId, status, id])
+  @@index([expiresAt])
+  @@map("institution_service_invitations")
 }

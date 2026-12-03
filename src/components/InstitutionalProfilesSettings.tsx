@@ -28,6 +28,7 @@ import {
   type LinkedIdentityRecord,
 } from '../services/linkedIdentityApi';
 import { tCatalog } from '../i18n';
+import { OwnServiceInvitations } from './InstitutionServiceInvitations';
 
 interface InstitutionalProfilesSettingsProps {
   locale: string;
@@ -202,6 +203,8 @@ export function InstitutionalProfilesSettings({ locale }: InstitutionalProfilesS
           </button>
         ) : null}
       </div>
+
+      <OwnServiceInvitations locale={locale} onAccepted={() => void refresh()} />
 
       {profiles === null && !error ? <p className="account-identity-muted">{labels.loading}</p> : null}
 

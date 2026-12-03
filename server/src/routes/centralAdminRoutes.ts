@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
+import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
 import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, subscriptionStatuses } from '../services/subscriptionPolicy.js';
 import { getUserIdForSession } from '../services/authService.js';
 import {
@@ -512,6 +513,65 @@ centralAdminRouter.get('/institutions/:institutionId/service-members', async (re
     return { membershipId: row.id, fullName: row.user.fullName, email: row.user.email, role: row.role, accountActive, enabled, eligible: access.eligible };
   });
   response.json({ members, nextCursor: rows.length > 50 ? (rows[49]?.id ?? null) : null });
+});
+
+// Invitations are bound to an existing account ID, never a transferable bearer token.
+centralAdminRouter.get('/institutions/:institutionId/service-invitations', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const query = z.object({ after: z.string().uuid().optional() }).strict().safeParse(request.query);
+  if (!id.success || !query.success) { response.sendStatus(400); return; }
+  const now = new Date();
+  const rows = await identityPrisma.institutionServiceInvitation.findMany({
+    where: { institutionId: id.data, status: 'pending', expiresAt: { gt: now }, ...(query.data.after ? { id: { gt: query.data.after } } : {}) },
+    orderBy: { id: 'asc' }, take: 51,
+    select: { id: true, expiresAt: true, user: { select: { email: true, fullName: true } } },
+  });
+  response.json({ invitations: rows.slice(0, 50).map(row => ({ id: row.id, expiresAt: row.expiresAt, email: row.user.email, fullName: row.user.fullName })), nextCursor: rows.length > 50 ? rows[49]?.id ?? null : null });
+});
+
+centralAdminRouter.post('/institutions/:institutionId/service-invitations', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ email: z.string().trim().email().max(320) }).strict().safeParse(request.body);
+  if (!id.success || !input.success) { response.sendStatus(400); return; }
+  const institutionId = id.data;
+  const email = input.data.email.toLowerCase();
+  const now = new Date();
+  const created = await identityPrisma.$transaction(async tx => {
+    const institution = await tx.institution.findUnique({ where: { id: institutionId }, select: { status: true } });
+    const target = await tx.user.findUnique({ where: { email }, select: { id: true, status: true } });
+    if (institution?.status !== 'ACTIVE' || target?.status !== 'ACTIVE') return null;
+    const membership = await tx.institutionMembership.findUnique({ where: { userId_institutionId: { userId: target.id, institutionId } }, select: { id: true } });
+    if (membership) return null;
+    const existing = await tx.institutionServiceInvitation.findFirst({ where: { institutionId, userId: target.id, status: 'pending', expiresAt: { gt: now } }, select: { id: true } });
+    if (existing) return null;
+    const invitation = await tx.institutionServiceInvitation.create({ data: { institutionId, userId: target.id, expiresAt: institutionInvitationExpiry(now) }, select: { id: true, expiresAt: true } });
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.invitation.create', targetType: 'institution_service_invitation', targetId: invitation.id } });
+    return invitation;
+  }, { isolationLevel: 'Serializable' });
+  if (!created) { response.status(409).json({ error: { code: 'INVITATION_NOT_AVAILABLE' } }); return; }
+  response.status(201).json({ invitation: created });
+});
+
+centralAdminRouter.delete('/institutions/:institutionId/service-invitations/:invitationId', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const input = z.object({ institutionId: z.string().uuid(), invitationId: z.string().uuid() }).safeParse(request.params);
+  if (!input.success) { response.sendStatus(400); return; }
+  const { institutionId, invitationId } = input.data;
+  const changed = await identityPrisma.$transaction(async tx => {
+    const update = await tx.institutionServiceInvitation.updateMany({ where: { id: invitationId, institutionId, status: 'pending' }, data: { status: 'revoked' } });
+    if (!update.count) return false;
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.invitation.revoke', targetType: 'institution_service_invitation', targetId: invitationId } });
+    return true;
+  });
+  if (!changed) { response.sendStatus(404); return; }
+  response.sendStatus(204);
 });
 
 centralAdminRouter.put('/institutions/:institutionId/subscription', async (request, response) => {

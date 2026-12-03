@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { getInstitutionSubscription, getInstitutionServiceMembers, saveInstitutionSubscription, setInstitutionServiceGrant, subscriptionPlans, subscriptionStates, type CentralInstitution, type ServiceMember, type SubscriptionInput, type SubscriptionPlan, type SubscriptionState } from '../services/centralAdminApi';
 import { getCentralSubscriptionCopy } from '../i18n/centralSubscriptionTranslations';
+import { CentralServiceInvitations } from './InstitutionServiceInvitations';
 
 const blank = (): SubscriptionInput => ({ planCode: 'journal', status: 'trial', startsAt: '', endsAt: '' });
 function dateInput(value: string) { return value ? new Date(value).toISOString().slice(0, 23).replace(/\.000$/, '') : ''; }
@@ -100,6 +101,7 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
       </form>
     </>}
     <button className="account-identity-action" type="button" disabled={busy} onClick={reloadPlan}>{copy.refreshPlan}</button>
+    <CentralServiceInvitations institution={institution} locale={locale} />
     <h4>{copy.members}</h4>
     <p>{copy.verify}</p>
     <form className="account-institution-form" onSubmit={search}>

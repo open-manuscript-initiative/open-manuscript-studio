@@ -105,6 +105,24 @@ export async function setInstitutionServiceGrant(institutionId: string, membersh
   await request(`${subscriptionPath(institutionId)}/service-grants/${encodeURIComponent(membershipId)}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
 }
 
+export interface CentralServiceInvitation { id: string; expiresAt: string; email: string; fullName: string }
+export interface OwnServiceInvitation { id: string; expiresAt: string; institutionName: string }
+export function getCentralServiceInvitations(institutionId: string, after?: string): Promise<{ invitations: CentralServiceInvitation[]; nextCursor: string | null }> {
+  return request(`${subscriptionPath(institutionId)}/service-invitations${after ? '?after=' + encodeURIComponent(after) : ''}`);
+}
+export async function createServiceInvitation(institutionId: string, email: string): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/service-invitations`, { method: 'POST', body: JSON.stringify({ email }) });
+}
+export async function revokeServiceInvitation(institutionId: string, id: string): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/service-invitations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+export function getOwnServiceInvitations(after?: string): Promise<{ invitations: OwnServiceInvitation[]; nextCursor: string | null }> {
+  return request(`/api/subscriptions/invitations${after ? '?after=' + encodeURIComponent(after) : ''}`);
+}
+export async function respondToServiceInvitation(id: string, decision: 'accept' | 'decline'): Promise<void> {
+  await request(`/api/subscriptions/invitations/${encodeURIComponent(id)}/respond`, { method: 'POST', body: JSON.stringify({ decision }) });
+}
+
 export async function getCentralAdminContext(): Promise<CentralAdminContext> {
   return request<CentralAdminContext>('/api/central-admin/context');
 }
