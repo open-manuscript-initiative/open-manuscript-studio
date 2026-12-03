@@ -157,6 +157,12 @@ test('paint trace rejects impossible state, duplicate paths and out-of-budget ev
   const entry={path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1};
   const trace={status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,records:[entry]};
   assert.deepEqual(parseOverprintPaintTrace(trace),trace);
+  const located={...entry,fillHull:[0.1,0.2,0.4,0.5]};
+  assert.deepEqual(parseOverprintPaintTrace({...trace,records:[located]}),{...trace,records:[located]});
+  for(const bad of [{...located,fillHull:[0.4,0.2,0.1,0.5]},{...located,fillHull:[0,0,1.1,1]},
+    {...located,kind:'text'},{...located,stroke:true},{...located,fillHull:[0,0,1]},{...located,fillHull:null}]){
+    assert.throws(()=>parseOverprintPaintTrace({...trace,records:[bad]}));
+  }
   assert.deepEqual(parseOverprintPaintTrace({status:'unavailable'}),{status:'unavailable'});
   for(const changes of [{activePaints:0},{instructions:1},{records:[{...entry,fillOverprint:false}]},
     {records:[{...entry,path:[0]}]},{records:[{...entry,path:Array(14).fill(1)}]},
