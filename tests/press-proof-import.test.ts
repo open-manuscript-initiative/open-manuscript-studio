@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { importOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
+import { importOverprintComparison, decodeAutomaticOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
 
 const binding = { pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), pageCount: 2, spotCount: 0 };
 async function fixture(spots = 0) {
@@ -128,6 +128,19 @@ test('overprint comparison accepts exactly the bound process-only artifacts and 
   const result=await importOverprintComparison(pack(),binding);
   assert.equal(result.images.size,12); assert.equal(result.page,2); assert.equal(result.changedPixels,1);
   assert.equal(result.channels.cyan.maxAbsoluteSampleDelta,255);
+  const parts=[new TextEncoder().encode(JSON.stringify(report))];
+  for(const name of [...OVERPRINT_IMAGES].sort()){
+    parts.push(new Uint8Array(await files.find(file=>file.name===name)!.arrayBuffer()));
+  }
+  const bytes=new Uint8Array(parts.reduce((sum,part)=>sum+4+part.byteLength,0)), view=new DataView(bytes.buffer);
+  let offset=0;
+  for(const part of parts){view.setUint32(offset,part.byteLength);offset+=4;bytes.set(part,offset);offset+=part.byteLength;}
+  assert.equal((await decodeAutomaticOverprintComparison(bytes.buffer,binding,2)).changedPixels,1);
+  await assert.rejects(decodeAutomaticOverprintComparison(bytes.buffer,binding,1));
+  await assert.rejects(decodeAutomaticOverprintComparison(bytes.buffer.slice(0,-1),binding,2));
+  const appended=new Uint8Array(bytes.length+1);appended.set(bytes);
+  await assert.rejects(decodeAutomaticOverprintComparison(appended.buffer,binding,2));
+  await assert.rejects(decodeAutomaticPressProof(bytes.buffer,binding,2,250));
   for(const changes of [{pdfSha256:'d'.repeat(64)},{iccSha256:'d'.repeat(64)},{page:3},{changedPixels:0},
     {changedPixels:2},{alternatePdfSha256:'invalid'},{width:4_000_001},{channels:{...report.channels,cyan:{changedPixels:1,maxAbsoluteSampleDelta:0}}},
     {artifacts:{...artifacts,'original-cyan.png':'0'.repeat(64)}}]){
