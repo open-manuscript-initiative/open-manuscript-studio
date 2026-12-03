@@ -525,6 +525,18 @@ test('local process inspector toggles plate display without changing measured TA
   await inspector.getByRole('button',{name:'All plates',exact:true}).click();
   await expect(composite).toHaveAttribute('data-process-ready','true');
   expect(await composite.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,2,1).data))).toEqual([0,255,255,255,0,0,0,255]);
+  await inspector.getByRole('button',{name:'Rendered ink overlap',exact:true}).click();
+  const overlap=inspector.getByRole('region',{name:'Rendered ink overlap',exact:true});
+  await expect(overlap.locator('canvas')).toHaveAttribute('data-overlap-ready','true');
+  await expect(overlap.getByTestId('press-overlap-counts')).toContainText('Both plates: 0 (0%)');
+  await overlap.getByLabel('Second plate',{exact:true}).selectOption('spot-01.png');
+  await expect(overlap.locator('canvas')).toHaveAttribute('data-overlap-ready','true');
+  await expect(overlap.getByTestId('press-overlap-counts')).toContainText('Both plates: 1 (50%)');
+  await expect(overlap.getByTestId('press-overlap-counts')).toContainText('Neither plate: 1 (50%)');
+  await expect(spotReading).toContainText('OMI Red: 100%');
+  await inspector.getByRole('button',{name:'Rendered ink overlap',exact:true}).click();
+  await expect(overlap).toHaveCount(0);
+  await expect(composite).toHaveAttribute('data-process-ready','true');
   await dialog.getByRole('combobox',{name:'PDF zoom',exact:true}).selectOption('2');
   await expect(reading).toContainText('Total process TAC: 100%');
   await dialog.getByRole('button',{name:'Next page',exact:true}).click();
