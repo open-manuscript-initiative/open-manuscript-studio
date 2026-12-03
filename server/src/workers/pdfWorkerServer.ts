@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { executeEpubCheck } from '../services/epubCheckExecutor.js';
-import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS, PRESS_WORKER_CAPABILITY } from '../security/pdfWorkerTransport.js';
+import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS, PRESS_WORKER_CAPABILITY, PressStageError, isPressFailureCode } from '../security/pdfWorkerTransport.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { executeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES, MAX_ISSUE_PAGE_TEXT_BYTES } from '../services/issuePdfSlice.js';
 import { renderVivliostylePdfLocally } from '../services/vivliostylePdfRenderer.js';
@@ -147,10 +147,13 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
           ...(kind === 'press' ? { 'x-omi-press-capability': PRESS_WORKER_CAPABILITY } : {}),
         }).end(output);
       }
-    } catch {
+    } catch (error) {
       if (kind === 'press') console.warn('[press-worker] processing failed');
       if (!response.destroyed && !response.headersSent) {
-        response.writeHead(422, { 'cache-control': 'no-store' }).end('Isolated PDF processing failed.');
+        const diagnostic = kind === 'press' && error instanceof PressStageError && isPressFailureCode(error.code) ? error.code : undefined;
+        response.writeHead(422, { 'cache-control': 'no-store',
+          ...(diagnostic ? { 'x-omi-press-capability': PRESS_WORKER_CAPABILITY } : {}),
+        }).end(diagnostic ?? 'Isolated PDF processing failed.');
       } else if (!response.destroyed) {
         response.destroy();
       }
