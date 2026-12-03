@@ -7,6 +7,8 @@ on:
       - 'scripts/test-partial-pdfx-preflight.py'
       - 'scripts/press-separation-proof.py'
       - 'scripts/test-press-separation-proof.py'
+      - 'src/services/pressProofImport.ts'
+      - 'tests/press-proof-import.test.ts'
       - 'scripts/callas-validator.example.json'
       - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
       - 'scripts/test-callas-pdfx-validator.py'
@@ -21,6 +23,8 @@ on:
       - 'scripts/test-partial-pdfx-preflight.py'
       - 'scripts/press-separation-proof.py'
       - 'scripts/test-press-separation-proof.py'
+      - 'src/services/pressProofImport.ts'
+      - 'tests/press-proof-import.test.ts'
       - 'scripts/callas-validator.example.json'
       - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
       - 'scripts/test-callas-pdfx-validator.py'
@@ -53,6 +57,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Test local proof import contract
+        run: node --test --experimental-strip-types tests/press-proof-import.test.ts
       - name: Test live smoke evidence contract (no service contacted)
         run: node scripts/acceptance/press-validation-live-smoke.mjs --self-test
       - name: Check installer syntax
