@@ -141,7 +141,8 @@ activate() (
     else [[ "$?" == 1 ]] || die 'Unable to compare proof candidate.'; proof_match=0; fi
   fi
   if [[ "$modules_match" == 1 && "$proof_match" == 1 ]]; then
-    echo 'All selected worker files already match; no restart.'
+    if [[ "$with_proof" == yes ]]; then echo 'All selected worker files already match; no restart.'
+    else echo 'All worker modules already match; no restart.'; fi
     return
   fi
   backup="$(mktemp -d /root/omi-pdf-worker-backup.XXXXXXXX)"
@@ -149,6 +150,7 @@ activate() (
     (cd "$target" && cp -a --parents -- "$file" "$backup/")
   done
   if [[ "$with_proof" == yes ]]; then
+    printf 'proof_existed=%s\nlauncher_existed=%s\n' "$old_proof" "$old_launcher" > "$backup/proof-presence.txt"
     if [[ "$old_proof" == 1 ]]; then cp -a -- "$proof_target" "$backup/press-separation-proof.py"; fi
     if [[ "$old_launcher" == 1 ]]; then cp -a -- "$launcher_target" "$backup/omi-press-proof"; fi
   fi
@@ -201,7 +203,7 @@ activate() (
     compare_proof "$proof_candidate" "$proof_prefix"
     # Help and dependency checks execute only with the dedicated account.
     runuser -u omi-pdf-worker -- env -i PATH=/usr/bin:/bin LANG=C "$launcher_target" --help >/dev/null
-    runuser -u omi-pdf-worker -- env -i PATH=/usr/bin:/bin LANG=C "$proof_prefix/venv/bin/python" -I -c 'import ctypes,pikepdf; from PIL import features; assert features.check("littlecms2"); ctypes.CDLL("liblcms2.so.2")'
+    runuser -u omi-pdf-worker -- env -i PATH=/usr/bin:/bin LANG=C "$proof_prefix/venv/bin/python" -I -c 'import ctypes,pikepdf,PIL; from PIL import features; assert pikepdf.__version__=="10.18.3" and PIL.__version__=="12.3.0"; assert features.check("littlecms2"); ctypes.CDLL("liblcms2.so.2")'
   fi
   systemctl start omi-pdf-worker.socket
   systemctl start omi-pdf-worker.service
