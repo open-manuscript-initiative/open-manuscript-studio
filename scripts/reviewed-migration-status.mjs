@@ -16,6 +16,15 @@ const approvedStudio = new Set([
 ]);
 const approvedIdentity = new Set([
   '20261128050000_translation_profile_languages',
+  '20261203060000_expand_workflow_role_preference',
+  '20261203070000_institution_service_subscriptions',
+  '20261203080000_institution_service_invitations',
+  '20261203090000_one_time_institution_trial',
+  '20261203100000_institution_monthly_service_usage',
+  '20261203110000_institution_billing_drafts',
+  '20261203120000_institution_sandbox_payments',
+  '20261203130000_institution_renewal_requests',
+  '20261203140000_institution_expiry_notices',
 ]);
 if (!root) {
   console.error('Usage: node reviewed-migration-status.mjs <repository-root>');

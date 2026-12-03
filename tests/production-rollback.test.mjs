@@ -562,3 +562,51 @@ test('reviewed translation rollout blocks if either database backup cannot be ve
   assert.ok(existsSync(join(f.snapshot, 'database/studio.dump')));
   assert.equal(existsSync(join(f.snapshot, 'snapshot-complete')), false);
 });
+
+const subscriptionIdentityMigrations = [
+  "20261203060000_expand_workflow_role_preference",
+  "20261203070000_institution_service_subscriptions",
+  "20261203080000_institution_service_invitations",
+  "20261203090000_one_time_institution_trial",
+  "20261203100000_institution_monthly_service_usage",
+  "20261203110000_institution_billing_drafts",
+  "20261203120000_institution_sandbox_payments",
+  "20261203130000_institution_renewal_requests",
+  "20261203140000_institution_expiry_notices"
+];
+function reviewedSubscriptionMigrations(f, tamper = false) {
+  for (const name of subscriptionIdentityMigrations) {
+    const path = 'server/prisma/identity/migrations/' + name;
+    mkdirSync(join(f.repo,path), {recursive:true});
+    const sql = readFileSync(new URL('../'+path+'/migration.sql',import.meta.url),'utf8');
+    writeFileSync(join(f.repo,path,'migration.sql'),sql+(tamper && name===subscriptionIdentityMigrations[0]?'\n-- changed bytes\n':''));
+  }
+  git(f.repo,'add','.');
+  git(f.repo,'-c','user.email=ci@example.invalid','-c','user.name=CI','commit','-qm','subscription identity migrations');
+  return git(f.repo,'rev-parse','HEAD');
+}
+for (const manual of [false,true]) {
+  test('nine reviewed Identity migrations require both backups'+(manual?' after manual checkout':''), {skip:!onLinux},t=>{
+    const f=fixture(t);
+    const target=reviewedSubscriptionMigrations(f);
+    fakePrismaStatus(f,{pending:false,identityPending:true,identityPendingNames:subscriptionIdentityMigrations});
+    const result=spawnSync('bash',[script,'snapshot',f.snapshot],{env:{...fakePostgres(f),STUDIO_TARGET_SHA:target,...(manual?{STUDIO_PREVIOUS_SHA:target}:{})},encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr||result.stdout);
+    assert.ok(existsSync(join(f.snapshot,'snapshot-complete')));
+    for (const db of ['studio','identity'])assert.ok(existsSync(join(f.snapshot,'database',db+'.dump')));
+  });
+}
+test('changed subscription SQL cannot pass the reviewed migration gate',{skip:!onLinux},t=>{
+  const f=fixture(t),target=reviewedSubscriptionMigrations(f,true);
+  const result=spawnSync('bash',[script,'snapshot',f.snapshot],{env:{...f.env,STUDIO_TARGET_SHA:target},encoding:'utf8'});
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/pinned reviewed blob/);
+});
+test('subscription migration backup failure keeps runtime unchanged',{skip:!onLinux},t=>{
+  const f=fixture(t),target=reviewedSubscriptionMigrations(f);
+  fakePrismaStatus(f,{pending:false,identityPending:true,identityPendingNames:subscriptionIdentityMigrations});
+  const result=spawnSync('bash',[script,'snapshot',f.snapshot],{env:{...fakePostgres(f,true),STUDIO_TARGET_SHA:target},encoding:'utf8'});
+  assert.notEqual(result.status,0);
+  assert.equal(existsSync(join(f.snapshot,'snapshot-complete')),false);
+  assert.equal(readFileSync(join(f.repo,'server/dist/server.js'),'utf8'),'previous compiled API');
+});

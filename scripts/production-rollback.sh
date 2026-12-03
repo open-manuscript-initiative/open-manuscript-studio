@@ -44,6 +44,15 @@ if [[ "$action" == snapshot ]]; then
     'server/prisma/migrations/20261128040000_ojs_role_writeback/migration.sql'
     'server/prisma/migrations/20261128050000_translation_assignment_languages/migration.sql'
     'server/prisma/identity/migrations/20261128050000_translation_profile_languages/migration.sql'
+    'server/prisma/identity/migrations/20261203060000_expand_workflow_role_preference/migration.sql'
+    'server/prisma/identity/migrations/20261203070000_institution_service_subscriptions/migration.sql'
+    'server/prisma/identity/migrations/20261203080000_institution_service_invitations/migration.sql'
+    'server/prisma/identity/migrations/20261203090000_one_time_institution_trial/migration.sql'
+    'server/prisma/identity/migrations/20261203100000_institution_monthly_service_usage/migration.sql'
+    'server/prisma/identity/migrations/20261203110000_institution_billing_drafts/migration.sql'
+    'server/prisma/identity/migrations/20261203120000_institution_sandbox_payments/migration.sql'
+    'server/prisma/identity/migrations/20261203130000_institution_renewal_requests/migration.sql'
+    'server/prisma/identity/migrations/20261203140000_institution_expiry_notices/migration.sql'
   )
   approved_blobs=(
     'dfc5ee96dc2cbc9bf2d1622ce494bd5b133e0bba'
@@ -52,6 +61,15 @@ if [[ "$action" == snapshot ]]; then
     '76737fc25eb0d4d5c95f070c0c5108f8ec9887fd'
     '31ead232bafec826df6e853d500fc1747ec30115'
     'b1d5066a58cdc47d0ffa958ec0c27572aa0db0d3'
+    'c467057288f4165f9aa4a4305c00b3a44d855e3b'
+    '86de775ef24f89fc1778325559e310adc2abdbf9'
+    'a52ce9444903b6794b896fda83410aa8ca89ec6d'
+    '4da77704b21616eee9b413bad2f563f8bdf35d33'
+    '2e3d79542044c017dc3bd34bec48ce2031156a7a'
+    '6b001bbc600d9238b7a665c0ae1afea3240d2af0'
+    'a11d75fbcb0ea3ee02866630045248d9a515d772'
+    '92c678b84552caff3d728d17f442f580f07b4a4f'
+    'ecc5415b161ecda4ca6a6f072894e11141d792b3'
   )
   migration_changes="$(git -C "$repo" diff --name-status "$previous" "$current" -- server/prisma/migrations server/prisma/identity/migrations)"
   needs_db_backup=false
