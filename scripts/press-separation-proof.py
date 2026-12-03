@@ -574,13 +574,15 @@ def run_overprint_comparison(source, output, page, pdf_hash, icc_hash, spot_coun
     return report
 
 
-def gamut_flags(rgb_values, icc):
+def gamut_flags(rgb_values, icc, source_icc=None):
     """LittleCMS relative colorimetric proofing gamut alarm, two sentinels.
     The second transform eliminates collisions with a real output color."""
     if len(rgb_values) > 256 or any(len(rgb) != 3 or any(type(v) is not int or not 0 <= v <= 65535 for v in rgb) for rgb in rgb_values):
         raise ValueError("Invalid source gamut palette")
     if not 128 <= len(icc) <= MAX_ICC or icc[12:20] != b"prtrCMYK" or icc[36:40] != b"acsp":
         raise ValueError("Invalid printer profile")
+    if source_icc is not None and (not 128 <= len(source_icc) <= MAX_ICC or source_icc[16:20] != b"RGB " or source_icc[36:40] != b"acsp"):
+        raise ValueError("Invalid RGB source profile")
     lib = ct.CDLL("liblcms2.so.2")
     ptr, uint, word = ct.c_void_p, ct.c_uint32, ct.c_uint16
     for name, args, rest in (
@@ -600,13 +602,15 @@ def gamut_flags(rgb_values, icc):
     context = lib.cmsCreateContext(None, None)
     if not context:
         raise ValueError("LittleCMS context failed")
-    srgb = printer = None
+    srgb = printer = source_profile = None
     try:
         # Keep the ICC buffer alive until both transforms and profiles close.
         icc_buffer = ct.create_string_buffer(icc)
         srgb = lib.cmsCreate_sRGBProfileTHR(context)
         printer = lib.cmsOpenProfileFromMemTHR(context, icc_buffer, len(icc))
-        if not srgb or not printer:
+        source_buffer = ct.create_string_buffer(source_icc) if source_icc is not None else None
+        source_profile = lib.cmsOpenProfileFromMemTHR(context, source_buffer, len(source_icc)) if source_icc is not None else srgb
+        if not srgb or not printer or not source_profile:
             raise ValueError("LittleCMS profile failed")
         if not rgb_values:
             return [], lib.cmsGetEncodedCMMversion()
@@ -619,7 +623,7 @@ def gamut_flags(rgb_values, icc):
             codes = (word * 16)(*([alarm] * 16))
             lib.cmsSetAlarmCodesTHR(context, codes)
             transform = lib.cmsCreateProofingTransformTHR(
-                context, srgb, rgb16, srgb, rgb16, printer,
+                context, source_profile, rgb16, srgb, rgb16, printer,
                 1, 1, 0x1000 | 0x4000)  # relative intent; GAMUTCHECK | SOFTPROOFING
             if not transform:
                 raise ValueError("LittleCMS gamut transform failed")
@@ -639,11 +643,149 @@ def gamut_flags(rgb_values, icc):
                 raise ValueError("Inconsistent gamut alarm transform")
         return flags, lib.cmsGetEncodedCMMversion()
     finally:
+        if source_profile and source_profile != srgb:
+            lib.cmsCloseProfile(source_profile)
         if printer:
             lib.cmsCloseProfile(printer)
         if srgb:
             lib.cmsCloseProfile(srgb)
         lib.cmsDeleteContext(context)
+
+
+def image_rgb_samples(image, resources):
+    """Only unmasked 8-bit RGB image streams with unambiguous PDF sample semantics."""
+    width, height = image.get("/Width"), image.get("/Height")
+    if type(width) is not int or type(height) is not int or not 1 <= width <= 8192 or not 1 <= height <= 8192 or width*height > MAX_PIXELS:
+        raise ValueError("Unsupported image dimensions")
+    if image.get("/BitsPerComponent") != 8 or image.get("/ImageMask", False) or any(k in image for k in ("/Mask", "/SMask", "/Alternates", "/Decode", "/SMaskInData")):
+        raise ValueError("Unsupported image sample mapping")
+    spaces = resources.get("/ColorSpace", pikepdf.Dictionary())
+    space = image.get("/ColorSpace")
+    if isinstance(space, pikepdf.Name) and str(space) != "/DeviceRGB":
+        space = spaces.get(str(space))
+    profile = None
+    if isinstance(space, pikepdf.Name) and str(space) == "/DeviceRGB":
+        if "/DefaultRGB" in spaces:
+            raise ValueError("DefaultRGB override")
+    elif isinstance(space, pikepdf.Array) and len(space) == 2 and str(space[0]) == "/ICCBased":
+        stream = space[1]
+        if not isinstance(stream, pikepdf.Stream) or stream.get("/N") != 3 or "/Range" in stream:
+            raise ValueError("Unsupported ICCBased source")
+        profile = stream.read_bytes()
+        if not 128 <= len(profile) <= MAX_ICC or profile[16:20] != b"RGB " or profile[36:40] != b"acsp":
+            raise ValueError("Unsupported embedded RGB profile")
+    else:
+        raise ValueError("Unsupported image color space")
+    filters = image.get("/Filter")
+    # Decode only a single supported filter. Do not silently interpret
+    # JPEG CMYK, indexed data, masks or arbitrary chained filters as RGB.
+    if filters is None or str(filters) == "/FlateDecode":
+        data = image.read_bytes()
+        if len(data) != width*height*3:
+            raise ValueError("Unexpected RGB decoded length")
+        pixels = Image.frombytes("RGB", (width,height), data)
+    elif str(filters) == "/DCTDecode" and "/DecodeParms" not in image:
+        data = image.read_raw_bytes()
+        if len(data) > 16*1024*1024:
+            raise ValueError("JPEG byte budget")
+        with Image.open(io.BytesIO(data)) as decoded:
+            if decoded.format != "JPEG" or decoded.mode != "RGB" or decoded.size != (width,height):
+                raise ValueError("Unsupported JPEG samples")
+            pixels = decoded.copy()
+    else:
+        raise ValueError("Unsupported image filter")
+    # Evenly spaced deterministic pixel-center samples; no resampling
+    # or averaging (which could erase the original saturated colors).
+    count = min(width*height, 256)
+    positions = [((2*i+1)*width*height)//(2*count) for i in range(count)]
+    samples = [tuple(v*257 for v in pixels.getpixel((pos % width, pos//width))) for pos in positions]
+    return samples, profile, width, height
+
+
+def scan_source_image_gamut(source, icc):
+    """Resource references, not placements or a visible-pixel census."""
+    records = []
+    skipped = examined = decoded_pixels = 0
+    truncated = False
+    visits = 0
+    seen = set()
+    with pikepdf.Pdf.open(source, attempt_recovery=False) as pdf:
+        def walk(resources, page_number, depth):
+            nonlocal skipped, examined, decoded_pixels, truncated, visits
+            if truncated:
+                return
+            visits += 1
+            if depth > 12 or visits > 512:
+                truncated = True
+                return
+            if not isinstance(resources, pikepdf.Dictionary):
+                raise ValueError("Invalid image resources")
+            xobjects = resources.get("/XObject", pikepdf.Dictionary())
+            if not isinstance(xobjects, pikepdf.Dictionary):
+                raise ValueError("Invalid XObject dictionary")
+            for _, item in xobjects.items():
+                if truncated:
+                    break
+                if not isinstance(item, pikepdf.Stream):
+                    continue
+                subtype = str(item.get("/Subtype"))
+                if subtype == "/Form":
+                    key = (page_number, item.objgen, resources.objgen)
+                    # Direct resource dictionaries have no stable identity.
+                    # Depth and visit budgets still bound their traversal.
+                    if resources.is_indirect and key in seen:
+                        continue
+                    if resources.is_indirect:
+                        seen.add(key)
+                    walk(item.get("/Resources", resources), page_number, depth+1)
+                elif subtype == "/Image":
+                    if examined >= 128 or len(records) >= 32:
+                        truncated = True
+                        break
+                    examined += 1
+                    try:
+                        w,h = item.get("/Width"),item.get("/Height")
+                        if type(w) is not int or type(h) is not int or not 1 <= w*h <= MAX_PIXELS:
+                            raise ValueError("Unsupported size")
+                        if decoded_pixels + w*h > 8_000_000:
+                            truncated = True
+                            skipped += 1
+                            break
+                        # Charge attempted decodes too.
+                        decoded_pixels += w*h
+                        samples, profile, width, height = image_rgb_samples(item, resources)
+                        flags, _ = gamut_flags(samples, icc, profile)
+                        records.append({"page":page_number, "reference":examined, "width":width, "height":height,
+                                        "sourceProfile":"embedded-rgb" if profile is not None else "assumed-srgb",
+                                        **({"sourceIccSha256":sha(profile)} if profile is not None else {}),
+                                        "samples":len(flags), "alarms":sum(flags)})
+                    except Exception:
+                        skipped += 1
+        for number, page in enumerate(pdf.pages, 1):
+            if truncated:
+                break
+            if number > 2000:
+                truncated = True
+                break
+            node = page.obj
+            for _ in range(64):
+                if "/Resources" in node:
+                    walk(node["/Resources"], number, 0)
+                    break
+                node = node.get("/Parent")
+                if node is None:
+                    break
+            else:
+                truncated = True
+    return {"status":"sampled", "examinedReferences":examined, "skippedReferences":skipped,
+            "truncated":truncated, "records":records}
+
+
+def optional_source_image_gamut(source, icc):
+    try:
+        return scan_source_image_gamut(source, icc)
+    except Exception:
+        return {"status":"unavailable"}
 
 
 def run_source_gamut(source, output, source_hash, icc_hash):
@@ -670,6 +812,7 @@ def run_source_gamut(source, output, source_hash, icc_hash):
               "skippedRgbDeclarations": skipped,
               "colors": [{"rgb16": list(rgb), "declarations": count, "alarm": flag}
                          for rgb, count, flag in zip(rgbs, counts, flags)]}
+    report["imageGamut"] = optional_source_image_gamut(source, icc)
     if sha(read_bounded(source, MAX_PDF)) != source_hash:
         raise ValueError("Source PDF changed")
     with output.open("x", encoding="utf-8") as file:
