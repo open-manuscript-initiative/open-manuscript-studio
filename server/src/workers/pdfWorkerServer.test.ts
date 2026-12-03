@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
-import { decodePressProofRequest, validatePressComparisonReport, executePressProof } from '../services/pressPdf.js';
+import { decodePressProofRequest, validateMonitorProofReport, validatePressComparisonReport, executePressProof } from '../services/pressPdf.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError, PressStageError } from '../security/pdfWorkerTransport.js';
 
@@ -320,5 +320,41 @@ test('comparison report requires exact process artifacts and bounded consistent 
   for(const changes of [{page:2},{changedPixels:2},{pixelCount:3},{artifacts:{...artifacts,'../extra.png':'e'.repeat(64)}},
     {channels:{...report.channels,cyan:{changedPixels:1,maxAbsoluteSampleDelta:0}}}]){
     assert.throws(()=>validatePressComparisonReport({...report,...changes},binding));
+  }
+});
+
+
+test('monitor proof binds appended ICC bytes and keeps the existing total budget and opt-in',async()=>{
+  const pdf=Buffer.from('%PDF-synthetic'),profile=Buffer.alloc(152,42);
+  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+  const metadata={protocol:'omi-press-proof-request/1',pdfSha256:hash(pdf),iccSha256:'a'.repeat(64),
+    page:1,pageCount:2,spotCount:0,threshold:0,mode:'monitor-proof',monitorIccBytes:profile.length,monitorIccSha256:hash(profile)};
+  const make=(overrides={},attachment=profile)=>{
+    const json=Buffer.from(JSON.stringify({...metadata,...overrides})),prefix=Buffer.alloc(4);
+    prefix.writeUInt32BE(json.length);return Buffer.concat([prefix,json,pdf,attachment]);
+  };
+  const decoded=decodePressProofRequest(make());
+  assert.deepEqual(decoded.pdf,pdf);assert.deepEqual(decoded.monitor,profile);assert.deepEqual(decoded.metadata,metadata);
+  for(const overrides of [{monitorIccBytes:undefined},{monitorIccSha256:undefined},{monitorIccBytes:131},
+    {monitorIccBytes:153},{monitorIccSha256:'b'.repeat(64)},{mode:undefined},{mode:'overprint-comparison'},
+    {spotCount:1},{threshold:1},{page:3}]){
+    assert.throws(()=>decodePressProofRequest(make(overrides)));
+  }
+  assert.throws(()=>decodePressProofRequest(make({},Buffer.concat([profile,Buffer.from([1])]))));
+  assert.throws(()=>decodePressProofRequest(make({},profile.subarray(1))));
+  const keys=['PRINT_PROOF_ENABLED','PRINT_MONITOR_PROOF_ENABLED','PRINT_ICC_FOGRA51_SHA256'] as const;
+  const saved=keys.map(key=>process.env[key]);
+  try{
+    process.env.PRINT_PROOF_ENABLED='true';delete process.env.PRINT_MONITOR_PROOF_ENABLED;
+    process.env.PRINT_ICC_FOGRA51_SHA256=metadata.iccSha256;
+    await assert.rejects(executePressProof(make()),/Monitor proof unavailable/);
+  }finally{keys.forEach((key,i)=>{const value=saved[i];if(value===undefined)delete process.env[key];else process.env[key]=value;});}
+  const report={protocol:'omi-monitor-proof/1',scope:'icc-tagged-monitor-rgb-advisory',
+    pdfSha256:metadata.pdfSha256,iccSha256:metadata.iccSha256,monitorIccSha256:metadata.monitorIccSha256,
+    page:1,dpi:96,width:2,height:1,ghostscript:'10.05.1',pillowLittleCms:'2.16',
+    artifacts:{'monitor-absolute.png':'c'.repeat(64),'monitor-relative.png':'d'.repeat(64)}};
+  assert.deepEqual(validateMonitorProofReport(report,metadata),report);
+  for(const overrides of [{page:2},{monitorIccSha256:'b'.repeat(64)},{width:4_000_000,height:2},{artifacts:{'../other.png':'a'.repeat(64)}}]){
+    assert.throws(()=>validateMonitorProofReport({...report,...overrides},metadata));
   }
 });
