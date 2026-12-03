@@ -1,11 +1,10 @@
-import type { OmiBlock, OmiManuscript, OmiSection } from '../types/omi';
+import type { OmiBlock, OmiManuscript, OmiSection, OmiTextBox } from '../types/omi';
 import { extractOmiInlineRuns } from '../model/inlineSemantics';
 import { isNoteAnnotation } from '../model/notes';
 import type { PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
 
 import { getFrameLayout } from '../model/publicationFrames';
 import { decodeTextBoxContent } from '../model/textBoxContent';
-import type { OmiTextBox } from '../types/omi';
 
 type Location = Pick<PublicationLayoutIssue, 'sectionId' | 'blockId' | 'storyId'>;
 export interface CharacterOccurrence extends Location { codePoint: number; character: string }
