@@ -134,7 +134,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         generation.current.activeSourceKey = null;
         const detail = e instanceof Error ? e.message : '';
         setError(ticket !== generation.current.ticket ? c.stale : timedOut ? c.previewTimeout
-          : detail === 'PRESS_WORKER_UNAVAILABLE' ? c.workerUnavailable : detail === 'PRESS_SESSION_REQUIRED' ? c.sessionRequired
+          : detail === 'PRESS_WORKER_INCOMPATIBLE' ? c.workerIncompatible : detail === 'PRESS_WORKER_UNAVAILABLE' ? c.workerUnavailable : detail === 'PRESS_SESSION_REQUIRED' ? c.sessionRequired
           : `${c.previewFailed} ${detail}`);
         setPhase('error');
       }
