@@ -868,3 +868,42 @@ the renderer on that controlled fixture, not every PDF transparency case.
 The mode neither edits the PDF nor rerenders it with changed overprint
 settings. Paired rendering with explicit alternate graphics states and
 object-level overprint provenance remain separate future work.
+
+
+### Offline explicit-overprint comparison
+
+The existing unprivileged operator proof helper accepts the optional
+`--compare-overprint` switch with its normal PDF, output directory, page,
+digest, spot-count and TAC arguments. It requires a reviewed process-only
+PDF (spot count zero and no rendered spot plates). Use a new private
+output directory and the same reviewed PDF and embedded ICC SHA-256
+values. Run only in the documented isolated, resource-limited offline
+environment, never as root. The helper traverses PDF objects with
+explicit resource and traversal limits and overrides existing explicit
+overprint declarations in ExtGState resource dictionaries in a disposable
+PDF copy. The original source is not rewritten. Unsupported/invalid
+states, PostScript XObjects, unexpected spot plates, geometry mismatches
+and oversized results are rejected.
+
+Two independent separation renders produce original and modified CMYK
+plates and relative ICC views, a grayscale maximum absolute channel
+difference (black = unchanged), and a binary changed-sample mask (white
+= changed). Every artifact is hash-bound in comparison-report.json with
+original and alternate PDF hashes, ICC hash, physical page, renderer
+versions, sampled counts and maximum raw channel deltas. Modified graphics
+state count is document-wide, not a count of objects on the selected page.
+One changed sample means at least one of the four rendered 8-bit process
+channels differs. This is a counterfactual explicit-flag comparison, not
+a comprehensive graphics-state interpreter, full knockout simulation,
+object attribution or a production proof.
+
+Select the twelve PNGs and comparison-report.json in **Import local
+overprint comparison files** in the full-screen reviewed PDF preview.
+The browser checks the fixed artifact set, geometry, hashes and reported
+count consistency; only the matching reviewed PDF, ICC and page can
+display the comparison. It does not recompute the reported delta counts.
+The normal PDF remains downloadable unchanged; the comparison is
+temporary, is never uploaded, and replaces the normal proof bundle in
+memory. Changing pages returns to the ordinary view. No API or worker
+route invokes the two-pass mode; automatic server-side comparison
+requires separate resource and admission policy validation.
