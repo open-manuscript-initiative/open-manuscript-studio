@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { requestAutomaticMonitorProof } from '../services/pressProofRequest';
+import { MAX_AUTOMATIC_PROOF_PDF_BYTES } from '../services/pressProofImport';
 import { pressProofCopy } from '../i18n/pressProof';
 import { inspectMonitorProfile, importMonitorProof, type MonitorProfile, type ImportedMonitorProof, type PressProofBinding } from '../services/pressProofImport';
 
-export default function PressMonitorProof({binding,page,locale}: {binding:PressProofBinding;page:number;locale:string}){
+export default function PressMonitorProof({binding,page,locale,pdf,disabled=false}: {binding:PressProofBinding;page:number;locale:string;pdf:Blob;disabled?:boolean}){
   const copy=pressProofCopy(locale);
   const [profile,setProfile]=useState<MonitorProfile|null>(null);
   const [proof,setProof]=useState<ImportedMonitorProof|null>(null);
   const [mode,setMode]=useState<'relative'|'absolute'>('relative');
   const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+  const [automaticError,setAutomaticError]=useState(false);
+  const automatic=useRef<AbortController|null>(null);
   const [url,setUrl]=useState<{blob:Blob;url:string}|null>(null);
   const operation=useRef<AbortController|null>(null);
   const image=proof?.page===page?proof.images.get(mode):undefined;
@@ -18,11 +22,14 @@ export default function PressMonitorProof({binding,page,locale}: {binding:PressP
     return ()=>URL.revokeObjectURL(next);
   },[image]);
   useEffect(()=>()=>{operation.current?.abort();operation.current=null;},[]);
+  useEffect(()=>{
+    return ()=>{if(automatic.current){automatic.current.abort();automatic.current=null;operation.current=null;setBusy(false);}};
+  },[page]);
   function cancel(){
-    operation.current?.abort();operation.current=null;setBusy(false);
+    operation.current?.abort();operation.current=null;automatic.current=null;setBusy(false);
   }
   async function loadProfile(file:File){
-    cancel();setError(false);setProfile(null);setProof(null);
+    cancel();setError(false);setAutomaticError(false);setProfile(null);setProof(null);
     const controller=new AbortController();operation.current=controller;setBusy(true);
     try{
       const data=await inspectMonitorProfile(file,controller.signal);
@@ -32,13 +39,29 @@ export default function PressMonitorProof({binding,page,locale}: {binding:PressP
   }
   async function loadBundle(files:File[]){
     if(!profile||!files.length)return;
-    cancel();setError(false);setProof(null);
+    cancel();setError(false);setAutomaticError(false);setProof(null);
     const controller=new AbortController();operation.current=controller;setBusy(true);
     try{
       const data=await importMonitorProof(files,profile,binding,controller.signal);
       if(!controller.signal.aborted){setProof(data);setMode('relative');}
     }catch{if(!controller.signal.aborted)setError(true);}
     finally{if(operation.current===controller){operation.current=null;setBusy(false);}}
+  }
+  async function generate(){
+    if(!profile||busy||disabled||pdf.size+profile.bytes.length>MAX_AUTOMATIC_PROOF_PDF_BYTES)return;
+    cancel();setError(false);setAutomaticError(false);setProof(null);
+    const controller=new AbortController();operation.current=controller;automatic.current=controller;setBusy(true);
+    const timer=setTimeout(()=>{
+      if(operation.current===controller){cancel();setAutomaticError(true);}
+    },125_000);
+    try{
+      const data=await requestAutomaticMonitorProof(pdf,binding,page,profile,controller.signal);
+      if(!controller.signal.aborted){setProof(data);setMode('relative');}
+    }catch{if(!controller.signal.aborted)setAutomaticError(true);}
+    finally{
+      clearTimeout(timer);
+      if(operation.current===controller){operation.current=null;automatic.current=null;setBusy(false);}
+    }
   }
   return <details className="press-monitor-proof">
     <summary>{copy.monitorTitle}</summary>
@@ -47,11 +70,15 @@ export default function PressMonitorProof({binding,page,locale}: {binding:PressP
       onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void loadProfile(file);}}/></label>
     {profile&&<>
       <p>{copy.monitorAccepted} · SHA-256: <code>{profile.sha256}</code></p>
+      <p>{copy.monitorAutomaticHelp}</p>
+      <button type="button" disabled={busy||disabled||pdf.size+profile.bytes.length>MAX_AUTOMATIC_PROOF_PDF_BYTES} onClick={()=>void generate()}>{copy.monitorGenerate}</button>
+      {pdf.size+profile.bytes.length>MAX_AUTOMATIC_PROOF_PDF_BYTES&&<p>{copy.monitorTooLarge}</p>}
       <label>{copy.monitorBundle}<input type="file" multiple accept=".json,.png" disabled={busy}
         onChange={event=>{const files=Array.from(event.currentTarget.files??[]);event.currentTarget.value='';void loadBundle(files);}}/></label>
-      <button type="button" onClick={()=>{cancel();setProfile(null);setProof(null);setError(false);}}>{copy.monitorRemove}</button>
+      <button type="button" onClick={()=>{cancel();setProfile(null);setProof(null);setError(false);setAutomaticError(false);}}>{copy.monitorRemove}</button>
     </>}
     {busy&&<><p role="status">{copy.loading}</p><button type="button" onClick={cancel}>{copy.cancel}</button></>}
+    {automaticError&&<p role="alert">{copy.autoFailed}</p>}
     {error&&<p role="alert">{copy.monitorInvalid}</p>}
     {proof&&proof.page!==page&&<p>{copy.otherPage.replace('{page}',String(proof.page))}</p>}
     {proof&&proof.page===page&&<>
