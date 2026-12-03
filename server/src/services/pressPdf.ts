@@ -376,6 +376,7 @@ const proofMetadataSchema = z.object({
   pageCount: z.number().int().min(1).max(2000),
   spotCount: z.number().int().min(0).max(64),
   threshold: z.number().finite().min(0).max(400),
+  mode: z.literal('overprint-comparison').optional(),
 }).strict();
 export function decodePressProofRequest(input: unknown) {
   // The HTTP boundary is untrusted at runtime, even when its caller uses
@@ -387,7 +388,7 @@ export function decodePressProofRequest(input: unknown) {
   if (!length || length > 4092 || 4 + length + 5 > input.length) throw new Error('Invalid proof metadata.');
   const metadata = proofMetadataSchema.parse(JSON.parse(input.toString('utf8', 4, 4 + length)));
   const pdf = input.subarray(4 + length);
-  if (metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
+  if ((metadata.mode === 'overprint-comparison' && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
       pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
       createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
   return { metadata, pdf };
@@ -414,6 +415,63 @@ const proofReportSchema = z.object({
   artifacts: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 });
 
+const comparisonChannelSchema = z.object({
+  changedPixels: z.number().int().min(0).max(4_000_000),
+  maxAbsoluteSampleDelta: z.number().int().min(0).max(255),
+}).strict();
+const comparisonReportSchema = z.object({
+  protocol: z.literal('omi-overprint-comparison/1'),
+  scope: z.literal('explicit-extgstate-override-process-only'),
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  alternatePdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  page: z.number().int().min(1).max(2000), dpi: z.literal(96),
+  width: z.number().int().min(1).max(4_000_000),
+  height: z.number().int().min(1).max(4_000_000),
+  pixelCount: z.number().int().min(1).max(4_000_000),
+  modifiedGraphicsStates: z.number().int().min(0).max(250_000),
+  changedPixels: z.number().int().min(0).max(4_000_000),
+  channels: z.object({cyan: comparisonChannelSchema, magenta: comparisonChannelSchema,
+    yellow: comparisonChannelSchema, black: comparisonChannelSchema}).strict(),
+  artifacts: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+});
+const comparisonImages = [
+  ...['original','disabled'].flatMap(prefix => ['cyan','magenta','yellow','black','icc'].map(channel => prefix + '-' + channel + '.png')),
+  'overprint-difference.png','overprint-changed-mask.png',
+].sort();
+
+export function validatePressComparisonReport(value: unknown, m: {pdfSha256:string;iccSha256:string;page:number}) {
+  const report = comparisonReportSchema.parse(value);
+  if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 || report.page !== m.page ||
+      report.width * report.height !== report.pixelCount || report.changedPixels > report.pixelCount ||
+      Object.keys(report.artifacts).sort().join(',') !== comparisonImages.join(',')) throw new Error('Invalid comparison evidence.');
+  let sum = 0, maximum = 0;
+  for (const entry of Object.values(report.channels)) {
+    if (entry.changedPixels > report.pixelCount || (entry.changedPixels > 0) !== (entry.maxAbsoluteSampleDelta > 0)) throw new Error('Invalid channel evidence.');
+    sum += entry.changedPixels;
+    maximum = Math.max(maximum, entry.changedPixels);
+  }
+  if (report.changedPixels < maximum || report.changedPixels > sum) throw new Error('Invalid comparison counts.');
+  return report;
+}
+
+async function encodeProofArtifacts(directory: string, report: {artifacts: Record<string,string>}, expected: readonly string[]): Promise<Buffer> {
+  const reportBytes = Buffer.from(JSON.stringify(report));
+  const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
+  const pieces: Buffer[] = [length(reportBytes.length), reportBytes];
+  let size = 4 + reportBytes.length;
+  for (const name of expected) {
+    const bytes = await boundedFile(join(directory, 'proof', name), 16 * 1024 * 1024);
+    if (createHash('sha256').update(bytes).digest('hex') !== report.artifacts[name]) throw new Error('Invalid proof image digest.');
+    size += 4 + bytes.length;
+    if (size > MAX_PRESS_PROOF_OUTPUT_BYTES) throw new Error('Proof exceeds output limit.');
+    pieces.push(length(bytes.length), bytes);
+  }
+  return Buffer.concat(pieces, size);
+}
+
+let comparisonRunning = false;
+
 /** Optional proof rendering runs inside the existing unprivileged,
  * network-denied worker. No parser or local rendering fallback in the API. */
 export async function executePressProof(input: Buffer): Promise<Buffer> {
@@ -422,17 +480,26 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
   const approved = ['FOGRA51', 'FOGRA52', 'FOGRA39', 'PRINTER_CMYK']
     .some(condition => process.env['PRINT_ICC_' + condition + '_SHA256']?.toLowerCase() === m.iccSha256);
   if (!approved) throw new Error('Unapproved proof ICC.');
-  const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
+  const comparing = m.mode === 'overprint-comparison';
+  if (comparing && (process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true' || comparisonRunning)) throw new Error('Comparison unavailable.');
+  if (comparing) comparisonRunning = true;
+  let directory: string | undefined;
   try {
+    directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
     await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
     // Fixed root-installed executable and arguments. Only numeric values and
     // validated hex strings cross the command boundary.
     const run = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
       'input.pdf', 'proof', '--page', String(m.page), '--pdf-sha256', m.pdfSha256,
       '--icc-sha256', m.iccSha256, '--spot-count', String(m.spotCount), '--tac-limit', String(m.threshold),
+      ...(comparing ? ['--compare-overprint'] : []),
     ], { cwd: directory, timeoutMs: 95_000, maxOutputChars: 8192,
       env: { ...buildPdfWorkerEnvironment('poppler'), TMPDIR: directory } });
     if (run.exitCode !== 0) throw new Error('Proof renderer failed.');
+    if (comparing) {
+      const report = validatePressComparisonReport(JSON.parse((await boundedFile(join(directory, 'proof', 'comparison-report.json'), 64 * 1024)).toString('utf8')), m);
+      return await encodeProofArtifacts(directory, report, comparisonImages);
+    }
     const report = proofReportSchema.parse(JSON.parse((await boundedFile(join(directory, 'proof', 'proof-report.json'), 64 * 1024)).toString('utf8')));
     if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 ||
         report.page !== m.page || report.reportedDocumentSpotCount !== m.spotCount ||
@@ -453,18 +520,9 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
     }
     const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : []), ...spots.map(spot => spot.artifact)].sort();
     if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
-    const reportBytes = Buffer.from(JSON.stringify(report));
-    const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
-    const pieces: Buffer[] = [length(reportBytes.length), reportBytes];
-    let size = 4 + reportBytes.length;
-    for (const name of expected) {
-      // Only fixed known image names; never resolve a caller-supplied path.
-      const bytes = await boundedFile(join(directory, 'proof', name), 16 * 1024 * 1024);
-      if (createHash('sha256').update(bytes).digest('hex') !== report.artifacts[name]) throw new Error('Invalid proof image digest.');
-      size += 4 + bytes.length;
-      if (size > MAX_PRESS_PROOF_OUTPUT_BYTES) throw new Error('Proof exceeds output limit.');
-      pieces.push(length(bytes.length), bytes);
-    }
-    return Buffer.concat(pieces, size);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+    return await encodeProofArtifacts(directory, report, expected);
+  } finally {
+    try { if (directory) await rm(directory, { recursive: true, force: true }); }
+    finally { if (comparing) comparisonRunning = false; }
+  }
 }
