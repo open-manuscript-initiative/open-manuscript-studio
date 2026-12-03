@@ -626,7 +626,7 @@ const monitorReportSchema=z.object({
   ghostscript:z.string().regex(/^10\.\d+\.\d+$/),pillowLittleCms:z.string().regex(/^\d+\.\d+(?:\.\d+)?$/),
   artifacts:z.record(z.string(),z.string().regex(/^[a-f0-9]{64}$/)),
 }).strict();
-export function validateMonitorProofReport(value:unknown,m:{pdfSha256:string;iccSha256:string;page:number;monitorIccSha256?:string}){
+export function validateMonitorProofReport(value:unknown,m:{pdfSha256:string;iccSha256:string;page:number;monitorIccSha256:string}){
   const report=monitorReportSchema.parse(value);
   if(report.pdfSha256!==m.pdfSha256||report.iccSha256!==m.iccSha256||report.monitorIccSha256!==m.monitorIccSha256||
     report.page!==m.page||report.width*report.height>4_000_000||
@@ -667,7 +667,8 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
       env: { ...buildPdfWorkerEnvironment('poppler'), TMPDIR: directory } });
     if (run.exitCode !== 0) throw new Error('Proof renderer failed.');
     if(monitoring){
-      const report=validateMonitorProofReport(JSON.parse((await boundedFile(join(directory,'proof','monitor-report.json'),64*1024)).toString('utf8')),m);
+      if(!m.monitorIccSha256) throw new Error('Missing monitor proof identity.');
+      const report=validateMonitorProofReport(JSON.parse((await boundedFile(join(directory,'proof','monitor-report.json'),64*1024)).toString('utf8')),{pdfSha256:m.pdfSha256,iccSha256:m.iccSha256,page:m.page,monitorIccSha256:m.monitorIccSha256});
       return await encodeProofArtifacts(directory,report,monitorImages);
     }
     if (comparing) {

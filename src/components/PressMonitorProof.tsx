@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestAutomaticMonitorProof } from '../services/pressProofRequest';
-import { MAX_AUTOMATIC_PROOF_PDF_BYTES } from '../services/pressProofImport';
 import { pressProofCopy } from '../i18n/pressProof';
-import { inspectMonitorProfile, importMonitorProof, type MonitorProfile, type ImportedMonitorProof, type PressProofBinding } from '../services/pressProofImport';
+import { MAX_AUTOMATIC_PROOF_PDF_BYTES, inspectMonitorProfile, importMonitorProof, type MonitorProfile, type ImportedMonitorProof, type PressProofBinding } from '../services/pressProofImport';
 
 export default function PressMonitorProof({binding,page,locale,pdf,disabled=false}: {binding:PressProofBinding;page:number;locale:string;pdf:Blob;disabled?:boolean}){
   const copy=pressProofCopy(locale);
