@@ -99,6 +99,7 @@ class ProofTests(unittest.TestCase):
             self.assertEqual(report["paintTrace"]["inactivePaints"], 2)
             self.assertEqual(report["paintTrace"]["applications"], 2)
             self.assertEqual(report["paintTrace"]["records"][0]["path"], [8])
+            self.assertEqual(report["paintTrace"]["records"][0]["fillHull"], [0, 0, 0.5, 1])
             self.assertEqual(report["changedPixels"], 192 * 96)
             self.assertEqual(report["channels"]["cyan"]["changedPixels"], 192 * 96)
             self.assertEqual(report["channels"]["cyan"]["maxAbsoluteSampleDelta"], 255)
@@ -153,6 +154,44 @@ class ProofTests(unittest.TestCase):
                 pdf.pages[0].obj["/Contents"] = pdf.make_stream(b"Q")
                 pdf.save(path)
             self.assertEqual(proof.optional_overprint_trace(path, 1), {"status": "unavailable"})
+
+    def test_vector_fill_hull_tracks_page_and_form_transforms_without_claiming_strokes(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "geometry.pdf"
+            with pikepdf.Pdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(144, 144))
+                form = pdf.make_stream(b"0 0 12 12 re f")
+                form["/Type"] = pikepdf.Name("/XObject")
+                form["/Subtype"] = pikepdf.Name("/Form")
+                form["/BBox"] = pikepdf.Array([0, 0, 12, 12])
+                form["/Matrix"] = pikepdf.Array([1, 0, 0, 1, 12, 12])
+                form["/Resources"] = pikepdf.Dictionary()
+                page.obj["/Resources"] = pikepdf.Dictionary({
+                    "/ExtGState": pikepdf.Dictionary({"/On": pikepdf.Dictionary({"/OP": True})}),
+                    "/XObject": pikepdf.Dictionary({"/Fm": form}),
+                })
+                page.obj["/Contents"] = pdf.make_stream(
+                    b"/On gs q 2 0 0 2 24 24 cm /Fm Do Q "
+                    b"0 0 12 12 re f 24 24 12 12 re S "
+                    b"0 0 m 12 24 24 24 36 0 c f "
+                    b"-5 0 10 10 re f"
+                )
+                pdf.save(path)
+            trace = proof.trace_overprint_paint(path, 1)
+            records = trace["records"]
+            self.assertEqual(len(records), 5)
+            self.assertEqual(records[0]["path"], [4, 2])
+            self.assertEqual(records[0]["fillHull"], [48/144, 1-72/144, 72/144, 1-48/144])
+            self.assertEqual(records[1]["fillHull"], [0, 1-12/144, 12/144, 1])
+            self.assertNotIn("fillHull", records[2])
+            self.assertEqual(records[3]["fillHull"], [0, 1-24/144, 36/144, 1])
+            self.assertNotIn("fillHull", records[4])
+            with pikepdf.Pdf.open(path, allow_overwriting_input=True) as pdf:
+                pdf.pages[0].obj["/Rotate"] = 90
+                pdf.save(path)
+            rotated = proof.trace_overprint_paint(path, 1)
+            self.assertEqual(rotated["activePaints"], 5)
+            self.assertTrue(all("fillHull" not in entry for entry in rotated["records"]))
 
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
