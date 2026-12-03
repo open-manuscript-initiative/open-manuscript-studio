@@ -326,6 +326,10 @@ test('source page gamut map validates exact payload lengths, hashes, padding and
     engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
   const preview={rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')};
   assert.deepEqual(validateSourceGamutMap({report,preview},source,icc),{report,preview});
+  const second={...report,page:2};
+  assert.deepEqual(validateSourceGamutMap({report:second,preview},source,icc,2),{report:second,preview});
+  assert.throws(()=>validateSourceGamutMap({report,preview},source,icc,2));
+  assert.throws(()=>validateSourceGamutMap({report:{...report,page:2001},preview},source,icc,2001));
   for(const patch of [{page:2},{alarmPixels:2},{pixelCount:4},{sourcePdfSha256:icc},{rgbSha256:icc}]){
     assert.throws(()=>validateSourceGamutMap({report:{...report,...patch},preview},source,icc));
   }
