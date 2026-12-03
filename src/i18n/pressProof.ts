@@ -75,6 +75,12 @@ const en = {
   paintTraceText: "Text",
   paintTraceOn: "On",
   paintTraceOff: "Off",
+  paintTraceGeometryScope: "Outlined regions are transformed vector fill control-point hulls on supported unrotated MediaBoxes, not visible ink or clipped object bounds. Text, strokes and unsupported geometry have no location.",
+  paintTraceLocated: "Located listed instructions",
+  paintTraceShowAll: "Show all available fill hulls",
+  paintTraceLocation: "Location",
+  paintTraceLocate: "Locate",
+  paintTraceNoLocation: "Unavailable",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -154,6 +160,12 @@ const hu: Copy = {
   paintTraceText: "Szöveg",
   paintTraceOn: "Be",
   paintTraceOff: "Ki",
+  paintTraceGeometryScope: "A jelölt területek a támogatott, elforgatás nélküli MediaBoxon transzformált vektoros kitöltések kontrollpontjainak befoglaló téglalapjai, nem látható festék- vagy vágott objektumhatárok. Szöveghez, körvonalhoz és nem támogatott geometriához nincs helyjelölés.",
+  paintTraceLocated: "Helyhez rendelt listázott utasítások",
+  paintTraceShowAll: "Minden elérhető kitöltési befoglaló megjelenítése",
+  paintTraceLocation: "Hely",
+  paintTraceLocate: "Megjelölés",
+  paintTraceNoLocation: "Nem érhető el",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -232,5 +244,11 @@ const de: Copy = {
   paintTraceText: "Text",
   paintTraceOn: "Ein",
   paintTraceOff: "Aus",
+  paintTraceGeometryScope: "Markierte Bereiche sind transformierte Kontrollpunkt-Hüllrechtecke von Vektorfüllungen auf unterstützten ungedrehten MediaBoxen, keine sichtbaren Farb- oder zugeschnittenen Objektgrenzen. Text, Konturen und nicht unterstützte Geometrie werden nicht lokalisiert.",
+  paintTraceLocated: "Lokalisierte gelistete Anweisungen",
+  paintTraceShowAll: "Alle verfügbaren Füllhüllen anzeigen",
+  paintTraceLocation: "Position",
+  paintTraceLocate: "Markieren",
+  paintTraceNoLocation: "Nicht verfügbar",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
