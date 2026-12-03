@@ -175,11 +175,24 @@ function pressStageFailure(stage: string, error: unknown): PressStageError {
   return new PressStageError(codes[stage] ?? 'PRESS_PREPARATION_FAILED', error);
 }
 
+const imageGamutRecordSchema = z.object({
+  page:z.number().int().min(1).max(2000), reference:z.number().int().min(1).max(128),
+  width:z.number().int().min(1).max(8192),height:z.number().int().min(1).max(8192),
+  sourceProfile:z.enum(['assumed-srgb','embedded-rgb']),
+  sourceIccSha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  samples:z.number().int().min(1).max(256), alarms:z.number().int().min(0).max(256),
+}).strict();
+const imageGamutSchema = z.discriminatedUnion('status',[
+  z.object({status:z.literal('unavailable')}).strict(),
+  z.object({status:z.literal('sampled'),examinedReferences:z.number().int().min(0).max(128),
+    skippedReferences:z.number().int().min(0).max(128),truncated:z.boolean(),records:z.array(imageGamutRecordSchema).max(32)}).strict(),
+]);
 const sourceGamutSchema = z.object({
   protocol:z.literal('omi-source-gamut/1'), scope:z.literal('unmapped-device-rgb-declarations-assumed-srgb'),
   status:z.literal('scanned'), sourcePdfSha256:z.string().regex(/^[a-f0-9]{64}$/),
   iccSha256:z.string().regex(/^[a-f0-9]{64}$/), engineVersion:z.number().int().min(2000).max(9999),
   intent:z.literal('relative'), skippedRgbDeclarations:z.number().int().min(0).max(2_000_000),
+  imageGamut:imageGamutSchema.optional(),
   colors:z.array(z.object({rgb16:z.tuple([z.number().int().min(0).max(65535),z.number().int().min(0).max(65535),z.number().int().min(0).max(65535)]),
     declarations:z.number().int().min(1).max(2_000_000),alarm:z.boolean()}).strict()).max(256),
 }).strict();
@@ -188,6 +201,14 @@ export function validateSourceGamutReport(value:unknown, sourceHash:string, iccH
   if(report.sourcePdfSha256!==sourceHash || report.iccSha256!==iccHash ||
     new Set(report.colors.map(color=>color.rgb16.join(','))).size!==report.colors.length ||
     report.colors.reduce((sum,color)=>sum+color.declarations,report.skippedRgbDeclarations)>2_000_000) throw new Error('Invalid source gamut evidence.');
+  const images=report.imageGamut;
+  if(images?.status==='sampled'){
+    if(images.examinedReferences!==images.skippedReferences+images.records.length ||
+      images.records.some((entry,i)=>entry.reference>images.examinedReferences || (i>0 && entry.reference<=images.records[i-1]!.reference) ||
+        entry.width*entry.height>4_000_000 || entry.samples!==Math.min(entry.width*entry.height,256) || entry.alarms>entry.samples ||
+        (entry.sourceProfile==='embedded-rgb')!==(entry.sourceIccSha256!==undefined)) ||
+      images.records.reduce((sum,entry)=>sum+entry.width*entry.height,0)>8_000_000) throw new Error('Invalid image gamut evidence.');
+  }
   return report;
 }
 
