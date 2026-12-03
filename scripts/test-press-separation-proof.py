@@ -2,12 +2,14 @@
 """Synthetic proof evidence; no manuscript or live worker is contacted."""
 import importlib.util
 import json
+import io
+import zlib
 import pathlib
 import tempfile
 import unittest
 
 import pikepdf
-from PIL import Image
+from PIL import Image, ImageCms
 
 SPEC = importlib.util.spec_from_file_location("proof", pathlib.Path(__file__).with_name("press-separation-proof.py"))
 proof = importlib.util.module_from_spec(SPEC)
@@ -231,6 +233,58 @@ class ProofTests(unittest.TestCase):
             (directory / "mapping.json").write_text(json.dumps(mapping))
             with self.assertRaises(ValueError):
                 proof.run_source_gamut(source, directory / "bad.json", original, proof.sha(icc))
+
+    def test_source_image_gamut_uses_original_samples_and_embedded_rgb_profile(self):
+        icc = PROFILE.read_bytes()
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        samples = bytes([255,0,0, 0,255,0, 0,0,255, 128,128,128])
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "images.pdf"
+            with pikepdf.Pdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(144,144))
+                profile = pdf.make_stream(srgb)
+                profile["/N"] = 3
+                def image(data, space, filter_name=None):
+                    stream = pdf.make_stream(data)
+                    stream["/Type"] = pikepdf.Name("/XObject")
+                    stream["/Subtype"] = pikepdf.Name("/Image")
+                    stream["/Width"] = 4
+                    stream["/Height"] = 1
+                    stream["/BitsPerComponent"] = 8
+                    stream["/ColorSpace"] = space
+                    if filter_name:
+                        stream["/Filter"] = pikepdf.Name(filter_name)
+                    return stream
+                rgb = pikepdf.Name("/DeviceRGB")
+                raw = image(samples, rgb)
+                embedded = image(zlib.compress(samples), pikepdf.Array([pikepdf.Name("/ICCBased"),profile]), "/FlateDecode")
+                masked = image(samples, rgb)
+                masked["/Mask"] = pikepdf.Array([0,0,0,0,0,0])
+                bad = image(zlib.compress(samples*1000), rgb, "/FlateDecode")
+                jpeg_bytes = io.BytesIO()
+                Image.frombytes("RGB",(4,1),samples).save(jpeg_bytes,format="JPEG",quality=100,subsampling=0)
+                jpeg = image(jpeg_bytes.getvalue(),rgb,"/DCTDecode")
+                page.obj["/Resources"] = pikepdf.Dictionary({"/XObject":pikepdf.Dictionary({
+                    "/A":raw,"/B":embedded,"/C":masked,"/D":bad,"/E":jpeg
+                })})
+                pdf.save(path, compress_streams=False)
+            result=proof.scan_source_image_gamut(path,icc)
+            self.assertEqual(result["status"],"sampled")
+            self.assertEqual(result["examinedReferences"],5)
+            self.assertEqual(result["skippedReferences"],2)
+            self.assertFalse(result["truncated"])
+            self.assertEqual(len(result["records"]),3)
+            assumed, embedded, jpeg = result["records"]
+            self.assertEqual((assumed["samples"],assumed["alarms"],assumed["sourceProfile"]),(4,3,"assumed-srgb"))
+            self.assertEqual(embedded["sourceIccSha256"],proof.sha(srgb))
+            self.assertEqual((embedded["samples"],embedded["alarms"],embedded["sourceProfile"]),(4,3,"embedded-rgb"))
+            self.assertEqual(jpeg["samples"],4)
+            self.assertNotIn("sourceIccSha256",assumed)
+            with pikepdf.Pdf.open(path) as pdf:
+                resources=pdf.pages[0].obj["/Resources"]
+                resources["/ColorSpace"]=pikepdf.Dictionary({"/DefaultRGB":pikepdf.Array([pikepdf.Name("/ICCBased"),pdf.pages[0].obj["/Resources"]["/XObject"]["/B"]["/ColorSpace"][1]])})
+                with self.assertRaises(ValueError):
+                    proof.image_rgb_samples(resources["/XObject"]["/A"],resources)
 
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
