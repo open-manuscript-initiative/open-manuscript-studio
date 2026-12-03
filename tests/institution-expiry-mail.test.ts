@@ -17,6 +17,7 @@ test('generic UTF-8 mail contains no subscription details and rejects injected h
   const body=Buffer.from(mail.split('\r\n\r\n')[1]??'','base64').toString('utf8');
   assert.ok(body.includes('OMI Personal ingyenes marad'));
   assert.ok(!body.includes('publisher'));
+  assert.throws(()=>formatExpiryMail('x@example.test\n','sender@example.test','en'));
   assert.throws(()=>formatExpiryMail('x@example.test\nBcc: other@example.test','sender@example.test','en'));
   assert.throws(()=>formatExpiryMail('x@example.test','sender@example.test\nBcc: other@example.test','en'));
 });

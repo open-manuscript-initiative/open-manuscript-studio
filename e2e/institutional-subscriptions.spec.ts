@@ -24,6 +24,11 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
       const method = req.method();
       if (path.endsWith('/context')) return route.fulfill({ json: { centralAdmin: true, role } });
       if (path.endsWith('/institutions')) return route.fulfill({ json: { institutions: [institution] } });
+      if (path.endsWith('/subscription-overview')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { rows: [{ institutionId, name: institution.name, institutionActive: true, planCode: null, subscriptionStatus: null, notice: null, trialUsed: false, renewalPending: false }], nextCursor: null } });
+      }
       if (path.endsWith('/admins')) return route.fulfill({ json: { admins: [] } });
       if (path.endsWith('/api-credentials')) return route.fulfill({ json: { credentials: [] } });
       if (path.endsWith('/audit')) return route.fulfill({ json: { events: [] } });
@@ -107,9 +112,12 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     if (role === 'ADMIN') {
       await expect(menu.getByText('Synthetic University', { exact: true }).first()).toBeVisible();
       await expect(panel).toHaveCount(0);
+      await expect(menu.getByRole('region', { name: 'Subscription overview' })).toHaveCount(0);
       expect(commercialReads).toBe(0);
       return;
     }
+    const overview = menu.getByRole('region', { name: 'Subscription overview' });
+    await expect(overview.getByText('Synthetic University', { exact: true })).toBeVisible();
     await expect(panel.getByText('No subscription configured.')).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
     await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeEnabled();

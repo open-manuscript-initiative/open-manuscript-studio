@@ -42,7 +42,11 @@ try{
       const claimed=await identityPrisma.institutionExpiryNotice.createMany({data:[key],skipDuplicates:true});
       if(!claimed.count){totals.alreadyClaimed++;continue;}
       let status:'accepted'|'uncertain'='uncertain';
-      try{await send(message);status='accepted';totals.accepted++;}catch{totals.uncertain++;}
+      try{
+        const latest=await identityPrisma.institutionMembership.findFirst({where:{id:row.id,...eligibility,user:{status:'ACTIVE',email:row.user.email}},select:{institution:{select:{subscription:true}}}});
+        if(!latest?.institution.subscription || latest.institution.subscription.endsAt.getTime()!==sub.endsAt.getTime() || expiryMailStage(latest.institution.subscription,new Date())!==stage)throw new Error('recipient or period changed');
+        await send(message);status='accepted';totals.accepted++;
+      }catch{totals.uncertain++;}
       await identityPrisma.institutionExpiryNotice.update({where:{membershipId_subscriptionEndsAt_stage:key},data:{status}});
     }
     after=rows.at(-1)?.id;
