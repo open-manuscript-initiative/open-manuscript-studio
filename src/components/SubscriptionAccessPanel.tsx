@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getSubscriptionAccess, type SubscriptionAccessOverview } from '../services/centralAdminApi';
 import { OwnRenewalPanel } from './InstitutionRenewalPanel';
+import { CentralEntitlementObservationPanel } from './CentralEntitlementObservationPanel';
 
 const translations = {
   en: { title: 'Institutional service access', personal: 'OMI Personal — always free', description: 'Authors and researchers can use personal authoring, research and document export without a subscription.', pilot: 'Pilot information only. Existing access is not restricted and no payment is requested.', loading: 'Checking institutional access…', error: 'Institutional access could not be checked. Personal functionality is unaffected.', empty: 'No explicitly approved institutional service grant.', eligible: 'Eligible', inactive: 'Not currently eligible', refresh: 'Refresh service access', labels: { 'managed-editorial': 'Managed editorial workflow', 'assignment-reporting': 'Assignment reporting', 'managed-prepress': 'Managed prepress', 'publisher-workflows': 'Publisher workflows', 'managed-storage': 'Managed storage', 'institutional-sso': 'Institutional single sign-on', 'institutional-administration': 'Institutional administration', 'institutional-api': 'Institutional API' } },
@@ -30,7 +31,7 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
     {failed ? <p role="status">{copy.error}</p> : !data ? <p role="status">{copy.loading}</p> : data.institutions.length === 0 ? <p>{copy.empty}</p> : <div className="account-institution-list">
       {data.institutions.map(item => <article className="account-institution-card" key={item.institutionId}>
         <div className="account-institution-copy"><strong>{item.name}</strong><span>{item.planCode ?? '—'} · {item.eligible ? copy.eligible : copy.inactive}</span>
-        {item.eligible && item.features.length > 0 ? <ul>{item.features.map(feature => <li key={feature}>{(copy.labels as Record<string, string>)[feature] ?? feature}</li>)}</ul> : null}<OwnRenewalPanel item={item} locale={locale} refresh={refresh} /></div>
+        {item.eligible && item.features.length > 0 ? <ul>{item.features.map(feature => <li key={feature}>{(copy.labels as Record<string, string>)[feature] ?? feature}</li>)}</ul> : null}{data.centralObservationEnabled ? <CentralEntitlementObservationPanel institutionId={item.institutionId} locale={locale} localEligible={item.eligible} localFeatures={item.features} /> : null}<OwnRenewalPanel item={item} locale={locale} refresh={refresh} /></div>
       </article>)}
     </div>}
   </section>;
