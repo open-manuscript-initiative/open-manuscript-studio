@@ -286,6 +286,58 @@ def compare_process_planes(original, disabled, result):
 # A record's path is the sequence of 1-based instruction ordinals from
 # the selected page through invoked Form XObjects. No document text,
 # resource names, coordinates or arbitrary operands leave the helper.
+# Coordinates are a conservative control-point hull, not visible ink bounds.
+IDENTITY_MATRIX = (1, 0, 0, 1, 0, 0)
+
+
+def geometry_numbers(values, size):
+    if len(values) != size:
+        raise ValueError("Invalid geometry operands")
+    nums = tuple(float(value) for value in values)
+    if any(not math.isfinite(value) or abs(value) > 1e9 for value in nums):
+        raise ValueError("Geometry outside numeric budget")
+    return nums
+
+
+def concat_matrix(outer, inner):
+    a, b, c, d, e, f = outer
+    g, h, i, j, k, l = inner
+    return geometry_numbers((a*g+c*h, b*g+d*h, a*i+c*j, b*i+d*j,
+                             a*k+c*l+e, b*k+d*l+f), 6)
+
+
+def page_hull_geometry(page):
+    # Only the unrotated, origin-zero, default-unit MediaBox is qualified
+    # for the raster overlay. The structural trace remains available otherwise.
+    box = geometry_numbers(page.mediabox, 4)
+    node = page.obj
+    for _ in range(64):
+        if "/Rotate" in node:
+            if int(node["/Rotate"]) % 360 != 0:
+                return None
+            break
+        node = node.get("/Parent")
+        if node is None:
+            break
+    else:
+        return None
+    if box[0] != 0 or box[1] != 0 or box[2] <= 0 or box[3] <= 0 or float(page.obj.get("/UserUnit", 1)) != 1:
+        return None
+    return box[2], box[3]
+
+
+def normalized_hull(bounds, geometry):
+    if bounds is None or geometry is None:
+        return None
+    w, h = geometry
+    x0, y0, x1, y1 = bounds
+    # No off-page clamping: the mark is omitted rather than disguising
+    # incomplete/off-page geometry as a qualified on-page location.
+    if not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h):
+        return None
+    return [x0/w, 1-y1/h, x1/w, 1-y0/h]
+
+
 def trace_overprint_paint(source, page_number):
     max_instructions = 100_000
     max_decoded_bytes = 8 * 1024 * 1024
@@ -299,6 +351,10 @@ def trace_overprint_paint(source, page_number):
 
     with pikepdf.Pdf.open(source, attempt_recovery=False) as pdf:
         page = pdf.pages[page_number - 1]
+        try:
+            geometry = page_hull_geometry(page)
+        except Exception:
+            geometry = None
         node = page.obj
         resources = None
         for _ in range(64):
@@ -334,7 +390,7 @@ def trace_overprint_paint(source, page_number):
                 applications += 1
             return (op, fill, mode, tr)
 
-        def walk(stream, res, state, prefix, depth):
+        def walk(stream, res, state, prefix, depth, matrix):
             nonlocal instructions, decoded_bytes, active, inactive, untracked
             if depth > 12 or not isinstance(res, pikepdf.Dictionary):
                 raise ValueError("Unsupported resources or nesting")
@@ -347,6 +403,9 @@ def trace_overprint_paint(source, page_number):
                 if decoded_bytes > max_decoded_bytes:
                     raise ValueError("Decoded content budget exceeded")
             stack = []
+            bounds = None
+            geometry_valid = matrix is not None
+            path_valid = True
             for index, ins in enumerate(pikepdf.parse_content_stream(stream), 1):
                 instructions += 1
                 if instructions > max_instructions:
@@ -357,11 +416,36 @@ def trace_overprint_paint(source, page_number):
                 if operator == "q":
                     if len(stack) >= 64:
                         raise ValueError("Graphics stack budget exceeded")
-                    stack.append(state)
+                    stack.append((state, matrix, geometry_valid))
                 elif operator == "Q":
                     if not stack:
                         raise ValueError("Unbalanced graphics state")
-                    state = stack.pop()
+                    state, matrix, geometry_valid = stack.pop()
+                elif operator == "cm":
+                    if geometry_valid:
+                        try:
+                            matrix = concat_matrix(matrix, geometry_numbers(operands, 6))
+                        except (ValueError, TypeError, OverflowError):
+                            geometry_valid = False
+                elif operator in ("m", "l", "c", "v", "y", "re"):
+                    if geometry_valid and path_valid:
+                        try:
+                            n = {"m": 2, "l": 2, "c": 6, "v": 4, "y": 4, "re": 4}[operator]
+                            values = geometry_numbers(operands, n)
+                            if operator == "re":
+                                x, y, w, h = values
+                                values = (x, y, x+w, y, x+w, y+h, x, y+h)
+                            a, b, c, d, e, f = matrix
+                            for x, y in zip(values[::2], values[1::2]):
+                                px, py = geometry_numbers((a*x+c*y+e, b*x+d*y+f), 2)
+                                bounds = (px, py, px, py) if bounds is None else (
+                                    min(bounds[0], px), min(bounds[1], py), max(bounds[2], px), max(bounds[3], py))
+                        except (ValueError, TypeError, OverflowError):
+                            path_valid = False
+                    else:
+                        path_valid = False
+                elif operator == "n":
+                    bounds, path_valid = None, True
                 elif operator == "gs":
                     if len(operands) != 1:
                         raise ValueError("Invalid gs")
@@ -383,7 +467,13 @@ def trace_overprint_paint(source, page_number):
                             raise ValueError("Recursive form")
                         ancestors.add(key)
                         try:
-                            walk(child, child.get("/Resources", res), state, path, depth + 1)
+                            child_matrix = None
+                            if geometry_valid:
+                                try:
+                                    child_matrix = concat_matrix(matrix, geometry_numbers(child.get("/Matrix", IDENTITY_MATRIX), 6))
+                                except (ValueError, TypeError, OverflowError):
+                                    pass
+                            walk(child, child.get("/Resources", res), state, path, depth + 1, child_matrix)
                         finally:
                             ancestors.remove(key)
                     else:
@@ -399,15 +489,22 @@ def trace_overprint_paint(source, page_number):
                     if (is_fill and fill) or (is_stroke and op):
                         active += 1
                         if len(records) < 100:
-                            records.append({"path": path, "kind": "text" if operator in text else "path",
-                                            "fill": is_fill, "stroke": is_stroke,
-                                            "fillOverprint": fill, "strokeOverprint": op, "mode": mode})
+                            record = {"path": path, "kind": "text" if operator in text else "path",
+                                      "fill": is_fill, "stroke": is_stroke,
+                                      "fillOverprint": fill, "strokeOverprint": op, "mode": mode}
+                            if operator in fills and path_valid and geometry_valid:
+                                hull = normalized_hull(bounds, geometry)
+                                if hull is not None:
+                                    record["fillHull"] = hull
+                            records.append(record)
                     else:
                         inactive += 1
+                    if operator in fills or operator in strokes or operator in both:
+                        bounds, path_valid = None, True
             if stack:
                 raise ValueError("Unbalanced graphics state")
 
-        walk(page, resources, (False, False, 0, 0), [], 0)
+        walk(page, resources, (False, False, 0, 0), [], 0, IDENTITY_MATRIX if geometry else None)
     return {"status": "scanned", "instructions": instructions, "applications": applications,
             "activePaints": active, "inactivePaints": inactive, "untrackedPaints": untracked,
             "records": records}
