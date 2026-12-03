@@ -12,6 +12,8 @@ import re
 import resource
 import subprocess
 import tempfile
+import time
+import zlib
 
 import pikepdf
 from PIL import Image, ImageChops, ImageCms, ImageOps
@@ -652,6 +654,25 @@ def gamut_flags(rgb_values, icc, source_icc=None):
         lib.cmsDeleteContext(context)
 
 
+def bounded_plain_stream(stream, limit):
+    raw = stream.read_raw_bytes()
+    filters = stream.get("/Filter")
+    if len(raw) > MAX_PDF:
+        raise ValueError("Encoded stream budget")
+    if filters is None:
+        data = raw
+    elif str(filters) == "/FlateDecode" and "/DecodeParms" not in stream:
+        inflater = zlib.decompressobj()
+        data = inflater.decompress(raw, limit+1)
+        if not inflater.eof or inflater.unconsumed_tail or inflater.unused_data:
+            raise ValueError("Unsupported or oversized Flate stream")
+    else:
+        raise ValueError("Unsupported stream encoding")
+    if len(data) > limit:
+        raise ValueError("Decoded stream budget")
+    return data
+
+
 def image_rgb_samples(image, resources):
     """Only unmasked 8-bit RGB image streams with unambiguous PDF sample semantics."""
     width, height = image.get("/Width"), image.get("/Height")
@@ -671,7 +692,7 @@ def image_rgb_samples(image, resources):
         stream = space[1]
         if not isinstance(stream, pikepdf.Stream) or stream.get("/N") != 3 or "/Range" in stream:
             raise ValueError("Unsupported ICCBased source")
-        profile = stream.read_bytes()
+        profile = bounded_plain_stream(stream, MAX_ICC)
         if not 128 <= len(profile) <= MAX_ICC or profile[16:20] != b"RGB " or profile[36:40] != b"acsp":
             raise ValueError("Unsupported embedded RGB profile")
     else:
@@ -680,7 +701,7 @@ def image_rgb_samples(image, resources):
     # Decode only a single supported filter. Do not silently interpret
     # JPEG CMYK, indexed data, masks or arbitrary chained filters as RGB.
     if filters is None or str(filters) == "/FlateDecode":
-        data = image.read_bytes()
+        data = bounded_plain_stream(image, width*height*3)
         if len(data) != width*height*3:
             raise ValueError("Unexpected RGB decoded length")
         pixels = Image.frombytes("RGB", (width,height), data)
@@ -689,7 +710,8 @@ def image_rgb_samples(image, resources):
         if len(data) > 16*1024*1024:
             raise ValueError("JPEG byte budget")
         with Image.open(io.BytesIO(data)) as decoded:
-            if decoded.format != "JPEG" or decoded.mode != "RGB" or decoded.size != (width,height):
+            if (decoded.format != "JPEG" or decoded.mode != "RGB" or decoded.size != (width,height) or
+                    (not decoded.info.get("jfif") and decoded.info.get("adobe_transform") not in (0,1))):
                 raise ValueError("Unsupported JPEG samples")
             pixels = decoded.copy()
     else:
@@ -708,6 +730,7 @@ def scan_source_image_gamut(source, icc):
     skipped = examined = decoded_pixels = 0
     truncated = False
     visits = 0
+    deadline = time.monotonic() + 6
     seen = set()
     with pikepdf.Pdf.open(source, attempt_recovery=False) as pdf:
         def walk(resources, page_number, depth):
@@ -715,7 +738,7 @@ def scan_source_image_gamut(source, icc):
             if truncated:
                 return
             visits += 1
-            if depth > 12 or visits > 512:
+            if depth > 12 or visits > 512 or time.monotonic() >= deadline:
                 truncated = True
                 return
             if not isinstance(resources, pikepdf.Dictionary):
@@ -739,7 +762,7 @@ def scan_source_image_gamut(source, icc):
                         seen.add(key)
                     walk(item.get("/Resources", resources), page_number, depth+1)
                 elif subtype == "/Image":
-                    if examined >= 128 or len(records) >= 32:
+                    if examined >= 128 or len(records) >= 32 or time.monotonic() >= deadline:
                         truncated = True
                         break
                     examined += 1
