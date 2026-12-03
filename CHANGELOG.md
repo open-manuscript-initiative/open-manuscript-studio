@@ -7,6 +7,11 @@
 - Existing-file atomic replacement, provider durability and physical-device acceptance remain open. Preserve Draft specifications, OMI-SPEC-320@0.3.0, exact-SHA evidence, 14 manual receipts and owner Go/No-Go.
 - See [RC7 packaging and release gates](docs/release/1.0.0-rc.7.md).
 
+### 3 December — press proof deployment observation (post-RC7 source preparation)
+
+- Merged #1183 consolidates #1179–#1182: local monitor ICC preference, source-gamut navigation, coordinated proof deployment and synthetic acceptance.
+- Operator confirmed an automatic monitor ICC preview in Android Chrome after installing the missing proof helper and synchronizing the isolated worker (9/9 modules, render/import smoke passed). Relative-colorimetric display and a PNG download link were visible; physical calibration, full independent PDF/X validation and full release acceptance remain open. See [print production](docs/print-production.md).
+
 ## 1.0.0-rc.6 — 2026-11-28 (candidate builds; public release not yet approved)
 
 - Includes merged OMP and OJS editorial workflow parity, complete volume import, exact destination binding, staged multi-format volume proof delivery, reviewed physical chapter PDFs, standalone HTML/JATS chapter outputs and native chapter proof writeback.

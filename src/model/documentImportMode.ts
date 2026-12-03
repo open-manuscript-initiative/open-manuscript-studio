@@ -9,7 +9,7 @@ export interface DocumentImportSourceOptions {
 }
 
 export function defaultDocumentImportMode(role: WorkflowRole = 'general'): DocumentImportMode {
-  return ['editor', 'copyeditor', 'layout-editor'].includes(role) ? 'editorial'
+  return ['editor', 'copyeditor', 'layout-editor', 'metadata-editor', 'publisher', 'prepress'].includes(role) ? 'editorial'
     : role === 'author' ? 'own-work' : 'citation';
 }
 
