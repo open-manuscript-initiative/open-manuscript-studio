@@ -189,7 +189,7 @@ publicationPdfRouter.post('/render/press', requireSession, async (request, respo
   if (!owner) { response.sendStatus(401); return; }
   const started = Date.now();
   try {
-    const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner);
+    const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner, parsed.data.sourceGamutPage);
     response.type('application/json').send(output);
   } catch (error) {
     const code = error instanceof PdfWorkerHttpError && error.status === 409 ? 'PRESS_WORKER_INCOMPATIBLE'
