@@ -248,7 +248,7 @@ def create_overprint_disabled_copy(source, destination):
                                 state["/op"] = False
                                 state["/OPM"] = 0
                                 changed += 1
-                values = list(obj.values())
+                values = [value for _, value in obj.items()]
             elif isinstance(obj, pikepdf.Array):
                 values = list(obj)
             else:
