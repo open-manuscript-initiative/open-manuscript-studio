@@ -459,7 +459,7 @@ test('independent validation evidence is displayed and inconsistent reports cann
 });
 
 
-function twoPixelPlate(first:number,second:number) {
+function twoPixelPlate(first:number,second:number, rgb=false) {
   function chunk(name:string,data:Buffer) {
     const bytes=Buffer.alloc(12+data.length);
     bytes.writeUInt32BE(data.length); bytes.write(name,4,'ascii'); data.copy(bytes,8);
@@ -471,9 +471,9 @@ function twoPixelPlate(first:number,second:number) {
     bytes.writeUInt32BE((crc^0xffffffff)>>>0,8+data.length);
     return bytes;
   }
-  const header=Buffer.alloc(13); header.writeUInt32BE(2); header.writeUInt32BE(1,4); header[8]=8;
+  const header=Buffer.alloc(13); header.writeUInt32BE(2); header.writeUInt32BE(1,4); header[8]=8; header[9]=rgb?2:0;
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),
-    chunk('IDAT',deflateSync(Buffer.from([0,first,second]))),chunk('IEND',Buffer.alloc(0))]);
+    chunk('IDAT',deflateSync(Buffer.from(rgb?[0,first,first,first,second,second,second]:[0,first,second]))),chunk('IEND',Buffer.alloc(0))]);
 }
 test('local process inspector toggles plate display without changing measured TAC or exporting again', async ({page})=>{
   const {group}=await openPanel(page);
@@ -542,5 +542,50 @@ test('local process inspector toggles plate display without changing measured TA
   await dialog.getByRole('button',{name:'Next page',exact:true}).click();
   await expect(inspector).toHaveCount(0);
   await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered-page','2');
+  expect(renders).toBe(1);
+});
+
+
+test('local overprint comparison stays bound to its reviewed page and does not change delivery PDF',async({page})=>{
+  const {group}=await openPanel(page);
+  let renders=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    const response=reply(route.request().postDataJSON().settings);
+    response.report.spotPlates=[];
+    await route.fulfill({json:response});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.getByText('Color separations and ICC proof',{exact:true}).click();
+  const files=[
+    ...['original','disabled'].flatMap(prefix=>['cyan','magenta','yellow','black','icc'].map(channel=>({
+      name:prefix+'-'+channel+'.png',buffer:twoPixelPlate(0,255,channel==='icc'),
+    }))),
+    ...['overprint-difference.png','overprint-changed-mask.png'].map(name=>({name,buffer:twoPixelPlate(255,0)})),
+  ];
+  const empty={changedPixels:0,maxAbsoluteSampleDelta:0};
+  const report={protocol:'omi-overprint-comparison/1',scope:'explicit-extgstate-override-process-only',
+    pdfSha256:createHash('sha256').update(previewPdf()).digest('hex'),iccSha256:'a'.repeat(64),alternatePdfSha256:'c'.repeat(64),
+    page:1,dpi:96,width:2,height:1,pixelCount:2,modifiedGraphicsStates:1,changedPixels:1,
+    channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},
+    artifacts:Object.fromEntries(files.map(file=>[file.name,createHash('sha256').update(file.buffer).digest('hex')]))};
+  await dialog.getByLabel('Import local overprint comparison files',{exact:true}).setInputFiles([
+    ...files.map(file=>({...file,mimeType:'image/png'})),
+    {name:'comparison-report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(report))},
+  ]);
+  const comparison=dialog.getByRole('region',{name:'Overprint comparison',exact:true});
+  await expect(comparison).toContainText('Changed raster samples: 1 / 2 (50%)');
+  await comparison.getByLabel('Comparison view',{exact:true}).selectOption('overprint-changed-mask.png');
+  await expect(comparison.getByRole('img',{name:'Changed sample mask',exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'Next page',exact:true}).click();
+  await expect(comparison).toHaveCount(0);
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered-page','2');
+  await dialog.getByRole('button',{name:'Previous page',exact:true}).click();
+  await dialog.getByRole('button',{name:'Overprint comparison',exact:true}).click();
+  await expect(comparison).toBeVisible();
+  const pdfUrl=await dialog.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href');
+  expect(Buffer.from(await page.evaluate(async url=>Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),pdfUrl))).toEqual(previewPdf());
   expect(renders).toBe(1);
 });
