@@ -1008,3 +1008,47 @@ the comparison raster and remain diagnostic across image modes. They
 are not written to the PDF and do not attribute changed pixels to an
 object. The list retains the existing first-100 active instruction
 limit, so the count refers only to the listed records.
+
+
+### Optional preconversion source RGB gamut alarms
+
+Set `PRINT_SOURCE_GAMUT_ENABLED=true` in the isolated PDF worker
+environment only after deploying the updated preparation and proof
+helper together and verifying the system LittleCMS 2 library
+(`liblcms2.so.2`). The flag defaults to off. This is an advisory stage,
+not a PDF/X gate, and it does not modify the source or final PDF. It
+runs at most 15 seconds when sufficient conversion deadline remains.
+An old/missing helper, library/profile error, or insufficient time is
+reported as unavailable, never as a successful no-warning result.
+
+The existing preparation traversal collects up to 256 distinct explicit
+unmapped DeviceRGB declarations, rounded to 16-bit channel values,
+before Ghostscript conversion. It excludes custom ink substitutions,
+preserved black and resource-level DefaultRGB overrides, and counts
+eligible declarations omitted at the palette limit. Counts describe
+declarations encountered in the preparation traversal (including
+resources), not visible occurrences, painted area or every use of a
+reused form. Images, shadings, patterns, other color spaces and implicit
+colors are not a complete census. No pixel-level or spatial gamut
+warning is provided by this feature.
+
+The helper uses LittleCMS's actual relative-colorimetric soft-proof
+gamut-check transform from an assumed sRGB source through the selected
+approved CMYK printer profile. Two different alarm sentinels in a
+private LittleCMS context distinguish alarms from real output colors
+which happen to equal one sentinel. The result is a profile/engine-
+specific gamut alarm, not a proof of absolute physical gamut membership
+or the exact colors produced by Ghostscript's selected rendering intent.
+It does not evaluate printer-specific spot inks or monitor calibration.
+The source PDF and ICC hashes, engine version, intent, counts and
+16-bit source colors are retained in the JSON report and validated by
+both worker and client. The private palette intermediate is not
+returned as unvalidated evidence. The review displays flagged colors
+first with explicit text, and retains exact 16-bit values alongside
+approximate screen swatches. Existing reports without the optional
+field remain supported.
+
+Before production activation, verify the helper and approved profiles
+on staging, including the synthetic saturated/neutral palette fixture,
+source palette extraction, deadline behavior and resource use. This
+does not add an external network connection, endpoint, or root runtime.
