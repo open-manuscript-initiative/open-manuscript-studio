@@ -19,6 +19,9 @@ DPI = 96
 MAX_PIXELS = 4_000_000
 MAX_PDF = 64 * 1024 * 1024
 MAX_ICC = 8 * 1024 * 1024
+MAX_EXPORTED_SPOTS = 8
+MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
+MAX_BUNDLE_BYTES = 24 * 1024 * 1024
 PLATES = ("Cyan", "Magenta", "Yellow", "Black")
 GS = "/usr/bin/gs"
 
@@ -98,6 +101,27 @@ def load_plate(path, expected=None):
         return image.copy()
 
 
+def spot_outputs(extras):
+    """Only unambiguous ASCII renderer labels; never use labels as exported paths.
+    Unsupported labels fail closed rather than inventing a plate identity."""
+    if len(extras) > MAX_EXPORTED_SPOTS:
+        raise ValueError("Too many spot plates for the preview budget")
+    labels = set()
+    result = []
+    for index, filename in enumerate(sorted(extras), 1):
+        match = re.fullmatch(r"page\(([A-Za-z0-9][A-Za-z0-9 _.-]{0,79})\)\.tif", filename)
+        if not match:
+            raise ValueError("Unsupported separation label")
+        label = match.group(1)
+        if label != label.strip() or label.casefold() in labels or label.casefold() in {
+            "cyan", "magenta", "yellow", "black", "all", "none"
+        }:
+            raise ValueError("Ambiguous separation label")
+        labels.add(label.casefold())
+        result.append((filename, {"name": label, "artifact": f"spot-{index:02d}.png"}))
+    return result
+
+
 def process_coverage(planes, threshold):
     """TIFF gray uses zero for solid ink. Sum process channels only."""
     size = planes[0].size
@@ -142,6 +166,7 @@ def run_proof(source, output, page, pdf_hash, icc_hash, spot_count, threshold):
         planes = []
         for plate in PLATES:
             planes.append(load_plate(directory / f"page({plate}).tif", planes[0].size if planes else None))
+        spots = spot_outputs(extras)
         heat, mask, maximum, above = process_coverage(planes, threshold)
         # Work in private staging; publish only a complete output directory.
         with tempfile.TemporaryDirectory(prefix=".omi-proof-", dir=output.parent) as stage:
@@ -149,6 +174,8 @@ def run_proof(source, output, page, pdf_hash, icc_hash, spot_count, threshold):
             result.mkdir(mode=0o700)
             for name, plane in zip(PLATES, planes):
                 plane.save(result / (name.lower() + ".png"))
+            for filename, spot in spots:
+                load_plate(directory / filename, planes[0].size).save(result / spot["artifact"])
             heat.save(result / "process-tac.png")
             mask.save(result / "process-over-limit.png")
             # Spot equivalents and overprints are not a calibrated composite.
@@ -164,19 +191,24 @@ def run_proof(source, output, page, pdf_hash, icc_hash, spot_count, threshold):
                     rgb = ImageCms.profileToProfile(cmyk, profile, srgb,
                                                     renderingIntent=intent, outputMode="RGB")
                     rgb.save(result / f"icc-{name}.png", icc_profile=srgb.tobytes())
-            report = {"protocol": "omi-press-proof-pilot/1", "scope": "advisory-rendered-process-plates",
+            report = {"protocol": "omi-press-proof-pilot/2", "scope": "advisory-rendered-process-plates",
                       "pdfSha256": pdf_hash, "iccSha256": icc_hash, "page": page,
                       "dpi": DPI, "width": heat.width, "height": heat.height,
                       "ghostscript": version, "pillowLittleCms": str(ImageCms.core.littlecms_version),
                       "reportedDocumentSpotCount": spot_count, "additionalSeparationCount": len(extras),
+                      "spotPlates": [spot for _, spot in spots],
                       "rgbProof": rgb_status, "processTacMaximumPercent": maximum,
                       "processTacThresholdPercent": threshold, "pixelsAboveThreshold": above,
                       "pixelCount": heat.width * heat.height,
                       "limitations": ["96 DPI sampled MediaBox, including printer marks",
-                                      "Process inks only; no spot TAC or production RIP guarantee",
+                                      "Process TAC excludes spot plates; no production RIP guarantee",
                                       "Relative/absolute ICC to sRGB are not contract proofs",
                                       "No monitor calibration, trapping or PDF/X validation"]}
-            report["artifacts"] = {p.name: sha(p.read_bytes()) for p in sorted(result.iterdir())}
+            artifacts = sorted(result.iterdir())
+            sizes = [p.stat().st_size for p in artifacts]
+            if any(size > MAX_ARTIFACT_BYTES for size in sizes) or sum(sizes) > MAX_BUNDLE_BYTES - 65536:
+                raise ValueError("Proof bundle exceeds preview budget")
+            report["artifacts"] = {p.name: sha(read_bounded(p, MAX_ARTIFACT_BYTES)) for p in artifacts}
             (result / "proof-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             result.rename(output)
     return report
