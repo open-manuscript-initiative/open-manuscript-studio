@@ -282,8 +282,148 @@ def compare_process_planes(original, disabled, result):
     return stats, sum(combined.histogram()[1:])
 
 
+# Trace instructions rather than guessing object identity from raster overlap.
+# A record's path is the sequence of 1-based instruction ordinals from
+# the selected page through invoked Form XObjects. No document text,
+# resource names, coordinates or arbitrary operands leave the helper.
+def trace_overprint_paint(source, page_number):
+    max_instructions = 100_000
+    max_decoded_bytes = 8 * 1024 * 1024
+    instructions = decoded_bytes = active = inactive = untracked = applications = 0
+    records = []
+    ancestors = set()
+    fills = {"f", "F", "f*"}
+    strokes = {"S", "s"}
+    both = {"B", "B*", "b", "b*"}
+    text = {"Tj", "TJ", "'", '"'}
+
+    with pikepdf.Pdf.open(source, attempt_recovery=False) as pdf:
+        page = pdf.pages[page_number - 1]
+        node = page.obj
+        resources = None
+        for _ in range(64):
+            if "/Resources" in node:
+                resources = node["/Resources"]
+                break
+            node = node.get("/Parent")
+            if node is None:
+                break
+        if resources is None:
+            resources = pikepdf.Dictionary()
+
+        def apply_state(state, ext):
+            nonlocal applications
+            if not isinstance(ext, pikepdf.Dictionary):
+                raise ValueError("Invalid graphics state")
+            op, fill, mode, tr = state
+            if "/OP" in ext:
+                if not isinstance(ext["/OP"], bool):
+                    raise ValueError("Invalid OP")
+                op = ext["/OP"]
+                # OP also supplies nonstroking state when op is absent.
+                fill = op
+            if "/op" in ext:
+                if not isinstance(ext["/op"], bool):
+                    raise ValueError("Invalid op")
+                fill = ext["/op"]
+            if "/OPM" in ext:
+                mode = ext["/OPM"]
+                if type(mode) is not int or mode not in (0, 1):
+                    raise ValueError("Invalid OPM")
+            if any(key in ext for key in ("/OP", "/op", "/OPM")):
+                applications += 1
+            return (op, fill, mode, tr)
+
+        def walk(stream, res, state, prefix, depth):
+            nonlocal instructions, decoded_bytes, active, inactive, untracked
+            if depth > 12 or not isinstance(res, pikepdf.Dictionary):
+                raise ValueError("Unsupported resources or nesting")
+            content = stream.obj.get("/Contents") if isinstance(stream, pikepdf.Page) else stream
+            streams = list(content) if isinstance(content, pikepdf.Array) else ([] if content is None else [content])
+            for item in streams:
+                if not isinstance(item, pikepdf.Stream):
+                    raise ValueError("Invalid content stream")
+                decoded_bytes += len(item.read_bytes())
+                if decoded_bytes > max_decoded_bytes:
+                    raise ValueError("Decoded content budget exceeded")
+            stack = []
+            for index, ins in enumerate(pikepdf.parse_content_stream(stream), 1):
+                instructions += 1
+                if instructions > max_instructions:
+                    raise ValueError("Instruction budget exceeded")
+                operator = str(ins.operator)
+                operands = ins.operands
+                path = prefix + [index]
+                if operator == "q":
+                    if len(stack) >= 64:
+                        raise ValueError("Graphics stack budget exceeded")
+                    stack.append(state)
+                elif operator == "Q":
+                    if not stack:
+                        raise ValueError("Unbalanced graphics state")
+                    state = stack.pop()
+                elif operator == "gs":
+                    if len(operands) != 1:
+                        raise ValueError("Invalid gs")
+                    ext = res.get("/ExtGState", pikepdf.Dictionary()).get(str(operands[0]))
+                    state = apply_state(state, ext)
+                elif operator == "Tr":
+                    if len(operands) != 1 or type(operands[0]) is not int or not 0 <= operands[0] <= 7:
+                        raise ValueError("Invalid text rendering mode")
+                    state = (*state[:3], operands[0])
+                elif operator == "Do":
+                    if len(operands) != 1:
+                        raise ValueError("Invalid XObject invocation")
+                    child = res.get("/XObject", pikepdf.Dictionary()).get(str(operands[0]))
+                    if not isinstance(child, pikepdf.Stream):
+                        raise ValueError("Invalid XObject")
+                    if str(child.get("/Subtype")) == "/Form":
+                        key = child.objgen
+                        if key in ancestors:
+                            raise ValueError("Recursive form")
+                        ancestors.add(key)
+                        try:
+                            walk(child, child.get("/Resources", res), state, path, depth + 1)
+                        finally:
+                            ancestors.remove(key)
+                    else:
+                        untracked += 1
+                elif operator in ("sh", "INLINE IMAGE", "BI", "ID", "EI"):
+                    untracked += 1
+                else:
+                    op, fill, mode, tr = state
+                    is_fill = operator in fills or operator in both or (operator in text and tr in (0, 2, 4, 6))
+                    is_stroke = operator in strokes or operator in both or (operator in text and tr in (1, 2, 5, 6))
+                    if not (is_fill or is_stroke):
+                        continue
+                    if (is_fill and fill) or (is_stroke and op):
+                        active += 1
+                        if len(records) < 100:
+                            records.append({"path": path, "kind": "text" if operator in text else "path",
+                                            "fill": is_fill, "stroke": is_stroke,
+                                            "fillOverprint": fill, "strokeOverprint": op, "mode": mode})
+                    else:
+                        inactive += 1
+            if stack:
+                raise ValueError("Unbalanced graphics state")
+
+        walk(page, resources, (False, False, 0, 0), [], 0)
+    return {"status": "scanned", "instructions": instructions, "applications": applications,
+            "activePaints": active, "inactivePaints": inactive, "untrackedPaints": untracked,
+            "records": records}
+
+
+def optional_overprint_trace(source, page):
+    try:
+        return trace_overprint_paint(source, page)
+    except Exception:
+        # Keep valid raster evidence available. Never leak parser error text
+        # and never turn incomplete structural evidence into zero findings.
+        return {"status": "unavailable"}
+
+
 def run_overprint_comparison(source, output, page, pdf_hash, icc_hash, spot_count, threshold):
-    """Offline process-only comparison; never invoked by the worker route.
+    """Process-only comparison, also used by the isolated opt-in worker.
     Two render passes, original bytes retained, separate diagnostic result."""
     if output.exists() or output.is_symlink() or spot_count != 0:
         raise ValueError("Comparison requires a new output directory and process-only proof")
@@ -295,6 +435,7 @@ def run_overprint_comparison(source, output, page, pdf_hash, icc_hash, spot_coun
         original_pdf = directory / "original.pdf"
         disabled_pdf = directory / "disabled.pdf"
         original_pdf.write_bytes(data)
+        trace = optional_overprint_trace(original_pdf, page)
         changed = create_overprint_disabled_copy(original_pdf, disabled_pdf)
         disabled_hash = sha(read_bounded(disabled_pdf, MAX_PDF))
         original = directory / "original"
@@ -324,7 +465,7 @@ def run_overprint_comparison(source, output, page, pdf_hash, icc_hash, spot_coun
                   "pdfSha256": pdf_hash, "alternatePdfSha256": disabled_hash, "iccSha256": icc_hash,
                   "page": page, "dpi": DPI, "width": before["width"], "height": before["height"],
                   "pixelCount": before["pixelCount"], "modifiedGraphicsStates": changed,
-                  "changedPixels": changed_pixels, "channels": stats,
+                  "changedPixels": changed_pixels, "channels": stats, "paintTrace": trace,
                   "ghostscript": before["ghostscript"], "pillowLittleCms": before["pillowLittleCms"],
                   "artifacts": {p.name: sha(read_bounded(p, MAX_ARTIFACT_BYTES)) for p in artifacts},
                   "limitations": ["Original vs disposable copy with explicit ExtGState overrides",
