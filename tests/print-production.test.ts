@@ -247,6 +247,10 @@ test('source page gamut map browser decoder verifies bytes, digests and every ma
   const report={...binding,sourceGamutMap};
   const payload={rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')};
   const decoded=await decodeSourceGamutMap(report,payload);
+  const second={...report,sourceGamutMap:{...sourceGamutMap,page:2}};
+  assert.equal((await decodeSourceGamutMap(second,payload,undefined,2))?.report.page,2);
+  await assert.rejects(decodeSourceGamutMap(second,payload));
+  await assert.rejects(decodeSourceGamutMap(report,payload,undefined,2));
   assert.deepEqual(decoded?.rgb,new Uint8Array(rgb));
   assert.deepEqual(decoded?.mask,new Uint8Array(mask));
   assert.equal(await decodeSourceGamutMap(binding,undefined),undefined);
