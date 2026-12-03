@@ -514,7 +514,7 @@ export function decodePressProofRequest(input: unknown) {
   if ((metadata.mode !== undefined && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
       pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
       createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
-  return { metadata, pdf, monitor };
+  return { metadata, pdf, ...(monitor?{monitor}:{}) };
 }
 const proofPlates = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png', 'process-tac.png', 'process-over-limit.png'];
 const proofIccImages = ['icc-relative.png', 'icc-absolute.png'];
