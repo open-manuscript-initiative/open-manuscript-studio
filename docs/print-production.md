@@ -1286,3 +1286,57 @@ until a new review; this is not cross-tab live synchronization. Browser
 storage is not an operating-system credential vault or calibration
 certificate. No automatic hardware detection or server-side profile
 persistence is introduced.
+
+
+### Optional fast source gamut page navigation
+
+In addition to the original single-page preparation workflow, the user
+can explicitly enable Keep source temporarily for fast gamut page checks
+before preparing a press preview. Administrators must enable
+`PRINT_PROOF_ENABLED=true`, `PRINT_SOURCE_GAMUT_MAP_ENABLED=true` and
+`PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED=true` in the API and worker
+environments (the navigation flag defaults off). The transient
+retainGamutSource request option is not a saved publication setting.
+With matching flags, the worker may return the exact original
+preconversion PDF as a separate base64 response field, never in the
+report. The source must be at most 16 MiB and the combined response
+must fit the existing 96 MiB transport ceiling. Otherwise it is
+omitted; the ordinary press conversion and single-page preview still
+work. This is intentionally not an unbounded large-issue cache.
+
+The client checks the source PDF header, size and SHA-256 against the
+reviewed report and retains the Blob only in active review memory.
+It does not write it into IndexedDB, localStorage, the manuscript,
+the delivery ZIP or a server-side persistent cache. Closing or
+invalidating the review releases the source reference and aborts
+the active navigation request. No long-lived server handle or new
+data-retention policy is introduced.
+
+Inspect source page sends the exact retained source again through
+the authenticated raw press-proof route using the fixed
+source-gamut-map mode. For this mode pdfSha256 denotes the source
+PDF hash, not the final press PDF hash; pageCount is the fixed
+request ceiling of 2000, not an asserted source document page count.
+The isolated helper checks the actual page existence. Threshold and
+spotCount are zero placeholders, not assertions about the source's
+color spaces. The mode uses only a server-configured approved
+printer ICC whose exact bytes are checked against the requested
+hash. It runs the existing 36 DPI source map helper directly, not
+Vivliostyle, the full press conversion or PDF/X validation.
+One source map job per worker process is permitted under the
+existing shared/per-owner quotas, with 15-second helper timeout,
+30-second browser deadline and 1200 KiB map response limit. The
+worker's private temporary directory is removed in finally.
+
+The map is validated against the requested source hash, ICC hash,
+page, geometry, payload digests, bit padding and exact alarm count
+on both server and client. Later maps remain temporary review
+diagnostics and do not replace the original accepted report or
+delivery bytes. If retention is unavailable, the original workflow
+of choosing a source page before preparing a new preview remains
+available. Cancellation discards client results; an admitted server
+job can run until its deadline. Source PDF bytes are transmitted
+again per explicit request; no full document regeneration occurs.
+This is not a calibrated or certified proof. Verify actual large
+document transport, memory use, cleanup and security gates in
+staging before activation.
