@@ -61,7 +61,7 @@ export type PrintSettings = z.infer<typeof printSettingsSchema>;
 // This marker describes the loaded press module, independently of the socket server.
 export const PRESS_REPORT_CAPABILITY = 'press-report/2';
 export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x => Buffer.byteLength(x) <= MAX_VIVLIOSTYLE_HTML_BYTES - 32768),
-  settings: printSettingsSchema, sourceGamutPage:z.number().int().min(1).max(2000).optional() }).strict();
+  settings: printSettingsSchema, sourceGamutPage:z.number().int().min(1).max(2000).optional(), retainGamutSource:z.boolean().optional() }).strict();
 const MAX_PRESS_PDF = 64 * 1024 * 1024;
 const MAX_REPORT = 2 * 1024 * 1024;
 const PRESS_CLEANUP_RESERVE_MS = 15_000;
@@ -122,8 +122,8 @@ class PressArtifactSizeError extends Error {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** The API always dispatches to the existing admission-controlled sandbox, including in development. */
-export async function renderPressPdf(html: string, settings: PrintSettings, owner: string, sourceGamutPage?:number): Promise<Buffer> {
-  const parsed = pressRequestSchema.parse({ html, settings, ...(sourceGamutPage===undefined?{}:{sourceGamutPage}) });
+export async function renderPressPdf(html: string, settings: PrintSettings, owner: string, sourceGamutPage?:number, retainGamutSource=false): Promise<Buffer> {
+  const parsed = pressRequestSchema.parse({ html, settings, ...(sourceGamutPage===undefined?{}:{sourceGamutPage}), ...(retainGamutSource?{retainGamutSource:true}:{}) });
   if (validateVivliostyleHtmlInput(parsed.html)) throw new Error('Unsafe press source.');
   const socket = configuredPdfWorkerSocket();
   if (!socket) throw new Error('Isolated press worker is required.');
@@ -249,7 +249,7 @@ export function validateSourceGamutMap(value:unknown,sourceHash:string,iccHash:s
 }
 
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
-  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS, sourceGamutPage=1): Promise<Buffer> {
+  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS, sourceGamutPage=1, retainGamutSource=false): Promise<Buffer> {
   let stage = 'validate-request';
   let cleanupDirectory: string | undefined;
   const conversionStarted = Date.now();
@@ -390,7 +390,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
         'Ink limit applies to explicit process swatches; ICC image separation follows the installed profile.', 'Screen RGB previews are not contract proofs.'],
     };
     const encodingStarted = performance.now();
-    const response = encodePressPdfResponse(pdf, report);
+    const response = encodePressPdfResponse(pdf, report, retainGamutSource && process.env.PRINT_PROOF_ENABLED==='true' && process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED==='true' && process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED==='true' ? source : undefined);
     console.info(`[press-worker] build-report completed elapsedMs=${Math.round(performance.now() - encodingStarted)} totalConversionMs=${Date.now() - conversionStarted}`);
     return response;
   } catch (error) {
@@ -411,7 +411,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
   let stage = 'validate-request';
   const deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS;
   try {
-    const { html, settings, sourceGamutPage } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
+    const { html, settings, sourceGamutPage, retainGamutSource } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
     stage = 'validation-policy';
     configuredPressValidator();
     configuredPartialPressPreflight();
@@ -420,7 +420,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     const artifact = await renderVivliostylePdfLocally(html);
     console.info(`[press-worker] render-html completed elapsedMs=${Math.round(performance.now() - renderStarted)}`);
     stage = 'convert-pdf';
-    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline, sourceGamutPage);
+    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline, sourceGamutPage, retainGamutSource);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
     throw pressStageFailure(stage, error);
@@ -442,14 +442,19 @@ async function boundedFile(path: string, limit: number): Promise<Buffer> {
 /** Keep the existing JSON wire format, but encode directly into one response
  * buffer using bounded temporary base64 strings. Chunk lengths are multiples
  * of three so only the last chunk can contain padding. */
-export function encodePressPdfResponse(pdf: Buffer, report: object): Buffer {
+export function encodePressPdfResponse(pdf: Buffer, report: object, source?:Buffer): Buffer {
   if (pdf.length < 1 || pdf.length > MAX_PRESS_PDF) throw new PressArtifactSizeError();
   const reportJson = JSON.stringify(report);
   const suffix = Buffer.from('","report":' + reportJson + '}');
   if (suffix.length > MAX_REPORT * 3) throw new PressArtifactSizeError();
   const prefix = '{"pdf":"';
   const encodedLength = 4 * Math.ceil(pdf.length / 3);
-  const response = Buffer.allocUnsafe(prefix.length + encodedLength + suffix.length);
+  const sourcePrefix='","gamutSourcePdf":"';
+  // Preserve the existing 96 MiB worker response ceiling; omit optional
+  // source rather than fail or expand the ordinary press delivery.
+  const sourceLength=source&&source.length>=5&&source.length<=16*1024*1024?4*Math.ceil(source.length/3):0;
+  const includeSource=!!sourceLength&&prefix.length+encodedLength+sourcePrefix.length+sourceLength+suffix.length<=96*1024*1024;
+  const response = Buffer.allocUnsafe(prefix.length + encodedLength + suffix.length + (includeSource?sourcePrefix.length+sourceLength:0));
   let offset = response.write(prefix, 0, 'ascii');
   const chunkSize = 3 * 256 * 1024;
   for (let start = 0; start < pdf.length; start += chunkSize) {
@@ -457,6 +462,11 @@ export function encodePressPdfResponse(pdf: Buffer, report: object): Buffer {
     offset += response.write(encoded, offset, 'ascii');
   }
   if (offset !== prefix.length + encodedLength) throw new Error('Invalid press response length.');
+  if(includeSource&&source){
+    offset+=response.write(sourcePrefix,offset,'ascii');
+    for(let start=0;start<source.length;start+=chunkSize) offset+=response.write(source.toString('base64',start,Math.min(source.length,start+chunkSize)),offset,'ascii');
+    if(offset!==prefix.length+encodedLength+sourcePrefix.length+sourceLength)throw new Error('Invalid source response length.');
+  }
   suffix.copy(response, offset);
   return response;
 }
@@ -490,7 +500,7 @@ const proofMetadataSchema = z.object({
   pageCount: z.number().int().min(1).max(2000),
   spotCount: z.number().int().min(0).max(64),
   threshold: z.number().finite().min(0).max(400),
-  mode: z.enum(['overprint-comparison','monitor-proof']).optional(),
+  mode: z.enum(['overprint-comparison','monitor-proof','source-gamut-map']).optional(),
   monitorIccBytes:z.number().int().min(132).max(8*1024*1024).optional(),
   monitorIccSha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
@@ -511,6 +521,7 @@ export function decodePressProofRequest(input: unknown) {
   const pdf = input.subarray(4 + length,input.length-profileLength);
   const monitor=monitoring?input.subarray(input.length-profileLength):undefined;
   if(monitor && createHash('sha256').update(monitor).digest('hex')!==metadata.monitorIccSha256) throw new Error('Invalid monitor digest.');
+  if (metadata.mode==='source-gamut-map' && (metadata.threshold!==0||metadata.pageCount!==2000||pdf.length>16*1024*1024)) throw new Error('Invalid source map input.');
   if ((metadata.mode !== undefined && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
       pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
       createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
@@ -636,6 +647,7 @@ export function validateMonitorProofReport(value:unknown,m:{pdfSha256:string;icc
 
 let comparisonRunning = false;
 let monitorRunning = false;
+let gamutMapRunning=false;
 
 /** Optional proof rendering runs inside the existing unprivileged,
  * network-denied worker. No parser or local rendering fallback in the API. */
@@ -645,16 +657,35 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
   const approved = ['FOGRA51', 'FOGRA52', 'FOGRA39', 'PRINTER_CMYK']
     .some(condition => process.env['PRINT_ICC_' + condition + '_SHA256']?.toLowerCase() === m.iccSha256);
   if (!approved) throw new Error('Unapproved proof ICC.');
+  const gamutMapping=m.mode==='source-gamut-map';
+  if(gamutMapping&&(process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED!=='true'||process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED!=='true'||gamutMapRunning))throw new Error('Source map unavailable.');
   const comparing = m.mode === 'overprint-comparison';
   if (comparing && (process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true' || comparisonRunning)) throw new Error('Comparison unavailable.');
   const monitoring=m.mode==='monitor-proof';
   if(monitoring && (process.env.PRINT_MONITOR_PROOF_ENABLED!=='true'||monitorRunning||!monitor))throw new Error('Monitor proof unavailable.');
   if (comparing) comparisonRunning = true;
   if(monitoring) monitorRunning=true;
+  if(gamutMapping) gamutMapRunning=true;
   let directory: string | undefined;
   try {
     directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
     await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
+    if(gamutMapping){
+      // Resolve only the server-configured, approved profile, never a caller path.
+      const condition=['FOGRA51','FOGRA52','FOGRA39','PRINTER_CMYK'].find(key=>process.env['PRINT_ICC_'+key+'_SHA256']?.toLowerCase()===m.iccSha256);
+      const path=condition&&process.env['PRINT_ICC_'+condition];
+      if(!path||!isAbsolute(path))throw new Error('Source map profile unavailable.');
+      const icc=await boundedFile(path,8*1024*1024);
+      validatePressIcc(icc,m.iccSha256);
+      await writeFile(join(directory,'output.icc'),icc,{mode:0o600,flag:'wx'});
+      const outcome=await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof',[
+        'input.pdf','gamut-map.json','--page',String(m.page),'--pdf-sha256',m.pdfSha256,'--icc-sha256',m.iccSha256,
+        '--spot-count','0','--tac-limit','0','--source-gamut-map',
+      ],{cwd:directory,env:{...buildPdfWorkerEnvironment('poppler'),TMPDIR:directory},timeoutMs:15_000,maxOutputChars:8192});
+      if(outcome.exitCode!==0)throw new Error('Source map renderer failed.');
+      const bundle=validateSourceGamutMap(JSON.parse((await boundedFile(join(directory,'gamut-map.json'),1200*1024)).toString('utf8')),m.pdfSha256,m.iccSha256,m.page);
+      return Buffer.from(JSON.stringify(bundle));
+    }
     if(monitor) await writeFile(join(directory,'monitor.icc'),monitor,{mode:0o600,flag:'wx'});
     // Fixed root-installed executable and arguments. Only numeric values and
     // validated hex strings cross the command boundary.
@@ -698,6 +729,6 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
     return await encodeProofArtifacts(directory, report, expected);
   } finally {
     try { if (directory) await rm(directory, { recursive: true, force: true }); }
-    finally { if (comparing) comparisonRunning = false; if(monitoring) monitorRunning=false; }
+    finally { if (comparing) comparisonRunning = false; if(monitoring) monitorRunning=false; if(gamutMapping)gamutMapRunning=false; }
   }
 }

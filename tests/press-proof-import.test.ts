@@ -229,3 +229,26 @@ test('monitor proof checks profile structure, identity, embedded bytes and revie
   const controller=new AbortController();controller.abort();
   await assert.rejects(importMonitorProof(pack(image),profile,binding,controller.signal),{name:'AbortError'});
 });
+
+
+test('stored monitor preference is revalidated and does not trust a stored digest',async()=>{
+  const {decodeStoredMonitorProfile}=await import('../src/services/localMonitorProfile.ts');
+  const bytes=new Uint8Array(152),view=new DataView(bytes.buffer);
+  view.setUint32(0,bytes.length);bytes.set(new TextEncoder().encode('mntrRGB XYZ '),12);
+  bytes.set(new TextEncoder().encode('acsp'),36);view.setUint32(128,1);
+  bytes.set(new TextEncoder().encode('wtpt'),132);view.setUint32(136,144);view.setUint32(140,8);
+  bytes.set(new TextEncoder().encode('XYZ '),144);
+  const sha256=createHash('sha256').update(bytes).digest('hex');
+  const item={version:1,sha256,bytes:bytes.buffer};
+  const restored=await decodeStoredMonitorProfile(item);
+  assert.equal(restored?.sha256,sha256);assert.deepEqual(restored?.bytes,bytes);
+  assert.equal(await decodeStoredMonitorProfile(undefined),null);
+  for(const bad of [null,{...item,version:2},{...item,sha256:'0'.repeat(64)},
+    {...item,bytes:new ArrayBuffer(131)},{...item,bytes:bytes},{...item,filename:'private.icc'}]){
+    await assert.rejects(decodeStoredMonitorProfile(bad));
+  }
+  bytes[151]=1;
+  await assert.rejects(decodeStoredMonitorProfile(item));
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(decodeStoredMonitorProfile(undefined,controller.signal),{name:'AbortError'});
+});

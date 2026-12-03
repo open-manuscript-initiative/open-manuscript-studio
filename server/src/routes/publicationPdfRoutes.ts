@@ -189,7 +189,7 @@ publicationPdfRouter.post('/render/press', requireSession, async (request, respo
   if (!owner) { response.sendStatus(401); return; }
   const started = Date.now();
   try {
-    const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner, parsed.data.sourceGamutPage);
+    const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner, parsed.data.sourceGamutPage, parsed.data.retainGamutSource===true && process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED==='true' && process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED==='true' && process.env.PRINT_PROOF_ENABLED==='true');
     response.type('application/json').send(output);
   } catch (error) {
     const code = error instanceof PdfWorkerHttpError && error.status === 409 ? 'PRESS_WORKER_INCOMPATIBLE'
@@ -253,7 +253,8 @@ publicationPdfRouter.post('/render/press-proof', requireSession,
     try {
       const { metadata } = decodePressProofRequest(body);
       if ((metadata.mode === 'overprint-comparison' && process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true') ||
-          (metadata.mode === 'monitor-proof' && process.env.PRINT_MONITOR_PROOF_ENABLED !== 'true')) {
+          (metadata.mode === 'monitor-proof' && process.env.PRINT_MONITOR_PROOF_ENABLED !== 'true') ||
+          (metadata.mode==='source-gamut-map' && (process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED!=='true'||process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED!=='true'))) {
         response.status(503).json({ error: { code: 'PRESS_PROOF_UNAVAILABLE' } }); return;
       }
     } catch {

@@ -244,11 +244,12 @@ export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'source
   return {report:m,rgb,mask};
 }
 
+export interface RetainedGamutSource {pdf:Blob; sourcePdfSha256:string; iccSha256:string;}
 export interface PreparedPressPackage {
-  pdf: Blob; validationPdf: Blob; report: PressOutputReport; sourceGamutMapPreview?:SourceGamutMapPreview; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  pdf: Blob; validationPdf: Blob; report: PressOutputReport; sourceGamutMapPreview?:SourceGamutMapPreview; gamutSource?:RetainedGamutSource; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
-export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal, sourceGamutPage=1): Promise<PreparedPressPackage> {
+export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal, sourceGamutPage=1, retainGamutSource=false): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
   if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
   const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
@@ -258,7 +259,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     if (token) headers.set('Authorization', `Bearer ${token}`);
   }
   const response = await fetch(`${getStudioApiBaseUrl()}/api/publication/render/press`, {
-    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings, ...(sourceGamutPage===1?{}:{sourceGamutPage}) }),
+    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings, ...(sourceGamutPage===1?{}:{sourceGamutPage}), ...(retainGamutSource?{retainGamutSource:true}:{}) }),
   });
   if (!response.ok) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
@@ -275,7 +276,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     }
     throw new Error(`PRESS_HTTP_${response.status}`);
   }
-  const result = await response.json() as { pdf: string; report: PressOutputReport & {sourceGamutMapPreview?:unknown} };
+  const result = await response.json() as { pdf: string; gamutSourcePdf?:unknown; report: PressOutputReport & {sourceGamutMapPreview?:unknown} };
   if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
     || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard
     || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
@@ -298,6 +299,21 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   const sourceGamutMapPreview=await decodeSourceGamutMap(result.report,result.report.sourceGamutMapPreview,signal,sourceGamutPage);
   // Raster bytes are temporary review data, never included in the delivery archive.
   delete result.report.sourceGamutMapPreview;
+  let gamutSource:RetainedGamutSource|undefined;
+  if(retainGamutSource && result.gamutSourcePdf!==undefined){
+    const encoded=result.gamutSourcePdf;
+    if(typeof encoded!=='string'||encoded.length>4*Math.ceil(16*1024*1024/3)||
+       typeof result.report.sourcePdfSha256!=='string'||!/^[a-f0-9]{64}$/.test(result.report.sourcePdfSha256))
+      throw new Error('Invalid retained source evidence.');
+    const source=await decodePressPdfBase64(encoded,signal);
+    if(source.length<5||source.length>16*1024*1024||new TextDecoder().decode(source.subarray(0,5))!=='%PDF-')
+      throw new Error('Invalid retained source PDF.');
+    const sourceHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',source)),x=>x.toString(16).padStart(2,'0')).join('');
+    signal?.throwIfAborted();
+    if(sourceHash!==result.report.sourcePdfSha256)throw new Error('Retained source digest mismatch.');
+    gamutSource={pdf:new Blob([source],{type:'application/pdf'}),sourcePdfSha256:sourceHash,iccSha256:result.report.iccSha256};
+  }
+  delete result.gamutSourcePdf;
   const jobTicket = buildPrintJobTicket(settings, digest);
   const pdf = new Blob([bytes], { type: 'application/pdf' });
   // The exact reviewed immutable PDF is retained; no ZIP payload is built
@@ -312,6 +328,6 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     textEntry('print-job.txt', printJobTicketText(jobTicket)),
     textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-validation.pdf: English advisory summary, not a certificate.\nprinter-checks.json: printer-defined advisory observations.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ];
-  return { pdf, validationPdf, report: result.report, sourceGamutMapPreview, jobTicket, rendererVersion: result.report.engine.version,
+  return { pdf, validationPdf, report: result.report, sourceGamutMapPreview, gamutSource, jobTicket, rendererVersion: result.report.engine.version,
     buildArchive: signal => createStoreZipBlob(entries, signal) };
 }

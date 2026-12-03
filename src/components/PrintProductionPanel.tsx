@@ -6,6 +6,7 @@ import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressSourceGamutMap from './PressSourceGamutMap';
+import PressGamutNavigation from './PressGamutNavigation';
 import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, defaultPrintPreflightProfile, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
@@ -40,6 +41,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   const screening = settings.screening ?? printScreeningForMethod('printer-default');
   const [error, setError] = useState('');
   const [gamutPage,setGamutPage] = useState('1');
+  const [retainGamutSource,setRetainGamutSource]=useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [Viewer, setViewer] = useState<PressViewer | null>(null);
   const [viewerLoadFailed, setViewerLoadFailed] = useState(false);
@@ -131,7 +133,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       const html = await buildPressHtml(candidate, profile, settings);
       if (ticket !== generation.current.ticket || controller.signal.aborted || context !== sourceContext(source)) throw new Error(c.stale);
       setPhase('worker');
-      const result = await requestPressPackage(html, settings, controller.signal, requestedGamutPage);
+      const result = await requestPressPackage(html, settings, controller.signal, requestedGamutPage, retainGamutSource);
       if (ticket !== generation.current.ticket || sourceKey !== pressPreviewSourceKey(useStudioStore.getState().manuscript) || context !== sourceContext(source)) throw new Error(c.stale);
       setReview({ source, sourceKey, context, candidate, html, result }); setPhase('ready');
     } catch (e) {
@@ -305,6 +307,8 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
     <label>{gamutCopy.gamutPageSelect}<input type="number" min={1} max={2000} step={1} value={gamutPage} disabled={busy||disabled||dialogOpen}
       onChange={event=>{setGamutPage(event.currentTarget.value);setError('');}} /></label>
     <p className="studio-settings-hint">{gamutCopy.gamutPageHelp}</p>
+    <label><input type="checkbox" checked={retainGamutSource} disabled={busy||disabled||dialogOpen} onChange={event=>setRetainGamutSource(event.currentTarget.checked)}/>{gamutCopy.gamutNavigationEnable}</label>
+    <p className="studio-settings-hint">{gamutCopy.gamutNavigationConsent}</p>
     {error && !dialogOpen && <p role="alert">{error}</p>}
     <button type="button" className="studio-menu-primary-action" onClick={() => void previewPress()}>{busy ? c.preparing : c.previewAction}</button>
     {dialogOpen && <PrintProductionPreviewDialog title={c.reviewTitle} closeLabel={c.closePreview} onClose={closePreview} closeDisabled={Boolean(generation.current.finalizer)}>
@@ -394,11 +398,14 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
           </>;
         })()}
       </details>}
-      {review.result.report.sourceGamutMap && <details>
+      {(review.result.report.sourceGamutMap||review.result.gamutSource||retainGamutSource) && <details>
         <summary>{gamutCopy.gamutMapTitle}</summary>
-        {review.result.sourceGamutMapPreview ? <PressSourceGamutMap preview={review.result.sourceGamutMapPreview} locale={locale}/> :
-          <p>{gamutCopy.gamutUnavailable} · {gamutCopy.gamutMapPage}: {gamutPage}</p>}
-        <p>{gamutCopy.gamutPageHelp}</p>
+        {review.result.gamutSource ? <PressGamutNavigation key={review.result.gamutSource.sourcePdfSha256} source={review.result.gamutSource} initial={review.result.sourceGamutMapPreview} initialPage={Number(gamutPage)} locale={locale}/> : <>
+          {review.result.sourceGamutMapPreview ? <PressSourceGamutMap preview={review.result.sourceGamutMapPreview} locale={locale}/> :
+            <p>{gamutCopy.gamutUnavailable} · {gamutCopy.gamutMapPage}: {gamutPage}</p>}
+          {retainGamutSource&&<p>{gamutCopy.gamutNavigationUnavailable}</p>}
+          <p>{gamutCopy.gamutPageHelp}</p>
+        </>}
       </details>}
       <details><summary>{c.pageGeometry}</summary><div className="print-production-table-wrap"><table>
         <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>

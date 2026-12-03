@@ -6,6 +6,14 @@ on:
       - 'scripts/pdfx-preflight-requirements.lock'
       - 'scripts/test-partial-pdfx-preflight.py'
       - 'scripts/press-separation-proof.py'
+      - 'server/scripts/test-press-monitor-worker-real.mjs'
+      - 'server/src/services/pressPdf.ts'
+      - 'server/src/workers/pdfWorkerServer.ts'
+      - 'server/src/security/pdfWorkerTransport.ts'
+      - 'server/src/security/pdfWorkerEnvironment.ts'
+      - 'server/src/security/pdfSubprocess.ts'
+      - 'server/package-lock.json'
+      - 'src/services/pressProofRequest.ts'
       - 'scripts/test-press-separation-proof.py'
       - 'src/services/pressProofImport.ts'
       - 'tests/press-proof-import.test.ts'
@@ -17,6 +25,9 @@ on:
       - 'scripts/test-callas-pdfx-validator.py'
       - 'scripts/callas-pdfx-validator.py'
       - 'scripts/acceptance/press-validation-live-smoke.mjs'
+      - 'scripts/acceptance/press-color-live-smoke.mjs'
+      - 'scripts/pdf-worker-deployment.sh'
+      - 'scripts/test-proof-deployment-compare.sh'
       - '.github/workflows/partial-pdfx-preflight.yml'
   push:
     branches: [main]
@@ -25,6 +36,14 @@ on:
       - 'scripts/pdfx-preflight-requirements.lock'
       - 'scripts/test-partial-pdfx-preflight.py'
       - 'scripts/press-separation-proof.py'
+      - 'server/scripts/test-press-monitor-worker-real.mjs'
+      - 'server/src/services/pressPdf.ts'
+      - 'server/src/workers/pdfWorkerServer.ts'
+      - 'server/src/security/pdfWorkerTransport.ts'
+      - 'server/src/security/pdfWorkerEnvironment.ts'
+      - 'server/src/security/pdfSubprocess.ts'
+      - 'server/package-lock.json'
+      - 'src/services/pressProofRequest.ts'
       - 'scripts/test-press-separation-proof.py'
       - 'src/services/pressProofImport.ts'
       - 'tests/press-proof-import.test.ts'
@@ -36,6 +55,9 @@ on:
       - 'scripts/test-callas-pdfx-validator.py'
       - 'scripts/callas-pdfx-validator.py'
       - 'scripts/acceptance/press-validation-live-smoke.mjs'
+      - 'scripts/acceptance/press-color-live-smoke.mjs'
+      - 'scripts/pdf-worker-deployment.sh'
+      - 'scripts/test-proof-deployment-compare.sh'
       - '.github/workflows/partial-pdfx-preflight.yml'
   workflow_dispatch:
 permissions:
@@ -69,11 +91,16 @@ jobs:
         run: node --test --experimental-strip-types tests/press-process-samples.test.ts
       - name: Test live smoke evidence contract (no service contacted)
         run: node scripts/acceptance/press-validation-live-smoke.mjs --self-test
-      - name: Check installer syntax
-        run: bash -n scripts/prepare-pdfx-preflight-ubuntu2404.sh
+      - name: Test live color evidence contract (no service contacted)
+        run: node scripts/acceptance/press-color-live-smoke.mjs --self-test
+      - name: Check installer and proof deployment comparison
+        run: |
+          bash -n scripts/prepare-pdfx-preflight-ubuntu2404.sh
+          bash -n scripts/pdf-worker-deployment.sh
+          bash scripts/test-proof-deployment-compare.sh
   ubuntu-install-smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Prepare trusted installation parent on disposable hosted runner
@@ -94,3 +121,14 @@ jobs:
           /opt/omi-print/preflight/venv/bin/python scripts/test-partial-pdfx-preflight.py
           /opt/omi-print/preflight/venv/bin/python scripts/test-press-separation-proof.py
           /usr/bin/python3 scripts/test-callas-pdfx-validator.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install worker test dependencies
+        run: npm ci --prefix server --ignore-scripts
+      - name: Real monitor ICC worker socket integration (synthetic only)
+        working-directory: server
+        run: node --import tsx scripts/test-press-monitor-worker-real.mjs

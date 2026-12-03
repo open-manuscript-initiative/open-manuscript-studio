@@ -358,3 +358,25 @@ test('monitor proof binds appended ICC bytes and keeps the existing total budget
     assert.throws(()=>validateMonitorProofReport({...report,...overrides},metadata));
   }
 });
+
+
+test('source gamut navigation uses source identity, a bounded page ceiling and separate worker opt-in',async()=>{
+  const source=Buffer.from('%PDF-source-only');
+  const metadata={protocol:'omi-press-proof-request/1',mode:'source-gamut-map',
+    pdfSha256:createHash('sha256').update(source).digest('hex'),iccSha256:'a'.repeat(64),
+    page:2,pageCount:2000,spotCount:0,threshold:0};
+  const make=(overrides={})=>{
+    const json=Buffer.from(JSON.stringify({...metadata,...overrides})),prefix=Buffer.alloc(4);
+    prefix.writeUInt32BE(json.length);return Buffer.concat([prefix,json,source]);
+  };
+  assert.deepEqual(decodePressProofRequest(make()).metadata,metadata);
+  for(const overrides of [{pageCount:2},{page:2001},{threshold:1},{spotCount:1},{pdfSha256:'b'.repeat(64)},
+    {monitorIccBytes:132,monitorIccSha256:'b'.repeat(64)}])assert.throws(()=>decodePressProofRequest(make(overrides)));
+  const keys=['PRINT_PROOF_ENABLED','PRINT_SOURCE_GAMUT_MAP_ENABLED','PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED','PRINT_ICC_FOGRA51_SHA256'] as const;
+  const saved=keys.map(key=>process.env[key]);
+  try{
+    process.env.PRINT_PROOF_ENABLED='true';process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED='true';
+    process.env.PRINT_ICC_FOGRA51_SHA256=metadata.iccSha256;delete process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED;
+    await assert.rejects(executePressProof(make()),/Source map unavailable/);
+  }finally{keys.forEach((key,i)=>{const value=saved[i];if(value===undefined)delete process.env[key];else process.env[key]=value;});}
+});
