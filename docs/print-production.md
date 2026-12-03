@@ -601,3 +601,21 @@ import, press validation and authenticated preview/package acceptance checks.
 A legacy worker replaced between probe and POST might still process the job;
 a negotiated job's successful response without the expected marker is
 rejected rather than delivered.
+
+
+### Safe stage-level press diagnostics
+
+The worker now transports fixed diagnostic codes for validation policy,
+source rendering, ICC verification, preparation, Ghostscript, artifact
+generation, structural inspection, partial preflight, full independent
+validation and subprocess timeout. The API accepts only exact allowlisted
+codes on a compatible 422 response; old workers and unknown failures retain
+the generic processing error. Subprocess messages, paths, report contents,
+manuscript data and environment variables do not cross this error boundary.
+The preview translates these codes into English, Hungarian or German.
+The codes identify a failed stage, not a proven root cause: for example,
+a failed full-validator invocation does not distinguish an unavailable
+validator from an actually nonconforming document. Font and geometry issues
+are currently grouped under structural inspection. Page/object-level evidence
+and safe per-check failure receipts are future work. No failure produces an
+accepted PDF or weakens a configured validation policy.
