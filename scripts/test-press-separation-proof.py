@@ -326,6 +326,44 @@ class ProofTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proof.run_source_gamut_map(source,output,1,digest,proof.sha(icc))
 
+    def test_monitor_proof_uses_tagged_relative_and_absolute_transforms(self):
+        icc=PROFILE.read_bytes()
+        monitor=ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        with tempfile.TemporaryDirectory() as root:
+            directory=pathlib.Path(root)
+            source=directory/"source.pdf"
+            specimen(source,icc)
+            profile=directory/"monitor.icc"
+            profile.write_bytes(monitor)
+            output=directory/"monitor-proof"
+            digest=proof.sha(source.read_bytes())
+            with self.assertRaises(ValueError):
+                proof.validated_monitor_profile(icc)
+            with self.assertRaises(ValueError):
+                proof.run_monitor_proof(source,output,1,digest,proof.sha(icc),0,profile,"0"*64)
+            with self.assertRaises(ValueError):
+                proof.run_monitor_proof(source,output,1,digest,proof.sha(icc),1,profile,proof.sha(monitor))
+            self.assertFalse(output.exists())
+            report=proof.run_monitor_proof(source,output,1,digest,proof.sha(icc),0,profile,proof.sha(monitor))
+            self.assertEqual(report["monitorIccSha256"],proof.sha(monitor))
+            self.assertEqual(report["pdfSha256"],digest)
+            self.assertEqual((report["width"],report["height"]),(192,192))
+            self.assertEqual(json.loads((output/"monitor-report.json").read_text()),report)
+            for mode,intent in (("relative",ImageCms.Intent.RELATIVE_COLORIMETRIC),("absolute",ImageCms.Intent.ABSOLUTE_COLORIMETRIC)):
+                name=f"monitor-{mode}.png"
+                with Image.open(output/name) as image:
+                    self.assertEqual(image.info["icc_profile"],monitor)
+                    self.assertEqual(image.mode,"RGB")
+                    expected=ImageCms.profileToProfile(Image.new("CMYK",(1,1),(255,0,0,0)),
+                        ImageCms.getOpenProfile(io.BytesIO(icc)),ImageCms.getOpenProfile(io.BytesIO(monitor)),
+                        renderingIntent=intent,outputMode="RGB")
+                    self.assertEqual(image.getpixel((40,60)),expected.getpixel((0,0)))
+                self.assertEqual(proof.sha((output/name).read_bytes()),report["artifacts"][name])
+            self.assertEqual(proof.sha(source.read_bytes()),digest)
+            self.assertEqual(profile.read_bytes(),monitor)
+            with self.assertRaises(ValueError):
+                proof.run_monitor_proof(source,output,1,digest,proof.sha(icc),0,profile,proof.sha(monitor))
+
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
                   (bytes([0,255]), bytes([255,0]), bytes([255,0]), bytes([255,0]))]
