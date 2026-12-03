@@ -297,7 +297,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       {error && <p role="alert">{error}</p>}
       {review && phase === 'ready' && <section className="print-production-review" aria-label={c.reviewTitle}>
       {pdfUrl && <>
-        {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} proofBinding={{ pdfSha256: review.result.report.pdfSha256, iccSha256: review.result.report.iccSha256, pageCount: review.result.report.pages.length, spotCount: review.result.report.spotPlates.length }} />
+        {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} proofDefaultThreshold={review.result.report.settings.preflightProfile?.maxSampledCmykPercent ?? null} proofBinding={{ pdfSha256: review.result.report.pdfSha256, iccSha256: review.result.report.iccSha256, pageCount: review.result.report.pages.length, spotCount: review.result.report.spotPlates.length }} />
           : viewerLoadFailed ? <p role="alert">{c.pdfViewerLoadFailed}</p>
           : <p role="status">{c.loadingPdf}</p>}
         <div className="print-production-proof-links">
