@@ -3,7 +3,9 @@
 export const PRESS_PROOF_PLATES = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png'] as const;
 export const PRESS_PROOF_MAPS = ['process-tac.png', 'process-over-limit.png'] as const;
 export const PRESS_PROOF_ICC = ['icc-relative.png', 'icc-absolute.png'] as const;
-export type ProofImageName = typeof PRESS_PROOF_PLATES[number] | typeof PRESS_PROOF_MAPS[number] | typeof PRESS_PROOF_ICC[number];
+export type SpotImageName = `spot-0${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}.png`;
+export interface ProofSpotPlate { name: string; artifact: SpotImageName }
+export type ProofImageName = typeof PRESS_PROOF_PLATES[number] | typeof PRESS_PROOF_MAPS[number] | typeof PRESS_PROOF_ICC[number] | SpotImageName;
 export interface PressProofBinding {
   pdfSha256: string;
   iccSha256: string;
@@ -21,6 +23,8 @@ export interface ImportedPressProof {
   pixelCount: number;
   images: ReadonlyMap<ProofImageName, Blob>;
   rgbProof: 'rendered' | 'not-run-spot-inks';
+  spotPlates?: readonly ProofSpotPlate[];
+  additionalSeparationCount?: number;
 }
 interface LocalProofFile extends Blob { readonly name: string }
 const MAX_REPORT_BYTES = 64 * 1024;
@@ -69,14 +73,14 @@ export async function importPressProof(files: readonly LocalProofFile[], binding
   if (!digestPattern.test(binding.pdfSha256) || !digestPattern.test(binding.iccSha256) ||
       !Number.isInteger(binding.pageCount) || binding.pageCount < 1 ||
       !Number.isInteger(binding.spotCount) || binding.spotCount < 0 ||
-      files.length < 7 || files.length > 9 || files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) invalid();
+      files.length < 7 || files.length > 15 || files.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) invalid();
   const byName = new Map(files.map(file => [file.name, file]));
   if (byName.size !== files.length) invalid();
   const report = byName.get('proof-report.json');
   if (!report || report.size < 1 || report.size > MAX_REPORT_BYTES) invalid();
   const r = record(JSON.parse(await report.text()));
   assertActive(signal);
-  if (r.protocol !== 'omi-press-proof-pilot/1' || r.scope !== 'advisory-rendered-process-plates' ||
+  if ((r.protocol !== 'omi-press-proof-pilot/1' && r.protocol !== 'omi-press-proof-pilot/2') || r.scope !== 'advisory-rendered-process-plates' ||
       r.pdfSha256 !== binding.pdfSha256 || r.iccSha256 !== binding.iccSha256 || r.dpi !== 96 ||
       r.reportedDocumentSpotCount !== binding.spotCount) invalid();
   const page = boundedNumber(r.page, 1, binding.pageCount, true);
@@ -89,7 +93,23 @@ export async function importPressProof(files: readonly LocalProofFile[], binding
   const extra = boundedNumber(r.additionalSeparationCount, 0, 64, true);
   const rgbProof = binding.spotCount || extra ? 'not-run-spot-inks' : 'rendered';
   if (r.rgbProof !== rgbProof) invalid();
-  const expected: ProofImageName[] = [...PRESS_PROOF_PLATES, ...PRESS_PROOF_MAPS, ...(rgbProof === 'rendered' ? PRESS_PROOF_ICC : [])];
+  const spots: ProofSpotPlate[] = [];
+  if (r.protocol === 'omi-press-proof-pilot/1') {
+    if (r.spotPlates !== undefined) invalid();
+  } else {
+    if (!Array.isArray(r.spotPlates) || r.spotPlates.length > 8 || r.spotPlates.length !== extra) invalid();
+    const seen = new Set(['cyan','magenta','yellow','black','all','none']);
+    for (const [index, raw] of r.spotPlates.entries()) {
+      const spot = record(raw), name = spot.name, artifact = spot.artifact;
+      if (Object.keys(spot).length !== 2 || typeof name !== 'string' ||
+          !/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/.test(name) ||
+          name !== name.trim() || seen.has(name.toLowerCase()) ||
+          artifact !== 'spot-0' + (index + 1) + '.png') invalid();
+      seen.add(name.toLowerCase());
+      spots.push({ name, artifact: artifact as SpotImageName });
+    }
+  }
+  const expected: ProofImageName[] = [...PRESS_PROOF_PLATES, ...PRESS_PROOF_MAPS, ...(rgbProof === 'rendered' ? PRESS_PROOF_ICC : []), ...spots.map(spot => spot.artifact)];
   const artifacts = record(r.artifacts);
   if (files.length !== expected.length + 1 || Object.keys(artifacts).length !== expected.length) invalid();
   const images = new Map<ProofImageName, Blob>();
@@ -106,7 +126,7 @@ export async function importPressProof(files: readonly LocalProofFile[], binding
     images.set(name, new Blob([bytes], { type: 'image/png' }));
   }
   return { page, width, height, dpi: 96, processTacMaximumPercent: maximum,
-    processTacThresholdPercent: threshold, pixelsAboveThreshold: above, pixelCount: width * height, images, rgbProof };
+    processTacThresholdPercent: threshold, pixelsAboveThreshold: above, pixelCount: width * height, images, rgbProof, spotPlates: spots, additionalSeparationCount: extra };
 }
 
 
@@ -135,7 +155,7 @@ export async function decodeAutomaticPressProof(buffer: ArrayBuffer, binding: Pr
   if (report.page !== page || report.processTacThresholdPercent !== threshold) invalid();
   const names = Object.keys(record(report.artifacts)).sort();
   const allowed: readonly string[] = [...PRESS_PROOF_PLATES, ...PRESS_PROOF_MAPS, ...PRESS_PROOF_ICC];
-  if (names.length < 6 || names.length > 8 || names.some(name => !allowed.includes(name))) invalid();
+  if (names.length < 6 || names.length > 14 || names.some(name => !allowed.includes(name) && !/^spot-0[1-8]\.png$/.test(name))) invalid();
   const files = [new File([reportBytes], 'proof-report.json')];
   for (const name of names) {
     assertActive(signal);
