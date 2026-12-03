@@ -147,3 +147,12 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 .press-process-surface { position: relative; margin: .5rem auto; }
 .press-pdf-scroll .press-process-surface canvas { margin: 0; cursor: crosshair; }
 .press-process-crosshair { position: absolute; width: 13px; height: 13px; transform: translate(-50%,-50%); pointer-events: none; border: 1px solid #fff; outline: 1px solid #222; border-radius: 50%; box-sizing: border-box; }
+
+
+.press-process-plates[hidden] { display: none; }
+.press-plate-overlap { min-width: 0; }
+.press-plate-overlap select { max-width: 100%; }
+.press-plate-overlap p { overflow-wrap: anywhere; }
+.press-overlap-legend { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin: .4rem 0; color: #202b38; background: #fff; padding: .4rem; border-radius: .2rem; font-variant-numeric: tabular-nums; }
+.press-overlap-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.press-overlap-legend i { width: .9rem; height: .9rem; border: 1px solid #637083; flex: 0 0 auto; }
