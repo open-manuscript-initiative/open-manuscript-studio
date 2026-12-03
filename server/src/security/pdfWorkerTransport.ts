@@ -46,7 +46,7 @@ export async function probePressWorkerCapability(socketPath: string, required: b
       let size = 0;
       response.on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > 128) req.destroy(incompatible());
+        if (size > 128) { const error = incompatible(); reject(error); req.destroy(error); }
         else chunks.push(chunk);
       });
       response.on('aborted', () => reject(new Error('Press worker capability response aborted.')));
@@ -54,10 +54,11 @@ export async function probePressWorkerCapability(socketPath: string, required: b
       response.on('end', () => {
         if (response.statusCode === 404 && !required) resolve(false);
         else if (response.statusCode === 200 && Buffer.concat(chunks).toString('utf8') === PRESS_WORKER_CAPABILITY) resolve(true);
+        else if (response.statusCode === 503) reject(new Error('Press worker capability unavailable.'));
         else reject(incompatible());
       });
     });
-    const timer = setTimeout(() => req.destroy(new Error('Isolated PDF worker timed out.')), 5000);
+    const timer = setTimeout(() => { const error = new Error('Isolated PDF worker timed out.'); reject(error); req.destroy(error); }, 5000);
     req.once('close', () => clearTimeout(timer));
     req.on('error', reject);
     req.end();
@@ -103,6 +104,10 @@ export async function dispatchPdfWorkerTask(
         ...(modernPress ? { 'x-omi-press-capability': PRESS_WORKER_CAPABILITY } : {}),
       },
     }, (response) => {
+      if (modernPress && response.statusCode === 200 && response.headers['x-omi-press-capability'] !== PRESS_WORKER_CAPABILITY) {
+        const error = new PdfWorkerHttpError(409, 'Press worker contract changed during request.');
+        fail(error); req.destroy(error); return;
+      }
       const pieces: Buffer[] = [];
       let total = 0;
       response.on('data', (piece: Buffer) => {
@@ -119,8 +124,6 @@ export async function dispatchPdfWorkerTask(
         const bytes = Buffer.concat(pieces, total);
         if (response.statusCode !== 200) {
           reject(new PdfWorkerHttpError(response.statusCode ?? 502, bytes.toString('utf8', 0, 240)));
-        } else if (modernPress && response.headers['x-omi-press-capability'] !== PRESS_WORKER_CAPABILITY) {
-          reject(new PdfWorkerHttpError(409, 'Press worker contract changed during request.'));
         } else {
           resolve(bytes);
         }
