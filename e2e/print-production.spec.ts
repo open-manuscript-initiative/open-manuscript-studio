@@ -571,7 +571,7 @@ test('local overprint comparison stays bound to its reviewed page and does not c
     page:1,dpi:96,width:2,height:1,pixelCount:2,modifiedGraphicsStates:1,changedPixels:1,
     channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},
     paintTrace:{status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,
-      records:[{path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1}]},
+      records:[{path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1,fillHull:[0.1,0.2,0.4,0.5]}]},
     artifacts:Object.fromEntries(files.map(file=>[file.name,createHash('sha256').update(file.buffer).digest('hex')]))};
   await dialog.getByLabel('Import local overprint comparison files',{exact:true}).setInputFiles([
     ...files.map(file=>({...file,mimeType:'image/png'})),
@@ -582,6 +582,15 @@ test('local overprint comparison stays bound to its reviewed page and does not c
   await comparison.getByText('Paint instruction diagnostics',{exact:true}).click();
   await expect(comparison.getByRole('row').filter({hasText:'3.2'})).toContainText('Vector path');
   await expect(comparison).toContainText('Paints with overprint enabled: 1');
+  await comparison.getByRole('button',{name:'Locate 3.2',exact:true}).click();
+  const hull=comparison.locator('.press-fill-hull-overlay rect');
+  await expect(hull).toHaveAttribute('x','0.1');
+  await expect(hull).toHaveAttribute('y','0.2');
+  await expect(hull).toHaveClass('selected');
+  await comparison.getByRole('button',{name:'Locate 3.2',exact:true}).click();
+  await expect(hull).toHaveCount(0);
+  await comparison.getByRole('checkbox',{name:'Show all available fill hulls',exact:true}).check();
+  await expect(hull).toHaveCount(1);
   await comparison.getByLabel('Comparison view',{exact:true}).selectOption('overprint-changed-mask.png');
   await expect(comparison.getByRole('img',{name:'Changed sample mask',exact:true})).toBeVisible();
   let requests=0;
