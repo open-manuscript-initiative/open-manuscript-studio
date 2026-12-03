@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { installMockStudioApi } from './support/mockStudioApi';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 const institutionId = 'c0d04160-754a-4bf1-9c2e-6fa8a95c521d';
 const membershipId = 'a56d38c2-b9ac-4f82-b29a-f8d5fa66a77c';
@@ -7,7 +7,7 @@ const institution = { id: institutionId, name: 'Synthetic University', rorId: nu
 
 for (const role of ['OWNER', 'ADMIN'] as const) {
   test(`central ${role} subscription administration boundary`, async ({ page }) => {
-    await installMockStudioApi(page, { authenticated: true });
+    await installMockStudioApi(page);
     let enabled = false;
     let subscription: { planCode: string; status: string; startsAt: string; endsAt: string } | null = null;
     const writes: string[] = [];
@@ -38,7 +38,8 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
       }
       return route.fallback();
     });
-    await page.goto('/');
+    await signInToStudio(page);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
     await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
     const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
     await menu.getByRole('button', { name: 'Account', exact: true }).click();
