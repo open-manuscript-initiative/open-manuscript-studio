@@ -14,10 +14,19 @@ SPEC.loader.exec_module(proof)
 PROFILE = pathlib.Path("/usr/share/color/icc/ghostscript/default_cmyk.icc")
 
 
-def specimen(path, icc):
+def specimen(path, icc, spot=False):
     with pikepdf.Pdf.new() as pdf:
         page = pdf.add_blank_page(page_size=(144, 144))
         page.obj["/Contents"] = pdf.make_stream(b"1 0 0 0 k 0 0 72 144 re f\n0 1 1 1 k 72 0 72 144 re f\n")
+        if spot:
+            page.obj["/Resources"] = pikepdf.Dictionary({"/ColorSpace": pikepdf.Dictionary({
+                "/CS1": pikepdf.Array([pikepdf.Name("/Separation"), pikepdf.Name("/OMI Red"),
+                    pikepdf.Name("/DeviceCMYK"), pikepdf.Dictionary({
+                        "/FunctionType": 2, "/Domain": [0, 1], "/C0": [0, 0, 0, 0],
+                        "/C1": [0, 1, 1, 0], "/N": 1,
+                    })])
+            })})
+            page.obj["/Contents"] = pdf.make_stream(b"/CS1 cs 1 scn 0 0 72 144 re f\n")
         profile = pdf.make_stream(icc)
         profile["/N"] = 4
         pdf.Root["/OutputIntents"] = pikepdf.Array([pikepdf.Dictionary({
@@ -28,6 +37,34 @@ def specimen(path, icc):
 
 
 class ProofTests(unittest.TestCase):
+    def test_spot_output_identity_and_budget(self):
+        self.assertEqual(proof.spot_outputs({"page(OMI Red).tif"}), [
+            ("page(OMI Red).tif", {"name": "OMI Red", "artifact": "spot-01.png"})
+        ])
+        for invalid in [{"page(../bad).tif"}, {"page( cyan).tif"}, {"page(All).tif"},
+                        {"page(Red).tif", "page(red).tif"},
+                        {f"page(Spot {i}).tif" for i in range(9)}]:
+            with self.assertRaises(ValueError):
+                proof.spot_outputs(invalid)
+
+    def test_actual_spot_separation(self):
+        icc = PROFILE.read_bytes()
+        with tempfile.TemporaryDirectory() as root:
+            directory = pathlib.Path(root)
+            pdf, out = directory / "spot.pdf", directory / "proof"
+            specimen(pdf, icc, spot=True)
+            report = proof.run_proof(pdf, out, 1, proof.sha(pdf.read_bytes()), proof.sha(icc), 1, 250)
+            self.assertEqual(report["protocol"], "omi-press-proof-pilot/2")
+            self.assertEqual(report["spotPlates"], [{"name": "OMI Red", "artifact": "spot-01.png"}])
+            self.assertEqual(report["additionalSeparationCount"], 1)
+            self.assertEqual(report["processTacMaximumPercent"], 0)
+            self.assertEqual(report["rgbProof"], "not-run-spot-inks")
+            with Image.open(out / "spot-01.png") as plate:
+                self.assertEqual(plate.getpixel((40,60)), 0)
+                self.assertEqual(plate.getpixel((150,60)), 255)
+            self.assertEqual(report["artifacts"]["spot-01.png"], proof.sha((out / "spot-01.png").read_bytes()))
+            self.assertFalse((out / "icc-relative.png").exists())
+
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
                   (bytes([0,255]), bytes([255,0]), bytes([255,0]), bytes([255,0]))]
