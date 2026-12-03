@@ -927,6 +927,73 @@ def run_source_gamut_map(source, output, page, source_hash, icc_hash):
         return report
 
 
+def validated_monitor_profile(data):
+    # Display-class RGB profile, not a device link or arbitrary input/output profile.
+    if (not 132 <= len(data) <= MAX_ICC or int.from_bytes(data[:4],"big") != len(data)
+            or data[12:20] != b"mntrRGB " or data[20:24] not in (b"XYZ ",b"Lab ")
+            or data[36:40] != b"acsp"):
+        raise ValueError("Unsupported monitor ICC")
+    count=int.from_bytes(data[128:132],"big")
+    if not 1 <= count <= 1024 or 132+12*count > len(data):
+        raise ValueError("Invalid ICC tag table")
+    for pos in range(132,132+12*count,12):
+        start=int.from_bytes(data[pos+4:pos+8],"big")
+        size=int.from_bytes(data[pos+8:pos+12],"big")
+        if start%4 or start<132+12*count or size<8 or start+size>len(data):
+            raise ValueError("Invalid ICC tag extent")
+    return ImageCms.getOpenProfile(io.BytesIO(data))
+
+
+def run_monitor_proof(source, output, page, pdf_hash, icc_hash, spot_count, monitor_path, monitor_hash):
+    """Offline ICC-tagged proof, NOT direct device drive or display calibration."""
+    if output.exists() or output.is_symlink() or spot_count != 0:
+        raise ValueError("Monitor proof requires a new output and process-only PDF")
+    monitor=read_bounded(monitor_path,MAX_ICC)
+    if sha(monitor)!=monitor_hash:
+        raise ValueError("Monitor ICC digest mismatch")
+    display=validated_monitor_profile(monitor)
+    data=read_bounded(source,MAX_PDF)
+    if sha(data)!=pdf_hash or not data.startswith(b"%PDF-"):
+        raise ValueError("Reviewed PDF digest mismatch")
+    with tempfile.TemporaryDirectory(prefix=".omi-monitor-",dir=output.parent) as temp:
+        directory=Path(temp)
+        pdf=directory/"input.pdf"
+        pdf.write_bytes(data)
+        icc=embedded_profile_and_size(pdf,page)
+        if sha(icc)!=icc_hash:
+            raise ValueError("Reviewed ICC digest mismatch")
+        (directory/"output.icc").write_bytes(icc)
+        version=render_separations(directory,page)
+        expected={"page.tif",*(f"page({plate}).tif" for plate in PLATES)}
+        if {p.name for p in directory.glob("*.tif")}!=expected:
+            raise ValueError("Unsupported spot or missing process plate")
+        planes=[]
+        for plate in PLATES:
+            planes.append(load_plate(directory/f"page({plate}).tif",planes[0].size if planes else None))
+        cmyk=Image.merge("CMYK",tuple(ImageOps.invert(plane) for plane in planes))
+        printer=ImageCms.getOpenProfile(io.BytesIO(icc))
+        result=directory/"result"
+        result.mkdir(mode=0o700)
+        for label,intent in (("relative",ImageCms.Intent.RELATIVE_COLORIMETRIC),("absolute",ImageCms.Intent.ABSOLUTE_COLORIMETRIC)):
+            # Use explicit profile transform and embed its exact destination ICC.
+            transform=ImageCms.buildTransformFromOpenProfiles(printer,display,"CMYK","RGB",renderingIntent=intent)
+            rgb=ImageCms.applyTransform(cmyk,transform)
+            rgb.save(result/f"monitor-{label}.png",icc_profile=monitor)
+        artifacts=sorted(result.iterdir())
+        if sum(p.stat().st_size for p in artifacts)>MAX_BUNDLE_BYTES-65536:
+            raise ValueError("Monitor proof output exceeds budget")
+        report={"protocol":"omi-monitor-proof/1","scope":"icc-tagged-monitor-rgb-advisory",
+                "pdfSha256":pdf_hash,"iccSha256":icc_hash,"monitorIccSha256":monitor_hash,
+                "page":page,"dpi":DPI,"width":cmyk.width,"height":cmyk.height,
+                "ghostscript":version,"pillowLittleCms":str(ImageCms.core.littlecms_version),
+                "artifacts":{p.name:sha(read_bounded(p,MAX_ARTIFACT_BYTES)) for p in artifacts}}
+        if sha(read_bounded(source,MAX_PDF))!=pdf_hash or sha(read_bounded(monitor_path,MAX_ICC))!=monitor_hash:
+            raise ValueError("Input changed during monitor proof")
+        (result/"monitor-report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+        result.rename(output)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pdf", type=Path)
@@ -940,13 +1007,23 @@ def main():
     modes.add_argument("--compare-overprint", action="store_true", help="Offline two-pass process-only ExtGState comparison")
     modes.add_argument("--source-gamut", action="store_true", help="Internal preconversion RGB palette gamut check")
     modes.add_argument("--source-gamut-map", action="store_true", help="Internal source composite RGB page gamut map")
+    modes.add_argument("--monitor-proof", action="store_true", help="Offline ICC-tagged monitor proof")
+    parser.add_argument("--monitor-icc", type=Path)
+    parser.add_argument("--monitor-icc-sha256")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("Use a dedicated unprivileged sandbox account, never root")
     if not all(re.fullmatch(r"[a-f0-9]{64}", v) for v in (args.pdf_sha256, args.icc_sha256)):
         parser.error("Expected lowercase SHA-256 digests")
+    if args.monitor_proof:
+        if not args.monitor_icc or not re.fullmatch(r"[a-f0-9]{64}",args.monitor_icc_sha256 or ""):
+            parser.error("Monitor profile and SHA-256 required")
+    elif args.monitor_icc is not None or args.monitor_icc_sha256 is not None:
+        parser.error("Monitor options require --monitor-proof")
     try:
-        if args.source_gamut_map:
+        if args.monitor_proof:
+            run_monitor_proof(args.pdf,args.output,args.page,args.pdf_sha256,args.icc_sha256,args.spot_count,args.monitor_icc,args.monitor_icc_sha256)
+        elif args.source_gamut_map:
             run_source_gamut_map(args.pdf,args.output,args.page,args.pdf_sha256,args.icc_sha256)
         elif args.source_gamut:
             run_source_gamut(args.pdf, args.output, args.pdf_sha256, args.icc_sha256)
@@ -955,6 +1032,9 @@ def main():
             operation(args.pdf, args.output, args.page, args.pdf_sha256, args.icc_sha256, args.spot_count, args.tac_limit)
     except Exception:
         parser.exit(1, "Proof pilot failed; no approved proof output. Check the operator inputs and isolated renderer.\n")
+    if args.monitor_proof:
+        print("Advisory ICC-tagged monitor proof completed.")
+        return
     if args.source_gamut_map:
         print("Advisory source page gamut map completed.")
         return
