@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { composeProcessPlates, decodeProcessPlate, loadProcessSamples, proofPixelAt, sampleProcessInk } from '../src/services/pressProcessSamples.ts';
-import { PRESS_PROOF_PLATES, type ImportedPressProof } from '../src/services/pressProofImport.ts';
+import { composeProcessPlates, decodeProcessPlate, loadProcessSamples, loadSpotSamples, proofPixelAt, sampleProcessInk, sampleSpotInk } from '../src/services/pressProcessSamples.ts';
+import { PRESS_PROOF_PLATES, type ImportedPressProof, type ProofImageName } from '../src/services/pressProofImport.ts';
 
 function chunk(name:string, data:Uint8Array) {
   const block=Buffer.alloc(12+data.length);
@@ -66,4 +66,24 @@ test('coordinate mapping respects actual raster position at arbitrary display zo
   assert.equal(proofPixelAt(340,50,rect,3,2),null);
   assert.equal(proofPixelAt(39,50,rect,3,2),null);
   assert.equal(proofPixelAt(40,50,{...rect,width:0},3,2),null);
+});
+
+
+test('named spot readings are independent of CMYK and missing or corrupt evidence stays unknown',async()=>{
+  const images=new Map<ProofImageName,Blob>(PRESS_PROOF_PLATES.map((name,i)=>[name,png(2,1,Uint8Array.from([0,i===0?0:255,i===0?255:0]))]));
+  images.set('spot-01.png',png(2,1,Uint8Array.from([0,255,0])));
+  images.set('spot-02.png',png(2,1,Uint8Array.from([0,127,255])));
+  images.set('spot-03.png',new Blob(['not a PNG']));
+  const proof:ImportedPressProof={page:1,width:2,height:1,dpi:96,processTacMaximumPercent:300,processTacThresholdPercent:250,pixelsAboveThreshold:1,pixelCount:2,images,rgbProof:'not-run-spot-inks',
+    additionalSeparationCount:4,spotPlates:[{name:'Red',artifact:'spot-01.png'},{name:'Blue',artifact:'spot-02.png'},
+      {name:'Corrupt',artifact:'spot-03.png'},{name:'Unavailable',artifact:'spot-04.png'}]};
+  const process=await loadProcessSamples(proof), spots=await loadSpotSamples(proof);
+  assert.deepEqual(sampleSpotInk(spots,0,0)?.map(p=>p.percent),[0,128*100/255,null,null]);
+  assert.deepEqual(sampleSpotInk(spots,1,0)?.map(p=>p.percent),[100,0,null,null]);
+  assert.equal(sampleProcessInk(process,1,0)?.tac,300);
+  await composeProcessPlates(process,[false,false,false,false]);
+  assert.equal(sampleSpotInk(spots,1,0)?.[0]?.percent,100);
+  assert.equal(sampleSpotInk(spots,2,0),null);
+  const controller=new AbortController(); controller.abort();
+  await assert.rejects(loadSpotSamples(proof,controller.signal),{name:'AbortError'});
 });
