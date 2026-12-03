@@ -81,6 +81,14 @@ const en = {
   paintTraceLocation: "Location",
   paintTraceLocate: "Locate",
   paintTraceNoLocation: "Unavailable",
+  gamutTitle: "Source RGB gamut warning",
+  gamutScope: "LittleCMS relative-colorimetric gamut alarms for unmapped explicit RGB declarations, interpreted as sRGB. This is a source palette check, not a pixel map or a guarantee of printable color; images, other color spaces and mapped inks are outside its scope.",
+  gamutUnavailable: "Gamut check not available",
+  gamutAlarm: "Gamut alarm",
+  gamutNoAlarm: "No alarm",
+  gamutSkipped: "Skipped RGB declarations",
+  gamutDeclarations: "Declarations",
+  gamutNoColors: "No eligible RGB declarations",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -166,6 +174,14 @@ const hu: Copy = {
   paintTraceLocation: "Hely",
   paintTraceLocate: "Megjelölés",
   paintTraceNoLocation: "Nem érhető el",
+  gamutTitle: "Forrás RGB-színtartomány figyelmeztetés",
+  gamutScope: "LittleCMS relatív kolorimetrikus színtartomány-riasztás a nem felülírt explicit RGB-deklarációkra, sRGB-feltételezéssel. Ez forráspaletta-ellenőrzés, nem képponttérkép vagy nyomtathatósági garancia; a képek, más színterek és átirányított festékek nem tartoznak a vizsgálatba.",
+  gamutUnavailable: "A színtartomány-ellenőrzés nem érhető el",
+  gamutAlarm: "Színtartomány-riasztás",
+  gamutNoAlarm: "Nincs riasztás",
+  gamutSkipped: "Kihagyott RGB-deklarációk",
+  gamutDeclarations: "Deklarációk",
+  gamutNoColors: "Nincs vizsgálható RGB-deklaráció",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -250,5 +266,13 @@ const de: Copy = {
   paintTraceLocation: "Position",
   paintTraceLocate: "Markieren",
   paintTraceNoLocation: "Nicht verfügbar",
+  gamutTitle: "RGB-Quellfarbraumwarnung",
+  gamutScope: "LittleCMS-Gamutwarnungen mit relativ farbmetrischem Intent für nicht umgesetzte explizite RGB-Deklarationen unter sRGB-Annahme. Quellpalettenprüfung, keine Pixelkarte oder Druckbarkeitsgarantie; Bilder, andere Farbräume und umgesetzte Druckfarben sind ausgenommen.",
+  gamutUnavailable: "Farbraumprüfung nicht verfügbar",
+  gamutAlarm: "Farbraumwarnung",
+  gamutNoAlarm: "Keine Warnung",
+  gamutSkipped: "Übersprungene RGB-Deklarationen",
+  gamutDeclarations: "Deklarationen",
+  gamutNoColors: "Keine geeigneten RGB-Deklarationen",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
