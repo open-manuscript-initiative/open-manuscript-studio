@@ -1,5 +1,11 @@
 const en = {
   title: 'Color separations and ICC proof', importHelp: 'Select all PNG files and proof-report.json from one locally generated operator proof folder. No files are uploaded. Only one proof page is retained.',
+  generate: "Generate proof for this page",
+  threshold: "Process TAC threshold (%)",
+  autoHelp: "Generates an advisory proof from the reviewed PDF on the isolated server, not a new export. Choose a printer threshold. The feature must be enabled by the administrator.",
+  autoFailed: "Automatic proof failed or is unavailable. The normal PDF and local import remain usable.",
+  tooLarge: "Automatic proof supports PDFs up to 32 MiB. Use local import for larger supported files.",
+  cancel: "Cancel proof request",
   importFiles: 'Import local proof files', loading: 'Checking proof files and hashes…', invalid: 'The proof files are invalid, incomplete or do not match this reviewed PDF and ICC profile.',
   clear: 'Remove imported proof', otherPage: 'Imported proof is for page {page}. Navigate there to view it.',
   view: 'Proof view', pdf: 'Normal PDF view', cyan: 'Cyan plate', magenta: 'Magenta plate', yellow: 'Yellow plate', black: 'Black plate',
@@ -11,6 +17,12 @@ const en = {
 type Copy = typeof en;
 const hu: Copy = {
   title: 'Színkivonatok és ICC-próbanézet', importHelp: 'Válaszd ki egy helyben előállított operátori próbacsomag összes PNG-fájlját és a proof-report.json fájlt. Nincs feltöltés. Egyszerre egy oldal próbacsomagja marad meg.',
+  generate: "Próbanézet készítése ehhez az oldalhoz",
+  threshold: "Processzfesték-terhelési határérték (%)",
+  autoHelp: "A már ellenőrzött PDF-ből készül tájékoztató próbanézet az izolált szerveren, nem új export. Add meg a nyomdai határértéket. A rendszergazdának engedélyeznie kell a funkciót.",
+  autoFailed: "Az automatikus próbanézet sikertelen vagy nem érhető el. A normál PDF-nézet és a helyi import továbbra is használható.",
+  tooLarge: "Az automatikus próbanézet legfeljebb 32 MiB-os PDF-et támogat. Nagyobb támogatott fájlokhoz használd a helyi importot.",
+  cancel: "Próbafuttatás megszakítása",
   importFiles: 'Helyi próbafájlok beolvasása', loading: 'Próbafájlok és ellenőrzőösszegek vizsgálata…', invalid: 'A próbafájlok hibásak, hiányosak, vagy nem ehhez az ellenőrzött PDF-hez és ICC-profilhoz tartoznak.',
   clear: 'Beolvasott próbacsomag eltávolítása', otherPage: 'A beolvasott próbacsomag a(z) {page}. oldalhoz tartozik. A megtekintéshez lépj arra az oldalra.',
   view: 'Próbanézet', pdf: 'Normál PDF-nézet', cyan: 'Ciánlemez', magenta: 'Bíborlemez', yellow: 'Sárgalemez', black: 'Feketelemez',
@@ -21,6 +33,12 @@ const hu: Copy = {
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
+  generate: "Proof für diese Seite erzeugen",
+  threshold: "Grenzwert für Prozessfarbauftrag (%)",
+  autoHelp: "Erzeugt einen unverbindlichen Proof aus der geprüften PDF auf dem isolierten Server, keinen neuen Export. Druckereigrenzwert wählen. Der Administrator muss die Funktion aktivieren.",
+  autoFailed: "Automatischer Proof fehlgeschlagen oder nicht verfügbar. Normale PDF-Ansicht und lokaler Import bleiben nutzbar.",
+  tooLarge: "Automatischer Proof unterstützt PDF-Dateien bis 32 MiB. Für größere unterstützte Dateien den lokalen Import verwenden.",
+  cancel: "Proof-Anfrage abbrechen",
   importFiles: 'Lokale Proof-Dateien importieren', loading: 'Proof-Dateien und Prüfsummen werden geprüft…', invalid: 'Proof-Dateien ungültig, unvollständig oder nicht passend zur geprüften PDF und zum ICC-Profil.',
   clear: 'Importierten Proof entfernen', otherPage: 'Der importierte Proof gehört zu Seite {page}. Zur Anzeige dorthin wechseln.',
   view: 'Proof-Ansicht', pdf: 'Normale PDF-Ansicht', cyan: 'Cyan-Auszug', magenta: 'Magenta-Auszug', yellow: 'Gelb-Auszug', black: 'Schwarz-Auszug',
