@@ -563,3 +563,62 @@ journalctl -u omi-pdf-worker.service -n 50 --no-pager
 Look for validation-policy, partial-preflight or independent-validation failure
 stages. Do not change the required policy to bypass a failure. The helper's
 `--self-test` uses synthetic evidence only and contacts no service.
+
+
+### Single-page separation and ICC proof pilot
+
+This operator-only pilot is not yet a Studio UI or worker endpoint. It reads
+the exact reviewed press PDF and its single embedded CMYK printer OutputIntent,
+verifies both SHA-256 digests, and renders one physical PDF page at 96 DPI
+with Ghostscript 10's tiffsep device. Four actual eight-bit process-plate
+rasters are retained as grayscale PNG (black = solid ink, white = no ink).
+The sampled process TAC map sums inverted CMYK plate values (0–400%);
+its grayscale value 0 denotes 0% and 255 denotes 400%. A separate binary
+mask marks samples strictly above the operator-supplied TAC threshold.
+The MediaBox includes printer marks, which can legitimately produce high TAC.
+
+For a reviewed document with no reported or additionally rendered spot plates,
+Little CMS transforms the assembled CMYK process raster to tagged sRGB
+using relative and absolute colorimetric intents. The absolute rendering
+can illustrate the profile's media-white effect; neither is calibrated
+monitor proofing or a certified contract proof. With spot inks, RGB output
+is deliberately suppressed. Additional spot separation count is recorded
+without exporting spot names or individual spot plates. The process TAC
+does not include spot coverage. This is diagnostic rasterization, not
+production RIP, trapping, screening, a gamut-warning test, or validation
+of PDF/X. No sampled pixel maximum proves that a finer resolution would
+have the same maximum.
+
+Use only reviewed PDF files on a disposable, unprivileged, offline test
+environment with an OS sandbox, private working/output directory and disk
+and memory quotas; never run the helper as root, the API user or a
+privileged live-worker helper. Use the existing pinned preflight Python
+environment and a security-maintained Ghostscript 10. The script does not
+install software, update services, modify the PDF or expose an HTTP endpoint.
+The PDF parser and rasterizer must remain inside the sandbox. Subprocess
+CPU/address-space/file-size limits and a timeout are additional safeguards,
+not a substitute for OS isolation. Single page, 64 MiB input, four million
+pixels and bounded profile size are enforced.
+
+From a reviewed checkout in that environment, substitute the digests and
+document spot count from the reviewed print-report.json; use a new output
+directory under your private working directory:
+
+    /opt/omi-print/preflight/venv/bin/python -I scripts/press-separation-proof.py \
+      publication.pdf proof-page-1 --page 1 \
+      --pdf-sha256 <reviewed-pdf-sha256> \
+      --icc-sha256 <reviewed-icc-sha256> \
+      --spot-count 0 --tac-limit 300
+
+The example threshold and zero spot count are not defaults or universal
+printer recommendations. Use the actual printer threshold and report
+values. Output includes cyan.png, magenta.png, yellow.png, black.png,
+process-tac.png, process-over-limit.png, optional icc-relative.png and
+icc-absolute.png, and proof-report.json containing hashes of the images.
+Failed checks do not publish a completed proof directory. This is separate
+from the press preview and delivery workflow; do not attach the files as
+official production proofs. The synthetic CI fixture checks actual process
+plates, expected 100%/300% regions, hash mismatches and spot suppression.
+Live service integration, direct spot plates, selected-plate composites,
+gamut warning, calibrated display profiles and full production acceptance
+remain future work.
