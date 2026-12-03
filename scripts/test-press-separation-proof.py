@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic proof evidence; no manuscript or live worker is contacted."""
 import importlib.util
+import base64
 import json
 import io
 import zlib
@@ -285,6 +286,39 @@ class ProofTests(unittest.TestCase):
                 resources["/ColorSpace"]=pikepdf.Dictionary({"/DefaultRGB":pikepdf.Array([pikepdf.Name("/ICCBased"),pdf.pages[0].obj["/Resources"]["/XObject"]["/B"]["/ColorSpace"][1]])})
                 with self.assertRaises(ValueError):
                     proof.image_rgb_samples(resources["/XObject"]["/A"],resources)
+
+    def test_source_page_map_classifies_all_raster_pixels_and_preserves_input(self):
+        icc=PROFILE.read_bytes()
+        with tempfile.TemporaryDirectory() as root:
+            directory=pathlib.Path(root)
+            source=directory/"input.pdf"
+            with pikepdf.Pdf.new() as pdf:
+                page=pdf.add_blank_page(page_size=(144,144))
+                page.obj["/Contents"]=pdf.make_stream(
+                    b"1 0 0 rg 0 0 72 144 re f 0.5 0.5 0.5 rg 72 0 72 144 re f")
+                pdf.save(source)
+            (directory/"output.icc").write_bytes(icc)
+            digest=proof.sha(source.read_bytes())
+            output=directory/"map.json"
+            with self.assertRaises(ValueError):
+                proof.run_source_gamut_map(source,output,1,"0"*64,proof.sha(icc))
+            with self.assertRaises(ValueError):
+                proof.run_source_gamut_map(source,output,2,digest,proof.sha(icc))
+            self.assertFalse(output.exists())
+            report=proof.run_source_gamut_map(source,output,1,digest,proof.sha(icc))
+            bundle=json.loads(output.read_text())
+            self.assertEqual(report,bundle["report"])
+            self.assertEqual((report["width"],report["height"],report["dpi"]),(72,72,36))
+            self.assertEqual(report["alarmPixels"],72*36)
+            rgb=base64.b64decode(bundle["preview"]["rgbBase64"])
+            mask=base64.b64decode(bundle["preview"]["maskBase64"])
+            self.assertEqual(proof.sha(rgb),report["rgbSha256"])
+            self.assertEqual(proof.sha(mask),report["maskSha256"])
+            for index in range(72*72):
+                self.assertEqual(bool(mask[index//8] & (128>>(index%8))),index%72<36)
+            self.assertEqual(proof.sha(source.read_bytes()),digest)
+            with self.assertRaises(ValueError):
+                proof.run_source_gamut_map(source,output,1,digest,proof.sha(icc))
 
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
