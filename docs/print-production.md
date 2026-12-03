@@ -500,3 +500,66 @@ including the real Ghostscript output, not merely synthetic headers. Reports
 are uploaded as CI artifacts, including available failed reports; the job fails
 if any required generated specimen is missing or fails a partial check. This
 is still not independent full ISO certification or real-issue qualification.
+
+### Live isolated-worker validation smoke
+
+After merging, installing the partial-preflight tools, deploying the matching
+compiled worker modules and restarting the worker during a maintenance window,
+verify the actual systemd service. A successful installer or local Python test
+does not establish that the worker has loaded the environment or can execute the
+checker in its sandbox.
+
+For the initial partial-only configuration, keep existing ICC and renderer
+settings in `/etc/omi-pdf-worker/press.env` and add or update these entries
+without duplicating keys:
+
+```ini
+PRINT_PARTIAL_PREFLIGHT_BIN=/opt/omi-print/preflight/bin/omi-partial-preflight
+PRINT_PDFX_VALIDATION_POLICY=optional
+```
+
+For this partial-only test the full-validator binary must be unset; do not remove
+a previously qualified, required validator to make the smoke test pass. Use the
+appropriate expected policy instead. The installer does not change this file.
+Check the merged compiled module is deployed before restarting. No API .env,
+nginx setting or sandbox relaxation is needed.
+
+From the reviewed checkout run the following under an existing non-root
+authorized socket client account (normally the Studio API service user, with
+access to /run/omi-pdf-worker.sock). Use the actual approved ICC SHA-256 from
+the worker configuration, not a guessed checksum:
+
+```bash
+/opt/plesk/node/24/bin/node scripts/acceptance/press-validation-live-smoke.mjs \
+  --standard=pdfx-4 --condition=fogra51 \
+  --icc-sha256=<approved-64-character-lowercase-hex-digest> --expect-full=not-run
+```
+
+Replace the placeholder before executing. Run one job at a time during a quiet
+maintenance window; the command uses the real production admission slot, does
+not retry and sends only a synthetic one-page document. It does not read or
+change private documents, API credentials or service configuration, and does
+not persist PDF bytes. It checks the PDF, ICC and partial-preflight digests, all
+ten partial groups, worker policy, validator identity and evidence consistency.
+A missing partial report or a legacy report without a policy fails the test.
+The output is a compact JSON receipt with elapsed time, not an ISO certificate.
+
+Repeat with `--standard=pdfx-1a` if that edition is in use. After separately
+qualifying and configuring the licensed full validator, use
+`--expect-full=passed` for optional policy or `--expect-full=required` for
+required policy. The probe always requires a successful partial checker too.
+The full validator remains a separate trust boundary. A synthetic positive
+smoke test does not qualify a vendor profile or replace negative specimens,
+the authenticated UI/package acceptance or printer approval.
+
+If the command fails, inspect the fixed worker stage logs (without sharing
+credentials or the complete environment):
+
+```bash
+systemctl is-active omi-pdf-worker.service omi-pdf-worker.socket
+journalctl -u omi-pdf-worker.service -n 50 --no-pager
+```
+
+Look for validation-policy, partial-preflight or independent-validation failure
+stages. Do not change the required policy to bypass a failure. The helper's
+`--self-test` uses synthetic evidence only and contacts no service.
