@@ -4,6 +4,8 @@ import { isAbsolute } from 'node:path';
 export type PdfWorkerTask = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check' | 'press';
 export const MAX_EPUB_CHECK_BYTES = 32 * 1024 * 1024;
 export const PRESS_WORKER_TIMEOUT_MS = 600_000;
+// Wire contract, not the application release number or a certification claim.
+export const PRESS_WORKER_CAPABILITY = 'press-report/2';
 
 export class PdfWorkerHttpError extends Error {
   constructor(readonly status: number, detail: string) {
@@ -34,6 +36,34 @@ export function configuredPdfWorkerSocket(environment: NodeJS.ProcessEnv = proce
   return path;
 }
 
+/** Legacy 404 is allowed only during an explicitly optional rolling upgrade.
+ * No document, owner identity or configuration is sent in this probe. */
+export async function probePressWorkerCapability(socketPath: string, required: boolean): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const incompatible = () => new PdfWorkerHttpError(409, 'Incompatible press worker contract.');
+    const req = request({ socketPath, path: '/v1/press-capability', method: 'GET', agent: false }, response => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > 128) req.destroy(incompatible());
+        else chunks.push(chunk);
+      });
+      response.on('aborted', () => reject(new Error('Press worker capability response aborted.')));
+      response.on('error', reject);
+      response.on('end', () => {
+        if (response.statusCode === 404 && !required) resolve(false);
+        else if (response.statusCode === 200 && Buffer.concat(chunks).toString('utf8') === PRESS_WORKER_CAPABILITY) resolve(true);
+        else reject(incompatible());
+      });
+    });
+    const timer = setTimeout(() => req.destroy(new Error('Isolated PDF worker timed out.')), 5000);
+    req.once('close', () => clearTimeout(timer));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 export async function dispatchPdfWorkerTask(
   task: PdfWorkerTask,
   input: Uint8Array,
@@ -48,6 +78,12 @@ export async function dispatchPdfWorkerTask(
   }
   if (!/^[A-Za-z0-9:_-]{1,128}$/.test(ownerUserId)) {
     throw new Error('Invalid PDF worker owner identifier.');
+  }
+  let modernPress = false;
+  if (task === 'press') {
+    const policy = process.env.PDF_WORKER_PRESS_CAPABILITY_REQUIRED ?? 'false';
+    if (policy !== 'false' && policy !== 'true') throw new Error('Invalid press worker capability policy.');
+    modernPress = await probePressWorkerCapability(socketPath, policy === 'true');
   }
   return new Promise<Buffer>((resolve, reject) => {
     let completed = false;
@@ -64,6 +100,7 @@ export async function dispatchPdfWorkerTask(
         'content-type': 'application/octet-stream',
         'content-length': String(input.byteLength),
         'x-omi-pdf-user': ownerUserId,
+        ...(modernPress ? { 'x-omi-press-capability': PRESS_WORKER_CAPABILITY } : {}),
       },
     }, (response) => {
       const pieces: Buffer[] = [];
@@ -82,6 +119,8 @@ export async function dispatchPdfWorkerTask(
         const bytes = Buffer.concat(pieces, total);
         if (response.statusCode !== 200) {
           reject(new PdfWorkerHttpError(response.statusCode ?? 502, bytes.toString('utf8', 0, 240)));
+        } else if (modernPress && response.headers['x-omi-press-capability'] !== PRESS_WORKER_CAPABILITY) {
+          reject(new PdfWorkerHttpError(409, 'Press worker contract changed during request.'));
         } else {
           resolve(bytes);
         }
