@@ -45,6 +45,9 @@ const environmentSchema = z.object({
 
   DEPLOYMENT_MODE: z.enum(['personal', 'institutional']).default('personal'),
 
+  // Diagnostics only on explicitly opted-in hosted instances. No enforcement mode.
+  OMI_INSTITUTION_SUBSCRIPTION_SHADOW: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+
   // Explicitly opt in only on central Studio; never enable on institutional clones by default.
   OMI_ANDROID_TEST_SIGNUPS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   OMI_ANDROID_TEST_ORIGIN: z.string().url().default('https://studio.openmanuscript.org'),

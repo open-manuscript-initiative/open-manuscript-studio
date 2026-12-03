@@ -9,6 +9,7 @@ import {
   requireInstitutionRole,
 } from '../services/institutionAccessService.js';
 import { getUserIdForSession } from '../services/authService.js';
+import { annotateInstitutionServiceObservation } from '../services/institutionServiceObservation.js';
 
 export const institutionalProfileRouter = Router();
 
@@ -255,12 +256,13 @@ institutionalProfileRouter.get('/institutions/:institutionId/members', async (re
 
   try {
     const institutionId = z.string().uuid().parse(request.params.institutionId);
-    await requireInstitutionRole(userId, institutionId, ['ADMIN', 'OWNER']);
+    const actor = await requireInstitutionRole(userId, institutionId, ['ADMIN', 'OWNER']);
     const members = await identityPrisma.institutionMembership.findMany({
       where: { institutionId },
       include: { user: true, identity: true },
       orderBy: [{ role: 'desc' }, { createdAt: 'asc' }],
     });
+    await annotateInstitutionServiceObservation(response, { kind: 'member', institutionId: actor.institutionId, membershipId: actor.id, userId });
     response.status(200).json({
       members: members.map((member) => ({
         id: member.id,
@@ -310,6 +312,7 @@ institutionalProfileRouter.patch('/institutions/:institutionId/members/:membersh
       data: { role },
       include: { user: true, identity: true },
     });
+    await annotateInstitutionServiceObservation(response, { kind: 'member', institutionId: actor.institutionId, membershipId: actor.id, userId });
     response.status(200).json({
       member: {
         id: updated.id,
