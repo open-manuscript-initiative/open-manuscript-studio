@@ -77,3 +77,36 @@ test('server binary proof binds requested page and threshold and rejects truncat
   const appended = new Uint8Array(bytes.length + 1); appended.set(bytes);
   await assert.rejects(decodeAutomaticPressProof(appended.buffer, binding, 2, 250));
 });
+
+
+test('v2 spot artifacts are independently hash-bound and use fixed ordered names', async () => {
+  const f = await fixture(1);
+  const bytes = await f.files.find(file => file.name === 'cyan.png')!.arrayBuffer();
+  const spot = new File([bytes], 'spot-01.png', {type:'image/png'});
+  const report = { ...f.report, protocol:'omi-press-proof-pilot/2',
+    additionalSeparationCount:1, spotPlates:[{name:'OMI Red',artifact:'spot-01.png'}],
+    artifacts:{...f.report.artifacts, 'spot-01.png':f.report.artifacts['cyan.png']} };
+  const pack = (overrides = {}) => [...f.files,spot,new File([JSON.stringify({...report,...overrides})],'proof-report.json')];
+  const b = {...binding,spotCount:1};
+  const result = await importPressProof(pack(),b);
+  assert.deepEqual(result.spotPlates,[{name:'OMI Red',artifact:'spot-01.png'}]);
+  assert.equal(result.images.size,7);
+  assert.equal(result.images.has('icc-relative.png'),false);
+  for (const changes of [
+    {spotPlates:[]}, {spotPlates:[{name:'../Red',artifact:'spot-01.png'}]},
+    {spotPlates:[{name:'Cyan',artifact:'spot-01.png'}]},
+    {spotPlates:[{name:'Red',artifact:'../spot-01.png'}]},
+    {spotPlates:[{name:'Red',artifact:'spot-02.png'}]},
+    {protocol:'omi-press-proof-pilot/1'}, {additionalSeparationCount:2},
+  ]) await assert.rejects(importPressProof(pack(changes),b));
+  await assert.rejects(importPressProof(pack({artifacts:{...report.artifacts,'spot-01.png':'0'.repeat(64)}}),b));
+  const parts=[new TextEncoder().encode(JSON.stringify(report))];
+  for(const name of Object.keys(report.artifacts).sort()) {
+    const file=[...f.files,spot].find(item=>item.name===name)!;
+    parts.push(new Uint8Array(await file.arrayBuffer()));
+  }
+  const body=new Uint8Array(parts.reduce((sum,part)=>sum+4+part.byteLength,0)), view=new DataView(body.buffer);
+  let offset=0;
+  for(const part of parts){view.setUint32(offset,part.byteLength);offset+=4;body.set(part,offset);offset+=part.byteLength;}
+  assert.deepEqual((await decodeAutomaticPressProof(body.buffer,b,2,250)).spotPlates,result.spotPlates);
+});
