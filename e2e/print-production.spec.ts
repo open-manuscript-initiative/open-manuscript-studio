@@ -511,6 +511,8 @@ test('local process inspector toggles plate display without changing measured TA
   const reading=inspector.getByTestId('press-process-reading');
   await expect(composite).toHaveAttribute('data-process-ready','true');
   await expect(reading).toContainText('Total process TAC: 300%');
+  const spotReading=inspector.getByTestId('press-spot-reading');
+  await expect(spotReading).toContainText('OMI Red: 0%');
   await expect(reading).toContainText('Above threshold');
   await inspector.getByRole('button',{name:'No plates',exact:true}).click();
   await expect(composite).toHaveAttribute('data-process-ready','true');
@@ -518,6 +520,7 @@ test('local process inspector toggles plate display without changing measured TA
   await expect(reading).toContainText('Total process TAC: 300%');
   await inspector.getByLabel('Sample X coordinate',{exact:true}).fill('0');
   await expect(reading).toContainText('Total process TAC: 100%');
+  await expect(spotReading).toContainText('OMI Red: 100%');
   await expect(reading).toContainText('At or below threshold');
   await inspector.getByRole('button',{name:'All plates',exact:true}).click();
   await expect(composite).toHaveAttribute('data-process-ready','true');
