@@ -242,3 +242,32 @@ or independent validator is invoked. Image resolution, ink coverage, final
 PDF page geometry and PDF/X compliance are not established by this panel.
 The final press export and independent preflight remain required separately
 according to the configured delivery policy.
+
+
+### Raster image estimates
+
+With layout checking enabled, the frame editor inspects referenced original
+local raster resources (PNG, JPEG and WebP) sequentially after a short
+debounce. It reads image headers, not screen renditions or saved nominal
+dimensions. Inline decoding and header parsing are limited to a 1 MiB
+prefix; the asset repository may still load a complete stored byte array.
+No external URL is fetched for inspection. The original source may be
+reported missing even if a preview fallback remains available.
+
+The estimate uses the original pixel axes, the frame's contain geometry and
+the explicit graphic transform. It evaluates both axis orders conservatively
+where orientation metadata is unparsed. It does not measure rendered PDF
+image objects. Text-box composites, Word picture layouts and unrecognized
+formats are not assigned a DPI estimate. SVG is excluded from raster DPI
+checks; this does not verify its content or embedded rasters.
+
+The minimum comes from the saved print production preflight profile's
+minImageAxisDpi, not an unsaved draft or a global 300 DPI assumption.
+Without a configured minimum, DPI comparison is disabled. Known missing
+original local images are still flagged. The current estimate may be
+unavailable while inspection is pending; source changes invalidate earlier
+evidence. The editor-side result is advisory and does not change press
+validation or export gates. Final PDF preflight is required for actual image
+placement DPI, coverage and PDF/X conformance. Continuous body-image
+placement measurement, full decoding/integrity inspection and printer
+rasterization effects are outside this increment.
