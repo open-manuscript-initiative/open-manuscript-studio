@@ -14,6 +14,7 @@ export type InstitutionApiScope =
 export interface CentralAdminContext {
   centralAdmin: boolean;
   role: CentralAdminRole | null;
+  commercialAdminEnabled?: boolean;
 }
 
 export interface CentralInstitution {

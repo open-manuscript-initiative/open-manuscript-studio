@@ -53,6 +53,7 @@ export function AccountPanel() {
   const error = useAuthStore((state) => state.error);
   const [profileView, setProfileView] = useState<ProfileView>('personal');
   const [centralRole, setCentralRole] = useState<CentralAdminRole | null>(null);
+  const [commercialAdminEnabled, setCommercialAdminEnabled] = useState(false);
   const [saved, setSaved] = useState(false);
   const [emailRevision, setEmailRevision] = useState(0);
   const [form, setForm] = useState<AccountFormState>({
@@ -83,9 +84,13 @@ export function AccountPanel() {
       website: user.profile.website ?? '',
       timeZone: user.preferences.timeZone || getSystemTimeZone(),
     });
+    let current = true;
+    setCommercialAdminEnabled(false);
+    setCentralRole(null);
     void getCentralAdminContext()
-      .then((context) => setCentralRole(context.centralAdmin ? context.role : null))
-      .catch(() => setCentralRole(null));
+      .then((context) => { if (current) { setCentralRole(context.centralAdmin ? context.role : null); setCommercialAdminEnabled(context.centralAdmin && context.role === 'OWNER' && context.commercialAdminEnabled === true); } })
+      .catch(() => { if (current) { setCentralRole(null); setCommercialAdminEnabled(false); } });
+    return () => { current = false; };
   }, [user]);
 
   if (!user) return null;
@@ -268,7 +273,7 @@ export function AccountPanel() {
             </div>
           ) : centralRole ? (
             <div className="account-card account-card--central-admin">
-              <CentralAdministrationSettings locale={locale} role={centralRole} />
+              <CentralAdministrationSettings locale={locale} role={centralRole} commercialAdminEnabled={commercialAdminEnabled} />
             </div>
           ) : null}
         </div>

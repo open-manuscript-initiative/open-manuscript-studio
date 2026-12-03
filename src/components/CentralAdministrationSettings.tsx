@@ -38,6 +38,7 @@ import {
 interface CentralAdministrationSettingsProps {
   locale: string;
   role: CentralAdminRole;
+  commercialAdminEnabled?: boolean;
 }
 
 const API_SCOPES: InstitutionApiScope[] = [
@@ -48,7 +49,7 @@ const API_SCOPES: InstitutionApiScope[] = [
   'integrations:write',
 ];
 
-export function CentralAdministrationSettings({ locale, role }: CentralAdministrationSettingsProps) {
+export function CentralAdministrationSettings({ locale, role, commercialAdminEnabled = false }: CentralAdministrationSettingsProps) {
   const labels = localizeCopy(locale, getCentralAdministrationCopy(locale));
   const institutionCopy = getInstitutionalProfilesCopy(locale);
   const [institutions, setInstitutions] = useState<CentralInstitution[]>([]);
@@ -200,7 +201,7 @@ export function CentralAdministrationSettings({ locale, role }: CentralAdministr
         <button className="account-primary" type="submit" disabled={busy}><Plus size={15} aria-hidden="true" /> {labels.create}</button>
       </form>
 
-      {role === 'OWNER' ? <CentralSubscriptionOverview locale={locale} /> : null}
+      {role === 'OWNER' && commercialAdminEnabled ? <CentralSubscriptionOverview locale={locale} /> : null}
       <div className="central-admin-institution-list">
         {institutions.map((institution) => (
           <article className={`central-admin-institution${selectedId === institution.id ? ' central-admin-institution--selected' : ''}`} key={institution.id}>
@@ -221,7 +222,7 @@ export function CentralAdministrationSettings({ locale, role }: CentralAdministr
       {selected ? (
         <div className="central-admin-detail">
           <h3>{selected.name}</h3>
-          {role === 'OWNER' ? <CentralSubscriptionSettings key={selected.id} institution={selected} locale={locale} /> : null}
+          {role === 'OWNER' && commercialAdminEnabled ? <CentralSubscriptionSettings key={selected.id} institution={selected} locale={locale} /> : null}
 
           <section>
             <h4>{labels.admins}</h4>

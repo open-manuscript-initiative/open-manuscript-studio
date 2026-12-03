@@ -52,6 +52,7 @@ const environmentSchema = z.object({
   // Synthetic payments only. The API never contacts a payment provider.
   OMI_PAYMENT_SANDBOX_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   // Opt-in comparison only; private Central Services must run on this host.
+  OMI_CENTRAL_SUBSCRIPTION_ADMIN_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   OMI_CENTRAL_ENTITLEMENT_SHADOW_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   OMI_CENTRAL_ENTITLEMENT_ORIGIN: z.string().default('http://127.0.0.1:3100'),
   OMI_CENTRAL_ENTITLEMENT_DEPLOYMENT_ID: z.string().uuid().optional(),
