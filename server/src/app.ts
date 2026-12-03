@@ -22,6 +22,7 @@ import { authRouter } from './routes/authRoutes.js';
 import { passkeyRouter } from './routes/passkeyRoutes.js';
 import { authorSignatureRouter } from './routes/authorSignatureRoutes.js';
 import { centralAdminRouter } from './routes/centralAdminRoutes.js';
+import { subscriptionRouter } from './routes/subscriptionRoutes.js';
 import { cloudOAuthRouter } from './routes/cloudOAuthRoutes.js';
 import { cloudRouter } from './routes/cloudRoutes.js';
 import { collaborationRouter } from './routes/collaborationRoutes.js';
@@ -144,6 +145,7 @@ app.use('/api/v1/auth', passkeyRouter);
 app.use('/api/auth', passkeyRouter); // Compatibility facade; identical application handlers.
 app.use('/api/auth', authRouter);
 app.use('/api/central-admin', centralAdminRouter);
+app.use('/api/subscriptions', subscriptionRouter);
 app.use('/api/institution-admin', institutionAdminApiRouter);
 const privacyRouter = createPrivacyRouter({
   notice: loadPrivacyNotice(env.OMI_PRIVACY_CONFIG_PATH),

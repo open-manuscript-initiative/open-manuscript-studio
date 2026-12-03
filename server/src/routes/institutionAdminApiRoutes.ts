@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
+import { annotateInstitutionServiceObservation } from '../services/institutionServiceObservation.js';
 import {
   verifyInstitutionApiToken,
   writeAdminAuditEvent,
@@ -45,6 +46,7 @@ institutionAdminApiRouter.get('/v1/members', async (request, response) => {
     orderBy: [{ role: 'desc' }, { createdAt: 'asc' }],
   });
 
+  await annotateInstitutionServiceObservation(response, { kind: 'credential', institutionId: credential.institutionId, credentialId: credential.id, requiredScope: 'members:read' });
   response.status(200).json({
     members: members.map((member) => ({
       id: member.id,
@@ -101,6 +103,7 @@ institutionAdminApiRouter.patch('/v1/members/:membershipId/role', async (request
       ...(request.ip ? { ipAddress: request.ip } : {}),
     });
 
+    await annotateInstitutionServiceObservation(response, { kind: 'credential', institutionId: credential.institutionId, credentialId: credential.id, requiredScope: 'members:write' });
     response.status(200).json({
       member: {
         id: updated.id,

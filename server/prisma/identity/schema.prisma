@@ -97,6 +97,7 @@ model User {
   invitations            UserInvitation[]
   identities             UserIdentity[]
   institutionMemberships InstitutionMembership[]
+  institutionServiceInvitations InstitutionServiceInvitation[]
   centralAdminGrant      CentralAdminGrant?
   oauthStates            OAuthLoginState[]
   passwordResetTokens    PasswordResetToken[]
@@ -322,6 +323,14 @@ model Institution {
   updatedAt      DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
   memberships    InstitutionMembership[]
   apiCredentials InstitutionApiCredential[]
+  subscription InstitutionSubscription?
+  trialStartedAt DateTime? @map("trial_started_at") @db.Timestamptz(6)
+  trialEndsAt DateTime? @map("trial_ends_at") @db.Timestamptz(6)
+  serviceInvitations InstitutionServiceInvitation[]
+  monthlyServiceUsage InstitutionMonthlyServiceUsage[]
+  billingProfile InstitutionBillingProfile?
+  billingDrafts InstitutionBillingDraft[]
+  renewalRequest InstitutionRenewalRequest?
 
   @@index([name])
   @@map("institutions")
@@ -343,6 +352,9 @@ model InstitutionMembership {
   user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   institution        Institution     @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   identity           UserIdentity?   @relation(fields: [identityId], references: [id], onDelete: SetNull)
+  serviceGrant       InstitutionServiceGrant?
+  expiryEmailEnabled Boolean @default(false) @map("expiry_email_enabled")
+  expiryNotices InstitutionExpiryNotice[]
 
   @@unique([userId, institutionId])
   @@index([userId, isDefault])
@@ -418,3 +430,134 @@ model OAuthLoginState {
   @@map("oauth_login_states")
 }
 
+
+
+// Commercial service access is independent of self-declared affiliation and content rights.
+model InstitutionSubscription {
+  institutionId String @id @map("institution_id") @db.Uuid
+  planCode String @map("plan_code") @db.VarChar(32)
+  status String @db.VarChar(32)
+  startsAt DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt DateTime @map("ends_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@map("institution_subscriptions")
+}
+
+model InstitutionServiceGrant {
+  membershipId String @id @map("membership_id") @db.Uuid
+  enabled Boolean @default(false)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  membership InstitutionMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  @@map("institution_service_grants")
+}
+
+model InstitutionServiceInvitation {
+  id String @id @default(uuid()) @db.Uuid
+  institutionId String @map("institution_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  status String @default("pending") @db.VarChar(16)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([institutionId, status, id])
+  @@index([userId, status, id])
+  @@index([expiresAt])
+  @@map("institution_service_invitations")
+}
+
+model InstitutionMonthlyServiceUsage {
+  institutionId String @map("institution_id") @db.Uuid
+  month String @db.VarChar(7)
+  metric String @db.VarChar(40)
+  eligibleCount BigInt @default(0) @map("eligible_count")
+  ineligibleCount BigInt @default(0) @map("ineligible_count")
+  unavailableCount BigInt @default(0) @map("unavailable_count")
+  advisoryLimit Int? @map("advisory_limit")
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@id([institutionId, month, metric])
+  @@map("institution_monthly_service_usage")
+}
+
+model InstitutionBillingProfile {
+  institutionId String @id @map("institution_id") @db.Uuid
+  legalName String @map("legal_name") @db.VarChar(300)
+  billingEmail String @map("billing_email") @db.VarChar(320)
+  countryCode String @map("country_code") @db.VarChar(2)
+  postalCode String @map("postal_code") @db.VarChar(32)
+  city String @db.VarChar(150)
+  addressLine String @map("address_line") @db.VarChar(300)
+  taxIdentifier String? @map("tax_identifier") @db.VarChar(100)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@map("institution_billing_profiles")
+}
+
+model InstitutionBillingDraft {
+  id String @id @default(uuid()) @db.Uuid
+  institutionId String @map("institution_id") @db.Uuid
+  planCode String @map("plan_code") @db.VarChar(32)
+  billingInterval String @map("billing_interval") @db.VarChar(16)
+  periodStart String @map("period_start") @db.VarChar(10)
+  periodEnd String @map("period_end") @db.VarChar(10)
+  currency String @db.VarChar(3)
+  amountMinor Int @map("amount_minor")
+  catalogueVersion String @map("catalogue_version") @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  sandboxPayment InstitutionSandboxPayment?
+  @@unique([institutionId, planCode, billingInterval, periodStart, catalogueVersion], map: "institution_billing_drafts_scope_key")
+  @@index([institutionId, createdAt])
+  @@map("institution_billing_drafts")
+}
+
+model InstitutionSandboxPayment {
+  id String @id @default(uuid()) @db.Uuid
+  draftId String @unique @map("draft_id") @db.Uuid
+  status String @default("pending") @db.VarChar(16)
+  amountMinor Int @map("amount_minor")
+  currency String @db.VarChar(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  draft InstitutionBillingDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  events InstitutionSandboxPaymentEvent[]
+  @@map("institution_sandbox_payments")
+}
+
+model InstitutionSandboxPaymentEvent {
+  id String @id @db.VarChar(100)
+  paymentId String @map("payment_id") @db.Uuid
+  outcome String @db.VarChar(16)
+  fingerprint String @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  payment InstitutionSandboxPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  @@index([paymentId, createdAt])
+  @@map("institution_sandbox_payment_events")
+}
+
+model InstitutionRenewalRequest {
+  institutionId String @id @map("institution_id") @db.Uuid
+  id String @unique @default(uuid()) @db.Uuid
+  planCode String @map("plan_code") @db.VarChar(32)
+  billingInterval String @map("billing_interval") @db.VarChar(16)
+  subscriptionEndsAt DateTime @map("subscription_ends_at") @db.Timestamptz(6)
+  status String @default("pending") @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@map("institution_renewal_requests")
+}
+
+model InstitutionExpiryNotice {
+  membershipId String @map("membership_id") @db.Uuid
+  subscriptionEndsAt DateTime @map("subscription_ends_at") @db.Timestamptz(6)
+  stage String @db.VarChar(16)
+  status String @default("claimed") @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  membership InstitutionMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  @@id([membershipId, subscriptionEndsAt, stage])
+  @@index([createdAt])
+  @@map("institution_expiry_notices")
+}

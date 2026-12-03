@@ -56,3 +56,28 @@ for (const [source, actorMode, label] of [['ojs', 'author', 'Author'], ['omp', '
     await expect(menu.locator('.studio-menu-workflow-role')).toContainText('Profile preference');
   });
 }
+
+
+for (const [role, visible, hidden] of [
+  ['researcher', '[data-modules-navigation]', ''],
+  ['prepress', '', '[data-modules-navigation]'],
+] as const) {
+  test(`${role} workspace focuses existing tools and retains full menu access`, async ({ page }) => {
+    await installMockStudioApi(page, { workflowRole: role });
+    await signInToStudio(page);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
+    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await expect(menu.locator('.studio-menu-workflow-role')).toContainText(role === 'researcher' ? 'Researcher' : 'Prepress specialist');
+    if (visible) await expect(menu.locator(visible)).toBeVisible();
+    if (role === 'researcher') {
+      await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toHaveCount(0);
+    } else {
+      await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toBeVisible();
+      await expect(menu.locator(hidden)).toHaveCount(0);
+    }
+    await menu.getByRole('checkbox', { name: 'Show all tools' }).check();
+    await expect(menu.locator('[data-modules-navigation]')).toBeVisible();
+    await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toBeVisible();
+  });
+}

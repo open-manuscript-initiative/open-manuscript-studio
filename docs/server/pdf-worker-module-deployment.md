@@ -206,3 +206,9 @@ isolation and limits. Retain the staging socket and browser acceptance
 steps above. Physical display verification requires the correct
 monitor profile, controlled viewing conditions and a suitable color
 measurement instrument.
+
+### Production troubleshooting record — 2026-12-03
+
+An operator initially received the generic automatic monitor proof failure despite successful local ICC import. Worker environment flags were confirmed in the running process; the API dotenv configuration contained the same flags and the API was restarted. The optional fixed proof launcher was missing. Installing the reviewed Python helper and launcher into the existing pinned environment restored the unprivileged `--help` check, but the browser still failed. The read-only module comparison then identified four mismatches: `workers/pdfWorkerServer.js`, `services/pressPdf.js`, `services/pressPdfPython.js` and `security/pdfWorkerTransport.js`. Controlled activation of all nine modules reported exact matches and successful render/import smoke, and the next Android browser monitor-proof attempt succeeded.
+
+For this symptom, verify both API and worker flags, check the fixed launcher under the worker identity, and compare the complete worker set before restarting or replacing packages. Use the reviewed root-owned staging/activation procedure above; do not execute mutable checkout scripts as root. The helper's existence and render/import smoke alone are not monitor-proof acceptance. If a failure persists, capture the authenticated endpoint HTTP status and inspect bounded service diagnostics; the current UI can collapse different failures into one message. Keep the existing worker isolation, resource limits and profile allowlist unchanged. The production observation does not establish full PDF/X compliance or physical display calibration. Automatic privileged deployment and finer proof failure diagnostics remain follow-up work.

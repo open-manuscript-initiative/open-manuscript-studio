@@ -1,0 +1,177 @@
+import { expect, test } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+const institutionId = 'c0d04160-754a-4bf1-9c2e-6fa8a95c521d';
+const membershipId = 'a56d38c2-b9ac-4f82-b29a-f8d5fa66a77c';
+const institution = { id: institutionId, name: 'Synthetic University', rorId: null, status: 'ACTIVE', memberCount: 1, apiCredentialCount: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
+
+for (const role of ['OWNER', 'ADMIN'] as const) {
+  test(`central ${role} subscription administration boundary`, async ({ page }) => {
+    await installMockStudioApi(page);
+    let enabled = false;
+    let subscription: { planCode: string; status: string; startsAt: string; endsAt: string } | null = null;
+    let trialStartedAt: string | null = null;
+    let trialEndsAt: string | null = null;
+    const writes: string[] = [];
+    let commercialReads = 0;
+    let monthlyLimit: number | null = null;
+    let billingProfile: Record<string, unknown> | null = null;
+    let billingDraft: Record<string, unknown> | null = null;
+    let billingRequests = 0;
+    await page.route('**/api/central-admin/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const method = req.method();
+      if (path.endsWith('/context')) return route.fulfill({ json: { centralAdmin: true, role } });
+      if (path.endsWith('/institutions')) return route.fulfill({ json: { institutions: [institution] } });
+      if (path.endsWith('/subscription-overview')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { rows: [{ institutionId, name: institution.name, institutionActive: true, planCode: null, subscriptionStatus: null, notice: null, trialUsed: false, renewalPending: false }], nextCursor: null } });
+      }
+      if (path.endsWith('/admins')) return route.fulfill({ json: { admins: [] } });
+      if (path.endsWith('/api-credentials')) return route.fulfill({ json: { credentials: [] } });
+      if (path.endsWith('/audit')) return route.fulfill({ json: { events: [] } });
+      if (path.endsWith('/subscription')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        if (method === 'PUT') { subscription = req.postDataJSON(); writes.push('subscription'); }
+        return route.fulfill({ json: { subscription, trial: { available: !subscription && !trialStartedAt, startedAt: trialStartedAt, endsAt: trialEndsAt, durationDays: 30 } } });
+      }
+      if (path.endsWith('/trial')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        if (subscription || trialStartedAt) return route.fulfill({ status: 409, json: {} });
+        trialStartedAt = '2026-12-03T12:00:00Z';
+        trialEndsAt = '2027-01-02T12:00:00Z';
+        subscription = { planCode: req.postDataJSON().planCode, status: 'trial', startsAt: trialStartedAt, endsAt: trialEndsAt };
+        writes.push('trial');
+        return route.fulfill({ status: 201, json: { subscription } });
+      }
+      if (path.endsWith('/renewal-request')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { request: null } });
+      }
+      if (path.endsWith('/billing')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { mode: 'draft-only', catalogueVersion: 'draft-2026-12-03', currency: 'EUR', catalogue: { journal: { monthly: 2900, yearly: 29000 }, publisher: { monthly: 7900, yearly: 79000 }, institutional: { monthly: 14900, yearly: 149000 } }, profile: billingProfile, drafts: billingDraft ? [billingDraft] : [] } });
+      }
+      if (path.endsWith('/billing/profile')) {
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        if (method === 'DELETE') { billingProfile = null; writes.push('billing-delete'); return route.fulfill({ status: 204 }); }
+        billingProfile = req.postDataJSON();
+        writes.push('billing-profile');
+        return route.fulfill({ json: { profile: billingProfile } });
+      }
+      if (path.endsWith('/billing/drafts')) {
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        expect(req.postDataJSON()).toEqual({ planCode: 'publisher', billingInterval: 'yearly', periodStart: '2027-01-01' });
+        billingRequests++;
+        if (billingDraft) return route.fulfill({ json: { draft: billingDraft } });
+        billingDraft = { ...req.postDataJSON(), id: 'draft-1', periodEnd: '2028-01-01', currency: 'EUR', amountMinor: 79000, catalogueVersion: 'draft-2026-12-03', createdAt: '2026-12-03T00:00:00Z' };
+        writes.push('billing-draft');
+        return route.fulfill({ status: 201, json: { draft: billingDraft } });
+      }
+      if (path.endsWith('/service-usage')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        const month = new URL(req.url()).searchParams.get('month');
+        return route.fulfill({ json: { month, mode: 'advisory', meteringEnabled: true, metrics: [
+          { metric: 'institutional-administration', total: '6', eligible: '2', ineligible: '3', unavailable: '1', limit: monthlyLimit, threshold: monthlyLimit === null ? 'unset' : monthlyLimit < 6 ? 'exceeded' : monthlyLimit === 6 ? 'reached' : 'below' },
+          { metric: 'institutional-api', total: '0', eligible: '0', ineligible: '0', unavailable: '0', limit: null, threshold: 'unset' }
+        ] } });
+      }
+      if (path.endsWith('/service-usage/limit')) {
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        expect(req.postDataJSON().metric).toBe('institutional-administration');
+        monthlyLimit = req.postDataJSON().limit;
+        writes.push(monthlyLimit === null ? 'clear-limit' : 'set-limit');
+        return route.fulfill({ status: 204 });
+      }
+      if (path.endsWith('/service-invitations')) return route.fulfill({ json: { invitations: [], nextCursor: null } });
+      if (path.endsWith('/service-members')) {
+        commercialReads++;
+        return route.fulfill({ json: { members: [{ membershipId, fullName: 'Synthetic Researcher', email: 'researcher@example.test', role: 'MEMBER', accountActive: true, enabled, eligible: enabled && subscription?.status === 'active' }], nextCursor: null } });
+      }
+      if (path.endsWith('/service-grants/' + membershipId)) {
+        enabled = req.postDataJSON().enabled;
+        writes.push(enabled ? 'approve' : 'revoke');
+        return route.fulfill({ json: { grant: { membershipId, enabled } } });
+      }
+      return route.fallback();
+    });
+    await signInToStudio(page);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
+    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await menu.getByRole('button', { name: 'Account', exact: true }).click();
+    await menu.getByRole('tab', { name: /Central administration/i }).click();
+    const panel = menu.getByRole('region', { name: 'Institutional subscription' });
+    if (role === 'ADMIN') {
+      await expect(menu.getByText('Synthetic University', { exact: true }).first()).toBeVisible();
+      await expect(panel).toHaveCount(0);
+      await expect(menu.getByRole('region', { name: 'Subscription overview' })).toHaveCount(0);
+      expect(commercialReads).toBe(0);
+      return;
+    }
+    const overview = menu.getByRole('region', { name: 'Subscription overview' });
+    await expect(overview.getByText('Synthetic University', { exact: true })).toBeVisible();
+    await expect(panel.getByText('No subscription configured.')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeEnabled();
+    await panel.getByLabel('Plan', { exact: true }).selectOption('publisher');
+    page.on('dialog', dialog => void dialog.accept());
+    await panel.getByRole('button', { name: 'Start free trial' }).click();
+    await expect(panel.getByText('Trial already used:', { exact: false })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
+    await panel.getByLabel('Subscription status').selectOption('active');
+    await panel.getByLabel('Starts (UTC)').fill('2026-12-01T00:00');
+    await panel.getByLabel('Ends (UTC)').fill('2027-01-01T00:00');
+    await panel.getByRole('button', { name: 'Save subscription' }).click();
+    await expect(panel.getByText('Change saved and audited.')).toBeVisible();
+    await panel.getByRole('button', { name: 'Reload subscription' }).click();
+    await expect(panel.getByRole('button', { name: 'Start free trial' })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Approve service grant' }).click();
+    await expect(panel.getByRole('button', { name: 'Revoke service grant' })).toBeVisible();
+    await expect(panel.getByText('Grant enabled · Currently eligible')).toBeVisible();
+    await panel.getByRole('button', { name: 'Revoke service grant' }).click();
+    await expect(panel.getByRole('button', { name: 'Approve service grant' })).toBeVisible();
+    const usage = panel.getByRole('region', { name: 'Monthly service usage' });
+    await expect(usage.getByText('Observed requests: 6', { exact: true })).toBeVisible();
+    const adminMetric = usage.getByRole('article').filter({ hasText: 'Institution administration' });
+    await adminMetric.getByLabel('Monthly advisory limit').fill('5');
+    await adminMetric.getByRole('button', { name: 'Save limit' }).click();
+    await expect(adminMetric.getByText('Limit exceeded: 5', { exact: true })).toBeVisible();
+    await adminMetric.getByRole('button', { name: 'Clear limit' }).click();
+    await expect(adminMetric.getByText('No limit', { exact: true })).toBeVisible();
+    await expect(adminMetric.getByText('Observed requests: 6', { exact: true })).toBeVisible();
+    const billing = panel.getByRole('region', { name: 'Billing preparation' });
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeDisabled();
+    await billing.getByLabel('Legal name').fill('Synthetic University');
+    await billing.getByLabel('Billing email').fill('billing@example.test');
+    await billing.getByLabel('Country code (2 letters)').fill('HU');
+    await billing.getByLabel('Postal code').fill('0000');
+    await billing.getByLabel('City', { exact: true }).fill('Synthetic City');
+    await billing.getByLabel('Address', { exact: true }).fill('Synthetic Address');
+    await billing.getByRole('button', { name: 'Save billing profile' }).click();
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeEnabled();
+    await billing.getByLabel('Draft plan').selectOption('publisher');
+    await billing.getByLabel('Billing interval').selectOption('yearly');
+    await billing.getByLabel('Start date (UTC)').fill('2027-01-01');
+    const beforeDraft = subscription;
+    await billing.getByRole('button', { name: 'Create draft estimate' }).click();
+    await expect(billing.getByRole('article')).toHaveCount(1);
+    await expect(billing.getByRole('article').getByText('2027-01-01 — 2028-01-01 (Exclusive end)')).toBeVisible();
+    await billing.getByRole('button', { name: 'Create draft estimate' }).click();
+    await expect(billing.getByRole('article')).toHaveCount(1);
+    await expect.poll(() => billingRequests).toBe(2);
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeEnabled();
+    expect(subscription).toEqual(beforeDraft);
+    await billing.getByRole('button', { name: 'Delete billing profile' }).click();
+    await expect(billing.getByRole('button', { name: 'Create draft estimate' })).toBeDisabled();
+    expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke', 'set-limit', 'clear-limit', 'billing-profile', 'billing-draft', 'billing-delete']);
+  });
+}

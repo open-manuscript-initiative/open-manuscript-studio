@@ -14,6 +14,8 @@ import {
 } from '../i18n/centralAdministrationTranslations';
 import { getInstitutionalProfilesCopy } from '../i18n/institutionalProfilesTranslations';
 import { localizeStudioName } from '../i18n/translate';
+import { CentralSubscriptionSettings } from './CentralSubscriptionSettings';
+import { CentralSubscriptionOverview } from './CentralSubscriptionOverview';
 import {
   addCentralInstitutionAdmin,
   createCentralInstitution,
@@ -198,6 +200,7 @@ export function CentralAdministrationSettings({ locale, role }: CentralAdministr
         <button className="account-primary" type="submit" disabled={busy}><Plus size={15} aria-hidden="true" /> {labels.create}</button>
       </form>
 
+      {role === 'OWNER' ? <CentralSubscriptionOverview locale={locale} /> : null}
       <div className="central-admin-institution-list">
         {institutions.map((institution) => (
           <article className={`central-admin-institution${selectedId === institution.id ? ' central-admin-institution--selected' : ''}`} key={institution.id}>
@@ -218,6 +221,7 @@ export function CentralAdministrationSettings({ locale, role }: CentralAdministr
       {selected ? (
         <div className="central-admin-detail">
           <h3>{selected.name}</h3>
+          {role === 'OWNER' ? <CentralSubscriptionSettings key={selected.id} institution={selected} locale={locale} /> : null}
 
           <section>
             <h4>{labels.admins}</h4>

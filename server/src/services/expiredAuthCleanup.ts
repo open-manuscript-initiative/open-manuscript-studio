@@ -6,6 +6,7 @@ export async function cleanupExpiredAuthentication(apply = false, now = new Date
   const stores = {
     identitySessions: identityPrisma.userSession,
     identityInvitations: identityPrisma.userInvitation,
+    institutionServiceInvitations: identityPrisma.institutionServiceInvitation,
     passwordResetTokens: identityPrisma.passwordResetToken,
     passkeyChallenges: identityPrisma.passkeyChallenge,
     identityOAuthStates: identityPrisma.oAuthLoginState,

@@ -1340,3 +1340,11 @@ again per explicit request; no full document regeneration occurs.
 This is not a calibrated or certified proof. Verify actual large
 document transport, memory use, cleanup and security gates in
 staging before activation.
+
+### Production operator observation — 2026-12-03
+
+Following [#1183](https://github.com/open-manuscript-initiative/open-manuscript-studio/pull/1183), an operator exercised automatic monitor ICC proof in the hosted Studio using Chrome on Android and an eight-page press PDF (page 1). The screenshot shows successful local profile validation and remembered profile, a rendered relative-colorimetric monitor preview, a rendering-intent selector and a profile-embedded PNG download link. The operator confirmed success after remediation. The selected ICC was a standard reference profile, not a measured calibration of that device.
+
+The initial failure was resolved by installing the missing fixed `omi-press-proof` launcher and reviewed Python helper into the existing pinned preflight environment, enabling both proof flags for the API and worker, restarting the API and synchronizing the isolated worker's nine compiled modules (four had drifted). The activation reported 9/9 matching modules and a successful render/import smoke. See [worker deployment](server/pdf-worker-module-deployment.md).
+
+This is operator-reported functional acceptance of one browser workflow, not an independently reproduced test or exact-build release receipt. Absolute-colorimetric visual comparison, downloaded PNG inspection, measured physical display accuracy, representative color-rich and long-document testing, and complete independent PDF/X conformance remain open. The screenshot reports successful structural PDF/X-4 checks and that full independent PDF/X validation was not run. No contract-proof or release approval claim is made.

@@ -63,3 +63,23 @@ test('primary languages label every role and explain document-scoped external ro
     assert.ok(copy.showAll && copy.sources.ojs && copy.sources.omp && copy.hint);
   }
 });
+
+
+test('specialist presets focus real menu tasks without granting permissions', () => {
+  for (const [role, visible, hidden] of [
+    ['researcher', ['modules', 'agents', 'references'], ['publication', 'assignments']],
+    ['bibliographer', ['references', 'lists', 'modules'], ['agents', 'publication-editor']],
+    ['metadata-editor', ['contributors', 'validation', 'integrations'], ['modules', 'publication-editor']],
+    ['publisher', ['editorial-workflow', 'publication-editor', 'signatures'], ['modules', 'translations']],
+    ['prepress', ['publication', 'publication-editor', 'validation'], ['agents', 'editorial-workflow']],
+  ] as const) {
+    assert.equal(normalizeWorkflowRole(role), role);
+    for (const task of visible) assert.equal(isWorkflowTaskVisible(role, task), true, role + ':' + task);
+    for (const task of hidden) {
+      assert.equal(isWorkflowTaskVisible(role, task), false, role + ':' + task);
+      assert.equal(isWorkflowTaskVisible(role, task, true), true);
+    }
+    assert.equal(workflowContextFromHandoff('article', 'ojs', role), null);
+    assert.equal(resolveWorkflowRole(role, workflowContextFromHandoff('article', 'omp', 'author'), 'article').role, 'author');
+  }
+});

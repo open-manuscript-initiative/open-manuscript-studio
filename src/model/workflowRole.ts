@@ -1,12 +1,12 @@
 /** A presentation preference, never a permission or institutional role. */
-export const workflowRoles = ['general', 'author', 'editor', 'reviewer', 'translator', 'copyeditor', 'layout-editor'] as const;
+export const workflowRoles = ['general', 'author', 'editor', 'reviewer', 'translator', 'copyeditor', 'layout-editor', 'researcher', 'bibliographer', 'metadata-editor', 'publisher', 'prepress'] as const;
 export type WorkflowRole = typeof workflowRoles[number];
-export type WorkflowTask = 'document' | 'manuscript' | 'contributors' | 'translations' | 'notes' | 'references' | 'history' | 'validation' | 'editorial-workflow' | 'assignments' | 'signatures' | 'publication-editor' | 'publication' | 'tools' | 'settings';
+export type WorkflowTask = 'document' | 'manuscript' | 'contributors' | 'translations' | 'notes' | 'references' | 'history' | 'validation' | 'editorial-workflow' | 'assignments' | 'signatures' | 'publication-editor' | 'publication' | 'tools' | 'settings' | 'lists' | 'modules' | 'agents' | 'integrations';
 
 export interface ExternalWorkflowContext {
   manuscriptId: string;
   source: 'ojs' | 'omp';
-  role: Exclude<WorkflowRole, 'general'>;
+  role: 'author' | 'editor' | 'reviewer';
 }
 
 export function normalizeWorkflowRole(value: unknown): WorkflowRole {
@@ -41,8 +41,18 @@ const roleTasks: Record<Exclude<WorkflowRole, 'general'>, readonly WorkflowTask[
   translator: ['document', 'translations', 'notes', 'references', 'history'],
   copyeditor: ['document', 'manuscript', 'notes', 'references', 'history', 'validation', 'editorial-workflow'],
   'layout-editor': ['document', 'publication-editor', 'publication', 'validation', 'history'],
+  researcher: ['document', 'manuscript', 'notes', 'references', 'lists', 'modules', 'agents', 'integrations', 'history', 'validation'],
+  bibliographer: ['document', 'manuscript', 'notes', 'references', 'lists', 'modules', 'integrations', 'validation', 'history'],
+  'metadata-editor': ['document', 'manuscript', 'contributors', 'references', 'lists', 'validation', 'publication', 'integrations', 'history'],
+  publisher: ['document', 'manuscript', 'contributors', 'editorial-workflow', 'assignments', 'publication-editor', 'publication', 'validation', 'signatures', 'integrations', 'history'],
+  prepress: ['document', 'publication-editor', 'publication', 'validation', 'history'],
 };
 
 export function isWorkflowTaskVisible(role: WorkflowRole, task: WorkflowTask, showAll = false): boolean {
-  return showAll || role === 'general' || task === 'settings' || task === 'tools' || roleTasks[role].includes(task);
+  if (showAll || role === 'general' || task === 'settings' || task === 'tools') return true;
+  // Preserve the existing supplementary navigation of the original presets.
+  // The new specialist presets opt into individual supplementary tools.
+  if (['author', 'editor', 'reviewer', 'translator', 'copyeditor', 'layout-editor'].includes(role)
+      && ['lists', 'modules', 'agents', 'integrations'].includes(task)) return true;
+  return roleTasks[role].includes(task);
 }

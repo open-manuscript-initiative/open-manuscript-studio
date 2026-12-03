@@ -557,7 +557,12 @@
                   "reviewer",
                   "translator",
                   "copyeditor",
-                  "layout-editor"
+                  "layout-editor",
+                  "researcher",
+                  "bibliographer",
+                  "metadata-editor",
+                  "publisher",
+                  "prepress"
                 ]
               }
             },

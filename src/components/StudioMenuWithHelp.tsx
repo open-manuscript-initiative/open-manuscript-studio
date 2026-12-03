@@ -186,10 +186,12 @@ export function StudioMenuWithHelp({
   const listsNavigation = (
     <button type="button" data-lists-navigation="true" className={`studio-menu-nav-button${listsOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={listsOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setListsOpen(true); }}><ListTree size={18} aria-hidden="true" /><span>{listsLabel}</span></button>
   );
-  const workflowServicesNavigation = <>
+  const agentsNavigation = (
     <button type="button" data-agents-navigation="true" className={`studio-menu-nav-button${agentsOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={agentsOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setAgentsOpen(true); }}><Bot size={18} aria-hidden="true" /><span>{agentsLabel}</span></button>
+  );
+  const integrationsNavigation = (
     <button type="button" data-integrations-navigation="true" className={`studio-menu-nav-button${integrationsOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={integrationsOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setIntegrationsOpen(true); }}><Plug size={18} aria-hidden="true" /><span>{integrationsLabel}</span></button>
-  </>;
+  );
   const modulesNavigation = (
     <button type="button" data-modules-navigation="true" className={'studio-menu-nav-button' + (modulesOpen ? ' studio-menu-nav-button--active' : '')} aria-current={modulesOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setModulesOpen(true); }}><Boxes size={18} aria-hidden="true" /><span>{modulesLabel}</span></button>
   );
@@ -263,8 +265,11 @@ export function StudioMenuWithHelp({
       onClose={onClose}
       ojsAssignment={ojsAssignment}
       navigationAfterReferences={listsNavigation}
-      navigationBeforeTools={workflowServicesNavigation}
-      navigationAfterSettings={<>{modulesNavigation}{utilityNavigation}</>}
+      agentsNavigation={agentsNavigation}
+      integrationsNavigation={integrationsNavigation}
+      modulesNavigation={modulesNavigation}
+      activeSupplementaryTask={listsOpen ? 'lists' : agentsOpen ? 'agents' : integrationsOpen ? 'integrations' : modulesOpen ? 'modules' : undefined}
+      navigationAfterSettings={utilityNavigation}
       documentCloseAction={documentCloseAction}
       externalContentActive={externalContentActive}
     />

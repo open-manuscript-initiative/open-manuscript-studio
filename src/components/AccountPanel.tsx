@@ -21,6 +21,7 @@ import { getCurrentUser, useAuthStore } from '../store/authStore';
 import { AccountDeletionSection } from './AccountDeletionSection';
 import { CentralAdministrationSettings } from './CentralAdministrationSettings';
 import { InstitutionalProfilesSettings } from './InstitutionalProfilesSettings';
+import { SubscriptionAccessPanel } from './SubscriptionAccessPanel';
 import { LinkedIdentitiesSettings } from './LinkedIdentitiesSettings';
 import { PersonalEmailsSettings } from './PersonalEmailsSettings';
 import { PersonalPublishingCredentialsSettings } from './PersonalPublishingCredentialsSettings';
@@ -263,6 +264,7 @@ export function AccountPanel() {
           ) : profileView === 'institutional' ? (
             <div className="account-card">
               <InstitutionalProfilesSettings locale={locale} />
+              <SubscriptionAccessPanel locale={locale} />
             </div>
           ) : centralRole ? (
             <div className="account-card account-card--central-admin">
