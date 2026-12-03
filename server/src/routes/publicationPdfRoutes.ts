@@ -251,7 +251,10 @@ publicationPdfRouter.post('/render/press-proof', requireSession,
       response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
     }
     try {
-      decodePressProofRequest(body);
+      const { metadata } = decodePressProofRequest(body);
+      if (metadata.mode === 'overprint-comparison' && process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true') {
+        response.status(503).json({ error: { code: 'PRESS_PROOF_UNAVAILABLE' } }); return;
+      }
     } catch {
       response.status(400).json({ error: { code: 'INVALID_PRESS_PROOF_REQUEST' } }); return;
     }

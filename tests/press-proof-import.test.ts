@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
+import { importOverprintComparison, decodeAutomaticOverprintComparison, OVERPRINT_IMAGES, importPressProof, decodeAutomaticPressProof, PRESS_PROOF_PLATES, PRESS_PROOF_MAPS, PRESS_PROOF_ICC } from '../src/services/pressProofImport.ts';
 
 const binding = { pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), pageCount: 2, spotCount: 0 };
 async function fixture(spots = 0) {
@@ -76,4 +76,78 @@ test('server binary proof binds requested page and threshold and rejects truncat
   await assert.rejects(decodeAutomaticPressProof(bytes.buffer.slice(0, -1), binding, 2, 250));
   const appended = new Uint8Array(bytes.length + 1); appended.set(bytes);
   await assert.rejects(decodeAutomaticPressProof(appended.buffer, binding, 2, 250));
+});
+
+
+test('v2 spot artifacts are independently hash-bound and use fixed ordered names', async () => {
+  const f = await fixture(1);
+  const bytes = await f.files.find(file => file.name === 'cyan.png')!.arrayBuffer();
+  const spot = new File([bytes], 'spot-01.png', {type:'image/png'});
+  const report = { ...f.report, protocol:'omi-press-proof-pilot/2',
+    additionalSeparationCount:1, spotPlates:[{name:'OMI Red',artifact:'spot-01.png'}],
+    artifacts:{...f.report.artifacts, 'spot-01.png':f.report.artifacts['cyan.png']} };
+  const pack = (overrides = {}) => [...f.files,spot,new File([JSON.stringify({...report,...overrides})],'proof-report.json')];
+  const b = {...binding,spotCount:1};
+  const result = await importPressProof(pack(),b);
+  assert.deepEqual(result.spotPlates,[{name:'OMI Red',artifact:'spot-01.png'}]);
+  assert.equal(result.images.size,7);
+  assert.equal(result.images.has('icc-relative.png'),false);
+  for (const changes of [
+    {spotPlates:[]}, {spotPlates:[{name:'../Red',artifact:'spot-01.png'}]},
+    {spotPlates:[{name:'Cyan',artifact:'spot-01.png'}]},
+    {spotPlates:[{name:'Red',artifact:'../spot-01.png'}]},
+    {spotPlates:[{name:'Red',artifact:'spot-02.png'}]},
+    {protocol:'omi-press-proof-pilot/1'}, {additionalSeparationCount:2},
+  ]) await assert.rejects(importPressProof(pack(changes),b));
+  await assert.rejects(importPressProof(pack({artifacts:{...report.artifacts,'spot-01.png':'0'.repeat(64)}}),b));
+  const parts=[new TextEncoder().encode(JSON.stringify(report))];
+  for(const name of Object.keys(report.artifacts).sort()) {
+    const file=[...f.files,spot].find(item=>item.name===name)!;
+    parts.push(new Uint8Array(await file.arrayBuffer()));
+  }
+  const body=new Uint8Array(parts.reduce((sum,part)=>sum+4+part.byteLength,0)), view=new DataView(body.buffer);
+  let offset=0;
+  for(const part of parts){view.setUint32(offset,part.byteLength);offset+=4;body.set(part,offset);offset+=part.byteLength;}
+  assert.deepEqual((await decodeAutomaticPressProof(body.buffer,b,2,250)).spotPlates,result.spotPlates);
+});
+
+
+test('overprint comparison accepts exactly the bound process-only artifacts and consistent counts',async()=>{
+  const f=await fixture(), files:File[]=[], artifacts:Record<string,string>={};
+  for(const name of OVERPRINT_IMAGES){
+    const from=name.endsWith('-icc.png')?'icc-relative.png':'cyan.png';
+    const bytes=await f.files.find(file=>file.name===from)!.arrayBuffer();
+    files.push(new File([bytes],name,{type:'image/png'})); artifacts[name]=f.report.artifacts[from]!;
+  }
+  const empty={changedPixels:0,maxAbsoluteSampleDelta:0};
+  const report={protocol:'omi-overprint-comparison/1',scope:'explicit-extgstate-override-process-only',
+    pdfSha256:binding.pdfSha256,iccSha256:binding.iccSha256,alternatePdfSha256:'c'.repeat(64),
+    page:2,dpi:96,width:2,height:1,pixelCount:2,modifiedGraphicsStates:1,changedPixels:1,
+    channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},artifacts};
+  const pack=(overrides={})=>[...files,new File([JSON.stringify({...report,...overrides})],'comparison-report.json')];
+  const result=await importOverprintComparison(pack(),binding);
+  assert.equal(result.images.size,12); assert.equal(result.page,2); assert.equal(result.changedPixels,1);
+  assert.equal(result.channels.cyan.maxAbsoluteSampleDelta,255);
+  const parts=[new TextEncoder().encode(JSON.stringify(report))];
+  for(const name of [...OVERPRINT_IMAGES].sort()){
+    parts.push(new Uint8Array(await files.find(file=>file.name===name)!.arrayBuffer()));
+  }
+  const bytes=new Uint8Array(parts.reduce((sum,part)=>sum+4+part.byteLength,0)), view=new DataView(bytes.buffer);
+  let offset=0;
+  for(const part of parts){view.setUint32(offset,part.byteLength);offset+=4;bytes.set(part,offset);offset+=part.byteLength;}
+  assert.equal((await decodeAutomaticOverprintComparison(bytes.buffer,binding,2)).changedPixels,1);
+  await assert.rejects(decodeAutomaticOverprintComparison(bytes.buffer,binding,1));
+  await assert.rejects(decodeAutomaticOverprintComparison(bytes.buffer.slice(0,-1),binding,2));
+  const appended=new Uint8Array(bytes.length+1);appended.set(bytes);
+  await assert.rejects(decodeAutomaticOverprintComparison(appended.buffer,binding,2));
+  await assert.rejects(decodeAutomaticPressProof(bytes.buffer,binding,2,250));
+  for(const changes of [{pdfSha256:'d'.repeat(64)},{iccSha256:'d'.repeat(64)},{page:3},{changedPixels:0},
+    {changedPixels:2},{alternatePdfSha256:'invalid'},{width:4_000_001},{channels:{...report.channels,cyan:{changedPixels:1,maxAbsoluteSampleDelta:0}}},
+    {artifacts:{...artifacts,'original-cyan.png':'0'.repeat(64)}}]){
+    await assert.rejects(importOverprintComparison(pack(changes),binding));
+  }
+  await assert.rejects(importOverprintComparison(pack(),{...binding,spotCount:1}));
+  await assert.rejects(importOverprintComparison(pack().slice(1),binding));
+  const controller=new AbortController(); controller.abort();
+  await assert.rejects(importOverprintComparison(pack(),binding,controller.signal),{name:'AbortError'});
 });

@@ -9,6 +9,9 @@ on:
       - 'scripts/test-press-separation-proof.py'
       - 'src/services/pressProofImport.ts'
       - 'tests/press-proof-import.test.ts'
+      - 'src/services/pressProcessSamples.ts'
+      - 'src/components/PressProcessInspector.tsx'
+      - 'tests/press-process-samples.test.ts'
       - 'scripts/callas-validator.example.json'
       - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
       - 'scripts/test-callas-pdfx-validator.py'
@@ -25,6 +28,9 @@ on:
       - 'scripts/test-press-separation-proof.py'
       - 'src/services/pressProofImport.ts'
       - 'tests/press-proof-import.test.ts'
+      - 'src/services/pressProcessSamples.ts'
+      - 'src/components/PressProcessInspector.tsx'
+      - 'tests/press-process-samples.test.ts'
       - 'scripts/callas-validator.example.json'
       - 'scripts/prepare-pdfx-preflight-ubuntu2404.sh'
       - 'scripts/test-callas-pdfx-validator.py'
@@ -59,6 +65,8 @@ jobs:
           node-version: 24
       - name: Test local proof import contract
         run: node --test --experimental-strip-types tests/press-proof-import.test.ts
+      - name: Test original process samples and selected-plate composition
+        run: node --test --experimental-strip-types tests/press-process-samples.test.ts
       - name: Test live smoke evidence contract (no service contacted)
         run: node scripts/acceptance/press-validation-live-smoke.mjs --self-test
       - name: Check installer syntax

@@ -638,8 +638,8 @@ Little CMS transforms the assembled CMYK process raster to tagged sRGB
 using relative and absolute colorimetric intents. The absolute rendering
 can illustrate the profile's media-white effect; neither is calibrated
 monitor proofing or a certified contract proof. With spot inks, RGB output
-is deliberately suppressed. Additional spot separation count is recorded
-without exporting spot names or individual spot plates. The process TAC
+is deliberately suppressed. Additional spot separation count is recorded; v2 proof bundles additionally
+export bounded individual renderer-named spot plates as described below. The process TAC
 does not include spot coverage. This is diagnostic rasterization, not
 production RIP, trapping, screening, a gamut-warning test, or validation
 of PDF/X. No sampled pixel maximum proves that a finer resolution would
@@ -675,7 +675,7 @@ Failed checks do not publish a completed proof directory. This is separate
 from the press preview and delivery workflow; do not attach the files as
 official production proofs. The synthetic CI fixture checks actual process
 plates, expected 100%/300% regions, hash mismatches and spot suppression.
-Direct spot plates, selected-plate composites,
+Selected-plate composites,
 gamut warning, calibrated display profiles and full production acceptance
 remain future work.
 
@@ -702,7 +702,7 @@ final delivery archive. Hashes bind the local files to the report but
 do not authenticate its author or prove the values were produced by the
 operator helper; import only artifacts from a trusted run. The UI shows
 reported measurements, not independently recomputed TAC. This increment
-does not yet offer multiple selected-plate composites, individual spot plates, or calibrated
+does not yet offer calibrated
 monitor proofing.
 
 
@@ -762,3 +762,188 @@ establish consistency, not a server-issued attestation of prior review.
 The worker parses those bytes only within its restricted environment.
 This remains advisory sampled process-plate evidence, not a final proof
 certificate, spot-ink composite, or independent PDF/X validation.
+
+
+### Interactive process plate inspector
+
+With a verified one-page proof loaded, choose **Process plate inspector**
+in the full-screen viewer. Each of the four process plates can be shown or
+hidden independently, or all can be switched on/off. The local composite
+uses a simple subtractive display approximation, not the printer ICC
+profile. The existing relative/absolute ICC views remain separate.
+
+Click the image or enter zero-based raster X/Y coordinates. The readout
+uses the four original, inverted grayscale samples (0 = no ink,
+255 = solid ink after inversion) and displays each channel's percentage
+plus total process TAC, compared with the loaded proof's threshold.
+Visibility, CSS scaling and device pixel ratio do not change this
+measurement. The initial reading is the center of the imported raster.
+It includes the sampled MediaBox and printer marks, and applies to one
+96 DPI sample rather than a full-resolution production dot or averaged
+area. It does not measure spot inks. Switching the displayed plates
+does not rerender overprint or knockout interactions.
+
+The client decodes static noninterlaced 8-bit grayscale PNG scanlines,
+checks chunk CRCs and the expected decompressed length, and recovers
+raw samples without browser display color management. Image dimensions
+and compressed size are bounded to the existing proof limits; the
+inflation stream is capped at the expected scanline length. Processing
+yields periodically, is cancellable, and holds only the current proof
+page. If the browser lacks support for the required decompression stream
+or decoding fails, individual plate and PDF views remain available.
+No new server request, PDF export, persisted measurement or final
+delivery-package modification occurs when measuring or toggling plates.
+The source proof remains advisory and hash matching is not a signature.
+
+
+### Individual spot plates (proof report v2)
+
+The helper exports additional Ghostscript tiffsep grayscale plates in
+proof-report protocol omi-press-proof-pilot/2. Each additional renderer
+label is paired with an ordinal artifact (spot-01.png through spot-08.png).
+Only unambiguous bounded ASCII renderer filename labels are accepted; these
+are not independently authenticated original PDF ink names. Names with
+unsupported characters, duplicate labels, unexpected output filenames or
+more than eight additional plates cause the proof to fail closed. There
+is no silently truncated plate set. Ghostscript runs in the existing
+unprivileged restricted environment; label-derived paths are never used
+by the API or browser. The helper keeps the per-artifact 16 MiB and total
+24 MiB response budget, including room for the report. The original
+process-only v1 bundles remain readable by the updated server and browser.
+
+The full-screen proof selector exposes each rendered spot plate separately
+in grayscale (black means solid ink). Document-wide spot declarations do
+not establish which spot plates occur on a particular page; a process-only
+page may have no additional plate images. ICC composite previews remain
+suppressed when spots are declared or detected, and the process TAC
+map, threshold and point readout continue to sum C/M/Y/K only. This
+increment does not simulate spot color appearance, combined spot/process
+overprint or a production RIP. Update the reviewed root-owned Python
+helper and compiled press service with the matching client before enabling
+server proof v2; a legacy client or server cannot consume v2 bundles.
+
+
+### Direct spot sample measurement
+
+The process plate inspector additionally reads each available individual
+spot plate at the same selected physical raster coordinate. Spot samples
+are decoded sequentially, with the same bounded grayscale decoder, CRC
+and inflation checks as process samples. At most eight spot planes from
+the current proof page are held; changing pages or closing the inspector
+cancels the scan and discards stale results. A missing or unreadable spot
+plane is reported as unknown, never as 0%. Process samples are loaded
+independently, so a failed spot read does not invalidate a valid process
+measurement.
+
+The separate named percentages describe coverage of the rendered spot
+plate (0–100%), not an ICC alternate-color estimate. They are not added
+to process TAC and are not compared to the printer's CMYK threshold.
+The approximate process composite still excludes spot appearance;
+switching process visibility cannot change either measurement. No new
+server request or PDF export occurs.
+
+
+### Rendered plate overlap diagnostics
+
+The process inspector offers an optional **Rendered ink overlap** mode.
+Select two distinct available process or spot plates. At each original
+96 DPI raster coordinate the diagnostic classifies coverage as first
+only, second only, both or neither, using the same inclusive minimum
+raw ink sample on each plate. The initial minimum is one 8-bit step
+(approximately 0.39%); other selectable thresholds are exact multiples
+of that step. The four counts and percentages refer to the entire
+sampled MediaBox, including print marks. The diagnostic palette is
+unrelated to actual ink appearance. Unknown or unreadable plates cannot
+be selected as evidence. The point readout continues to use the original
+process/spot samples regardless of diagnostic mode or threshold.
+
+The map observes final rendered co-coverage. It cannot infer individual
+PDF object paint order, an ExtGState overprint operator, knockout groups,
+trapping or registration correctness. A lack of overlap alone does not
+prove knockout. A synthetic PDF regression includes the same cyan
+background with magenta objects using explicit /OP, /op and /OPM
+graphics states: the original cyan separation remains below the
+overprinting object but disappears below the knockout object. This tests
+the renderer on that controlled fixture, not every PDF transparency case.
+The mode neither edits the PDF nor rerenders it with changed overprint
+settings. Paired rendering with explicit alternate graphics states and
+object-level overprint provenance remain separate future work.
+
+
+### Offline explicit-overprint comparison
+
+The existing unprivileged operator proof helper accepts the optional
+`--compare-overprint` switch with its normal PDF, output directory, page,
+digest, spot-count and TAC arguments. It requires a reviewed process-only
+PDF (spot count zero and no rendered spot plates). Use a new private
+output directory and the same reviewed PDF and embedded ICC SHA-256
+values. Run only in the documented isolated, resource-limited offline
+environment, never as root. The helper traverses PDF objects with
+explicit resource and traversal limits and overrides existing explicit
+overprint declarations in ExtGState resource dictionaries in a disposable
+PDF copy. The original source is not rewritten. Unsupported/invalid
+states, PostScript XObjects, unexpected spot plates, geometry mismatches
+and oversized results are rejected.
+
+Two independent separation renders produce original and modified CMYK
+plates and relative ICC views, a grayscale maximum absolute channel
+difference (black = unchanged), and a binary changed-sample mask (white
+= changed). Every artifact is hash-bound in comparison-report.json with
+original and alternate PDF hashes, ICC hash, physical page, renderer
+versions, sampled counts and maximum raw channel deltas. Modified graphics
+state count is document-wide, not a count of objects on the selected page.
+One changed sample means at least one of the four rendered 8-bit process
+channels differs. This is a counterfactual explicit-flag comparison, not
+a comprehensive graphics-state interpreter, full knockout simulation,
+object attribution or a production proof.
+
+Select the twelve PNGs and comparison-report.json in **Import local
+overprint comparison files** in the full-screen reviewed PDF preview.
+The browser checks the fixed artifact set, geometry, hashes and reported
+count consistency; only the matching reviewed PDF, ICC and page can
+display the comparison. It does not recompute the reported delta counts.
+The normal PDF remains downloadable unchanged; the comparison is
+temporary, is never uploaded, and replaces the normal proof bundle in
+memory. Changing pages returns to the ordinary view. The same two-pass mode can also be requested through the optional isolated
+server proof route as described below.
+
+
+### Optional on-demand server overprint comparison
+
+For reviewed process-only PDFs, the full-screen preview offers **Generate
+overprint comparison for this page**. This sends the exact reviewed PDF
+once through the existing authenticated binary proof endpoint with the
+optional fixed mode `overprint-comparison`. The usual proof mode remains
+unchanged. Both the API and worker require `PRINT_PROOF_ENABLED=true`
+and, independently, `PRINT_OVERPRINT_COMPARISON_ENABLED=true` before
+the two-pass mode is permitted. With either flag missing the comparison
+is unavailable; the normal PDF and local comparison import remain usable.
+The worker uses the same fixed installed helper with the additional
+`--compare-overprint` switch and the configured ICC digest allowlist.
+Caller-supplied executable names and filesystem paths are not accepted.
+
+One comparison may execute per worker process, in addition to the existing
+shared worker capacity and per-owner quotas. The total subprocess deadline
+remains 95 seconds (both rendering passes together), with the existing
+110 second transport and 125 second viewer limits. Requests that cannot
+finish within these limits fail instead of increasing the timeout or
+retrying automatically. The 32 MiB PDF and 24 MiB response limits and
+96 DPI / four million raster-pixel budget remain unchanged. No new
+network permission, service privileges or storage persistence is required.
+The normal proof threshold is not applied to comparison counts; the client
+sends zero as an unused threshold placeholder in the common request format.
+The helper rejects actual rendered spot plates even if the request declares
+zero spots.
+
+The worker validates the comparison report and hashes every fixed artifact
+before encoding the bounded binary response. The client verifies the
+comparison protocol, requested physical page and the existing import
+contract before displaying it. The original delivery PDF is unchanged.
+Navigation or cancellation discards a late result; an already admitted
+server job may continue until its existing deadline. Do not enable the
+new flag until coordinated API/worker/client and root-installed helper
+updates have been verified on staging, including two-pass peak resource
+use, timeouts, admission limits and the original-versus-alternate fixture.
+The comparison remains a diagnostic explicit-flag override, not a complete
+overprint/knockout or transparency interpreter, contract proof or PDF/X
+validation.
