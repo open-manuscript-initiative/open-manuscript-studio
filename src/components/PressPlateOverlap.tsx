@@ -50,13 +50,13 @@ export default function PressPlateOverlap({ plates, width, height, displayWidth,
   return <section aria-label={copy.overlapTitle} className="press-plate-overlap">
     <p>{copy.overlapScope}</p>
     <div className="press-process-readout">
-      <label>{copy.overlapFirst}<select value={firstId} onChange={event=>setFirstId(event.target.value)}>
+      <label>{copy.overlapFirst}<select aria-label={copy.overlapFirst} value={firstId} onChange={event=>setFirstId(event.target.value)}>
         {plates.map(plate=><option key={plate.id} value={plate.id} disabled={!plate.ink||plate.id===secondId}>{plate.label}</option>)}
       </select></label>
-      <label>{copy.overlapSecond}<select value={secondId} onChange={event=>setSecondId(event.target.value)}>
+      <label>{copy.overlapSecond}<select aria-label={copy.overlapSecond} value={secondId} onChange={event=>setSecondId(event.target.value)}>
         {plates.map(plate=><option key={plate.id} value={plate.id} disabled={!plate.ink||plate.id===firstId}>{plate.label}</option>)}
       </select></label>
-      <label>{copy.overlapThreshold}<select value={minSample} onChange={event=>setMinSample(Number(event.target.value))}>
+      <label>{copy.overlapThreshold}<select aria-label={copy.overlapThreshold} value={minSample} onChange={event=>setMinSample(Number(event.target.value))}>
         {[1,13,26,64,128,255].map(n=><option key={n} value={n}>{(n*100/255).toLocaleString(locale,{maximumFractionDigits:2})}%</option>)}
       </select></label>
     </div>

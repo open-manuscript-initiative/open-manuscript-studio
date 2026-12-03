@@ -51,7 +51,7 @@ export default function PressOverprintComparison({ comparison, locale, displayWi
         </table></div>}
       </>}
     </details>
-    <label>{copy.comparisonView}<select value={mode} onChange={event=>setMode(event.target.value as OverprintImageName)}>
+    <label>{copy.comparisonView}<select aria-label={copy.comparisonView} value={mode} onChange={event=>setMode(event.target.value as OverprintImageName)}>
       {OVERPRINT_IMAGES.map(name=><option key={name} value={name}>{label(name)}</option>)}
     </select></label>
     {failed ? <p role="alert">{copy.invalid}</p> : url ?
