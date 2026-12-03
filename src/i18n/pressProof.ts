@@ -103,6 +103,14 @@ const en = {
   imageGamutAlarms: "Gamut alarms",
   imageGamutNoImages: "No supported images sampled",
   imageGamutPage: "Page",
+  gamutMapTitle: "Source page gamut map",
+  gamutMapScope: "Every pixel of the 36 DPI preconversion composite sRGB raster is tested against the selected printer profile. This is the original source page, not the final PDF with marks. Source color conversion and rasterization can hide colors; no alarm is not proof of printability.",
+  gamutMapPage: "Source page",
+  gamutMapAlarms: "Raster pixels with gamut alarms",
+  gamutMapView: "Gamut map view",
+  gamutMapOriginal: "Original source RGB raster",
+  gamutMapOverlay: "Gamut warning overlay",
+  gamutMapMask: "Binary gamut alarm mask",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -210,6 +218,14 @@ const hu: Copy = {
   imageGamutAlarms: "Színtartomány-riasztások",
   imageGamutNoImages: "Nincs mintavételezett támogatott kép",
   imageGamutPage: "Oldal",
+  gamutMapTitle: "Forrásoldal színtartomány-térképe",
+  gamutMapScope: "A konverzió előtti 36 DPI-s kompozit sRGB-raszter minden képpontját a kiválasztott nyomdai profilhoz vizsgáljuk. Ez az eredeti forrásoldal, nem a nyomdai jelekkel kiegészített végleges PDF. A raszterizálás és a forrásszínek konverziója elfedhet színeket; a riasztás hiánya nem nyomtathatósági igazolás.",
+  gamutMapPage: "Forrásoldal",
+  gamutMapAlarms: "Színtartomány-riasztást adó raszterpontok",
+  gamutMapView: "Színtartomány-térkép nézete",
+  gamutMapOriginal: "Eredeti forrás RGB-rasztere",
+  gamutMapOverlay: "Színtartomány-riasztások kiemelése",
+  gamutMapMask: "Bináris színtartomány-riasztási maszk",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -316,5 +332,13 @@ const de: Copy = {
   imageGamutAlarms: "Gamutwarnungen",
   imageGamutNoImages: "Keine unterstützten Bilder abgetastet",
   imageGamutPage: "Seite",
+  gamutMapTitle: "Gamutkarte der Quellseite",
+  gamutMapScope: "Jeder Pixel des vor der Konvertierung gerenderten sRGB-Komposits mit 36 DPI wird gegen das gewählte Druckprofil geprüft. Dies ist die Quellseite, nicht die endgültige PDF mit Druckmarken. Rasterung und Quellfarbkonvertierung können Farben verbergen; fehlende Warnungen belegen keine Druckbarkeit.",
+  gamutMapPage: "Quellseite",
+  gamutMapAlarms: "Rasterpixel mit Gamutwarnung",
+  gamutMapView: "Gamutkartenansicht",
+  gamutMapOriginal: "Ursprüngliches RGB-Quellraster",
+  gamutMapOverlay: "Gamutwarnungen hervorheben",
+  gamutMapMask: "Binäre Gamutwarnungsmaske",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
