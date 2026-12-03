@@ -327,6 +327,7 @@ model Institution {
   trialStartedAt DateTime? @map("trial_started_at") @db.Timestamptz(6)
   trialEndsAt DateTime? @map("trial_ends_at") @db.Timestamptz(6)
   serviceInvitations InstitutionServiceInvitation[]
+  monthlyServiceUsage InstitutionMonthlyServiceUsage[]
 
   @@index([name])
   @@map("institutions")
@@ -460,4 +461,17 @@ model InstitutionServiceInvitation {
   @@index([userId, status, id])
   @@index([expiresAt])
   @@map("institution_service_invitations")
+}
+
+model InstitutionMonthlyServiceUsage {
+  institutionId String @map("institution_id") @db.Uuid
+  month String @db.VarChar(7)
+  metric String @db.VarChar(40)
+  eligibleCount BigInt @default(0) @map("eligible_count")
+  ineligibleCount BigInt @default(0) @map("ineligible_count")
+  unavailableCount BigInt @default(0) @map("unavailable_count")
+  advisoryLimit Int? @map("advisory_limit")
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@id([institutionId, month, metric])
+  @@map("institution_monthly_service_usage")
 }

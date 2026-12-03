@@ -1,6 +1,8 @@
 import type { Response } from 'express';
 import { env } from '../config/env.js';
 import { identityPrisma } from '../lib/identityPrisma.js';
+import { recordInstitutionUsage } from './institutionUsageService.js';
+import { usageMetricForActor } from './institutionUsagePolicy.js';
 import { observeInstitutionServiceAccess, type InstitutionServiceActor, type InstitutionServiceObservationSnapshot } from './subscriptionPolicy.js';
 
 async function loadSnapshot(actor: InstitutionServiceActor): Promise<InstitutionServiceObservationSnapshot | null> {
@@ -22,9 +24,18 @@ async function loadSnapshot(actor: InstitutionServiceActor): Promise<Institution
 
 /** Call only after successful existing authorization and operation; never use as a gate. */
 export async function annotateInstitutionServiceObservation(response: Response, actor: InstitutionServiceActor): Promise<void> {
-  const observation = await observeInstitutionServiceAccess(env.OMI_INSTITUTION_SUBSCRIPTION_SHADOW, actor, loadSnapshot);
+  const observedAt = new Date();
+  const observation = await observeInstitutionServiceAccess(env.OMI_INSTITUTION_SUBSCRIPTION_SHADOW, actor, loadSnapshot, () => observedAt);
   if (observation !== null) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-OMI-Subscription-Observation', observation);
+    if (env.OMI_INSTITUTION_USAGE_METERING) {
+      try {
+        await recordInstitutionUsage(actor.institutionId, usageMetricForActor(actor), observation, observedAt);
+      } catch {
+        // A diagnostic write must not alter existing authorization or successful operations.
+        response.setHeader('X-OMI-Usage-Observation', 'unavailable');
+      }
+    }
   }
 }

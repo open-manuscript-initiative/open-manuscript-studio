@@ -4,6 +4,8 @@ import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
 import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
+import { env } from '../config/env.js';
+import { isUsageMonth, usageMetrics, utcUsageMonth, summarizeUsage } from '../services/institutionUsagePolicy.js';
 import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, manualSubscriptionStatuses, canStartInstitutionTrial, institutionTrialWindow, trialDurationDays } from '../services/subscriptionPolicy.js';
 import { getUserIdForSession } from '../services/authService.js';
 import {
@@ -478,6 +480,43 @@ const subscriptionInput = z.object({
   startsAt: z.string().datetime({ offset: true }), endsAt: z.string().datetime({ offset: true }),
 }).strict().refine(value => Date.parse(value.startsAt) < Date.parse(value.endsAt));
 const serviceGrantInput = z.object({ enabled: z.boolean() }).strict();
+
+// Aggregate metering is an owner-only diagnostic. No raw activity or actor IDs are exposed.
+const usageMonthSchema = z.string().refine(isUsageMonth);
+centralAdminRouter.get('/institutions/:institutionId/service-usage', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const query = z.object({ month: usageMonthSchema.optional() }).strict().safeParse(request.query);
+  if (!id.success || !query.success) { response.sendStatus(400); return; }
+  const month = query.data.month ?? utcUsageMonth(new Date());
+  const institution = await identityPrisma.institution.findUnique({ where: { id: id.data }, select: { id: true, monthlyServiceUsage: { where: { month } } } });
+  if (!institution) { response.sendStatus(404); return; }
+  response.json({ month, meteringEnabled: env.OMI_INSTITUTION_SUBSCRIPTION_SHADOW && env.OMI_INSTITUTION_USAGE_METERING, mode: 'advisory', metrics: usageMetrics.map(metric => summarizeUsage(metric, institution.monthlyServiceUsage.find(row => row.metric === metric))) });
+});
+
+centralAdminRouter.put('/institutions/:institutionId/service-usage/limit', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ month: usageMonthSchema, metric: z.enum(usageMetrics), limit: z.number().int().min(0).max(1000000000).nullable() }).strict().safeParse(request.body);
+  if (!id.success || !input.success || input.data.month < utcUsageMonth(new Date())) { response.sendStatus(400); return; }
+  const institutionId = id.data;
+  const { month, metric, limit } = input.data;
+  const changed = await identityPrisma.$transaction(async tx => {
+    const institution = await tx.institution.findUnique({ where: { id: institutionId }, select: { id: true } });
+    if (!institution) return false;
+    // The conflict update changes only the limit, never resets concurrent counters.
+    await tx.$executeRaw`INSERT INTO institution_monthly_service_usage (institution_id, month, metric, advisory_limit)
+      VALUES (${institutionId}::uuid, ${month}, ${metric}, ${limit}::integer)
+      ON CONFLICT (institution_id, month, metric) DO UPDATE SET advisory_limit = EXCLUDED.advisory_limit`;
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.usage_limit', targetType: 'institution_monthly_service_usage', targetId: institutionId, details: { month, metric, limit } } });
+    return true;
+  });
+  if (!changed) { response.sendStatus(404); return; }
+  response.sendStatus(204);
+});
 
 centralAdminRouter.get('/institutions/:institutionId/subscription', async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');

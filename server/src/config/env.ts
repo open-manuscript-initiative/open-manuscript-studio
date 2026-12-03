@@ -47,6 +47,8 @@ const environmentSchema = z.object({
 
   // Diagnostics only on explicitly opted-in hosted instances. No enforcement mode.
   OMI_INSTITUTION_SUBSCRIPTION_SHADOW: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  // Separate opt-in for aggregate hosted usage diagnostics; no billing or limits enforced.
+  OMI_INSTITUTION_USAGE_METERING: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
 
   // Explicitly opt in only on central Studio; never enable on institutional clones by default.
   OMI_ANDROID_TEST_SIGNUPS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),

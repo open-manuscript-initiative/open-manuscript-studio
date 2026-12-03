@@ -87,6 +87,16 @@ export interface ServiceMember { membershipId: string; fullName: string; email: 
 function subscriptionPath(institutionId: string): string {
   return `/api/central-admin/institutions/${encodeURIComponent(institutionId)}`;
 }
+export const institutionUsageMetrics = ['institutional-administration', 'institutional-api'] as const;
+export type InstitutionUsageMetric = typeof institutionUsageMetrics[number];
+export interface InstitutionUsageSummary { metric: InstitutionUsageMetric; total: string; eligible: string; ineligible: string; unavailable: string; limit: number | null; threshold: 'unset' | 'below' | 'reached' | 'exceeded' }
+export interface InstitutionUsageOverview { month: string; mode: 'advisory'; meteringEnabled: boolean; metrics: InstitutionUsageSummary[] }
+export function getInstitutionUsage(institutionId: string, month: string): Promise<InstitutionUsageOverview> {
+  return request(`${subscriptionPath(institutionId)}/service-usage?month=${encodeURIComponent(month)}`);
+}
+export async function saveInstitutionUsageLimit(institutionId: string, month: string, metric: InstitutionUsageMetric, limit: number | null): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/service-usage/limit`, { method: 'PUT', body: JSON.stringify({ month, metric, limit }) });
+}
 export interface InstitutionTrialInfo { available: boolean; startedAt: string | null; endsAt: string | null; durationDays: number }
 export function getInstitutionSubscription(institutionId: string): Promise<{ subscription: SubscriptionInput | null; trial: InstitutionTrialInfo }> {
   return request(`${subscriptionPath(institutionId)}/subscription`);
