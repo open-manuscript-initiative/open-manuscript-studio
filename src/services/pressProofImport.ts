@@ -50,6 +50,18 @@ function checkPng(buffer: ArrayBuffer, width: number, height: number, rgb: boole
   if (view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
       view.getUint32(16) !== width || view.getUint32(20) !== height ||
       b[24] !== 8 || b[25] !== (rgb ? 2 : 0) || b[26] !== 0 || b[27] !== 0 || b[28] !== 0) invalid();
+  // Permit static PNGs only; reject animation and appended payloads. Browser
+  // decoding still performs full image validation before display.
+  let offset = 33, chunks = 0, idat = false;
+  while (offset + 12 <= b.length && ++chunks <= 4096) {
+    const length = view.getUint32(offset), type = view.getUint32(offset + 4);
+    if (length > b.length - offset - 12) invalid();
+    if ([0x6163544c, 0x6663544c, 0x66644154, 0x49484452].includes(type)) invalid();
+    if (type === 0x49444154) idat = true;
+    offset += length + 12;
+    if (type === 0x49454e44) { if (length || !idat || offset !== b.length) invalid(); return; }
+  }
+  invalid();
 }
 export async function importPressProof(files: readonly LocalProofFile[], binding: PressProofBinding,
   signal?: AbortSignal): Promise<ImportedPressProof> {
