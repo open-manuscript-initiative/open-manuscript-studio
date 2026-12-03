@@ -190,7 +190,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
         disabled={!document} onChange={e => { const p = e.target.valueAsNumber; if (Number.isInteger(p) && p >= 1 && p <= (document?.numPages ?? 1)) selectPage(p); }} /></label>
       <span>/ {document?.numPages ?? '…'}</span>
       <button type="button" disabled={!document || page >= document.numPages} onClick={() => selectPage(page + 1)}>{c.nextPage}</button>
-      <label>{c.pdfZoom}<select value={zoom} onChange={e => setZoom(Number(e.target.value))}>
+      <label>{c.pdfZoom}<select aria-label={c.pdfZoom} value={zoom} onChange={e => setZoom(Number(e.target.value))}>
         <option value={.5}>50%</option><option value={1}>{c.fitWidth}</option><option value={1.5}>150%</option><option value={2}>200%</option>
       </select></label>
     </div>
@@ -221,7 +221,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       {proof && <button type="button" onClick={() => { setProof(null); setProofMode('pdf'); setProofError(false); }}>{proofCopy.clear}</button>}
       {proof && !currentProof && <p>{proofCopy.otherPage.replace('{page}', String(proof.data.page))}</p>}
       {currentProof && <>
-        <label>{proofCopy.view}<select value={proofMode} onChange={event => setProofMode(event.target.value as 'pdf' | 'process-inspector' | ProofImageName)}>
+        <label>{proofCopy.view}<select aria-label={proofCopy.view} value={proofMode} onChange={event => setProofMode(event.target.value as 'pdf' | 'process-inspector' | ProofImageName)}>
           <option value="pdf">{proofCopy.pdf}</option>
           <option value="process-inspector">{proofCopy.processInspector}</option>
           {[...currentProof.images.keys()].map(name => <option key={name} value={name}>{proofLabel(name)}</option>)}
