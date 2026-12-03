@@ -419,6 +419,19 @@ const comparisonChannelSchema = z.object({
   changedPixels: z.number().int().min(0).max(4_000_000),
   maxAbsoluteSampleDelta: z.number().int().min(0).max(255),
 }).strict();
+const traceCount = z.number().int().min(0).max(100_000);
+const paintTraceSchema = z.discriminatedUnion('status', [
+  z.object({status:z.literal('unavailable')}).strict(),
+  z.object({
+    status:z.literal('scanned'), instructions:traceCount, applications:traceCount,
+    activePaints:traceCount, inactivePaints:traceCount, untrackedPaints:traceCount,
+    records:z.array(z.object({
+      path:z.array(z.number().int().min(1).max(100_000)).min(1).max(13),
+      kind:z.enum(['path','text']), fill:z.boolean(), stroke:z.boolean(),
+      fillOverprint:z.boolean(), strokeOverprint:z.boolean(), mode:z.union([z.literal(0),z.literal(1)]),
+    }).strict()).max(100),
+  }).strict(),
+]);
 const comparisonReportSchema = z.object({
   protocol: z.literal('omi-overprint-comparison/1'),
   scope: z.literal('explicit-extgstate-override-process-only'),
@@ -430,6 +443,7 @@ const comparisonReportSchema = z.object({
   height: z.number().int().min(1).max(4_000_000),
   pixelCount: z.number().int().min(1).max(4_000_000),
   modifiedGraphicsStates: z.number().int().min(0).max(250_000),
+  paintTrace: paintTraceSchema.optional(),
   changedPixels: z.number().int().min(0).max(4_000_000),
   channels: z.object({cyan: comparisonChannelSchema, magenta: comparisonChannelSchema,
     yellow: comparisonChannelSchema, black: comparisonChannelSchema}).strict(),
@@ -445,6 +459,13 @@ export function validatePressComparisonReport(value: unknown, m: {pdfSha256:stri
   if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 || report.page !== m.page ||
       report.width * report.height !== report.pixelCount || report.changedPixels > report.pixelCount ||
       Object.keys(report.artifacts).sort().join(',') !== comparisonImages.join(',')) throw new Error('Invalid comparison evidence.');
+  const trace = report.paintTrace;
+  if (trace?.status === 'scanned') {
+    if (trace.applications + trace.activePaints + trace.inactivePaints + trace.untrackedPaints > trace.instructions ||
+        trace.records.length !== Math.min(trace.activePaints, 100) ||
+        trace.records.some(entry => !(entry.fill && entry.fillOverprint || entry.stroke && entry.strokeOverprint)) ||
+        new Set(trace.records.map(entry => entry.path.join('.'))).size !== trace.records.length) throw new Error('Invalid paint trace.');
+  }
   let sum = 0, maximum = 0;
   for (const entry of Object.values(report.channels)) {
     if (entry.changedPixels > report.pixelCount || (entry.changedPixels > 0) !== (entry.maxAbsoluteSampleDelta > 0)) throw new Error('Invalid channel evidence.');
