@@ -638,8 +638,8 @@ Little CMS transforms the assembled CMYK process raster to tagged sRGB
 using relative and absolute colorimetric intents. The absolute rendering
 can illustrate the profile's media-white effect; neither is calibrated
 monitor proofing or a certified contract proof. With spot inks, RGB output
-is deliberately suppressed. Additional spot separation count is recorded
-without exporting spot names or individual spot plates. The process TAC
+is deliberately suppressed. Additional spot separation count is recorded; v2 proof bundles additionally
+export bounded individual renderer-named spot plates as described below. The process TAC
 does not include spot coverage. This is diagnostic rasterization, not
 production RIP, trapping, screening, a gamut-warning test, or validation
 of PDF/X. No sampled pixel maximum proves that a finer resolution would
@@ -675,7 +675,7 @@ Failed checks do not publish a completed proof directory. This is separate
 from the press preview and delivery workflow; do not attach the files as
 official production proofs. The synthetic CI fixture checks actual process
 plates, expected 100%/300% regions, hash mismatches and spot suppression.
-Direct spot plates, selected-plate composites,
+Selected-plate composites,
 gamut warning, calibrated display profiles and full production acceptance
 remain future work.
 
@@ -702,7 +702,7 @@ final delivery archive. Hashes bind the local files to the report but
 do not authenticate its author or prove the values were produced by the
 operator helper; import only artifacts from a trusted run. The UI shows
 reported measurements, not independently recomputed TAC. This increment
-does not yet offer multiple selected-plate composites, individual spot plates, or calibrated
+does not yet offer calibrated
 monitor proofing.
 
 
@@ -794,3 +794,30 @@ or decoding fails, individual plate and PDF views remain available.
 No new server request, PDF export, persisted measurement or final
 delivery-package modification occurs when measuring or toggling plates.
 The source proof remains advisory and hash matching is not a signature.
+
+
+### Individual spot plates (proof report v2)
+
+The helper exports additional Ghostscript tiffsep grayscale plates in
+proof-report protocol omi-press-proof-pilot/2. Each additional renderer
+label is paired with an ordinal artifact (spot-01.png through spot-08.png).
+Only unambiguous bounded ASCII renderer filename labels are accepted; these
+are not independently authenticated original PDF ink names. Names with
+unsupported characters, duplicate labels, unexpected output filenames or
+more than eight additional plates cause the proof to fail closed. There
+is no silently truncated plate set. Ghostscript runs in the existing
+unprivileged restricted environment; label-derived paths are never used
+by the API or browser. The helper keeps the per-artifact 16 MiB and total
+24 MiB response budget, including room for the report. The original
+process-only v1 bundles remain readable by the updated server and browser.
+
+The full-screen proof selector exposes each rendered spot plate separately
+in grayscale (black means solid ink). Document-wide spot declarations do
+not establish which spot plates occur on a particular page; a process-only
+page may have no additional plate images. ICC composite previews remain
+suppressed when spots are declared or detected, and the process TAC
+map, threshold and point readout continue to sum C/M/Y/K only. This
+increment does not simulate spot color appearance, combined spot/process
+overprint or a production RIP. Update the reviewed root-owned Python
+helper and compiled press service with the matching client before enabling
+server proof v2; a legacy client or server cannot consume v2 bundles.
