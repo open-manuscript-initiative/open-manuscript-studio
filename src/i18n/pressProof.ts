@@ -35,6 +35,16 @@ const en = {
   spotSampleUnknown: "Unknown",
   spotSampleLoading: "Preparing spot plate samples…",
   spotSampleScope: "Measured at the same raster coordinate; these values are not included in process TAC or compared with the CMYK threshold.",
+  overlapTitle: "Rendered ink overlap",
+  overlapScope: "Observed co-coverage on two rendered plates at 96 DPI, including printer marks. Diagnostic colors are not ink colors. Overlap does not establish an overprint operator; non-overlap does not establish knockout.",
+  overlapFirst: "First plate",
+  overlapSecond: "Second plate",
+  overlapThreshold: "Minimum coverage per plate",
+  overlapUnavailable: "Select two distinct, decoded plates.",
+  overlapFirstOnly: "First only",
+  overlapSecondOnly: "Second only",
+  overlapBoth: "Both plates",
+  overlapNeither: "Neither plate",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -74,6 +84,16 @@ const hu: Copy = {
   spotSampleUnknown: "Ismeretlen",
   spotSampleLoading: "Direktfesték-lemezek előkészítése…",
   spotSampleScope: "Azonos raszterkoordinátán mért értékek; nem részei a processzfesték-összegnek, és nem hasonlítjuk őket a CMYK-határértékhez.",
+  overlapTitle: "Renderelt festékátfedés",
+  overlapScope: "Két renderelt lemez együttes fedettsége 96 DPI-n, a nyomdai jelekkel együtt. A jelölőszínek nem festékszínek. Az átfedés nem igazol felülnyomási operátort, az átfedés hiánya nem igazol kiütést.",
+  overlapFirst: "Első lemez",
+  overlapSecond: "Második lemez",
+  overlapThreshold: "Minimális fedettség lemezenként",
+  overlapUnavailable: "Válassz két különböző, dekódolt lemezt.",
+  overlapFirstOnly: "Csak az első",
+  overlapSecondOnly: "Csak a második",
+  overlapBoth: "Mindkét lemez",
+  overlapNeither: "Egyik lemez sem",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -112,5 +132,15 @@ const de: Copy = {
   spotSampleUnknown: "Unbekannt",
   spotSampleLoading: "Sonderfarbauszüge werden vorbereitet…",
   spotSampleScope: "An derselben Rasterkoordinate gemessen; nicht im Prozessfarbauftrag enthalten und nicht mit dem CMYK-Grenzwert verglichen.",
+  overlapTitle: "Gerenderte Farbüberdeckung",
+  overlapScope: "Gemeinsame Deckung zweier gerenderter Auszüge bei 96 DPI einschließlich Druckmarken. Diagnosefarben sind keine Druckfarben. Überdeckung belegt keinen Überdruckoperator; fehlende Überdeckung belegt kein Aussparen.",
+  overlapFirst: "Erster Auszug",
+  overlapSecond: "Zweiter Auszug",
+  overlapThreshold: "Mindestdeckung je Auszug",
+  overlapUnavailable: "Zwei unterschiedliche dekodierte Auszüge auswählen.",
+  overlapFirstOnly: "Nur erster",
+  overlapSecondOnly: "Nur zweiter",
+  overlapBoth: "Beide Auszüge",
+  overlapNeither: "Keiner der Auszüge",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
