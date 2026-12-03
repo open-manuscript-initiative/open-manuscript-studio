@@ -404,3 +404,28 @@ export async function importMonitorProof(files:readonly LocalProofFile[],profile
   }
   return {page,width,height,monitorIccSha256:profile.sha256,images};
 }
+
+
+/** Distinct automatic monitor bundle, with the same checks as local import. */
+export async function decodeAutomaticMonitorProof(buffer:ArrayBuffer,profile:MonitorProfile,binding:PressProofBinding,page:number,signal?:AbortSignal):Promise<ImportedMonitorProof>{
+  assertActive(signal);
+  if(buffer.byteLength<5||buffer.byteLength>MAX_AUTOMATIC_PROOF_BYTES) invalid();
+  const view=new DataView(buffer);
+  let offset=0;
+  function block(max:number):ArrayBuffer{
+    if(offset+4>view.byteLength) invalid();
+    const length=view.getUint32(offset);offset+=4;
+    if(length<1||length>max||length>view.byteLength-offset) invalid();
+    const part=buffer.slice(offset,offset+length);offset+=length;return part;
+  }
+  const manifest=block(MAX_REPORT_BYTES);
+  const r=record(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(manifest)));
+  if(r.protocol!=='omi-monitor-proof/1'||r.page!==page) invalid();
+  const files=[new File([manifest],'monitor-report.json')];
+  for(const name of ['monitor-absolute.png','monitor-relative.png']){
+    assertActive(signal);
+    files.push(new File([block(MAX_IMAGE_BYTES)],name,{type:'image/png'}));
+  }
+  if(offset!==buffer.byteLength) invalid();
+  return importMonitorProof(files,profile,binding,signal);
+}
