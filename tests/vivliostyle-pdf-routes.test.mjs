@@ -258,13 +258,14 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   await t.test('proof route is opt-in, authenticated, validates PDF binding and dispatches only to isolated worker', async () => {
     const previous = process.env.PRINT_PROOF_ENABLED;
     const previousComparison = process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
+    const previousMonitor=process.env.PRINT_MONITOR_PROOF_ENABLED;
     const pdf = Buffer.from('%PDF-1.7\n%%EOF\n');
     const metadata = { protocol: 'omi-press-proof-request/1', pdfSha256: createHash('sha256').update(pdf).digest('hex'),
       iccSha256: 'a'.repeat(64), page: 1, pageCount: 2, spotCount: 0, threshold: 300 };
-    const envelope = (overrides = {}) => {
+    const envelope = (overrides = {}, attachment=Buffer.alloc(0)) => {
       const json = Buffer.from(JSON.stringify({ ...metadata, ...overrides }));
       const prefix = Buffer.alloc(4); prefix.writeUInt32BE(json.length);
-      return Buffer.concat([prefix, json, pdf]);
+      return Buffer.concat([prefix, json, pdf, attachment]);
     };
     const post = (body, user = 'editor', headers = {}) => originalFetch(`http://127.0.0.1:${server.address().port}/publication/render/press-proof`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...(user ? { 'x-test-user': user } : {}), ...headers }, body,
@@ -307,7 +308,24 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
       assert.deepEqual(pageInspectionCalls.at(-1).input,comparisonBody);
       assert.equal(pageInspectionCalls.at(-1).task,'press-proof');
       await comparisonResponse.arrayBuffer();
+      const profile=Buffer.alloc(152,42);
+      const monitorMetadata={mode:'monitor-proof',threshold:0,monitorIccBytes:profile.length,monitorIccSha256:createHash('sha256').update(profile).digest('hex')};
+      const monitorBody=envelope(monitorMetadata,profile);
+      delete process.env.PRINT_MONITOR_PROOF_ENABLED;
+      const beforeMonitor=pageInspectionCalls.length;
+      assert.equal((await post(monitorBody)).status,503);
+      assert.equal(pageInspectionCalls.length,beforeMonitor);
+      process.env.PRINT_MONITOR_PROOF_ENABLED='true';
+      assert.equal((await post(envelope({...monitorMetadata,monitorIccBytes:153},profile))).status,400);
+      assert.equal((await post(envelope({...monitorMetadata,spotCount:1},profile))).status,400);
+      assert.equal(pageInspectionCalls.length,beforeMonitor);
+      const monitorResponse=await post(monitorBody);
+      assert.equal(monitorResponse.status,200);
+      assert.deepEqual(pageInspectionCalls.at(-1).input,monitorBody);
+      await monitorResponse.arrayBuffer();
     } finally {
+      if(previousMonitor===undefined)delete process.env.PRINT_MONITOR_PROOF_ENABLED;
+      else process.env.PRINT_MONITOR_PROOF_ENABLED=previousMonitor;
       if(previousComparison===undefined) delete process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
       else process.env.PRINT_OVERPRINT_COMPARISON_ENABLED=previousComparison;
       if (previous === undefined) delete process.env.PRINT_PROOF_ENABLED;
