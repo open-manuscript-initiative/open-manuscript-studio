@@ -3,14 +3,15 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
-import { importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName } from '../services/pressProofImport';
+import { requestAutomaticPressProof } from '../services/pressProofRequest';
+import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName } from '../services/pressProofImport';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 /** Draw only the selected page from verified local bytes. No browser PDF plugin,
  * annotations, scripts, remote document URLs or unbounded page canvas list.
  */
-export default function PressPdfViewer({ pdf, locale, proofBinding }: { pdf: Blob; locale: string; proofBinding?: PressProofBinding }) {
+export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefaultThreshold = null }: { pdf: Blob; locale: string; proofBinding?: PressProofBinding; proofDefaultThreshold?: number | null }) {
   const c = printProductionCopy(locale);
   const proofCopy = pressProofCopy(locale);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -24,15 +25,18 @@ export default function PressPdfViewer({ pdf, locale, proofBinding }: { pdf: Blo
   const [proofMode, setProofMode] = useState<'pdf' | ProofImageName>('pdf');
   const [proofError, setProofError] = useState(false);
   const [proofBusy, setProofBusy] = useState(false);
+  const [automaticError, setAutomaticError] = useState(false);
+  const [threshold, setThreshold] = useState(proofDefaultThreshold === null ? '' : String(proofDefaultThreshold));
   const proofRequest = useRef<AbortController | null>(null);
   const [imageUrl, setImageUrl] = useState<{ image: Blob; url: string } | null>(null);
   const currentProof = proof?.source === pdf && proof.data.page === page ? proof.data : null;
   const proofImage = proofMode === 'pdf' ? undefined : currentProof?.images.get(proofMode);
   const activeImageUrl = imageUrl?.image === proofImage ? imageUrl?.url : undefined;
   useEffect(() => {
-    setProof(null); setProofMode('pdf'); setProofBusy(false); setProofError(false);
+    setProof(null); setProofMode('pdf'); setProofBusy(false); setProofError(false); setAutomaticError(false);
+    setThreshold(proofDefaultThreshold === null ? '' : String(proofDefaultThreshold));
     return () => { proofRequest.current?.abort(); proofRequest.current = null; };
-  }, [pdf]);
+  }, [pdf, proofDefaultThreshold]);
   useEffect(() => {
     if (!proofImage) { setImageUrl(null); return; }
     const url = URL.createObjectURL(proofImage);
@@ -44,7 +48,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding }: { pdf: Blo
     proofRequest.current?.abort();
     const controller = new AbortController();
     proofRequest.current = controller;
-    setProofBusy(true); setProofError(false); setProof(null); setProofMode('pdf');
+    setProofBusy(true); setProofError(false); setAutomaticError(false); setProof(null); setProofMode('pdf');
     try {
       if (document.numPages !== proofBinding.pageCount) throw new Error('Page count mismatch');
       const data = await importPressProof(files, proofBinding, controller.signal);
@@ -54,8 +58,38 @@ export default function PressPdfViewer({ pdf, locale, proofBinding }: { pdf: Blo
     } catch { if (!controller.signal.aborted) setProofError(true); }
     finally { if (!controller.signal.aborted) setProofBusy(false); }
   }
+  function cancelProof() {
+    proofRequest.current?.abort(); proofRequest.current = null; setProofBusy(false);
+  }
+  async function generateProof() {
+    const limit = Number(threshold);
+    if (!document || !proofBinding || proofBusy || !threshold.trim() || !Number.isFinite(limit) ||
+        limit < 0 || limit > 400 || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES ||
+        document.numPages !== proofBinding.pageCount) return;
+    cancelProof();
+    const controller = new AbortController();
+    proofRequest.current = controller;
+    setProofBusy(true); setProofError(false); setAutomaticError(false);
+    setProof(null); setProofMode('pdf');
+    // Keep timeout distinct from navigation cancellation.
+    const timer = setTimeout(() => {
+      if (proofRequest.current === controller) {
+        controller.abort(); proofRequest.current = null; setProofBusy(false); setAutomaticError(true);
+      }
+    }, 125_000);
+    try {
+      const data = await requestAutomaticPressProof(pdf, proofBinding, page, limit, controller.signal);
+      if (!controller.signal.aborted) {
+        setProof({ source: pdf, data }); setProofMode('cyan.png');
+      }
+    } catch { if (!controller.signal.aborted) setAutomaticError(true); }
+    finally {
+      clearTimeout(timer);
+      if (proofRequest.current === controller) { proofRequest.current = null; setProofBusy(false); }
+    }
+  }
   function selectPage(next: number) {
-    setPage(next); setProofMode('pdf'); setProofError(false);
+    cancelProof(); setPage(next); setProofMode('pdf'); setProofError(false); setAutomaticError(false);
   }
   const proofLabels: Record<ProofImageName, string> = {
     'cyan.png': proofCopy.cyan, 'magenta.png': proofCopy.magenta,
@@ -129,6 +163,15 @@ export default function PressPdfViewer({ pdf, locale, proofBinding }: { pdf: Blo
     </div>
     {proofBinding && <details className="press-proof-controls">
       <summary>{proofCopy.title}{proof ? ' — ' + c.pdfPage + ' ' + proof.data.page : ''}</summary>
+      <p>{proofCopy.autoHelp}</p>
+      <label>{proofCopy.threshold}<input type="number" min={0} max={400} step="any" value={threshold} disabled={proofBusy}
+        onChange={event => setThreshold(event.target.value)} /></label>
+      <button type="button" disabled={!document || proofBusy || !threshold.trim() || !Number.isFinite(Number(threshold)) ||
+        Number(threshold) < 0 || Number(threshold) > 400 || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES}
+        onClick={() => void generateProof()}>{proofCopy.generate}</button>
+      {pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES && <p>{proofCopy.tooLarge}</p>}
+      {automaticError && <p role="alert">{proofCopy.autoFailed}</p>}
+      {proofBusy && <button type="button" onClick={cancelProof}>{proofCopy.cancel}</button>}
       <p>{proofCopy.importHelp}</p>
       <label>{proofCopy.importFiles}<input type="file" multiple accept=".json,.png" disabled={!document || proofBusy}
         onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void loadProof(files); }} /></label>
