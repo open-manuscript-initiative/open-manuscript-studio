@@ -1,0 +1,69 @@
+import { expect, test } from '@playwright/test';
+import { installMockStudioApi } from './support/mockStudioApi';
+
+const institutionId = 'c0d04160-754a-4bf1-9c2e-6fa8a95c521d';
+const membershipId = 'a56d38c2-b9ac-4f82-b29a-f8d5fa66a77c';
+const institution = { id: institutionId, name: 'Synthetic University', rorId: null, status: 'ACTIVE', memberCount: 1, apiCredentialCount: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
+
+for (const role of ['OWNER', 'ADMIN'] as const) {
+  test(`central ${role} subscription administration boundary`, async ({ page }) => {
+    await installMockStudioApi(page, { authenticated: true });
+    let enabled = false;
+    let subscription: { planCode: string; status: string; startsAt: string; endsAt: string } | null = null;
+    const writes: string[] = [];
+    let commercialReads = 0;
+    await page.route('**/api/central-admin/**', async route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const method = req.method();
+      if (path.endsWith('/context')) return route.fulfill({ json: { centralAdmin: true, role } });
+      if (path.endsWith('/institutions')) return route.fulfill({ json: { institutions: [institution] } });
+      if (path.endsWith('/admins')) return route.fulfill({ json: { admins: [] } });
+      if (path.endsWith('/api-credentials')) return route.fulfill({ json: { credentials: [] } });
+      if (path.endsWith('/audit')) return route.fulfill({ json: { events: [] } });
+      if (path.endsWith('/subscription')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        if (method === 'PUT') { subscription = req.postDataJSON(); writes.push('subscription'); }
+        return route.fulfill({ json: { subscription } });
+      }
+      if (path.endsWith('/service-members')) {
+        commercialReads++;
+        return route.fulfill({ json: { members: [{ membershipId, fullName: 'Synthetic Researcher', email: 'researcher@example.test', role: 'MEMBER', accountActive: true, enabled, eligible: enabled && subscription?.status === 'active' }], nextCursor: null } });
+      }
+      if (path.endsWith('/service-grants/' + membershipId)) {
+        enabled = req.postDataJSON().enabled;
+        writes.push(enabled ? 'approve' : 'revoke');
+        return route.fulfill({ json: { grant: { membershipId, enabled } } });
+      }
+      return route.fallback();
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await menu.getByRole('button', { name: 'Account', exact: true }).click();
+    await menu.getByRole('tab', { name: /Central administration/i }).click();
+    const panel = menu.getByRole('region', { name: 'Institutional subscription' });
+    if (role === 'ADMIN') {
+      await expect(menu.getByText('Synthetic University', { exact: true }).first()).toBeVisible();
+      await expect(panel).toHaveCount(0);
+      expect(commercialReads).toBe(0);
+      return;
+    }
+    await expect(panel.getByText('No subscription configured.')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Save subscription' })).toBeDisabled();
+    await panel.getByLabel('Plan', { exact: true }).selectOption('publisher');
+    await panel.getByLabel('Subscription status').selectOption('active');
+    await panel.getByLabel('Starts (UTC)').fill('2026-12-01T00:00');
+    await panel.getByLabel('Ends (UTC)').fill('2027-01-01T00:00');
+    page.on('dialog', dialog => void dialog.accept());
+    await panel.getByRole('button', { name: 'Save subscription' }).click();
+    await expect(panel.getByText('Change saved and audited.')).toBeVisible();
+    await panel.getByRole('button', { name: 'Approve service grant' }).click();
+    await expect(panel.getByRole('button', { name: 'Revoke service grant' })).toBeVisible();
+    await expect(panel.getByText('Grant enabled · Currently eligible')).toBeVisible();
+    await panel.getByRole('button', { name: 'Revoke service grant' }).click();
+    await expect(panel.getByRole('button', { name: 'Approve service grant' })).toBeVisible();
+    expect(writes).toEqual(['subscription', 'approve', 'revoke']);
+  });
+}

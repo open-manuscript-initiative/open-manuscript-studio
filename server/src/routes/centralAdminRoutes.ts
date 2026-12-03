@@ -511,7 +511,7 @@ centralAdminRouter.get('/institutions/:institutionId/service-members', async (re
     const access = resolveInstitutionalServiceAccess({ accountActive, institutionActive: institution.status === 'ACTIVE', explicitlyGranted: enabled, subscription: institution.subscription }, now);
     return { membershipId: row.id, fullName: row.user.fullName, email: row.user.email, role: row.role, accountActive, enabled, eligible: access.eligible };
   });
-  response.json({ members, nextCursor: rows.length > 50 ? rows[49].id : null });
+  response.json({ members, nextCursor: rows.length > 50 ? (rows[49]?.id ?? null) : null });
 });
 
 centralAdminRouter.put('/institutions/:institutionId/subscription', async (request, response) => {
