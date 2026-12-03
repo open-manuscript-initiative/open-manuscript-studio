@@ -138,7 +138,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     if (response.status === 503) {
       const failure = await response.json().catch(() => null) as { error?: { code?: string } } | null;
       const code = failure?.error?.code;
-      if (code === 'PRESS_WORKER_BUSY' || code === 'PRESS_PROCESSING_FAILED' || code === 'PRESS_WORKER_TIMEOUT') throw new Error(code);
+      if (code === 'PRESS_WORKER_INCOMPATIBLE' || code === 'PRESS_WORKER_BUSY' || code === 'PRESS_PROCESSING_FAILED' || code === 'PRESS_WORKER_TIMEOUT') throw new Error(code);
       throw new Error('PRESS_WORKER_UNAVAILABLE');
     }
     throw new Error(`PRESS_HTTP_${response.status}`);
