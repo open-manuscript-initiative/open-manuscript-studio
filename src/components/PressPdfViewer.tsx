@@ -5,6 +5,7 @@ import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressProcessInspector from './PressProcessInspector';
 import PressOverprintComparison from './PressOverprintComparison';
+import PressMonitorProof from './PressMonitorProof';
 import { requestAutomaticPressProof, requestAutomaticOverprintComparison } from '../services/pressProofRequest';
 import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, importOverprintComparison, type ImportedOverprintComparison, type ImportedPressProof, type PressProofBinding, type ProofImageName, type SpotImageName } from '../services/pressProofImport';
 
@@ -236,6 +237,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
         {currentProof.rgbProof !== 'rendered' && !currentProof.spotPlates?.length && <p>{proofCopy.noSpotImages}</p>}
       </>}
     </details>}
+    {proofBinding && proofBinding.spotCount===0 && <PressMonitorProof key={proofBinding.pdfSha256+':'+proofBinding.iccSha256} binding={proofBinding} page={page} locale={locale}/>}
     {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage && !inspector && !shownComparison ? <p role="status">{c.loadingPdf}</p> : null}
     <div ref={container} className="press-pdf-scroll" aria-busy={inspector || shownComparison ? false : proofImage ? !activeImageUrl : !rendered && !error}>
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
