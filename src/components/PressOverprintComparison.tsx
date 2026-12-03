@@ -9,6 +9,12 @@ export default function PressOverprintComparison({ comparison, locale, displayWi
   const [mode,setMode] = useState<OverprintImageName>('original-icc.png');
   const [imageUrl,setImageUrl] = useState<{image:Blob;url:string} | null>(null);
   const [failed,setFailed] = useState(false);
+  const [selectedPath,setSelectedPath] = useState<string|null>(null);
+  const [showAllHulls,setShowAllHulls] = useState(false);
+  const records = comparison.paintTrace?.status==='scanned'?comparison.paintTrace.records:[];
+  const located = records.filter(entry=>entry.fillHull!==undefined);
+  const visibleHulls = located.filter(entry=>showAllHulls||entry.path.join('.')===selectedPath);
+  useEffect(()=>{setSelectedPath(null);setShowAllHulls(false);},[comparison]);
   const image = comparison.images.get(mode);
   const url = imageUrl?.image === image ? imageUrl?.url : undefined;
   useEffect(()=>{
@@ -40,13 +46,17 @@ export default function PressOverprintComparison({ comparison, locale, displayWi
       <p>{copy.paintTraceScope}</p>
       {comparison.paintTrace?.status !== 'scanned' ? <p>{copy.paintTraceUnavailable}</p> : <>
         <p>{copy.paintTraceApplications}: {number(comparison.paintTrace.applications)} · {copy.paintTraceActive}: {number(comparison.paintTrace.activePaints)} · {copy.paintTraceInactive}: {number(comparison.paintTrace.inactivePaints)} · {copy.paintTraceUntracked}: {number(comparison.paintTrace.untrackedPaints)}</p>
+        <p>{copy.paintTraceGeometryScope}</p>
+        <p>{copy.paintTraceLocated}: {number(located.length)} / {number(records.length)}</p>
+        {!!located.length && <label><input type="checkbox" checked={showAllHulls} onChange={event=>setShowAllHulls(event.currentTarget.checked)}/>{copy.paintTraceShowAll}</label>}
         {comparison.paintTrace.activePaints>comparison.paintTrace.records.length && <p>{copy.paintTraceTruncated}</p>}
         {!!comparison.paintTrace.records.length && <div className="press-paint-trace-table"><table>
-          <thead><tr><th scope="col">{copy.paintTracePath}</th><th scope="col">{copy.paintTraceKind}</th><th scope="col">{copy.paintTraceFill}</th><th scope="col">{copy.paintTraceStroke}</th><th scope="col">OPM</th></tr></thead>
+          <thead><tr><th scope="col">{copy.paintTracePath}</th><th scope="col">{copy.paintTraceKind}</th><th scope="col">{copy.paintTraceFill}</th><th scope="col">{copy.paintTraceStroke}</th><th scope="col">OPM</th><th scope="col">{copy.paintTraceLocation}</th></tr></thead>
           <tbody>{comparison.paintTrace.records.map(entry=><tr key={entry.path.join('.')}>
             <td>{entry.path.join('.')}</td><td>{entry.kind==='path'?copy.paintTraceVector:copy.paintTraceText}</td>
             <td>{entry.fill?(entry.fillOverprint?copy.paintTraceOn:copy.paintTraceOff):'—'}</td>
             <td>{entry.stroke?(entry.strokeOverprint?copy.paintTraceOn:copy.paintTraceOff):'—'}</td><td>{entry.mode}</td>
+            <td>{entry.fillHull?<button type="button" aria-pressed={selectedPath===entry.path.join('.')} onClick={()=>setSelectedPath(previous=>previous===entry.path.join('.')?null:entry.path.join('.'))}>{copy.paintTraceLocate} {entry.path.join('.')}</button>:copy.paintTraceNoLocation}</td>
           </tr>)}</tbody>
         </table></div>}
       </>}
@@ -55,7 +65,12 @@ export default function PressOverprintComparison({ comparison, locale, displayWi
       {OVERPRINT_IMAGES.map(name=><option key={name} value={name}>{label(name)}</option>)}
     </select></label>
     {failed ? <p role="alert">{copy.invalid}</p> : url ?
-      <img className="press-proof-image" src={url} alt={label(mode)} style={{width:displayWidth}} onError={()=>setFailed(true)}/> :
+      <div className="press-fill-hull-surface" style={{width:displayWidth}}>
+        <img className="press-proof-image" src={url} alt={label(mode)} style={{width:displayWidth}} onError={()=>setFailed(true)}/>
+        {!!visibleHulls.length && <svg className="press-fill-hull-overlay" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+          {visibleHulls.map(entry=>{const [x0,y0,x1,y1]=entry.fillHull!;return <rect key={entry.path.join('.')} x={x0} y={y0} width={x1-x0} height={y1-y0} vectorEffect="non-scaling-stroke" className={entry.path.join('.')===selectedPath?'selected':undefined}/>;})}
+        </svg>}
+      </div> :
       <p role="status">{copy.loading}</p>}
   </section>;
 }
