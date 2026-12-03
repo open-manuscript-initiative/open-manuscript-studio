@@ -233,3 +233,31 @@ test('image gamut evidence preserves sampling scope and validates source profile
   assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,sourceProfile:'assumed-srgb'}]}));
   assert.throws(()=>validateSourceImageGamutEvidence({...result,skippedReferences:0}));
 });
+
+
+test('source page gamut map browser decoder verifies bytes, digests and every mask bit',async()=>{
+  const {decodeSourceGamutMap}=await import('../src/services/printProductionExport.ts');
+  const {createHash}=await import('node:crypto');
+  const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
+  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+  const binding={sourcePdfSha256:'a'.repeat(64),iccSha256:'b'.repeat(64)};
+  const sourceGamutMap={...binding,protocol:'omi-source-gamut-map/1' as const,scope:'preconversion-composite-srgb-raster' as const,
+    status:'rendered' as const,page:1 as const,dpi:36 as const,width:3,height:1,pixelCount:3,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
+  const report={...binding,sourceGamutMap};
+  const payload={rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')};
+  const decoded=await decodeSourceGamutMap(report,payload);
+  assert.deepEqual(decoded?.rgb,new Uint8Array(rgb));
+  assert.deepEqual(decoded?.mask,new Uint8Array(mask));
+  assert.equal(await decodeSourceGamutMap(binding,undefined),undefined);
+  assert.equal(await decodeSourceGamutMap({...binding,sourceGamutMap:{status:'unavailable'}},undefined),undefined);
+  await assert.rejects(decodeSourceGamutMap(binding,payload));
+  await assert.rejects(decodeSourceGamutMap(report,undefined));
+  await assert.rejects(decodeSourceGamutMap({...report,sourceGamutMap:{...sourceGamutMap,alarmPixels:2}},payload));
+  await assert.rejects(decodeSourceGamutMap(report,{...payload,rgbBase64:'AA=='}));
+  const bad=Buffer.from([129]);
+  await assert.rejects(decodeSourceGamutMap({...report,sourceGamutMap:{...sourceGamutMap,maskSha256:hash(bad)}},
+    {...payload,maskBase64:bad.toString('base64')}));
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(decodeSourceGamutMap(report,payload,controller.signal),{name:'AbortError'});
+});
