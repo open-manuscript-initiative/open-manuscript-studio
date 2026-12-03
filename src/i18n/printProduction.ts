@@ -6,6 +6,7 @@ const en = {
   pdfViewerLoadFailed: 'The PDF viewer could not load (PRESS_VIEWER_LOAD_FAILED). The verified PDF is still available. Download it before reloading Studio; a new deployment or a network error may have interrupted the viewer download.',
   previewFailed: 'The print preview could not be prepared.', previewTimeout: 'The print preview timed out. Try again or check the PDF worker.',
   workerUnavailable: 'The press PDF service could not complete the preview. Check that the isolated worker has the current press modules, Ghostscript and the selected ICC profile. The draft settings were not saved.',
+  workerIncompatible: 'The isolated PDF worker and API have incompatible press-output modules. Ask the administrator to update the worker. Draft settings were not saved.',
   sessionRequired: 'Sign in again before preparing the print preview.',
 
   controlMarks: 'Additional printer marks', registrationMarks: 'Registration targets', bleedMarks: 'Bleed boundary marks',
@@ -54,6 +55,7 @@ const hu: typeof en = {
   pdfViewerLoadFailed: 'A PDF-megjelenítő modul nem tölthető be (PRESS_VIEWER_LOAD_FAILED). Az ellenőrzött PDF továbbra is elérhető. A Stúdió újratöltése előtt töltsd le; új telepítés vagy hálózati hiba megszakíthatta a modul betöltését.',
   previewFailed: 'A nyomdai előnézet nem készíthető el.', previewTimeout: 'A nyomdai előnézet készítése túllépte a várakozási időt. Próbáld újra, vagy ellenőrizd a PDF-feldolgozót.',
   workerUnavailable: 'A nyomdai PDF-szolgáltatás nem tudta elkészíteni az előnézetet. Ellenőrizd a feldolgozó aktuális nyomdai moduljait, a Ghostscriptet és a kiválasztott ICC-profilt. A piszkozat beállításai nem kerültek mentésre.',
+  workerIncompatible: 'Az izolált PDF-worker és az API nyomdai moduljai nem kompatibilisek. A rendszergazdának aktualizálnia kell a workert. A piszkozat beállításai nem kerültek mentésre.',
   sessionRequired: 'A nyomdai előnézet készítéséhez jelentkezz be újra.',
 
   controlMarks: 'További nyomdai jelek', registrationMarks: 'Passzerjelek (illesztőkeresztek)', bleedMarks: 'Kifutóhatár-jelölések',
@@ -102,6 +104,7 @@ const de: typeof en = {
   pdfViewerLoadFailed: 'Das PDF-Anzeigemodul konnte nicht geladen werden (PRESS_VIEWER_LOAD_FAILED). Die geprüfte PDF bleibt verfügbar. Vor dem Neuladen von Studio herunterladen; ein neues Deployment oder Netzwerkfehler kann das Laden unterbrochen haben.',
   previewFailed: 'Die Druckvorschau konnte nicht erstellt werden.', previewTimeout: 'Zeitüberschreitung bei der Druckvorschau. Erneut versuchen oder PDF-Worker prüfen.',
   workerUnavailable: 'Der Druck-PDF-Dienst konnte die Vorschau nicht erstellen. Aktuelle Druckmodule, Ghostscript und ausgewähltes ICC-Profil des Workers prüfen. Entwurfseinstellungen wurden nicht gespeichert.',
+  workerIncompatible: 'Die Druckmodule des isolierten PDF-Workers und der API sind nicht kompatibel. Der Administrator muss den Worker aktualisieren. Entwurfseinstellungen wurden nicht gespeichert.',
   sessionRequired: 'Für die Druckvorschau erneut anmelden.',
 
   controlMarks: 'Weitere Druckmarken', registrationMarks: 'Passermarken', bleedMarks: 'Anschnittmarken',
