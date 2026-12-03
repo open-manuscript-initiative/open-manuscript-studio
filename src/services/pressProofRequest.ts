@@ -1,15 +1,15 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
-import { decodeAutomaticPressProof, MAX_AUTOMATIC_PROOF_BYTES, MAX_AUTOMATIC_PROOF_PDF_BYTES, type PressProofBinding } from './pressProofImport';
+import { decodeAutomaticPressProof, decodeAutomaticOverprintComparison, MAX_AUTOMATIC_PROOF_BYTES, MAX_AUTOMATIC_PROOF_PDF_BYTES, type PressProofBinding } from './pressProofImport';
 
-export async function requestAutomaticPressProof(pdf: Blob, binding: PressProofBinding,
-  page: number, threshold: number, signal: AbortSignal) {
+async function requestProofBytes(pdf: Blob, binding: PressProofBinding,
+  page: number, threshold: number, signal: AbortSignal, comparing: boolean) {
   if (pdf.size < 5 || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES ||
       !Number.isInteger(page) || page < 1 || page > binding.pageCount ||
-      !Number.isFinite(threshold) || threshold < 0 || threshold > 400) throw new Error('INVALID_PRESS_PROOF_REQUEST');
+      !Number.isFinite(threshold) || threshold < 0 || threshold > 400 || (comparing && binding.spotCount !== 0)) throw new Error('INVALID_PRESS_PROOF_REQUEST');
   signal.throwIfAborted();
   const metadata = new TextEncoder().encode(JSON.stringify({ protocol: 'omi-press-proof-request/1',
-    ...binding, page, threshold }));
+    ...binding, page, threshold, ...(comparing ? {mode:'overprint-comparison'} : {}) }));
   if (metadata.byteLength > 4092) throw new Error('INVALID_PRESS_PROOF_REQUEST');
   const prefix = new ArrayBuffer(4);
   new DataView(prefix).setUint32(0, metadata.byteLength);
@@ -50,5 +50,15 @@ export async function requestAutomaticPressProof(pdf: Blob, binding: PressProofB
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return decodeAutomaticPressProof(bytes.buffer, binding, page, threshold, signal);
+  return bytes.buffer;
+}
+
+
+export async function requestAutomaticPressProof(pdf:Blob,binding:PressProofBinding,page:number,threshold:number,signal:AbortSignal) {
+  return decodeAutomaticPressProof(await requestProofBytes(pdf,binding,page,threshold,signal,false),binding,page,threshold,signal);
+}
+
+export async function requestAutomaticOverprintComparison(pdf:Blob,binding:PressProofBinding,page:number,signal:AbortSignal) {
+  // TAC threshold is unused in the comparison report: no implicit printer limit.
+  return decodeAutomaticOverprintComparison(await requestProofBytes(pdf,binding,page,0,signal,true),binding,page,signal);
 }
