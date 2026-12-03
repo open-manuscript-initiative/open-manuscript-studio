@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { pressProofCopy } from '../i18n/pressProof';
 import type { ImportedPressProof } from '../services/pressProofImport';
-import { composeProcessPlates, loadProcessSamples, proofPixelAt, sampleProcessInk, type ProcessSamples } from '../services/pressProcessSamples';
+import { composeProcessPlates, loadProcessSamples, loadSpotSamples, proofPixelAt, sampleProcessInk, sampleSpotInk, type ProcessSamples, type SpotSamples } from '../services/pressProcessSamples';
 
 const channels = ['C', 'M', 'Y', 'K'] as const;
 
@@ -15,12 +15,15 @@ export default function PressProcessInspector({ proof, locale, displayWidth }: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [selected,setSelected] = useState<readonly boolean[]>([true,true,true,true]);
   const [loaded,setLoaded] = useState<{proof:ImportedPressProof; samples:ProcessSamples} | null>(null);
+  const [spotLoaded,setSpotLoaded] = useState<{proof:ImportedPressProof; samples:SpotSamples} | null>(null);
+  const [spotFailure,setSpotFailure] = useState<ImportedPressProof | null>(null);
   const [painted,setPainted] = useState<{samples:ProcessSamples; selection:readonly boolean[]} | null>(null);
   const [failure,setFailure] = useState<ImportedPressProof | null>(null);
   const [point,setPoint] = useState({x:Math.floor(proof.width/2),y:Math.floor(proof.height/2)});
   const samples = loaded?.proof === proof ? loaded.samples : null;
   const ready = samples !== null && painted?.samples === samples && painted.selection === selected;
   const reading = samples ? sampleProcessInk(samples,point.x,point.y) : null;
+  const spotReading = spotLoaded?.proof === proof ? sampleSpotInk(spotLoaded.samples,point.x,point.y) : null;
   const percent = (n:number) => n.toLocaleString(locale,{maximumFractionDigits:2})+'%';
 
   useEffect(()=>{
@@ -30,6 +33,16 @@ export default function PressProcessInspector({ proof, locale, displayWidth }: {
     void loadProcessSamples(proof,controller.signal).then(result=>{
       if(!controller.signal.aborted) setLoaded({proof,samples:result});
     }).catch(()=>{if(!controller.signal.aborted) setFailure(proof);});
+    return ()=>controller.abort();
+  },[proof]);
+  useEffect(()=>{
+    const controller = new AbortController();
+    setSpotLoaded(null); setSpotFailure(null);
+    if (proof.spotPlates?.length) {
+      void loadSpotSamples(proof,controller.signal).then(result=>{
+        if(!controller.signal.aborted) setSpotLoaded({proof,samples:result});
+      }).catch(()=>{if(!controller.signal.aborted) setSpotFailure(proof);});
+    }
     return ()=>controller.abort();
   },[proof]);
   useEffect(()=>{
@@ -76,6 +89,14 @@ export default function PressProcessInspector({ proof, locale, displayWidth }: {
         <span>{reading.tac>proof.processTacThresholdPercent?copy.sampleAbove:copy.sampleWithin}</span>
       </div>}
     </div>
+    {!!proof.spotPlates?.length && <div className="press-process-readout">
+      <strong>{copy.spotSampleTitle}</strong>
+      {spotReading ? <div className="press-process-values" role="status" data-testid="press-spot-reading">
+        {spotReading.map(spot=><span key={spot.artifact}>{spot.name}: {spot.percent===null?copy.spotSampleUnknown:percent(spot.percent)}</span>)}
+      </div> : <span role="status">{spotFailure===proof?copy.spotSampleUnknown:copy.spotSampleLoading}</span>}
+      <p>{copy.spotSampleScope}</p>
+    </div>}
+    {!proof.spotPlates?.length && proof.rgbProof !== 'rendered' && <p>{copy.noSpotImages}</p>}
     {failure===proof?<p role="alert">{copy.sampleFailed}</p>:!ready?<p role="status">{copy.sampleLoading}</p>:null}
     <div className="press-process-surface" style={{width:displayWidth,display:ready?'block':'none'}}>
       <canvas ref={canvas} width={proof.width} height={proof.height} style={{width:displayWidth,height:'auto'}}
