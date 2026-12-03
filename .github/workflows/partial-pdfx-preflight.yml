@@ -66,7 +66,7 @@ jobs:
       - name: Test local proof import contract
         run: node --test --experimental-strip-types tests/press-proof-import.test.ts
       - name: Test original process samples and selected-plate composition
-        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/press-process-samples.test.ts
+        run: node --test --experimental-strip-types tests/press-process-samples.test.ts
       - name: Test live smoke evidence contract (no service contacted)
         run: node scripts/acceptance/press-validation-live-smoke.mjs --self-test
       - name: Check installer syntax
