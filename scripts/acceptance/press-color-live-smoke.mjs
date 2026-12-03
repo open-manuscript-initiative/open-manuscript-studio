@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { performance } from 'node:perf_hooks';
+import { execFileSync } from 'node:child_process';
+import { deflateSync, inflateSync } from 'node:zlib';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 function decode(s,max,digest){
@@ -31,14 +33,16 @@ function mapEvidence(bundle,sourceHash,icc,page){
 }
 function options(args){
   const m=new Map();
+  let monitor=false;
   for(const arg of args){
+    if(arg==='--monitor'&&!monitor){monitor=true;continue;}
     const match=/^--(condition|icc-sha256)=(.+)$/.exec(arg);
     if(!match||m.has(match[1]))throw new Error('Invalid option.');
     m.set(match[1],match[2]);
   }
   const condition=m.get('condition')??'fogra51',icc=m.get('icc-sha256');
   if(!['fogra51','fogra52','fogra39','printer-cmyk'].includes(condition)||!hex(icc))throw new Error('Invalid condition or ICC digest.');
-  return {condition,icc};
+  return {condition,icc,monitor};
 }
 function fixture(condition){
   return Buffer.from(JSON.stringify({
@@ -47,10 +51,12 @@ function fixture(condition){
     retainGamutSource:true,sourceGamutPage:1,
   }));
 }
-function envelope(pdf,icc,page,mode){
-  const meta=Buffer.from(JSON.stringify({protocol:'omi-press-proof-request/1',pdfSha256:hash(pdf),iccSha256:icc,page,pageCount:mode==='source-gamut-map'?2000:2,spotCount:0,threshold:mode?0:300,...(mode?{mode}:{})}));
+function envelope(pdf,icc,page,mode,monitor){
+  assert.equal(mode==='monitor-proof',Buffer.isBuffer(monitor));
+  if(monitor)assert.ok(monitor.length>=132&&monitor.length<=8*1024*1024&&pdf.length+monitor.length<=32*1024*1024);
+  const meta=Buffer.from(JSON.stringify({protocol:'omi-press-proof-request/1',pdfSha256:hash(pdf),iccSha256:icc,page,pageCount:mode==='source-gamut-map'?2000:2,spotCount:0,threshold:mode?0:300,...(mode?{mode}:{}),...(monitor?{monitorIccBytes:monitor.length,monitorIccSha256:hash(monitor)}:{})}));
   const prefix=Buffer.alloc(4);prefix.writeUInt32BE(meta.length);
-  return Buffer.concat([prefix,meta,pdf]);
+  return Buffer.concat([prefix,meta,pdf,...(monitor?[monitor]:[])]);
 }
 function dispatch(path,input,limit,timeout){
   return new Promise((resolve,reject)=>{
@@ -66,7 +72,7 @@ function dispatch(path,input,limit,timeout){
     req.once('close',()=>clearTimeout(timer));req.on('error',reject);req.end(input);
   });
 }
-function verifyProof(buffer,pdfHash,icc,comparison){
+function verifyProof(buffer,pdfHash,icc,comparison,monitor){
   let offset=0;
   const block=max=>{
     assert.ok(offset+4<=buffer.length);
@@ -75,11 +81,16 @@ function verifyProof(buffer,pdfHash,icc,comparison){
     const data=buffer.subarray(offset,offset+length);offset+=length;return data;
   };
   const report=JSON.parse(block(64*1024).toString('utf8'));
-  assert.ok(comparison?report.protocol==='omi-overprint-comparison/1':['omi-press-proof-pilot/1','omi-press-proof-pilot/2'].includes(report.protocol));
+  assert.ok(monitor?report.protocol==='omi-monitor-proof/1':comparison?report.protocol==='omi-overprint-comparison/1':['omi-press-proof-pilot/1','omi-press-proof-pilot/2'].includes(report.protocol));
   assert.equal(report.pdfSha256,pdfHash);assert.equal(report.iccSha256,icc);assert.equal(report.page,1);
   assert.equal(report.dpi,96);
   assert.ok(Number.isInteger(report.width)&&report.width>0&&Number.isInteger(report.height)&&report.height>0&&report.width*report.height<=4_000_000);
-  const names=comparison?['original','disabled'].flatMap(prefix=>['cyan','magenta','yellow','black','icc'].map(c=>prefix+'-'+c+'.png')).concat(['overprint-difference.png','overprint-changed-mask.png']):
+  if(monitor){
+    assert.equal(report.scope,'icc-tagged-monitor-rgb-advisory');
+    assert.equal(report.monitorIccSha256,hash(monitor));
+    assert.equal(Object.keys(report).length,12);
+  }
+  const names=monitor?['monitor-absolute.png','monitor-relative.png']:comparison?['original','disabled'].flatMap(prefix=>['cyan','magenta','yellow','black','icc'].map(c=>prefix+'-'+c+'.png')).concat(['overprint-difference.png','overprint-changed-mask.png']):
     ['cyan.png','magenta.png','yellow.png','black.png','process-tac.png','process-over-limit.png','icc-relative.png','icc-absolute.png'];
   assert.deepEqual(Object.keys(report.artifacts).sort(),names.sort());
   for(const name of names){
@@ -87,9 +98,43 @@ function verifyProof(buffer,pdfHash,icc,comparison){
     assert.equal(hash(image),report.artifacts[name]);
     assert.ok(image.length>=33&&image.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
     assert.equal(image.readUInt32BE(16),report.width);assert.equal(image.readUInt32BE(20),report.height);
+    if(monitor)verifyEmbeddedMonitorIcc(image,monitor);
   }
   assert.equal(offset,buffer.length);
   return {protocol:report.protocol,width:report.width,height:report.height,artifacts:names.length};
+}
+// A synthetic sRGB display profile, not a real user's monitor calibration.
+function syntheticMonitor(){
+  const profile=execFileSync('/opt/omi-print/preflight/venv/bin/python',['-I','-c',
+    'import sys; from PIL import ImageCms; sys.stdout.buffer.write(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())'],
+    {timeout:10_000,maxBuffer:8*1024*1024,env:{PATH:'/usr/bin:/bin',LANG:'C'}});
+  assert.ok(profile.length>=132&&profile.readUInt32BE(0)===profile.length);
+  assert.equal(profile.toString('ascii',12,20),'mntrRGB ');
+  assert.equal(profile.toString('ascii',36,40),'acsp');
+  return profile;
+}
+function verifyEmbeddedMonitorIcc(image,monitor){
+  assert.equal(image.readUInt32BE(8),13);assert.equal(image.toString('ascii',12,16),'IHDR');
+  assert.equal(image[24],8);assert.equal(image[25],2);
+  let profileSeen=false,imageSeen=false,endSeen=false;
+  for(let offset=33;offset<image.length;){
+    assert.ok(offset+12<=image.length);
+    const length=image.readUInt32BE(offset),type=image.toString('ascii',offset+4,offset+8);
+    const start=offset+8,end=start+length;
+    assert.ok(end+4<=image.length);
+    if(['sRGB','gAMA','cHRM','cICP','tRNS','acTL','fcTL','fdAT'].includes(type))throw new Error('Alternative PNG color or animation declaration.');
+    if(type==='IDAT')imageSeen=true;
+    if(type==='iCCP'){
+      assert.ok(!profileSeen&&!imageSeen);
+      const data=image.subarray(start,end),zero=data.indexOf(0);
+      assert.ok(zero>=1&&zero<=79&&zero+2<data.length&&data[zero+1]===0);
+      assert.deepEqual(inflateSync(data.subarray(zero+2),{maxOutputLength:monitor.length}),monitor);
+      profileSeen=true;
+    }
+    offset=end+4;
+    if(type==='IEND'){assert.equal(length,0);assert.equal(offset,image.length);endSeen=true;break;}
+  }
+  assert.ok(profileSeen&&imageSeen&&endSeen);
 }
 function selfTest(){
   const source=Buffer.from('%PDF-source'),icc='a'.repeat(64),rgb=Buffer.from([255,0,0,128,128,128]),mask=Buffer.from([128]);
@@ -103,6 +148,26 @@ function selfTest(){
   const framed=envelope(source,icc,2,'source-gamut-map'),n=framed.readUInt32BE(0);
   assert.equal(JSON.parse(framed.toString('utf8',4,4+n)).page,2);assert.deepEqual(framed.subarray(4+n),source);
   assert.throws(()=>options([]));
+  assert.equal(options(['--icc-sha256='+icc,'--monitor']).monitor,true);
+  assert.throws(()=>options(['--icc-sha256='+icc,'--monitor','--monitor']));
+  const monitor=Buffer.alloc(152,42),header=Buffer.alloc(33);
+  header.set([137,80,78,71,13,10,26,10]);header.writeUInt32BE(13,8);header.write('IHDR',12);header[24]=8;header[25]=2;
+  header.writeUInt32BE(2,16);header.writeUInt32BE(1,20);
+  const chunk=(type,data)=>{const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4);return Buffer.concat([head,data,Buffer.alloc(4)]);};
+  const iccChunk=chunk('iCCP',Buffer.concat([Buffer.from([73,67,67,0,0]),deflateSync(monitor)]));
+  const png=Buffer.concat([header,iccChunk,chunk('IDAT',Buffer.from([1])),chunk('IEND',Buffer.alloc(0))]);
+  verifyEmbeddedMonitorIcc(png,monitor);
+  assert.throws(()=>verifyEmbeddedMonitorIcc(png,Buffer.alloc(152,43)));
+  assert.throws(()=>verifyEmbeddedMonitorIcc(Buffer.concat([header,iccChunk,iccChunk,png.subarray(33+iccChunk.length)]),monitor));
+  assert.throws(()=>verifyEmbeddedMonitorIcc(png.subarray(0,-1),monitor));
+  const request=envelope(source,icc,1,'monitor-proof',monitor),metaLength=request.readUInt32BE(0);
+  assert.equal(JSON.parse(request.toString('utf8',4,4+metaLength)).monitorIccSha256,hash(monitor));
+  assert.deepEqual(request.subarray(4+metaLength),Buffer.concat([source,monitor]));
+  const report={protocol:'omi-monitor-proof/1',scope:'icc-tagged-monitor-rgb-advisory',pdfSha256:hash(source),iccSha256:icc,monitorIccSha256:hash(monitor),page:1,dpi:96,width:2,height:1,ghostscript:'10.05.1',pillowLittleCms:'2.16',artifacts:{'monitor-absolute.png':hash(png),'monitor-relative.png':hash(png)}};
+  const wire=parts=>Buffer.concat(parts.flatMap(part=>{const n=Buffer.alloc(4);n.writeUInt32BE(part.length);return [n,part];}));
+  const proof=wire([Buffer.from(JSON.stringify(report)),png,png]);
+  assert.equal(verifyProof(proof,hash(source),icc,false,monitor).artifacts,2);
+  assert.throws(()=>verifyProof(proof.subarray(0,-1),hash(source),icc,false,monitor));
   console.log('Color smoke evidence self-test passed; no worker contacted.');
 }
 async function main(){
@@ -128,7 +193,13 @@ async function main(){
   start=performance.now();
   const comparison=verifyProof(await dispatch('/v1/press-proof',envelope(pdf,config.icc,1,'overprint-comparison'),24*1024*1024,110_000),hash(pdf),config.icc,true);
   timings.comparisonMs=Math.round(performance.now()-start);
+  let monitorProof;
+  if(config.monitor){
+    const monitor=syntheticMonitor();start=performance.now();
+    monitorProof=verifyProof(await dispatch('/v1/press-proof',envelope(pdf,config.icc,1,'monitor-proof',monitor),24*1024*1024,110_000),hash(pdf),config.icc,false,monitor);
+    timings.monitorProofMs=Math.round(performance.now()-start);
+  }
   console.log(JSON.stringify({schema:'omi-live-color-smoke/1',condition:config.condition,iccSha256:config.icc,
-    syntheticPages:2,sourceBytes:source.length,pdfBytes:pdf.length,timings,first,second,proof,comparison},null,2));
+    syntheticPages:2,sourceBytes:source.length,pdfBytes:pdf.length,timings,first,second,proof,comparison,...(monitorProof?{monitorProof}:{} )},null,2));
 }
 main().catch(()=>{console.error('Color smoke failed: configuration, transport or evidence mismatch. Inspect isolated worker logs.');process.exitCode=1;});
