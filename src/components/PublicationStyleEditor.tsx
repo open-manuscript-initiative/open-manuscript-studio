@@ -1618,7 +1618,7 @@ function PublicationStyleEditorWorkspace() {
               </button>
             </div>
             <p className="publication-frame-inspector-advisory">{frameCopy.toolsHelp}</p>
-            <PublicationFrameEditor key={manuscript.id} publicationStyle={style} onLayoutIssues={reportFrameIssues}
+            <PublicationFrameEditor key={manuscript.id} publicationStyle={style} onLayoutIssues={reportFrameIssues} preflightEnabled={checkerEnabled && !matterToolsOpen}
               showMarginBoundaries={viewOptions.showMarginBoundaries} showAlignmentGuides={viewOptions.showAlignmentGuides} />
           </section>
         ) : null}
