@@ -4,6 +4,7 @@ import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
+import { pressProofCopy } from '../i18n/pressProof';
 import { PRINT_PAGE_FORMATS, cmykScreenPreview, rgbToCmykApproximation, defaultPrintProductionSettings, defaultPrintControlMarks, defaultPrintPreflightProfile, printScreeningForMethod, validatePrintProductionSettings, type PrintProductionSettings, type PrintScreening } from '../model/printProduction';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
@@ -29,7 +30,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
   disabled: boolean; busy: boolean; onBusy: (busy: boolean) => void;
   deliver: (input: PublicationArtifactSidecarInput, message: string) => Promise<void>;
 }) {
-  const { locale } = useTranslation(); const c = printProductionCopy(locale);
+  const { locale } = useTranslation(); const c = printProductionCopy(locale); const gamutCopy = pressProofCopy(locale);
   const manuscript = useStudioStore(s => s.manuscript);
   const style = loadPublicationStyle(manuscript);
   const [settings, setSettings] = useState<PrintProductionSettings>(() => style.printProduction ?? defaultPrintProductionSettings());
@@ -351,6 +352,26 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
         {review.result.report.validator && <><dt>{c.validatorIdentity}</dt><dd>{review.result.report.validator.name} · {review.result.report.validator.version}</dd></>}
         {review.result.report.independentPdfXValidation === 'not-run' && <><dt>{c.validationNotice}</dt><dd>{c.validationNotRunHelp}</dd></>}
       </dl>
+      {review.result.report.sourceGamut && <details className="press-source-gamut">
+        <summary>{gamutCopy.gamutTitle}</summary>
+        <p>{gamutCopy.gamutScope}</p>
+        {review.result.report.sourceGamut.status==='unavailable' ? <p>{gamutCopy.gamutUnavailable}</p> : (()=>{
+          const g=review.result.report.sourceGamut;
+          if(g.status!=='scanned') return null;
+          return <>
+            <p>{gamutCopy.gamutAlarm}: {g.colors.filter(color=>color.alarm).length} / {g.colors.length} · {gamutCopy.gamutSkipped}: {g.skippedRgbDeclarations}</p>
+            {!g.colors.length && <p>{gamutCopy.gamutNoColors}</p>}
+            {!!g.colors.length && <div className="print-production-table-wrap"><table>
+              <thead><tr><th scope="col">sRGB</th><th scope="col">{gamutCopy.gamutDeclarations}</th><th scope="col">{gamutCopy.gamutTitle}</th></tr></thead>
+              <tbody>{[...g.colors].sort((a,b)=>Number(b.alarm)-Number(a.alarm)).map(color=>{
+                const hex='#'+color.rgb16.map(n=>Math.round(n/257).toString(16).padStart(2,'0')).join('');
+                return <tr key={color.rgb16.join(',')}><td><span className="press-gamut-swatch" style={{backgroundColor:hex}} aria-hidden="true"/>{hex} ({color.rgb16.join(', ')})</td>
+                  <td>{color.declarations.toLocaleString(locale)}</td><td>{color.alarm?gamutCopy.gamutAlarm:gamutCopy.gamutNoAlarm}</td></tr>;
+              })}</tbody>
+            </table></div>}
+          </>;
+        })()}
+      </details>}
       <details><summary>{c.pageGeometry}</summary><div className="print-production-table-wrap"><table>
         <thead><tr><th>{c.page}</th><th>{c.format}</th><th>{c.bleed}</th><th>{c.mediaSize}</th></tr></thead>
         <tbody>{review.result.report.pages.map((page,i) => <tr key={i}><td>{i+1}</td><td>{page.trimMm.join(' × ')} mm</td><td>{page.bleedMm} mm</td><td>{page.mediaMm ? page.mediaMm.join(' × ') + ' mm' : '—'}</td></tr>)}</tbody>
