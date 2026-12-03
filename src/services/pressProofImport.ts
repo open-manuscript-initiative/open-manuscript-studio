@@ -235,3 +235,36 @@ export async function importOverprintComparison(files: readonly LocalProofFile[]
   }
   return {page,width,height,pixelCount,modifiedGraphicsStates,changedPixels,channels,images};
 }
+
+
+/** Binary comparison response, distinct from the ordinary proof protocol.
+ * Reuse the local importer for all digest, geometry and count checks. */
+export async function decodeAutomaticOverprintComparison(buffer: ArrayBuffer, binding: PressProofBinding,
+  page: number, signal?: AbortSignal): Promise<ImportedOverprintComparison> {
+  assertActive(signal);
+  if (buffer.byteLength > MAX_AUTOMATIC_PROOF_BYTES || buffer.byteLength < 5) invalid();
+  const view = new DataView(buffer);
+  let offset = 0;
+  function block(max: number): ArrayBuffer {
+    if (offset + 4 > view.byteLength) invalid();
+    const length = view.getUint32(offset);
+    offset += 4;
+    if (length < 1 || length > max || length > view.byteLength - offset) invalid();
+    const data = buffer.slice(offset,offset+length);
+    offset += length;
+    return data;
+  }
+  const reportBytes = block(MAX_REPORT_BYTES);
+  const report = record(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(reportBytes)));
+  if (report.protocol !== 'omi-overprint-comparison/1' || report.page !== page) invalid();
+  const names = Object.keys(record(report.artifacts)).sort();
+  const expected = [...OVERPRINT_IMAGES].sort();
+  if (names.length !== expected.length || names.some((name,index)=>name!==expected[index])) invalid();
+  const files = [new File([reportBytes],'comparison-report.json')];
+  for (const name of expected) {
+    assertActive(signal);
+    files.push(new File([block(MAX_IMAGE_BYTES)],name,{type:'image/png'}));
+  }
+  if (offset !== buffer.byteLength) invalid();
+  return importOverprintComparison(files,binding,signal);
+}
