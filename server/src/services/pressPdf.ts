@@ -61,7 +61,7 @@ export type PrintSettings = z.infer<typeof printSettingsSchema>;
 // This marker describes the loaded press module, independently of the socket server.
 export const PRESS_REPORT_CAPABILITY = 'press-report/2';
 export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x => Buffer.byteLength(x) <= MAX_VIVLIOSTYLE_HTML_BYTES - 32768),
-  settings: printSettingsSchema }).strict();
+  settings: printSettingsSchema, sourceGamutPage:z.number().int().min(1).max(2000).optional() }).strict();
 const MAX_PRESS_PDF = 64 * 1024 * 1024;
 const MAX_REPORT = 2 * 1024 * 1024;
 const PRESS_CLEANUP_RESERVE_MS = 15_000;
@@ -122,8 +122,8 @@ class PressArtifactSizeError extends Error {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** The API always dispatches to the existing admission-controlled sandbox, including in development. */
-export async function renderPressPdf(html: string, settings: PrintSettings, owner: string): Promise<Buffer> {
-  const parsed = pressRequestSchema.parse({ html, settings });
+export async function renderPressPdf(html: string, settings: PrintSettings, owner: string, sourceGamutPage?:number): Promise<Buffer> {
+  const parsed = pressRequestSchema.parse({ html, settings, ...(sourceGamutPage===undefined?{}:{sourceGamutPage}) });
   if (validateVivliostyleHtmlInput(parsed.html)) throw new Error('Unsafe press source.');
   const socket = configuredPdfWorkerSocket();
   if (!socket) throw new Error('Isolated press worker is required.');
@@ -175,14 +175,88 @@ function pressStageFailure(stage: string, error: unknown): PressStageError {
   return new PressStageError(codes[stage] ?? 'PRESS_PREPARATION_FAILED', error);
 }
 
+const imageGamutRecordSchema = z.object({
+  page:z.number().int().min(1).max(2000), reference:z.number().int().min(1).max(128),
+  width:z.number().int().min(1).max(8192),height:z.number().int().min(1).max(8192),
+  sourceProfile:z.enum(['assumed-srgb','embedded-rgb']),
+  sourceIccSha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  samples:z.number().int().min(1).max(256), alarms:z.number().int().min(0).max(256),
+}).strict();
+const imageGamutSchema = z.discriminatedUnion('status',[
+  z.object({status:z.literal('unavailable')}).strict(),
+  z.object({status:z.literal('sampled'),examinedReferences:z.number().int().min(0).max(128),
+    skippedReferences:z.number().int().min(0).max(128),truncated:z.boolean(),records:z.array(imageGamutRecordSchema).max(32)}).strict(),
+]);
+const sourceGamutSchema = z.object({
+  protocol:z.literal('omi-source-gamut/1'), scope:z.literal('unmapped-device-rgb-declarations-assumed-srgb'),
+  status:z.literal('scanned'), sourcePdfSha256:z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256:z.string().regex(/^[a-f0-9]{64}$/), engineVersion:z.number().int().min(2000).max(9999),
+  intent:z.literal('relative'), skippedRgbDeclarations:z.number().int().min(0).max(2_000_000),
+  imageGamut:imageGamutSchema.optional(),
+  colors:z.array(z.object({rgb16:z.tuple([z.number().int().min(0).max(65535),z.number().int().min(0).max(65535),z.number().int().min(0).max(65535)]),
+    declarations:z.number().int().min(1).max(2_000_000),alarm:z.boolean()}).strict()).max(256),
+}).strict();
+export function validateSourceGamutReport(value:unknown, sourceHash:string, iccHash:string) {
+  const report=sourceGamutSchema.parse(value);
+  if(report.sourcePdfSha256!==sourceHash || report.iccSha256!==iccHash ||
+    new Set(report.colors.map(color=>color.rgb16.join(','))).size!==report.colors.length ||
+    report.colors.reduce((sum,color)=>sum+color.declarations,report.skippedRgbDeclarations)>2_000_000) throw new Error('Invalid source gamut evidence.');
+  const images=report.imageGamut;
+  if(images?.status==='sampled'){
+    if(images.examinedReferences!==images.skippedReferences+images.records.length ||
+      images.records.some((entry,i)=>entry.reference>images.examinedReferences || (i>0 && entry.reference<=images.records[i-1]!.reference) ||
+        entry.width*entry.height>4_000_000 || entry.samples!==Math.min(entry.width*entry.height,256) || entry.alarms>entry.samples ||
+        (entry.sourceProfile==='embedded-rgb')!==(entry.sourceIccSha256!==undefined)) ||
+      images.records.reduce((sum,entry)=>sum+entry.width*entry.height,0)>8_000_000) throw new Error('Invalid image gamut evidence.');
+  }
+  return report;
+}
+
+const sourceGamutMapSchema=z.object({
+  report:z.object({
+    protocol:z.literal('omi-source-gamut-map/1'),scope:z.literal('preconversion-composite-srgb-raster'),status:z.literal('rendered'),
+    sourcePdfSha256:z.string().regex(/^[a-f0-9]{64}$/),iccSha256:z.string().regex(/^[a-f0-9]{64}$/),
+    page:z.number().int().min(1).max(2000),dpi:z.literal(36),width:z.number().int().min(1).max(512),height:z.number().int().min(1).max(512),
+    pixelCount:z.number().int().min(1).max(262144),alarmPixels:z.number().int().min(0).max(262144),
+    engineVersion:z.number().int().min(2000).max(9999),ghostscript:z.string().regex(/^10\.\d+\.\d+$/),
+    rgbSha256:z.string().regex(/^[a-f0-9]{64}$/),maskSha256:z.string().regex(/^[a-f0-9]{64}$/),
+  }).strict(),
+  preview:z.object({rgbBase64:z.string().max(1048576),maskBase64:z.string().max(43692)}).strict(),
+}).strict();
+export function validateSourceGamutMap(value:unknown,sourceHash:string,iccHash:string,expectedPage=1) {
+  const bundle=sourceGamutMapSchema.parse(value);
+  const {report:m,preview:p}=bundle;
+  if(m.sourcePdfSha256!==sourceHash||m.iccSha256!==iccHash||m.page!==expectedPage||m.pixelCount!==m.width*m.height||m.alarmPixels>m.pixelCount)
+    throw new Error('Invalid gamut map binding or geometry.');
+  const decode=(encoded:string,length:number,digest:string)=>{
+    if(encoded.length!==4*Math.ceil(length/3)) throw new Error('Invalid gamut map size.');
+    const bytes=Buffer.from(encoded,'base64');
+    if(bytes.length!==length||bytes.toString('base64')!==encoded||sha256(bytes)!==digest)
+      throw new Error('Invalid gamut map payload.');
+    return bytes;
+  };
+  decode(p.rgbBase64,m.pixelCount*3,m.rgbSha256);
+  const mask=decode(p.maskBase64,Math.ceil(m.pixelCount/8),m.maskSha256);
+  let count=0;
+  for(let i=0;i<mask.length*8;i++){
+    if(mask[i>>3]! & (128>>(i&7))){
+      if(i>=m.pixelCount) throw new Error('Invalid gamut map padding.');
+      count++;
+    }
+  }
+  if(count!==m.alarmPixels) throw new Error('Invalid gamut map alarm count.');
+  return bundle;
+}
+
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
-  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
+  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS, sourceGamutPage=1): Promise<Buffer> {
   let stage = 'validate-request';
   let cleanupDirectory: string | undefined;
   const conversionStarted = Date.now();
   let ghostscriptStarted: number | undefined;
   try {
     const s = printSettingsSchema.parse(settings);
+    if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
     stage = 'validation-policy';
     const validationPolicy = configuredPressValidator();
     const partialExecutable = configuredPartialPressPreflight();
@@ -218,6 +292,9 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     stage = 'prepare-pdf';
     await run(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'prepared.pdf', 'settings.json', 'mapping.json']);
     const mapping = JSON.parse((await boundedFile(join(directory, 'mapping.json'), MAX_REPORT)).toString());
+    // Palette is a private intermediate; only validated diagnostic evidence is returned.
+    delete mapping.sourceGamutPalette;
+    delete mapping.sourceGamutSkipped;
     await writeFile(join(directory, 'prefix.ps'), pressPdfPrefix(s, mapping.sourceTitle), { mode: 0o600 });
     const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
     stage = 'ghostscript-conversion';
@@ -265,9 +342,46 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       if (await hashBoundedPressFile(join(directory, 'press.pdf'), MAX_PRESS_PDF) !== pdfDigest) throw new Error('Independent validator modified the reviewed PDF.');
       validator = { name: validation.name, version: validation.version, standard: validation.standard, sha256: validation.sha256 };
     }
+    // Optional advisory check; reserve time for report encoding and cleanup.
+    const sourcePdfSha256 = sha256(source);
+    let sourceGamut: ReturnType<typeof validateSourceGamutReport> | {status:'unavailable'} | undefined;
+    if (process.env.PRINT_SOURCE_GAMUT_ENABLED === 'true') {
+      sourceGamut = {status:'unavailable'};
+      if (deadline - Date.now() > 25_000) {
+        try {
+          const outcome = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
+            'input.pdf','gamut.json','--page','1','--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
+            '--spot-count','0','--tac-limit','0','--source-gamut',
+          ], {cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
+          if(outcome.exitCode===0) sourceGamut=validateSourceGamutReport(
+            JSON.parse((await boundedFile(join(directory,'gamut.json'),64*1024)).toString('utf8')),sourcePdfSha256,iccSha256);
+        } catch { /* Optional evidence is unavailable, not a successful check. */ }
+      }
+    }
+    let sourceGamutMap: ReturnType<typeof validateSourceGamutMap>['report'] | {status:'unavailable'} | undefined;
+    let sourceGamutMapPreview: ReturnType<typeof validateSourceGamutMap>['preview'] | undefined;
+    if(process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED==='true'){
+      sourceGamutMap={status:'unavailable'};
+      if(deadline-Date.now()>25_000){
+        try {
+          const outcome=await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof',[
+            'input.pdf','gamut-map.json','--page',String(sourceGamutPage),'--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
+            '--spot-count','0','--tac-limit','0','--source-gamut-map',
+          ],{cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
+          if(outcome.exitCode===0){
+            const bundle=validateSourceGamutMap(JSON.parse((await boundedFile(join(directory,'gamut-map.json'),1200*1024)).toString('utf8')),sourcePdfSha256,iccSha256,sourceGamutPage);
+            sourceGamutMap=bundle.report;
+            sourceGamutMapPreview=bundle.preview;
+          }
+        } catch { /* Optional evidence remains unavailable. */ }
+      }
+    }
     stage = 'build-report';
     const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
-      pdfSha256: pdfDigest, sourcePdfSha256: sha256(source), iccSha256,
+      pdfSha256: pdfDigest, sourcePdfSha256, iccSha256,
+      ...(sourceGamut ? { sourceGamut } : {}),
+      ...(sourceGamutMap ? { sourceGamutMap } : {}),
+      ...(sourceGamutMapPreview ? { sourceGamutMapPreview } : {}),
       engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
       ...(partialPreflight ? { partialPreflight } : {}),
       independentPdfXValidation: validator ? 'passed' : 'not-run',
@@ -297,7 +411,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
   let stage = 'validate-request';
   const deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS;
   try {
-    const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
+    const { html, settings, sourceGamutPage } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
     stage = 'validation-policy';
     configuredPressValidator();
     configuredPartialPressPreflight();
@@ -306,7 +420,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     const artifact = await renderVivliostylePdfLocally(html);
     console.info(`[press-worker] render-html completed elapsedMs=${Math.round(performance.now() - renderStarted)}`);
     stage = 'convert-pdf';
-    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline);
+    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline, sourceGamutPage);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
     throw pressStageFailure(stage, error);
@@ -376,6 +490,7 @@ const proofMetadataSchema = z.object({
   pageCount: z.number().int().min(1).max(2000),
   spotCount: z.number().int().min(0).max(64),
   threshold: z.number().finite().min(0).max(400),
+  mode: z.literal('overprint-comparison').optional(),
 }).strict();
 export function decodePressProofRequest(input: unknown) {
   // The HTTP boundary is untrusted at runtime, even when its caller uses
@@ -387,7 +502,7 @@ export function decodePressProofRequest(input: unknown) {
   if (!length || length > 4092 || 4 + length + 5 > input.length) throw new Error('Invalid proof metadata.');
   const metadata = proofMetadataSchema.parse(JSON.parse(input.toString('utf8', 4, 4 + length)));
   const pdf = input.subarray(4 + length);
-  if (metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
+  if ((metadata.mode === 'overprint-comparison' && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
       pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
       createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
   return { metadata, pdf };
@@ -395,7 +510,7 @@ export function decodePressProofRequest(input: unknown) {
 const proofPlates = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png', 'process-tac.png', 'process-over-limit.png'];
 const proofIccImages = ['icc-relative.png', 'icc-absolute.png'];
 const proofReportSchema = z.object({
-  protocol: z.literal('omi-press-proof-pilot/1'),
+  protocol: z.enum(['omi-press-proof-pilot/1', 'omi-press-proof-pilot/2']),
   scope: z.literal('advisory-rendered-process-plates'),
   pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
   iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -406,12 +521,94 @@ const proofReportSchema = z.object({
   pixelCount: z.number().int().min(1).max(4_000_000),
   reportedDocumentSpotCount: z.number().int().min(0).max(64),
   additionalSeparationCount: z.number().int().min(0).max(64),
+  spotPlates: z.array(z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/), artifact: z.string().regex(/^spot-0[1-8]\.png$/) }).strict()).max(8).optional(),
   rgbProof: z.enum(['rendered', 'not-run-spot-inks']),
   processTacMaximumPercent: z.number().finite().min(0).max(400),
   processTacThresholdPercent: z.number().finite().min(0).max(400),
   pixelsAboveThreshold: z.number().int().min(0).max(4_000_000),
   artifacts: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 });
+
+const comparisonChannelSchema = z.object({
+  changedPixels: z.number().int().min(0).max(4_000_000),
+  maxAbsoluteSampleDelta: z.number().int().min(0).max(255),
+}).strict();
+const traceCount = z.number().int().min(0).max(100_000);
+const paintTraceSchema = z.discriminatedUnion('status', [
+  z.object({status:z.literal('unavailable')}).strict(),
+  z.object({
+    status:z.literal('scanned'), instructions:traceCount, applications:traceCount,
+    activePaints:traceCount, inactivePaints:traceCount, untrackedPaints:traceCount,
+    records:z.array(z.object({
+      path:z.array(z.number().int().min(1).max(100_000)).min(1).max(13),
+      kind:z.enum(['path','text']), fill:z.boolean(), stroke:z.boolean(),
+      fillOverprint:z.boolean(), strokeOverprint:z.boolean(), mode:z.union([z.literal(0),z.literal(1)]),
+      fillHull:z.tuple([z.number().min(0).max(1),z.number().min(0).max(1),z.number().min(0).max(1),z.number().min(0).max(1)]).optional(),
+    }).strict()).max(100),
+  }).strict(),
+]);
+const comparisonReportSchema = z.object({
+  protocol: z.literal('omi-overprint-comparison/1'),
+  scope: z.literal('explicit-extgstate-override-process-only'),
+  pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  alternatePdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  page: z.number().int().min(1).max(2000), dpi: z.literal(96),
+  width: z.number().int().min(1).max(4_000_000),
+  height: z.number().int().min(1).max(4_000_000),
+  pixelCount: z.number().int().min(1).max(4_000_000),
+  modifiedGraphicsStates: z.number().int().min(0).max(250_000),
+  paintTrace: paintTraceSchema.optional(),
+  changedPixels: z.number().int().min(0).max(4_000_000),
+  channels: z.object({cyan: comparisonChannelSchema, magenta: comparisonChannelSchema,
+    yellow: comparisonChannelSchema, black: comparisonChannelSchema}).strict(),
+  artifacts: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+});
+const comparisonImages = [
+  ...['original','disabled'].flatMap(prefix => ['cyan','magenta','yellow','black','icc'].map(channel => prefix + '-' + channel + '.png')),
+  'overprint-difference.png','overprint-changed-mask.png',
+].sort();
+
+export function validatePressComparisonReport(value: unknown, m: {pdfSha256:string;iccSha256:string;page:number}) {
+  const report = comparisonReportSchema.parse(value);
+  if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 || report.page !== m.page ||
+      report.width * report.height !== report.pixelCount || report.changedPixels > report.pixelCount ||
+      Object.keys(report.artifacts).sort().join(',') !== comparisonImages.join(',')) throw new Error('Invalid comparison evidence.');
+  const trace = report.paintTrace;
+  if (trace?.status === 'scanned') {
+    if (trace.applications + trace.activePaints + trace.inactivePaints + trace.untrackedPaints > trace.instructions ||
+        trace.records.length !== Math.min(trace.activePaints, 100) ||
+        trace.records.some(entry => !(entry.fill && entry.fillOverprint || entry.stroke && entry.strokeOverprint) ||
+          (entry.fillHull !== undefined && (entry.kind !== 'path' || !entry.fill || !entry.fillOverprint || entry.stroke ||
+            entry.fillHull[0] >= entry.fillHull[2] || entry.fillHull[1] >= entry.fillHull[3]))) ||
+        new Set(trace.records.map(entry => entry.path.join('.'))).size !== trace.records.length) throw new Error('Invalid paint trace.');
+  }
+  let sum = 0, maximum = 0;
+  for (const entry of Object.values(report.channels)) {
+    if (entry.changedPixels > report.pixelCount || (entry.changedPixels > 0) !== (entry.maxAbsoluteSampleDelta > 0)) throw new Error('Invalid channel evidence.');
+    sum += entry.changedPixels;
+    maximum = Math.max(maximum, entry.changedPixels);
+  }
+  if (report.changedPixels < maximum || report.changedPixels > sum) throw new Error('Invalid comparison counts.');
+  return report;
+}
+
+async function encodeProofArtifacts(directory: string, report: {artifacts: Record<string,string>}, expected: readonly string[]): Promise<Buffer> {
+  const reportBytes = Buffer.from(JSON.stringify(report));
+  const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
+  const pieces: Buffer[] = [length(reportBytes.length), reportBytes];
+  let size = 4 + reportBytes.length;
+  for (const name of expected) {
+    const bytes = await boundedFile(join(directory, 'proof', name), 16 * 1024 * 1024);
+    if (createHash('sha256').update(bytes).digest('hex') !== report.artifacts[name]) throw new Error('Invalid proof image digest.');
+    size += 4 + bytes.length;
+    if (size > MAX_PRESS_PROOF_OUTPUT_BYTES) throw new Error('Proof exceeds output limit.');
+    pieces.push(length(bytes.length), bytes);
+  }
+  return Buffer.concat(pieces, size);
+}
+
+let comparisonRunning = false;
 
 /** Optional proof rendering runs inside the existing unprivileged,
  * network-denied worker. No parser or local rendering fallback in the API. */
@@ -421,17 +618,26 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
   const approved = ['FOGRA51', 'FOGRA52', 'FOGRA39', 'PRINTER_CMYK']
     .some(condition => process.env['PRINT_ICC_' + condition + '_SHA256']?.toLowerCase() === m.iccSha256);
   if (!approved) throw new Error('Unapproved proof ICC.');
-  const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
+  const comparing = m.mode === 'overprint-comparison';
+  if (comparing && (process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true' || comparisonRunning)) throw new Error('Comparison unavailable.');
+  if (comparing) comparisonRunning = true;
+  let directory: string | undefined;
   try {
+    directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
     await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
     // Fixed root-installed executable and arguments. Only numeric values and
     // validated hex strings cross the command boundary.
     const run = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
       'input.pdf', 'proof', '--page', String(m.page), '--pdf-sha256', m.pdfSha256,
       '--icc-sha256', m.iccSha256, '--spot-count', String(m.spotCount), '--tac-limit', String(m.threshold),
+      ...(comparing ? ['--compare-overprint'] : []),
     ], { cwd: directory, timeoutMs: 95_000, maxOutputChars: 8192,
       env: { ...buildPdfWorkerEnvironment('poppler'), TMPDIR: directory } });
     if (run.exitCode !== 0) throw new Error('Proof renderer failed.');
+    if (comparing) {
+      const report = validatePressComparisonReport(JSON.parse((await boundedFile(join(directory, 'proof', 'comparison-report.json'), 64 * 1024)).toString('utf8')), m);
+      return await encodeProofArtifacts(directory, report, comparisonImages);
+    }
     const report = proofReportSchema.parse(JSON.parse((await boundedFile(join(directory, 'proof', 'proof-report.json'), 64 * 1024)).toString('utf8')));
     if (report.pdfSha256 !== m.pdfSha256 || report.iccSha256 !== m.iccSha256 ||
         report.page !== m.page || report.reportedDocumentSpotCount !== m.spotCount ||
@@ -439,20 +645,22 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
         report.pixelsAboveThreshold > report.pixelCount ||
         (report.processTacMaximumPercent > m.threshold) !== (report.pixelsAboveThreshold > 0) ||
         report.rgbProof !== (m.spotCount || report.additionalSeparationCount ? 'not-run-spot-inks' : 'rendered')) throw new Error('Invalid proof evidence.');
-    const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : [])].sort();
-    if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
-    const reportBytes = Buffer.from(JSON.stringify(report));
-    const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
-    const pieces: Buffer[] = [length(reportBytes.length), reportBytes];
-    let size = 4 + reportBytes.length;
-    for (const name of expected) {
-      // Only fixed known image names; never resolve a caller-supplied path.
-      const bytes = await boundedFile(join(directory, 'proof', name), 16 * 1024 * 1024);
-      if (createHash('sha256').update(bytes).digest('hex') !== report.artifacts[name]) throw new Error('Invalid proof image digest.');
-      size += 4 + bytes.length;
-      if (size > MAX_PRESS_PROOF_OUTPUT_BYTES) throw new Error('Proof exceeds output limit.');
-      pieces.push(length(bytes.length), bytes);
+    const spots = report.spotPlates ?? [];
+    const reserved = new Set(['cyan','magenta','yellow','black','all','none']);
+    const labels = new Set<string>();
+    if (report.protocol === 'omi-press-proof-pilot/1' ? report.spotPlates !== undefined :
+      report.spotPlates === undefined || spots.length !== report.additionalSeparationCount) throw new Error('Invalid spot evidence.');
+    for (const [index, spot] of spots.entries()) {
+      const label = spot.name.toLowerCase();
+      if (spot.name !== spot.name.trim() || reserved.has(label) || labels.has(label) ||
+          spot.artifact !== 'spot-0' + (index + 1) + '.png') throw new Error('Invalid spot identity.');
+      labels.add(label);
     }
-    return Buffer.concat(pieces, size);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+    const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : []), ...spots.map(spot => spot.artifact)].sort();
+    if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
+    return await encodeProofArtifacts(directory, report, expected);
+  } finally {
+    try { if (directory) await rm(directory, { recursive: true, force: true }); }
+    finally { if (comparing) comparisonRunning = false; }
+  }
 }

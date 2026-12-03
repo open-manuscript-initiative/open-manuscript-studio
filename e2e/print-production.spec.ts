@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -455,4 +456,221 @@ test('independent validation evidence is displayed and inconsistent reports cann
   await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toBeEnabled();
   await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
   expect(await savedState(page)).toBe(original);
+});
+
+
+function twoPixelPlate(first:number,second:number, rgb=false) {
+  function chunk(name:string,data:Buffer) {
+    const bytes=Buffer.alloc(12+data.length);
+    bytes.writeUInt32BE(data.length); bytes.write(name,4,'ascii'); data.copy(bytes,8);
+    let crc=0xffffffff;
+    for(const byte of bytes.subarray(4,8+data.length)) {
+      crc^=byte;
+      for(let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    bytes.writeUInt32BE((crc^0xffffffff)>>>0,8+data.length);
+    return bytes;
+  }
+  const header=Buffer.alloc(13); header.writeUInt32BE(2); header.writeUInt32BE(1,4); header[8]=8; header[9]=rgb?2:0;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),
+    chunk('IDAT',deflateSync(Buffer.from(rgb?[0,first,first,first,second,second,second]:[0,first,second]))),chunk('IEND',Buffer.alloc(0))]);
+}
+test('local process inspector toggles plate display without changing measured TAC or exporting again', async ({page})=>{
+  const {group}=await openPanel(page);
+  let renders=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    await route.fulfill({json:reply(route.request().postDataJSON().settings)});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.getByText('Color separations and ICC proof',{exact:true}).click();
+  const files=[
+    {name:'cyan.png',buffer:twoPixelPlate(0,255)},
+    ...['magenta.png','yellow.png','black.png'].map(name=>({name,buffer:twoPixelPlate(255,0)})),
+    {name:'process-tac.png',buffer:twoPixelPlate(64,191)},
+    {name:'process-over-limit.png',buffer:twoPixelPlate(0,255)},
+    {name:'spot-01.png',buffer:twoPixelPlate(0,255)},
+  ];
+  const report={protocol:'omi-press-proof-pilot/2',scope:'advisory-rendered-process-plates',
+    pdfSha256:createHash('sha256').update(previewPdf()).digest('hex'),iccSha256:'a'.repeat(64),
+    page:1,dpi:96,width:2,height:1,pixelCount:2,reportedDocumentSpotCount:1,additionalSeparationCount:1,spotPlates:[{name:'OMI Red',artifact:'spot-01.png'}],
+    rgbProof:'not-run-spot-inks',processTacMaximumPercent:300,processTacThresholdPercent:250,pixelsAboveThreshold:1,
+    artifacts:Object.fromEntries(files.map(file=>[file.name,createHash('sha256').update(file.buffer).digest('hex')]))};
+  await dialog.getByLabel('Import local proof files',{exact:true}).setInputFiles([
+    ...files.map(file=>({...file,mimeType:'image/png'})),
+    {name:'proof-report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(report))},
+  ]);
+  await dialog.getByLabel('Proof view',{exact:true}).selectOption('spot-01.png');
+  await expect(dialog.getByRole('img',{name:'Spot plate: OMI Red',exact:true})).toBeVisible();
+  await expect(dialog.getByLabel('Proof view',{exact:true}).locator('option[value="icc-relative.png"]')).toHaveCount(0);
+  await dialog.getByLabel('Proof view',{exact:true}).selectOption('process-inspector');
+  const inspector=dialog.getByRole('region',{name:'Process plate inspector',exact:true});
+  const composite=inspector.locator('canvas');
+  const reading=inspector.getByTestId('press-process-reading');
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  await expect(reading).toContainText('Total process TAC: 300%');
+  const spotReading=inspector.getByTestId('press-spot-reading');
+  await expect(spotReading).toContainText('OMI Red: 0%');
+  await expect(reading).toContainText('Above threshold');
+  await inspector.getByRole('button',{name:'No plates',exact:true}).click();
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  expect(await composite.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,2,1).data))).toEqual([255,255,255,255,255,255,255,255]);
+  await expect(reading).toContainText('Total process TAC: 300%');
+  await inspector.getByLabel('Sample X coordinate',{exact:true}).fill('0');
+  await expect(reading).toContainText('Total process TAC: 100%');
+  await expect(spotReading).toContainText('OMI Red: 100%');
+  await expect(reading).toContainText('At or below threshold');
+  await inspector.getByRole('button',{name:'All plates',exact:true}).click();
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  expect(await composite.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,2,1).data))).toEqual([0,255,255,255,0,0,0,255]);
+  await inspector.getByRole('button',{name:'Rendered ink overlap',exact:true}).click();
+  const overlap=inspector.getByRole('region',{name:'Rendered ink overlap',exact:true});
+  await expect(overlap.locator('canvas')).toHaveAttribute('data-overlap-ready','true');
+  await expect(overlap.getByTestId('press-overlap-counts')).toContainText('Both plates: 0 (0%)');
+  await overlap.getByLabel('Second plate',{exact:true}).selectOption('spot-01.png');
+  await expect(overlap.locator('canvas')).toHaveAttribute('data-overlap-ready','true');
+  await expect(overlap.getByTestId('press-overlap-counts')).toContainText('Both plates: 1 (50%)');
+  await expect(overlap.getByTestId('press-overlap-counts')).toContainText('Neither plate: 1 (50%)');
+  await expect(spotReading).toContainText('OMI Red: 100%');
+  await inspector.getByRole('button',{name:'Rendered ink overlap',exact:true}).click();
+  await expect(overlap).toHaveCount(0);
+  await expect(composite).toHaveAttribute('data-process-ready','true');
+  await dialog.getByRole('combobox',{name:'PDF zoom',exact:true}).selectOption('2');
+  await expect(reading).toContainText('Total process TAC: 100%');
+  await dialog.getByRole('button',{name:'Next page',exact:true}).click();
+  await expect(inspector).toHaveCount(0);
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered-page','2');
+  expect(renders).toBe(1);
+});
+
+
+test('local overprint comparison stays bound to its reviewed page and does not change delivery PDF',async({page})=>{
+  const {group}=await openPanel(page);
+  let renders=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    const response=reply(route.request().postDataJSON().settings);
+    response.report.spotPlates=[];
+    await route.fulfill({json:response});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.getByText('Color separations and ICC proof',{exact:true}).click();
+  const files=[
+    ...['original','disabled'].flatMap(prefix=>['cyan','magenta','yellow','black','icc'].map(channel=>({
+      name:prefix+'-'+channel+'.png',buffer:twoPixelPlate(0,255,channel==='icc'),
+    }))),
+    ...['overprint-difference.png','overprint-changed-mask.png'].map(name=>({name,buffer:twoPixelPlate(255,0)})),
+  ];
+  const empty={changedPixels:0,maxAbsoluteSampleDelta:0};
+  const report={protocol:'omi-overprint-comparison/1',scope:'explicit-extgstate-override-process-only',
+    pdfSha256:createHash('sha256').update(previewPdf()).digest('hex'),iccSha256:'a'.repeat(64),alternatePdfSha256:'c'.repeat(64),
+    page:1,dpi:96,width:2,height:1,pixelCount:2,modifiedGraphicsStates:1,changedPixels:1,
+    channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},
+    paintTrace:{status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,
+      records:[{path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1,fillHull:[0.1,0.2,0.4,0.5]}]},
+    artifacts:Object.fromEntries(files.map(file=>[file.name,createHash('sha256').update(file.buffer).digest('hex')]))};
+  await dialog.getByLabel('Import local overprint comparison files',{exact:true}).setInputFiles([
+    ...files.map(file=>({...file,mimeType:'image/png'})),
+    {name:'comparison-report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(report))},
+  ]);
+  const comparison=dialog.getByRole('region',{name:'Overprint comparison',exact:true});
+  await expect(comparison).toContainText('Changed raster samples: 1 / 2 (50%)');
+  await comparison.getByText('Paint instruction diagnostics',{exact:true}).click();
+  await expect(comparison.getByRole('row').filter({hasText:'3.2'})).toContainText('Vector path');
+  await expect(comparison).toContainText('Paints with overprint enabled: 1');
+  await comparison.getByRole('button',{name:'Locate 3.2',exact:true}).click();
+  const hull=comparison.locator('.press-fill-hull-overlay rect');
+  await expect(hull).toHaveAttribute('x','0.1');
+  await expect(hull).toHaveAttribute('y','0.2');
+  await expect(hull).toHaveClass('selected');
+  await comparison.getByRole('button',{name:'Locate 3.2',exact:true}).click();
+  await expect(hull).toHaveCount(0);
+  await comparison.getByRole('checkbox',{name:'Show all available fill hulls',exact:true}).check();
+  await expect(hull).toHaveCount(1);
+  await comparison.getByLabel('Comparison view',{exact:true}).selectOption('overprint-changed-mask.png');
+  await expect(comparison.getByRole('img',{name:'Changed sample mask',exact:true})).toBeVisible();
+  let requests=0;
+  await page.route('**/api/publication/render/press-proof',async route=>{
+    requests++;
+    const input=route.request().postDataBuffer()!;
+    const size=input.readUInt32BE(0);
+    const metadata=JSON.parse(input.toString('utf8',4,4+size));
+    expect(metadata).toMatchObject({mode:'overprint-comparison',page:1,spotCount:0,threshold:0,pdfSha256:report.pdfSha256});
+    expect(input.subarray(4+size)).toEqual(previewPdf());
+    const parts=[Buffer.from(JSON.stringify(report)),...files.slice().sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0).map(file=>file.buffer)];
+    const body=Buffer.concat(parts.flatMap(part=>{const prefix=Buffer.alloc(4);prefix.writeUInt32BE(part.length);return [prefix,part];}));
+    await route.fulfill({status:200,contentType:'application/octet-stream',body});
+  });
+  await dialog.getByRole('button',{name:'Generate overprint comparison for this page',exact:true}).click();
+  await expect(comparison).toContainText('Changed raster samples: 1 / 2 (50%)');
+  await comparison.getByLabel('Comparison view',{exact:true}).selectOption('overprint-difference.png');
+  await expect(comparison.getByRole('img',{name:'Maximum absolute channel difference',exact:true})).toBeVisible();
+  expect(requests).toBe(1);
+  await dialog.getByRole('button',{name:'Next page',exact:true}).click();
+  await expect(comparison).toHaveCount(0);
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered-page','2');
+  await dialog.getByRole('button',{name:'Previous page',exact:true}).click();
+  await dialog.getByRole('button',{name:'Overprint comparison',exact:true}).click();
+  await expect(comparison).toBeVisible();
+  const pdfUrl=await dialog.getByRole('link',{name:'Download preview PDF',exact:true}).getAttribute('href');
+  expect(Buffer.from(await page.evaluate(async url=>Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),pdfUrl))).toEqual(previewPdf());
+  expect(renders).toBe(1);
+});
+
+
+test('source gamut map switches verified raster views without embedding preview bytes in delivery',async({page})=>{
+  const {menu,group}=await openPanel(page);
+  const original=await savedState(page);
+  await group.getByRole('spinbutton',{name:'Source page for gamut map',exact:true}).fill('2');
+  expect(await savedState(page)).toBe(original);
+  const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
+  const hash=(value:Buffer)=>createHash('sha256').update(value).digest('hex');
+  const sourcePdfSha256='b'.repeat(64),iccSha256='a'.repeat(64);
+  const sourceGamutMap={protocol:'omi-source-gamut-map/1',scope:'preconversion-composite-srgb-raster',
+    status:'rendered',sourcePdfSha256,iccSha256,page:2,dpi:36,width:3,height:1,pixelCount:3,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
+  let renders=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    const request=route.request().postDataJSON();
+    expect(request.sourceGamutPage).toBe(2);
+    const response=reply(request.settings);
+    await route.fulfill({json:{...response,report:{...response.report,sourcePdfSha256,sourceGamutMap,
+      sourceGamutMapPreview:{rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')}}}});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.locator('.print-production-preview-details > summary').click();
+  await dialog.getByText('Source page gamut map',{exact:true}).click();
+  const map=dialog.getByRole('region',{name:'Source page gamut map',exact:true});
+  await expect(map).toContainText('Raster pixels with gamut alarms: 1 / 3 (33.33%)');
+  await expect(map).toContainText('Source page: 2');
+  const canvas=map.locator('canvas');
+  await map.getByRole('combobox',{name:'Gamut map view',exact:true}).selectOption('mask');
+  await expect(canvas).toHaveAttribute('aria-label','Binary gamut alarm mask');
+  await expect.poll(()=>canvas.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,3,1).data))).toEqual([
+    255,255,255,255,0,0,0,255,0,0,0,255,
+  ]);
+  await map.getByRole('combobox',{name:'Gamut map view',exact:true}).selectOption('original');
+  await expect.poll(()=>canvas.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,3,1).data))).toEqual([
+    255,0,0,255,127,127,127,255,255,255,255,255,
+  ]);
+  await dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true}).click();
+  const button=menu.getByRole('button',{name:/^Download document/});
+  await expect(button).toBeVisible();
+  const pending=page.waitForEvent('download');
+  await button.click();
+  const download=await pending;
+  const bytes=await readFile((await download.path())!);
+  expect(bytes.includes(previewPdf())).toBe(true);
+  expect(bytes.includes(Buffer.from('"sourceGamutMap"'))).toBe(true);
+  expect(bytes.includes(Buffer.from('"sourceGamutMapPreview"'))).toBe(false);
+  expect(bytes.includes(Buffer.from('"rgbBase64"'))).toBe(false);
+  expect(bytes.includes(Buffer.from('"maskBase64"'))).toBe(false);
+  expect(renders).toBe(1);
 });

@@ -223,6 +223,14 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   assert.equal(response.status,200); assert.equal(response.headers.get('cache-control'),'no-store');
   const call=pageInspectionCalls.at(-1); assert.equal(call.task,'press'); assert.equal(call.owner,'editor');
   assert.deepEqual(JSON.parse(call.input.toString()),request);
+  const selected={...request,sourceGamutPage:2};
+  assert.equal((await press(selected)).status,200);
+  assert.deepEqual(JSON.parse(pageInspectionCalls.at(-1).input.toString()),selected);
+  const beforeInvalidPage=pageInspectionCalls.length;
+  for(const sourceGamutPage of [0,-1,1.5,2001,'2',null]){
+    assert.equal((await press({...request,sourceGamutPage})).status,400);
+  }
+  assert.equal(pageInspectionCalls.length,beforeInvalidPage);
   for (const [failure, code] of [
     [new TestWorkerHttpError(409, 'private worker detail'), 'PRESS_WORKER_INCOMPATIBLE'],
     [new TestWorkerHttpError(503, 'private worker detail'), 'PRESS_WORKER_BUSY'],
@@ -249,6 +257,7 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
 
   await t.test('proof route is opt-in, authenticated, validates PDF binding and dispatches only to isolated worker', async () => {
     const previous = process.env.PRINT_PROOF_ENABLED;
+    const previousComparison = process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
     const pdf = Buffer.from('%PDF-1.7\n%%EOF\n');
     const metadata = { protocol: 'omi-press-proof-request/1', pdfSha256: createHash('sha256').update(pdf).digest('hex'),
       iccSha256: 'a'.repeat(64), page: 1, pageCount: 2, spotCount: 0, threshold: 300 };
@@ -285,7 +294,22 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
       assert.equal(call.owner, 'editor');
       assert.deepEqual(call.input, body);
       await response.arrayBuffer();
+      delete process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
+      const beforeComparison=pageInspectionCalls.length;
+      assert.equal((await post(envelope({mode:'overprint-comparison'}))).status,503);
+      assert.equal(pageInspectionCalls.length,beforeComparison);
+      process.env.PRINT_OVERPRINT_COMPARISON_ENABLED='true';
+      assert.equal((await post(envelope({mode:'overprint-comparison',spotCount:1}))).status,400);
+      assert.equal(pageInspectionCalls.length,beforeComparison);
+      const comparisonBody=envelope({mode:'overprint-comparison'});
+      const comparisonResponse=await post(comparisonBody);
+      assert.equal(comparisonResponse.status,200);
+      assert.deepEqual(pageInspectionCalls.at(-1).input,comparisonBody);
+      assert.equal(pageInspectionCalls.at(-1).task,'press-proof');
+      await comparisonResponse.arrayBuffer();
     } finally {
+      if(previousComparison===undefined) delete process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
+      else process.env.PRINT_OVERPRINT_COMPARISON_ENABLED=previousComparison;
       if (previous === undefined) delete process.env.PRINT_PROOF_ENABLED;
       else process.env.PRINT_PROOF_ENABLED = previous;
     }

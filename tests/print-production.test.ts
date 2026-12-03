@@ -200,3 +200,68 @@ test('printer advisory thresholds persist and distinguish observations from abse
   const offset = Number(content.split('startxref\n')[1]?.split('\n')[0]);
   assert.equal(content.slice(offset,offset+4),'xref');
 });
+
+
+test('client source gamut evidence distinguishes unavailable from scanned and rejects forged or malformed entries',async()=>{
+  const {validateSourceGamutEvidence}=await import('../src/services/printProductionExport.ts');
+  const sourcePdfSha256='a'.repeat(64),iccSha256='b'.repeat(64);
+  const color={rgb16:[65535,0,0] as [number,number,number],declarations:2,alarm:true};
+  const sourceGamut={protocol:'omi-source-gamut/1' as const,scope:'unmapped-device-rgb-declarations-assumed-srgb' as const,
+    status:'scanned' as const,sourcePdfSha256,iccSha256,engineVersion:2160,intent:'relative' as const,skippedRgbDeclarations:1,colors:[color]};
+  const binding={sourcePdfSha256,iccSha256};
+  validateSourceGamutEvidence(binding);
+  validateSourceGamutEvidence({...binding,sourceGamut:{status:'unavailable'}});
+  validateSourceGamutEvidence({...binding,sourceGamut});
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourcePdfSha256:'c'.repeat(64),sourceGamut}));
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,colors:[color,color]}}));
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,colors:[{...color,rgb16:[-1,0,0]}]}}));
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,skippedRgbDeclarations:2_000_000}}));
+});
+
+
+test('image gamut evidence preserves sampling scope and validates source profile and counts',async()=>{
+  const {validateSourceImageGamutEvidence}=await import('../src/services/printProductionExport.ts');
+  const image={page:1,reference:2,width:4,height:1,sourceProfile:'embedded-rgb' as const,sourceIccSha256:'d'.repeat(64),samples:4,alarms:3};
+  const result={status:'sampled' as const,examinedReferences:2,skippedReferences:1,truncated:true,records:[image]};
+  validateSourceImageGamutEvidence(undefined);
+  validateSourceImageGamutEvidence({status:'unavailable'});
+  validateSourceImageGamutEvidence(result);
+  for(const patch of [{samples:3},{alarms:5},{reference:3},{width:8192,height:8192}]){
+    assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,...patch}]}));
+  }
+  assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,sourceIccSha256:undefined}]}));
+  assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,sourceProfile:'assumed-srgb'}]}));
+  assert.throws(()=>validateSourceImageGamutEvidence({...result,skippedReferences:0}));
+});
+
+
+test('source page gamut map browser decoder verifies bytes, digests and every mask bit',async()=>{
+  const {decodeSourceGamutMap}=await import('../src/services/printProductionExport.ts');
+  const {createHash}=await import('node:crypto');
+  const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
+  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+  const binding={sourcePdfSha256:'a'.repeat(64),iccSha256:'b'.repeat(64)};
+  const sourceGamutMap={...binding,protocol:'omi-source-gamut-map/1' as const,scope:'preconversion-composite-srgb-raster' as const,
+    status:'rendered' as const,page:1 as const,dpi:36 as const,width:3,height:1,pixelCount:3,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
+  const report={...binding,sourceGamutMap};
+  const payload={rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')};
+  const decoded=await decodeSourceGamutMap(report,payload);
+  const second={...report,sourceGamutMap:{...sourceGamutMap,page:2}};
+  assert.equal((await decodeSourceGamutMap(second,payload,undefined,2))?.report.page,2);
+  await assert.rejects(decodeSourceGamutMap(second,payload));
+  await assert.rejects(decodeSourceGamutMap(report,payload,undefined,2));
+  assert.deepEqual(decoded?.rgb,new Uint8Array(rgb));
+  assert.deepEqual(decoded?.mask,new Uint8Array(mask));
+  assert.equal(await decodeSourceGamutMap(binding,undefined),undefined);
+  assert.equal(await decodeSourceGamutMap({...binding,sourceGamutMap:{status:'unavailable'}},undefined),undefined);
+  await assert.rejects(decodeSourceGamutMap(binding,payload));
+  await assert.rejects(decodeSourceGamutMap(report,undefined));
+  await assert.rejects(decodeSourceGamutMap({...report,sourceGamutMap:{...sourceGamutMap,alarmPixels:2}},payload));
+  await assert.rejects(decodeSourceGamutMap(report,{...payload,rgbBase64:'AA=='}));
+  const bad=Buffer.from([129]);
+  await assert.rejects(decodeSourceGamutMap({...report,sourceGamutMap:{...sourceGamutMap,maskSha256:hash(bad)}},
+    {...payload,maskBase64:bad.toString('base64')}));
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(decodeSourceGamutMap(report,payload,controller.signal),{name:'AbortError'});
+});

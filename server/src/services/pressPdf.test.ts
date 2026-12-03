@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { PREPARE_PRESS_PDF } from './pressPdfPython.js';
 import { PressStageError } from '../security/pdfWorkerTransport.js';
-import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
+import { validateSourceGamutMap, validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -60,6 +61,18 @@ p['/Resources'][NameObject('/XObject')]=DictionaryObject({NameObject('/Im1'):w._
 s.set_data(s.get_data()+b' 0 0 0 rg BT /F1 12 Tf 30 120 Td (Print specimen) Tj ET q 40 0 0 40 150 150 cm /Im1 Do Q q 1 0 0 1 220 220 cm /Fm1 Do Q')
 out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
 `]);
+    const paletteDirectory=mkdtempSync(join(tmpdir(),'omi-source-palette-test-'));
+    try {
+      writeFileSync(join(paletteDirectory,'source.pdf'),source);
+      writeFileSync(join(paletteDirectory,'settings.json'),JSON.stringify(settings));
+      execFileSync(process.env.PRINT_PYTHON_BIN || 'python3',['-I','-c',PREPARE_PRESS_PDF,
+        'source.pdf','prepared.pdf','settings.json','mapping.json'],{cwd:paletteDirectory});
+      const palette=JSON.parse(readFileSync(join(paletteDirectory,'mapping.json'),'utf8'));
+      // Black preservation and mapped red are not default ICC-converted swatches.
+      // Image RGB pixels are intentionally outside the declaration scan.
+      assert.deepEqual(palette.sourceGamutPalette,[{rgb16:[65535,65535,65535],declarations:1}]);
+      assert.equal(palette.sourceGamutSkipped,4);
+    } finally { rmSync(paletteDirectory,{recursive:true,force:true}); }
     for (const standard of ['pdfx-4','pdfx-1a'] as const) {
       const artifact = JSON.parse((await convertPressPdf(source, { ...settings, standard })).toString());
       const pdf = Buffer.from(artifact.pdf, 'base64');
@@ -74,6 +87,8 @@ out=io.BytesIO(); w.write(out); sys.stdout.buffer.write(out.getvalue())
       assert.equal(artifact.report.independentPdfXValidation, 'not-run');
       assert.deepEqual(artifact.report.spotPlates, ['OMI Red']);
       assert.deepEqual(artifact.report.matchedVectorColors, [2]);
+      assert.equal(artifact.report.sourceGamutPalette,undefined);
+      assert.equal(artifact.report.sourceGamutSkipped,undefined);
       if (process.env.OMI_PRESS_TEST_OUTPUT_DIR) writeFileSync(join(process.env.OMI_PRESS_TEST_OUTPUT_DIR, `specimen-${standard}.pdf`), pdf);
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[0]-210)<.1);
       assert.ok(Math.abs(artifact.report.pages[0].trimMm[1]-297)<.1);
@@ -278,4 +293,48 @@ test('partial preflight configuration cannot satisfy the full ISO validation pol
   assert.throws(() => configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: 'relative'}));
   assert.throws(() => configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: partial, PRINT_PDFX_VALIDATOR_BIN: partial}));
   assert.throws(() => configuredPressValidator({PRINT_PARTIAL_PREFLIGHT_BIN: partial, PRINT_PDFX_VALIDATION_POLICY: 'required'}), /required but not configured/);
+});
+
+
+test('source gamut evidence binds the original source and approved ICC, with unique bounded colors',()=>{
+  const source='a'.repeat(64),icc='b'.repeat(64);
+  const entry={rgb16:[65535,0,0],declarations:2,alarm:true};
+  const report={protocol:'omi-source-gamut/1',scope:'unmapped-device-rgb-declarations-assumed-srgb',status:'scanned',
+    sourcePdfSha256:source,iccSha256:icc,engineVersion:2160,intent:'relative',skippedRgbDeclarations:1,colors:[entry]};
+  assert.deepEqual(validateSourceGamutReport(report,source,icc),report);
+  const image={page:1,reference:2,width:4,height:1,sourceProfile:'embedded-rgb',sourceIccSha256:'d'.repeat(64),samples:4,alarms:3};
+  const imageGamut={status:'sampled',examinedReferences:2,skippedReferences:1,truncated:false,records:[image]};
+  assert.deepEqual(validateSourceGamutReport({...report,imageGamut},source,icc).imageGamut,imageGamut);
+  for(const patch of [{alarms:5},{samples:3},{sourceIccSha256:undefined},{reference:3},{width:8192,height:8192}]){
+    assert.throws(()=>validateSourceGamutReport({...report,imageGamut:{...imageGamut,records:[{...image,...patch}]}},source,icc));
+  }
+  assert.throws(()=>validateSourceGamutReport({...report,imageGamut:{...imageGamut,skippedReferences:0}},source,icc));
+  for(const change of [{sourcePdfSha256:'c'.repeat(64)},{iccSha256:'c'.repeat(64)},{colors:[entry,entry]},
+    {colors:[{...entry,rgb16:[65536,0,0]}]},{colors:[{...entry,alarm:'true'}]},
+    {skippedRgbDeclarations:2_000_000},{intent:'perceptual'}]){
+    assert.throws(()=>validateSourceGamutReport({...report,...change},source,icc));
+  }
+});
+
+
+test('source page gamut map validates exact payload lengths, hashes, padding and alarm count',()=>{
+  const source='a'.repeat(64),icc='b'.repeat(64);
+  const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
+  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+  const report={protocol:'omi-source-gamut-map/1',scope:'preconversion-composite-srgb-raster',status:'rendered',
+    sourcePdfSha256:source,iccSha256:icc,page:1,dpi:36,width:3,height:1,pixelCount:3,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
+  const preview={rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')};
+  assert.deepEqual(validateSourceGamutMap({report,preview},source,icc),{report,preview});
+  const second={...report,page:2};
+  assert.deepEqual(validateSourceGamutMap({report:second,preview},source,icc,2),{report:second,preview});
+  assert.throws(()=>validateSourceGamutMap({report,preview},source,icc,2));
+  assert.throws(()=>validateSourceGamutMap({report:{...report,page:2001},preview},source,icc,2001));
+  for(const patch of [{page:2},{alarmPixels:2},{pixelCount:4},{sourcePdfSha256:icc},{rgbSha256:icc}]){
+    assert.throws(()=>validateSourceGamutMap({report:{...report,...patch},preview},source,icc));
+  }
+  assert.throws(()=>validateSourceGamutMap({report,preview:{...preview,rgbBase64:'AA=='}},source,icc));
+  const badMask=Buffer.from([129]);
+  assert.throws(()=>validateSourceGamutMap({report:{...report,maskSha256:hash(badMask)},
+    preview:{...preview,maskBase64:badMask.toString('base64')}},source,icc));
 });

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
-import { decodePressProofRequest } from '../services/pressPdf.js';
+import { decodePressProofRequest, validatePressComparisonReport, executePressProof } from '../services/pressPdf.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError, PressStageError } from '../security/pdfWorkerTransport.js';
 
@@ -262,6 +262,21 @@ test('press proof uses distinct isolated operation and validates exact PDF reque
   assert.throws(() => decodePressProofRequest(make({ pdfSha256: 'b'.repeat(64) })));
   assert.throws(() => decodePressProofRequest(make({ page: 3 })));
   assert.throws(() => decodePressProofRequest(make({ path: '/private' })));
+  assert.equal(decodePressProofRequest(make({mode:'overprint-comparison'})).metadata.mode,'overprint-comparison');
+  assert.throws(()=>decodePressProofRequest(make({mode:'overprint-comparison',spotCount:1})));
+  assert.throws(()=>decodePressProofRequest(make({mode:'arbitrary'})));
+  const saved = [process.env.PRINT_PROOF_ENABLED,process.env.PRINT_OVERPRINT_COMPARISON_ENABLED,process.env.PRINT_ICC_FOGRA51_SHA256];
+  try {
+    process.env.PRINT_PROOF_ENABLED='true';
+    delete process.env.PRINT_OVERPRINT_COMPARISON_ENABLED;
+    process.env.PRINT_ICC_FOGRA51_SHA256=metadata.iccSha256;
+    await assert.rejects(executePressProof(make({mode:'overprint-comparison'})),/Comparison unavailable/);
+  } finally {
+    for (const [index,key] of ['PRINT_PROOF_ENABLED','PRINT_OVERPRINT_COMPARISON_ENABLED','PRINT_ICC_FOGRA51_SHA256'].entries()) {
+      const value=saved[index];
+      if(value===undefined) delete process.env[key]; else process.env[key]=value;
+    }
+  }
   if (process.platform === 'win32') return t.skip('Unix socket required');
   const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-test-'));
   const socket = join(directory, 'worker.sock');
@@ -274,4 +289,36 @@ test('press proof uses distinct isolated operation and validates exact PDF reque
   t.after(async () => { await new Promise<void>(resolve => { worker.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
   const result = await dispatchPdfWorkerTask('press-proof', make(), 'owner-1', socket, 3000);
   assert.equal(result.toString(), 'synthetic proof response');
+});
+
+
+test('comparison report requires exact process artifacts and bounded consistent counts',()=>{
+  const binding={pdfSha256:'a'.repeat(64),iccSha256:'b'.repeat(64),page:1};
+  const empty={changedPixels:0,maxAbsoluteSampleDelta:0};
+  const artifacts=Object.fromEntries([
+    ...['original','disabled'].flatMap(prefix=>['cyan','magenta','yellow','black','icc'].map(channel=>prefix+'-'+channel+'.png')),
+    'overprint-difference.png','overprint-changed-mask.png',
+  ].map(name=>[name,'d'.repeat(64)]));
+  const report={...binding,protocol:'omi-overprint-comparison/1',scope:'explicit-extgstate-override-process-only',
+    alternatePdfSha256:'c'.repeat(64),dpi:96,width:2,height:1,pixelCount:2,
+    modifiedGraphicsStates:1,changedPixels:1,channels:{cyan:{changedPixels:1,maxAbsoluteSampleDelta:255},magenta:empty,yellow:empty,black:empty},artifacts};
+  assert.equal(validatePressComparisonReport(report,binding).changedPixels,1);
+  const entry={path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1};
+  const paintTrace={status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,records:[entry]};
+  assert.deepEqual(validatePressComparisonReport({...report,paintTrace},binding).paintTrace,paintTrace);
+  const located={...entry,fillHull:[0,0.1,0.5,0.8]};
+  const locatedTrace={...paintTrace,records:[located]};
+  assert.deepEqual(validatePressComparisonReport({...report,paintTrace:locatedTrace},binding).paintTrace,locatedTrace);
+  for(const bad of [{...located,fillHull:[0,0,0,1]},{...located,fillHull:[0,-1,1,1]},
+    {...located,kind:'text'},{...located,stroke:true}]){
+    assert.throws(()=>validatePressComparisonReport({...report,paintTrace:{...paintTrace,records:[bad]}},binding));
+  }
+  for(const changes of [{activePaints:2},{instructions:1},{records:[{...entry,fillOverprint:false}]},
+    {records:[{...entry,path:[0]}]},{records:[entry,entry],activePaints:2}]){
+    assert.throws(()=>validatePressComparisonReport({...report,paintTrace:{...paintTrace,...changes}},binding));
+  }
+  for(const changes of [{page:2},{changedPixels:2},{pixelCount:3},{artifacts:{...artifacts,'../extra.png':'e'.repeat(64)}},
+    {channels:{...report.channels,cyan:{changedPixels:1,maxAbsoluteSampleDelta:0}}}]){
+    assert.throws(()=>validatePressComparisonReport({...report,...changes},binding));
+  }
 });

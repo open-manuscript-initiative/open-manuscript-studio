@@ -31,8 +31,34 @@ export interface PartialProductionMetrics {
   unsampledImageCount: number; unsupportedPlacementCount: number;
   overprintStateCount: number; invalidOverprintStateCount: number;
 }
+export interface SourceImageGamutRecord {
+  page:number; reference:number; width:number; height:number;
+  sourceProfile:'assumed-srgb'|'embedded-rgb'; sourceIccSha256?:string;
+  samples:number; alarms:number;
+}
+export type SourceImageGamut = {status:'unavailable'} | {
+  status:'sampled'; examinedReferences:number; skippedReferences:number; truncated:boolean;
+  records:SourceImageGamutRecord[];
+};
+export type SourceGamutReport = {status:'unavailable'} | {
+  protocol:'omi-source-gamut/1'; scope:'unmapped-device-rgb-declarations-assumed-srgb'; status:'scanned';
+  sourcePdfSha256:string; iccSha256:string; engineVersion:number; intent:'relative';
+  imageGamut?:SourceImageGamut;
+  skippedRgbDeclarations:number; colors:{rgb16:[number,number,number];declarations:number;alarm:boolean}[];
+};
+export type SourceGamutMapReport = {status:'unavailable'} | {
+  status:'rendered'; protocol:'omi-source-gamut-map/1'; scope:'preconversion-composite-srgb-raster';
+  sourcePdfSha256:string; iccSha256:string; page:number; dpi:36; width:number; height:number;
+  pixelCount:number; alarmPixels:number; engineVersion:number; ghostscript:string;
+  rgbSha256:string; maskSha256:string;
+};
+export interface SourceGamutMapPreview {
+  report:Extract<SourceGamutMapReport,{status:'rendered'}>;
+  rgb:Uint8Array; mask:Uint8Array;
+}
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
+  sourcePdfSha256?:string; sourceGamut?:SourceGamutReport; sourceGamutMap?:SourceGamutMapReport;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
   independentPdfXValidationRequired?: boolean;
   partialPreflight?: { protocol: 'omi-partial-preflight/1'; scope: 'partial'; standard: string; sha256: string;
@@ -44,7 +70,64 @@ export interface PressOutputReport {
 /** Older workers reported name/version only. Accept that legacy evidence
  * for optional validation; new required-mode evidence must bind both the
  * standard and digest explicitly. Never show a bare 'passed' assertion. */
+export function validateSourceGamutEvidence(report: Pick<PressOutputReport,'sourcePdfSha256'|'iccSha256'|'sourceGamut'>):void {
+  const g=report.sourceGamut;
+  if(g===undefined) return;
+  const fail=()=>{throw new Error('Invalid source gamut evidence.');};
+  const integer=(n:unknown,min:number,max:number)=>typeof n==='number'&&Number.isInteger(n)&&n>=min&&n<=max;
+  if(!g||typeof g!=='object'||Array.isArray(g)) return fail();
+  if(g.status==='unavailable') {
+    if(Object.keys(g).length!==1) fail();
+    return;
+  }
+  if(g.status!=='scanned'||Object.keys(g).length!==(g.imageGamut===undefined?9:10)||g.protocol!=='omi-source-gamut/1'||
+     g.scope!=='unmapped-device-rgb-declarations-assumed-srgb'||g.intent!=='relative'||
+     typeof report.sourcePdfSha256!=='string'||!/^[a-f0-9]{64}$/.test(report.sourcePdfSha256)||
+     g.sourcePdfSha256!==report.sourcePdfSha256||g.iccSha256!==report.iccSha256||
+     !integer(g.engineVersion,2000,9999)||!integer(g.skippedRgbDeclarations,0,2_000_000)||
+     !Array.isArray(g.colors)||g.colors.length>256) return fail();
+  const seen=new Set<string>();
+  let total=g.skippedRgbDeclarations;
+  for(const entry of g.colors) {
+    if(!entry||typeof entry!=='object'||Object.keys(entry).length!==3||
+       !Array.isArray(entry.rgb16)||entry.rgb16.length!==3||!entry.rgb16.every(n=>integer(n,0,65535))||
+       !integer(entry.declarations,1,2_000_000)||typeof entry.alarm!=='boolean') return fail();
+    const key=entry.rgb16.join(',');
+    if(seen.has(key)) return fail();
+    seen.add(key); total+=entry.declarations;
+  }
+  if(total>2_000_000) fail();
+  validateSourceImageGamutEvidence(g.imageGamut);
+}
+
+export function validateSourceImageGamutEvidence(g:SourceImageGamut|undefined):void {
+  if(g===undefined) return;
+  const fail=()=>{throw new Error('Invalid image gamut evidence.');};
+  const integer=(n:unknown,min:number,max:number)=>typeof n==='number'&&Number.isInteger(n)&&n>=min&&n<=max;
+  if(!g||typeof g!=='object'||Array.isArray(g)) return fail();
+  if(g.status==='unavailable'){
+    if(Object.keys(g).length!==1) fail();
+    return;
+  }
+  if(g.status!=='sampled'||Object.keys(g).length!==5||typeof g.truncated!=='boolean'||
+    !integer(g.examinedReferences,0,128)||!integer(g.skippedReferences,0,128)||
+    !Array.isArray(g.records)||g.records.length>32||g.examinedReferences!==g.skippedReferences+g.records.length) return fail();
+  let last=0,pixels=0;
+  for(const entry of g.records){
+    if(!entry||typeof entry!=='object'||Object.keys(entry).length!==(entry.sourceIccSha256===undefined?7:8)||
+      !integer(entry.page,1,2000)||!integer(entry.reference,last+1,g.examinedReferences)||
+      !integer(entry.width,1,8192)||!integer(entry.height,1,8192)||entry.width*entry.height>4_000_000||
+      !integer(entry.samples,1,256)||entry.samples!==Math.min(entry.width*entry.height,256)||!integer(entry.alarms,0,entry.samples)||
+      !['assumed-srgb','embedded-rgb'].includes(entry.sourceProfile)||
+      (entry.sourceProfile==='embedded-rgb' ? typeof entry.sourceIccSha256!=='string'||!/^[a-f0-9]{64}$/.test(entry.sourceIccSha256) :
+      entry.sourceIccSha256!==undefined)) return fail();
+    last=entry.reference; pixels+=entry.width*entry.height;
+  }
+  if(pixels>8_000_000) fail();
+}
+
 export function validatePressValidatorEvidence(report: PressOutputReport): void {
+  validateSourceGamutEvidence(report);
   const required = report.independentPdfXValidationRequired;
   const validator = report.validator;
   const identity = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= 120
@@ -118,12 +201,56 @@ export async function decodePressPdfBase64(value: string, signal?: AbortSignal):
   return output;
 }
 
+export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'sourcePdfSha256'|'iccSha256'|'sourceGamutMap'>, payload:unknown, signal?:AbortSignal, expectedPage=1):Promise<SourceGamutMapPreview|undefined> {
+  const m=report.sourceGamutMap;
+  const fail=():never=>{throw new Error('Invalid source gamut map evidence.');};
+  if(m===undefined) { if(payload!==undefined) fail(); return; }
+  if(!m||typeof m!=='object'||Array.isArray(m)) return fail();
+  if(m.status==='unavailable'){
+    if(payload!==undefined||Object.keys(m).length!==1) fail();
+    return;
+  }
+  const integer=(n:unknown,min:number,max:number)=>typeof n==='number'&&Number.isInteger(n)&&n>=min&&n<=max;
+  const digest=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+  if(m.status!=='rendered'||Object.keys(m).length!==15||m.protocol!=='omi-source-gamut-map/1'||
+    m.scope!=='preconversion-composite-srgb-raster'||!digest(m.sourcePdfSha256)||!digest(m.iccSha256)||
+    m.sourcePdfSha256!==report.sourcePdfSha256||m.iccSha256!==report.iccSha256||!integer(m.page,1,2000)||m.page!==expectedPage||m.dpi!==36||
+    !integer(m.width,1,512)||!integer(m.height,1,512)||m.pixelCount!==m.width*m.height||
+    !integer(m.alarmPixels,0,m.pixelCount)||!integer(m.engineVersion,2000,9999)||
+    typeof m.ghostscript!=='string'||!/^10\.\d+\.\d+$/.test(m.ghostscript)||!digest(m.rgbSha256)||!digest(m.maskSha256)||
+    !payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length!==2) return fail();
+  const p=payload as Record<string,unknown>;
+  async function decode(encoded:unknown,length:number,hash:string){
+    signal?.throwIfAborted();
+    if(typeof encoded!=='string'||encoded.length!==4*Math.ceil(length/3)) return fail();
+    const raw=atob(encoded);
+    if(raw.length!==length||btoa(raw)!==encoded) return fail();
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    signal?.throwIfAborted();
+    if(actual!==hash) return fail();
+    return bytes;
+  }
+  const rgb=await decode(p.rgbBase64,m.pixelCount*3,m.rgbSha256);
+  const mask=await decode(p.maskBase64,Math.ceil(m.pixelCount/8),m.maskSha256);
+  let count=0;
+  for(let i=0;i<mask.length*8;i++){
+    if(mask[i>>3]! & (128>>(i&7))){
+      if(i>=m.pixelCount) fail();
+      count++;
+    }
+  }
+  if(count!==m.alarmPixels) fail();
+  return {report:m,rgb,mask};
+}
+
 export interface PreparedPressPackage {
-  pdf: Blob; validationPdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  pdf: Blob; validationPdf: Blob; report: PressOutputReport; sourceGamutMapPreview?:SourceGamutMapPreview; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
-export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
+export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal, sourceGamutPage=1): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
+  if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
   const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
   if (isTauri()) {
     headers.set('X-OMI-Native-Client', '1');
@@ -131,7 +258,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     if (token) headers.set('Authorization', `Bearer ${token}`);
   }
   const response = await fetch(`${getStudioApiBaseUrl()}/api/publication/render/press`, {
-    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings }),
+    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings, ...(sourceGamutPage===1?{}:{sourceGamutPage}) }),
   });
   if (!response.ok) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
@@ -148,7 +275,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     }
     throw new Error(`PRESS_HTTP_${response.status}`);
   }
-  const result = await response.json() as { pdf: string; report: PressOutputReport };
+  const result = await response.json() as { pdf: string; report: PressOutputReport & {sourceGamutMapPreview?:unknown} };
   if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
     || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard
     || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
@@ -168,6 +295,9 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
   if (digest !== result.report.pdfSha256) throw new Error('Press PDF digest mismatch.');
+  const sourceGamutMapPreview=await decodeSourceGamutMap(result.report,result.report.sourceGamutMapPreview,signal,sourceGamutPage);
+  // Raster bytes are temporary review data, never included in the delivery archive.
+  delete result.report.sourceGamutMapPreview;
   const jobTicket = buildPrintJobTicket(settings, digest);
   const pdf = new Blob([bytes], { type: 'application/pdf' });
   // The exact reviewed immutable PDF is retained; no ZIP payload is built
@@ -182,6 +312,6 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     textEntry('print-job.txt', printJobTicketText(jobTicket)),
     textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-validation.pdf: English advisory summary, not a certificate.\nprinter-checks.json: printer-defined advisory observations.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ];
-  return { pdf, validationPdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
+  return { pdf, validationPdf, report: result.report, sourceGamutMapPreview, jobTicket, rendererVersion: result.report.engine.version,
     buildArchive: signal => createStoreZipBlob(entries, signal) };
 }
