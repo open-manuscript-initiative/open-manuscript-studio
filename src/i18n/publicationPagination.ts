@@ -22,6 +22,8 @@ const en = {
   imageMissing: "Original local image payload is missing; a preview fallback may exist.",
   imageUnmeasured: "Original image resolution or placement could not be estimated (including checks still pending).",
   imageLowDpi: "Conservative estimated minimum: {dpi} DPI; configured minimum: {min} DPI.",
+  imageDpiConfigured: "Frame image DPI: saved minimum {min} DPI (estimate only).",
+  imageDpiNotConfigured: "Frame image DPI: no saved printer minimum; threshold comparison disabled.",
   preflightScope: "Latest available editor layout findings only. Unmeasured content, final PDF, ink coverage, image resolution and PDF/X compliance are not verified.",
   noFilteredFindings: "No findings in this filter.",
 };
@@ -50,6 +52,8 @@ const hu: Copy = {
   imageMissing: "Az eredeti helyi képadat hiányzik; előnézeti helyettesítő még rendelkezésre állhat.",
   imageUnmeasured: "Az eredeti kép felbontása vagy elhelyezése nem becsülhető (az ellenőrzés még folyamatban is lehet).",
   imageLowDpi: "Konzervatív becsült minimum: {dpi} DPI; beállított minimum: {min} DPI.",
+  imageDpiConfigured: "Keretes képek felbontása: mentett minimum {min} DPI (becslés).",
+  imageDpiNotConfigured: "Keretes képek felbontása: nincs mentett nyomdai minimum, a határérték-ellenőrzés kikapcsolva.",
   preflightScope: "Csak a szerkesztő legutóbbi rendelkezésre álló tördelési eredményei. A nem mért tartalom, a végleges PDF, a festékterhelés, a képfelbontás és a PDF/X-megfelelőség nincs ellenőrizve.",
   noFilteredFindings: "Ebben a szűrőben nincs találat.",
 };
@@ -77,6 +81,8 @@ const de: Copy = {
   imageMissing: "Die ursprünglichen lokalen Bilddaten fehlen; eine Ersatzvorschau kann vorhanden sein.",
   imageUnmeasured: "Originalauflösung oder Platzierung nicht abschätzbar (Prüfung möglicherweise noch ausstehend).",
   imageLowDpi: "Konservativ geschätztes Minimum: {dpi} DPI; eingestelltes Minimum: {min} DPI.",
+  imageDpiConfigured: "Bildauflösung im Rahmen: gespeichertes Minimum {min} DPI (Schätzung).",
+  imageDpiNotConfigured: "Bildauflösung im Rahmen: kein gespeichertes Druckereiminimum; Grenzwertprüfung deaktiviert.",
   preflightScope: "Nur zuletzt verfügbare Layoutbefunde des Editors. Nicht gemessene Inhalte, endgültige PDF, Farbauftrag, Bildauflösung und PDF/X-Konformität sind nicht geprüft.",
   noFilteredFindings: "Keine Befunde für diesen Filter.",
 };
