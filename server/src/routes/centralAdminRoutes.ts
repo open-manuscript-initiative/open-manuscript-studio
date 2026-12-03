@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
+import { subscriptionPlanCodes, subscriptionStatuses } from '../services/subscriptionPolicy.js';
 import { getUserIdForSession } from '../services/authService.js';
 import {
   createInstitutionApiCredential,
@@ -467,6 +468,64 @@ centralAdminRouter.delete('/institutions/:institutionId/api-credentials/:credent
   } catch (error) {
     response.status(400).json({ error: { code: 'API_CREDENTIAL_REVOKE_FAILED', message: errorMessage(error) } });
   }
+});
+
+// Manual pilot provisioning. Existing institutional administrators and API tokens
+// cannot activate commercial service access. Subscription and audit writes are atomic.
+const subscriptionInput = z.object({
+  planCode: z.enum(subscriptionPlanCodes), status: z.enum(subscriptionStatuses),
+  startsAt: z.string().datetime({ offset: true }), endsAt: z.string().datetime({ offset: true }),
+}).strict().refine(value => Date.parse(value.startsAt) < Date.parse(value.endsAt));
+const serviceGrantInput = z.object({ enabled: z.boolean() }).strict();
+
+centralAdminRouter.get('/institutions/:institutionId/subscription', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  if (!id.success) { response.sendStatus(400); return; }
+  const row = await identityPrisma.institution.findUnique({ where: { id: id.data }, select: { subscription: true, memberships: { where: { serviceGrant: { isNot: null } }, select: { id: true, serviceGrant: true }, take: 1000, orderBy: { id: 'asc' } } } });
+  if (!row) { response.sendStatus(404); return; }
+  response.json({ subscription: row.subscription, grants: row.memberships });
+});
+
+centralAdminRouter.put('/institutions/:institutionId/subscription', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = subscriptionInput.safeParse(request.body);
+  if (!id.success || !input.success) { response.status(400).json({ error: { code: 'INVALID_SUBSCRIPTION' } }); return; }
+  const institutionId = id.data;
+  const data = { planCode: input.data.planCode, status: input.data.status, startsAt: new Date(input.data.startsAt), endsAt: new Date(input.data.endsAt) };
+  const result = await identityPrisma.$transaction(async tx => {
+    const institution = await tx.institution.findUnique({ where: { id: institutionId }, select: { id: true } });
+    if (!institution) return null;
+    const subscription = await tx.institutionSubscription.upsert({ where: { institutionId }, create: { institutionId, ...data }, update: data });
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.upsert', targetType: 'institution_subscription', targetId: institutionId, details: { ...input.data } } });
+    return subscription;
+  });
+  if (!result) { response.sendStatus(404); return; }
+  response.json({ subscription: result });
+});
+
+centralAdminRouter.put('/institutions/:institutionId/service-grants/:membershipId', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const params = z.object({ institutionId: z.string().uuid(), membershipId: z.string().uuid() }).safeParse(request.params);
+  const input = serviceGrantInput.safeParse(request.body);
+  if (!params.success || !input.success) { response.status(400).json({ error: { code: 'INVALID_SERVICE_GRANT' } }); return; }
+  const { institutionId, membershipId } = params.data;
+  const { enabled } = input.data;
+  const result = await identityPrisma.$transaction(async tx => {
+    const membership = await tx.institutionMembership.findFirst({ where: { id: membershipId, institutionId }, select: { id: true } });
+    if (!membership) return null;
+    const grant = await tx.institutionServiceGrant.upsert({ where: { membershipId }, create: { membershipId, enabled }, update: { enabled } });
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.service_grant', targetType: 'institution_service_grant', targetId: membershipId, details: { enabled } } });
+    return grant;
+  });
+  if (!result) { response.sendStatus(404); return; }
+  response.json({ grant: result });
 });
 
 centralAdminRouter.get('/audit', async (request, response) => {

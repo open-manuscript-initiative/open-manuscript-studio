@@ -322,6 +322,7 @@ model Institution {
   updatedAt      DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
   memberships    InstitutionMembership[]
   apiCredentials InstitutionApiCredential[]
+  subscription InstitutionSubscription?
 
   @@index([name])
   @@map("institutions")
@@ -343,6 +344,7 @@ model InstitutionMembership {
   user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   institution        Institution     @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   identity           UserIdentity?   @relation(fields: [identityId], references: [id], onDelete: SetNull)
+  serviceGrant       InstitutionServiceGrant?
 
   @@unique([userId, institutionId])
   @@index([userId, isDefault])
@@ -418,3 +420,24 @@ model OAuthLoginState {
   @@map("oauth_login_states")
 }
 
+
+
+// Commercial service access is independent of self-declared affiliation and content rights.
+model InstitutionSubscription {
+  institutionId String @id @map("institution_id") @db.Uuid
+  planCode String @map("plan_code") @db.VarChar(32)
+  status String @db.VarChar(32)
+  startsAt DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt DateTime @map("ends_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@map("institution_subscriptions")
+}
+
+model InstitutionServiceGrant {
+  membershipId String @id @map("membership_id") @db.Uuid
+  enabled Boolean @default(false)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  membership InstitutionMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  @@map("institution_service_grants")
+}
