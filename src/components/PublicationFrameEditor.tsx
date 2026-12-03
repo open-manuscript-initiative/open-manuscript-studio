@@ -2,7 +2,7 @@ import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { type PublicationPageThumbnail } from '../model/publicationPageNavigation';
 import { PublicationPointInput } from './PublicationPointInput';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
-import { PUBLICATION_REVEAL_FRAME_EVENT, type PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
+import { PUBLICATION_REVEAL_FRAME_EVENT, collectFrameLayoutIssues, type PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
 import { arrangePublicationSheets, publicationFirstPageNumber } from '../model/publicationSpreads';
 import { usePublicationMeasurementUnit } from './PublicationMeasurementControls';
 import { MatterNumber } from './PublicationMatterControls';
@@ -96,17 +96,12 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, showM
   const missingSources = layout.frames.some((frame) => frame.kind === 'graphic' && !sourceIds.has(frame.sourceBlockId!));
   const reportIssues = useRef(onLayoutIssues); reportIssues.current = onLayoutIssues;
   useEffect(() => {
-    reportIssues.current?.(manuscript.id, [
-      ...flow.overflow.map((item) => ({ id: `story:${item.storyId}`, storyId: item.storyId,
-        frameId: layout.frames.find((frame) => frame.storyId === item.storyId && !frame.nextFrameId)?.id,
-        message: `${layout.stories.find((story) => story.id === item.storyId)?.name}: ${copy.overflow}` })),
-      ...layout.frames.filter((frame) => frame.kind === 'graphic' && !sourceIds.has(frame.sourceBlockId!)).map((frame) => ({
-        id: `frame:${frame.id}`, frameId: frame.id, message: `${frame.name}: ${copy.missingGraphic}`,
-      })),
-    ]);
+    reportIssues.current?.(manuscript.id, collectFrameLayoutIssues(layout, flow, sourceIds, {
+      overflow: copy.overflow, missingGraphic: copy.missingGraphic, outsidePage: paginationCopy.frameOutsidePage,
+    }));
   // The stable source key covers graphics changes without retriggering on every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manuscript.id, flow, layout, missingSources, sourceKey, copy]);
+  }, [manuscript.id, flow, layout, sourceKey, copy, paginationCopy]);
   const story = layout.stories.find((item) => item.id === selected?.storyId);
   function addStoryBreak(kind: FrameStoryBreak['kind']) {
     if (!story) return;
@@ -127,7 +122,8 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, showM
       const frame = layout.frames.find((item) => item.id === frameId);
       if (frame) { setPageSelection(frame.page); setSelectedId(frame.id); }
       else if (storyId) setReuseStory(storyId);
-      stage.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const target = frame ? Array.from(stage.current?.querySelectorAll<HTMLElement>('[data-frame-id]') ?? []).find(element => element.dataset.frameId === frame.id) : undefined;
+      (target ?? stage.current)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
     };
     document.addEventListener(PUBLICATION_REVEAL_FRAME_EVENT, reveal);
     return () => document.removeEventListener(PUBLICATION_REVEAL_FRAME_EVENT, reveal);
