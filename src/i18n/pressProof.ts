@@ -128,6 +128,12 @@ const en = {
   monitorRelative: "Monitor ICC relative colorimetric",
   monitorAbsolute: "Monitor ICC absolute colorimetric",
   monitorDownload: "Download tagged proof PNG",
+  monitorStorageHelp: "Optional local storage remembers one profile in this browser or app installation, shared by accounts using the same storage. It is not a hardware-specific or synchronized setting. Only Remember writes it; removing the current proof does not delete the saved profile. Verify the profile when changing monitors.",
+  monitorStorageBusy: "Accessing local monitor preference…",
+  monitorStorageError: "Local monitor preference could not be read, saved or deleted. You can still select a session-only profile. Use Delete saved profile to retry removal.",
+  monitorSaved: "Profile remembered locally",
+  monitorForget: "Delete saved monitor profile",
+  monitorRemember: "Remember monitor profile on this device",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -260,6 +266,12 @@ const hu: Copy = {
   monitorRelative: "Monitor-ICC relatív kolorimetrikus",
   monitorAbsolute: "Monitor-ICC abszolút kolorimetrikus",
   monitorDownload: "Profilbeágyazásos PNG letöltése",
+  monitorStorageHelp: "Az opcionális helyi tárolás egy profilt jegyez meg ebben a böngészőben vagy alkalmazástelepítésben, az azonos tárhelyet használó fiókok számára közösen. Ez nem hardverazonosítóhoz kötött vagy szinkronizált beállítás. Csak a Megjegyzés menti el; az aktuális próbanézet eltávolítása nem törli a mentett profilt. Monitorváltáskor ellenőrizd a profilt.",
+  monitorStorageBusy: "Helyi monitorbeállítás elérése…",
+  monitorStorageError: "A helyi monitorbeállítás olvasása, mentése vagy törlése sikertelen. Munkamenetenként továbbra is választhatsz profilt. A törlést a mentett monitorprofil törlésével ismételheted meg.",
+  monitorSaved: "Helyben megjegyzett profil",
+  monitorForget: "Mentett monitorprofil törlése",
+  monitorRemember: "Monitorprofil megjegyzése ezen az eszközön",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -391,5 +403,11 @@ const de: Copy = {
   monitorRelative: "Monitor-ICC relativ farbmetrisch",
   monitorAbsolute: "Monitor-ICC absolut farbmetrisch",
   monitorDownload: "Profiliertes Proof-PNG herunterladen",
+  monitorStorageHelp: "Die optionale lokale Speicherung merkt sich ein Profil pro Browser oder App-Installation, gemeinsam für Konten mit demselben Speicher. Keine hardwaregebundene oder synchronisierte Einstellung. Nur Merken speichert; das Entfernen des aktuellen Proofs löscht das gespeicherte Profil nicht. Profil beim Monitorwechsel prüfen.",
+  monitorStorageBusy: "Lokale Monitoreinstellung wird geladen…",
+  monitorStorageError: "Lokale Monitoreinstellung konnte nicht gelesen, gespeichert oder gelöscht werden. Ein Sitzungsprofil bleibt möglich. Zum erneuten Löschen die gespeicherte Monitoreinstellung löschen.",
+  monitorSaved: "Profil lokal gespeichert",
+  monitorForget: "Gespeichertes Monitorprofil löschen",
+  monitorRemember: "Monitorprofil auf diesem Gerät merken",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
