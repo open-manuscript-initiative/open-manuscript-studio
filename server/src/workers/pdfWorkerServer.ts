@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { executeEpubCheck } from '../services/epubCheckExecutor.js';
-import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
+import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS, PRESS_WORKER_CAPABILITY } from '../security/pdfWorkerTransport.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { executeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES, MAX_ISSUE_PAGE_TEXT_BYTES } from '../services/issuePdfSlice.js';
 import { renderVivliostylePdfLocally } from '../services/vivliostylePdfRenderer.js';
@@ -69,6 +69,21 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
   let running = 0;
 
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+    if (request.method === 'GET' && request.url === '/v1/press-capability') {
+      // Only a fixed contract marker crosses the socket. Never expose tools,
+      // paths, policy, environment or document data here.
+      try {
+        const press = await import('../services/pressPdf.js');
+        if (press.PRESS_REPORT_CAPABILITY !== PRESS_WORKER_CAPABILITY) {
+          response.writeHead(409, { 'cache-control': 'no-store' }).end();
+          return;
+        }
+        response.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }).end(PRESS_WORKER_CAPABILITY);
+      } catch {
+        response.writeHead(503, { 'cache-control': 'no-store' }).end();
+      }
+      return;
+    }
     const kind: PdfWorkerOperation | null = request.method === 'POST' && request.url === '/v1/import'
       ? 'import'
       : request.method === 'POST' && request.url === '/v1/render'
@@ -76,6 +91,11 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
         : request.method === 'POST' && request.url === '/v1/slice' ? 'slice' : request.method === 'POST' && request.url === '/v1/page-text' ? 'page-text' : request.method === 'POST' && request.url === '/v1/epub-check' ? 'epub-check' : request.method === 'POST' && request.url === '/v1/press' ? 'press' : null;
     if (!kind) { response.writeHead(404).end(); return; }
 
+    if (kind === 'press' && request.headers['x-omi-press-capability'] !== undefined &&
+        request.headers['x-omi-press-capability'] !== PRESS_WORKER_CAPABILITY) {
+      response.writeHead(409, { 'cache-control': 'no-store' }).end('Incompatible press worker contract.');
+      return;
+    }
     const owner = request.headers['x-omi-pdf-user'];
     if (typeof owner !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(owner)) {
       response.writeHead(400).end('Invalid worker owner.'); return;
@@ -116,6 +136,7 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
           'content-type': 'application/octet-stream',
           'content-length': output.byteLength,
           'cache-control': 'no-store',
+          ...(kind === 'press' ? { 'x-omi-press-capability': PRESS_WORKER_CAPABILITY } : {}),
         }).end(output);
       }
     } catch {
