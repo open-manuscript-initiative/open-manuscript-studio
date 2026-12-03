@@ -86,6 +86,11 @@ const { publicationPdfRouter } = await import(
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
+// Exercise an upstream parser consuming the proof body before its dedicated raw parser.
+app.use('/publication/render/press-proof', (request, response, next) => {
+  if (request.headers['x-test-preparsed'] !== '1') { next(); return; }
+  express.raw({ type: 'application/octet-stream', limit: '1mb' })(request, response, next);
+});
 app.use('/publication', publicationPdfRouter);
 const server = await new Promise((resolve) => {
   const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
@@ -252,8 +257,8 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
       const prefix = Buffer.alloc(4); prefix.writeUInt32BE(json.length);
       return Buffer.concat([prefix, json, pdf]);
     };
-    const post = (body, user = 'editor') => originalFetch(`http://127.0.0.1:${server.address().port}/publication/render/press-proof`, {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...(user ? { 'x-test-user': user } : {}) }, body,
+    const post = (body, user = 'editor', headers = {}) => originalFetch(`http://127.0.0.1:${server.address().port}/publication/render/press-proof`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...(user ? { 'x-test-user': user } : {}), ...headers }, body,
     });
     try {
       delete process.env.PRINT_PROOF_ENABLED;
@@ -264,6 +269,10 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
       process.env.PRINT_PROOF_ENABLED = 'true';
       for (const body of [envelope({ pdfSha256: '0'.repeat(64) }), envelope({ page: 3 }), envelope({ owner: 'forged' }), envelope({ threshold: 401 })]) {
         assert.equal((await post(body)).status, 400);
+      }
+      assert.equal((await post(envelope(), 'editor', {'x-test-preparsed':'1'})).status, 400);
+      for (const value of ['[]', JSON.stringify({ type: 'Buffer', data: [1,2,3] }), JSON.stringify('not binary')]) {
+        assert.equal((await post(value,'editor',{'Content-Type':'application/json'})).status,400);
       }
       assert.equal(pageInspectionCalls.length, before);
       const body = envelope();
