@@ -31,8 +31,14 @@ export interface PartialProductionMetrics {
   unsampledImageCount: number; unsupportedPlacementCount: number;
   overprintStateCount: number; invalidOverprintStateCount: number;
 }
+export type SourceGamutReport = {status:'unavailable'} | {
+  protocol:'omi-source-gamut/1'; scope:'unmapped-device-rgb-declarations-assumed-srgb'; status:'scanned';
+  sourcePdfSha256:string; iccSha256:string; engineVersion:number; intent:'relative';
+  skippedRgbDeclarations:number; colors:{rgb16:[number,number,number];declarations:number;alarm:boolean}[];
+};
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
+  sourcePdfSha256?:string; sourceGamut?:SourceGamutReport;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
   independentPdfXValidationRequired?: boolean;
   partialPreflight?: { protocol: 'omi-partial-preflight/1'; scope: 'partial'; standard: string; sha256: string;
@@ -44,7 +50,37 @@ export interface PressOutputReport {
 /** Older workers reported name/version only. Accept that legacy evidence
  * for optional validation; new required-mode evidence must bind both the
  * standard and digest explicitly. Never show a bare 'passed' assertion. */
+export function validateSourceGamutEvidence(report: Pick<PressOutputReport,'sourcePdfSha256'|'iccSha256'|'sourceGamut'>):void {
+  const g=report.sourceGamut;
+  if(g===undefined) return;
+  const fail=()=>{throw new Error('Invalid source gamut evidence.');};
+  const integer=(n:unknown,min:number,max:number)=>typeof n==='number'&&Number.isInteger(n)&&n>=min&&n<=max;
+  if(!g||typeof g!=='object'||Array.isArray(g)) return fail();
+  if(g.status==='unavailable') {
+    if(Object.keys(g).length!==1) fail();
+    return;
+  }
+  if(g.status!=='scanned'||Object.keys(g).length!==9||g.protocol!=='omi-source-gamut/1'||
+     g.scope!=='unmapped-device-rgb-declarations-assumed-srgb'||g.intent!=='relative'||
+     typeof report.sourcePdfSha256!=='string'||!/^[a-f0-9]{64}$/.test(report.sourcePdfSha256)||
+     g.sourcePdfSha256!==report.sourcePdfSha256||g.iccSha256!==report.iccSha256||
+     !integer(g.engineVersion,2000,9999)||!integer(g.skippedRgbDeclarations,0,2_000_000)||
+     !Array.isArray(g.colors)||g.colors.length>256) return fail();
+  const seen=new Set<string>();
+  let total=g.skippedRgbDeclarations;
+  for(const entry of g.colors) {
+    if(!entry||typeof entry!=='object'||Object.keys(entry).length!==3||
+       !Array.isArray(entry.rgb16)||entry.rgb16.length!==3||!entry.rgb16.every(n=>integer(n,0,65535))||
+       !integer(entry.declarations,1,2_000_000)||typeof entry.alarm!=='boolean') return fail();
+    const key=entry.rgb16.join(',');
+    if(seen.has(key)) return fail();
+    seen.add(key); total+=entry.declarations;
+  }
+  if(total>2_000_000) fail();
+}
+
 export function validatePressValidatorEvidence(report: PressOutputReport): void {
+  validateSourceGamutEvidence(report);
   const required = report.independentPdfXValidationRequired;
   const validator = report.validator;
   const identity = (value: unknown) => typeof value === 'string' && value.length >= 1 && value.length <= 120
