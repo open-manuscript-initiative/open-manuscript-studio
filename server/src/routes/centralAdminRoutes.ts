@@ -3,7 +3,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
-import { subscriptionPlanCodes, subscriptionStatuses } from '../services/subscriptionPolicy.js';
+import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, subscriptionStatuses } from '../services/subscriptionPolicy.js';
 import { getUserIdForSession } from '../services/authService.js';
 import {
   createInstitutionApiCredential,
@@ -488,6 +488,32 @@ centralAdminRouter.get('/institutions/:institutionId/subscription', async (reque
   response.json({ subscription: row.subscription, grants: row.memberships });
 });
 
+// Separate bounded search includes members without grants. Affiliation alone is not consent or approval.
+centralAdminRouter.get('/institutions/:institutionId/service-members', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const query = z.object({ q: z.string().trim().max(200).optional(), after: z.string().uuid().optional() }).strict().safeParse(request.query);
+  if (!id.success || !query.success) { response.status(400).json({ error: { code: 'INVALID_SERVICE_MEMBER_QUERY' } }); return; }
+  const institutionId = id.data;
+  const institution = await identityPrisma.institution.findUnique({ where: { id: institutionId }, select: { status: true, subscription: true } });
+  if (!institution) { response.sendStatus(404); return; }
+  const { q, after } = query.data;
+  const rows = await identityPrisma.institutionMembership.findMany({
+    where: { institutionId, ...(after ? { id: { gt: after } } : {}), ...(q ? { user: { OR: [{ fullName: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] } } : {}) },
+    orderBy: { id: 'asc' }, take: 51,
+    select: { id: true, role: true, user: { select: { fullName: true, email: true, status: true } }, serviceGrant: { select: { enabled: true } } },
+  });
+  const now = new Date();
+  const members = rows.slice(0, 50).map(row => {
+    const enabled = row.serviceGrant?.enabled === true;
+    const accountActive = row.user.status === 'ACTIVE';
+    const access = resolveInstitutionalServiceAccess({ accountActive, institutionActive: institution.status === 'ACTIVE', explicitlyGranted: enabled, subscription: institution.subscription }, now);
+    return { membershipId: row.id, fullName: row.user.fullName, email: row.user.email, role: row.role, accountActive, enabled, eligible: access.eligible };
+  });
+  response.json({ members, nextCursor: rows.length > 50 ? rows[49].id : null });
+});
+
 centralAdminRouter.put('/institutions/:institutionId/subscription', async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
@@ -518,13 +544,15 @@ centralAdminRouter.put('/institutions/:institutionId/service-grants/:membershipI
   const { institutionId, membershipId } = params.data;
   const { enabled } = input.data;
   const result = await identityPrisma.$transaction(async tx => {
-    const membership = await tx.institutionMembership.findFirst({ where: { id: membershipId, institutionId }, select: { id: true } });
+    const membership = await tx.institutionMembership.findFirst({ where: { id: membershipId, institutionId }, select: { id: true, user: { select: { status: true } }, institution: { select: { status: true } } } });
     if (!membership) return null;
+    if (enabled && (membership.user.status !== 'ACTIVE' || membership.institution.status !== 'ACTIVE')) return 'inactive' as const;
     const grant = await tx.institutionServiceGrant.upsert({ where: { membershipId }, create: { membershipId, enabled }, update: { enabled } });
     await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.service_grant', targetType: 'institution_service_grant', targetId: membershipId, details: { enabled } } });
     return grant;
   });
   if (!result) { response.sendStatus(404); return; }
+  if (result === 'inactive') { response.status(409).json({ error: { code: 'INACTIVE_SERVICE_MEMBER' } }); return; }
   response.json({ grant: result });
 });
 

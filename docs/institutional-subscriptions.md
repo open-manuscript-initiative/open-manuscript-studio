@@ -24,14 +24,19 @@ Central OWNER operators may manually provision a plan and explicit membership gr
 
 - GET/PUT `/api/central-admin/institutions/:institutionId/subscription` (PUT: planCode, status, startsAt, endsAt; ISO timestamps)
 - PUT `/api/central-admin/institutions/:institutionId/service-grants/:membershipId` (enabled boolean)
+- GET `/api/central-admin/institutions/:institutionId/service-members?q=…&after=…` (OWNER only; 50 records per page, nextCursor; exact institution scope). Inactive accounts/institutions cannot receive new enabled grants; revocation remains available. Self-declared affiliations are displayed for explicit verification, never automatically approved.
 - GET `/api/subscriptions/me` (personal catalogue plus the caller's explicitly granted institutional service eligibility; no billing data)
 
-Deploy the additive identity database migration before testing these new endpoints. No migration of old members into paid access. The catalogue is code-versioned; plan terms and capacity limits are not yet represented as mutable billing records. Service grant list is bounded to 1000 records in the pilot; pagination and administration UI remain follow-up tasks.
+Deploy the additive identity database migration before testing these new endpoints. No migration of old members into paid access. The catalogue is code-versioned; plan terms and capacity limits are not yet represented as mutable billing records. The legacy subscription response includes at most 1000 explicit grants. The administration UI uses the separate 50-row cursor-paginated member search, including members without grants.
 
 ## Next increments
 
-1. The institutional profiles tab now displays the free personal plan and explicitly granted institutional service eligibility in English, Hungarian and German. Central administration UI, grant approval/revocation and institution selection remain follow-up tasks; manual provisioning is currently API-only.
+1. The institutional profiles tab displays the free personal plan and approved service eligibility. Central OWNERs can now select an institution, manage plan and UTC validity, search its existing memberships and explicitly approve or revoke service grants in English, Hungarian and German. Invitations and sponsor-bound resource authorization remain follow-up tasks.
 2. Resource-bound checks in selected managed service endpoints, shadow-mode diagnostics and security tests (cross-tenant, revoked grant, expiry, self-declared affiliations, assigned guests, failed database reads). No rollout of enforcement until explicit owner approval and migration acceptance.
 3. Atomic usage accounting and limits, audit retention, export/offboarding and graceful read-only institutional access. Never limit access/export of own personal documents due to subscription expiry.
 4. Billing accounts, payment provider, signed idempotent webhooks, invoices/tax, trial and cancellation rules; decide actual prices and legal terms before activation.
 5. Public website and service terms describing the free personal promise and actual available institutional services. No false advertising of unimplemented hosted features.
+
+## Central operator walkthrough
+
+Open Account → Central administration, choose the institution, then Institutional subscription. A central OWNER (not a regular ADMIN) can save a plan and UTC start/end timestamps, including suspension or cancellation. The end instant is exclusive. No date or active paid plan is silently assigned to an institution with no subscription. The form requires an explicit confirmation; server validation and transactional audit remain authoritative. Search members by account name/email; verify their affiliation independently before approving the separate service grant. The list shows both the grant and the server-computed eligibility at retrieval time. Refresh to check changes or expiry. No billing, invitations, quota enforcement or restrictions to existing features are enabled by this interface.

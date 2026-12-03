@@ -14,6 +14,7 @@ import {
 } from '../i18n/centralAdministrationTranslations';
 import { getInstitutionalProfilesCopy } from '../i18n/institutionalProfilesTranslations';
 import { localizeStudioName } from '../i18n/translate';
+import { CentralSubscriptionSettings } from './CentralSubscriptionSettings';
 import {
   addCentralInstitutionAdmin,
   createCentralInstitution,
@@ -218,6 +219,7 @@ export function CentralAdministrationSettings({ locale, role }: CentralAdministr
       {selected ? (
         <div className="central-admin-detail">
           <h3>{selected.name}</h3>
+          {role === 'OWNER' ? <CentralSubscriptionSettings key={selected.id} institution={selected} locale={locale} /> : null}
 
           <section>
             <h4>{labels.admins}</h4>

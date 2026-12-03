@@ -78,6 +78,33 @@ export function getSubscriptionAccess(): Promise<SubscriptionAccessOverview> {
   return request<SubscriptionAccessOverview>('/api/subscriptions/me');
 }
 
+export const subscriptionPlans = ['journal', 'publisher', 'institutional', 'enterprise'] as const;
+export const subscriptionStates = ['trial', 'active', 'suspended', 'cancelled'] as const;
+export type SubscriptionPlan = typeof subscriptionPlans[number];
+export type SubscriptionState = typeof subscriptionStates[number];
+export interface SubscriptionInput { planCode: SubscriptionPlan; status: SubscriptionState; startsAt: string; endsAt: string }
+export interface ServiceMember { membershipId: string; fullName: string; email: string; role: 'MEMBER' | 'ADMIN' | 'OWNER'; accountActive: boolean; enabled: boolean; eligible: boolean }
+function subscriptionPath(institutionId: string): string {
+  return `/api/central-admin/institutions/${encodeURIComponent(institutionId)}`;
+}
+export async function getInstitutionSubscription(institutionId: string): Promise<SubscriptionInput | null> {
+  const value = await request<{ subscription: SubscriptionInput | null }>(`${subscriptionPath(institutionId)}/subscription`);
+  return value.subscription;
+}
+export async function saveInstitutionSubscription(institutionId: string, input: SubscriptionInput): Promise<SubscriptionInput> {
+  const value = await request<{ subscription: SubscriptionInput }>(`${subscriptionPath(institutionId)}/subscription`, { method: 'PUT', body: JSON.stringify(input) });
+  return value.subscription;
+}
+export function getInstitutionServiceMembers(institutionId: string, q: string, after?: string): Promise<{ members: ServiceMember[]; nextCursor: string | null }> {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (after) params.set('after', after);
+  return request(`${subscriptionPath(institutionId)}/service-members?${params.toString()}`);
+}
+export async function setInstitutionServiceGrant(institutionId: string, membershipId: string, enabled: boolean): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/service-grants/${encodeURIComponent(membershipId)}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+}
+
 export async function getCentralAdminContext(): Promise<CentralAdminContext> {
   return request<CentralAdminContext>('/api/central-admin/context');
 }
