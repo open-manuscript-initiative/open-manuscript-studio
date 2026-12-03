@@ -1163,3 +1163,55 @@ persistent source-PDF cache or new data-retention policy. Fast on-demand
 navigation of the same retained source artifact would need a separate
 bounded, authenticated, expiring source-artifact design. All existing
 rendering, admission, payload, ICC and time limits remain unchanged.
+
+
+### Offline monitor ICC-tagged proof
+
+The full-screen proof viewer now supports a local RGB display-class ICC
+profile and a separate operator-generated monitor proof bundle. This is
+a deliberately offline pilot: no new worker route, upload of monitor
+profiles, persistent profile preference or account storage. Profile
+selection lasts for the reviewed PDF session. It does not configure or
+detect the operating system's display profile.
+
+Run the existing isolated, unprivileged proof helper with the usual
+PDF, new output directory, page, reviewed PDF and printer ICC SHA-256,
+spot count zero and TAC arguments, plus:
+
+```sh
+--monitor-proof --monitor-icc /path/to/display.icc --monitor-icc-sha256 <approved-display-profile-sha256>
+```
+
+The operator must provide the actual display profile and verify its
+provenance and calibration independently. The helper validates the
+RGB monitor-class header, profile length, tag extents and actual
+LittleCMS transform construction. The maximum profile size is 8 MiB.
+It renders the reviewed PDF's CMYK separations using the existing
+96 DPI / four million pixel and child resource budgets. Declared or
+rendered spot plates are rejected. The helper transforms reconstructed
+CMYK with the embedded printer profile into the selected display RGB
+profile using relative and absolute colorimetric intents, embedding
+the exact destination profile in each PNG. The absolute intent is a
+profile-based paper-color simulation, not an instrument-measured paper
+or black-level match. No independent calibration or ambient-light
+measurement is performed.
+
+Select the same ICC/ICM file in Monitor ICC proof (local), then import
+monitor-relative.png, monitor-absolute.png and monitor-report.json.
+The browser checks structural ICC bounds, the reviewed PDF/ICC and
+monitor ICC hashes, fixed files, page, geometry, image digests and
+bounded decompression of each PNG iCCP chunk against the selected
+profile bytes. These checks do not prove renderer authenticity or
+full ICC validity. Tagged images are displayed as images, not written
+as raw device RGB to a canvas. Normal browser/OS color management
+remains in effect; the browser may transform the image to a different
+actual display profile. Do not interpret that as direct monitor drive
+or a certified soft proof. The tagged PNG can be downloaded for use
+in a separately calibrated color-managed application. None of the
+monitor bundle changes the delivery PDF or ZIP. The normal CMYK
+and sRGB proof workflows remain available.
+
+Qualify the monitor profile, image display pipeline and actual
+instrument-measured calibration before any contract-proof claim.
+Automatic profile-based rendering and persistent per-device
+preferences require a separate design.
