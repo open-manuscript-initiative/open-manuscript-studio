@@ -1168,9 +1168,9 @@ rendering, admission, payload, ICC and time limits remain unchanged.
 ### Offline monitor ICC-tagged proof
 
 The full-screen proof viewer now supports a local RGB display-class ICC
-profile and a separate operator-generated monitor proof bundle. This is
-a deliberately offline pilot: no new worker route, upload of monitor
-profiles, persistent profile preference or account storage. Profile
+profile and a separate operator-generated monitor proof bundle. The local import is
+an offline option with no upload, persistent profile preference or
+account storage. An independently enabled automatic option is described below. Profile
 selection lasts for the reviewed PDF session. It does not configure or
 detect the operating system's display profile.
 
@@ -1213,5 +1213,44 @@ and sRGB proof workflows remain available.
 
 Qualify the monitor profile, image display pipeline and actual
 instrument-measured calibration before any contract-proof claim.
-Automatic profile-based rendering and persistent per-device
-preferences require a separate design.
+Persistent per-device preferences require a separate design.
+
+
+### Optional automatic monitor ICC proof
+
+The existing authenticated binary press-proof API and isolated worker
+also accept an explicit monitor-proof mode. Enable both
+`PRINT_PROOF_ENABLED=true` and `PRINT_MONITOR_PROOF_ENABLED=true` in the
+API and worker environments after deploying matching code and the
+updated root-installed helper. The monitor option defaults off. The
+user selects a local monitor ICC/ICM file first; selecting it does not
+upload anything. Only the clearly labelled generation action sends the
+exact reviewed PDF and selected ICC profile for temporary processing.
+
+The existing length-prefixed JSON request adds mode monitor-proof,
+monitorIccBytes and monitorIccSha256, followed by the reviewed PDF bytes
+and exactly the specified number of trailing ICC bytes. The API and
+worker validate both SHA-256 digests and framing. The combined binary
+payload retains the existing 32 MiB limit, plus metadata framing; the
+ICC itself is at most 8 MiB. Spot inks are excluded, and the printer ICC
+must match the administrator's approved digest. The worker writes fixed
+private temporary filenames and invokes the existing fixed helper, which
+validates the display profile and performs the native ICC transforms.
+No caller-supplied filesystem paths or executables are accepted. One
+monitor job per worker process is permitted under the existing shared
+and per-owner quotas. Existing 95-second subprocess, 110-second
+transport, 125-second client and 24 MiB response limits are unchanged.
+
+The worker validates the manifest against the request and hashes both
+fixed PNG artifacts before returning the binary bundle. The browser
+reuses the local importer to verify the selected profile, exact
+embedded ICC bytes, page, geometry and image digests. The profile and
+reviewed PDF are not intentionally retained on the server after the
+job; the private working directory is removed in finally. No account
+profile or delivery package is modified. Cancellation or navigation
+discards the client result; an admitted server job can run to its
+deadline. The local import remains available when the server refuses
+the request. Do not treat the browser display as a verified calibration,
+direct device RGB output or certified contract proof. Verify actual
+sandbox execution, resource use, cleanup and security gates in staging
+before activation.
