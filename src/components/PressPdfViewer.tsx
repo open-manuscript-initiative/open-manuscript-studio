@@ -5,7 +5,7 @@ import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressProcessInspector from './PressProcessInspector';
 import { requestAutomaticPressProof } from '../services/pressProofRequest';
-import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName } from '../services/pressProofImport';
+import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName, type SpotImageName } from '../services/pressProofImport';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -93,12 +93,20 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   function selectPage(next: number) {
     cancelProof(); setPage(next); setProofMode('pdf'); setProofError(false); setAutomaticError(false);
   }
-  const proofLabels: Record<ProofImageName, string> = {
+  const proofLabels: Record<Exclude<ProofImageName, SpotImageName>, string> = {
     'cyan.png': proofCopy.cyan, 'magenta.png': proofCopy.magenta,
     'yellow.png': proofCopy.yellow, 'black.png': proofCopy.black,
     'process-tac.png': proofCopy.tac, 'process-over-limit.png': proofCopy.mask,
     'icc-relative.png': proofCopy.relative, 'icc-absolute.png': proofCopy.absolute,
   };
+
+  function proofLabel(name: ProofImageName): string {
+    if (name.startsWith('spot-')) {
+      const spot = currentProof?.spotPlates?.find(item => item.artifact === name);
+      return proofCopy.spotPlate + ': ' + (spot?.name ?? name);
+    }
+    return proofLabels[name as Exclude<ProofImageName, SpotImageName>];
+  }
 
   // Readiness describes the current render input, not a previous effect's
   // boolean. Navigation/resize/zoom invalidates it in the same React render.
@@ -185,7 +193,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
         <label>{proofCopy.view}<select value={proofMode} onChange={event => setProofMode(event.target.value as 'pdf' | 'process-inspector' | ProofImageName)}>
           <option value="pdf">{proofCopy.pdf}</option>
           <option value="process-inspector">{proofCopy.processInspector}</option>
-          {[...currentProof.images.keys()].map(name => <option key={name} value={name}>{proofLabels[name]}</option>)}
+          {[...currentProof.images.keys()].map(name => <option key={name} value={name}>{proofLabel(name)}</option>)}
         </select></label>
         <p>{proofCopy.stats.replace('{max}', currentProof.processTacMaximumPercent.toLocaleString(locale, { maximumFractionDigits: 2 }))
           .replace('{limit}', String(currentProof.processTacThresholdPercent))
@@ -193,6 +201,8 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
           .replace('{total}', currentProof.pixelCount.toLocaleString(locale))}</p>
         <p>{proofCopy.scope}</p>
         {currentProof.rgbProof !== 'rendered' && <p>{proofCopy.spots}</p>}
+        {!!currentProof.spotPlates?.length && <p>{proofCopy.spotCount.replace('{count}', String(currentProof.spotPlates.length))}</p>}
+        {currentProof.rgbProof !== 'rendered' && !currentProof.spotPlates?.length && <p>{proofCopy.noSpotImages}</p>}
       </>}
     </details>}
     {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage && !inspector ? <p role="status">{c.loadingPdf}</p> : null}
@@ -200,7 +210,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
         data-rendered={rendered ? 'true' : 'false'} data-rendered-page={rendered ? page : undefined}
         data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage || inspector ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
-      {activeImageUrl && proofMode !== 'pdf' && proofMode !== 'process-inspector' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabels[proofMode]} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
+      {activeImageUrl && proofMode !== 'pdf' && proofMode !== 'process-inspector' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabel(proofMode)} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
       {inspector && <PressProcessInspector proof={inspector} locale={locale} displayWidth={width * zoom} />}
     </div>
   </div>;
