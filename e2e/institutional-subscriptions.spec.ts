@@ -14,6 +14,7 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     let trialEndsAt: string | null = null;
     const writes: string[] = [];
     let commercialReads = 0;
+    let monthlyLimit: number | null = null;
     await page.route('**/api/central-admin/**', async route => {
       const req = route.request();
       const path = new URL(req.url()).pathname;
@@ -38,6 +39,22 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
         subscription = { planCode: req.postDataJSON().planCode, status: 'trial', startsAt: trialStartedAt, endsAt: trialEndsAt };
         writes.push('trial');
         return route.fulfill({ status: 201, json: { subscription } });
+      }
+      if (path.endsWith('/service-usage')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        const month = new URL(req.url()).searchParams.get('month');
+        return route.fulfill({ json: { month, mode: 'advisory', meteringEnabled: true, metrics: [
+          { metric: 'institutional-administration', total: '6', eligible: '2', ineligible: '3', unavailable: '1', limit: monthlyLimit, threshold: monthlyLimit === null ? 'unset' : monthlyLimit < 6 ? 'exceeded' : monthlyLimit === 6 ? 'reached' : 'below' },
+          { metric: 'institutional-api', total: '0', eligible: '0', ineligible: '0', unavailable: '0', limit: null, threshold: 'unset' }
+        ] } });
+      }
+      if (path.endsWith('/service-usage/limit')) {
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        expect(req.postDataJSON().metric).toBe('institutional-administration');
+        monthlyLimit = req.postDataJSON().limit;
+        writes.push(monthlyLimit === null ? 'clear-limit' : 'set-limit');
+        return route.fulfill({ status: 204 });
       }
       if (path.endsWith('/service-invitations')) return route.fulfill({ json: { invitations: [], nextCursor: null } });
       if (path.endsWith('/service-members')) {
@@ -85,6 +102,15 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await expect(panel.getByText('Grant enabled · Currently eligible')).toBeVisible();
     await panel.getByRole('button', { name: 'Revoke service grant' }).click();
     await expect(panel.getByRole('button', { name: 'Approve service grant' })).toBeVisible();
-    expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke']);
+    const usage = panel.getByRole('region', { name: 'Monthly service usage' });
+    await expect(usage.getByText('Observed requests: 6', { exact: true })).toBeVisible();
+    const adminMetric = usage.getByRole('article').filter({ hasText: 'Institution administration' });
+    await adminMetric.getByLabel('Monthly advisory limit').fill('5');
+    await adminMetric.getByRole('button', { name: 'Save limit' }).click();
+    await expect(adminMetric.getByText('Limit exceeded: 5', { exact: true })).toBeVisible();
+    await adminMetric.getByRole('button', { name: 'Clear limit' }).click();
+    await expect(adminMetric.getByText('No limit', { exact: true })).toBeVisible();
+    await expect(adminMetric.getByText('Observed requests: 6', { exact: true })).toBeVisible();
+    expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke', 'set-limit', 'clear-limit']);
   });
 }
