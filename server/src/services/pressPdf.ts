@@ -61,7 +61,7 @@ export type PrintSettings = z.infer<typeof printSettingsSchema>;
 // This marker describes the loaded press module, independently of the socket server.
 export const PRESS_REPORT_CAPABILITY = 'press-report/2';
 export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x => Buffer.byteLength(x) <= MAX_VIVLIOSTYLE_HTML_BYTES - 32768),
-  settings: printSettingsSchema }).strict();
+  settings: printSettingsSchema, sourceGamutPage:z.number().int().min(1).max(2000).optional() }).strict();
 const MAX_PRESS_PDF = 64 * 1024 * 1024;
 const MAX_REPORT = 2 * 1024 * 1024;
 const PRESS_CLEANUP_RESERVE_MS = 15_000;
@@ -122,8 +122,8 @@ class PressArtifactSizeError extends Error {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** The API always dispatches to the existing admission-controlled sandbox, including in development. */
-export async function renderPressPdf(html: string, settings: PrintSettings, owner: string): Promise<Buffer> {
-  const parsed = pressRequestSchema.parse({ html, settings });
+export async function renderPressPdf(html: string, settings: PrintSettings, owner: string, sourceGamutPage?:number): Promise<Buffer> {
+  const parsed = pressRequestSchema.parse({ html, settings, ...(sourceGamutPage===undefined?{}:{sourceGamutPage}) });
   if (validateVivliostyleHtmlInput(parsed.html)) throw new Error('Unsafe press source.');
   const socket = configuredPdfWorkerSocket();
   if (!socket) throw new Error('Isolated press worker is required.');
@@ -216,17 +216,17 @@ const sourceGamutMapSchema=z.object({
   report:z.object({
     protocol:z.literal('omi-source-gamut-map/1'),scope:z.literal('preconversion-composite-srgb-raster'),status:z.literal('rendered'),
     sourcePdfSha256:z.string().regex(/^[a-f0-9]{64}$/),iccSha256:z.string().regex(/^[a-f0-9]{64}$/),
-    page:z.literal(1),dpi:z.literal(36),width:z.number().int().min(1).max(512),height:z.number().int().min(1).max(512),
+    page:z.number().int().min(1).max(2000),dpi:z.literal(36),width:z.number().int().min(1).max(512),height:z.number().int().min(1).max(512),
     pixelCount:z.number().int().min(1).max(262144),alarmPixels:z.number().int().min(0).max(262144),
     engineVersion:z.number().int().min(2000).max(9999),ghostscript:z.string().regex(/^10\.\d+\.\d+$/),
     rgbSha256:z.string().regex(/^[a-f0-9]{64}$/),maskSha256:z.string().regex(/^[a-f0-9]{64}$/),
   }).strict(),
   preview:z.object({rgbBase64:z.string().max(1048576),maskBase64:z.string().max(43692)}).strict(),
 }).strict();
-export function validateSourceGamutMap(value:unknown,sourceHash:string,iccHash:string) {
+export function validateSourceGamutMap(value:unknown,sourceHash:string,iccHash:string,expectedPage=1) {
   const bundle=sourceGamutMapSchema.parse(value);
   const {report:m,preview:p}=bundle;
-  if(m.sourcePdfSha256!==sourceHash||m.iccSha256!==iccHash||m.pixelCount!==m.width*m.height||m.alarmPixels>m.pixelCount)
+  if(m.sourcePdfSha256!==sourceHash||m.iccSha256!==iccHash||m.page!==expectedPage||m.pixelCount!==m.width*m.height||m.alarmPixels>m.pixelCount)
     throw new Error('Invalid gamut map binding or geometry.');
   const decode=(encoded:string,length:number,digest:string)=>{
     if(encoded.length!==4*Math.ceil(length/3)) throw new Error('Invalid gamut map size.');
@@ -249,13 +249,14 @@ export function validateSourceGamutMap(value:unknown,sourceHash:string,iccHash:s
 }
 
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
-  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
+  deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS, sourceGamutPage=1): Promise<Buffer> {
   let stage = 'validate-request';
   let cleanupDirectory: string | undefined;
   const conversionStarted = Date.now();
   let ghostscriptStarted: number | undefined;
   try {
     const s = printSettingsSchema.parse(settings);
+    if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
     stage = 'validation-policy';
     const validationPolicy = configuredPressValidator();
     const partialExecutable = configuredPartialPressPreflight();
@@ -364,11 +365,11 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       if(deadline-Date.now()>25_000){
         try {
           const outcome=await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof',[
-            'input.pdf','gamut-map.json','--page','1','--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
+            'input.pdf','gamut-map.json','--page',String(sourceGamutPage),'--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
             '--spot-count','0','--tac-limit','0','--source-gamut-map',
           ],{cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
           if(outcome.exitCode===0){
-            const bundle=validateSourceGamutMap(JSON.parse((await boundedFile(join(directory,'gamut-map.json'),1200*1024)).toString('utf8')),sourcePdfSha256,iccSha256);
+            const bundle=validateSourceGamutMap(JSON.parse((await boundedFile(join(directory,'gamut-map.json'),1200*1024)).toString('utf8')),sourcePdfSha256,iccSha256,sourceGamutPage);
             sourceGamutMap=bundle.report;
             sourceGamutMapPreview=bundle.preview;
           }
@@ -410,7 +411,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
   let stage = 'validate-request';
   const deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS;
   try {
-    const { html, settings } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
+    const { html, settings, sourceGamutPage } = pressRequestSchema.parse(JSON.parse(input.toString('utf8')));
     stage = 'validation-policy';
     configuredPressValidator();
     configuredPartialPressPreflight();
@@ -419,7 +420,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     const artifact = await renderVivliostylePdfLocally(html);
     console.info(`[press-worker] render-html completed elapsedMs=${Math.round(performance.now() - renderStarted)}`);
     stage = 'convert-pdf';
-    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline);
+    return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline, sourceGamutPage);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
     throw pressStageFailure(stage, error);
