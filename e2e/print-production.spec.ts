@@ -491,16 +491,20 @@ test('local process inspector toggles plate display without changing measured TA
     ...['magenta.png','yellow.png','black.png'].map(name=>({name,buffer:twoPixelPlate(255,0)})),
     {name:'process-tac.png',buffer:twoPixelPlate(64,191)},
     {name:'process-over-limit.png',buffer:twoPixelPlate(0,255)},
+    {name:'spot-01.png',buffer:twoPixelPlate(0,255)},
   ];
-  const report={protocol:'omi-press-proof-pilot/1',scope:'advisory-rendered-process-plates',
+  const report={protocol:'omi-press-proof-pilot/2',scope:'advisory-rendered-process-plates',
     pdfSha256:createHash('sha256').update(previewPdf()).digest('hex'),iccSha256:'a'.repeat(64),
-    page:1,dpi:96,width:2,height:1,pixelCount:2,reportedDocumentSpotCount:1,additionalSeparationCount:0,
+    page:1,dpi:96,width:2,height:1,pixelCount:2,reportedDocumentSpotCount:1,additionalSeparationCount:1,spotPlates:[{name:'OMI Red',artifact:'spot-01.png'}],
     rgbProof:'not-run-spot-inks',processTacMaximumPercent:300,processTacThresholdPercent:250,pixelsAboveThreshold:1,
     artifacts:Object.fromEntries(files.map(file=>[file.name,createHash('sha256').update(file.buffer).digest('hex')]))};
   await dialog.getByLabel('Import local proof files',{exact:true}).setInputFiles([
     ...files.map(file=>({...file,mimeType:'image/png'})),
     {name:'proof-report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(report))},
   ]);
+  await dialog.getByLabel('Proof view',{exact:true}).selectOption('spot-01.png');
+  await expect(dialog.getByRole('img',{name:'Spot plate: OMI Red',exact:true})).toBeVisible();
+  await expect(dialog.getByLabel('Proof view',{exact:true}).locator('option[value="icc-relative.png"]')).toHaveCount(0);
   await dialog.getByLabel('Proof view',{exact:true}).selectOption('process-inspector');
   const inspector=dialog.getByRole('region',{name:'Process plate inspector',exact:true});
   const composite=inspector.locator('canvas');
