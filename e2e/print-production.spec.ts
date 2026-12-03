@@ -624,16 +624,21 @@ test('local overprint comparison stays bound to its reviewed page and does not c
 
 test('source gamut map switches verified raster views without embedding preview bytes in delivery',async({page})=>{
   const {menu,group}=await openPanel(page);
+  const original=await savedState(page);
+  await group.getByRole('spinbutton',{name:'Source page for gamut map',exact:true}).fill('2');
+  expect(await savedState(page)).toBe(original);
   const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
   const hash=(value:Buffer)=>createHash('sha256').update(value).digest('hex');
   const sourcePdfSha256='b'.repeat(64),iccSha256='a'.repeat(64);
   const sourceGamutMap={protocol:'omi-source-gamut-map/1',scope:'preconversion-composite-srgb-raster',
-    status:'rendered',sourcePdfSha256,iccSha256,page:1,dpi:36,width:3,height:1,pixelCount:3,alarmPixels:1,
+    status:'rendered',sourcePdfSha256,iccSha256,page:2,dpi:36,width:3,height:1,pixelCount:3,alarmPixels:1,
     engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
   let renders=0;
   await page.route('**/api/publication/render/press',async route=>{
     renders++;
-    const response=reply(route.request().postDataJSON().settings);
+    const request=route.request().postDataJSON();
+    expect(request.sourceGamutPage).toBe(2);
+    const response=reply(request.settings);
     await route.fulfill({json:{...response,report:{...response.report,sourcePdfSha256,sourceGamutMap,
       sourceGamutMapPreview:{rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')}}}});
   });
@@ -644,6 +649,7 @@ test('source gamut map switches verified raster views without embedding preview 
   await dialog.getByText('Source page gamut map',{exact:true}).click();
   const map=dialog.getByRole('region',{name:'Source page gamut map',exact:true});
   await expect(map).toContainText('Raster pixels with gamut alarms: 1 / 3 (33.33%)');
+  await expect(map).toContainText('Source page: 2');
   const canvas=map.locator('canvas');
   await map.getByRole('combobox',{name:'Gamut map view',exact:true}).selectOption('mask');
   await expect(canvas).toHaveAttribute('aria-label','Binary gamut alarm mask');
