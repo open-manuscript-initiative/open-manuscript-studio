@@ -347,7 +347,11 @@ const proofMetadataSchema = z.object({
   spotCount: z.number().int().min(0).max(64),
   threshold: z.number().finite().min(0).max(400),
 }).strict();
-export function decodePressProofRequest(input: Buffer) {
+export function decodePressProofRequest(input: unknown) {
+  // The HTTP boundary is untrusted at runtime, even when its caller uses
+  // TypeScript Buffer types. Reject strings, arrays and array-like objects
+  // before accessing length or interpreting the binary framing.
+  if (!Buffer.isBuffer(input)) throw new Error('Invalid proof input type.');
   if (input.length < 10 || input.length > MAX_PRESS_PROOF_INPUT_BYTES) throw new Error('Invalid proof input.');
   const length = input.readUInt32BE(0);
   if (!length || length > 4092 || 4 + length + 5 > input.length) throw new Error('Invalid proof metadata.');
