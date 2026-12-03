@@ -108,3 +108,39 @@ export async function importPressProof(files: readonly LocalProofFile[], binding
   return { page, width, height, dpi: 96, processTacMaximumPercent: maximum,
     processTacThresholdPercent: threshold, pixelsAboveThreshold: above, pixelCount: width * height, images, rgbProof };
 }
+
+
+export const MAX_AUTOMATIC_PROOF_BYTES = 24 * 1024 * 1024;
+export const MAX_AUTOMATIC_PROOF_PDF_BYTES = 32 * 1024 * 1024;
+
+/** The isolated service returns bounded binary blocks, avoiding base64
+ * expansion. The same importer verifies local and server-supplied artifacts. */
+export async function decodeAutomaticPressProof(buffer: ArrayBuffer, binding: PressProofBinding,
+  page: number, threshold: number, signal?: AbortSignal): Promise<ImportedPressProof> {
+  assertActive(signal);
+  if (buffer.byteLength > MAX_AUTOMATIC_PROOF_BYTES || buffer.byteLength < 5) invalid();
+  const view = new DataView(buffer);
+  let offset = 0;
+  function block(max: number): ArrayBuffer {
+    if (offset + 4 > view.byteLength) invalid();
+    const length = view.getUint32(offset);
+    offset += 4;
+    if (length < 1 || length > max || length > view.byteLength - offset) invalid();
+    const data = buffer.slice(offset, offset + length);
+    offset += length;
+    return data;
+  }
+  const reportBytes = block(MAX_REPORT_BYTES);
+  const report = record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reportBytes)));
+  if (report.page !== page || report.processTacThresholdPercent !== threshold) invalid();
+  const names = Object.keys(record(report.artifacts)).sort();
+  const allowed: readonly string[] = [...PRESS_PROOF_PLATES, ...PRESS_PROOF_MAPS, ...PRESS_PROOF_ICC];
+  if (names.length < 6 || names.length > 8 || names.some(name => !allowed.includes(name))) invalid();
+  const files = [new File([reportBytes], 'proof-report.json')];
+  for (const name of names) {
+    assertActive(signal);
+    files.push(new File([block(MAX_IMAGE_BYTES)], name, { type: 'image/png' }));
+  }
+  if (offset !== buffer.byteLength) invalid();
+  return importPressProof(files, binding, signal);
+}
