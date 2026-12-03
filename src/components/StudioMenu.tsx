@@ -131,6 +131,10 @@ interface StudioMenuProps {
   } | null;
   navigationAfterReferences?: ReactNode;
   navigationBeforeTools?: ReactNode;
+  agentsNavigation?: ReactNode;
+  integrationsNavigation?: ReactNode;
+  modulesNavigation?: ReactNode;
+  activeSupplementaryTask?: 'lists' | 'agents' | 'integrations' | 'modules';
   navigationAfterSettings?: ReactNode;
   documentCloseAction?: ReactNode;
   externalContentActive?: boolean;
@@ -143,6 +147,10 @@ export function StudioMenu({
   ojsAssignment = null,
   navigationAfterReferences,
   navigationBeforeTools,
+  agentsNavigation,
+  integrationsNavigation,
+  modulesNavigation,
+  activeSupplementaryTask,
   navigationAfterSettings,
   documentCloseAction,
   externalContentActive = false,
@@ -168,6 +176,8 @@ export function StudioMenu({
   const [activeView, setActiveView] = useState<StudioMenuView | null>(null);
   const isViewActive = (view: StudioMenuView) => !externalContentActive && activeView === view;
   const canShow = (view: Exclude<StudioMenuView, 'account' | 'interface-language'>) => activeView === view || isWorkflowTaskVisible(effectiveRole.role, view, showAllTools);
+  const canShowSupplementary = (task: 'lists' | 'agents' | 'integrations' | 'modules') =>
+    activeSupplementaryTask === task || isWorkflowTaskVisible(effectiveRole.role, task, showAllTools);
   const hasActiveContent = activeView !== null || externalContentActive;
 
   const returnHome = () => {
@@ -265,7 +275,7 @@ export function StudioMenu({
               {canShow('translations') ? <MenuButton active={isViewActive('translations')} icon={<Languages size={18} aria-hidden="true" />} label={translateCatalog(locale, '/translationModel/title')} onClick={() => setActiveView('translations')} /> : null}
               {canShow('notes') ? <MenuButton active={isViewActive('notes')} icon={<StickyNote size={18} aria-hidden="true" />} label={t('studio.navigation.notes')} onClick={() => setActiveView('notes')} /> : null}
               {canShow('references') ? <MenuButton active={isViewActive('references')} icon={<Library size={18} aria-hidden="true" />} label={t('studio.navigation.references')} onClick={() => setActiveView('references')} /> : null}
-              {navigationAfterReferences}
+              {canShowSupplementary('lists') ? navigationAfterReferences : null}
               {canShow('history') ? <MenuButton active={isViewActive('history')} icon={<HistoryIcon size={18} aria-hidden="true" />} label={t('studio.navigation.history')} onClick={() => setActiveView('history')} /> : null}
               {canShow('validation') ? <MenuButton active={isViewActive('validation')} icon={<ShieldCheck size={18} aria-hidden="true" />} label={translateCatalog(locale, '/uncataloguedUi/validationModel/title')} onClick={() => setActiveView('validation')} /> : null}
             </MenuNavGroup>
@@ -280,12 +290,15 @@ export function StudioMenu({
             </MenuNavGroup>
             <MenuNavGroup category="tools" label={supplementalCopy.toolsGroup}>
               {navigationBeforeTools}
+              {canShowSupplementary('agents') ? agentsNavigation : null}
+              {canShowSupplementary('integrations') ? integrationsNavigation : null}
               <MenuButton active={isViewActive('tools')} icon={<Wrench size={18} aria-hidden="true" />} label={supplementalCopy.tools} onClick={() => setActiveView('tools')} />
             </MenuNavGroup>
             <MenuNavGroup category="preferences" label={supplementalCopy.preferencesGroup}>
               {user ? <MenuButton active={isViewActive('account')} icon={<UserRound size={18} aria-hidden="true" />} label={accountLabel} onClick={() => setActiveView('account')} /> : null}
               <MenuButton active={isViewActive('interface-language')} icon={<Languages size={18} aria-hidden="true" />} label={t('studio.languageSwitcher')} onClick={() => setActiveView('interface-language')} />
               <MenuButton active={isViewActive('settings')} icon={<Settings2 size={18} aria-hidden="true" />} label={t('studio.navigation.settings')} onClick={() => setActiveView('settings')} />
+              {canShowSupplementary('modules') ? modulesNavigation : null}
               {navigationAfterSettings}
             </MenuNavGroup>
           </nav>
