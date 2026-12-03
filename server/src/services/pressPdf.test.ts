@@ -302,6 +302,13 @@ test('source gamut evidence binds the original source and approved ICC, with uni
   const report={protocol:'omi-source-gamut/1',scope:'unmapped-device-rgb-declarations-assumed-srgb',status:'scanned',
     sourcePdfSha256:source,iccSha256:icc,engineVersion:2160,intent:'relative',skippedRgbDeclarations:1,colors:[entry]};
   assert.deepEqual(validateSourceGamutReport(report,source,icc),report);
+  const image={page:1,reference:2,width:4,height:1,sourceProfile:'embedded-rgb',sourceIccSha256:'d'.repeat(64),samples:4,alarms:3};
+  const imageGamut={status:'sampled',examinedReferences:2,skippedReferences:1,truncated:false,records:[image]};
+  assert.deepEqual(validateSourceGamutReport({...report,imageGamut},source,icc).imageGamut,imageGamut);
+  for(const patch of [{alarms:5},{samples:3},{sourceIccSha256:undefined},{reference:3},{width:8192,height:8192}]){
+    assert.throws(()=>validateSourceGamutReport({...report,imageGamut:{...imageGamut,records:[{...image,...patch}]}},source,icc));
+  }
+  assert.throws(()=>validateSourceGamutReport({...report,imageGamut:{...imageGamut,skippedReferences:0}},source,icc));
   for(const change of [{sourcePdfSha256:'c'.repeat(64)},{iccSha256:'c'.repeat(64)},{colors:[entry,entry]},
     {colors:[{...entry,rgb16:[65536,0,0]}]},{colors:[{...entry,alarm:'true'}]},
     {skippedRgbDeclarations:2_000_000},{intent:'perceptual'}]){
