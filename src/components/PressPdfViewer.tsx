@@ -5,7 +5,7 @@ import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressProcessInspector from './PressProcessInspector';
 import PressOverprintComparison from './PressOverprintComparison';
-import { requestAutomaticPressProof } from '../services/pressProofRequest';
+import { requestAutomaticPressProof, requestAutomaticOverprintComparison } from '../services/pressProofRequest';
 import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, importOverprintComparison, type ImportedOverprintComparison, type ImportedPressProof, type PressProofBinding, type ProofImageName, type SpotImageName } from '../services/pressProofImport';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -69,10 +69,10 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   function cancelProof() {
     proofRequest.current?.abort(); proofRequest.current = null; setProofBusy(false);
   }
-  async function generateProof() {
+  async function generateProof(comparing = false) {
     const limit = Number(threshold);
-    if (!document || !proofBinding || proofBusy || !threshold.trim() || !Number.isFinite(limit) ||
-        limit < 0 || limit > 400 || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES ||
+    if (!document || !proofBinding || proofBusy || (comparing ? proofBinding.spotCount !== 0 :
+        !threshold.trim() || !Number.isFinite(limit) || limit < 0 || limit > 400) || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES ||
         document.numPages !== proofBinding.pageCount) return;
     cancelProof();
     const controller = new AbortController();
@@ -86,9 +86,12 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       }
     }, 125_000);
     try {
-      const data = await requestAutomaticPressProof(pdf, proofBinding, page, limit, controller.signal);
-      if (!controller.signal.aborted) {
-        setProof({ source: pdf, data }); setProofMode('cyan.png');
+      if (comparing) {
+        const data = await requestAutomaticOverprintComparison(pdf, proofBinding, page, controller.signal);
+        if (!controller.signal.aborted) { setComparison({source:pdf,data}); setComparisonVisible(true); }
+      } else {
+        const data = await requestAutomaticPressProof(pdf, proofBinding, page, limit, controller.signal);
+        if (!controller.signal.aborted) { setProof({source:pdf,data}); setProofMode('cyan.png'); }
       }
     } catch { if (!controller.signal.aborted) setAutomaticError(true); }
     finally {
@@ -205,6 +208,9 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       <p>{proofCopy.importHelp}</p>
       <label>{proofCopy.importFiles}<input type="file" multiple accept=".json,.png" disabled={!document || proofBusy}
         onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void loadProof(files); }} /></label>
+      {proofBinding.spotCount === 0 && <><p>{proofCopy.comparisonAutoHelp}</p>
+        <button type="button" disabled={!document || proofBusy || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES}
+          onClick={()=>void generateProof(true)}>{proofCopy.comparisonGenerate}</button></>}
       {proofBinding.spotCount === 0 && <label>{proofCopy.comparisonImport}<input type="file" multiple accept=".json,.png" disabled={!document || proofBusy}
         onChange={event=>{const files=Array.from(event.currentTarget.files??[]);event.currentTarget.value='';void loadComparison(files);}} /></label>}
       {comparison && <button type="button" onClick={()=>{setComparison(null);setComparisonVisible(false);}}>{proofCopy.clearComparison}</button>}
