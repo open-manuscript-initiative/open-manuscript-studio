@@ -19,6 +19,9 @@ const en = {
   frameLayout: "Frame layout",
   physicalPreviewPage: "Physical preview page",
   frameOutsidePage: "Frame bounding box extends beyond the page; intentional bleed may be valid.",
+  imageMissing: "Original local image payload is missing; a preview fallback may exist.",
+  imageUnmeasured: "Original image resolution or placement could not be estimated (including checks still pending).",
+  imageLowDpi: "Conservative estimated minimum: {dpi} DPI; configured minimum: {min} DPI.",
   preflightScope: "Latest available editor layout findings only. Unmeasured content, final PDF, ink coverage, image resolution and PDF/X compliance are not verified.",
   noFilteredFindings: "No findings in this filter.",
 };
@@ -44,6 +47,9 @@ const hu: Copy = {
   frameLayout: "Keretes elrendezés",
   physicalPreviewPage: "Előnézeti fizikai oldal",
   frameOutsidePage: "A keret befoglaló téglalapja túlnyúlik az oldalon; szándékos kifutó esetén ez elfogadható lehet.",
+  imageMissing: "Az eredeti helyi képadat hiányzik; előnézeti helyettesítő még rendelkezésre állhat.",
+  imageUnmeasured: "Az eredeti kép felbontása vagy elhelyezése nem becsülhető (az ellenőrzés még folyamatban is lehet).",
+  imageLowDpi: "Konzervatív becsült minimum: {dpi} DPI; beállított minimum: {min} DPI.",
   preflightScope: "Csak a szerkesztő legutóbbi rendelkezésre álló tördelési eredményei. A nem mért tartalom, a végleges PDF, a festékterhelés, a képfelbontás és a PDF/X-megfelelőség nincs ellenőrizve.",
   noFilteredFindings: "Ebben a szűrőben nincs találat.",
 };
@@ -68,6 +74,9 @@ const de: Copy = {
   frameLayout: "Rahmenlayout",
   physicalPreviewPage: "Physische Vorschauseite",
   frameOutsidePage: "Der Rahmenbegrenzungsbereich ragt über die Seite hinaus; beabsichtigter Beschnitt kann zulässig sein.",
+  imageMissing: "Die ursprünglichen lokalen Bilddaten fehlen; eine Ersatzvorschau kann vorhanden sein.",
+  imageUnmeasured: "Originalauflösung oder Platzierung nicht abschätzbar (Prüfung möglicherweise noch ausstehend).",
+  imageLowDpi: "Konservativ geschätztes Minimum: {dpi} DPI; eingestelltes Minimum: {min} DPI.",
   preflightScope: "Nur zuletzt verfügbare Layoutbefunde des Editors. Nicht gemessene Inhalte, endgültige PDF, Farbauftrag, Bildauflösung und PDF/X-Konformität sind nicht geprüft.",
   noFilteredFindings: "Keine Befunde für diesen Filter.",
 };
