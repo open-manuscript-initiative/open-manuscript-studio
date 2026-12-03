@@ -212,6 +212,7 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   const call=pageInspectionCalls.at(-1); assert.equal(call.task,'press'); assert.equal(call.owner,'editor');
   assert.deepEqual(JSON.parse(call.input.toString()),request);
   for (const [failure, code] of [
+    [new TestWorkerHttpError(409, 'private worker detail'), 'PRESS_WORKER_INCOMPATIBLE'],
     [new TestWorkerHttpError(503, 'private worker detail'), 'PRESS_WORKER_BUSY'],
     [new TestWorkerHttpError(422, 'private worker detail'), 'PRESS_PROCESSING_FAILED'],
     [new Error('Isolated PDF worker timed out.'), 'PRESS_WORKER_TIMEOUT'],
