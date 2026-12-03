@@ -16,10 +16,12 @@ for key in ['/OpenAction', '/AA', '/Names', '/AcroForm']:
 matched = [0] * len(s['inks'])
 seen = set()
 operations = 0
+source_gamut_colors = {}
+source_gamut_skipped = 0
 def num(x): return FloatObject(float(x))
 def array(xs): return ArrayObject([num(x) for x in xs])
 def rewrite(obj, resources, depth=0):
-    global operations
+    global operations, source_gamut_skipped
     if depth > 16: raise ValueError('PDF resource depth')
     identity = id(obj)
     if identity in seen: return
@@ -98,6 +100,13 @@ def rewrite(obj, resources, depth=0):
                     if replacement is None and s['preserveBlack'] and max(abs(x) for x in rgb) < 0.000001:
                         replacement = [([num(0)], b'G' if stroke else b'g')]
                     if replacement is None and min(rgb) >= 0.999999: selected[ch] = False # white must knock out
+                    # Explicit unmapped DeviceRGB declarations only; not a paint or image census.
+                    if replacement is None and '/DefaultRGB' not in colors and all(math.isfinite(x) and 0 <= x <= 1 for x in rgb):
+                        key = tuple(round(x*65535) for x in rgb)
+                        if key in source_gamut_colors or len(source_gamut_colors) < 256:
+                            source_gamut_colors[key] = source_gamut_colors.get(key, 0) + 1
+                        else: source_gamut_skipped += 1
+                    else: source_gamut_skipped += 1
                 if op in [b'g', b'G'] and float(args[0]) >= 0.999999: selected[ch] = False
                 if op in [b'k', b'K'] and max(float(x) for x in args) <= 0.000001: selected[ch] = False
                 out.extend(replacement if replacement is not None else [(args, (b'RG' if stroke else b'rg') if is_rgb else op)])
@@ -254,7 +263,7 @@ for page in w.pages:
     else:
         mark_pages.append({'types':[],'outsideBleed':True,'elementCount':0,'colorPatchCount':0,'grayPatchCount':0,'foldMarkCount':0,'pageInformation':''})
 with open(target, 'wb') as f: w.write(f)
-json.dump({'printerMarks':mark_pages,'spotControlPatches':[{'label':'S'+str(i+1),'name':ink['name']} for i,ink in enumerate([x for x in s['inks'] if x['kind']=='spot'])] if s.get('marks',{}).get('colorBars') else [],'matchedVectorColors': matched, 'pageCount':len(w.pages),'sourceTitle':str((r.metadata or {}).get('/Title','OMI press publication'))[:500]}, open(report_path,'w'))
+json.dump({'printerMarks':mark_pages,'spotControlPatches':[{'label':'S'+str(i+1),'name':ink['name']} for i,ink in enumerate([x for x in s['inks'] if x['kind']=='spot'])] if s.get('marks',{}).get('colorBars') else [],'matchedVectorColors': matched, 'sourceGamutPalette': [{'rgb16':list(rgb),'declarations':count} for rgb,count in sorted(source_gamut_colors.items())], 'sourceGamutSkipped':source_gamut_skipped, 'pageCount':len(w.pages),'sourceTitle':str((r.metadata or {}).get('/Title','OMI press publication'))[:500]}, open(report_path,'w'))
 `;
 
 export const INSPECT_PRESS_PDF = String.raw`
