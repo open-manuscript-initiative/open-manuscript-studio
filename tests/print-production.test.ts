@@ -217,3 +217,19 @@ test('client source gamut evidence distinguishes unavailable from scanned and re
   assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,colors:[{...color,rgb16:[-1,0,0]}]}}));
   assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,skippedRgbDeclarations:2_000_000}}));
 });
+
+
+test('image gamut evidence preserves sampling scope and validates source profile and counts',async()=>{
+  const {validateSourceImageGamutEvidence}=await import('../src/services/printProductionExport.ts');
+  const image={page:1,reference:2,width:4,height:1,sourceProfile:'embedded-rgb' as const,sourceIccSha256:'d'.repeat(64),samples:4,alarms:3};
+  const result={status:'sampled' as const,examinedReferences:2,skippedReferences:1,truncated:true,records:[image]};
+  validateSourceImageGamutEvidence(undefined);
+  validateSourceImageGamutEvidence({status:'unavailable'});
+  validateSourceImageGamutEvidence(result);
+  for(const patch of [{samples:3},{alarms:5},{reference:3},{width:8192,height:8192}]){
+    assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,...patch}]}));
+  }
+  assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,sourceIccSha256:undefined}]}));
+  assert.throws(()=>validateSourceImageGamutEvidence({...result,records:[{...image,sourceProfile:'assumed-srgb'}]}));
+  assert.throws(()=>validateSourceImageGamutEvidence({...result,skippedReferences:0}));
+});
