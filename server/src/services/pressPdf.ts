@@ -390,7 +390,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
         'Ink limit applies to explicit process swatches; ICC image separation follows the installed profile.', 'Screen RGB previews are not contract proofs.'],
     };
     const encodingStarted = performance.now();
-    const response = encodePressPdfResponse(pdf, report, retainGamutSource && process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED==='true' && process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED==='true' ? source : undefined);
+    const response = encodePressPdfResponse(pdf, report, retainGamutSource && process.env.PRINT_PROOF_ENABLED==='true' && process.env.PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED==='true' && process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED==='true' ? source : undefined);
     console.info(`[press-worker] build-report completed elapsedMs=${Math.round(performance.now() - encodingStarted)} totalConversionMs=${Date.now() - conversionStarted}`);
     return response;
   } catch (error) {
@@ -521,7 +521,7 @@ export function decodePressProofRequest(input: unknown) {
   const pdf = input.subarray(4 + length,input.length-profileLength);
   const monitor=monitoring?input.subarray(input.length-profileLength):undefined;
   if(monitor && createHash('sha256').update(monitor).digest('hex')!==metadata.monitorIccSha256) throw new Error('Invalid monitor digest.');
-  if (metadata.mode==='source-gamut-map' && (metadata.threshold!==0||pdf.length>16*1024*1024)) throw new Error('Invalid source map input.');
+  if (metadata.mode==='source-gamut-map' && (metadata.threshold!==0||metadata.pageCount!==2000||pdf.length>16*1024*1024)) throw new Error('Invalid source map input.');
   if ((metadata.mode !== undefined && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
       pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
       createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
