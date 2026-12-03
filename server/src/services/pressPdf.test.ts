@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { PressStageError } from '../security/pdfWorkerTransport.js';
-import { convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
+import { validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -278,4 +278,18 @@ test('partial preflight configuration cannot satisfy the full ISO validation pol
   assert.throws(() => configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: 'relative'}));
   assert.throws(() => configuredPartialPressPreflight({PRINT_PARTIAL_PREFLIGHT_BIN: partial, PRINT_PDFX_VALIDATOR_BIN: partial}));
   assert.throws(() => configuredPressValidator({PRINT_PARTIAL_PREFLIGHT_BIN: partial, PRINT_PDFX_VALIDATION_POLICY: 'required'}), /required but not configured/);
+});
+
+
+test('source gamut evidence binds the original source and approved ICC, with unique bounded colors',()=>{
+  const source='a'.repeat(64),icc='b'.repeat(64);
+  const entry={rgb16:[65535,0,0],declarations:2,alarm:true};
+  const report={protocol:'omi-source-gamut/1',scope:'unmapped-device-rgb-declarations-assumed-srgb',status:'scanned',
+    sourcePdfSha256:source,iccSha256:icc,engineVersion:2160,intent:'relative',skippedRgbDeclarations:1,colors:[entry]};
+  assert.deepEqual(validateSourceGamutReport(report,source,icc),report);
+  for(const change of [{sourcePdfSha256:'c'.repeat(64)},{iccSha256:'c'.repeat(64)},{colors:[entry,entry]},
+    {colors:[{...entry,rgb16:[65536,0,0]}]},{colors:[{...entry,alarm:'true'}]},
+    {skippedRgbDeclarations:2_000_000},{intent:'perceptual'}]){
+    assert.throws(()=>validateSourceGamutReport({...report,...change},source,icc));
+  }
 });
