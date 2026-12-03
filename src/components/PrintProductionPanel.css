@@ -156,3 +156,9 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 .press-overlap-legend { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin: .4rem 0; color: #202b38; background: #fff; padding: .4rem; border-radius: .2rem; font-variant-numeric: tabular-nums; }
 .press-overlap-legend span { display: inline-flex; align-items: center; gap: .35rem; }
 .press-overlap-legend i { width: .9rem; height: .9rem; border: 1px solid #637083; flex: 0 0 auto; }
+
+
+.press-overprint-comparison { min-width: 0; color: var(--text-color, #202b38); }
+.press-overprint-comparison p { margin: .35rem 0; overflow-wrap: anywhere; }
+.press-overprint-comparison label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-bottom: .5rem; }
+.press-overprint-comparison select { max-width: 100%; }
