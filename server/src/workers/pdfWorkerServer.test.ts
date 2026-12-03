@@ -306,6 +306,13 @@ test('comparison report requires exact process artifacts and bounded consistent 
   const entry={path:[3,2],kind:'path',fill:true,stroke:false,fillOverprint:true,strokeOverprint:false,mode:1};
   const paintTrace={status:'scanned',instructions:10,applications:1,activePaints:1,inactivePaints:1,untrackedPaints:0,records:[entry]};
   assert.deepEqual(validatePressComparisonReport({...report,paintTrace},binding).paintTrace,paintTrace);
+  const located={...entry,fillHull:[0,0.1,0.5,0.8]};
+  const locatedTrace={...paintTrace,records:[located]};
+  assert.deepEqual(validatePressComparisonReport({...report,paintTrace:locatedTrace},binding).paintTrace,locatedTrace);
+  for(const bad of [{...located,fillHull:[0,0,0,1]},{...located,fillHull:[0,-1,1,1]},
+    {...located,kind:'text'},{...located,stroke:true}]){
+    assert.throws(()=>validatePressComparisonReport({...report,paintTrace:{...paintTrace,records:[bad]}},binding));
+  }
   for(const changes of [{activePaints:2},{instructions:1},{records:[{...entry,fillOverprint:false}]},
     {records:[{...entry,path:[0]}]},{records:[entry,entry],activePaints:2}]){
     assert.throws(()=>validatePressComparisonReport({...report,paintTrace:{...paintTrace,...changes}},binding));
