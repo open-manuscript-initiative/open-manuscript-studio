@@ -191,7 +191,8 @@ publicationPdfRouter.post('/render/press', requireSession, async (request, respo
     const output = await renderPressPdf(parsed.data.html, parsed.data.settings, owner);
     response.type('application/json').send(output);
   } catch (error) {
-    const code = error instanceof PdfWorkerHttpError && error.status === 503 ? 'PRESS_WORKER_BUSY'
+    const code = error instanceof PdfWorkerHttpError && error.status === 409 ? 'PRESS_WORKER_INCOMPATIBLE'
+      : error instanceof PdfWorkerHttpError && error.status === 503 ? 'PRESS_WORKER_BUSY'
       : error instanceof PdfWorkerHttpError && error.status === 422 ? 'PRESS_PROCESSING_FAILED'
       : error instanceof Error && error.message === 'Isolated PDF worker timed out.' ? 'PRESS_WORKER_TIMEOUT'
       : 'PRESS_OUTPUT_UNAVAILABLE';
