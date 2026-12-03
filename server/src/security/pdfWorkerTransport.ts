@@ -7,8 +7,29 @@ export const PRESS_WORKER_TIMEOUT_MS = 600_000;
 // Wire contract, not the application release number or a certification claim.
 export const PRESS_WORKER_CAPABILITY = 'press-report/2';
 
+// Fixed public diagnostics. Neither subprocess output nor arbitrary worker text
+// may become an API error code.
+export const PRESS_FAILURE_CODES = [
+  'PRESS_VALIDATION_POLICY_FAILED', 'PRESS_SOURCE_RENDER_FAILED', 'PRESS_ICC_FAILED',
+  'PRESS_PREPARATION_FAILED', 'PRESS_GHOSTSCRIPT_FAILED', 'PRESS_ARTIFACT_FAILED',
+  'PRESS_STRUCTURE_FAILED', 'PRESS_PARTIAL_PREFLIGHT_FAILED', 'PRESS_PDFX_VALIDATION_FAILED',
+  'PRESS_WORKER_TIMEOUT',
+] as const;
+export type PressFailureCode = typeof PRESS_FAILURE_CODES[number];
+export function isPressFailureCode(value: unknown): value is PressFailureCode {
+  return typeof value === 'string' && (PRESS_FAILURE_CODES as readonly string[]).includes(value);
+}
+export class PressStageError extends Error {
+  constructor(readonly code: PressFailureCode, cause: unknown) {
+    // Preserve existing internal diagnostics for callers/tests, never serialize
+    // this message across the worker boundary.
+    super(cause instanceof Error ? cause.message : 'Press stage failed.', { cause });
+    this.name = 'PressStageError';
+  }
+}
+
 export class PdfWorkerHttpError extends Error {
-  constructor(readonly status: number, detail: string) {
+  constructor(readonly status: number, detail: string, readonly pressFailureCode?: PressFailureCode) {
     super(`Isolated PDF worker failed (${status}): ${detail}`);
     this.name = 'PdfWorkerHttpError';
   }
@@ -123,7 +144,12 @@ export async function dispatchPdfWorkerTask(
         completed = true;
         const bytes = Buffer.concat(pieces, total);
         if (response.statusCode !== 200) {
-          reject(new PdfWorkerHttpError(response.statusCode ?? 502, bytes.toString('utf8', 0, 240)));
+          const detail = bytes.toString('utf8', 0, 240);
+          const diagnostic = task === 'press' && response.statusCode === 422 &&
+            response.headers['x-omi-press-capability'] === PRESS_WORKER_CAPABILITY &&
+            bytes.length <= 64 && isPressFailureCode(detail) ? detail : undefined;
+          reject(new PdfWorkerHttpError(response.statusCode ?? 502,
+            task === 'press' ? 'Press worker request failed.' : detail, diagnostic));
         } else {
           resolve(bytes);
         }
