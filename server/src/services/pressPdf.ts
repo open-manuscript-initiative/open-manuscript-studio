@@ -391,7 +391,7 @@ export function decodePressProofRequest(input: Buffer) {
 const proofPlates = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png', 'process-tac.png', 'process-over-limit.png'];
 const proofIccImages = ['icc-relative.png', 'icc-absolute.png'];
 const proofReportSchema = z.object({
-  protocol: z.literal('omi-press-proof-pilot/1'),
+  protocol: z.enum(['omi-press-proof-pilot/1', 'omi-press-proof-pilot/2']),
   scope: z.literal('advisory-rendered-process-plates'),
   pdfSha256: z.string().regex(/^[a-f0-9]{64}$/),
   iccSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -402,6 +402,7 @@ const proofReportSchema = z.object({
   pixelCount: z.number().int().min(1).max(4_000_000),
   reportedDocumentSpotCount: z.number().int().min(0).max(64),
   additionalSeparationCount: z.number().int().min(0).max(64),
+  spotPlates: z.array(z.object({ name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/), artifact: z.string().regex(/^spot-0[1-8]\.png$/) }).strict()).max(8).optional(),
   rgbProof: z.enum(['rendered', 'not-run-spot-inks']),
   processTacMaximumPercent: z.number().finite().min(0).max(400),
   processTacThresholdPercent: z.number().finite().min(0).max(400),
@@ -435,7 +436,18 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
         report.pixelsAboveThreshold > report.pixelCount ||
         (report.processTacMaximumPercent > m.threshold) !== (report.pixelsAboveThreshold > 0) ||
         report.rgbProof !== (m.spotCount || report.additionalSeparationCount ? 'not-run-spot-inks' : 'rendered')) throw new Error('Invalid proof evidence.');
-    const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : [])].sort();
+    const spots = report.spotPlates ?? [];
+    const reserved = new Set(['cyan','magenta','yellow','black','all','none']);
+    const labels = new Set<string>();
+    if (report.protocol === 'omi-press-proof-pilot/1' ? report.spotPlates !== undefined :
+      report.spotPlates === undefined || spots.length !== report.additionalSeparationCount) throw new Error('Invalid spot evidence.');
+    for (const [index, spot] of spots.entries()) {
+      const label = spot.name.toLowerCase();
+      if (spot.name !== spot.name.trim() || reserved.has(label) || labels.has(label) ||
+          spot.artifact !== 'spot-0' + (index + 1) + '.png') throw new Error('Invalid spot identity.');
+      labels.add(label);
+    }
+    const expected = [...proofPlates, ...(report.rgbProof === 'rendered' ? proofIccImages : []), ...spots.map(spot => spot.artifact)].sort();
     if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
     const reportBytes = Buffer.from(JSON.stringify(report));
     const length = (size: number) => { const result = Buffer.alloc(4); result.writeUInt32BE(size); return result; };
