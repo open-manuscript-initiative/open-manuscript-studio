@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Operator-only, single-page press proof pilot. Never run as root."""
 import argparse
+import base64
 import ctypes as ct
 import hashlib
 import io
@@ -576,10 +577,10 @@ def run_overprint_comparison(source, output, page, pdf_hash, icc_hash, spot_coun
     return report
 
 
-def gamut_flags(rgb_values, icc, source_icc=None):
+def gamut_flags(rgb_values, icc, source_icc=None, *, pixel_map=False):
     """LittleCMS relative colorimetric proofing gamut alarm, two sentinels.
     The second transform eliminates collisions with a real output color."""
-    if len(rgb_values) > 256 or any(len(rgb) != 3 or any(type(v) is not int or not 0 <= v <= 65535 for v in rgb) for rgb in rgb_values):
+    if len(rgb_values) > (262144 if pixel_map else 256) or any(len(rgb) != 3 or any(type(v) is not int or not 0 <= v <= 65535 for v in rgb) for rgb in rgb_values):
         raise ValueError("Invalid source gamut palette")
     if not 128 <= len(icc) <= MAX_ICC or icc[12:20] != b"prtrCMYK" or icc[36:40] != b"acsp":
         raise ValueError("Invalid printer profile")
@@ -843,6 +844,89 @@ def run_source_gamut(source, output, source_hash, icc_hash):
     return report
 
 
+GAMUT_MAP_MAX_PIXELS = 262144
+GAMUT_MAP_DPI = 36
+
+
+def source_page_gamut_geometry(source, page_number):
+    with pikepdf.Pdf.open(source, attempt_recovery=False) as pdf:
+        if not 1 <= page_number <= len(pdf.pages):
+            raise ValueError("Invalid source page")
+        page = pdf.pages[page_number - 1]
+        box = list(map(float, page.mediabox))
+        w, h = box[2]-box[0], box[3]-box[1]
+        if float(page.obj.get("/UserUnit", 1)) != 1 or not all(math.isfinite(v) and 0 < v <= 1024 for v in (w,h)):
+            raise ValueError("Unsupported source geometry")
+        if (math.ceil(w*GAMUT_MAP_DPI/72)+1)*(math.ceil(h*GAMUT_MAP_DPI/72)+1) > GAMUT_MAP_MAX_PIXELS:
+            raise ValueError("Source page exceeds gamut map budget")
+
+
+def render_source_rgb(directory, page):
+    env = {"PATH":"/usr/bin:/bin", "HOME":str(directory), "LANG":"C", "TMPDIR":str(directory)}
+    version = subprocess.run([GS,"--version"],env=env,check=True,capture_output=True,text=True,timeout=2).stdout.strip()
+    if not re.fullmatch(r"10\.\d+\.\d+",version):
+        raise ValueError("Expected Ghostscript 10")
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    (directory/"srgb.icc").write_bytes(profile)
+    args = [GS,"-q","-dSAFER","-dBATCH","-dNOPAUSE","-dPDFSTOPONERROR",
+            f"-dFirstPage={page}",f"-dLastPage={page}","-sDEVICE=png16m",f"-r{GAMUT_MAP_DPI}",
+            "-dShowAnnots=false","-dTextAlphaBits=1","-dGraphicsAlphaBits=1",
+            "-sDefaultRGBProfile=srgb.icc","-sOutputICCProfile=srgb.icc",
+            "--permit-file-read=srgb.icc","-sOutputFile=source.png","input.pdf"]
+    with (directory/"render.log").open("wb") as log:
+        proc=subprocess.run(args,cwd=directory,env=env,stdout=log,stderr=log,timeout=8,preexec_fn=child_limits)
+    if proc.returncode or (directory/"render.log").stat().st_size:
+        raise ValueError("Source RGB render failed or issued diagnostics")
+    data=read_bounded(directory/"source.png",4*1024*1024)
+    with Image.open(io.BytesIO(data)) as image:
+        if image.format!="PNG" or image.mode!="RGB" or image.width*image.height>GAMUT_MAP_MAX_PIXELS:
+            raise ValueError("Invalid source raster")
+        return image.copy(),version
+
+
+def run_source_gamut_map(source, output, page, source_hash, icc_hash):
+    """First-page diagnostic pilot in the conversion worker; not a final-PDF overlay."""
+    if output.exists() or output.is_symlink():
+        raise ValueError("Output must not exist")
+    data=read_bounded(source,MAX_PDF)
+    if not data.startswith(b"%PDF-") or sha(data)!=source_hash:
+        raise ValueError("Source PDF digest mismatch")
+    icc=read_bounded(source.parent/"output.icc",MAX_ICC)
+    if sha(icc)!=icc_hash:
+        raise ValueError("ICC digest mismatch")
+    with tempfile.TemporaryDirectory(prefix="omi-source-map-") as temp:
+        directory=Path(temp)
+        pdf=directory/"input.pdf"
+        pdf.write_bytes(data)
+        source_page_gamut_geometry(pdf,page)
+        image,version=render_source_rgb(directory,page)
+        rgb=image.tobytes()
+        # Deduplicate exact raster colors before native proofing. Every raster
+        # pixel is classified, including colors that occur only once.
+        colors=list(dict.fromkeys(zip(rgb[0::3],rgb[1::3],rgb[2::3])))
+        flags,engine=gamut_flags([tuple(v*257 for v in color) for color in colors],icc,pixel_map=True)
+        alarm_colors={color for color,flag in zip(colors,flags) if flag}
+        count=image.width*image.height
+        mask=bytearray((count+7)//8)
+        alarms=0
+        for index,color in enumerate(zip(rgb[0::3],rgb[1::3],rgb[2::3])):
+            if color in alarm_colors:
+                mask[index//8] |= 1 << (7-index%8)
+                alarms+=1
+        if sha(read_bounded(source,MAX_PDF))!=source_hash:
+            raise ValueError("Source PDF changed")
+        report={"protocol":"omi-source-gamut-map/1","scope":"preconversion-composite-srgb-raster",
+                "status":"rendered","sourcePdfSha256":source_hash,"iccSha256":icc_hash,
+                "page":page,"dpi":GAMUT_MAP_DPI,"width":image.width,"height":image.height,
+                "pixelCount":count,"alarmPixels":alarms,"engineVersion":engine,"ghostscript":version,
+                "rgbSha256":sha(rgb),"maskSha256":sha(mask)}
+        preview={"rgbBase64":base64.b64encode(rgb).decode("ascii"),
+                 "maskBase64":base64.b64encode(mask).decode("ascii")}
+        with output.open("x",encoding="utf-8") as file:
+            json.dump({"report":report,"preview":preview},file,separators=(",",":"))
+        return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pdf", type=Path)
@@ -855,19 +939,25 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--compare-overprint", action="store_true", help="Offline two-pass process-only ExtGState comparison")
     modes.add_argument("--source-gamut", action="store_true", help="Internal preconversion RGB palette gamut check")
+    modes.add_argument("--source-gamut-map", action="store_true", help="Internal source composite RGB page gamut map")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("Use a dedicated unprivileged sandbox account, never root")
     if not all(re.fullmatch(r"[a-f0-9]{64}", v) for v in (args.pdf_sha256, args.icc_sha256)):
         parser.error("Expected lowercase SHA-256 digests")
     try:
-        if args.source_gamut:
+        if args.source_gamut_map:
+            run_source_gamut_map(args.pdf,args.output,args.page,args.pdf_sha256,args.icc_sha256)
+        elif args.source_gamut:
             run_source_gamut(args.pdf, args.output, args.pdf_sha256, args.icc_sha256)
         else:
             operation = run_overprint_comparison if args.compare_overprint else run_proof
             operation(args.pdf, args.output, args.page, args.pdf_sha256, args.icc_sha256, args.spot_count, args.tac_limit)
     except Exception:
         parser.exit(1, "Proof pilot failed; no approved proof output. Check the operator inputs and isolated renderer.\n")
+    if args.source_gamut_map:
+        print("Advisory source page gamut map completed.")
+        return
     if args.source_gamut:
         print("Advisory source palette gamut check completed.")
         return
