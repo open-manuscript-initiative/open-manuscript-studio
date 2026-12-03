@@ -200,3 +200,20 @@ test('printer advisory thresholds persist and distinguish observations from abse
   const offset = Number(content.split('startxref\n')[1]?.split('\n')[0]);
   assert.equal(content.slice(offset,offset+4),'xref');
 });
+
+
+test('client source gamut evidence distinguishes unavailable from scanned and rejects forged or malformed entries',async()=>{
+  const {validateSourceGamutEvidence}=await import('../src/services/printProductionExport.ts');
+  const sourcePdfSha256='a'.repeat(64),iccSha256='b'.repeat(64);
+  const color={rgb16:[65535,0,0] as [number,number,number],declarations:2,alarm:true};
+  const sourceGamut={protocol:'omi-source-gamut/1' as const,scope:'unmapped-device-rgb-declarations-assumed-srgb' as const,
+    status:'scanned' as const,sourcePdfSha256,iccSha256,engineVersion:2160,intent:'relative' as const,skippedRgbDeclarations:1,colors:[color]};
+  const binding={sourcePdfSha256,iccSha256};
+  validateSourceGamutEvidence(binding);
+  validateSourceGamutEvidence({...binding,sourceGamut:{status:'unavailable'}});
+  validateSourceGamutEvidence({...binding,sourceGamut});
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourcePdfSha256:'c'.repeat(64),sourceGamut}));
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,colors:[color,color]}}));
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,colors:[{...color,rgb16:[-1,0,0]}]}}));
+  assert.throws(()=>validateSourceGamutEvidence({...binding,sourceGamut:{...sourceGamut,skippedRgbDeclarations:2_000_000}}));
+});
