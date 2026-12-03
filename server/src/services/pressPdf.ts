@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS, PressStageError, type PressFailureCode } from '../security/pdfWorkerTransport.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { renderVivliostylePdfLocally, validateVivliostyleHtmlInput, MAX_VIVLIOSTYLE_HTML_BYTES } from './vivliostylePdfRenderer.js';
@@ -153,34 +153,62 @@ export function pressPdfPrefix(s: PrintSettings, title = 'OMI press publication'
 }
 
 /** Worker-only conversion. Tests can supply a real rendered fixture without invoking Chromium. */
+function pressStageFailure(stage: string, error: unknown): PressStageError {
+  if (error instanceof PressStageError) return error;
+  if (error instanceof PdfSubprocessTimeoutError) return new PressStageError('PRESS_WORKER_TIMEOUT', error);
+  const codes: Record<string, PressFailureCode> = {
+    'validation-policy': 'PRESS_VALIDATION_POLICY_FAILED',
+    'validate-request': 'PRESS_PREPARATION_FAILED',
+    'render-html': 'PRESS_SOURCE_RENDER_FAILED',
+    'icc-profile': 'PRESS_ICC_FAILED',
+    'prepare-files': 'PRESS_PREPARATION_FAILED',
+    'prepare-pdf': 'PRESS_PREPARATION_FAILED',
+    'ghostscript-version': 'PRESS_GHOSTSCRIPT_FAILED',
+    'ghostscript-conversion': 'PRESS_GHOSTSCRIPT_FAILED',
+    'ghostscript-output-size': 'PRESS_ARTIFACT_FAILED',
+    'normalize-boxes': 'PRESS_STRUCTURE_FAILED',
+    'inspect-pdf': 'PRESS_STRUCTURE_FAILED',
+    'partial-preflight': 'PRESS_PARTIAL_PREFLIGHT_FAILED',
+    'independent-validation': 'PRESS_PDFX_VALIDATION_FAILED',
+    'build-report': 'PRESS_ARTIFACT_FAILED',
+  };
+  return new PressStageError(codes[stage] ?? 'PRESS_PREPARATION_FAILED', error);
+}
+
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
-  const s = printSettingsSchema.parse(settings);
-  const validationPolicy = configuredPressValidator();
-  const partialExecutable = configuredPartialPressPreflight();
-  if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
-  const key = s.condition.toUpperCase().replaceAll('-', '_');
-  const profilePath = process.env[`PRINT_ICC_${key}`];
-  const profileHash = process.env[`PRINT_ICC_${key}_SHA256`];
-  if (!profilePath || !isAbsolute(profilePath) || !profileHash) throw new Error('Printer profile is not configured.');
-  const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
-  const iccSha256 = validatePressIcc(icc, profileHash);
-  const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
-  let stage = 'prepare-files';
-  const run = async (command: string, args: string[], timeoutMs = 120_000) => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new PdfSubprocessTimeoutError();
-    const started = performance.now();
-    const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs: Math.min(timeoutMs, remaining), maxOutputChars: 64 * 1024 });
-    if (result.exitCode !== 0) throw new PressSubprocessExitError(result.exitCode);
-    console.info(`[press-worker] ${stage} completed elapsedMs=${Math.round(performance.now() - started)}`);
-    return result;
-  };
+  let stage = 'validate-request';
+  let cleanupDirectory: string | undefined;
   const conversionStarted = Date.now();
   let ghostscriptStarted: number | undefined;
-  const python = process.env.PRINT_PYTHON_BIN || 'python3';
-  const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
   try {
+    const s = printSettingsSchema.parse(settings);
+    stage = 'validation-policy';
+    const validationPolicy = configuredPressValidator();
+    const partialExecutable = configuredPartialPressPreflight();
+    stage = 'prepare-pdf';
+    if (source.length < 5 || source.length > MAX_PRESS_PDF || source.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid press PDF source.');
+    stage = 'icc-profile';
+    const key = s.condition.toUpperCase().replaceAll('-', '_');
+    const profilePath = process.env[`PRINT_ICC_${key}`];
+    const profileHash = process.env[`PRINT_ICC_${key}_SHA256`];
+    if (!profilePath || !isAbsolute(profilePath) || !profileHash) throw new Error('Printer profile is not configured.');
+    const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
+    const iccSha256 = validatePressIcc(icc, profileHash);
+    stage = 'prepare-files';
+    const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
+    cleanupDirectory = directory;
+    const run = async (command: string, args: string[], timeoutMs = 120_000) => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new PdfSubprocessTimeoutError();
+      const started = performance.now();
+      const result = await runPdfSubprocess(command, args, { cwd: directory, env: buildPdfWorkerEnvironment('poppler'), timeoutMs: Math.min(timeoutMs, remaining), maxOutputChars: 64 * 1024 });
+      if (result.exitCode !== 0) throw new PressSubprocessExitError(result.exitCode);
+      console.info(`[press-worker] ${stage} completed elapsedMs=${Math.round(performance.now() - started)}`);
+      return result;
+    };
+    const python = process.env.PRINT_PYTHON_BIN || 'python3';
+    const gs = process.env.PRINT_GHOSTSCRIPT_BIN || 'gs';
     await writeFile(join(directory, 'input.pdf'), source, { mode: 0o600 });
     await writeFile(join(directory, 'output.icc'), icc, { mode: 0o600 });
     await writeFile(join(directory, 'settings.json'), JSON.stringify({ ...s, iccSha256 }), { mode: 0o600 });
@@ -261,8 +289,8 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     const ghostscriptElapsedMs = stage === 'ghostscript-conversion' && ghostscriptStarted !== undefined
       ? ` ghostscriptElapsedMs=${Date.now() - ghostscriptStarted}` : '';
     console.warn(`[press-worker] conversion stage failed: ${stage} reason=${reason} elapsedMs=${elapsedMs}${ghostscriptElapsedMs}`);
-    throw error;
-  } finally { await rm(directory, { recursive: true, force: true }); }
+    throw pressStageFailure(stage, error);
+  } finally { if (cleanupDirectory) await rm(cleanupDirectory, { recursive: true, force: true }); }
 }
 
 export async function executePressPdf(input: Buffer): Promise<Buffer> {
@@ -281,7 +309,7 @@ export async function executePressPdf(input: Buffer): Promise<Buffer> {
     return await convertPressPdf(Buffer.from(artifact.bytes.buffer, artifact.bytes.byteOffset, artifact.bytes.byteLength), settings, deadline);
   } catch (error) {
     console.warn(`[press-worker] job stage failed: ${stage}`);
-    throw error;
+    throw pressStageFailure(stage, error);
   }
 }
 
