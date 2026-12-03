@@ -212,6 +212,42 @@ export function validateSourceGamutReport(value:unknown, sourceHash:string, iccH
   return report;
 }
 
+const sourceGamutMapSchema=z.object({
+  report:z.object({
+    protocol:z.literal('omi-source-gamut-map/1'),scope:z.literal('preconversion-composite-srgb-raster'),status:z.literal('rendered'),
+    sourcePdfSha256:z.string().regex(/^[a-f0-9]{64}$/),iccSha256:z.string().regex(/^[a-f0-9]{64}$/),
+    page:z.literal(1),dpi:z.literal(36),width:z.number().int().min(1).max(512),height:z.number().int().min(1).max(512),
+    pixelCount:z.number().int().min(1).max(262144),alarmPixels:z.number().int().min(0).max(262144),
+    engineVersion:z.number().int().min(2000).max(9999),ghostscript:z.string().regex(/^10\.\d+\.\d+$/),
+    rgbSha256:z.string().regex(/^[a-f0-9]{64}$/),maskSha256:z.string().regex(/^[a-f0-9]{64}$/),
+  }).strict(),
+  preview:z.object({rgbBase64:z.string().max(1048576),maskBase64:z.string().max(43692)}).strict(),
+}).strict();
+export function validateSourceGamutMap(value:unknown,sourceHash:string,iccHash:string) {
+  const bundle=sourceGamutMapSchema.parse(value);
+  const {report:m,preview:p}=bundle;
+  if(m.sourcePdfSha256!==sourceHash||m.iccSha256!==iccHash||m.pixelCount!==m.width*m.height||m.alarmPixels>m.pixelCount)
+    throw new Error('Invalid gamut map binding or geometry.');
+  const decode=(encoded:string,length:number,digest:string)=>{
+    if(encoded.length!==4*Math.ceil(length/3)) throw new Error('Invalid gamut map size.');
+    const bytes=Buffer.from(encoded,'base64');
+    if(bytes.length!==length||bytes.toString('base64')!==encoded||sha256(bytes)!==digest)
+      throw new Error('Invalid gamut map payload.');
+    return bytes;
+  };
+  decode(p.rgbBase64,m.pixelCount*3,m.rgbSha256);
+  const mask=decode(p.maskBase64,Math.ceil(m.pixelCount/8),m.maskSha256);
+  let count=0;
+  for(let i=0;i<mask.length*8;i++){
+    if(mask[i>>3]! & (128>>(i&7))){
+      if(i>=m.pixelCount) throw new Error('Invalid gamut map padding.');
+      count++;
+    }
+  }
+  if(count!==m.alarmPixels) throw new Error('Invalid gamut map alarm count.');
+  return bundle;
+}
+
 export async function convertPressPdf(source: Buffer, settings: PrintSettings,
   deadline = Date.now() + PRESS_WORKER_TIMEOUT_MS - PRESS_CLEANUP_RESERVE_MS): Promise<Buffer> {
   let stage = 'validate-request';
@@ -321,10 +357,30 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
         } catch { /* Optional evidence is unavailable, not a successful check. */ }
       }
     }
+    let sourceGamutMap: ReturnType<typeof validateSourceGamutMap>['report'] | {status:'unavailable'} | undefined;
+    let sourceGamutMapPreview: ReturnType<typeof validateSourceGamutMap>['preview'] | undefined;
+    if(process.env.PRINT_SOURCE_GAMUT_MAP_ENABLED==='true'){
+      sourceGamutMap={status:'unavailable'};
+      if(deadline-Date.now()>25_000){
+        try {
+          const outcome=await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof',[
+            'input.pdf','gamut-map.json','--page','1','--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
+            '--spot-count','0','--tac-limit','0','--source-gamut-map',
+          ],{cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
+          if(outcome.exitCode===0){
+            const bundle=validateSourceGamutMap(JSON.parse((await boundedFile(join(directory,'gamut-map.json'),1200*1024)).toString('utf8')),sourcePdfSha256,iccSha256);
+            sourceGamutMap=bundle.report;
+            sourceGamutMapPreview=bundle.preview;
+          }
+        } catch { /* Optional evidence remains unavailable. */ }
+      }
+    }
     stage = 'build-report';
     const report = { protocol: 'omi-press-pdf/1', standard: s.standard, settings: s,
       pdfSha256: pdfDigest, sourcePdfSha256, iccSha256,
       ...(sourceGamut ? { sourceGamut } : {}),
+      ...(sourceGamutMap ? { sourceGamutMap } : {}),
+      ...(sourceGamutMapPreview ? { sourceGamutMapPreview } : {}),
       engine: { name: 'ghostscript', version }, ...inspection, ...mapping,
       ...(partialPreflight ? { partialPreflight } : {}),
       independentPdfXValidation: validator ? 'passed' : 'not-run',
