@@ -821,3 +821,23 @@ increment does not simulate spot color appearance, combined spot/process
 overprint or a production RIP. Update the reviewed root-owned Python
 helper and compiled press service with the matching client before enabling
 server proof v2; a legacy client or server cannot consume v2 bundles.
+
+
+### Direct spot sample measurement
+
+The process plate inspector additionally reads each available individual
+spot plate at the same selected physical raster coordinate. Spot samples
+are decoded sequentially, with the same bounded grayscale decoder, CRC
+and inflation checks as process samples. At most eight spot planes from
+the current proof page are held; changing pages or closing the inspector
+cancels the scan and discards stale results. A missing or unreadable spot
+plane is reported as unknown, never as 0%. Process samples are loaded
+independently, so a failed spot read does not invalidate a valid process
+measurement.
+
+The separate named percentages describe coverage of the rendered spot
+plate (0–100%), not an ICC alternate-color estimate. They are not added
+to process TAC and are not compared to the printer's CMYK threshold.
+The approximate process composite still excludes spot appearance;
+switching process visibility cannot change either measurement. No new
+server request or PDF export occurs.
