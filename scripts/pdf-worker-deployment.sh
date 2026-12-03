@@ -40,6 +40,27 @@ compare() {
   done
   return "$rc"
 }
+proof_launcher() {
+  printf '%s\n' '#!/bin/sh' 'exec /opt/omi-print/preflight/venv/bin/python -I /opt/omi-print/preflight/lib/press-separation-proof.py "$@"'
+}
+compare_proof() {
+  local candidate="$1" prefix="$2"
+  if [[ ! -s "$candidate" || ! -f "$candidate" || -L "$candidate" || ! -r "$candidate" ]]; then
+    echo 'INVALID proof helper candidate.' >&2; return 2
+  fi
+  if [[ ! -d "$prefix" || -L "$prefix" || ! -d "$prefix/lib" || -L "$prefix/lib" || ! -d "$prefix/bin" || -L "$prefix/bin" ]]; then
+    echo 'INVALID installed preflight prefix.' >&2; return 2
+  fi
+  if [[ ! -f "$prefix/lib/press-separation-proof.py" || -L "$prefix/lib/press-separation-proof.py" ||
+        ! -x "$prefix/bin/omi-press-proof" || ! -f "$prefix/bin/omi-press-proof" || -L "$prefix/bin/omi-press-proof" ]]; then
+    echo 'MISSING or unsafe proof helper/launcher.'; return 1
+  fi
+  if cmp -s -- "$candidate" "$prefix/lib/press-separation-proof.py" &&
+     proof_launcher | cmp -s - "$prefix/bin/omi-press-proof"; then
+    echo 'MATCH proof helper and fixed launcher'; return 0
+  fi
+  echo 'DIFFERENT or unreadable proof helper/launcher'; return 1
+}
 die() { echo "Worker deployment: $*" >&2; exit 1; }
 trusted() {
   local p="$1" mode
@@ -73,6 +94,7 @@ activate() (
   # Fixed staging path; root must populate it from an independently reviewed build.
   # Trap state must outlive the function frame on bash errexit. The activation
   # runs in a subshell, so these variables do not leak to the invoking shell.
+  with_proof="${1:-no}"
   source=/root/omi-pdf-worker-candidate
   target=/opt/omi-pdf-worker
   trusted "$source"
@@ -84,20 +106,52 @@ activate() (
     # Syntax check only. Never import or execute candidate JS as root.
     env -u NODE_OPTIONS -u NODE_PATH /opt/plesk/node/24/bin/node --check "$source/$file"
   done
+  proof_prefix=/opt/omi-print/preflight
+  proof_candidate="$source/tools/press-separation-proof.py"
+  proof_target="$proof_prefix/lib/press-separation-proof.py"
+  launcher_target="$proof_prefix/bin/omi-press-proof"
+  old_proof=0; old_launcher=0
+  if [[ "$with_proof" == yes ]]; then
+    trusted "$proof_candidate"
+    [[ -s "$proof_candidate" && -f "$proof_candidate" ]] || die 'Missing reviewed proof helper.'
+    trusted "$proof_prefix/lib"; trusted "$proof_prefix/bin"
+    # The venv is installed separately by the pinned tools installer.
+    trusted "$proof_prefix/venv/bin"
+    [[ -x "$proof_prefix/venv/bin/python" ]] || die 'Missing installed preflight environment.'
+    if [[ -e "$proof_target" || -L "$proof_target" ]]; then
+      trusted "$proof_target"; [[ -f "$proof_target" ]] || die 'Invalid installed proof helper.'
+      old_proof=1
+    fi
+    if [[ -e "$launcher_target" || -L "$launcher_target" ]]; then
+      trusted "$launcher_target"; [[ -f "$launcher_target" ]] || die 'Invalid installed proof launcher.'
+      old_launcher=1
+    fi
+    # Parse candidate syntax only; never execute candidate Python as root.
+    /usr/bin/python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$proof_candidate"
+  fi
   exec 9>/run/omi-pdf-worker-deploy.lock
   flock -n 9 || die 'Another activation is running.'
   systemctl is-active --quiet omi-pdf-worker.socket || die 'Socket must be active.'
   systemctl is-active --quiet omi-pdf-worker.service || die 'Worker must be active.'
-  if compare "$source" "$target"; then
-    echo 'All worker modules already match; no restart.'
+  modules_match=0; proof_match=1
+  if compare "$source" "$target"; then modules_match=1
+  else [[ "$?" == 1 ]] || die 'Unable to compare candidate.'; fi
+  if [[ "$with_proof" == yes ]]; then
+    if compare_proof "$proof_candidate" "$proof_prefix"; then proof_match=1
+    else [[ "$?" == 1 ]] || die 'Unable to compare proof candidate.'; proof_match=0; fi
+  fi
+  if [[ "$modules_match" == 1 && "$proof_match" == 1 ]]; then
+    echo 'All selected worker files already match; no restart.'
     return
-  else
-    [[ "$?" == 1 ]] || die 'Unable to compare candidate.'
   fi
   backup="$(mktemp -d /root/omi-pdf-worker-backup.XXXXXXXX)"
   for file in "${files[@]}"; do
     (cd "$target" && cp -a --parents -- "$file" "$backup/")
   done
+  if [[ "$with_proof" == yes ]]; then
+    if [[ "$old_proof" == 1 ]]; then cp -a -- "$proof_target" "$backup/press-separation-proof.py"; fi
+    if [[ "$old_launcher" == 1 ]]; then cp -a -- "$launcher_target" "$backup/omi-press-proof"; fi
+  fi
   probe="$(mktemp -d /root/omi-pdf-worker-probe.XXXXXXXX)"
   # Maintenance window required: stop socket admission before replacing modules.
   # Recover the previous complete set on any caught failure, including smoke.
@@ -112,6 +166,12 @@ activate() (
         for file in "${files[@]}"; do
           install -o root -g root -m 0644 "$backup/$file" "$target/$file" || restore_failed=1
         done
+      fi
+      if [[ "$restore_failed" == 0 && "$with_proof" == yes ]]; then
+        if [[ "$old_proof" == 1 ]]; then cp -a -- "$backup/press-separation-proof.py" "$proof_target" || restore_failed=1
+        else rm -f -- "$proof_target" || restore_failed=1; fi
+        if [[ "$old_launcher" == 1 ]]; then cp -a -- "$backup/omi-press-proof" "$launcher_target" || restore_failed=1
+        else rm -f -- "$launcher_target" || restore_failed=1; fi
       fi
       if [[ "$restore_failed" == 0 ]]; then
         systemctl start omi-pdf-worker.socket && systemctl start omi-pdf-worker.service && smoke "$probe" || restore_failed=1
@@ -134,6 +194,15 @@ activate() (
     install -o root -g root -m 0644 "$source/$file" "$target/$file"
   done
   compare "$source" "$target"
+  if [[ "$with_proof" == yes ]]; then
+    install -o root -g root -m 0644 "$proof_candidate" "$proof_target"
+    proof_launcher > "$probe/omi-press-proof"
+    install -o root -g root -m 0755 "$probe/omi-press-proof" "$launcher_target"
+    compare_proof "$proof_candidate" "$proof_prefix"
+    # Help and dependency checks execute only with the dedicated account.
+    runuser -u omi-pdf-worker -- env -i PATH=/usr/bin:/bin LANG=C "$launcher_target" --help >/dev/null
+    runuser -u omi-pdf-worker -- env -i PATH=/usr/bin:/bin LANG=C "$proof_prefix/venv/bin/python" -I -c 'import ctypes,pikepdf; from PIL import features; assert features.check("littlecms2"); ctypes.CDLL("liblcms2.so.2")'
+  fi
   systemctl start omi-pdf-worker.socket
   systemctl start omi-pdf-worker.service
   smoke "$probe"
@@ -144,6 +213,8 @@ activate() (
 
 case "${1:-}" in
   --compare) [[ "$#" == 3 ]] || die 'Usage: --compare BUILD_DIR WORKER_DIR'; compare "$2" "$3" ;;
-  --activate) [[ "$#" == 1 ]] || die 'Usage: --activate'; activate ;;
-  *) die 'Usage: --compare BUILD_DIR WORKER_DIR | --activate (reviewed root staging, maintenance window)' ;;
+  --compare-proof) [[ "$#" == 3 ]] || die 'Usage: --compare-proof CANDIDATE_PY PREFLIGHT_PREFIX'; compare_proof "$2" "$3" ;;
+  --activate) [[ "$#" == 1 ]] || die 'Usage: --activate'; activate no ;;
+  --activate-with-proof) [[ "$#" == 1 ]] || die 'Usage: --activate-with-proof'; activate yes ;;
+  *) die 'Usage: --compare BUILD_DIR WORKER_DIR | --compare-proof CANDIDATE_PY PREFLIGHT_PREFIX | --activate | --activate-with-proof (reviewed root staging, maintenance window)' ;;
 esac
