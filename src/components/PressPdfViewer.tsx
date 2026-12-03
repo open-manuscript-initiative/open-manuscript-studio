@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { printProductionCopy } from '../i18n/printProduction';
+import { pressProofCopy } from '../i18n/pressProof';
+import { importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName } from '../services/pressProofImport';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 /** Draw only the selected page from verified local bytes. No browser PDF plugin,
  * annotations, scripts, remote document URLs or unbounded page canvas list.
  */
-export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: string }) {
+export default function PressPdfViewer({ pdf, locale, proofBinding }: { pdf: Blob; locale: string; proofBinding?: PressProofBinding }) {
   const c = printProductionCopy(locale);
+  const proofCopy = pressProofCopy(locale);
   const canvas = useRef<HTMLCanvasElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState<{ source: Blob; document: pdfjs.PDFDocumentProxy } | null>(null);
@@ -17,6 +20,50 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
   const [page, setPage] = useState(1), [zoom, setZoom] = useState(1), [width, setWidth] = useState(600);
   const [completed, setCompleted] = useState<{ document: pdfjs.PDFDocumentProxy; page: number; width: number; zoom: number } | null>(null);
   const [error, setError] = useState('');
+  const [proof, setProof] = useState<{ source: Blob; data: ImportedPressProof } | null>(null);
+  const [proofMode, setProofMode] = useState<'pdf' | ProofImageName>('pdf');
+  const [proofError, setProofError] = useState(false);
+  const [proofBusy, setProofBusy] = useState(false);
+  const proofRequest = useRef<AbortController | null>(null);
+  const [imageUrl, setImageUrl] = useState<{ image: Blob; url: string } | null>(null);
+  const currentProof = proof?.source === pdf && proof.data.page === page ? proof.data : null;
+  const proofImage = proofMode === 'pdf' ? undefined : currentProof?.images.get(proofMode);
+  const activeImageUrl = imageUrl?.image === proofImage ? imageUrl?.url : undefined;
+  useEffect(() => {
+    setProof(null); setProofMode('pdf'); setProofBusy(false); setProofError(false);
+    return () => { proofRequest.current?.abort(); proofRequest.current = null; };
+  }, [pdf]);
+  useEffect(() => {
+    if (!proofImage) { setImageUrl(null); return; }
+    const url = URL.createObjectURL(proofImage);
+    setImageUrl({ image: proofImage, url });
+    return () => URL.revokeObjectURL(url);
+  }, [proofImage]);
+  async function loadProof(files: File[]) {
+    if (!proofBinding || !document || !files.length) return;
+    proofRequest.current?.abort();
+    const controller = new AbortController();
+    proofRequest.current = controller;
+    setProofBusy(true); setProofError(false); setProof(null); setProofMode('pdf');
+    try {
+      if (document.numPages !== proofBinding.pageCount) throw new Error('Page count mismatch');
+      const data = await importPressProof(files, proofBinding, controller.signal);
+      if (!controller.signal.aborted) {
+        setProof({ source: pdf, data }); setPage(data.page); setProofMode('cyan.png');
+      }
+    } catch { if (!controller.signal.aborted) setProofError(true); }
+    finally { if (!controller.signal.aborted) setProofBusy(false); }
+  }
+  function selectPage(next: number) {
+    setPage(next); setProofMode('pdf'); setProofError(false);
+  }
+  const proofLabels: Record<ProofImageName, string> = {
+    'cyan.png': proofCopy.cyan, 'magenta.png': proofCopy.magenta,
+    'yellow.png': proofCopy.yellow, 'black.png': proofCopy.black,
+    'process-tac.png': proofCopy.tac, 'process-over-limit.png': proofCopy.mask,
+    'icc-relative.png': proofCopy.relative, 'icc-absolute.png': proofCopy.absolute,
+  };
+
   // Readiness describes the current render input, not a previous effect's
   // boolean. Navigation/resize/zoom invalidates it in the same React render.
   const rendered = document !== null && completed?.document === document && completed.page === page
@@ -71,20 +118,43 @@ export default function PressPdfViewer({ pdf, locale }: { pdf: Blob; locale: str
   }, [document, page, width, zoom]);
   return <div className="press-pdf-viewer">
     <div className="press-pdf-toolbar">
-      <button type="button" disabled={!document || page <= 1} onClick={() => setPage(p => p - 1)}>{c.previousPage}</button>
+      <button type="button" disabled={!document || page <= 1} onClick={() => selectPage(page - 1)}>{c.previousPage}</button>
       <label>{c.pdfPage}<input type="number" min={1} max={document?.numPages ?? 1} value={page}
-        disabled={!document} onChange={e => { const p = e.target.valueAsNumber; if (Number.isInteger(p) && p >= 1 && p <= (document?.numPages ?? 1)) setPage(p); }} /></label>
+        disabled={!document} onChange={e => { const p = e.target.valueAsNumber; if (Number.isInteger(p) && p >= 1 && p <= (document?.numPages ?? 1)) selectPage(p); }} /></label>
       <span>/ {document?.numPages ?? '…'}</span>
-      <button type="button" disabled={!document || page >= document.numPages} onClick={() => setPage(p => p + 1)}>{c.nextPage}</button>
+      <button type="button" disabled={!document || page >= document.numPages} onClick={() => selectPage(page + 1)}>{c.nextPage}</button>
       <label>{c.pdfZoom}<select value={zoom} onChange={e => setZoom(Number(e.target.value))}>
         <option value={.5}>50%</option><option value={1}>{c.fitWidth}</option><option value={1.5}>150%</option><option value={2}>200%</option>
       </select></label>
     </div>
-    {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered ? <p role="status">{c.loadingPdf}</p> : null}
-    <div ref={container} className="press-pdf-scroll" aria-busy={!rendered && !error}>
+    {proofBinding && <details className="press-proof-controls">
+      <summary>{proofCopy.title}{proof ? ' — ' + c.pdfPage + ' ' + proof.data.page : ''}</summary>
+      <p>{proofCopy.importHelp}</p>
+      <label>{proofCopy.importFiles}<input type="file" multiple accept=".json,.png" disabled={!document || proofBusy}
+        onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void loadProof(files); }} /></label>
+      {proofBusy && <p role="status">{proofCopy.loading}</p>}
+      {proofError && <p role="alert">{proofCopy.invalid}</p>}
+      {proof && <button type="button" onClick={() => { setProof(null); setProofMode('pdf'); setProofError(false); }}>{proofCopy.clear}</button>}
+      {proof && !currentProof && <p>{proofCopy.otherPage.replace('{page}', String(proof.data.page))}</p>}
+      {currentProof && <>
+        <label>{proofCopy.view}<select value={proofMode} onChange={event => setProofMode(event.target.value as 'pdf' | ProofImageName)}>
+          <option value="pdf">{proofCopy.pdf}</option>
+          {[...currentProof.images.keys()].map(name => <option key={name} value={name}>{proofLabels[name]}</option>)}
+        </select></label>
+        <p>{proofCopy.stats.replace('{max}', currentProof.processTacMaximumPercent.toLocaleString(locale, { maximumFractionDigits: 2 }))
+          .replace('{limit}', String(currentProof.processTacThresholdPercent))
+          .replace('{above}', currentProof.pixelsAboveThreshold.toLocaleString(locale))
+          .replace('{total}', currentProof.pixelCount.toLocaleString(locale))}</p>
+        <p>{proofCopy.scope}</p>
+        {currentProof.rgbProof !== 'rendered' && <p>{proofCopy.spots}</p>}
+      </>}
+    </details>}
+    {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage ? <p role="status">{c.loadingPdf}</p> : null}
+    <div ref={container} className="press-pdf-scroll" aria-busy={proofImage ? !activeImageUrl : !rendered && !error}>
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
         data-rendered={rendered ? 'true' : 'false'} data-rendered-page={rendered ? page : undefined}
-        data-rendered-zoom={rendered ? zoom : undefined} style={{ visibility: rendered ? 'visible' : 'hidden' }} />
+        data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
+      {activeImageUrl && proofMode !== 'pdf' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabels[proofMode]} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
     </div>
   </div>;
 }
