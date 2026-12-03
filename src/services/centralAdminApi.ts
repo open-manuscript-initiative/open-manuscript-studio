@@ -87,6 +87,24 @@ export interface ServiceMember { membershipId: string; fullName: string; email: 
 function subscriptionPath(institutionId: string): string {
   return `/api/central-admin/institutions/${encodeURIComponent(institutionId)}`;
 }
+export interface InstitutionBillingProfileInput { legalName: string; billingEmail: string; countryCode: string; postalCode: string; city: string; addressLine: string; taxIdentifier: string | null }
+export type DraftPricedPlan = 'journal' | 'publisher' | 'institutional';
+export type DraftBillingInterval = 'monthly' | 'yearly';
+export interface BillingDraftInput { planCode: DraftPricedPlan; billingInterval: DraftBillingInterval; periodStart: string }
+export interface InstitutionBillingDraft extends BillingDraftInput { id: string; periodEnd: string; currency: 'EUR'; amountMinor: number; catalogueVersion: string; createdAt: string }
+export interface InstitutionBillingOverview { mode: 'draft-only'; catalogueVersion: string; currency: 'EUR'; catalogue: Record<DraftPricedPlan, Record<DraftBillingInterval, number>>; profile: InstitutionBillingProfileInput | null; drafts: InstitutionBillingDraft[] }
+export function getInstitutionBilling(institutionId: string): Promise<InstitutionBillingOverview> {
+  return request(`${subscriptionPath(institutionId)}/billing`);
+}
+export async function saveInstitutionBillingProfile(institutionId: string, input: InstitutionBillingProfileInput): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/billing/profile`, { method: 'PUT', body: JSON.stringify(input) });
+}
+export async function deleteInstitutionBillingProfile(institutionId: string): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/billing/profile`, { method: 'DELETE' });
+}
+export async function createInstitutionBillingDraft(institutionId: string, input: BillingDraftInput): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/billing/drafts`, { method: 'POST', body: JSON.stringify(input) });
+}
 export const institutionUsageMetrics = ['institutional-administration', 'institutional-api'] as const;
 export type InstitutionUsageMetric = typeof institutionUsageMetrics[number];
 export interface InstitutionUsageSummary { metric: InstitutionUsageMetric; total: string; eligible: string; ineligible: string; unavailable: string; limit: number | null; threshold: 'unset' | 'below' | 'reached' | 'exceeded' }

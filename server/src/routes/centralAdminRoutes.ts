@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { identityPrisma } from '../lib/identityPrisma.js';
 import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
 import { env } from '../config/env.js';
+import { draftPriceCatalogue, draftCatalogueVersion, draftBillingIntervals, draftPricedPlans, buildBillingDraft, isBillingDate } from '../services/institutionBillingPolicy.js';
 import { isUsageMonth, usageMetrics, utcUsageMonth, summarizeUsage } from '../services/institutionUsagePolicy.js';
 import { resolveInstitutionalServiceAccess, subscriptionPlanCodes, manualSubscriptionStatuses, canStartInstitutionTrial, institutionTrialWindow, trialDurationDays } from '../services/subscriptionPolicy.js';
 import { getUserIdForSession } from '../services/authService.js';
@@ -483,6 +484,91 @@ const serviceGrantInput = z.object({ enabled: z.boolean() }).strict();
 
 // Aggregate metering is an owner-only diagnostic. No raw activity or actor IDs are exposed.
 const usageMonthSchema = z.string().refine(isUsageMonth);
+// Internal price planning only. No payment, invoices or entitlement mutations.
+const billingProfileInput = z.object({
+  legalName: z.string().trim().min(1).max(300),
+  billingEmail: z.string().trim().email().max(320),
+  countryCode: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/),
+  postalCode: z.string().trim().min(1).max(32),
+  city: z.string().trim().min(1).max(150),
+  addressLine: z.string().trim().min(1).max(300),
+  taxIdentifier: z.string().trim().min(1).max(100).nullable(),
+}).strict();
+centralAdminRouter.get('/institutions/:institutionId/billing', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  if (!id.success) { response.sendStatus(400); return; }
+  const row = await identityPrisma.institution.findUnique({ where: { id: id.data }, select: { billingProfile: true, billingDrafts: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50 } } });
+  if (!row) { response.sendStatus(404); return; }
+  response.json({ mode: 'draft-only', catalogueVersion: draftCatalogueVersion, currency: 'EUR', catalogue: draftPriceCatalogue, profile: row.billingProfile, drafts: row.billingDrafts });
+});
+
+centralAdminRouter.put('/institutions/:institutionId/billing/profile', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = billingProfileInput.safeParse(request.body);
+  if (!id.success || !input.success) { response.status(400).json({ error: { code: 'INVALID_BILLING_PROFILE' } }); return; }
+  const institutionId = id.data;
+  const profile = await identityPrisma.$transaction(async tx => {
+    if (!await tx.institution.findUnique({ where: { id: institutionId }, select: { id: true } })) return null;
+    const value = await tx.institutionBillingProfile.upsert({ where: { institutionId }, create: { institutionId, ...input.data }, update: input.data });
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.billing.profile.save', targetType: 'institution_billing_profile', targetId: institutionId } });
+    return value;
+  });
+  if (!profile) { response.sendStatus(404); return; }
+  response.json({ profile });
+});
+
+centralAdminRouter.delete('/institutions/:institutionId/billing/profile', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  if (!id.success) { response.sendStatus(400); return; }
+  const institutionId = id.data;
+  await identityPrisma.$transaction(async tx => {
+    const deleted = await tx.institutionBillingProfile.deleteMany({ where: { institutionId } });
+    if (deleted.count) await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.billing.profile.delete', targetType: 'institution_billing_profile', targetId: institutionId } });
+  });
+  response.sendStatus(204);
+});
+
+centralAdminRouter.post('/institutions/:institutionId/billing/drafts', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ planCode: z.enum(draftPricedPlans), billingInterval: z.enum(draftBillingIntervals), periodStart: z.string().refine(isBillingDate) }).strict().safeParse(request.body);
+  if (!id.success || !input.success) { response.status(400).json({ error: { code: 'INVALID_BILLING_DRAFT' } }); return; }
+  const institutionId = id.data;
+  const data = buildBillingDraft(input.data);
+  if (!data) { response.sendStatus(400); return; }
+  // Draft creation is idempotent for a plan, interval, start and catalogue version.
+  // A concurrent duplicate cannot create another draft or audit event.
+  try {
+    const result = await identityPrisma.$transaction(async tx => {
+      const institution = await tx.institution.findUnique({ where: { id: institutionId }, select: { status: true, billingProfile: { select: { institutionId: true } } } });
+      if (institution?.status !== 'ACTIVE' || !institution.billingProfile) return null;
+      const where = { institutionId_planCode_billingInterval_periodStart_catalogueVersion: { institutionId, planCode: data.planCode, billingInterval: data.billingInterval, periodStart: data.periodStart, catalogueVersion: data.catalogueVersion } };
+      const existing = await tx.institutionBillingDraft.findUnique({ where });
+      if (existing) return { draft: existing, created: false };
+      const draft = await tx.institutionBillingDraft.create({ data: { institutionId, ...data } });
+      await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.billing.draft.create', targetType: 'institution_billing_draft', targetId: draft.id } });
+      return { draft, created: true };
+    }, { isolationLevel: 'Serializable' });
+    if (!result) { response.status(409).json({ error: { code: 'BILLING_PROFILE_REQUIRED' } }); return; }
+    response.status(result.created ? 201 : 200).json({ draft: result.draft });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) {
+      response.status(409).json({ error: { code: 'BILLING_DRAFT_CONFLICT' } }); return;
+    }
+    throw error;
+  }
+});
+
 centralAdminRouter.get('/institutions/:institutionId/service-usage', async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;

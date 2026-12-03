@@ -328,6 +328,8 @@ model Institution {
   trialEndsAt DateTime? @map("trial_ends_at") @db.Timestamptz(6)
   serviceInvitations InstitutionServiceInvitation[]
   monthlyServiceUsage InstitutionMonthlyServiceUsage[]
+  billingProfile InstitutionBillingProfile?
+  billingDrafts InstitutionBillingDraft[]
 
   @@index([name])
   @@map("institutions")
@@ -474,4 +476,35 @@ model InstitutionMonthlyServiceUsage {
   institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   @@id([institutionId, month, metric])
   @@map("institution_monthly_service_usage")
+}
+
+model InstitutionBillingProfile {
+  institutionId String @id @map("institution_id") @db.Uuid
+  legalName String @map("legal_name") @db.VarChar(300)
+  billingEmail String @map("billing_email") @db.VarChar(320)
+  countryCode String @map("country_code") @db.VarChar(2)
+  postalCode String @map("postal_code") @db.VarChar(32)
+  city String @db.VarChar(150)
+  addressLine String @map("address_line") @db.VarChar(300)
+  taxIdentifier String? @map("tax_identifier") @db.VarChar(100)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@map("institution_billing_profiles")
+}
+
+model InstitutionBillingDraft {
+  id String @id @default(uuid()) @db.Uuid
+  institutionId String @map("institution_id") @db.Uuid
+  planCode String @map("plan_code") @db.VarChar(32)
+  billingInterval String @map("billing_interval") @db.VarChar(16)
+  periodStart String @map("period_start") @db.VarChar(10)
+  periodEnd String @map("period_end") @db.VarChar(10)
+  currency String @db.VarChar(3)
+  amountMinor Int @map("amount_minor")
+  catalogueVersion String @map("catalogue_version") @db.VarChar(32)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@unique([institutionId, planCode, billingInterval, periodStart, catalogueVersion], map: "institution_billing_drafts_scope_key")
+  @@index([institutionId, createdAt])
+  @@map("institution_billing_drafts")
 }
