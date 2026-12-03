@@ -649,3 +649,61 @@ reported measurements, not independently recomputed TAC. This increment
 does not yet offer automatic proof generation through the isolated worker,
 multiple selected-plate composites, individual spot plates, or calibrated
 monitor proofing.
+
+
+### Optional on-demand server proof
+
+The full-screen viewer also offers **Generate proof for this page**. This
+sends the existing reviewed PDF, not new HTML or a new export, with a
+bounded binary request containing its PDF/ICC hashes, physical page, page
+count, reported spot count and explicit sampled-process-TAC threshold.
+The saved printer profile's sampled-image limit is offered as a starting
+value, if configured; the explicit swatch limit is not silently reused.
+Changing pages does not automatically start a new job. Only one result is
+retained. A cancelled client request discards late results; an already
+admitted worker job can continue until its bounded processing deadline.
+
+Enable only after staging acceptance. Fresh preflight tool installations
+include the fixed root-owned /opt/omi-print/preflight/bin/omi-press-proof
+launcher. For an existing installation, use a reviewed administrator-owned
+copy of scripts/press-separation-proof.py, verify the existing prefix and
+its ancestors are root-owned and not writable by the worker/web account,
+and install the optional files without replacing the existing venv or
+validators. The launcher must run the existing pinned Python interpreter:
+
+    #!/bin/sh
+    exec /opt/omi-print/preflight/venv/bin/python -I /opt/omi-print/preflight/lib/press-separation-proof.py "$@"
+
+Install the script as root:root mode 0644 in lib and the launcher as
+root:root mode 0755 in bin. Do not execute mutable checkout scripts as root
+or grant deployment credentials additional privilege. Use the existing
+controlled rollout to update the compiled API and worker modules together
+(in particular pressPdf.js, pdfWorkerTransport.js and pdfWorkerServer.js).
+Keep both API and worker disabled initially. After checking the installed
+helper and sandbox on staging, set PRINT_PROOF_ENABLED=true independently
+in the API service environment and in the isolated worker's press.env,
+then restart the respective units through the approved procedure. The
+worker only accepts ICC digests from its configured printer-profile SHA-256
+allowlist. No API-side rendering fallback exists.
+
+The authenticated route accepts an uncompressed, known-length octet-stream
+up to 32 MiB of PDF plus 4096 bytes of metadata. It has a process-local
+upload admission gate (two total, one per owner); the Unix socket worker
+also applies its existing shared execution gate (two total, one per owner).
+The proof helper has a 95 second subprocess deadline; the worker transport
+uses a 110 second timeout and the viewer a 125 second deadline. The response
+uses binary blocks rather than base64, limited to 24 MiB. Keep the existing
+OS sandbox, resource limits and network denial unchanged. The reverse
+proxy must support the bounded request length and response time; do not
+raise global upload limits or disable isolation for this feature.
+
+The browser verifies the same proof import contract including requested
+page and threshold, image geometry, PDF/ICC and artifact hashes before
+display. No result is added to the delivery archive or persisted. An old
+worker, disabled feature, unsupported file, failure or quota rejection
+leaves ordinary PDF viewing and local proof import available. The route
+accepts caller-supplied PDF bytes from authenticated users; matching hashes
+establish consistency, not a server-issued attestation of prior review.
+The worker parses those bytes only within its restricted environment.
+This remains advisory sampled process-plate evidence, not a final proof
+certificate, spot-ink composite, or independent PDF/X validation.
