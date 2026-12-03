@@ -62,7 +62,31 @@ test('icon-only section warnings, optional checker navigation, study order and i
   let panel = editor.locator('.publication-page-styles-panel');
   await expect(panel.locator('[data-layout-issue]')).toHaveCount(0);
   await panel.getByRole('checkbox', { name: 'Check layout', exact: true }).check();
-  await panel.locator('[data-layout-issue="section:study-a"]').click();
+  const preflight = panel.locator('.publication-layout-checker');
+  await expect(preflight.getByText('Live preflight', { exact: true })).toBeVisible();
+  // Local Font Access must be explicitly activated. A failed font read
+  // produces uncertainty, not a successful coverage claim.
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'queryLocalFonts', { configurable: true, value: async () => {
+      document.documentElement.dataset.preflightFontQueried = 'true';
+      return [{ blob: async () => { throw new Error('inaccessible synthetic font'); } }];
+    } });
+  });
+  await expect(preflight.getByText('Local font coverage not checked for the current text.', { exact: true })).toBeVisible();
+  expect(await page.locator('html').getAttribute('data-preflight-font-queried')).toBeNull();
+  await preflight.getByRole('button', { name: 'Enable automatic local font checks', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-preflight-font-queried', 'true');
+  await expect(preflight.getByText('Coverage uncertain: some font files could not be read.', { exact: true })).toBeVisible();
+  await preflight.getByRole('button', { name: 'Stop automatic font checks', exact: true }).click();
+  await expect(preflight.getByText('Local font coverage not checked for the current text.', { exact: true })).toBeVisible();
+  const finding = preflight.locator('[data-layout-issue="section:study-a"]');
+  await expect(finding).toBeVisible();
+  const severity = await finding.locator('..').getAttribute('data-layout-severity');
+  expect(['warning', 'info']).toContain(severity);
+  await preflight.getByRole('combobox', { name: 'All findings', exact: true }).selectOption('error');
+  await expect(finding).toHaveCount(0);
+  await preflight.getByRole('combobox', { name: 'All findings', exact: true }).selectOption('all');
+  await finding.click();
   await expect(editor.locator('[data-layout-checker-target="true"]')).toHaveAttribute('data-layout-checker-section', 'study-a');
   await expect(heading).toBeInViewport();
   await editor.getByRole('button', { name: 'Page styles and section headers', exact: true }).click();

@@ -5,7 +5,7 @@
  */
 export interface RasterSize { width: number; height: number }
 
-function imageSize(bytes: Uint8Array): RasterSize | undefined {
+export function imageSize(bytes: Uint8Array): RasterSize | undefined {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const len = bytes.length;
   // PNG IHDR: width and height are stored big-endian.
@@ -36,10 +36,10 @@ function imageSize(bytes: Uint8Array): RasterSize | undefined {
   }
 
   // WebP VP8X / VP8L / VP8 size headers.
-  if (len >= 30 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF'
+  if (len >= 25 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF'
     && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP') {
     const kind = String.fromCharCode(...bytes.subarray(12, 16));
-    if (kind === 'VP8X') {
+    if (kind === 'VP8X' && len >= 30) {
       return { width: 1 + bytes[24]! + (bytes[25]! << 8) + (bytes[26]! << 16),
         height: 1 + bytes[27]! + (bytes[28]! << 8) + (bytes[29]! << 16) };
     }

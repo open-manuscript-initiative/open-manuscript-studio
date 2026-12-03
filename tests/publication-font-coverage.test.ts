@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectPublicationCharacters, mappedCodePoints, checkLocalPublicationFontCoverage } from '../src/services/publicationFontCoverage.ts';
+import { collectPublicationCharacters, mappedCodePoints, checkLocalPublicationFontCoverage, createLocalFontCoverageSession, summarizeFontScripts, fontScriptGroup } from '../src/services/publicationFontCoverage.ts';
+import { createFrameLayout, FRAME_LAYOUT_EXTENSION } from '../src/model/publicationFrames.ts';
+import { createTextBox } from '../src/model/textBoxes.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 
 /** Minimal SFNT containing a single Unicode cmap subtable. */
@@ -53,4 +55,62 @@ test('collects unique Unicode code points per location, including combining and 
   const unavailable = await checkLocalPublicationFontCoverage(result);
   assert.equal(unavailable.status, 'unavailable');
   assert.deepEqual(unavailable.missing, []);
+});
+
+
+test('scholarly script inventory includes frame stories and portable image text boxes', () => {
+  const manuscript = createTestManuscript();
+  const section = manuscript.sections[0]!;
+  section.blocks.push({ id: 'image-box', type: 'image', content: '', visual: {
+    kind: 'image', src: '', mediaType: 'image/png', alt: '', caption: 'Б',
+    textBoxes: [createTextBox('שָ')],
+  } });
+  const layout = createFrameLayout();
+  layout.stories.push({ id: 'historic-story', name: 'Historic', text: '𐌰 ⲁ ᚠ α' });
+  manuscript.extensions = { ...manuscript.extensions, [FRAME_LAYOUT_EXTENSION]: layout };
+  const points = collectPublicationCharacters(manuscript);
+  assert.ok(points.some(item => item.storyId === 'historic-story' && item.codePoint === 0x10330));
+  assert.ok(points.some(item => item.blockId === 'image-box' && item.character === 'ש'));
+  assert.ok(points.some(item => item.blockId === 'image-box' && item.character === 'ָ'));
+  assert.equal(fontScriptGroup('𐌰'), 'historical');
+  assert.equal(fontScriptGroup('ⲁ'), 'historical');
+  assert.equal(fontScriptGroup('α'), 'greek');
+  assert.equal(fontScriptGroup('ש'), 'hebrew');
+  assert.equal(fontScriptGroup('Б'), 'cyrillic');
+  assert.equal(fontScriptGroup('\u0301'), 'combining');
+  const summary = summarizeFontScripts(points, { status: 'unavailable', missing: [], checked: 0, unreadable: 0, total: 0 });
+  assert.ok(summary.some(group => group.group === 'historical' && group.total === 3 && group.unmapped === null));
+});
+
+test('font inventory session caches code point evidence and projects missing locations onto current text', async () => {
+  const sub = new Uint8Array(28), d = new DataView(sub.buffer);
+  d.setUint16(0,12); d.setUint32(4,28); d.setUint32(12,1);
+  d.setUint32(16,0x3b1); d.setUint32(20,0x3b1); d.setUint32(24,7);
+  let reads = 0;
+  const scan = createLocalFontCoverageSession([{ blob: async () => { reads++; return new Blob([font(12,sub)]); } }]);
+  const alpha = { character:'α', codePoint:0x3b1, blockId:'first' };
+  const hebrew = { character:'ש', codePoint:0x5e9, blockId:'first' };
+  const first = await scan([alpha,hebrew]);
+  assert.equal(first.status,'complete'); assert.deepEqual(first.missing,[hebrew]); assert.equal(reads,1);
+  const moved = { ...hebrew, blockId:'second' };
+  const next = await scan([alpha,moved]);
+  assert.deepEqual(next.missing,[moved]); assert.equal(reads,1);
+  const groups = summarizeFontScripts([alpha,moved],next);
+  assert.deepEqual(groups,[{group:'greek',total:1,unmapped:0},{group:'hebrew',total:1,unmapped:1}]);
+  await scan([alpha,{character:'Б',codePoint:0x411}]);
+  assert.equal(reads,2);
+});
+
+test('incomplete and cancelled local inventory scans do not imply missing glyph certainty', async () => {
+  const alpha = { character:'α', codePoint:0x3b1 };
+  let reads = 0;
+  const scan = createLocalFontCoverageSession([{ blob: async () => { reads++; throw new Error('inaccessible'); } }]);
+  const result = await scan([alpha]);
+  assert.equal(result.status,'partial'); assert.deepEqual(result.missing,[alpha]);
+  assert.equal((await scan([alpha])).status,'partial'); assert.equal(reads,1);
+  const controller = new AbortController();
+  const cancelled = createLocalFontCoverageSession([{blob:async () => {
+    controller.abort(); return new Blob([new ArrayBuffer(16)]);
+  }}]);
+  await assert.rejects(cancelled([alpha],controller.signal), {name:'AbortError'});
 });

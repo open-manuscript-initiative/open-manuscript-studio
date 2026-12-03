@@ -1282,7 +1282,7 @@ function PublicationStyleEditorWorkspace() {
 
         {openPanel === 'pageStyles' ? <div id="publication-style-ribbon-panel-pageStyles" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationPageStylesCopy(locale).title}>
           <PublicationPageStylesPanel style={style} sections={manuscript.sections} locale={locale} selectedSectionId={useStudioStore.getState().selectedSectionId} onChange={setStyle}
-            checker={<PublicationLayoutChecker manuscript={manuscript} locale={locale} enabled={checkerEnabled} onEnabled={setCheckerEnabled} issues={layoutIssues} onNavigate={navigateLayoutIssue} />} />
+            checker={<PublicationLayoutChecker manuscript={manuscript} locale={locale} enabled={checkerEnabled} onEnabled={setCheckerEnabled} issues={layoutIssues} onNavigate={navigateLayoutIssue} minImageDpi={style.printProduction?.preflightProfile?.minImageAxisDpi ?? null} />} />
         </div> : null}
 
         {openPanel === 'page' ? (
@@ -1618,7 +1618,7 @@ function PublicationStyleEditorWorkspace() {
               </button>
             </div>
             <p className="publication-frame-inspector-advisory">{frameCopy.toolsHelp}</p>
-            <PublicationFrameEditor key={manuscript.id} publicationStyle={style} onLayoutIssues={reportFrameIssues}
+            <PublicationFrameEditor key={manuscript.id} publicationStyle={style} onLayoutIssues={reportFrameIssues} preflightEnabled={checkerEnabled && !matterToolsOpen}
               showMarginBoundaries={viewOptions.showMarginBoundaries} showAlignmentGuides={viewOptions.showAlignmentGuides} />
           </section>
         ) : null}

@@ -2487,3 +2487,11 @@
   box-sizing: border-box;
   overflow: auto;
 }
+
+
+.publication-preflight-counts { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.publication-layout-checker .publication-preflight-severity { font-weight: 600; }
+.publication-layout-checker .publication-preflight-location { display: block; opacity: .8; }
+.publication-layout-checker [data-layout-severity="error"] { border-inline-start: 3px solid #b43e3e; padding-inline-start: .35rem; }
+.publication-layout-checker [data-layout-severity="warning"] { border-inline-start: 3px solid #b27919; padding-inline-start: .35rem; }
+.publication-layout-checker [data-layout-severity="info"] { border-inline-start: 3px solid #557a9b; padding-inline-start: .35rem; }

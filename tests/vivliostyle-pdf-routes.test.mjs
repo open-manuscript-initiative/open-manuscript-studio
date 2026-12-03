@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
+import { createHash } from 'node:crypto';
 import express from '../server/node_modules/express/index.js';
 
 let calls = 0;
@@ -7,9 +8,10 @@ let failureCode = null;
 let pressWorkerFailure = null;
 
 class TestWorkerHttpError extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, pressFailureCode) {
     super(detail);
     this.status = status;
+    this.pressFailureCode = pressFailureCode;
   }
 }
 const pageInspectionCalls = [];
@@ -62,7 +64,12 @@ mock.module(
   {
     namedExports: {
       PRESS_WORKER_TIMEOUT_MS: 600_000,
+      MAX_PRESS_PROOF_INPUT_BYTES: 32 * 1024 * 1024 + 4096,
+      MAX_PRESS_PROOF_OUTPUT_BYTES: 24 * 1024 * 1024,
+      PRESS_PROOF_TIMEOUT_MS: 110_000,
       PdfWorkerHttpError: TestWorkerHttpError,
+      PressStageError: class extends Error {},
+      isPressFailureCode: value => ['PRESS_ICC_FAILED', 'PRESS_PARTIAL_PREFLIGHT_FAILED', 'PRESS_PDFX_VALIDATION_FAILED'].includes(value),
       configuredPdfWorkerSocket: () => '/test/pdf-worker.sock',
       dispatchPdfWorkerTask: async (task, input, owner) => {
         pageInspectionCalls.push({ task, input, owner });
@@ -212,8 +219,13 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   const call=pageInspectionCalls.at(-1); assert.equal(call.task,'press'); assert.equal(call.owner,'editor');
   assert.deepEqual(JSON.parse(call.input.toString()),request);
   for (const [failure, code] of [
+    [new TestWorkerHttpError(409, 'private worker detail'), 'PRESS_WORKER_INCOMPATIBLE'],
     [new TestWorkerHttpError(503, 'private worker detail'), 'PRESS_WORKER_BUSY'],
     [new TestWorkerHttpError(422, 'private worker detail'), 'PRESS_PROCESSING_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', 'PRESS_ICC_FAILED'), 'PRESS_ICC_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', 'PRESS_PARTIAL_PREFLIGHT_FAILED'), 'PRESS_PARTIAL_PREFLIGHT_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', 'PRESS_PDFX_VALIDATION_FAILED'), 'PRESS_PDFX_VALIDATION_FAILED'],
+    [new TestWorkerHttpError(422, 'private worker detail', '/etc/private'), 'PRESS_PROCESSING_FAILED'],
     [new Error('Isolated PDF worker timed out.'), 'PRESS_WORKER_TIMEOUT'],
     [new Error('private worker detail'), 'PRESS_OUTPUT_UNAVAILABLE'],
   ]) {
@@ -229,5 +241,45 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
     }
   }
 });
+
+  await t.test('proof route is opt-in, authenticated, validates PDF binding and dispatches only to isolated worker', async () => {
+    const previous = process.env.PRINT_PROOF_ENABLED;
+    const pdf = Buffer.from('%PDF-1.7\n%%EOF\n');
+    const metadata = { protocol: 'omi-press-proof-request/1', pdfSha256: createHash('sha256').update(pdf).digest('hex'),
+      iccSha256: 'a'.repeat(64), page: 1, pageCount: 2, spotCount: 0, threshold: 300 };
+    const envelope = (overrides = {}) => {
+      const json = Buffer.from(JSON.stringify({ ...metadata, ...overrides }));
+      const prefix = Buffer.alloc(4); prefix.writeUInt32BE(json.length);
+      return Buffer.concat([prefix, json, pdf]);
+    };
+    const post = (body, user = 'editor') => originalFetch(`http://127.0.0.1:${server.address().port}/publication/render/press-proof`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...(user ? { 'x-test-user': user } : {}) }, body,
+    });
+    try {
+      delete process.env.PRINT_PROOF_ENABLED;
+      const before = pageInspectionCalls.length;
+      assert.equal((await post(envelope(), null)).status, 401);
+      assert.equal((await post(envelope())).status, 503);
+      assert.equal(pageInspectionCalls.length, before);
+      process.env.PRINT_PROOF_ENABLED = 'true';
+      for (const body of [envelope({ pdfSha256: '0'.repeat(64) }), envelope({ page: 3 }), envelope({ owner: 'forged' }), envelope({ threshold: 401 })]) {
+        assert.equal((await post(body)).status, 400);
+      }
+      assert.equal(pageInspectionCalls.length, before);
+      const body = envelope();
+      const response = await post(body);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.match(response.headers.get('content-type'), /application\/octet-stream/);
+      const call = pageInspectionCalls.at(-1);
+      assert.equal(call.task, 'press-proof');
+      assert.equal(call.owner, 'editor');
+      assert.deepEqual(call.input, body);
+      await response.arrayBuffer();
+    } finally {
+      if (previous === undefined) delete process.env.PRINT_PROOF_ENABLED;
+      else process.env.PRINT_PROOF_ENABLED = previous;
+    }
+  });
 
 });

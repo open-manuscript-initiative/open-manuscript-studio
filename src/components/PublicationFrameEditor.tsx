@@ -2,7 +2,7 @@ import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { type PublicationPageThumbnail } from '../model/publicationPageNavigation';
 import { PublicationPointInput } from './PublicationPointInput';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
-import { PUBLICATION_REVEAL_FRAME_EVENT, type PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
+import { PUBLICATION_REVEAL_FRAME_EVENT, collectFrameLayoutIssues, collectFrameImageIssues, type PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
 import { arrangePublicationSheets, publicationFirstPageNumber } from '../model/publicationSpreads';
 import { usePublicationMeasurementUnit } from './PublicationMeasurementControls';
 import { MatterNumber } from './PublicationMatterControls';
@@ -28,7 +28,8 @@ import type { PublicationStyle } from '../services/publicationStyleExport';
 import { PublicationPreviewContext, usePublicationPreview } from './PublicationPreviewContext';
 import { VisualBlockEditor } from './VisualBlockEditor';
 import { PublicationGraphicsContext } from './publicationViewOptions';
-import type { OmiBlock, OmiVisualBlockData } from '../types/omi';
+import { inspectFrameImage, type FrameImageEvidence } from '../services/frameImagePreflight';
+import type { OmiBlock, OmiVisualBlockData, OmiImageBlockData } from '../types/omi';
 import './PublicationFrameEditor.css';
 
 type Copy = ReturnType<typeof getPublicationFramesCopy>;
@@ -36,9 +37,10 @@ interface Drag {
   kind: 'move' | 'resize' | 'point' | 'graphic-move' | 'graphic-resize'; point?: number; frame: PublicationFrame; graphic?: FrameGraphicTransform;
   layout: PublicationFrameLayout; x: number; y: number; pixelsPerMm: number;
 }
-export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, showMarginBoundaries = false, showAlignmentGuides = false }: {
+export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, preflightEnabled = false, showMarginBoundaries = false, showAlignmentGuides = false }: {
   publicationStyle: PublicationStyle;
   onLayoutIssues?: PublicationLayoutIssueReporter;
+  preflightEnabled?: boolean;
   showMarginBoundaries?: boolean;
   showAlignmentGuides?: boolean;
 }) {
@@ -94,19 +96,47 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, showM
   const sourceIds = new Set(graphics.map((block) => block.id));
   const sourceKey = JSON.stringify([...sourceIds]);
   const missingSources = layout.frames.some((frame) => frame.kind === 'graphic' && !sourceIds.has(frame.sourceBlockId!));
+  const imageSourceKey = JSON.stringify([...new Set(layout.frames.flatMap(frame => frame.kind === 'graphic' && frame.sourceBlockId ? [frame.sourceBlockId] : []))].sort());
+  const imageSources = useMemo(() => {
+    const referenced = new Set<string>(JSON.parse(imageSourceKey));
+    return blocks.flatMap(block => block.visual?.kind === 'image' && referenced.has(block.id)
+      ? [{ id: block.id, visual: block.visual as OmiImageBlockData }] : []);
+  }, [blocks, imageSourceKey]);
+  const [imageScan, setImageScan] = useState<{ sources: typeof imageSources; manuscriptId: string; results: Map<string, FrameImageEvidence> } | null>(null);
+  useEffect(() => {
+    if (!preflightEnabled) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const results = new Map<string, FrameImageEvidence>();
+        for (const { id, visual } of imageSources) {
+          if (cancelled) return;
+          try { results.set(id, await inspectFrameImage(manuscript.id, visual)); }
+          catch { results.set(id, { status: 'unavailable' }); }
+          // Yield between assets; never decode an entire image for preflight.
+          await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+        }
+        if (!cancelled) setImageScan({ sources: imageSources, manuscriptId: manuscript.id, results });
+      })();
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [preflightEnabled, imageSources, manuscript.id]);
+  const minDpi = publicationStyle.printProduction?.preflightProfile?.minImageAxisDpi ?? null;
   const reportIssues = useRef(onLayoutIssues); reportIssues.current = onLayoutIssues;
   useEffect(() => {
-    reportIssues.current?.(manuscript.id, [
-      ...flow.overflow.map((item) => ({ id: `story:${item.storyId}`, storyId: item.storyId,
-        frameId: layout.frames.find((frame) => frame.storyId === item.storyId && !frame.nextFrameId)?.id,
-        message: `${layout.stories.find((story) => story.id === item.storyId)?.name}: ${copy.overflow}` })),
-      ...layout.frames.filter((frame) => frame.kind === 'graphic' && !sourceIds.has(frame.sourceBlockId!)).map((frame) => ({
-        id: `frame:${frame.id}`, frameId: frame.id, message: `${frame.name}: ${copy.missingGraphic}`,
-      })),
-    ]);
+    const issues = collectFrameLayoutIssues(layout, flow, sourceIds, {
+      overflow: copy.overflow, missingGraphic: copy.missingGraphic, outsidePage: paginationCopy.frameOutsidePage,
+    });
+    if (preflightEnabled) {
+      const current = imageScan?.sources === imageSources && imageScan.manuscriptId === manuscript.id
+        ? imageScan.results : new Map<string, FrameImageEvidence>(imageSources.map(source => [source.id, { status: 'unavailable' }]));
+      const unsupported = new Set(imageSources.filter(source => source.visual.textBoxes?.length || source.visual.wordPicture).map(source => source.id));
+      issues.push(...collectFrameImageIssues(layout, current, minDpi, unsupported, paginationCopy));
+    }
+    reportIssues.current?.(manuscript.id, issues);
   // The stable source key covers graphics changes without retriggering on every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manuscript.id, flow, layout, missingSources, sourceKey, copy]);
+  }, [manuscript.id, flow, layout, sourceKey, copy, paginationCopy, preflightEnabled, imageScan, imageSources, minDpi]);
   const story = layout.stories.find((item) => item.id === selected?.storyId);
   function addStoryBreak(kind: FrameStoryBreak['kind']) {
     if (!story) return;
@@ -127,7 +157,8 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, showM
       const frame = layout.frames.find((item) => item.id === frameId);
       if (frame) { setPageSelection(frame.page); setSelectedId(frame.id); }
       else if (storyId) setReuseStory(storyId);
-      stage.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const target = frame ? Array.from(stage.current?.querySelectorAll<HTMLElement>('[data-frame-id]') ?? []).find(element => element.dataset.frameId === frame.id) : undefined;
+      (target ?? stage.current)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
     };
     document.addEventListener(PUBLICATION_REVEAL_FRAME_EVENT, reveal);
     return () => document.removeEventListener(PUBLICATION_REVEAL_FRAME_EVENT, reveal);
