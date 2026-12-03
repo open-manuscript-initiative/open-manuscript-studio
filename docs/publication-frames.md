@@ -214,3 +214,31 @@ and cover text.
 values inherit the surrounding note. Its first/subsequent citation format selectors
 inherit the publication profile unless overridden. These presentation preferences
 are saved with the publication style and do not rewrite note text or citation data.
+
+
+## Live publication preflight
+
+Enable **Check layout** in Page styles and section headers. The existing
+layout checker now lists the latest available measurements as error, warning
+or information findings, with counts and a severity filter. Body and frame
+layout findings are distinguished; physical preview page indices are shown
+only when measured or attached to a known frame. These indices are local
+to the respective preview, not the printed folio or final PDF page index.
+Click a finding to navigate using the existing block, section or frame
+navigation mechanism. Frame navigation selects the object and attempts to
+scroll it into view. An unplaced story has no fabricated page or frame.
+
+Existing frame story overflow and missing graphic sources are errors.
+The new rotated rectangular frame envelope check is advisory: intentional
+bleed can be valid, and a bounding rectangle is not proof of actual clipped
+artwork. It uses each page's effective dimensions and does not change the
+export gate. Existing body oversize and missing anchor findings are warnings;
+ordinary section continuation/movement is informational. Local font coverage
+remains a separate, manually initiated inventory check.
+
+This is an editor-side review of available layout findings, not a complete
+or fresh measurement of every hidden or unmounted object. No extra PDF export
+or independent validator is invoked. Image resolution, ink coverage, final
+PDF page geometry and PDF/X compliance are not established by this panel.
+The final press export and independent preflight remain required separately
+according to the configured delivery policy.
