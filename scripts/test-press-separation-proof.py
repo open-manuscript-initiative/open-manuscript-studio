@@ -65,6 +65,29 @@ class ProofTests(unittest.TestCase):
             self.assertEqual(report["artifacts"]["spot-01.png"], proof.sha((out / "spot-01.png").read_bytes()))
             self.assertFalse((out / "icc-relative.png").exists())
 
+    def test_overprint_and_knockout_preserve_distinct_process_coverage(self):
+        icc = PROFILE.read_bytes()
+        with tempfile.TemporaryDirectory() as root:
+            directory = pathlib.Path(root)
+            pdf, out = directory / "overprint.pdf", directory / "proof"
+            specimen(pdf, icc)
+            with pikepdf.Pdf.open(pdf, allow_overwriting_input=True) as doc:
+                page = doc.pages[0]
+                page.obj["/Resources"] = pikepdf.Dictionary({"/ExtGState": pikepdf.Dictionary({
+                    "/On": pikepdf.Dictionary({"/OP": True, "/op": True, "/OPM": 1}),
+                    "/Off": pikepdf.Dictionary({"/OP": False, "/op": False, "/OPM": 0}),
+                })})
+                page.obj["/Contents"] = doc.make_stream(
+                    b"1 0 0 0 k 0 0 144 144 re f\n"
+                    b"q /On gs 0 1 0 0 k 0 0 72 144 re f Q\n"
+                    b"q /Off gs 0 1 0 0 k 72 0 72 144 re f Q\n"
+                )
+                doc.save(pdf)
+            proof.run_proof(pdf, out, 1, proof.sha(pdf.read_bytes()), proof.sha(icc), 0, 250)
+            with Image.open(out / "cyan.png") as cyan, Image.open(out / "magenta.png") as magenta:
+                self.assertEqual((cyan.getpixel((40,60)), magenta.getpixel((40,60))), (0,0))
+                self.assertEqual((cyan.getpixel((150,60)), magenta.getpixel((150,60))), (255,0))
+
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
                   (bytes([0,255]), bytes([255,0]), bytes([255,0]), bytes([255,0]))]
