@@ -369,6 +369,21 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
                   <td>{color.declarations.toLocaleString(locale)}</td><td>{color.alarm?gamutCopy.gamutAlarm:gamutCopy.gamutNoAlarm}</td></tr>;
               })}</tbody>
             </table></div>}
+            <h5>{gamutCopy.imageGamutTitle}</h5>
+            <p>{gamutCopy.imageGamutScope}</p>
+            {g.imageGamut?.status==='sampled' ? <>
+              <p>{gamutCopy.imageGamutExamined}: {g.imageGamut.examinedReferences} · {gamutCopy.imageGamutSkipped}: {g.imageGamut.skippedReferences}</p>
+              {g.imageGamut.truncated && <p role="status">{gamutCopy.imageGamutTruncated}</p>}
+              {!g.imageGamut.records.length && <p>{gamutCopy.imageGamutNoImages}</p>}
+              {!!g.imageGamut.records.length && <div className="print-production-table-wrap"><table>
+                <thead><tr><th scope="col">{gamutCopy.imageGamutPage}</th><th scope="col">{gamutCopy.imageGamutReference}</th><th scope="col">{gamutCopy.imageGamutSourceProfile}</th><th scope="col">{gamutCopy.imageGamutSamples}</th><th scope="col">{gamutCopy.imageGamutAlarms}</th></tr></thead>
+                <tbody>{g.imageGamut.records.map(entry=><tr key={entry.reference}>
+                  <td>{entry.page}</td><td>{entry.reference} · {entry.width} × {entry.height} px</td>
+                  <td title={entry.sourceIccSha256}>{entry.sourceProfile==='embedded-rgb'?gamutCopy.imageGamutEmbedded:gamutCopy.imageGamutAssumed}</td>
+                  <td>{entry.samples}</td><td>{entry.alarms} / {entry.samples} ({(entry.alarms*100/entry.samples).toLocaleString(locale,{maximumFractionDigits:1})}%)</td>
+                </tr>)}</tbody>
+              </table></div>}
+            </> : <p>{gamutCopy.imageGamutUnavailable}</p>}
           </>;
         })()}
       </details>}
