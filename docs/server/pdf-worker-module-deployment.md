@@ -77,3 +77,83 @@ SSH deployment user general root or unrestricted systemctl/installer access.
 This PR does not install such a privilege bridge. CI exercises only the
 read-only comparison on synthetic directories and shell syntax; actual
 systemd activation/rollback is not exercised by hosted CI.
+
+
+## Coordinated proof helper update (existing pinned preflight installation)
+
+The separate proof Python helper is not part of server/dist. Updating
+only the nine modules can leave the worker calling an old helper or a
+missing launcher. On the reviewed release, run the following read-only
+comparison before activation:
+
+    bash scripts/pdf-worker-deployment.sh --compare-proof scripts/press-separation-proof.py /opt/omi-print/preflight
+
+The comparison checks the Python bytes and the exact fixed executable
+launcher. Exit 0 means matching bytes, 1 means missing/drifted or unsafe
+installed helper/launcher, 2 means invalid candidate/prefix. This is
+not proof that the running service has passed a color test.
+
+For an existing, separately installed pinned Python environment, stage
+the nine reviewed modules as above and additionally put the exact
+reviewed scripts/press-separation-proof.py into
+/root/omi-pdf-worker-candidate/tools/press-separation-proof.py.
+Create the tools directory root-owned and non-writable by group/others.
+Install the updated reviewed deployment script into a root-owned
+location and, during the maintenance window, execute:
+
+    bash /root/pdf-worker-deployment.sh --activate-with-proof
+
+This mode verifies trusted paths, parses Python syntax without running
+the candidate as root, backs up the old module set and any existing
+proof helper/launcher, records whether those files existed, stops
+socket admission and updates the complete selected set. It installs
+the fixed launcher (no supplied executable or shell text). It checks
+the installed help and pinned pikepdf/Pillow and LittleCMS dependency
+under the dedicated unprivileged account, then starts the real
+sandbox and runs render/import smoke. On a caught activation error
+it restores previous modules, helper and launcher, including removal
+of files that did not previously exist, and attempts the previous
+render/import smoke. Retain the private backup and verify recovery
+if the script reports failure. The original --activate mode is
+unchanged for module-only deployments. Fresh tool installs still use
+the reviewed pinned installer; this mode does not reinstall packages
+or update the preflight or licensed validation scripts.
+
+This does not enable any optional feature, modify API/worker
+environment files or qualify an ICC profile. Check actual deployment
+configuration and installed dependencies separately. The help/import
+checks outside the systemd sandbox are not proof rendering tests;
+hosted CI only tests comparison and syntax. Exercise the coordinated
+rollback and systemd sandbox on staging before production.
+
+## Color acceptance and timing after activation
+
+After matching API/worker code and helper are installed, enable the
+approved diagnostic flags in the API and worker configuration as
+appropriate. For the synthetic two-page color probe, the worker needs:
+
+    PRINT_PROOF_ENABLED=true
+    PRINT_OVERPRINT_COMPARISON_ENABLED=true
+    PRINT_SOURCE_GAMUT_MAP_ENABLED=true
+    PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED=true
+
+Ensure the selected printer profile and its approved SHA-256 are
+configured. Run as an authorized non-root socket client, from the
+reviewed checkout:
+
+    /opt/plesk/node/24/bin/node scripts/acceptance/press-color-live-smoke.mjs --condition=fogra51 --icc-sha256=<approved digest>
+
+The probe uses only fixed two-page A5 HTML, verifies the reviewed
+PDF and retained source digests, the initial and second page map
+binding and mask counts, then verifies fixed process proof and
+overprint-comparison PNG digests/dimensions. It reports separate
+elapsed times, source/PDF sizes and evidence metadata; no manuscript,
+raster bytes, API credentials or service configuration are printed.
+There are no automatic retries or speed thresholds. A failure is not
+silently treated as a successful test. This is a real worker socket
+test, not an authenticated API test, a full print standard certificate,
+a monitor-proof test or a representative large-issue benchmark.
+Run the separate press-validation-live-smoke.mjs for the actual
+partial/full validator policy; exercise the authenticated browser
+workflow and monitor profile explicitly on staging. Measure large
+representative issues separately under approved load conditions.
