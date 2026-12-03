@@ -10,6 +10,20 @@ async function yieldTask(signal?: AbortSignal) {
   await new Promise<void>(resolve => { setTimeout(resolve, 0); });
   active(signal);
 }
+const crcTable = Uint32Array.from({length:256},(_,index)=>{
+  let crc=index;
+  for(let bit=0;bit<8;bit++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  return crc>>>0;
+});
+async function checkChunkCrc(bytes:Uint8Array, view:DataView, offset:number, length:number, signal?:AbortSignal) {
+  let crc=0xffffffff;
+  const end=offset+8+length;
+  for(let start=offset+4;start<end;start+=131072) {
+    for(let i=start;i<Math.min(end,start+131072);i++) crc=(crc>>>8)^crcTable[(crc^bytes[i]!)&255]!;
+    if(end-start>131072) await yieldTask(signal);
+  }
+  if(((crc^0xffffffff)>>>0)!==view.getUint32(end)) invalid();
+}
 function paeth(a: number, b: number, c: number): number {
   const p = a + b - c, pa = Math.abs(p-a), pb = Math.abs(p-b), pc = Math.abs(p-c);
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
@@ -29,21 +43,28 @@ export async function decodeProcessPlate(blob: Blob, width: number, height: numb
       view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
       view.getUint32(16) !== width || view.getUint32(20) !== height ||
       bytes[24] !== 8 || bytes[25] !== 0 || bytes[26] || bytes[27] || bytes[28]) invalid();
+  await checkChunkCrc(bytes,view,8,13,signal);
   const parts: BlobPart[] = [];
-  let offset = 33, chunks = 0, ended = false;
+  let offset = 33, chunks = 0, ended = false, idatClosed = false;
   while (offset + 12 <= bytes.length && ++chunks <= 4096) {
     const length = view.getUint32(offset), type = view.getUint32(offset + 4);
     if (length > bytes.length - offset - 12) invalid();
+    await checkChunkCrc(bytes,view,offset,length,signal);
     // Reject animation, transparency and unexpected critical chunks.
     if ([0x6163544c,0x6663544c,0x66644154,0x74524e53,0x49484452].includes(type)) invalid();
-    if (type === 0x49444154) parts.push(buffer.slice(offset+8,offset+8+length));
+    if (type === 0x49444154) {
+      if(idatClosed) invalid();
+      parts.push(buffer.slice(offset+8,offset+8+length));
+    }
     else if (type === 0x49454e44) {
       if (length || offset + 12 !== bytes.length) invalid();
       ended = true; break;
     } else if ((bytes[offset+4]! & 32) === 0) invalid();
+    if (type !== 0x49444154 && parts.length) idatClosed = true;
     offset += length + 12;
   }
   if (!ended || !parts.length) invalid();
+  active(signal);
   const stride = width + 1, expected = stride * height;
   const raw = new Uint8Array(expected);
   const reader = new Blob(parts).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
