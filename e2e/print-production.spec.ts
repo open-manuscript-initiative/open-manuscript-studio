@@ -579,6 +579,23 @@ test('local overprint comparison stays bound to its reviewed page and does not c
   await expect(comparison).toContainText('Changed raster samples: 1 / 2 (50%)');
   await comparison.getByLabel('Comparison view',{exact:true}).selectOption('overprint-changed-mask.png');
   await expect(comparison.getByRole('img',{name:'Changed sample mask',exact:true})).toBeVisible();
+  let requests=0;
+  await page.route('**/api/publication/render/press-proof',async route=>{
+    requests++;
+    const input=route.request().postDataBuffer()!;
+    const size=input.readUInt32BE(0);
+    const metadata=JSON.parse(input.toString('utf8',4,4+size));
+    expect(metadata).toMatchObject({mode:'overprint-comparison',page:1,spotCount:0,threshold:0,pdfSha256:report.pdfSha256});
+    expect(input.subarray(4+size)).toEqual(previewPdf());
+    const parts=[Buffer.from(JSON.stringify(report)),...files.slice().sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0).map(file=>file.buffer)];
+    const body=Buffer.concat(parts.flatMap(part=>{const prefix=Buffer.alloc(4);prefix.writeUInt32BE(part.length);return [prefix,part];}));
+    await route.fulfill({status:200,contentType:'application/octet-stream',body});
+  });
+  await dialog.getByRole('button',{name:'Generate overprint comparison for this page',exact:true}).click();
+  await expect(comparison).toContainText('Changed raster samples: 1 / 2 (50%)');
+  await comparison.getByLabel('Comparison view',{exact:true}).selectOption('overprint-difference.png');
+  await expect(comparison.getByRole('img',{name:'Maximum absolute channel difference',exact:true})).toBeVisible();
+  expect(requests).toBe(1);
   await dialog.getByRole('button',{name:'Next page',exact:true}).click();
   await expect(comparison).toHaveCount(0);
   await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered-page','2');
