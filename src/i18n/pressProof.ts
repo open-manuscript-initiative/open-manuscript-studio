@@ -114,6 +114,17 @@ const en = {
   gamutPageSelect: "Source page for gamut map",
   gamutPageHelp: "Choose an existing source page (1–2000) before preparing the preview. The optional server map requires administrator activation. To inspect a different page, close the preview, select the page and prepare again; this regenerates the entire press preview.",
   gamutPageInvalid: "Enter a whole source page number from 1 to 2000.",
+  monitorTitle: "Monitor ICC proof (local)",
+  monitorScope: "Import an RGB display-class ICC profile and its operator-generated tagged proof files. Nothing is uploaded or saved in your account. The browser manages the tagged image; this does not set the OS monitor profile, bypass display color management, verify calibration or certify a contract proof.",
+  monitorImport: "Import monitor ICC profile",
+  monitorAccepted: "Profile structure accepted (calibration unverified)",
+  monitorBundle: "Import monitor proof files",
+  monitorRemove: "Remove monitor profile and proof",
+  monitorInvalid: "Invalid profile or proof bundle, or image cannot be displayed.",
+  monitorView: "Monitor proof view",
+  monitorRelative: "Monitor ICC relative colorimetric",
+  monitorAbsolute: "Monitor ICC absolute colorimetric",
+  monitorDownload: "Download tagged proof PNG",
 };
 type Copy = typeof en;
 const hu: Copy = {
@@ -232,6 +243,17 @@ const hu: Copy = {
   gamutPageSelect: "A színtartomány-térkép forrásoldala",
   gamutPageHelp: "Az előnézet készítése előtt válassz létező forrásoldalt (1–2000). Az opcionális szervertérkép rendszergazdai engedélyezést igényel. Másik oldalhoz zárd be az előnézetet, válassz oldalt és készíts új előnézetet; ez a teljes nyomdai előnézetet újragenerálja.",
   gamutPageInvalid: "1 és 2000 közötti egész oldalszámot adj meg.",
+  monitorTitle: "Monitor-ICC-próbanézet (helyi)",
+  monitorScope: "Importálj RGB monitorosztályú ICC-profilt és a hozzá operátori eszközzel készített, profilbeágyazásos próbafájlokat. Semmi nem kerül feltöltésre vagy a fiókban tárolásra. A böngésző kezeli a címkézett kép színeit; ez nem állítja át az operációs rendszer monitorprofilját, nem kerüli meg a színkezelést, nem igazolja a kalibrációt és nem hiteles próbanyomat.",
+  monitorImport: "Monitor-ICC-profil importálása",
+  monitorAccepted: "A profil szerkezete elfogadva (a kalibráció nem igazolt)",
+  monitorBundle: "Monitoros próbafájlok importálása",
+  monitorRemove: "Monitorprofil és próbafájlok eltávolítása",
+  monitorInvalid: "Érvénytelen profil vagy próbacsomag, illetve a kép nem jeleníthető meg.",
+  monitorView: "Monitoros próbanézet",
+  monitorRelative: "Monitor-ICC relatív kolorimetrikus",
+  monitorAbsolute: "Monitor-ICC abszolút kolorimetrikus",
+  monitorDownload: "Profilbeágyazásos PNG letöltése",
 };
 const de: Copy = {
   title: 'Farbauszüge und ICC-Proof', importHelp: 'Alle PNG-Dateien und proof-report.json eines lokal erzeugten Proof-Ordners auswählen. Kein Upload. Nur eine Proof-Seite wird vorgehalten.',
@@ -349,5 +371,16 @@ const de: Copy = {
   gamutPageSelect: "Quellseite für die Gamutkarte",
   gamutPageHelp: "Vor der Vorschau eine vorhandene Quellseite (1–2000) wählen. Die optionale Serverkarte erfordert Administratorfreigabe. Für eine andere Seite die Vorschau schließen, Seite wählen und die gesamte Druckvorschau erneut erzeugen.",
   gamutPageInvalid: "Ganze Quellseitennummer zwischen 1 und 2000 eingeben.",
+  monitorTitle: "Monitor-ICC-Proof (lokal)",
+  monitorScope: "Ein RGB-Monitorprofil und die damit vom Operator erzeugten profilierten Proofdateien importieren. Keine Übertragung oder Speicherung im Konto. Der Browser verwaltet die Bildfarben; dies setzt kein Betriebssystem-Monitorprofil, umgeht keine Farbverwaltung, bestätigt keine Kalibrierung und ist kein Kontraktproof.",
+  monitorImport: "Monitor-ICC-Profil importieren",
+  monitorAccepted: "Profilstruktur akzeptiert (Kalibrierung nicht verifiziert)",
+  monitorBundle: "Monitor-Proofdateien importieren",
+  monitorRemove: "Monitorprofil und Proof entfernen",
+  monitorInvalid: "Ungültiges Profil oder Proofpaket bzw. Bild nicht darstellbar.",
+  monitorView: "Monitor-Proofansicht",
+  monitorRelative: "Monitor-ICC relativ farbmetrisch",
+  monitorAbsolute: "Monitor-ICC absolut farbmetrisch",
+  monitorDownload: "Profiliertes Proof-PNG herunterladen",
 };
 export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
