@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
+import { decodePressProofRequest } from '../services/pressPdf.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../security/pdfWorkerTransport.js';
 
@@ -170,4 +171,32 @@ test('EPUBCheck 5.4 JSON report uses checkerVersion and ID; invalid input cannot
   assert.equal(valid.valid, true);
   assert.throws(() => parseEpubCheckReport({ checker: { version: '5.4.0' }, messages: [] }, bytes, 0), /Unsupported/);
   assert.throws(() => parseEpubCheckReport(report, bytes, 2), /runtime failed/);
+});
+
+
+test('press proof uses distinct isolated operation and validates exact PDF request framing', async t => {
+  const pdf = Buffer.from('%PDF-synthetic');
+  const metadata = { protocol: 'omi-press-proof-request/1', pdfSha256: createHash('sha256').update(pdf).digest('hex'),
+    iccSha256: 'a'.repeat(64), page: 1, pageCount: 2, spotCount: 0, threshold: 300 };
+  const make = (overrides = {}) => {
+    const json = Buffer.from(JSON.stringify({ ...metadata, ...overrides }));
+    const prefix = Buffer.alloc(4); prefix.writeUInt32BE(json.length);
+    return Buffer.concat([prefix, json, pdf]);
+  };
+  assert.deepEqual(decodePressProofRequest(make()), { metadata, pdf });
+  assert.throws(() => decodePressProofRequest(make({ pdfSha256: 'b'.repeat(64) })));
+  assert.throws(() => decodePressProofRequest(make({ page: 3 })));
+  assert.throws(() => decodePressProofRequest(make({ path: '/private' })));
+  if (process.platform === 'win32') return t.skip('Unix socket required');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-test-'));
+  const socket = join(directory, 'worker.sock');
+  const worker = createPdfWorkerServer(async (kind, input) => {
+    assert.equal(kind, 'press-proof');
+    assert.deepEqual(decodePressProofRequest(input), { metadata, pdf });
+    return Buffer.from('synthetic proof response');
+  });
+  await new Promise<void>(resolve => { worker.listen(socket, resolve); });
+  t.after(async () => { await new Promise<void>(resolve => { worker.close(() => resolve()); }); await rm(directory, { recursive: true, force: true }); });
+  const result = await dispatchPdfWorkerTask('press-proof', make(), 'owner-1', socket, 3000);
+  assert.equal(result.toString(), 'synthetic proof response');
 });
