@@ -46,9 +46,19 @@ export type SourceGamutReport = {status:'unavailable'} | {
   imageGamut?:SourceImageGamut;
   skippedRgbDeclarations:number; colors:{rgb16:[number,number,number];declarations:number;alarm:boolean}[];
 };
+export type SourceGamutMapReport = {status:'unavailable'} | {
+  status:'rendered'; protocol:'omi-source-gamut-map/1'; scope:'preconversion-composite-srgb-raster';
+  sourcePdfSha256:string; iccSha256:string; page:1; dpi:36; width:number; height:number;
+  pixelCount:number; alarmPixels:number; engineVersion:number; ghostscript:string;
+  rgbSha256:string; maskSha256:string;
+};
+export interface SourceGamutMapPreview {
+  report:Extract<SourceGamutMapReport,{status:'rendered'}>;
+  rgb:Uint8Array; mask:Uint8Array;
+}
 export interface PressOutputReport {
   protocol: string; pdfSha256: string; iccSha256: string; standard: string; settings: PrintProductionSettings;
-  sourcePdfSha256?:string; sourceGamut?:SourceGamutReport;
+  sourcePdfSha256?:string; sourceGamut?:SourceGamutReport; sourceGamutMap?:SourceGamutMapReport;
   engine: { version: string }; structuralChecks: string; independentPdfXValidation: string;
   independentPdfXValidationRequired?: boolean;
   partialPreflight?: { protocol: 'omi-partial-preflight/1'; scope: 'partial'; standard: string; sha256: string;
@@ -191,8 +201,51 @@ export async function decodePressPdfBase64(value: string, signal?: AbortSignal):
   return output;
 }
 
+export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'sourcePdfSha256'|'iccSha256'|'sourceGamutMap'>, payload:unknown, signal?:AbortSignal):Promise<SourceGamutMapPreview|undefined> {
+  const m=report.sourceGamutMap;
+  const fail=():never=>{throw new Error('Invalid source gamut map evidence.');};
+  if(m===undefined) { if(payload!==undefined) fail(); return; }
+  if(!m||typeof m!=='object'||Array.isArray(m)) return fail();
+  if(m.status==='unavailable'){
+    if(payload!==undefined||Object.keys(m).length!==1) fail();
+    return;
+  }
+  const integer=(n:unknown,min:number,max:number)=>typeof n==='number'&&Number.isInteger(n)&&n>=min&&n<=max;
+  const digest=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+  if(m.status!=='rendered'||Object.keys(m).length!==15||m.protocol!=='omi-source-gamut-map/1'||
+    m.scope!=='preconversion-composite-srgb-raster'||!digest(m.sourcePdfSha256)||!digest(m.iccSha256)||
+    m.sourcePdfSha256!==report.sourcePdfSha256||m.iccSha256!==report.iccSha256||m.page!==1||m.dpi!==36||
+    !integer(m.width,1,512)||!integer(m.height,1,512)||m.pixelCount!==m.width*m.height||
+    !integer(m.alarmPixels,0,m.pixelCount)||!integer(m.engineVersion,2000,9999)||
+    typeof m.ghostscript!=='string'||!/^10\.\d+\.\d+$/.test(m.ghostscript)||!digest(m.rgbSha256)||!digest(m.maskSha256)||
+    !payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length!==2) return fail();
+  const p=payload as Record<string,unknown>;
+  async function decode(encoded:unknown,length:number,hash:string){
+    signal?.throwIfAborted();
+    if(typeof encoded!=='string'||encoded.length!==4*Math.ceil(length/3)) return fail();
+    const raw=atob(encoded);
+    if(raw.length!==length||btoa(raw)!==encoded) return fail();
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    signal?.throwIfAborted();
+    if(actual!==hash) return fail();
+    return bytes;
+  }
+  const rgb=await decode(p.rgbBase64,m.pixelCount*3,m.rgbSha256);
+  const mask=await decode(p.maskBase64,Math.ceil(m.pixelCount/8),m.maskSha256);
+  let count=0;
+  for(let i=0;i<mask.length*8;i++){
+    if(mask[i>>3]! & (128>>(i&7))){
+      if(i>=m.pixelCount) fail();
+      count++;
+    }
+  }
+  if(count!==m.alarmPixels) fail();
+  return {report:m,rgb,mask};
+}
+
 export interface PreparedPressPackage {
-  pdf: Blob; validationPdf: Blob; report: PressOutputReport; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
+  pdf: Blob; validationPdf: Blob; report: PressOutputReport; sourceGamutMapPreview?:SourceGamutMapPreview; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
 export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal): Promise<PreparedPressPackage> {
@@ -221,7 +274,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     }
     throw new Error(`PRESS_HTTP_${response.status}`);
   }
-  const result = await response.json() as { pdf: string; report: PressOutputReport };
+  const result = await response.json() as { pdf: string; report: PressOutputReport & {sourceGamutMapPreview?:unknown} };
   if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
     || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard
     || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
@@ -241,6 +294,9 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   if (new TextDecoder().decode(bytes.subarray(0,5)) !== '%PDF-') throw new Error('Invalid press PDF.');
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2,'0')).join('');
   if (digest !== result.report.pdfSha256) throw new Error('Press PDF digest mismatch.');
+  const sourceGamutMapPreview=await decodeSourceGamutMap(result.report,result.report.sourceGamutMapPreview,signal);
+  // Raster bytes are temporary review data, never included in the delivery archive.
+  delete result.report.sourceGamutMapPreview;
   const jobTicket = buildPrintJobTicket(settings, digest);
   const pdf = new Blob([bytes], { type: 'application/pdf' });
   // The exact reviewed immutable PDF is retained; no ZIP payload is built
@@ -255,6 +311,6 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     textEntry('print-job.txt', printJobTicketText(jobTicket)),
     textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-validation.pdf: English advisory summary, not a certificate.\nprinter-checks.json: printer-defined advisory observations.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ];
-  return { pdf, validationPdf, report: result.report, jobTicket, rendererVersion: result.report.engine.version,
+  return { pdf, validationPdf, report: result.report, sourceGamutMapPreview, jobTicket, rendererVersion: result.report.engine.version,
     buildArchive: signal => createStoreZipBlob(entries, signal) };
 }
