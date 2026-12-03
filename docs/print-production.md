@@ -1098,13 +1098,13 @@ flag applies. Verify the updated helper and actual RGB/JPEG/ICCBased
 fixtures in CI and staging before enabling in production.
 
 
-### Optional first-source-page composite gamut map
+### Optional selected-source-page composite gamut map
 
 A separate worker opt-in, `PRINT_SOURCE_GAMUT_MAP_ENABLED=true`,
-enables the first source page map after the updated helper and worker
+enables the selected source page map after the updated helper and worker
 are deployed and qualified together. It is independent of the source
 palette/image flag. The helper renders the original preconversion
-PDF's first MediaBox page in composite sRGB at 36 DPI using the
+PDF's requested MediaBox page in composite sRGB at 36 DPI using the
 explicit sRGB input/default and output profile, with annotation
 display disabled. The original source SHA-256 and approved printer
 ICC SHA-256 must match. Every rendered RGB pixel is classified by
@@ -1139,3 +1139,27 @@ rasterization can miss small features. The alarm color is purely
 a diagnostic indicator. Qualify actual profile behavior, resource
 consumption and the synthetic red/gray page fixture in CI and
 staging before enabling the feature.
+
+
+### Selecting the source page for gamut diagnostics
+
+Before preparing the print preview, select a physical source PDF page
+from 1 through 2000. The optional sourceGamutPage field is a transient
+request option, not a publication style, printer instruction or saved
+manuscript setting. An omitted field defaults to page 1, preserving the
+older request format. Both API and worker validate the integer and the
+worker requires the returned report's page to match the request. The
+browser also rejects a mismatched page. The source helper checks actual
+page existence; an out-of-document page yields unavailable evidence
+without substituting another page or failing ordinary PDF conversion.
+
+The map remains independently opt-in via PRINT_SOURCE_GAMUT_MAP_ENABLED.
+Only one page is analyzed per preparation. The page selector is disabled
+during preparation and review. To inspect another page, close the current
+preview, select a source page and prepare a new preview. This deliberately
+regenerates the full press preview; the previous reviewed artifact is
+discarded, not silently replaced or treated as identical. There is no
+persistent source-PDF cache or new data-retention policy. Fast on-demand
+navigation of the same retained source artifact would need a separate
+bounded, authenticated, expiring source-artifact design. All existing
+rendering, admission, payload, ICC and time limits remain unchanged.
