@@ -71,7 +71,7 @@ const NATIVE_SESSION_KEY = 'omi_native_session_token';
 export interface SubscriptionAccessOverview {
   mode: 'advisory';
   personal: { plan: 'personal'; features: string[] };
-  institutions: { institutionId: string; name: string; planCode: string | null; eligible: boolean; features: string[]; notice?: SubscriptionNotice | null; canRequestRenewal?: boolean; renewalRequest?: RenewalRequest | null }[];
+  institutions: { institutionId: string; name: string; planCode: string | null; eligible: boolean; features: string[]; notice?: SubscriptionNotice | null; canRequestRenewal?: boolean; renewalRequest?: RenewalRequest | null; expiryEmailEnabled?: boolean; canManageExpiryEmail?: boolean }[];
 }
 
 export interface SubscriptionNotice { status: 'upcoming' | 'active' | 'expiring' | 'expired' | 'inactive'; endsAt: string; daysRemaining: number }
@@ -84,6 +84,13 @@ export function getInstitutionRenewalRequest(institutionId: string): Promise<{ r
 }
 export async function closeInstitutionRenewalRequest(institutionId: string, requestId: string, status: 'handled' | 'declined'): Promise<void> {
   await request(`${subscriptionPath(institutionId)}/renewal-request/close`, { method: 'POST', body: JSON.stringify({ requestId, status }) });
+}
+export async function setInstitutionExpiryEmail(institutionId: string, enabled: boolean): Promise<void> {
+  await request(`/api/subscriptions/institutions/${encodeURIComponent(institutionId)}/expiry-email`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+}
+export interface SubscriptionOverviewRow { institutionId: string; name: string; institutionActive: boolean; planCode: string | null; subscriptionStatus: string | null; notice: SubscriptionNotice | null; trialUsed: boolean; renewalPending: boolean }
+export function getCentralSubscriptionOverview(after?: string): Promise<{ rows: SubscriptionOverviewRow[]; nextCursor: string | null }> {
+  return request('/api/central-admin/subscription-overview' + (after ? '?after=' + encodeURIComponent(after) : ''));
 }
 export function getSubscriptionAccess(): Promise<SubscriptionAccessOverview> {
   return request<SubscriptionAccessOverview>('/api/subscriptions/me');

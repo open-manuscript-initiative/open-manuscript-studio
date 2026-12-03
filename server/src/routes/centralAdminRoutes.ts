@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { identityPrisma } from '../lib/identityPrisma.js';
 import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
+import { renewalNotice } from '../services/institutionRenewalPolicy.js';
 import { env } from '../config/env.js';
 import { createSandboxPaymentAdapter, paymentOutcomes } from '../services/institutionPaymentPolicy.js';
 import { randomBytes } from 'node:crypto';
@@ -71,6 +72,20 @@ centralAdminRouter.get('/context', async (request, response) => {
     centralAdmin: Boolean(grant),
     role: grant?.role ?? null,
   });
+});
+
+centralAdminRouter.get('/subscription-overview', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const query = z.object({ after: z.string().uuid().optional() }).strict().safeParse(request.query);
+  if (!query.success) { response.sendStatus(400); return; }
+  const rows = await identityPrisma.institution.findMany({
+    where: query.data.after ? { id: { gt: query.data.after } } : {},
+    orderBy: { id: 'asc' }, take: 51,
+    select: { id: true, name: true, status: true, subscription: true, trialStartedAt: true, renewalRequest: { select: { status: true } } },
+  });
+  const now = new Date();
+  response.json({ rows: rows.slice(0,50).map(row => ({ institutionId: row.id, name: row.name, institutionActive: row.status === 'ACTIVE', planCode: row.subscription?.planCode ?? null, subscriptionStatus: row.subscription?.status ?? null, notice: renewalNotice(row.subscription, now), trialUsed: row.trialStartedAt !== null, renewalPending: row.renewalRequest?.status === 'pending' })), nextCursor: rows.length > 50 ? rows[49]?.id ?? null : null });
 });
 
 centralAdminRouter.get('/institutions', async (request, response) => {

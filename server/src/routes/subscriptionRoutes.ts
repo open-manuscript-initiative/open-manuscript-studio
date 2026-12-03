@@ -16,9 +16,9 @@ subscriptionRouter.get('/me', requireSession, async (request, response) => {
   if (!userId) { response.sendStatus(401); return; }
   const user = await identityPrisma.user.findUnique({ where: { id: userId }, select: { status: true } });
   if (user?.status !== 'ACTIVE') { response.sendStatus(403); return; }
-  const memberships = await identityPrisma.institutionMembership.findMany({ where: { userId, serviceGrant: { is: { enabled: true } } }, select: { institutionId: true, role: true, institution: { select: { name: true, status: true, subscription: true, renewalRequest: true } } } });
+  const memberships = await identityPrisma.institutionMembership.findMany({ where: { userId, serviceGrant: { is: { enabled: true } } }, select: { institutionId: true, role: true, expiryEmailEnabled: true, institution: { select: { name: true, status: true, subscription: true, renewalRequest: true } } } });
   const now = new Date();
-  response.json({ mode: 'advisory', personal: { plan: 'personal', features: personalFeatures }, institutions: memberships.map(membership => ({ institutionId: membership.institutionId, name: membership.institution.name, planCode: membership.institution.subscription?.planCode ?? null, notice: renewalNotice(membership.institution.subscription, now), canRequestRenewal: canRequestRenewal({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, role: membership.role, subscription: membership.institution.subscription }, now), renewalRequest: membership.role === 'OWNER' ? membership.institution.renewalRequest : null, ...resolveInstitutionalServiceAccess({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, subscription: membership.institution.subscription }, now) })) });
+  response.json({ mode: 'advisory', personal: { plan: 'personal', features: personalFeatures }, institutions: memberships.map(membership => ({ institutionId: membership.institutionId, name: membership.institution.name, planCode: membership.institution.subscription?.planCode ?? null, notice: renewalNotice(membership.institution.subscription, now), canRequestRenewal: canRequestRenewal({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, role: membership.role, subscription: membership.institution.subscription }, now), renewalRequest: membership.role === 'OWNER' ? membership.institution.renewalRequest : null, expiryEmailEnabled: membership.role === 'OWNER' ? membership.expiryEmailEnabled : false, canManageExpiryEmail: membership.role === 'OWNER' && membership.institution.status === 'ACTIVE', ...resolveInstitutionalServiceAccess({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, subscription: membership.institution.subscription }, now) })) });
 });
 
 subscriptionRouter.get('/invitations', requireSession, async (request, response) => {
@@ -90,4 +90,19 @@ subscriptionRouter.post('/institutions/:institutionId/renewal-request', requireS
     if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) { response.sendStatus(409); return; }
     throw error;
   }
+});
+
+subscriptionRouter.put('/institutions/:institutionId/expiry-email', requireSession, async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const userId = (request as AuthenticatedRequest).authUserId;
+  if (!userId) { response.sendStatus(401); return; }
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ enabled: z.boolean() }).strict().safeParse(request.body);
+  if (!id.success || !input.success) { response.sendStatus(400); return; }
+  const updated = await identityPrisma.institutionMembership.updateMany({
+    where: { userId, institutionId: id.data, user: { status: 'ACTIVE' }, ...(input.data.enabled ? { role: 'OWNER', serviceGrant: { is: { enabled: true } }, institution: { status: 'ACTIVE' } } : {}) },
+    data: { expiryEmailEnabled: input.data.enabled },
+  });
+  if (!updated.count) { response.sendStatus(403); return; }
+  response.sendStatus(204);
 });

@@ -51,6 +51,7 @@ const environmentSchema = z.object({
   OMI_INSTITUTION_USAGE_METERING: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   // Synthetic payments only. The API never contacts a payment provider.
   OMI_PAYMENT_SANDBOX_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  OMI_SUBSCRIPTION_EXPIRY_EMAIL_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
 
   // Explicitly opt in only on central Studio; never enable on institutional clones by default.
   OMI_ANDROID_TEST_SIGNUPS_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),

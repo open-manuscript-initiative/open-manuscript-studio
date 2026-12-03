@@ -353,6 +353,8 @@ model InstitutionMembership {
   institution        Institution     @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   identity           UserIdentity?   @relation(fields: [identityId], references: [id], onDelete: SetNull)
   serviceGrant       InstitutionServiceGrant?
+  expiryEmailEnabled Boolean @default(false) @map("expiry_email_enabled")
+  expiryNotices InstitutionExpiryNotice[]
 
   @@unique([userId, institutionId])
   @@index([userId, isDefault])
@@ -546,4 +548,16 @@ model InstitutionRenewalRequest {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
   @@map("institution_renewal_requests")
+}
+
+model InstitutionExpiryNotice {
+  membershipId String @map("membership_id") @db.Uuid
+  subscriptionEndsAt DateTime @map("subscription_ends_at") @db.Timestamptz(6)
+  stage String @db.VarChar(16)
+  status String @default("claimed") @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  membership InstitutionMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  @@id([membershipId, subscriptionEndsAt, stage])
+  @@index([createdAt])
+  @@map("institution_expiry_notices")
 }
