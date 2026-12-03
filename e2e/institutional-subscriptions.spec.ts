@@ -43,6 +43,11 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
         writes.push('trial');
         return route.fulfill({ status: 201, json: { subscription } });
       }
+      if (path.endsWith('/renewal-request')) {
+        commercialReads++;
+        if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
+        return route.fulfill({ json: { request: null } });
+      }
       if (path.endsWith('/billing')) {
         commercialReads++;
         if (role !== 'OWNER') return route.fulfill({ status: 403, json: {} });
