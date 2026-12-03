@@ -13,7 +13,6 @@ const HEADER_BUDGET = 1024 * 1024;
 export async function inspectFrameImage(manuscriptId: string, visual: OmiImageBlockData,
   readAsset = getAssetPayload): Promise<FrameImageEvidence> {
   const mime = visual.mediaType.toLowerCase();
-  if (mime === 'image/svg+xml') return { status: 'vector' };
   let bytes: Uint8Array | undefined;
   if (visual.assetId) {
     try { bytes = await readAsset(manuscriptId, visual.assetId); }
@@ -21,6 +20,7 @@ export async function inspectFrameImage(manuscriptId: string, visual: OmiImageBl
     if (!bytes?.length) return { status: 'missing' };
   } else {
     if (!visual.src.trim()) return { status: 'missing' };
+    if (mime === 'image/svg+xml' && /^data:image\/svg\+xml[;,]/i.test(visual.src)) return { status: 'vector' };
     const prefix = /^data:image\/(?:png|jpeg|webp);base64,/i.exec(visual.src);
     if (!prefix) return { status: 'unmeasured' };
     try {
@@ -30,6 +30,7 @@ export async function inspectFrameImage(manuscriptId: string, visual: OmiImageBl
       bytes = Uint8Array.from(decoded, char => char.charCodeAt(0));
     } catch { return { status: 'unavailable' }; }
   }
+  if (mime === 'image/svg+xml') return { status: 'vector' };
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime)) return { status: 'unmeasured' };
   const header = bytes.subarray(0, HEADER_BUDGET);
   // Keep the declared MIME and recognized signature consistent.
