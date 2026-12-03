@@ -94,6 +94,11 @@ class ProofTests(unittest.TestCase):
             self.assertEqual(report["pdfSha256"], original_hash)
             self.assertNotEqual(report["alternatePdfSha256"], original_hash)
             self.assertEqual(report["modifiedGraphicsStates"], 1)
+            self.assertEqual(report["paintTrace"]["status"], "scanned")
+            self.assertEqual(report["paintTrace"]["activePaints"], 1)
+            self.assertEqual(report["paintTrace"]["inactivePaints"], 2)
+            self.assertEqual(report["paintTrace"]["applications"], 2)
+            self.assertEqual(report["paintTrace"]["records"][0]["path"], [8])
             self.assertEqual(report["changedPixels"], 192 * 96)
             self.assertEqual(report["channels"]["cyan"]["changedPixels"], 192 * 96)
             self.assertEqual(report["channels"]["cyan"]["maxAbsoluteSampleDelta"], 255)
@@ -109,6 +114,45 @@ class ProofTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proof.run_overprint_comparison(pdf, directory / "bad", 1, original_hash, proof.sha(icc), 1, 250)
             self.assertFalse((directory / "bad").exists())
+
+    def test_trace_distinguishes_unused_states_and_inherited_form_graphics_state(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "trace.pdf"
+            with pikepdf.Pdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(144, 144))
+                form = pdf.make_stream(b"0 0 10 10 re f")
+                form["/Type"] = pikepdf.Name("/XObject")
+                form["/Subtype"] = pikepdf.Name("/Form")
+                form["/BBox"] = pikepdf.Array([0, 0, 10, 10])
+                form["/Resources"] = pikepdf.Dictionary()
+                page.obj["/Resources"] = pikepdf.Dictionary({
+                    "/ExtGState": pikepdf.Dictionary({
+                        "/On": pikepdf.Dictionary({"/OP": True, "/OPM": 1}),
+                        "/StrokeOnly": pikepdf.Dictionary({"/OP": True, "/op": False}),
+                        "/Unused": pikepdf.Dictionary({"/op": True}),
+                    }),
+                    "/XObject": pikepdf.Dictionary({"/Fm": form}),
+                })
+                page.obj["/Contents"] = pdf.make_stream(
+                    b"q /On gs /Fm Do Q /Fm Do "
+                    b"q /StrokeOnly gs 0 0 10 10 re B Q "
+                    b"BT 3 Tr (invisible) Tj ET"
+                )
+                pdf.save(path)
+            trace = proof.trace_overprint_paint(path, 1)
+            self.assertEqual(trace["applications"], 2)
+            self.assertEqual(trace["activePaints"], 2)
+            self.assertEqual(trace["inactivePaints"], 1)
+            self.assertEqual(trace["records"][0]["path"], [3, 2])
+            self.assertTrue(trace["records"][0]["fillOverprint"])
+            self.assertEqual(trace["records"][0]["mode"], 1)
+            self.assertTrue(trace["records"][1]["strokeOverprint"])
+            self.assertFalse(trace["records"][1]["fillOverprint"])
+            self.assertEqual(trace["records"][1]["mode"], 0)
+            with pikepdf.Pdf.open(path, allow_overwriting_input=True) as pdf:
+                pdf.pages[0].obj["/Contents"] = pdf.make_stream(b"Q")
+                pdf.save(path)
+            self.assertEqual(proof.optional_overprint_trace(path, 1), {"status": "unavailable"})
 
     def test_exact_process_coverage(self):
         planes = [Image.frombytes("L", (2,1), values) for values in
