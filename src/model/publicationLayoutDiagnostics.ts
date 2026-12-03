@@ -1,8 +1,9 @@
 import { framePages, framePageStyles } from './publicationFramePages';
+import type { FrameImageEvidence } from '../services/frameImagePreflight';
 import type { PublicationFrame, PublicationFrameFlow, PublicationFrameLayout } from './publicationFrames';
 
 export type LayoutIssueSeverity = 'error' | 'warning' | 'info';
-export type LayoutIssueCode = 'story-overflow' | 'missing-graphic' | 'frame-outside-page' | 'section-fit' | 'missing-insertion-anchor' | 'block-overflow';
+export type LayoutIssueCode = 'story-overflow' | 'missing-graphic' | 'frame-outside-page' | 'section-fit' | 'missing-insertion-anchor' | 'block-overflow' | 'image-low-dpi' | 'image-source-missing' | 'image-unmeasured';
 export interface PublicationLayoutIssue {
   id: string;
   message: string;
@@ -64,6 +65,53 @@ export function collectFrameLayoutIssues(layout: PublicationFrameLayout, flow: P
     const style = page && styles.get(page.styleId);
     if (style && frameEnvelopeOutsidePage(frame, style.widthMm, style.heightMm)) {
       issues.push({ ...location, id: 'frame-boundary:' + frame.id, code: 'frame-outside-page', severity: 'warning', message: frame.name + ': ' + copy.outsidePage });
+    }
+  }
+  return issues;
+}
+
+
+/** Frame HTML uses object-fit:contain in the intrinsic box followed by the
+ * explicit graphic transform. Clipping and rotation do not change axis DPI.
+ * For unparsed orientation, take the lower estimate of the two axis orders. */
+export function estimateFrameImageDpi(frame: PublicationFrame,
+  pixels: { width: number; height: number }, orientationUncertain = false): number | undefined {
+  const g = frame.graphicTransform;
+  const iw = g?.intrinsicWidthMm ?? frame.widthMm, ih = g?.intrinsicHeightMm ?? frame.heightMm;
+  const sx = g ? g.widthMm / iw : 1, sy = g ? g.heightMm / ih : 1;
+  if (![iw, ih, sx, sy, pixels.width, pixels.height].every(n => Number.isFinite(n) && n > 0)) return undefined;
+  const estimate = (w: number, h: number) => {
+    const mmPerPixel = Math.min(iw / w, ih / h);
+    return 25.4 / (mmPerPixel * Math.max(sx, sy));
+  };
+  const dpi = estimate(pixels.width, pixels.height);
+  return orientationUncertain ? Math.min(dpi, estimate(pixels.height, pixels.width)) : dpi;
+}
+
+export function collectFrameImageIssues(layout: PublicationFrameLayout,
+  evidence: ReadonlyMap<string, FrameImageEvidence>, minDpi: number | null,
+  unsupportedPlacements: ReadonlySet<string>,
+  copy: { imageMissing: string; imageUnmeasured: string; imageLowDpi: string }): PublicationLayoutIssue[] {
+  const issues: PublicationLayoutIssue[] = [];
+  for (const frame of layout.frames) {
+    if (frame.kind !== 'graphic' || !frame.sourceBlockId) continue;
+    const value = evidence.get(frame.sourceBlockId);
+    if (!value) continue;
+    const location = { frameId: frame.id, pageIndex: frame.page, source: 'frame' as const };
+    if (value.status === 'missing') {
+      issues.push({ ...location, id: 'image-source:' + frame.id, code: 'image-source-missing', severity: 'error',
+        message: frame.name + ': ' + copy.imageMissing });
+      continue;
+    }
+    if (minDpi === null || value.status === 'vector') continue;
+    const dpi = value.status === 'measured' && !unsupportedPlacements.has(frame.sourceBlockId)
+      ? estimateFrameImageDpi(frame, value.pixels, value.orientationUncertain) : undefined;
+    if (dpi === undefined) {
+      issues.push({ ...location, id: 'image-dpi:' + frame.id, code: 'image-unmeasured', severity: 'info',
+        message: frame.name + ': ' + copy.imageUnmeasured });
+    } else if (dpi < minDpi) {
+      issues.push({ ...location, id: 'image-dpi:' + frame.id, code: 'image-low-dpi', severity: 'warning',
+        message: frame.name + ': ' + copy.imageLowDpi.replace('{dpi}', String(Math.floor(dpi))).replace('{min}', String(minDpi)) });
     }
   }
   return issues;
