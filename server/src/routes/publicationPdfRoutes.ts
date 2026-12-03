@@ -252,7 +252,8 @@ publicationPdfRouter.post('/render/press-proof', requireSession,
     }
     try {
       const { metadata } = decodePressProofRequest(body);
-      if (metadata.mode === 'overprint-comparison' && process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true') {
+      if ((metadata.mode === 'overprint-comparison' && process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true') ||
+          (metadata.mode === 'monitor-proof' && process.env.PRINT_MONITOR_PROOF_ENABLED !== 'true')) {
         response.status(503).json({ error: { code: 'PRESS_PROOF_UNAVAILABLE' } }); return;
       }
     } catch {
