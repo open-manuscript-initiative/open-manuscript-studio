@@ -620,3 +620,51 @@ test('local overprint comparison stays bound to its reviewed page and does not c
   expect(Buffer.from(await page.evaluate(async url=>Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),pdfUrl))).toEqual(previewPdf());
   expect(renders).toBe(1);
 });
+
+
+test('source gamut map switches verified raster views without embedding preview bytes in delivery',async({page})=>{
+  const {menu,group}=await openPanel(page);
+  const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
+  const hash=(value:Buffer)=>createHash('sha256').update(value).digest('hex');
+  const sourcePdfSha256='b'.repeat(64),iccSha256='a'.repeat(64);
+  const sourceGamutMap={protocol:'omi-source-gamut-map/1',scope:'preconversion-composite-srgb-raster',
+    status:'rendered',sourcePdfSha256,iccSha256,page:1,dpi:36,width:3,height:1,pixelCount:3,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
+  let renders=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    renders++;
+    const response=reply(route.request().postDataJSON().settings);
+    await route.fulfill({json:{...response,report:{...response.report,sourcePdfSha256,sourceGamutMap,
+      sourceGamutMapPreview:{rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')}}}});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.locator('.print-production-preview-details > summary').click();
+  await dialog.getByText('Source page gamut map',{exact:true}).click();
+  const map=dialog.getByRole('region',{name:'Source page gamut map',exact:true});
+  await expect(map).toContainText('Raster pixels with gamut alarms: 1 / 3 (33.33%)');
+  const canvas=map.locator('canvas');
+  await map.getByRole('combobox',{name:'Gamut map view',exact:true}).selectOption('mask');
+  await expect(canvas).toHaveAttribute('aria-label','Binary gamut alarm mask');
+  await expect.poll(()=>canvas.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,3,1).data))).toEqual([
+    255,255,255,255,0,0,0,255,0,0,0,255,
+  ]);
+  await map.getByRole('combobox',{name:'Gamut map view',exact:true}).selectOption('original');
+  await expect.poll(()=>canvas.evaluate(el=>Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(0,0,3,1).data))).toEqual([
+    255,0,0,255,127,127,127,255,255,255,255,255,
+  ]);
+  await dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true}).click();
+  const button=menu.getByRole('button',{name:/^Download document/});
+  await expect(button).toBeVisible();
+  const pending=page.waitForEvent('download');
+  await button.click();
+  const download=await pending;
+  const bytes=await readFile((await download.path())!);
+  expect(bytes.includes(previewPdf())).toBe(true);
+  expect(bytes.includes(Buffer.from('"sourceGamutMap"'))).toBe(true);
+  expect(bytes.includes(Buffer.from('"sourceGamutMapPreview"'))).toBe(false);
+  expect(bytes.includes(Buffer.from('"rgbBase64"'))).toBe(false);
+  expect(bytes.includes(Buffer.from('"maskBase64"'))).toBe(false);
+  expect(renders).toBe(1);
+});
