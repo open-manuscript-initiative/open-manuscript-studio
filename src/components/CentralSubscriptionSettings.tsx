@@ -4,6 +4,7 @@ import { getCentralSubscriptionCopy } from '../i18n/centralSubscriptionTranslati
 import { CentralServiceInvitations } from './InstitutionServiceInvitations';
 import { CentralInstitutionUsage } from './CentralInstitutionUsage';
 import { CentralInstitutionBilling } from './CentralInstitutionBilling';
+import { CentralRenewalPanel } from './InstitutionRenewalPanel';
 
 const blank = (): SubscriptionInput => ({ planCode: 'journal', status: 'active', startsAt: '', endsAt: '' });
 function dateInput(value: string) { return value ? new Date(value).toISOString().slice(0, 23).replace(/\.000$/, '') : ''; }
@@ -104,8 +105,8 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
       <p>{stored ? copy.states[stored.status] + ' · ' + copy.plans[stored.planCode] : copy.noSubscription}</p>
       {stored ? <p><small>{stored.startsAt} — {stored.endsAt}</small></p> : null}
       <form className="account-institution-form" onSubmit={event => void save(event)}>
-        <label>{copy.plan}<select disabled={busy} value={form.planCode} onChange={event => setForm({ ...form, planCode: event.target.value as SubscriptionPlan })}>{subscriptionPlans.map(plan => <option key={plan} value={plan}>{copy.plans[plan]}</option>)}</select></label>
-        <label>{copy.status}<select disabled={busy} value={form.status} onChange={event => setForm({ ...form, status: event.target.value as SubscriptionState })}>{subscriptionStates.filter(status => status !== 'trial' || form.status === 'trial').map(status => <option key={status} value={status} disabled={status === 'trial'}>{copy.states[status]}</option>)}</select></label>
+        <label>{copy.plan}<select aria-label={copy.plan} disabled={busy} value={form.planCode} onChange={event => setForm({ ...form, planCode: event.target.value as SubscriptionPlan })}>{subscriptionPlans.map(plan => <option key={plan} value={plan}>{copy.plans[plan]}</option>)}</select></label>
+        <label>{copy.status}<select aria-label={copy.status} disabled={busy} value={form.status} onChange={event => setForm({ ...form, status: event.target.value as SubscriptionState })}>{subscriptionStates.filter(status => status !== 'trial' || form.status === 'trial').map(status => <option key={status} value={status} disabled={status === 'trial'}>{copy.states[status]}</option>)}</select></label>
         <label>{copy.start}<input required type="datetime-local" step="0.001" disabled={busy} value={form.startsAt} onChange={event => setForm({ ...form, startsAt: event.target.value })} /></label>
         <label>{copy.end}<input required type="datetime-local" step="0.001" disabled={busy} value={form.endsAt} onChange={event => setForm({ ...form, endsAt: event.target.value })} /></label>
         <small>{copy.dateHint}</small>
@@ -118,6 +119,7 @@ export function CentralSubscriptionSettings({ institution, locale }: { instituti
       </section> : null}
     </>}
     <button className="account-identity-action" type="button" disabled={busy} onClick={reloadPlan}>{copy.refreshPlan}</button>
+    <CentralRenewalPanel institution={institution} locale={locale} />
     <CentralInstitutionBilling institution={institution} locale={locale} />
     <CentralInstitutionUsage institution={institution} locale={locale} />
     <CentralServiceInvitations institution={institution} locale={locale} />

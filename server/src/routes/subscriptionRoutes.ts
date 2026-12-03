@@ -1,9 +1,11 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { canRespondToInstitutionInvitation } from '../services/institutionInvitationPolicy.js';
 import { requireSession, type AuthenticatedRequest } from '../middleware/requireSession.js';
 import { identityPrisma } from '../lib/identityPrisma.js';
-import { personalFeatures, resolveInstitutionalServiceAccess } from '../services/subscriptionPolicy.js';
+import { personalFeatures, resolveInstitutionalServiceAccess, subscriptionPlanCodes } from '../services/subscriptionPolicy.js';
+import { renewalNotice, canRequestRenewal, renewalIntervals } from '../services/institutionRenewalPolicy.js';
 
 export const subscriptionRouter = Router();
 // Only the signed-in user's explicitly provisioned institutional services are returned.
@@ -14,9 +16,9 @@ subscriptionRouter.get('/me', requireSession, async (request, response) => {
   if (!userId) { response.sendStatus(401); return; }
   const user = await identityPrisma.user.findUnique({ where: { id: userId }, select: { status: true } });
   if (user?.status !== 'ACTIVE') { response.sendStatus(403); return; }
-  const memberships = await identityPrisma.institutionMembership.findMany({ where: { userId, serviceGrant: { is: { enabled: true } } }, select: { institutionId: true, institution: { select: { name: true, status: true, subscription: true } } } });
+  const memberships = await identityPrisma.institutionMembership.findMany({ where: { userId, serviceGrant: { is: { enabled: true } } }, select: { institutionId: true, role: true, institution: { select: { name: true, status: true, subscription: true, renewalRequest: true } } } });
   const now = new Date();
-  response.json({ mode: 'advisory', personal: { plan: 'personal', features: personalFeatures }, institutions: memberships.map(membership => ({ institutionId: membership.institutionId, name: membership.institution.name, planCode: membership.institution.subscription?.planCode ?? null, ...resolveInstitutionalServiceAccess({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, subscription: membership.institution.subscription }, now) })) });
+  response.json({ mode: 'advisory', personal: { plan: 'personal', features: personalFeatures }, institutions: memberships.map(membership => ({ institutionId: membership.institutionId, name: membership.institution.name, planCode: membership.institution.subscription?.planCode ?? null, notice: renewalNotice(membership.institution.subscription, now), canRequestRenewal: canRequestRenewal({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, role: membership.role, subscription: membership.institution.subscription }, now), renewalRequest: membership.role === 'OWNER' ? membership.institution.renewalRequest : null, ...resolveInstitutionalServiceAccess({ accountActive: true, institutionActive: membership.institution.status === 'ACTIVE', explicitlyGranted: true, subscription: membership.institution.subscription }, now) })) });
 });
 
 subscriptionRouter.get('/invitations', requireSession, async (request, response) => {
@@ -58,4 +60,34 @@ subscriptionRouter.post('/invitations/:invitationId/respond', requireSession, as
   }, { isolationLevel: 'Serializable' });
   if (!changed) { response.status(404).json({ error: { code: 'INVITATION_NOT_AVAILABLE' } }); return; }
   response.sendStatus(204);
+});
+
+subscriptionRouter.post('/institutions/:institutionId/renewal-request', requireSession, async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const userId = (request as AuthenticatedRequest).authUserId;
+  if (!userId) { response.sendStatus(401); return; }
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ planCode: z.enum(subscriptionPlanCodes), billingInterval: z.enum(renewalIntervals) }).strict().safeParse(request.body);
+  if (!id.success || !input.success) { response.sendStatus(400); return; }
+  const institutionId = id.data;
+  try {
+    const result = await identityPrisma.$transaction(async tx => {
+      const row = await tx.institutionMembership.findUnique({ where: { userId_institutionId: { userId, institutionId } }, select: { role: true, user: { select: { status: true } }, serviceGrant: { select: { enabled: true } }, institution: { select: { status: true, subscription: true, renewalRequest: true } } } });
+      if (!row || !row.institution.subscription || !canRequestRenewal({ accountActive: row.user.status === 'ACTIVE', institutionActive: row.institution.status === 'ACTIVE', explicitlyGranted: row.serviceGrant?.enabled === true, role: row.role, subscription: row.institution.subscription }, new Date())) return 'denied' as const;
+      const existing = row.institution.renewalRequest;
+      const data = { ...input.data, subscriptionEndsAt: row.institution.subscription.endsAt };
+      if (existing?.status === 'pending') {
+        return existing.planCode === data.planCode && existing.billingInterval === data.billingInterval && existing.subscriptionEndsAt.getTime() === data.subscriptionEndsAt.getTime() ? 'duplicate' as const : 'conflict' as const;
+      }
+      const saved = await tx.institutionRenewalRequest.upsert({ where: { institutionId }, create: { institutionId, ...data }, update: { ...data, status: 'pending', id: randomUUID(), createdAt: new Date() } });
+      await tx.adminAuditEvent.create({ data: { actorUserId: userId, institutionId, action: 'institution.subscription.renewal.request', targetType: 'institution_renewal_request', targetId: saved.id, details: { planCode: data.planCode, billingInterval: data.billingInterval, subscriptionEndsAt: data.subscriptionEndsAt.toISOString() } } });
+      return 'created' as const;
+    }, { isolationLevel: 'Serializable' });
+    if (result === 'denied') { response.sendStatus(403); return; }
+    if (result === 'conflict') { response.sendStatus(409); return; }
+    response.status(result === 'created' ? 201 : 200).json({ result });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P2034' || error.code === 'P2002')) { response.sendStatus(409); return; }
+    throw error;
+  }
 });

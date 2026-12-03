@@ -330,6 +330,7 @@ model Institution {
   monthlyServiceUsage InstitutionMonthlyServiceUsage[]
   billingProfile InstitutionBillingProfile?
   billingDrafts InstitutionBillingDraft[]
+  renewalRequest InstitutionRenewalRequest?
 
   @@index([name])
   @@map("institutions")
@@ -532,4 +533,17 @@ model InstitutionSandboxPaymentEvent {
   payment InstitutionSandboxPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   @@index([paymentId, createdAt])
   @@map("institution_sandbox_payment_events")
+}
+
+model InstitutionRenewalRequest {
+  institutionId String @id @map("institution_id") @db.Uuid
+  id String @unique @default(uuid()) @db.Uuid
+  planCode String @map("plan_code") @db.VarChar(32)
+  billingInterval String @map("billing_interval") @db.VarChar(16)
+  subscriptionEndsAt DateTime @map("subscription_ends_at") @db.Timestamptz(6)
+  status String @default("pending") @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  @@map("institution_renewal_requests")
 }

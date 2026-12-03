@@ -71,9 +71,20 @@ const NATIVE_SESSION_KEY = 'omi_native_session_token';
 export interface SubscriptionAccessOverview {
   mode: 'advisory';
   personal: { plan: 'personal'; features: string[] };
-  institutions: { institutionId: string; name: string; planCode: string | null; eligible: boolean; features: string[] }[];
+  institutions: { institutionId: string; name: string; planCode: string | null; eligible: boolean; features: string[]; notice?: SubscriptionNotice | null; canRequestRenewal?: boolean; renewalRequest?: RenewalRequest | null }[];
 }
 
+export interface SubscriptionNotice { status: 'upcoming' | 'active' | 'expiring' | 'expired' | 'inactive'; endsAt: string; daysRemaining: number }
+export interface RenewalRequest { id: string; planCode: string; billingInterval: 'monthly' | 'yearly'; subscriptionEndsAt: string; status: 'pending' | 'handled' | 'declined'; createdAt: string }
+export function requestInstitutionRenewal(institutionId: string, planCode: SubscriptionPlan, billingInterval: 'monthly' | 'yearly'): Promise<unknown> {
+  return request(`/api/subscriptions/institutions/${encodeURIComponent(institutionId)}/renewal-request`, { method: 'POST', body: JSON.stringify({ planCode, billingInterval }) });
+}
+export function getInstitutionRenewalRequest(institutionId: string): Promise<{ request: RenewalRequest | null }> {
+  return request(`${subscriptionPath(institutionId)}/renewal-request`);
+}
+export async function closeInstitutionRenewalRequest(institutionId: string, requestId: string, status: 'handled' | 'declined'): Promise<void> {
+  await request(`${subscriptionPath(institutionId)}/renewal-request/close`, { method: 'POST', body: JSON.stringify({ requestId, status }) });
+}
 export function getSubscriptionAccess(): Promise<SubscriptionAccessOverview> {
   return request<SubscriptionAccessOverview>('/api/subscriptions/me');
 }

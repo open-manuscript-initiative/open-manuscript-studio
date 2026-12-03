@@ -671,6 +671,36 @@ centralAdminRouter.put('/institutions/:institutionId/service-usage/limit', async
   response.sendStatus(204);
 });
 
+// Requests are non-binding expressions of interest, never payment or subscription activation.
+centralAdminRouter.get('/institutions/:institutionId/renewal-request', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (!await requireCentralActor(request, response, ['OWNER'])) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  if (!id.success) { response.sendStatus(400); return; }
+  const institution = await identityPrisma.institution.findUnique({ where: { id: id.data }, select: { renewalRequest: true } });
+  if (!institution) { response.sendStatus(404); return; }
+  response.json({ request: institution.renewalRequest });
+});
+
+centralAdminRouter.post('/institutions/:institutionId/renewal-request/close', async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  const actorUserId = await requireCentralActor(request, response, ['OWNER']);
+  if (!actorUserId) return;
+  const id = z.string().uuid().safeParse(request.params.institutionId);
+  const input = z.object({ requestId: z.string().uuid(), status: z.enum(['handled','declined']) }).strict().safeParse(request.body);
+  if (!id.success || !input.success) { response.sendStatus(400); return; }
+  const institutionId = id.data;
+  const { requestId, status } = input.data;
+  const changed = await identityPrisma.$transaction(async tx => {
+    const update = await tx.institutionRenewalRequest.updateMany({ where: { institutionId, id: requestId, status: 'pending' }, data: { status } });
+    if (!update.count) return false;
+    await tx.adminAuditEvent.create({ data: { actorUserId, institutionId, action: 'central.subscription.renewal.close', targetType: 'institution_renewal_request', targetId: requestId, details: { status } } });
+    return true;
+  });
+  if (!changed) { response.sendStatus(409); return; }
+  response.sendStatus(204);
+});
+
 centralAdminRouter.get('/institutions/:institutionId/subscription', async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;

@@ -65,8 +65,8 @@ export function CentralInstitutionBilling({institution,locale}:{institution:Cent
       <h4>{copy.draft}</h4><p>{copy.enterprise}</p>
       {!data.profile?<p>{copy.profileRequired}</p>:null}
       <form className="account-institution-form" onSubmit={create}>
-        <label>{copy.plan}<select disabled={busy} value={plan} onChange={event=>setPlan(event.target.value as DraftPricedPlan)}>{plans.map(value=><option key={value} value={value}>{planNames[value]}</option>)}</select></label>
-        <label>{copy.interval}<select disabled={busy} value={interval} onChange={event=>setInterval(event.target.value as DraftBillingInterval)}><option value="monthly">{copy.monthly}</option><option value="yearly">{copy.yearly}</option></select></label>
+        <label>{copy.plan}<select aria-label={copy.plan} disabled={busy} value={plan} onChange={event=>setPlan(event.target.value as DraftPricedPlan)}>{plans.map(value=><option key={value} value={value}>{planNames[value]}</option>)}</select></label>
+        <label>{copy.interval}<select aria-label={copy.interval} disabled={busy} value={interval} onChange={event=>setInterval(event.target.value as DraftBillingInterval)}><option value="monthly">{copy.monthly}</option><option value="yearly">{copy.yearly}</option></select></label>
         <label>{copy.start}<input required type="date" disabled={busy} value={start} onChange={event=>setStart(event.target.value)}/></label>
         <p>{copy.amount}: {money(data.catalogue[plan][interval])}</p>
         <button className="account-primary" type="submit" disabled={busy||!data.profile||!start||institution.status!=='ACTIVE'}>{copy.create}</button>
