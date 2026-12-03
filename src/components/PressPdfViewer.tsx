@@ -4,8 +4,9 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressProcessInspector from './PressProcessInspector';
+import PressOverprintComparison from './PressOverprintComparison';
 import { requestAutomaticPressProof } from '../services/pressProofRequest';
-import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, type ImportedPressProof, type PressProofBinding, type ProofImageName, type SpotImageName } from '../services/pressProofImport';
+import { MAX_AUTOMATIC_PROOF_PDF_BYTES, importPressProof, importOverprintComparison, type ImportedOverprintComparison, type ImportedPressProof, type PressProofBinding, type ProofImageName, type SpotImageName } from '../services/pressProofImport';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -23,6 +24,8 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   const [completed, setCompleted] = useState<{ document: pdfjs.PDFDocumentProxy; page: number; width: number; zoom: number } | null>(null);
   const [error, setError] = useState('');
   const [proof, setProof] = useState<{ source: Blob; data: ImportedPressProof } | null>(null);
+  const [comparison,setComparison] = useState<{source:Blob;data:ImportedOverprintComparison}|null>(null);
+  const [comparisonVisible,setComparisonVisible] = useState(false);
   const [proofMode, setProofMode] = useState<'pdf' | 'process-inspector' | ProofImageName>('pdf');
   const [proofError, setProofError] = useState(false);
   const [proofBusy, setProofBusy] = useState(false);
@@ -30,11 +33,14 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   const [threshold, setThreshold] = useState(proofDefaultThreshold === null ? '' : String(proofDefaultThreshold));
   const proofRequest = useRef<AbortController | null>(null);
   const [imageUrl, setImageUrl] = useState<{ image: Blob; url: string } | null>(null);
+  const currentComparison = comparison?.source === pdf && comparison.data.page === page ? comparison.data : null;
+  const shownComparison = comparisonVisible ? currentComparison : null;
   const currentProof = proof?.source === pdf && proof.data.page === page ? proof.data : null;
   const inspector = proofMode === 'process-inspector' ? currentProof : null;
   const proofImage = proofMode === 'pdf' || proofMode === 'process-inspector' ? undefined : currentProof?.images.get(proofMode);
   const activeImageUrl = imageUrl?.image === proofImage ? imageUrl?.url : undefined;
   useEffect(() => {
+    setComparison(null); setComparisonVisible(false);
     setProof(null); setProofMode('pdf'); setProofBusy(false); setProofError(false); setAutomaticError(false);
     setThreshold(proofDefaultThreshold === null ? '' : String(proofDefaultThreshold));
     return () => { proofRequest.current?.abort(); proofRequest.current = null; };
@@ -50,7 +56,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
     proofRequest.current?.abort();
     const controller = new AbortController();
     proofRequest.current = controller;
-    setProofBusy(true); setProofError(false); setAutomaticError(false); setProof(null); setProofMode('pdf');
+    setProofBusy(true); setProofError(false); setAutomaticError(false); setComparison(null); setComparisonVisible(false); setProof(null); setProofMode('pdf');
     try {
       if (document.numPages !== proofBinding.pageCount) throw new Error('Page count mismatch');
       const data = await importPressProof(files, proofBinding, controller.signal);
@@ -72,7 +78,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
     const controller = new AbortController();
     proofRequest.current = controller;
     setProofBusy(true); setProofError(false); setAutomaticError(false);
-    setProof(null); setProofMode('pdf');
+    setComparison(null); setComparisonVisible(false); setProof(null); setProofMode('pdf');
     // Keep timeout distinct from navigation cancellation.
     const timer = setTimeout(() => {
       if (proofRequest.current === controller) {
@@ -90,8 +96,22 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       if (proofRequest.current === controller) { proofRequest.current = null; setProofBusy(false); }
     }
   }
+  async function loadComparison(files:File[]) {
+    if (!proofBinding || !document || !files.length || proofBinding.spotCount !== 0) return;
+    cancelProof();
+    const controller=new AbortController();
+    proofRequest.current=controller;
+    setProofBusy(true); setProofError(false); setAutomaticError(false);
+    setProof(null); setProofMode('pdf'); setComparison(null); setComparisonVisible(false);
+    try {
+      if(document.numPages !== proofBinding.pageCount) throw new Error('Page count mismatch');
+      const data=await importOverprintComparison(files,proofBinding,controller.signal);
+      if(!controller.signal.aborted) { setComparison({source:pdf,data}); setPage(data.page); setComparisonVisible(true); }
+    } catch { if(!controller.signal.aborted) setProofError(true); }
+    finally { if(proofRequest.current===controller) { proofRequest.current=null; setProofBusy(false); } }
+  }
   function selectPage(next: number) {
-    cancelProof(); setPage(next); setProofMode('pdf'); setProofError(false); setAutomaticError(false);
+    cancelProof(); setComparisonVisible(false); setPage(next); setProofMode('pdf'); setProofError(false); setAutomaticError(false);
   }
   const proofLabels: Record<Exclude<ProofImageName, SpotImageName>, string> = {
     'cyan.png': proofCopy.cyan, 'magenta.png': proofCopy.magenta,
@@ -185,6 +205,11 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       <p>{proofCopy.importHelp}</p>
       <label>{proofCopy.importFiles}<input type="file" multiple accept=".json,.png" disabled={!document || proofBusy}
         onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void loadProof(files); }} /></label>
+      {proofBinding.spotCount === 0 && <label>{proofCopy.comparisonImport}<input type="file" multiple accept=".json,.png" disabled={!document || proofBusy}
+        onChange={event=>{const files=Array.from(event.currentTarget.files??[]);event.currentTarget.value='';void loadComparison(files);}} /></label>}
+      {comparison && <button type="button" onClick={()=>{setComparison(null);setComparisonVisible(false);}}>{proofCopy.clearComparison}</button>}
+      {comparison && !currentComparison && <p>{proofCopy.otherPage.replace('{page}',String(comparison.data.page))}</p>}
+      {currentComparison && <button type="button" aria-pressed={comparisonVisible} onClick={()=>setComparisonVisible(value=>!value)}>{proofCopy.comparisonTitle}</button>}
       {proofBusy && <p role="status">{proofCopy.loading}</p>}
       {proofError && <p role="alert">{proofCopy.invalid}</p>}
       {proof && <button type="button" onClick={() => { setProof(null); setProofMode('pdf'); setProofError(false); }}>{proofCopy.clear}</button>}
@@ -205,12 +230,13 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
         {currentProof.rgbProof !== 'rendered' && !currentProof.spotPlates?.length && <p>{proofCopy.noSpotImages}</p>}
       </>}
     </details>}
-    {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage && !inspector ? <p role="status">{c.loadingPdf}</p> : null}
-    <div ref={container} className="press-pdf-scroll" aria-busy={inspector ? false : proofImage ? !activeImageUrl : !rendered && !error}>
+    {error ? <p role="alert">{c.pdfViewFailed} {error}</p> : !rendered && !proofImage && !inspector && !shownComparison ? <p role="status">{c.loadingPdf}</p> : null}
+    <div ref={container} className="press-pdf-scroll" aria-busy={inspector || shownComparison ? false : proofImage ? !activeImageUrl : !rendered && !error}>
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
         data-rendered={rendered ? 'true' : 'false'} data-rendered-page={rendered ? page : undefined}
-        data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage || inspector ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
+        data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage || inspector || shownComparison ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
       {activeImageUrl && proofMode !== 'pdf' && proofMode !== 'process-inspector' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabel(proofMode)} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
+      {shownComparison && <PressOverprintComparison comparison={shownComparison} locale={locale} displayWidth={width * zoom} />}
       {inspector && <PressProcessInspector proof={inspector} locale={locale} displayWidth={width * zoom} />}
     </div>
   </div>;
