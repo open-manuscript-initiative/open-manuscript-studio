@@ -121,7 +121,9 @@ async function main(){
     assert.equal(hash(await readFile(join(root,'monitor.icc'))),profile.sha256);
     console.log('Real monitor proof worker integration passed (synthetic ICC, two accepted jobs, rejected invalid bindings, cleanup and client decoding).');
   }finally{
-    if(server.listening)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+    if(server.listening)await new Promise((resolve,reject)=>{
+      server.close(error=>error?reject(error):resolve());
+    });
     await rm(root,{recursive:true,force:true});
   }
 }
