@@ -31,9 +31,19 @@ export interface PartialProductionMetrics {
   unsampledImageCount: number; unsupportedPlacementCount: number;
   overprintStateCount: number; invalidOverprintStateCount: number;
 }
+export interface SourceImageGamutRecord {
+  page:number; reference:number; width:number; height:number;
+  sourceProfile:'assumed-srgb'|'embedded-rgb'; sourceIccSha256?:string;
+  samples:number; alarms:number;
+}
+export type SourceImageGamut = {status:'unavailable'} | {
+  status:'sampled'; examinedReferences:number; skippedReferences:number; truncated:boolean;
+  records:SourceImageGamutRecord[];
+};
 export type SourceGamutReport = {status:'unavailable'} | {
   protocol:'omi-source-gamut/1'; scope:'unmapped-device-rgb-declarations-assumed-srgb'; status:'scanned';
   sourcePdfSha256:string; iccSha256:string; engineVersion:number; intent:'relative';
+  imageGamut?:SourceImageGamut;
   skippedRgbDeclarations:number; colors:{rgb16:[number,number,number];declarations:number;alarm:boolean}[];
 };
 export interface PressOutputReport {
@@ -60,7 +70,7 @@ export function validateSourceGamutEvidence(report: Pick<PressOutputReport,'sour
     if(Object.keys(g).length!==1) fail();
     return;
   }
-  if(g.status!=='scanned'||Object.keys(g).length!==9||g.protocol!=='omi-source-gamut/1'||
+  if(g.status!=='scanned'||Object.keys(g).length!==(g.imageGamut===undefined?9:10)||g.protocol!=='omi-source-gamut/1'||
      g.scope!=='unmapped-device-rgb-declarations-assumed-srgb'||g.intent!=='relative'||
      typeof report.sourcePdfSha256!=='string'||!/^[a-f0-9]{64}$/.test(report.sourcePdfSha256)||
      g.sourcePdfSha256!==report.sourcePdfSha256||g.iccSha256!==report.iccSha256||
@@ -77,6 +87,33 @@ export function validateSourceGamutEvidence(report: Pick<PressOutputReport,'sour
     seen.add(key); total+=entry.declarations;
   }
   if(total>2_000_000) fail();
+  validateSourceImageGamutEvidence(g.imageGamut);
+}
+
+export function validateSourceImageGamutEvidence(g:SourceImageGamut|undefined):void {
+  if(g===undefined) return;
+  const fail=()=>{throw new Error('Invalid image gamut evidence.');};
+  const integer=(n:unknown,min:number,max:number)=>typeof n==='number'&&Number.isInteger(n)&&n>=min&&n<=max;
+  if(!g||typeof g!=='object'||Array.isArray(g)) return fail();
+  if(g.status==='unavailable'){
+    if(Object.keys(g).length!==1) fail();
+    return;
+  }
+  if(g.status!=='sampled'||Object.keys(g).length!==5||typeof g.truncated!=='boolean'||
+    !integer(g.examinedReferences,0,128)||!integer(g.skippedReferences,0,128)||
+    !Array.isArray(g.records)||g.records.length>32||g.examinedReferences!==g.skippedReferences+g.records.length) return fail();
+  let last=0,pixels=0;
+  for(const entry of g.records){
+    if(!entry||typeof entry!=='object'||Object.keys(entry).length!==(entry.sourceIccSha256===undefined?7:8)||
+      !integer(entry.page,1,2000)||!integer(entry.reference,last+1,g.examinedReferences)||
+      !integer(entry.width,1,8192)||!integer(entry.height,1,8192)||entry.width*entry.height>4_000_000||
+      !integer(entry.samples,1,256)||entry.samples!==Math.min(entry.width*entry.height,256)||!integer(entry.alarms,0,entry.samples)||
+      !['assumed-srgb','embedded-rgb'].includes(entry.sourceProfile)||
+      (entry.sourceProfile==='embedded-rgb' ? typeof entry.sourceIccSha256!=='string'||!/^[a-f0-9]{64}$/.test(entry.sourceIccSha256) :
+      entry.sourceIccSha256!==undefined)) return fail();
+    last=entry.reference; pixels+=entry.width*entry.height;
+  }
+  if(pixels>8_000_000) fail();
 }
 
 export function validatePressValidatorEvidence(report: PressOutputReport): void {
