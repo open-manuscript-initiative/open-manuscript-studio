@@ -1,4 +1,4 @@
-import { PRESS_PROOF_PLATES, type ImportedPressProof } from './pressProofImport';
+import { PRESS_PROOF_PLATES, type ImportedPressProof } from './pressProofImport.ts';
 
 export type ProcessPlate = typeof PRESS_PROOF_PLATES[number];
 export type ProcessSamples = { width: number; height: number; planes: readonly Uint8Array[] };

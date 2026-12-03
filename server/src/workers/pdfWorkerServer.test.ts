@@ -256,6 +256,9 @@ test('press proof uses distinct isolated operation and validates exact PDF reque
     return Buffer.concat([prefix, json, pdf]);
   };
   assert.deepEqual(decodePressProofRequest(make()), { metadata, pdf });
+  for (const invalid of [null, undefined, '0123456789', [1, 2, 3], new Uint8Array(make()), { length: 10, readUInt32BE: () => 1 }]) {
+    assert.throws(() => decodePressProofRequest(invalid), /Invalid proof input type/);
+  }
   assert.throws(() => decodePressProofRequest(make({ pdfSha256: 'b'.repeat(64) })));
   assert.throws(() => decodePressProofRequest(make({ page: 3 })));
   assert.throws(() => decodePressProofRequest(make({ path: '/private' })));
