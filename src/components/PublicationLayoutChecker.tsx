@@ -15,10 +15,11 @@ const FONT_COPY: Record<string, readonly string[]> = {
   pl: ['Sprawdź pokrycie znaków w zainstalowanych czcionkach', 'Sprawdzanie lokalnych czcionek…', 'Nie znaleziono brakujących mapowań Unicode.', 'Brak mapowania w sprawdzonych lokalnych czcionkach', 'Pokrycie niepewne: niektóre pliki są nieczytelne.', 'Sprawdzanie lokalne niedostępne lub niedozwolone.', 'Tylko lokalne czcionki; kształtowanie, fonty webowe i serwer PDF niesprawdzone.', 'Pozostałe wystąpienia nie są wyświetlane.'],
 };
 
-export function PublicationLayoutChecker({ locale, enabled, onEnabled, issues, onNavigate, manuscript }: {
+export function PublicationLayoutChecker({ locale, enabled, onEnabled, issues, onNavigate, manuscript, minImageDpi = null }: {
   locale: string; enabled: boolean; onEnabled: (enabled: boolean) => void;
   issues: readonly PublicationLayoutIssue[]; onNavigate: (issue: PublicationLayoutIssue) => void;
   manuscript: OmiManuscript;
+  minImageDpi?: number | null;
 }) {
   const copy = publicationPaginationCopy(locale);
   const fontCopy = FONT_COPY[locale.split(/[-_]/)[0]!] ?? FONT_COPY.en!;
@@ -53,6 +54,7 @@ export function PublicationLayoutChecker({ locale, enabled, onEnabled, issues, o
     {enabled ? <>
       <strong>{copy.livePreflight}</strong>
       <small>{copy.preflightScope}</small>
+      <small>{minImageDpi === null ? copy.imageDpiNotConfigured : copy.imageDpiConfigured.replace('{min}', String(minImageDpi))}</small>
       <p className="publication-preflight-counts" role="status">
         {copy.errors}: {counts.error} · {copy.warnings}: {counts.warning} · {copy.information}: {counts.info}
       </p>
