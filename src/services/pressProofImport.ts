@@ -311,3 +311,96 @@ export async function decodeAutomaticOverprintComparison(buffer: ArrayBuffer, bi
   if (offset !== buffer.byteLength) invalid();
   return importOverprintComparison(files,binding,signal);
 }
+
+
+export interface MonitorProfile {
+  sha256:string; bytes:Uint8Array<ArrayBuffer>;
+}
+export async function inspectMonitorProfile(file:Blob,signal?:AbortSignal):Promise<MonitorProfile> {
+  assertActive(signal);
+  if(file.size<132||file.size>8*1024*1024) invalid();
+  const buffer=await file.arrayBuffer();
+  assertActive(signal);
+  const bytes=new Uint8Array(buffer), view=new DataView(buffer);
+  const ascii=(start:number,length:number)=>String.fromCharCode(...bytes.subarray(start,start+length));
+  const count=view.getUint32(128), end=132+12*count;
+  if(view.getUint32(0)!==bytes.length||ascii(12,8)!=='mntrRGB '||
+     !['XYZ ','Lab '].includes(ascii(20,4))||ascii(36,4)!=='acsp'||count<1||count>1024||end>bytes.length) invalid();
+  for(let pos=132;pos<end;pos+=12){
+    const start=view.getUint32(pos+4),size=view.getUint32(pos+8);
+    if(start%4||start<end||size<8||start+size>bytes.length) invalid();
+  }
+  const sha256=await digest(buffer);
+  assertActive(signal);
+  return {sha256,bytes};
+}
+
+/** Check the embedded PNG profile byte-for-byte, before browser decoding.
+ * Structural checks do not certify a monitor or native color management. */
+async function checkMonitorPng(buffer:ArrayBuffer,width:number,height:number,profile:MonitorProfile,signal?:AbortSignal){
+  checkPng(buffer,width,height,true);
+  const b=new Uint8Array(buffer),view=new DataView(buffer);
+  let embedded:Uint8Array<ArrayBuffer>|undefined,seenImage=false;
+  for(let pos=33;pos+12<=b.length;){
+    const n=view.getUint32(pos),type=view.getUint32(pos+4),start=pos+8,end=start+n;
+    if(type===0x49444154) seenImage=true;
+    // No alternative color declarations or transparency in this pilot.
+    if([0x73524742,0x67414d41,0x6348524d,0x63494350,0x744e5349,0x74494e53,0x74524e53].includes(type)) invalid();
+    if(type===0x69434350){
+      if(embedded||seenImage) invalid();
+      const chunk=b.subarray(start,end),zero=chunk.indexOf(0);
+      if(zero<1||zero>79||zero+2>=chunk.length||chunk[zero+1]!==0) invalid();
+      embedded=chunk.slice(zero+2);
+    }
+    pos=end+4;
+  }
+  if(!embedded) invalid();
+  const reader=new Blob([embedded]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+  let offset=0;
+  try{
+    while(true){
+      assertActive(signal);
+      const {done,value}=await reader.read();
+      if(done)break;
+      if(offset+value.length>profile.bytes.length) invalid();
+      for(let i=0;i<value.length;i++) if(value[i]!==profile.bytes[offset+i]) invalid();
+      offset+=value.length;
+    }
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  if(offset!==profile.bytes.length) invalid();
+  assertActive(signal);
+}
+export interface ImportedMonitorProof {
+  page:number; width:number; height:number; monitorIccSha256:string;
+  images:ReadonlyMap<'relative'|'absolute',Blob>;
+}
+export async function importMonitorProof(files:readonly LocalProofFile[],profile:MonitorProfile,binding:PressProofBinding,signal?:AbortSignal):Promise<ImportedMonitorProof>{
+  assertActive(signal);
+  if(binding.spotCount!==0||files.length!==3||!digestPattern.test(binding.pdfSha256)||!digestPattern.test(binding.iccSha256)||
+    !Number.isInteger(binding.pageCount)||binding.pageCount<1||files.reduce((sum,f)=>sum+f.size,0)>24*1024*1024) invalid();
+  const byName=new Map(files.map(f=>[f.name,f]));
+  const manifest=byName.get('monitor-report.json');
+  if(byName.size!==3||!manifest||manifest.size<1||manifest.size>MAX_REPORT_BYTES) invalid();
+  const r=record(JSON.parse(await manifest.text()));
+  assertActive(signal);
+  if(Object.keys(r).length!==12||r.protocol!=='omi-monitor-proof/1'||r.scope!=='icc-tagged-monitor-rgb-advisory'||
+     r.pdfSha256!==binding.pdfSha256||r.iccSha256!==binding.iccSha256||r.monitorIccSha256!==profile.sha256||
+     r.dpi!==96||typeof r.ghostscript!=='string'||!/^10\.\d+\.\d+$/.test(r.ghostscript)||
+     typeof r.pillowLittleCms!=='string'||!/^\d+\.\d+(?:\.\d+)?$/.test(r.pillowLittleCms)) invalid();
+  const page=boundedNumber(r.page,1,binding.pageCount,true);
+  const width=boundedNumber(r.width,1,MAX_PIXELS,true),height=boundedNumber(r.height,1,MAX_PIXELS,true);
+  if(width*height>MAX_PIXELS) invalid();
+  const artifacts=record(r.artifacts);
+  if(Object.keys(artifacts).length!==2) invalid();
+  const images=new Map<'relative'|'absolute',Blob>();
+  for(const mode of ['relative','absolute'] as const){
+    const name='monitor-'+mode+'.png',file=byName.get(name),hash=artifacts[name];
+    if(!file||file.size<33||file.size>MAX_IMAGE_BYTES||typeof hash!=='string'||!digestPattern.test(hash)) invalid();
+    const buffer=await file.arrayBuffer();
+    assertActive(signal);
+    if(await digest(buffer)!==hash) invalid();
+    await checkMonitorPng(buffer,width,height,profile,signal);
+    images.set(mode,new Blob([buffer],{type:'image/png'}));
+  }
+  return {page,width,height,monitorIccSha256:profile.sha256,images};
+}
