@@ -180,3 +180,9 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 
 .press-source-gamut .print-production-table-wrap { max-height: 20rem; overflow: auto; }
 .press-gamut-swatch { display: inline-block; vertical-align: middle; width: 1.2rem; height: 1.2rem; margin-inline-end: .45rem; border: 1px solid #7d8794; border-radius: .15rem; }
+
+
+.press-source-gamut-map { min-width: 0; }
+.press-source-gamut-map canvas { display: block; width: auto; height: auto; max-width: 100%; margin: .5rem auto; border: 1px solid #8794a2; image-rendering: pixelated; }
+.press-source-gamut-map canvas[hidden] { display: none; }
+.press-source-gamut-map select { max-width: 100%; }
