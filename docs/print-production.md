@@ -762,3 +762,35 @@ establish consistency, not a server-issued attestation of prior review.
 The worker parses those bytes only within its restricted environment.
 This remains advisory sampled process-plate evidence, not a final proof
 certificate, spot-ink composite, or independent PDF/X validation.
+
+
+### Interactive process plate inspector
+
+With a verified one-page proof loaded, choose **Process plate inspector**
+in the full-screen viewer. Each of the four process plates can be shown or
+hidden independently, or all can be switched on/off. The local composite
+uses a simple subtractive display approximation, not the printer ICC
+profile. The existing relative/absolute ICC views remain separate.
+
+Click the image or enter zero-based raster X/Y coordinates. The readout
+uses the four original, inverted grayscale samples (0 = no ink,
+255 = solid ink after inversion) and displays each channel's percentage
+plus total process TAC, compared with the loaded proof's threshold.
+Visibility, CSS scaling and device pixel ratio do not change this
+measurement. The initial reading is the center of the imported raster.
+It includes the sampled MediaBox and printer marks, and applies to one
+96 DPI sample rather than a full-resolution production dot or averaged
+area. It does not measure spot inks. Switching the displayed plates
+does not rerender overprint or knockout interactions.
+
+The client decodes static noninterlaced 8-bit grayscale PNG scanlines,
+checks chunk CRCs and the expected decompressed length, and recovers
+raw samples without browser display color management. Image dimensions
+and compressed size are bounded to the existing proof limits; the
+inflation stream is capped at the expected scanline length. Processing
+yields periodically, is cancellable, and holds only the current proof
+page. If the browser lacks support for the required decompression stream
+or decoding fails, individual plate and PDF views remain available.
+No new server request, PDF export, persisted measurement or final
+delivery-package modification occurs when measuring or toggling plates.
+The source proof remains advisory and hash matching is not a signature.
