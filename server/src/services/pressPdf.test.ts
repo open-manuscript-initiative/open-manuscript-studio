@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { PREPARE_PRESS_PDF } from './pressPdfPython.js';
 import { PressStageError } from '../security/pdfWorkerTransport.js';
-import { validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
+import { validateSourceGamutMap, validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -314,4 +314,23 @@ test('source gamut evidence binds the original source and approved ICC, with uni
     {skippedRgbDeclarations:2_000_000},{intent:'perceptual'}]){
     assert.throws(()=>validateSourceGamutReport({...report,...change},source,icc));
   }
+});
+
+
+test('source page gamut map validates exact payload lengths, hashes, padding and alarm count',()=>{
+  const source='a'.repeat(64),icc='b'.repeat(64);
+  const rgb=Buffer.from([255,0,0,127,127,127,255,255,255]),mask=Buffer.from([128]);
+  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+  const report={protocol:'omi-source-gamut-map/1',scope:'preconversion-composite-srgb-raster',status:'rendered',
+    sourcePdfSha256:source,iccSha256:icc,page:1,dpi:36,width:3,height:1,pixelCount:3,alarmPixels:1,
+    engineVersion:2160,ghostscript:'10.05.1',rgbSha256:hash(rgb),maskSha256:hash(mask)};
+  const preview={rgbBase64:rgb.toString('base64'),maskBase64:mask.toString('base64')};
+  assert.deepEqual(validateSourceGamutMap({report,preview},source,icc),{report,preview});
+  for(const patch of [{page:2},{alarmPixels:2},{pixelCount:4},{sourcePdfSha256:icc},{rgbSha256:icc}]){
+    assert.throws(()=>validateSourceGamutMap({report:{...report,...patch},preview},source,icc));
+  }
+  assert.throws(()=>validateSourceGamutMap({report,preview:{...preview,rgbBase64:'AA=='}},source,icc));
+  const badMask=Buffer.from([129]);
+  assert.throws(()=>validateSourceGamutMap({report:{...report,maskSha256:hash(badMask)},
+    preview:{...preview,maskBase64:badMask.toString('base64')}},source,icc));
 });
