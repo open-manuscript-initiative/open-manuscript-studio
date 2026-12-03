@@ -1,15 +1,16 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
-import { decodeAutomaticPressProof, decodeAutomaticOverprintComparison, MAX_AUTOMATIC_PROOF_BYTES, MAX_AUTOMATIC_PROOF_PDF_BYTES, type PressProofBinding } from './pressProofImport';
+import { decodeAutomaticPressProof, decodeAutomaticOverprintComparison, decodeAutomaticMonitorProof, type MonitorProfile, MAX_AUTOMATIC_PROOF_BYTES, MAX_AUTOMATIC_PROOF_PDF_BYTES, type PressProofBinding } from './pressProofImport';
 
 async function requestProofBytes(pdf: Blob, binding: PressProofBinding,
-  page: number, threshold: number, signal: AbortSignal, comparing: boolean) {
+  page: number, threshold: number, signal: AbortSignal, comparing: boolean, monitor?:MonitorProfile) {
   if (pdf.size < 5 || pdf.size > MAX_AUTOMATIC_PROOF_PDF_BYTES ||
       !Number.isInteger(page) || page < 1 || page > binding.pageCount ||
-      !Number.isFinite(threshold) || threshold < 0 || threshold > 400 || (comparing && binding.spotCount !== 0)) throw new Error('INVALID_PRESS_PROOF_REQUEST');
+      !Number.isFinite(threshold) || threshold < 0 || threshold > 400 || ((comparing||monitor) && binding.spotCount !== 0) ||
+      (monitor && (comparing||monitor.bytes.length<132||monitor.bytes.length>8*1024*1024||pdf.size+monitor.bytes.length>MAX_AUTOMATIC_PROOF_PDF_BYTES))) throw new Error('INVALID_PRESS_PROOF_REQUEST');
   signal.throwIfAborted();
   const metadata = new TextEncoder().encode(JSON.stringify({ protocol: 'omi-press-proof-request/1',
-    ...binding, page, threshold, ...(comparing ? {mode:'overprint-comparison'} : {}) }));
+    ...binding, page, threshold, ...(monitor?{mode:'monitor-proof',monitorIccBytes:monitor.bytes.length,monitorIccSha256:monitor.sha256}:comparing ? {mode:'overprint-comparison'} : {}) }));
   if (metadata.byteLength > 4092) throw new Error('INVALID_PRESS_PROOF_REQUEST');
   const prefix = new ArrayBuffer(4);
   new DataView(prefix).setUint32(0, metadata.byteLength);
@@ -20,7 +21,7 @@ async function requestProofBytes(pdf: Blob, binding: PressProofBinding,
     if (token) headers.set('Authorization', 'Bearer ' + token);
   }
   const response = await fetch(getStudioApiBaseUrl() + '/api/publication/render/press-proof', {
-    method: 'POST', credentials: 'include', headers, signal, body: new Blob([prefix, metadata, pdf]),
+    method: 'POST', credentials: 'include', headers, signal, body: new Blob([prefix, metadata, pdf,...(monitor?[monitor.bytes]:[])]),
   });
   if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('application/octet-stream')) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
@@ -61,4 +62,9 @@ export async function requestAutomaticPressProof(pdf:Blob,binding:PressProofBind
 export async function requestAutomaticOverprintComparison(pdf:Blob,binding:PressProofBinding,page:number,signal:AbortSignal) {
   // TAC threshold is unused in the comparison report: no implicit printer limit.
   return decodeAutomaticOverprintComparison(await requestProofBytes(pdf,binding,page,0,signal,true),binding,page,signal);
+}
+
+
+export async function requestAutomaticMonitorProof(pdf:Blob,binding:PressProofBinding,page:number,profile:MonitorProfile,signal:AbortSignal){
+  return decodeAutomaticMonitorProof(await requestProofBytes(pdf,binding,page,0,signal,false,profile),profile,binding,page,signal);
 }

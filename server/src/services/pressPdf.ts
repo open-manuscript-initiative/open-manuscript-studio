@@ -490,7 +490,9 @@ const proofMetadataSchema = z.object({
   pageCount: z.number().int().min(1).max(2000),
   spotCount: z.number().int().min(0).max(64),
   threshold: z.number().finite().min(0).max(400),
-  mode: z.literal('overprint-comparison').optional(),
+  mode: z.enum(['overprint-comparison','monitor-proof']).optional(),
+  monitorIccBytes:z.number().int().min(132).max(8*1024*1024).optional(),
+  monitorIccSha256:z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
 export function decodePressProofRequest(input: unknown) {
   // The HTTP boundary is untrusted at runtime, even when its caller uses
@@ -501,11 +503,18 @@ export function decodePressProofRequest(input: unknown) {
   const length = input.readUInt32BE(0);
   if (!length || length > 4092 || 4 + length + 5 > input.length) throw new Error('Invalid proof metadata.');
   const metadata = proofMetadataSchema.parse(JSON.parse(input.toString('utf8', 4, 4 + length)));
-  const pdf = input.subarray(4 + length);
-  if ((metadata.mode === 'overprint-comparison' && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
+  const monitoring=metadata.mode==='monitor-proof';
+  if(monitoring ? metadata.monitorIccBytes===undefined||metadata.monitorIccSha256===undefined||metadata.threshold!==0 :
+      metadata.monitorIccBytes!==undefined||metadata.monitorIccSha256!==undefined) throw new Error('Invalid monitor metadata.');
+  const profileLength=metadata.monitorIccBytes??0;
+  if(input.length-4-length<profileLength+5) throw new Error('Invalid monitor framing.');
+  const pdf = input.subarray(4 + length,input.length-profileLength);
+  const monitor=monitoring?input.subarray(input.length-profileLength):undefined;
+  if(monitor && createHash('sha256').update(monitor).digest('hex')!==metadata.monitorIccSha256) throw new Error('Invalid monitor digest.');
+  if ((metadata.mode !== undefined && metadata.spotCount !== 0) || metadata.page > metadata.pageCount || pdf.length > 32 * 1024 * 1024 ||
       pdf.subarray(0, 5).toString('ascii') !== '%PDF-' ||
       createHash('sha256').update(pdf).digest('hex') !== metadata.pdfSha256) throw new Error('Invalid reviewed PDF binding.');
-  return { metadata, pdf };
+  return { metadata, pdf, ...(monitor?{monitor}:{}) };
 }
 const proofPlates = ['cyan.png', 'magenta.png', 'yellow.png', 'black.png', 'process-tac.png', 'process-over-limit.png'];
 const proofIccImages = ['icc-relative.png', 'icc-absolute.png'];
@@ -608,32 +617,60 @@ async function encodeProofArtifacts(directory: string, report: {artifacts: Recor
   return Buffer.concat(pieces, size);
 }
 
+const monitorImages=['monitor-absolute.png','monitor-relative.png'] as const;
+const monitorReportSchema=z.object({
+  protocol:z.literal('omi-monitor-proof/1'),scope:z.literal('icc-tagged-monitor-rgb-advisory'),
+  pdfSha256:z.string().regex(/^[a-f0-9]{64}$/),iccSha256:z.string().regex(/^[a-f0-9]{64}$/),
+  monitorIccSha256:z.string().regex(/^[a-f0-9]{64}$/),page:z.number().int().min(1).max(2000),
+  dpi:z.literal(96),width:z.number().int().min(1).max(4_000_000),height:z.number().int().min(1).max(4_000_000),
+  ghostscript:z.string().regex(/^10\.\d+\.\d+$/),pillowLittleCms:z.string().regex(/^\d+\.\d+(?:\.\d+)?$/),
+  artifacts:z.record(z.string(),z.string().regex(/^[a-f0-9]{64}$/)),
+}).strict();
+export function validateMonitorProofReport(value:unknown,m:{pdfSha256:string;iccSha256:string;page:number;monitorIccSha256:string}){
+  const report=monitorReportSchema.parse(value);
+  if(report.pdfSha256!==m.pdfSha256||report.iccSha256!==m.iccSha256||report.monitorIccSha256!==m.monitorIccSha256||
+    report.page!==m.page||report.width*report.height>4_000_000||
+    Object.keys(report.artifacts).sort().join(',')!==monitorImages.join(','))throw new Error('Invalid monitor proof evidence.');
+  return report;
+}
+
 let comparisonRunning = false;
+let monitorRunning = false;
 
 /** Optional proof rendering runs inside the existing unprivileged,
  * network-denied worker. No parser or local rendering fallback in the API. */
 export async function executePressProof(input: Buffer): Promise<Buffer> {
   if (process.env.PRINT_PROOF_ENABLED !== 'true') throw new Error('Press proof disabled.');
-  const { metadata: m, pdf } = decodePressProofRequest(input);
+  const { metadata: m, pdf, monitor } = decodePressProofRequest(input);
   const approved = ['FOGRA51', 'FOGRA52', 'FOGRA39', 'PRINTER_CMYK']
     .some(condition => process.env['PRINT_ICC_' + condition + '_SHA256']?.toLowerCase() === m.iccSha256);
   if (!approved) throw new Error('Unapproved proof ICC.');
   const comparing = m.mode === 'overprint-comparison';
   if (comparing && (process.env.PRINT_OVERPRINT_COMPARISON_ENABLED !== 'true' || comparisonRunning)) throw new Error('Comparison unavailable.');
+  const monitoring=m.mode==='monitor-proof';
+  if(monitoring && (process.env.PRINT_MONITOR_PROOF_ENABLED!=='true'||monitorRunning||!monitor))throw new Error('Monitor proof unavailable.');
   if (comparing) comparisonRunning = true;
+  if(monitoring) monitorRunning=true;
   let directory: string | undefined;
   try {
     directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
     await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
+    if(monitor) await writeFile(join(directory,'monitor.icc'),monitor,{mode:0o600,flag:'wx'});
     // Fixed root-installed executable and arguments. Only numeric values and
     // validated hex strings cross the command boundary.
     const run = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
       'input.pdf', 'proof', '--page', String(m.page), '--pdf-sha256', m.pdfSha256,
       '--icc-sha256', m.iccSha256, '--spot-count', String(m.spotCount), '--tac-limit', String(m.threshold),
       ...(comparing ? ['--compare-overprint'] : []),
+      ...(monitoring?['--monitor-proof','--monitor-icc','monitor.icc','--monitor-icc-sha256',m.monitorIccSha256!]:[]),
     ], { cwd: directory, timeoutMs: 95_000, maxOutputChars: 8192,
       env: { ...buildPdfWorkerEnvironment('poppler'), TMPDIR: directory } });
     if (run.exitCode !== 0) throw new Error('Proof renderer failed.');
+    if(monitoring){
+      if(!m.monitorIccSha256) throw new Error('Missing monitor proof identity.');
+      const report=validateMonitorProofReport(JSON.parse((await boundedFile(join(directory,'proof','monitor-report.json'),64*1024)).toString('utf8')),{pdfSha256:m.pdfSha256,iccSha256:m.iccSha256,page:m.page,monitorIccSha256:m.monitorIccSha256});
+      return await encodeProofArtifacts(directory,report,monitorImages);
+    }
     if (comparing) {
       const report = validatePressComparisonReport(JSON.parse((await boundedFile(join(directory, 'proof', 'comparison-report.json'), 64 * 1024)).toString('utf8')), m);
       return await encodeProofArtifacts(directory, report, comparisonImages);
@@ -661,6 +698,6 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
     return await encodeProofArtifacts(directory, report, expected);
   } finally {
     try { if (directory) await rm(directory, { recursive: true, force: true }); }
-    finally { if (comparing) comparisonRunning = false; }
+    finally { if (comparing) comparisonRunning = false; if(monitoring) monitorRunning=false; }
   }
 }

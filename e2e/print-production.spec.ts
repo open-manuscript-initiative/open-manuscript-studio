@@ -674,3 +674,40 @@ test('source gamut map switches verified raster views without embedding preview 
   expect(bytes.includes(Buffer.from('"maskBase64"'))).toBe(false);
   expect(renders).toBe(1);
 });
+
+
+test('monitor proof sends ICC only on explicit generation and preserves offline import on server refusal',async({page})=>{
+  const {group}=await openPanel(page);
+  const bytes=Buffer.alloc(152);
+  bytes.writeUInt32BE(bytes.length,0);bytes.write('mntrRGB ',12,'ascii');bytes.write('XYZ ',20,'ascii');
+  bytes.write('acsp',36,'ascii');bytes.writeUInt32BE(1,128);bytes.write('wtpt',132,'ascii');
+  bytes.writeUInt32BE(144,136);bytes.writeUInt32BE(8,140);bytes.write('XYZ ',144,'ascii');
+  let requests=0;
+  await page.route('**/api/publication/render/press',async route=>{
+    const result=reply(route.request().postDataJSON().settings);
+    await route.fulfill({json:{...result,report:{...result.report,spotPlates:[]}}});
+  });
+  await page.route('**/api/publication/render/press-proof',async route=>{
+    requests++;
+    const input=route.request().postDataBuffer()!,n=input.readUInt32BE(0);
+    const metadata=JSON.parse(input.toString('utf8',4,4+n));
+    expect(metadata).toMatchObject({mode:'monitor-proof',page:1,spotCount:0,threshold:0,
+      monitorIccBytes:bytes.length,monitorIccSha256:createHash('sha256').update(bytes).digest('hex')});
+    expect(input.subarray(4+n,input.length-bytes.length)).toEqual(previewPdf());
+    expect(input.subarray(input.length-bytes.length)).toEqual(bytes);
+    await route.fulfill({status:503,json:{error:{code:'PRESS_PROOF_UNAVAILABLE'}}});
+  });
+  await group.getByRole('button',{name:'Prepare print preview',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+  await dialog.getByText('Monitor ICC proof',{exact:true}).click();
+  const panel=dialog.locator('.press-monitor-proof');
+  await panel.getByLabel('Import monitor ICC profile',{exact:true}).setInputFiles({name:'display.icc',mimeType:'application/octet-stream',buffer:bytes});
+  await expect(panel).toContainText('Profile structure accepted (calibration unverified)');
+  expect(requests).toBe(0);
+  await panel.getByRole('button',{name:'Generate monitor proof for this page (upload PDF and ICC)',exact:true}).click();
+  await expect(panel.getByRole('alert')).toContainText('Automatic proof failed or is unavailable');
+  expect(requests).toBe(1);
+  await expect(panel.getByLabel('Import monitor proof files',{exact:true})).toBeEnabled();
+  await expect(dialog.locator('canvas[data-rendered]')).toHaveAttribute('data-rendered','true');
+});
