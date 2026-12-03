@@ -58,6 +58,8 @@ export const printSettingsSchema = z.object({
   }
 });
 export type PrintSettings = z.infer<typeof printSettingsSchema>;
+// This marker describes the loaded press module, independently of the socket server.
+export const PRESS_REPORT_CAPABILITY = 'press-report/2';
 export const pressRequestSchema = z.object({ html: z.string().min(1).refine(x => Buffer.byteLength(x) <= MAX_VIVLIOSTYLE_HTML_BYTES - 32768),
   settings: printSettingsSchema }).strict();
 const MAX_PRESS_PDF = 64 * 1024 * 1024;
