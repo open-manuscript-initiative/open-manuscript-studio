@@ -1151,8 +1151,10 @@ function PublicationStyleEditorWorkspace() {
                 </label>
               ))}
               <div className="publication-style-grid">
-                <NumberField label={gridCopy[3]!} value={viewOptions.baselineGridPt} step={0.5} onChange={value => setViewOptions(current => ({ ...current, baselineGridPt: normalizeGridSpacing(value, 12, 4, 72) }))} />
-                <NumberField label={gridCopy[4]!} value={viewOptions.documentGridMm} step={0.5} onChange={value => setViewOptions(current => ({ ...current, documentGridMm: normalizeGridSpacing(value, 5, 1, 50) }))} />
+                <label><span>{gridCopy[3]}</span><input type="number" min={4} max={72} step={0.5} value={viewOptions.baselineGridPt}
+                  onChange={event => { if (event.target.value !== '') { const value = event.target.valueAsNumber; setViewOptions(current => ({ ...current, baselineGridPt: normalizeGridSpacing(value, 12, 4, 72) })); } }} /></label>
+                <label><span>{gridCopy[4]}</span><input type="number" min={1} max={50} step={0.5} value={viewOptions.documentGridMm}
+                  onChange={event => { if (event.target.value !== '') { const value = event.target.valueAsNumber; setViewOptions(current => ({ ...current, documentGridMm: normalizeGridSpacing(value, 5, 1, 50) })); } }} /></label>
               </div>
             </fieldset> : null}
             <button type="button" className="publication-view-presentation" onClick={enterPresentation}>
