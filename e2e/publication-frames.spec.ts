@@ -241,3 +241,36 @@ test('vector tools scale a selected frame and construct a polygon', async ({ pag
   await panel.getByRole('button', { name: 'Mirror outline horizontally', exact: true }).click();
   await expect(editor.locator('.omi-frame-point')).toHaveCount(5);
 });
+
+
+test('configured print ink swatch assigns the RGB selector to the shared frame style', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { clonePublicationStyleTemplate, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
+    const { defaultPrintProductionSettings } = await import('/src/model/printProduction.ts');
+    const style = clonePublicationStyleTemplate();
+    style.printProduction = { ...defaultPrintProductionSettings(), inks: [
+      { name: 'Journal ink', kind: 'spot', sourceRgb: '#123abc', cmyk: [0, 100, 50, 0], overprint: true },
+    ] };
+    localStorage.setItem(PUBLICATION_STYLE_STORAGE_KEY, JSON.stringify(style));
+  });
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  await editor.getByText('Edit shared style', { exact: true }).click();
+  await editor.getByRole('combobox', { name: 'Frame fill — Print ink swatches', exact: true }).selectOption('#123abc');
+  await expect(editor.getByLabel('Frame fill', { exact: true })).toHaveValue('#123abc');
+  await expect(editor.locator('.publication-ink-selector').filter({ hasText: 'Frame fill' }).getByText(/CMYK 0 \/ 100 \/ 50 \/ 0/)).toBeVisible();
+  const inventory = editor.locator('.publication-frame-color-inventory');
+  await inventory.getByText('Frame color inventory', { exact: true }).click();
+  await expect(inventory.getByText('#123ABC — Journal ink', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { getFrameLayout } = await import('/src/model/publicationFrames.ts');
+    return getFrameLayout(useStudioStore.getState().manuscript)?.styles[0]?.properties.fill;
+  })).toBe('#123abc');
+});
