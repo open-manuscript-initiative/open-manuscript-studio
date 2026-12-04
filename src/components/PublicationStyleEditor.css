@@ -2495,3 +2495,56 @@
 .publication-layout-checker [data-layout-severity="error"] { border-inline-start: 3px solid #b43e3e; padding-inline-start: .35rem; }
 .publication-layout-checker [data-layout-severity="warning"] { border-inline-start: 3px solid #b27919; padding-inline-start: .35rem; }
 .publication-layout-checker [data-layout-severity="info"] { border-inline-start: 3px solid #557a9b; padding-inline-start: .35rem; }
+
+
+/* DTP-02: disclosure groups share the existing publication ribbon actions.
+   Keep the compact horizontal ribbon and the wide vertical rail responsive. */
+.publication-tool-group,
+.publication-tool-group-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .15rem;
+}
+.publication-tool-group-actions[hidden] {
+  display: none;
+}
+.publication-tool-group {
+  padding-inline-end: .3rem;
+  border-inline-end: 1px solid var(--omi-border, #cbd5e1);
+}
+.publication-tool-group-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: .1rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: .2rem;
+  border: 1px solid var(--omi-border, #cbd5e1);
+  border-radius: .35rem;
+  background: var(--omi-surface, #fff);
+  color: inherit;
+  cursor: pointer;
+}
+.publication-tool-group-toggle:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+@media (min-width: 1151px) {
+  .publication-tool-group,
+  .publication-tool-group-actions {
+    flex-direction: column;
+    width: 100%;
+  }
+  .publication-tool-group {
+    padding-inline-end: 0;
+    padding-block-end: .25rem;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--omi-border, #cbd5e1);
+  }
+  .publication-tool-group-toggle {
+    width: 2.75rem;
+  }
+}
