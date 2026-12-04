@@ -1,4 +1,5 @@
 import { PublicationPageNavigator } from './PublicationPageNavigator';
+import { PublicationObjectStyles } from './PublicationObjectStyles';
 import { type PublicationPageThumbnail } from '../model/publicationPageNavigation';
 import { PublicationPointInput } from './PublicationPointInput';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
@@ -371,6 +372,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
       </div>
       {!preview ? <aside className="omi-frame-inspector" aria-label={copy.mode}>
         <PublicationFramePagePanel layout={layout} pageIndex={activePage} onChange={commit} onSelect={(index) => { setPageSelection(index); setSelectedId(''); }} />
+        <PublicationObjectStyles layout={layout} onChange={commit} />
         <label>{copy.selectFrame}<select aria-label={copy.selectFrame} value={selected?.id ?? ''} onChange={(event) => { setSelectedId(event.target.value); const frame = layout.frames.find((item) => item.id === event.target.value); if (frame) setPageSelection(frame.page); }}><option value="" disabled>{copy.selectFrame}</option>{layout.frames.map((frame) => <option key={frame.id} value={frame.id}>{frame.name}</option>)}</select></label>
         {selected && shared && effective ? <>
           <label>{layersCopy.layer}<select aria-label={layersCopy.layer} value={layerIndex} onChange={(event) => reorderLayer(Number(event.target.value))}>{Array.from({ length: pageFrames.length }, (_, index) => <option key={index} value={index}>{index + 1}</option>)}</select></label>
