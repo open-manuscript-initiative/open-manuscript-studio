@@ -221,3 +221,34 @@ test('unsubscribed user can explore every managed service without writes; scope 
  await expect(preview.locator('[data-service-state="unavailable"]')).toHaveCount(8);
  expect(writes).toBe(0);
 });
+
+test('complimentary central observation is visible only for the checked institution',async({page})=>{
+ await installMockStudioApi(page);
+ const features=['managed-editorial','assignment-reporting'];
+ const institutions=[{institutionId,name:'Synthetic Journal',planCode:null,eligible:false,features:[]},{institutionId:membershipId,name:'Synthetic Other',planCode:null,eligible:false,features:[]}];
+ let checks=0;
+ await page.route('**/api/subscriptions/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/me'))return route.fulfill({json:{mode:'advisory',centralObservationEnabled:true,personal:{plan:'personal',features:['authoring']},institutions}});
+  if(path.endsWith('/central-observation')){checks++;expect(path).toContain(institutionId);return route.fulfill({json:{status:'eligible',features,complimentaryFeatures:features}});}
+  return route.fulfill({json:{invitations:[],nextCursor:null}});
+ });
+ await signInToStudio(page);
+ await page.getByRole('button',{name:/^New OMI study/}).click();
+ await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
+ const menu=page.getByRole('dialog',{name:'Manuscript menu'});
+ await menu.getByRole('button',{name:'Account',exact:true}).click();
+ await menu.getByRole('tab',{name:/institutional/i}).click();
+ const preview=menu.getByRole('region',{name:'Explore institutional services'});
+ const select=preview.getByLabel('Institution for service status');
+ await select.selectOption(institutionId);
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ await menu.getByRole('article').filter({hasText:'Synthetic Journal'}).getByRole('button',{name:'Compare central access'}).click();
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(2);
+ await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(8);
+ await select.selectOption(membershipId);await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ await select.selectOption(institutionId);await expect(preview.locator('[data-central-complimentary]')).toHaveCount(2);
+ await menu.getByRole('button',{name:'Refresh service access'}).click();
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ expect(checks).toBe(1);
+});

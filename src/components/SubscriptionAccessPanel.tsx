@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getSubscriptionAccess, type SubscriptionAccessOverview } from '../services/centralAdminApi';
+import { getSubscriptionAccess, type SubscriptionAccessOverview, type CentralEntitlementObservation } from '../services/centralAdminApi';
 import { OwnRenewalPanel } from './InstitutionRenewalPanel';
 import { CentralEntitlementObservationPanel } from './CentralEntitlementObservationPanel';
 import { InstitutionalServicePreview } from './InstitutionalServicePreview';
@@ -15,6 +15,7 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<SubscriptionAccessOverview | null>(null);
   const [failed, setFailed] = useState(false);
+  const [observations,setObservations] = useState<Record<string,CentralEntitlementObservation | null>>({});
   useEffect(() => {
     let current = true;
     void getSubscriptionAccess().then(value => {
@@ -24,7 +25,7 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
     });
     return () => { current = false; };
   }, [revision]);
-  const refresh = () => { setData(null); setFailed(false); setRevision(value => value + 1); };
+  const refresh = () => { setObservations({}); setData(null); setFailed(false); setRevision(value => value + 1); };
   return <section className="account-institutional-settings">
     <h3>{copy.title}</h3>
     <p><strong>{copy.personal}</strong></p><p>{copy.description}</p><small>{copy.pilot}</small>
@@ -32,9 +33,9 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
     {failed ? <p role="status">{copy.error}</p> : !data ? <p role="status">{copy.loading}</p> : data.institutions.length === 0 ? <p>{copy.empty}</p> : <div className="account-institution-list">
       {data.institutions.map(item => <article className="account-institution-card" key={item.institutionId}>
         <div className="account-institution-copy"><strong>{item.name}</strong><span>{item.planCode ?? '—'} · {item.eligible ? copy.eligible : copy.inactive}</span>
-        {item.eligible && item.features.length > 0 ? <ul>{item.features.map(feature => <li key={feature}>{(copy.labels as Record<string, string>)[feature] ?? feature}</li>)}</ul> : null}{data.centralObservationEnabled ? <CentralEntitlementObservationPanel institutionId={item.institutionId} locale={locale} localEligible={item.eligible} localFeatures={item.features} /> : null}<OwnRenewalPanel item={item} locale={locale} refresh={refresh} /></div>
+        {item.eligible && item.features.length > 0 ? <ul>{item.features.map(feature => <li key={feature}>{(copy.labels as Record<string, string>)[feature] ?? feature}</li>)}</ul> : null}{data.centralObservationEnabled ? <CentralEntitlementObservationPanel institutionId={item.institutionId} locale={locale} localEligible={item.eligible} localFeatures={item.features} onObservation={result=>setObservations(current=>({...current,[item.institutionId]:result}))} /> : null}<OwnRenewalPanel item={item} locale={locale} refresh={refresh} /></div>
       </article>)}
     </div>}
-    <InstitutionalServicePreview locale={locale} data={data} failed={failed} />
+    <InstitutionalServicePreview locale={locale} data={data} failed={failed} observations={observations} />
   </section>;
 }

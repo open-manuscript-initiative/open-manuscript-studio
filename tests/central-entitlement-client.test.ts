@@ -30,7 +30,7 @@ test('strict remote response validation, never trust arbitrary feature strings',
 test('adapter sends only signed read, denies redirect and limits untrusted bodies',async()=>{
  const deps={loadKey:async()=>privateKey,now:()=>now};
  const request:typeof fetch=async (input,init)=>{
-   assert.equal(input,'http://127.0.0.1:3100/v1/entitlements/me');
+   assert.ok(input==='http://127.0.0.1:3100/v2/entitlements/me'||input==='http://127.0.0.1:3100/v1/entitlements/me');
    assert.equal(init?.method,'GET');
    assert.equal(init?.redirect,'error');
    assert.equal(init?.cache,'no-store');
@@ -38,10 +38,24 @@ test('adapter sends only signed read, denies redirect and limits untrusted bodie
    const headers=new Headers(init?.headers);
    assert.ok(headers.get('Authorization')?.startsWith('Bearer '));
    assert.equal(headers.has('Cookie'),false);
-   return Response.json(eligible);
+   return input==='http://127.0.0.1:3100/v2/entitlements/me'?new Response(null,{status:404}):Response.json(eligible);
  };
  assert.deepEqual(await queryCentralEntitlement(config,subject,{...deps,request}),{status:'eligible',features:['managed-editorial']});
  assert.deepEqual(await queryCentralEntitlement({...config,keyPath:'relative.pem'},subject,{...deps,request}),unavailable);
  for (const response of [new Response('x'.repeat(5000),{headers:{'content-type':'application/json'}}),new Response('',{status:503}),new Response('not json',{headers:{'content-type':'application/json'}})]) assert.deepEqual(await queryCentralEntitlement(config,subject,{...deps,request:async()=>response}),unavailable);
  assert.deepEqual(await queryCentralEntitlement(config,subject,{...deps,request:async()=>{throw Error('private error');}}),unavailable);
+});
+
+test('v2 validates the complimentary subset and never silently downgrades malformed responses',async()=>{
+ const v2={...eligible,version:2,complimentaryFeatures:['managed-editorial']};
+ assert.deepEqual(parseCentralEntitlement(v2),{status:'eligible',features:['managed-editorial'],complimentaryFeatures:['managed-editorial']});
+ assert.deepEqual(parseCentralEntitlement({...v2,complimentaryFeatures:[]}),{status:'eligible',features:['managed-editorial'],complimentaryFeatures:[]});
+ for(const bad of [{...v2,complimentaryFeatures:['managed-storage']},{...v2,complimentaryFeatures:['managed-editorial','managed-editorial']},{...v2,complimentaryFeatures:null},{...v2,eligible:false,features:[]},{...v2,reason:'private'}])assert.deepEqual(parseCentralEntitlement(bad),unavailable);
+ const deps={loadKey:async()=>privateKey,now:()=>now};
+ const paths:unknown[]=[];
+ assert.deepEqual(await queryCentralEntitlement(config,subject,{...deps,request:async input=>{paths.push(input);return Response.json(v2);}}),{status:'eligible',features:['managed-editorial'],complimentaryFeatures:['managed-editorial']});
+ assert.deepEqual(paths,['http://127.0.0.1:3100/v2/entitlements/me']);
+ paths.length=0;
+ assert.deepEqual(await queryCentralEntitlement(config,subject,{...deps,request:async input=>{paths.push(input);return Response.json(eligible);}}),unavailable);
+ assert.equal(paths.length,1);
 });

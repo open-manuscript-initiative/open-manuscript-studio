@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NativeEditorialDecisionPreview } from './NativeEditorialWorkflowPanel';
 import { CheckCircle, Clock, Lock, AlertCircle } from 'lucide-react';
 import { servicePreviewCatalogue, servicePreviewState, type ServicePreviewFeature, type ServicePreviewState } from '../model/servicePreview';
-import type { SubscriptionAccessOverview } from '../services/centralAdminApi';
+import type { SubscriptionAccessOverview, CentralEntitlementObservation } from '../services/centralAdminApi';
 
 type ServiceExample = { title: string; description: string; fields: readonly [string, string][]; actions: readonly string[] };
 type PreviewCopy = {
@@ -58,7 +58,7 @@ const copies: Record<string, PreviewCopy> = {
 };
 const planNames={journal:'Journal',publisher:'Publisher',institutional:'Institutional'} as const;
 
-export function InstitutionalServicePreview({locale,data,failed}:{locale:string;data:SubscriptionAccessOverview|null;failed:boolean}) {
+export function InstitutionalServicePreview({locale,data,failed,observations={}}:{locale:string;data:SubscriptionAccessOverview|null;failed:boolean;observations?:Record<string,CentralEntitlementObservation|null>}) {
  const copy=copies[locale.toLowerCase().split('-')[0] ?? 'en'] ?? copies.en!;
  const [selection,setSelection]=useState<string|null>(null);
  const institutions=data?.institutions ?? [];
@@ -66,6 +66,8 @@ export function InstitutionalServicePreview({locale,data,failed}:{locale:string;
  const selectedId=selection===null&&institutions.length===1 ? institutions[0]?.institutionId ?? '' : selection ?? '';
  const access=institutions.find(item=>item.institutionId===selectedId) ?? null;
  const phase=failed?'unavailable':data?'ready':'loading';
+ const observed=access&&data?.centralObservationEnabled?observations[access.institutionId]:null;
+ const freeCopy=({en:{free:'Central: complimentary access (advisory)',label:'Last central comparison; local status is unchanged.'},hu:{free:'Központi: díjmentes hozzáférés (tájékoztató)',label:'Legutóbbi központi összehasonlítás; a helyi állapot nem változik.'},de:{free:'Zentral: kostenloser Zugang (informativ)',label:'Letzter zentraler Vergleich; lokaler Status bleibt unverändert.'}} as Record<string,{free:string;label:string}>)[locale.toLowerCase().split('-')[0] ?? 'en'] ?? {free:'Central: complimentary access (advisory)',label:'Last central comparison; local status is unchanged.'};
  return <section className="account-service-preview" aria-label={copy.title}>
   <h4>{copy.title}</h4>
   <p>{copy.description}</p>
@@ -73,9 +75,10 @@ export function InstitutionalServicePreview({locale,data,failed}:{locale:string;
   <p className="account-service-preview-note">{copy.safety}</p>
   {servicePreviewCatalogue.map(({feature,minimumPlan})=>{
    const example=copy.services[feature],state=servicePreviewState(feature,access,phase);
+   const complimentary=observed?.status==='eligible'&&observed.complimentaryFeatures?.includes(feature)&&observed.features.includes(feature);
    const Icon=state==='active'?CheckCircle:state==='trial'||state==='upcoming'||state==='expired'?Clock:state==='unavailable'||state==='loading'?AlertCircle:Lock;
    return <details className="account-service-preview-item" key={feature} data-service-feature={feature} data-service-state={state}>
-    <summary><span className="account-service-preview-title">{example.title}<small>{copy.minimum} {planNames[minimumPlan]}</small></span><span className="account-service-preview-status"><Icon size={16} aria-hidden="true"/>{copy.states[state]}</span></summary>
+    <summary><span className="account-service-preview-title">{example.title}<small>{copy.minimum} {planNames[minimumPlan]}</small></span><span className="account-service-preview-status"><Icon size={16} aria-hidden="true"/>{copy.states[state]}</span>{complimentary?<span className="account-service-preview-complimentary" title={freeCopy.label} data-central-complimentary="true"><CheckCircle size={16} aria-hidden="true"/>{freeCopy.free}</span>:null}</summary>
     <div className="account-service-preview-body">
      <p>{example.description}</p><strong className="account-service-preview-sample">{copy.sample}</strong>
      {feature === 'managed-editorial' ? <NativeEditorialDecisionPreview locale={locale} /> : <>

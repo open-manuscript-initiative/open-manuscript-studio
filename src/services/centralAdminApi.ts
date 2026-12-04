@@ -69,7 +69,7 @@ export interface CentralAuditEvent {
 
 const NATIVE_SESSION_KEY = 'omi_native_session_token';
 
-export type CentralEntitlementObservation = { status: 'eligible' | 'not-eligible' | 'unavailable'; features: string[] };
+export type CentralEntitlementObservation = { status: 'eligible' | 'not-eligible' | 'unavailable'; features: string[]; complimentaryFeatures?: string[] };
 export function getCentralEntitlementObservation(institutionId: string): Promise<CentralEntitlementObservation> {
   return request(`/api/subscriptions/institutions/${encodeURIComponent(institutionId)}/central-observation`);
 }
