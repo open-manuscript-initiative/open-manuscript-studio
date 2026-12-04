@@ -199,6 +199,11 @@ test('unsubscribed user can explore every managed service without writes; scope 
  const preview=menu.getByRole('region',{name:'Explore institutional services'});
  await expect(preview.locator('[data-service-feature]')).toHaveCount(8);
  await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(8);
+ // React StrictMode replays mount effects in the development server used by
+ // Playwright. Measure preview interactions after access has loaded instead
+ // of assuming a production-only count for the initial mount requests.
+ const initialAccessReads=reads;
+ expect(initialAccessReads).toBeGreaterThan(0);
  const editorial=preview.locator('[data-service-feature="managed-editorial"]');
  await editorial.locator(':scope > summary').click();
  await expect(editorial).toHaveAttribute('open','');
@@ -233,7 +238,7 @@ test('unsubscribed user can explore every managed service without writes; scope 
  await expect(reporting.getByText('hu → en',{exact:true})).toBeVisible();
  await expect(reporting.getByRole('button',{name:'Export report'})).toBeDisabled();
  for(const button of await preview.getByRole('button').all())await expect(button).toBeDisabled();
- expect(writes).toBe(0);expect(reads).toBe(1);expect(editorialCalls).toBe(0);expect(pressCalls).toBe(0);expect(issueCalls).toBe(0);expect(assignmentCalls).toBe(0);
+ expect(writes).toBe(0);expect(reads).toBe(initialAccessReads);expect(editorialCalls).toBe(0);expect(pressCalls).toBe(0);expect(issueCalls).toBe(0);expect(assignmentCalls).toBe(0);
  institutions=[{institutionId,name:'Synthetic Journal',planCode:'journal',eligible:true,features:['managed-editorial','assignment-reporting'],subscriptionStatus:'trial'},{institutionId:membershipId,name:'Synthetic Publisher',planCode:'publisher',eligible:true,features:['managed-editorial','assignment-reporting','managed-prepress','publisher-workflows'],subscriptionStatus:'active'}];
  await menu.getByRole('button',{name:'Refresh service access'}).click();
  const select=preview.getByLabel('Institution for service status');
@@ -243,8 +248,10 @@ test('unsubscribed user can explore every managed service without writes; scope 
  await select.selectOption(membershipId);
  await expect(preview.locator('[data-service-state="active"]')).toHaveCount(4);
  await expect(preview.locator('[data-service-state="higher-plan"]')).toHaveCount(4);
+ expect(reads).toBe(initialAccessReads+1);
  fail=true;await menu.getByRole('button',{name:'Refresh service access'}).click();
  await expect(preview.locator('[data-service-state="unavailable"]')).toHaveCount(8);
+ expect(reads).toBe(initialAccessReads+2);
  expect(writes).toBe(0);expect(pressCalls).toBe(0);
 });
 
