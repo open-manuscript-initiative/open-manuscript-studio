@@ -351,7 +351,7 @@ function PublicationStyleEditorWorkspace() {
     () => fallbackSystemFontFamilies(collectPublicationFontFamilies(initial.style)),
   );
   const [systemFontLoadStatus, setSystemFontLoadStatus] = useState<SystemFontLoadStatus>('fallback');
-  const ribbonRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
   const editorRoot = useRef<HTMLElement>(null);
   const [checkerEnabled, setCheckerEnabled] = useState(false);
   const [layoutTarget, setLayoutTarget] = useState<PublicationLayoutIssue | null>(null);
@@ -969,7 +969,7 @@ function PublicationStyleEditorWorkspace() {
           preview-only breakpoint. It owns the reviewed PDF, abort controller,
           draft settings, and delivery state. Native mobile reader selection
           remains independent; compact web only exposes export controls. */}
-      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" ref={ribbonRef} data-publication-workspace-region={publicationWorkspaceRegions.controls}>
+      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" data-publication-workspace-region={publicationWorkspaceRegions.controls}>
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
             <PublicationToolGroup id="text" label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
@@ -1094,6 +1094,8 @@ function PublicationStyleEditorWorkspace() {
           </div>
         </div>
 
+        <div className="publication-workspace-dock" ref={dockRef} hidden={!openPanel}
+          data-publication-workspace-region={publicationWorkspaceRegions.dock}>
         {openPanel === 'thumbnails' ? (
           <div id="publication-style-ribbon-panel-thumbnails" className="publication-style-ribbon-panel publication-style-ribbon-panel--thumbnails"
             role="dialog" aria-label={sidebarCopy.thumbnails} ref={setThumbnailsTarget} />
@@ -1577,8 +1579,8 @@ function PublicationStyleEditorWorkspace() {
             onPointerDown={(event) => { if (event.button !== 0) return; resizingSidebar.current = true; event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }}
             onPointerMove={(event) => {
               if (!resizingSidebar.current) return;
-              const left = ribbonRef.current?.getBoundingClientRect().left ?? 0;
-              setSidebarWidth(normalizePublicationDockWidth(event.clientX - left - 56));
+              const right = dockRef.current?.getBoundingClientRect().right;
+              if (right !== undefined) setSidebarWidth(normalizePublicationDockWidth(right - event.clientX));
             }}
             onPointerUp={(event) => { resizingSidebar.current = false; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}
             onPointerCancel={() => { resizingSidebar.current = false; }}
@@ -1586,9 +1588,10 @@ function PublicationStyleEditorWorkspace() {
               if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
               event.preventDefault();
               setSidebarWidth((width) => event.key === 'Home' ? minSidebarWidth : event.key === 'End' ? maxSidebarWidth
-                : normalizePublicationDockWidth(width + (event.key === 'ArrowRight' ? 28 : -28)));
+                : normalizePublicationDockWidth(width + (event.key === 'ArrowLeft' ? 28 : -28)));
             }} />
         ) : null}
+        </div>
       </div> : null}
       <div className="publication-style-editor-main" data-publication-workspace-region={publicationWorkspaceRegions.canvas}>
 
