@@ -64,19 +64,30 @@ export async function prepareBundledKotlinCompiler(distribution) {
 import json, re, sys, zipfile
 from pathlib import Path
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    pattern = re.compile(r'^gradle-[^/]+/lib/kotlin-compiler-embeddable-(\\d+\\.\\d+\\.\\d+)\\.jar$')
+    pattern = re.compile(r'^gradle-[^/]+/lib/kotlin-compiler-embeddable-(\\d+\\.\\d+\\.\\d+)(-min)?\\.jar$')
     matches = [(name, pattern.match(name)) for name in archive.namelist() if pattern.match(name)]
     if len(matches) != 1:
         raise RuntimeError('Expected exactly one bundled Kotlin compiler')
     name, match = matches[0]
-    destination = Path(sys.argv[2]) / Path(name).name
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(archive.read(name))
-    print(json.dumps({'path': str(destination), 'version': match.group(1)}))
+    if match.group(2):
+        print(json.dumps({'version': match.group(1), 'minimized': True}))
+    else:
+        destination = Path(sys.argv[2]) / Path(name).name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(archive.read(name))
+        print(json.dumps({'path': str(destination), 'version': match.group(1)}))
 `, distribution, join(temporaryRoot(), 'omi-native-downloads')], { encoding: 'utf8' });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Bundled Kotlin compiler extraction failed: ${result.stderr}`);
   const compiler = JSON.parse(result.stdout);
+  // Gradle 9.9 ships a minimized compiler for its own Kotlin DSL. Its bytes
+  // are not the full Maven artifact and must never be cached under that name.
+  // null tells prepareGradle to fetch the plugin's full official compiler,
+  // including when the embedded and plugin version numbers happen to match.
+  if (compiler.minimized) {
+    console.log(`Gradle bundles minimized Kotlin ${compiler.version}; preparing the plugin compiler separately.`);
+    return null;
+  }
   await seedKotlinCompiler(compiler.path, compiler.version);
   return compiler.version;
 }

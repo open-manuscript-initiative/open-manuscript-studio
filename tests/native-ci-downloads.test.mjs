@@ -209,6 +209,42 @@ test('the exact compiler bundled with Gradle seeds its content-addressed cache',
   }
 });
 
+test('minimized Gradle compiler is never cached as the full Maven compiler', async t => {
+  const f = await fixture(t);
+  const archive = join(f.root, 'gradle.zip');
+  const prepared = spawnSync('python3', ['-c',
+    "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('gradle-9.9.2/lib/kotlin-compiler-embeddable-2.4.21-min.jar', b'Minimized Kotlin DSL compiler'); z.close()", archive]);
+  assert.equal(prepared.status, 0, prepared.stderr?.toString());
+  const previous = { GRADLE_USER_HOME: process.env.GRADLE_USER_HOME, RUNNER_TEMP: process.env.RUNNER_TEMP };
+  process.env.GRADLE_USER_HOME = f.root;
+  process.env.RUNNER_TEMP = f.root;
+  try {
+    assert.equal(await prepareBundledKotlinCompiler(archive), null);
+    assert.deepEqual(await readdir(f.root), ['gradle.zip']);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('missing or ambiguous bundled compilers fail before extraction', async t => {
+  const f = await fixture(t);
+  for (const names of [[], [
+    'gradle-9.9.2/lib/kotlin-compiler-embeddable-2.4.21.jar',
+    'gradle-9.9.2/lib/kotlin-compiler-embeddable-2.4.21-min.jar',
+  ]]) {
+    const archive = join(f.root, 'gradle.zip');
+    const prepared = spawnSync('python3', ['-c',
+      "import sys,json,zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); [z.writestr(n,b'compiler') for n in json.loads(sys.argv[2])]; z.close()",
+      archive, JSON.stringify(names)]);
+    assert.equal(prepared.status, 0, prepared.stderr?.toString());
+    await assert.rejects(prepareBundledKotlinCompiler(archive), /Expected exactly one bundled Kotlin compiler/);
+    assert.deepEqual(await readdir(f.root), ['gradle.zip']);
+  }
+});
+
 test('unreviewed Kotlin compiler versions cannot reuse pinned local dependency metadata', () => {
   assert.throws(() => verifiedKotlinCompilerPom('2.4.0'), /explicit review/);
 });
