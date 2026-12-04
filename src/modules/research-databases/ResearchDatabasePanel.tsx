@@ -5,6 +5,7 @@ import { PROVIDERS, PROVIDER_NAMES, searchResearchDatabase, type ResearchDatabas
 import '../disciplineWorkspaces.css';
 const copy = getResearchModuleCopyByLocale('research-databases-research-database-panel/copy');
 const names: Record<ModuleLocale, Record<ResearchDatabaseProvider, string>> = {
+ da:{eric:'ERIC (uddannelsesforskning)','inspire-hep':'INSPIRE-HEP (højenergifysik)',pubchem:'PubChem (kemiske forbindelser)',gbif:'GBIF (biodiversitetsforekomster)',openalex:'OpenAlex (videnskabelig litteratur)',sciencebase:'USGS ScienceBase (geovidenskabelige data)'},
  cs:{eric:'ERIC (výzkum vzdělávání)','inspire-hep':'INSPIRE-HEP (fyzika vysokých energií)',pubchem:'PubChem (chemické sloučeniny)',gbif:'GBIF (záznamy o výskytu biodiverzity)',openalex:'OpenAlex (odborná literatura)',sciencebase:'USGS ScienceBase (geovědní data)'},
  en:{eric:'ERIC (education research)','inspire-hep':'INSPIRE-HEP (high-energy physics)',pubchem:'PubChem (chemical compounds)',gbif:'GBIF (biodiversity occurrences)',openalex:'OpenAlex (scholarly literature)',sciencebase:'USGS ScienceBase (earth science data)'},
  hu:{eric:'ERIC (oktatáskutatás)','inspire-hep':'INSPIRE-HEP (nagyenergiás fizika)',pubchem:'PubChem (kémiai vegyületek)',gbif:'GBIF (biodiverzitási előfordulások)',openalex:'OpenAlex (tudományos szakirodalom)',sciencebase:'USGS ScienceBase (földtudományi adatok)'},
