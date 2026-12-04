@@ -179,7 +179,8 @@ for (const { role, commercialAdminEnabled } of [{ role: 'OWNER', commercialAdmin
 test('unsubscribed user can explore every managed service without writes; scope stays institutional', async ({page})=>{
  await installMockStudioApi(page);
  let institutions: {institutionId:string;name:string;planCode:string|null;eligible:boolean;features:string[];subscriptionStatus?:string}[]=[];
- let writes=0,reads=0,fail=false;
+ let writes=0,reads=0,fail=false,editorialCalls=0;
+ await page.route('**/api/native-editorial/**',async route=>{editorialCalls++;return route.fulfill({status:403,json:{}});});
  await page.route('**/api/subscriptions/**',async route=>{
   const req=route.request(),path=new URL(req.url()).pathname;
   if(req.method()!=='GET'){writes++;return route.fulfill({status:403,json:{}});}
@@ -198,10 +199,15 @@ test('unsubscribed user can explore every managed service without writes; scope 
  const editorial=preview.locator('[data-service-feature="managed-editorial"]');
  await editorial.locator('summary').click();
  await expect(editorial.getByText('Illustrative sample — not real institution data')).toBeVisible();
- await expect(editorial.getByRole('button',{name:'Invite reviewer'})).toBeDisabled();
+ const decision=editorial.locator('[data-service-workspace="editorial-decision"]');
+ await expect(decision).toBeVisible();
+ await expect(decision.getByText('Sample article',{exact:true})).toBeVisible();
+ await expect(decision.locator('input[type=email]')).toBeDisabled();
+ await expect(decision.locator('textarea')).toBeDisabled();
+ await expect(decision.locator('button')).not.toHaveCount(0);
  for(const item of await preview.locator('details:not([open]) summary').all())await item.click();
  for(const button of await preview.getByRole('button').all())await expect(button).toBeDisabled();
- expect(writes).toBe(0);expect(reads).toBe(1);
+ expect(writes).toBe(0);expect(reads).toBe(1);expect(editorialCalls).toBe(0);
  institutions=[{institutionId,name:'Synthetic Journal',planCode:'journal',eligible:true,features:['managed-editorial','assignment-reporting'],subscriptionStatus:'trial'},{institutionId:membershipId,name:'Synthetic Publisher',planCode:'publisher',eligible:true,features:['managed-editorial','assignment-reporting','managed-prepress','publisher-workflows'],subscriptionStatus:'active'}];
  await menu.getByRole('button',{name:'Refresh service access'}).click();
  const select=preview.getByLabel('Institution for service status');

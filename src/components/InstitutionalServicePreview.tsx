@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { NativeEditorialDecisionPreview } from './NativeEditorialWorkflowPanel';
 import { CheckCircle, Clock, Lock, AlertCircle } from 'lucide-react';
 import { servicePreviewCatalogue, servicePreviewState, type ServicePreviewFeature, type ServicePreviewState } from '../model/servicePreview';
 import type { SubscriptionAccessOverview } from '../services/centralAdminApi';
@@ -77,8 +78,10 @@ export function InstitutionalServicePreview({locale,data,failed}:{locale:string;
     <summary><span className="account-service-preview-title">{example.title}<small>{copy.minimum} {planNames[minimumPlan]}</small></span><span className="account-service-preview-status"><Icon size={16} aria-hidden="true"/>{copy.states[state]}</span></summary>
     <div className="account-service-preview-body">
      <p>{example.description}</p><strong className="account-service-preview-sample">{copy.sample}</strong>
+     {feature === 'managed-editorial' ? <NativeEditorialDecisionPreview locale={locale} /> : <>
      <dl>{example.fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
      <div className="account-service-preview-actions">{example.actions.map(action=><button type="button" className="account-identity-action" key={action} disabled>{action}</button>)}</div>
+     </>}
     </div>
    </details>;
   })}

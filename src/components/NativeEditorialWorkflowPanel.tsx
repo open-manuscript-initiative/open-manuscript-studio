@@ -319,15 +319,8 @@ export function NativeEditorialWorkflowPanel() {
             copy={copy}
             busy={busy}
             reviewerEmail={reviewerEmail}
-            setReviewerEmail={setReviewerEmail}
             editorialNote={editorialNote}
-            setEditorialNote={setEditorialNote}
-            onAssign={assignReviewer}
-            onComplete={completeReview}
-            onRevision={requestRevision}
-            onAccept={acceptSubmission}
-            onReject={rejectSubmission}
-            onOpen={openSubmittedRevision}
+            actions={{ setReviewerEmail, setEditorialNote, onAssign: assignReviewer, onComplete: completeReview, onRevision: requestRevision, onAccept: acceptSubmission, onReject: rejectSubmission, onOpen: openSubmittedRevision }}
           />
         ) : null}
       </section>
@@ -347,13 +340,13 @@ export function NativeEditorialWorkflowPanel() {
   );
 }
 
-function EditorSubmission(props: {
-  detail: NativeEditorialSubmissionDetailResponse;
-  copy: ReturnType<typeof getCopy>;
-  busy: boolean;
-  reviewerEmail: string;
+type EditorialDisplayDetail = {
+  submission: Pick<NativeEditorialSubmissionDetailResponse['submission'], 'title' | 'publicationVenueName' | 'status' | 'reviewRound' | 'author' | 'revisionId' | 'events'>;
+  reviews: NativeEditorialSubmissionDetailResponse['reviews'];
+};
+
+type EditorSubmissionActions = {
   setReviewerEmail: (value: string) => void;
-  editorialNote: string;
   setEditorialNote: (value: string) => void;
   onAssign: () => Promise<void>;
   onComplete: (id: string) => Promise<void>;
@@ -361,8 +354,19 @@ function EditorSubmission(props: {
   onAccept: () => Promise<void>;
   onReject: () => Promise<void>;
   onOpen: () => Promise<void>;
-}) {
-  const { detail, copy, busy } = props;
+};
+
+// A preview has no action callbacks and does not receive a manuscript snapshot.
+function EditorSubmission(props: {
+  detail: EditorialDisplayDetail;
+  copy: ReturnType<typeof getCopy>;
+  busy: boolean;
+  reviewerEmail: string;
+  editorialNote: string;
+} & ({ preview: true; actions?: never } | { preview?: false; actions: EditorSubmissionActions })) {
+  const { detail, copy } = props;
+  const busy = props.preview === true || props.busy;
+  const actions = props.preview === true ? undefined : props.actions;
   const { submission, reviews } = detail;
   const terminal = ['accepted', 'rejected', 'published'].includes(submission.status);
   const assignable = ['submitted', 'revision_submitted', 'in_review'].includes(submission.status);
@@ -396,14 +400,14 @@ function EditorSubmission(props: {
       <p><strong>{submission.publicationVenueName}</strong>{' · '}{copy.status}: <strong>{statusLabel(submission.status, copy)}</strong>{' · '}{copy.round} {submission.reviewRound}</p>
       <p><strong>{copy.author}:</strong> {submission.author.fullName}{' · '}{submission.author.email}</p>
       <p><small>{copy.revision}: <code>{submission.revisionId}</code></small></p>
-      <button type="button" className="studio-menu-secondary-action" disabled={busy} onClick={() => void props.onOpen()}>
+      <button type="button" className="studio-menu-secondary-action" disabled={busy} onClick={actions ? () => void actions.onOpen() : undefined}>
         <FileCheck2 size={16} aria-hidden="true" />{copy.openRevision}
       </button>
 
       {assignable ? (
         <div className="publication-profile-options">
-          <label><span>{copy.reviewerEmail}</span><input type="email" value={props.reviewerEmail} onChange={(event) => props.setReviewerEmail(event.target.value)} /></label>
-          <button type="button" className="studio-menu-secondary-action" disabled={busy || !props.reviewerEmail.trim()} onClick={() => void props.onAssign()}>
+          <label><span>{copy.reviewerEmail}</span><input type="email" value={props.reviewerEmail} disabled={props.preview === true} onChange={actions ? (event) => actions.setReviewerEmail(event.target.value) : undefined} /></label>
+          <button type="button" className="studio-menu-secondary-action" disabled={busy || !props.reviewerEmail.trim()} onClick={actions ? () => void actions.onAssign() : undefined}>
             <UserPlus size={16} aria-hidden="true" />{copy.assignReviewer}
           </button>
         </div>
@@ -417,7 +421,7 @@ function EditorSubmission(props: {
             <p>{copy.round} {review.reviewRound}{' · '}{review.status.replaceAll('_', ' ')}{review.recommendation ? ' · ' + copy.recommendation + ': ' + review.recommendation.replaceAll('_', ' ') : ''}</p>
             {review.feedback.map((feedback) => <p key={feedback.id}>{feedback.body}</p>)}
             {review.status === 'submitted' ? (
-              <button type="button" className="studio-menu-secondary-action" disabled={busy} onClick={() => void props.onComplete(review.id)}>
+              <button type="button" className="studio-menu-secondary-action" disabled={busy} onClick={actions ? () => void actions.onComplete(review.id) : undefined}>
                 <CheckCircle2 size={16} aria-hidden="true" />{copy.completeReview}
               </button>
             ) : null}
@@ -427,15 +431,15 @@ function EditorSubmission(props: {
 
       {!terminal ? (
         <div className="publication-profile-options">
-          <label><span>{copy.editorialMessage}</span><textarea value={props.editorialNote} onChange={(event) => props.setEditorialNote(event.target.value)} /></label>
+          <label><span>{copy.editorialMessage}</span><textarea value={props.editorialNote} disabled={props.preview === true} onChange={actions ? (event) => actions.setEditorialNote(event.target.value) : undefined} /></label>
           <div className="publication-profile-actions">
-            <button type="button" className="studio-menu-secondary-action" disabled={busy || !canRequestRevision || !props.editorialNote.trim()} onClick={() => void props.onRevision()}>
+            <button type="button" className="studio-menu-secondary-action" disabled={busy || !canRequestRevision || !props.editorialNote.trim()} onClick={actions ? () => void actions.onRevision() : undefined}>
               <RotateCcw size={16} aria-hidden="true" />{copy.requestRevision}
             </button>
-            <button type="button" className="studio-menu-primary-action" disabled={busy || !canAccept} onClick={() => void props.onAccept()}>
+            <button type="button" className="studio-menu-primary-action" disabled={busy || !canAccept} onClick={actions ? () => void actions.onAccept() : undefined}>
               <CheckCircle2 size={16} aria-hidden="true" />{copy.accept}
             </button>
-            <button type="button" className="studio-menu-secondary-action studio-menu-danger-action" disabled={busy} onClick={() => void props.onReject()}>
+            <button type="button" className="studio-menu-secondary-action studio-menu-danger-action" disabled={busy} onClick={actions ? () => void actions.onReject() : undefined}>
               <XCircle size={16} aria-hidden="true" />{copy.reject}
             </button>
           </div>
@@ -447,6 +451,22 @@ function EditorSubmission(props: {
       </ul></details>
     </div>
   );
+}
+
+/** The actual editor decision form, with synthetic display-only records and no live container. */
+export function NativeEditorialDecisionPreview({ locale }: { locale: string }) {
+  const language = locale.toLowerCase().split('-')[0];
+  const sample = language === 'hu'
+    ? { title: 'Mintatanulmány', venue: 'Minta folyóirat', author: 'Minta szerző', reviewer: '1. mintalektor', feedback: 'Szemléltető lektori megjegyzés.', note: 'Szemléltető szerkesztői üzenet.' }
+    : language === 'de'
+      ? { title: 'Beispielartikel', venue: 'Beispielzeitschrift', author: 'Beispielautor', reviewer: 'Beispielgutachter 1', feedback: 'Illustrative Begutachtungsnotiz.', note: 'Illustrative redaktionelle Nachricht.' }
+      : { title: 'Sample article', venue: 'Sample journal', author: 'Sample author', reviewer: 'Sample reviewer 1', feedback: 'Illustrative reviewer feedback.', note: 'Illustrative editorial message.' };
+  const time = '2026-01-01T12:00:00Z';
+  const detail: EditorialDisplayDetail = {
+    submission: { title: sample.title, publicationVenueName: sample.venue, status: 'in_review', reviewRound: 1, revisionId: 'sample-revision', author: { userId: 'sample-author', fullName: sample.author, email: 'author@example.test' }, events: [{ id: 'sample-event', type: 'submitted', actorUserId: 'sample-author', reviewRound: 1, createdAt: time }] },
+    reviews: [{ id: 'sample-review', workspaceId: 'sample-workspace', manuscriptId: 'sample-manuscript', reviewerAlias: sample.reviewer, assignmentType: 'scientific_review', reviewRound: 1, anonymityMode: 'double_blind', status: 'submitted', requiresRecommendation: true, invitedAt: time, feedback: [{ id: 'sample-feedback', visibility: 'editor', body: sample.feedback, createdAt: time, updatedAt: time }] }],
+  };
+  return <div data-service-workspace="editorial-decision"><EditorSubmission detail={detail} copy={getCopy(language ?? 'en')} busy={false} reviewerEmail="reviewer@example.test" editorialNote={sample.note} preview /></div>;
 }
 
 function statusLabel(status: NativeEditorialSubmissionSummary['status'], copy: ReturnType<typeof getCopy>): string {
