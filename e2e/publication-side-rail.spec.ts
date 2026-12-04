@@ -25,8 +25,23 @@ test('desktop publication controls occupy a vertical side rail and expand beside
   expect(canvasBefore).not.toBeNull();
   expect(collapsed!.x + collapsed!.width).toBeLessThanOrEqual(canvasBefore!.x + 2);
 
+  const textTools = rail.locator('[data-publication-tool-group="text"]');
+  const textToggle = textTools.locator('.publication-tool-group-toggle');
+  await expect(textToggle).toHaveAttribute('aria-expanded', 'true');
+  await textToggle.focus();
+  await textToggle.press('Space');
+  await expect(textToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(stylesButton).toBeHidden();
+  await expect(canvas).toBeVisible();
+  await textToggle.press('Enter');
+  await expect(stylesButton).toBeVisible();
+
   await stylesButton.click();
   await expect(stylesButton).toHaveAttribute('aria-expanded', 'true');
+  // Collapsing the tool group does not destroy its active settings panel.
+  await textToggle.click();
+  await expect(rail.locator('#publication-style-ribbon-panel-styles')).toBeVisible();
+  await textToggle.click();
   await expect(rail.locator('#publication-style-ribbon-panel-styles')).toBeVisible();
   const expanded = await rail.boundingBox();
   expect(expanded!.width).toBeGreaterThan(collapsed!.width + 150);
