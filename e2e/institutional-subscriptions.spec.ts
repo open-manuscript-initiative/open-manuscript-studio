@@ -175,3 +175,121 @@ for (const { role, commercialAdminEnabled } of [{ role: 'OWNER', commercialAdmin
     expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke', 'set-limit', 'clear-limit', 'billing-profile', 'billing-draft', 'billing-delete']);
   });
 }
+
+test('unsubscribed user can explore every managed service without writes; scope stays institutional', async ({page})=>{
+ await installMockStudioApi(page);
+ let institutions: {institutionId:string;name:string;planCode:string|null;eligible:boolean;features:string[];subscriptionStatus?:string}[]=[];
+ let writes=0,reads=0,fail=false,editorialCalls=0,pressCalls=0,assignmentCalls=0,issueCalls=0;
+ await page.route('**/api/reviews/**',async route=>{assignmentCalls++;return route.fulfill({status:403,json:{}});});
+ await page.route('**/api/publication/**',async route=>{issueCalls++;return route.fulfill({status:403,json:{}});});
+ await page.route('**/api/publication/render/press',async route=>{pressCalls++;return route.fulfill({status:403,json:{}});});
+ await page.route('**/api/native-editorial/**',async route=>{editorialCalls++;return route.fulfill({status:403,json:{}});});
+ await page.route('**/api/subscriptions/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname;
+  if(req.method()!=='GET'){writes++;return route.fulfill({status:403,json:{}});}
+  if(path.endsWith('/me')){reads++;return route.fulfill(fail?{status:503,json:{}}:{json:{mode:'advisory',personal:{plan:'personal',features:['authoring']},institutions}});}
+  return route.fulfill({json:{invitations:[],nextCursor:null}});
+ });
+ await signInToStudio(page);
+ await page.getByRole('button',{name:/^New OMI study/}).click();
+ await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
+ const menu=page.getByRole('dialog',{name:'Manuscript menu'});
+ await menu.getByRole('button',{name:'Account',exact:true}).click();
+ await menu.getByRole('tab',{name:/institutional/i}).click();
+ const preview=menu.getByRole('region',{name:'Explore institutional services'});
+ await expect(preview.locator('[data-service-feature]')).toHaveCount(8);
+ await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(8);
+ // React StrictMode replays mount effects in the development server used by
+ // Playwright. Measure preview interactions after access has loaded instead
+ // of assuming a production-only count for the initial mount requests.
+ const initialAccessReads=reads;
+ expect(initialAccessReads).toBeGreaterThan(0);
+ const editorial=preview.locator('[data-service-feature="managed-editorial"]');
+ await editorial.locator(':scope > summary').click();
+ await expect(editorial).toHaveAttribute('open','');
+ await expect(editorial.getByText('Illustrative sample — not real institution data')).toBeVisible();
+ const decision=editorial.locator('[data-service-workspace="editorial-decision"]');
+ await expect(decision).toBeVisible();
+ await expect(decision.getByText('Sample article',{exact:true})).toBeVisible();
+ await expect(decision.locator('input[type=email]')).toBeDisabled();
+ await expect(decision.locator('textarea')).toBeDisabled();
+ await expect(decision.locator('button')).not.toHaveCount(0);
+ // Only open the eight top-level service cards, not nested workflow-history details.
+ const serviceCards=preview.locator('details[data-service-feature]');
+ for(const card of await serviceCards.all()){
+  if(await card.getAttribute('open')===null)await card.locator(':scope > summary').click();
+  await expect(card).toHaveAttribute('open','');
+ }
+ const press=preview.locator('[data-service-workspace="prepress"]');
+ await expect(press).toBeVisible();
+ await expect(press.getByLabel('PDF/X target').and(press.locator('select'))).toHaveValue('pdfx-4');
+ await expect(press.getByLabel('Printing condition / ICC').and(press.locator('select'))).toHaveValue('fogra51');
+ await expect(press.getByLabel('Requested screening').and(press.locator('select'))).toHaveValue('am');
+ await expect(press.getByRole('button',{name:'Prepare print preview'})).toBeDisabled();
+ for(const field of await press.locator('input,select,button').all())await expect(field).toBeDisabled();
+ const publisher=preview.locator('[data-service-workspace="publisher"]');
+ await expect(publisher).toBeVisible();
+ await expect(publisher.getByLabel('First PDF page')).toHaveCount(2);
+ await expect(publisher.getByLabel('First PDF page').first()).toHaveValue('3');
+ for(const field of await publisher.locator('input,button').all())await expect(field).toBeDisabled();
+ const reporting=preview.locator('[data-service-workspace="assignment-reporting"]');
+ await expect(reporting).toBeVisible();
+ await expect(reporting.locator('.studio-language-preference')).toHaveCount(3);
+ await expect(reporting.getByText('hu → en',{exact:true})).toBeVisible();
+ await expect(reporting.getByRole('button',{name:'Export report'})).toBeDisabled();
+ for(const button of await preview.getByRole('button').all())await expect(button).toBeDisabled();
+ expect(writes).toBe(0);expect(reads).toBe(initialAccessReads);expect(editorialCalls).toBe(0);expect(pressCalls).toBe(0);expect(issueCalls).toBe(0);expect(assignmentCalls).toBe(0);
+ institutions=[{institutionId,name:'Synthetic Journal',planCode:'journal',eligible:true,features:['managed-editorial','assignment-reporting'],subscriptionStatus:'trial'},{institutionId:membershipId,name:'Synthetic Publisher',planCode:'publisher',eligible:true,features:['managed-editorial','assignment-reporting','managed-prepress','publisher-workflows'],subscriptionStatus:'active'}];
+ await menu.getByRole('button',{name:'Refresh service access'}).click();
+ const select=preview.getByLabel('Institution for service status');
+ await select.selectOption(institutionId);
+ await expect(preview.locator('[data-service-state="trial"]')).toHaveCount(2);
+ await expect(preview.locator('[data-service-state="higher-plan"]')).toHaveCount(6);
+ await select.selectOption(membershipId);
+ await expect(preview.locator('[data-service-state="active"]')).toHaveCount(4);
+ await expect(preview.locator('[data-service-state="higher-plan"]')).toHaveCount(4);
+ expect(reads).toBe(initialAccessReads+1);
+ fail=true;await menu.getByRole('button',{name:'Refresh service access'}).click();
+ await expect(preview.locator('[data-service-state="unavailable"]')).toHaveCount(8);
+ expect(reads).toBe(initialAccessReads+2);
+ expect(writes).toBe(0);expect(pressCalls).toBe(0);
+});
+
+test('complimentary central observation is visible only for the checked institution',async({page})=>{
+ await installMockStudioApi(page);
+ const features=['managed-editorial','assignment-reporting'];
+ const institutions=[{institutionId,name:'Synthetic Journal',planCode:null,eligible:false,features:[]},{institutionId:membershipId,name:'Synthetic Other',planCode:null,eligible:false,features:[]}];
+ let checks=0;
+ let source:'present'|'unknown'|'none'='present';
+ await page.route('**/api/subscriptions/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/me'))return route.fulfill({json:{mode:'advisory',centralObservationEnabled:true,personal:{plan:'personal',features:['authoring']},institutions}});
+  if(path.endsWith('/central-observation')){checks++;expect(path).toContain(institutionId);return route.fulfill({json:{status:'eligible',features,...(source==='unknown'?{}:{complimentaryFeatures:source==='present'?features:[]})}});}
+  return route.fulfill({json:{invitations:[],nextCursor:null}});
+ });
+ await signInToStudio(page);
+ await page.getByRole('button',{name:/^New OMI study/}).click();
+ await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
+ const menu=page.getByRole('dialog',{name:'Manuscript menu'});
+ await menu.getByRole('button',{name:'Account',exact:true}).click();
+ await menu.getByRole('tab',{name:/institutional/i}).click();
+ const preview=menu.getByRole('region',{name:'Explore institutional services'});
+ const select=preview.getByLabel('Institution for service status');
+ await select.selectOption(institutionId);
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ await menu.getByRole('article').filter({hasText:'Synthetic Journal'}).getByRole('button',{name:'Compare central access'}).click();
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(2);
+ await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(8);
+ await select.selectOption(membershipId);await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ await select.selectOption(institutionId);await expect(preview.locator('[data-central-complimentary]')).toHaveCount(2);
+ await menu.getByRole('button',{name:'Refresh service access'}).click();
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ const compare=menu.getByRole('article').filter({hasText:'Synthetic Journal'}).getByRole('button',{name:'Compare central access'});
+ source='unknown'; await compare.click();
+ await expect(menu.locator('[data-central-source="unknown"]')).toBeVisible();
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ source='none'; await compare.click();
+ await expect(menu.locator('[data-central-source="none"]')).toBeVisible();
+ await expect(preview.locator('[data-central-complimentary]')).toHaveCount(0);
+ expect(checks).toBe(3);
+});

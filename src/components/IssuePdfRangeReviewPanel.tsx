@@ -11,11 +11,7 @@ import { serializePublicationBuildManifest, publicationBuildManifestFileName } f
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import './IssuePdfRangeReviewPanel.css';
 
-const labels = {
-  hu: { title: 'Tanulmányonkénti PDF-export', help: 'Készítse el a végleges lapszám PDF-jét. Töltse le és ellenőrizze minden tanulmány első és utolsó fizikai oldalát, beleértve a jegyzeteket, képeket és hivatkozásokat. Ezek nem a nyomtatott oldalszámok.', prepare: 'Lapszám renderelése és vizsgálata', preparing: 'PDF előkészítése…', download: 'Teljes PDF letöltése ellenőrzéshez', pages: 'Fizikai oldalak száma', first: 'Első PDF-oldal', last: 'Utolsó PDF-oldal', review: 'Ellenőriztem a teljes tanulmányt', uncertain: 'Kézi ellenőrzés szükséges', proposed: 'Automatikus javaslat', extract: 'Jóváhagyott PDF-ek elkészítése', extracting: 'PDF-ek kivágása…', stale: 'A dokumentum, stílus vagy szerver megváltozott. Készítse el újra a PDF-et.', invalid: 'Minden tartomány legyen jóváhagyott, érvényes, sorrendben és átfedésmentesen.', ready: 'Az önálló PDF-ek elkészültek.', save: 'PDF letöltése' },
-  en: { title: 'Individual study PDFs', help: 'Render the final issue PDF. Download and check the first and last physical page of every study, including notes, images and references. These are not printed page labels.', prepare: 'Render and inspect issue', preparing: 'Preparing PDF…', download: 'Download full PDF for review', pages: 'Physical page count', first: 'First PDF page', last: 'Last PDF page', review: 'I checked the entire study', uncertain: 'Manual review needed', proposed: 'Suggested range', extract: 'Build approved study PDFs', extracting: 'Extracting PDFs…', stale: 'The document, style or server changed. Render the PDF again.', invalid: 'Approve every valid, ordered and non-overlapping range.', ready: 'Individual PDFs are ready.', save: 'Download PDF' },
-  de: { title: 'Einzelne Beitrags-PDFs', help: 'Erstellen Sie das endgültige PDF der Ausgabe. Laden Sie es herunter und prüfen Sie die erste und letzte physische Seite jedes Beitrags einschließlich Anmerkungen, Bildern und Literatur. Dies sind keine gedruckten Seitenzahlen.', prepare: 'Ausgabe rendern und prüfen', preparing: 'PDF wird vorbereitet…', download: 'Gesamtes PDF zur Prüfung herunterladen', pages: 'Physische Seitenzahl', first: 'Erste PDF-Seite', last: 'Letzte PDF-Seite', review: 'Gesamten Beitrag geprüft', uncertain: 'Manuelle Prüfung erforderlich', proposed: 'Vorgeschlagener Bereich', extract: 'Bestätigte Beitrags-PDFs erstellen', extracting: 'PDFs werden extrahiert…', stale: 'Dokument, Stil oder Server wurde geändert. PDF erneut erstellen.', invalid: 'Alle gültigen, geordneten und überschneidungsfreien Bereiche bestätigen.', ready: 'Einzelne PDFs sind bereit.', save: 'PDF herunterladen' },
-} as const;
+import { IssuePdfReviewFields, issuePdfReviewLabels as labels } from './IssuePdfReviewFields';
 
 export interface ApprovedIssuePdfSet {
   plan: IssuePdfRangePlan;
@@ -117,23 +113,7 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
       <p>{copy.pages}: {plan.pageCount}</p>
       <button type="button" disabled={busy !== null} onClick={() => save(plan.pdf, plan.parentBuild.output.fileName)}>{copy.download}</button>
       <button type="button" disabled={busy !== null} onClick={() => saveJson(serializePublicationBuildManifest(plan.parentBuild), publicationBuildManifestFileName(plan.parentBuild.output.fileName))}>{auditLabel}: {plan.parentBuild.output.fileName}</button>
-      <fieldset disabled={busy !== null}>
-        {plan.proposals.map((proposal, index) => {
-          const row = rows[index];
-          if (!row) return null;
-          return <article key={proposal.rootSectionId} className="issue-pdf-review-row">
-            <strong>{index + 1}. {proposal.title}</strong>
-            <small>{proposal.problem ? copy.uncertain : copy.proposed}</small>
-            <div className="issue-pdf-review-fields">
-              <label>{copy.first}<input type="number" inputMode="numeric" min={1} max={plan.pageCount} step={1}
-                value={row.first} onChange={event => edit(row.rootSectionId, 'first', event.target.value)} /></label>
-              <label>{copy.last}<input type="number" inputMode="numeric" min={1} max={plan.pageCount} step={1}
-                value={row.last} onChange={event => edit(row.rootSectionId, 'last', event.target.value)} /></label>
-            </div>
-            <label><input type="checkbox" checked={row.reviewed} onChange={event => confirm(row.rootSectionId, event.target.checked)} /> {copy.review}</label>
-          </article>;
-        })}
-      </fieldset>
+      <IssuePdfReviewFields mode="live" copy={copy} pageCount={plan.pageCount} proposals={plan.proposals} rows={rows} disabled={busy !== null} edit={edit} confirm={confirm}/>
       {!valid ? <p>{copy.invalid}</p> : null}
       <button type="button" disabled={!valid || busy !== null} onClick={() => void extract()}>{busy === 'extract' ? copy.extracting : copy.extract}</button>
       {outputs.length ? <div role="status"><p>{copy.ready}</p>{outputs.map((output, index) =>

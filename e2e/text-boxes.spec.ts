@@ -10,6 +10,8 @@ for (const width of [1440, 393]) {
     await installMockStudioApi(page);
     await signInToStudio(page);
     await page.getByRole("button", { name: /^New OMI study/ }).click();
+    // Wait for the newly created manuscript editor before importing fixture modules.
+    await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
     await page.evaluate(async () => {
       const { useStudioStore } = await import("/src/app/useStudioStore.ts");
       const { createImageBlock, createTextBoxBlock } =

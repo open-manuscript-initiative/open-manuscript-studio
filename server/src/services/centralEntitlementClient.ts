@@ -7,7 +7,7 @@ const allowedFeatures: ReadonlySet<string> = new Set(planFeatures.institutional)
 const uuid = (value: unknown): value is string => typeof value === 'string' && value.length === 36 && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 export interface CentralEntitlementConfig { origin: string; deploymentId?: string | undefined; keyPath?: string | undefined }
 export interface CentralEntitlementSubject { subjectId: string; institutionId: string }
-export interface CentralEntitlementResult { status: 'eligible' | 'not-eligible' | 'unavailable'; features: string[] }
+export interface CentralEntitlementResult { status: 'eligible' | 'not-eligible' | 'unavailable'; features: string[]; complimentaryFeatures?: string[] }
 const unavailable = (): CentralEntitlementResult => ({ status: 'unavailable', features: [] });
 
 export function centralEntitlementEndpoint(origin: string): string {
@@ -26,9 +26,14 @@ export function signCentralEntitlementToken(deploymentId: string, subject: Centr
 export function parseCentralEntitlement(value: unknown): CentralEntitlementResult {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return unavailable();
   const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== 4 || row.version !== 1 || row.mode !== 'advisory' || typeof row.eligible !== 'boolean' || !Array.isArray(row.features)) return unavailable();
+  if (!((row.version === 1 && Object.keys(row).length === 4) || (row.version === 2 && Object.keys(row).length === 5)) || row.mode !== 'advisory' || typeof row.eligible !== 'boolean' || !Array.isArray(row.features)) return unavailable();
   const features: unknown[] = row.features;
   if (features.length > allowedFeatures.size || !features.every((f): f is string => typeof f === 'string' && allowedFeatures.has(f)) || new Set(features).size !== features.length || row.eligible !== (features.length > 0)) return unavailable();
+  if (row.version === 2) {
+    const free: unknown = row.complimentaryFeatures;
+    if (!Array.isArray(free) || free.length > features.length || !free.every((f): f is string => typeof f === 'string' && features.includes(f)) || new Set(free).size !== free.length) return unavailable();
+    return { status: row.eligible ? 'eligible' : 'not-eligible', features, complimentaryFeatures: free };
+  }
   return { status: row.eligible ? 'eligible' : 'not-eligible', features };
 }
 async function boundedJson(response: Response): Promise<unknown> {
@@ -58,11 +63,22 @@ export async function queryCentralEntitlement(config: CentralEntitlementConfig, 
     const loadKey = dependencies.loadKey ?? (async (path: string) => createPrivateKey(await readFile(path)));
     const key = await loadKey(config.keyPath);
     const token = signCentralEntitlementToken(config.deploymentId, subject, key, dependencies.now?.() ?? new Date());
-    const response = await (dependencies.request ?? fetch)(endpoint, { method: 'GET', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(2000) });
+    const request = dependencies.request ?? fetch;
+    const init: RequestInit = { method: 'GET', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(2000) };
+    // Same signed read scope, shared total deadline. Downgrade only for an absent version.
+    let response = await request(endpoint.replace('/v1/', '/v2/'), init);
+    let version = 2;
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
+      version = 1;
+      response = await request(endpoint, init);
+    }
     if (response.status !== 200 || !response.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
       await response.body?.cancel().catch(() => undefined);
       return unavailable();
     }
-    return parseCentralEntitlement(await boundedJson(response));
+    const payload = await boundedJson(response);
+    if (!payload || typeof payload !== 'object' || (payload as Record<string, unknown>).version !== version) return unavailable();
+    return parseCentralEntitlement(payload);
   } catch { return unavailable(); }
 }
