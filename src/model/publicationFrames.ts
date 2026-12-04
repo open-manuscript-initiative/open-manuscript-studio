@@ -79,6 +79,45 @@ export function getFrameLayout(manuscript: OmiManuscript): PublicationFrameLayou
 export function frameStyle(layout: PublicationFrameLayout, frame: PublicationFrame): FrameTextStyle {
   return { ...layout.styles.find((style) => style.id === frame.styleId)!.properties, ...frame.overrides };
 }
+/** Count references once for the shared object-style management interface. */
+export function frameStyleUsage(layout: PublicationFrameLayout): ReadonlyMap<string, number> {
+  const counts = new Map(layout.styles.map(style => [style.id, 0]));
+  for (const frame of layout.frames) counts.set(frame.styleId, (counts.get(frame.styleId) ?? 0) + 1);
+  return counts;
+}
+
+/** Duplicate the definition, not the frames or their local overrides. */
+export function duplicateFrameStyle(layout: PublicationFrameLayout, sourceId: string, id: string, name: string): PublicationFrameLayout {
+  const source = layout.styles.find(style => style.id === sourceId);
+  if (!source || !name.trim() || name.length > 200) throw new Error('Invalid frame style.');
+  const next = { ...layout, styles: [...layout.styles, { id, name: name.trim(), properties: { ...source.properties } }] };
+  validateFrameLayout(next);
+  return next;
+}
+
+/** Preserve every affected frame's effective appearance when replacing a
+ * shared style. Only differences from the replacement become local overrides. */
+export function replaceAndRemoveFrameStyle(layout: PublicationFrameLayout, id: string, replacementId: string): PublicationFrameLayout {
+  const replacement = layout.styles.find(style => style.id === replacementId);
+  if (id === replacementId || !replacement || !layout.styles.some(style => style.id === id)) throw new Error('Invalid replacement frame style.');
+  const next = { ...layout, styles: layout.styles.filter(style => style.id !== id),
+    frames: layout.frames.map(frame => {
+      if (frame.styleId !== id) return frame;
+      const effective = frameStyle(layout, frame);
+      // Optional properties need explicit removal when the replacement defines
+      // them. Retain the old effective undefined value in memory; use an
+      // equivalent empty language or disabled hyphenation only when appropriate.
+      // Refuse the ambiguous case rather than silently changing text behavior.
+      for (const key of ['language', 'hyphenation'] as const) {
+        if (effective[key] === undefined && replacement.properties[key] !== undefined) throw new Error('Replacement defines an optional property absent from the source.');
+      }
+      const overrides = Object.fromEntries(Object.entries(effective).filter(([key, value]) => value !== replacement.properties[key as keyof FrameTextStyle])) as Partial<FrameTextStyle>;
+      return { ...frame, styleId: replacementId, overrides: Object.keys(overrides).length ? overrides : undefined };
+    }) };
+  validateFrameLayout(next);
+  return next;
+}
+
 export function frameChain(layout: PublicationFrameLayout, startId: string): PublicationFrame[] {
   const chain: PublicationFrame[] = []; const seen = new Set<string>();
   let frame = layout.frames.find((item) => item.id === startId);
