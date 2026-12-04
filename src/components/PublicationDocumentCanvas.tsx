@@ -3,7 +3,7 @@ import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { createPortal } from 'react-dom';
-import { placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumbnailBoundaries, type PublicationBodyPageThumbnail } from '../model/publicationPageNavigation';
+import { assignPublicationThumbnailStyle, placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumbnailBoundaries, type PublicationBodyPageThumbnail } from '../model/publicationPageNavigation';
 import { getStudyRootSectionId, partitionManuscriptStudies } from '../model/sectionStructure';
 import { stageMoveSectionToSibling } from '../app/sectionActions';
 import { arrangePublicationSheets, publicationFirstPageNumber, createPublicationVisiblePageIndex, groupPublicationItemsByKey, type PublicationSheetPosition } from '../model/publicationSpreads';
@@ -1360,7 +1360,16 @@ export function PublicationDocumentCanvas({
   const pageNavigator = useMemo(() => viewMode === 'print' ? (
     <PublicationPageNavigator pages={navigationPages}
       styles={[{ id: 'default', name: style.name }, ...pageCollection.styles]} selected={selectedThumbnail} help="body"
-      onSelect={selectThumbnail} onMove={moveThumbnail}
+      onSelect={selectThumbnail} onMove={moveThumbnail} facingPages={facingPages}
+      onApplyStyle={!previewOnly && !presentation && onStyleChange ? (index, styleId) => {
+        const target = navigationPages[index];
+        if (!target) return false;
+        try {
+          const next = assignPublicationThumbnailStyle(pageCollection, target, styleId);
+          if (next !== pageCollection) onStyleChange({ ...style, pageStyles: next });
+          return true;
+        } catch { return false; }
+      } : undefined}
       onInsert={(index, side, styleId) => {
         const target = navigationPages[index]; if (!target) return;
         const id = crypto.randomUUID();
@@ -1375,7 +1384,7 @@ export function PublicationDocumentCanvas({
         if (id) onStyleChange?.({ ...style, pageStyles: { ...pageCollection, insertions: pageCollection.insertions?.filter((item) => item.id !== id) } });
         setSelectedThumbnailId(navigationPages[Math.max(0, index - 1)]?.id ?? '');
       }} />
-  ) : null, [viewMode, navigationPages, style, pageCollection, selectedThumbnail, selectThumbnail, moveThumbnail, onStyleChange]);
+  ) : null, [viewMode, navigationPages, style, pageCollection, selectedThumbnail, selectThumbnail, moveThumbnail, onStyleChange, facingPages, previewOnly, presentation]);
   return (
     <PublicationPreviewContext.Provider value={previewOnly || presentation}>
     <section
