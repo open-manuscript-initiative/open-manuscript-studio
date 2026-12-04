@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { collectPublicationResources } from '../src/model/publicationResources.ts';
+import { createTestManuscript } from './testManuscriptFixture.ts';
+import { createAssetMetadata } from '../src/model/assets.ts';
+import { createImageBlock } from '../src/model/visualBlocks.ts';
+import { createPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/model/publicationMatter.ts';
 import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
 import { PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
@@ -1079,4 +1084,34 @@ test('DTP-11 validates Unicode scalar input and curated typography characters', 
   const codes = publicationCharacterGroups.flatMap(group => [...group.codes] as number[]);
   assert.equal(new Set(codes).size, codes.length);
   for (const code of codes) assert.equal(publicationUnicodeCharacter(publicationCodePointLabel(code)), String.fromCodePoint(code));
+});
+
+
+test('DTP-12 resource inventory finds nested and disabled matter assets and stored links without mutation', async () => {
+  const manuscript = createTestManuscript();
+  const asset = await createAssetMetadata(new Uint8Array([1, 2, 3]), { id: 'asset-one', fileName: 'figure.png', mediaType: 'image/png' });
+  const unused = { ...asset, id: 'unused' };
+  manuscript.assets = [asset, unused];
+  const linkedText = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'Example', marks: [{ type: 'omiLink', attrs: { href: 'https://example.org/' } }] },
+  ] }] });
+  manuscript.sections[0]!.blocks[0]!.content = linkedText;
+  manuscript.sections[0]!.children = [{ id: 'nested', title: 'Nested', blocks: [
+    createImageBlock({ assetId: asset.id, src: '', alt: 'Figure', mediaType: 'image/png' }, 'image-one'),
+    createImageBlock({ assetId: 'missing', src: '', alt: 'Missing', mediaType: 'image/png' }, 'image-missing'),
+    { id: 'linked', type: 'paragraph', content: linkedText },
+  ] }];
+  const matter = createPublicationMatter(manuscript);
+  matter.pages[0]!.image = { assetId: asset.id, alt: 'Cover', fit: 'contain' };
+  manuscript.extensions = { [PUBLICATION_MATTER_EXTENSION]: matter };
+  const before = structuredClone(manuscript);
+  const inventory = collectPublicationResources(manuscript);
+  assert.equal(inventory.assets.find(item => item.id === asset.id)?.locations.length, 2);
+  assert.equal(inventory.assets.find(item => item.id === 'unused')?.locations.length, 0);
+  assert.equal(inventory.assets.find(item => item.id === 'missing')?.asset, undefined);
+  assert.equal(inventory.visuals.length, 2);
+  assert.equal(inventory.links.length, 1);
+  assert.equal(inventory.links[0]?.locations.length, 2);
+  assert.deepEqual(manuscript, before);
+  assert.equal(publicationPanelAvailable('resources', true), false);
 });
