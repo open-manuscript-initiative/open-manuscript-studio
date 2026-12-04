@@ -4,7 +4,7 @@
  */
 export const publicationPanelIds = [
   'styles', 'paragraphStyles', 'tableStyles', 'pageStyles', 'page', 'margins',
-  'typography', 'proofing', 'export', 'thumbnails', 'units', 'view',
+  'typography', 'proofing', 'export', 'thumbnails', 'units', 'view', 'resources',
 ] as const;
 export type PublicationWorkspacePanel = (typeof publicationPanelIds)[number];
 
