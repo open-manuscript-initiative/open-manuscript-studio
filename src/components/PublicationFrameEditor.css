@@ -130,3 +130,15 @@
   linear-gradient(to right, transparent calc(50% - .5px), rgba(37,99,235,.35) 50%, transparent calc(50% + .5px)),
   linear-gradient(to bottom, transparent calc(50% - .5px), rgba(37,99,235,.35) 50%, transparent calc(50% + .5px)); }
 @media print { .omi-frame-alignment-guides, .omi-frame-margin-guide { display: none !important; } }
+
+
+/* DTP-08: the displayed stack is front-to-back, with independent edit aids. */
+.publication-frame-layers { min-width: 0; border-block-end: 1px solid var(--border-color,#cbd5e1); padding-block-end: .4rem; }
+.publication-frame-layer-list { display: grid; gap: .2rem; max-height: 15rem; overflow: auto; margin-block: .4rem; }
+.publication-frame-layer-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: .2rem; align-items: center; }
+.publication-frame-layer-row button { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: .3rem; }
+.publication-frame-layer-row button:first-child { text-align: start; }
+.publication-frame-layer-row button[aria-pressed=true] { border-color: var(--omi-editor-accent,#286e68); background: var(--omi-editor-accent-soft,#e0f0ef); color: #233d40; }
+.publication-frame-layer-row button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.publication-frame-direct-controls { display: flex; flex-direction: column; gap: .5rem; min-width: 0; padding: 0; margin: 0; border: 0; }
+.publication-frame-direct-controls:disabled { opacity: .7; }
