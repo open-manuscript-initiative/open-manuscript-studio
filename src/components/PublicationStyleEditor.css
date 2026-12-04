@@ -2608,3 +2608,122 @@
     display: none;
   }
 }
+
+
+/* DTP-04: compact selection-bound formatting above the three-region workspace. */
+.publication-context-formatting {
+  flex: 0 0 auto;
+  min-width: 0;
+  position: relative;
+  color: var(--omi-editor-text, #334155);
+  background: var(--omi-editor-surface, var(--omi-surface, #fff));
+  border-block: 1px solid var(--omi-border, #cbd5e1);
+}
+.publication-context-formatting-row,
+.publication-context-formatting-modes,
+.publication-formatting-quick,
+.publication-formatting-quick .omi-rich-text-command-grid,
+.publication-formatting-quick .omi-direct-format-fields {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+}
+.publication-context-formatting-row {
+  min-width: 0;
+  min-height: 2.4rem;
+  padding: .2rem .35rem;
+}
+.publication-context-formatting-modes {
+  flex: 0 0 auto;
+  padding-inline-end: .3rem;
+  border-inline-end: 1px solid var(--omi-border, #cbd5e1);
+}
+.publication-context-formatting-scroll {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.publication-formatting-quick {
+  width: max-content;
+  min-height: 2.1rem;
+}
+.publication-formatting-quick .omi-direct-format-fields {
+  flex: 0 0 auto;
+}
+.publication-formatting-quick .omi-direct-format-field,
+.publication-formatting-quick .omi-direct-format-field label {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: .2rem;
+  white-space: nowrap;
+}
+.publication-formatting-quick .omi-direct-format-field label span {
+  font-size: .68rem;
+}
+.publication-formatting-quick input,
+.publication-formatting-quick select {
+  max-width: 7rem;
+  min-width: 0;
+  width: 4.5rem;
+  font: inherit;
+  color: inherit;
+  background: var(--omi-editor-surface, #fff);
+  border: 1px solid var(--omi-border, #cbd5e1);
+  border-radius: .25rem;
+  min-height: 1.65rem;
+}
+.publication-formatting-quick input[type="text"],
+.publication-formatting-quick input[type="text"] + select {
+  width: 7rem;
+}
+.publication-context-formatting-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 1.85rem;
+  min-height: 1.85rem;
+  padding: .2rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--omi-border, #cbd5e1);
+  border-radius: .3rem;
+}
+.publication-context-formatting-row button[aria-pressed="true"] {
+  background: var(--omi-editor-accent-soft, #e0f0ef);
+  color: var(--omi-editor-accent, #286e68);
+}
+.publication-context-formatting-row button:focus-visible {
+  outline: 2px solid var(--omi-editor-accent, #286e68);
+  outline-offset: -2px;
+}
+.publication-context-formatting-row button:disabled {
+  opacity: .5;
+}
+.publication-context-formatting-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: .75rem;
+}
+.publication-context-formatting-details {
+  position: absolute;
+  z-index: 100;
+  inset-block-start: 100%;
+  inset-inline-end: .35rem;
+  max-width: calc(100% - .7rem);
+  border: 1px solid var(--omi-border, #cbd5e1);
+  background: var(--omi-editor-surface, #fff);
+  border-radius: .35rem;
+  box-shadow: 0 .4rem 1rem #0002;
+}
+.publication-context-formatting-details > .omi-direct-formatting {
+  width: min(30rem, calc(100vw - 3rem));
+  max-width: 100%;
+  max-height: 40dvh;
+  overflow: auto;
+}
+@media print {
+  .publication-context-formatting { display: none; }
+}
