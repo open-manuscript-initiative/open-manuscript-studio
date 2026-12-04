@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { frameColorInventory, frameInkColorPatch, matchingFrameInk } from '../src/model/publicationFrameColors.ts';
+import { defaultPrintProductionSettings, validatePrintProductionSettings, cmykScreenPreview, type PrintInk } from '../src/model/printProduction.ts';
 import { regularFramePolygon, scalePublicationFrame, rotatePublicationFrame, mirrorFrameOutline } from '../src/model/publicationFrameTransforms.ts';
 import {
   createFrameLayout, duplicateFrameStyle, frameStyleUsage, replaceAndRemoveFrameStyle, DEFAULT_FRAME_STYLE, FRAME_LAYOUT_EXTENSION, flowFrameStories, frameLineIntervals,
@@ -354,4 +356,27 @@ test('DTP-09 regular polygon and outline mirroring use the existing export geome
     assert.deepEqual(next.stories, layout.stories);
   }
   for (const sides of [2, 129, 3.5, NaN]) assert.throws(() => regularFramePolygon(sides));
+});
+
+
+test('DTP-10 ink swatches assign exact source RGB and inventory effective frame properties', () => {
+  const ink: PrintInk = { name: 'Journal ink', kind: 'spot', sourceRgb: '#123ABC', cmyk: [0, 100, 50, 0], overprint: true };
+  const settings = { ...defaultPrintProductionSettings(), inks: [ink] };
+  validatePrintProductionSettings(settings);
+  assert.equal(matchingFrameInk('#123abc', settings.inks), ink);
+  assert.notEqual(cmykScreenPreview(ink.cmyk), ink.sourceRgb.toLowerCase());
+  assert.equal(matchingFrameInk(cmykScreenPreview(ink.cmyk), settings.inks), undefined);
+  assert.deepEqual(frameInkColorPatch('fill', ink), { fill: '#123abc' });
+  assert.throws(() => frameInkColorPatch('stroke', { ...ink, sourceRgb: 'red' }));
+  const layout = fixture();
+  layout.styles[0]!.properties.fill = ink.sourceRgb;
+  layout.frames[1]!.overrides = { fill: '#ffffff', stroke: '#123abc' };
+  const before = structuredClone(layout);
+  const inventory = frameColorInventory(layout, settings.inks);
+  assert.deepEqual(inventory.find(entry => entry.rgb === '#123abc'), { rgb: '#123abc', color: 0, fill: 1, stroke: 1, ink });
+  assert.equal(inventory.find(entry => entry.rgb === '#ffffff')?.fill, 1);
+  assert.equal(inventory.reduce((sum, entry) => sum + entry.color + entry.fill + entry.stroke, 0), layout.frames.length * 3);
+  assert.deepEqual(layout, before);
+  validateFrameLayout(layout);
+  assert.equal(frameColorInventory(layout, []).find(entry => entry.rgb === '#123abc')?.ink, undefined);
 });
