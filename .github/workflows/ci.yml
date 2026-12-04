@@ -57,7 +57,7 @@ jobs:
 
       - name: Track inherited Linux glib advisory (issue 271)
         run: |
-          node --test tests/tauri-glib-risk.test.mjs
+          node --test tests/tauri-glib-risk.test.mjs tests/tauri-dependency-alignment.test.mjs
           node scripts/check-tauri-glib-risk.mjs
 
       - name: Verify release version identity and publication boundaries
