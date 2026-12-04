@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
-test('desktop publication controls occupy a vertical side rail and expand beside the canvas', async ({ page }) => {
+test('desktop publication controls stay on the left and settings dock on the right', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page);
   await signInToStudio(page);
@@ -14,12 +14,16 @@ test('desktop publication controls occupy a vertical side rail and expand beside
   const workspace = editor.locator('.publication-style-editor-shell');
   const rail = editor.locator('.publication-style-ribbon');
   const canvas = editor.locator('.publication-document-canvas');
+  const toolRail = rail.locator('.publication-style-ribbon-row');
+  const dock = rail.locator('.publication-workspace-dock');
   const stylesButton = rail.locator('.publication-style-ribbon-menu-button').first();
 
   await expect(workspace).toHaveClass(/publication-style-editor-shell--with-ribbon/);
-  await expect(rail).toHaveCSS('display', 'grid');
+  await expect(rail).toHaveCSS('display', 'contents');
+  await expect(toolRail).toBeVisible();
+  await expect(dock).toBeHidden();
   await expect(canvas).toBeVisible();
-  const collapsed = await rail.boundingBox();
+  const collapsed = await toolRail.boundingBox();
   const canvasBefore = await canvas.boundingBox();
   expect(collapsed).not.toBeNull();
   expect(canvasBefore).not.toBeNull();
@@ -43,14 +47,18 @@ test('desktop publication controls occupy a vertical side rail and expand beside
   await expect(rail.locator('#publication-style-ribbon-panel-styles')).toBeVisible();
   await textToggle.click();
   await expect(rail.locator('#publication-style-ribbon-panel-styles')).toBeVisible();
-  const expanded = await rail.boundingBox();
-  expect(expanded!.width).toBeGreaterThan(collapsed!.width + 150);
+  const expanded = await dock.boundingBox();
+  const canvasWithDock = await canvas.boundingBox();
+  expect(expanded!.width).toBeGreaterThan(150);
+  expect(canvasWithDock!.x + canvasWithDock!.width).toBeLessThanOrEqual(expanded!.x + 2);
+  expect(Math.abs((await toolRail.boundingBox())!.width - collapsed!.width)).toBeLessThan(3);
   await expect(canvas).toBeVisible();
 
   await stylesButton.click();
   await expect(stylesButton).toHaveAttribute('aria-expanded', 'false');
   await expect(rail.locator('#publication-style-ribbon-panel-styles')).toHaveCount(0);
-  const collapsedAgain = await rail.boundingBox();
+  await expect(dock).toBeHidden();
+  const collapsedAgain = await toolRail.boundingBox();
   expect(Math.abs(collapsedAgain!.width - collapsed!.width)).toBeLessThan(3);
 
   // Only an explicit toggle or opening another rail item closes the side panel.
@@ -69,10 +77,12 @@ test('desktop publication controls occupy a vertical side rail and expand beside
   await expect(thumbnailsButton).toHaveAttribute('aria-expanded', 'true');
 
   const separator = rail.getByRole('separator', { name: 'Sidebar width' });
-  const oldWidth = (await rail.boundingBox())!.width;
+  const oldWidth = (await dock.boundingBox())!.width;
   await separator.focus();
+  await separator.press('ArrowLeft');
+  expect((await dock.boundingBox())!.width).toBeGreaterThan(oldWidth + 20);
   await separator.press('ArrowRight');
-  expect((await rail.boundingBox())!.width).toBeGreaterThan(oldWidth + 20);
+  expect(Math.abs((await dock.boundingBox())!.width - oldWidth)).toBeLessThan(3);
 
   await stylesButton.click();
   await expect(thumbnailsPanel).toHaveCount(0);
@@ -81,6 +91,6 @@ test('desktop publication controls occupy a vertical side rail and expand beside
   await expect(rail.locator('#publication-style-ribbon-panel-styles')).toHaveCount(0);
 
   await page.setViewportSize({ width: 900, height: 900 });
-  await expect(rail).not.toHaveCSS('display', 'grid');
+  await expect(rail).not.toHaveCSS('display', 'contents');
   await expect(canvas).toBeVisible();
 });
