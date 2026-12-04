@@ -180,3 +180,37 @@ test('object style manager duplicates and safely replaces a shared definition', 
   await expect(selection.locator('option')).toHaveCount(count);
   await expect(selection).toHaveValue(original);
 });
+
+
+test('page object stack hides and locks only editing, leaving frame model intact', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  const row = editor.locator('[data-layer-frame-id]').first();
+  await expect(row).toBeVisible();
+  const id = await row.getAttribute('data-layer-frame-id');
+  const object = editor.locator(`[data-frame-id="${id}"]`);
+  const model = () => page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    return JSON.stringify(useStudioStore.getState().manuscript.extensions);
+  });
+  const before = await model();
+  await row.getByRole('button', { name: /^Hide in editor:/ }).click();
+  await expect(object).toHaveAttribute('data-editor-hidden', 'true');
+  await expect(object).toBeHidden();
+  await row.getByRole('button', { name: /^Show in editor:/ }).click();
+  await expect(object).toBeVisible();
+  await row.getByRole('button', { name: /^Lock direct editing:/ }).click();
+  await expect(object).toHaveAttribute('data-editor-locked', 'true');
+  await expect(editor.locator(`[data-frame-selection-id="${id}"]`)).toHaveCount(0);
+  await expect(editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true })).toBeDisabled();
+  await expect(editor.getByRole('button', { name: 'Delete frame', exact: true })).toBeDisabled();
+  await row.getByRole('button', { name: /^Unlock direct editing:/ }).click();
+  await expect(editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true })).toBeEnabled();
+  expect(await model()).toBe(before);
+});
