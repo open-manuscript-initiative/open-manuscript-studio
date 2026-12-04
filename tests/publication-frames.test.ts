@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  createFrameLayout, DEFAULT_FRAME_STYLE, FRAME_LAYOUT_EXTENSION, flowFrameStories, frameLineIntervals,
+  createFrameLayout, duplicateFrameStyle, frameStyleUsage, replaceAndRemoveFrameStyle, DEFAULT_FRAME_STYLE, FRAME_LAYOUT_EXTENSION, flowFrameStories, frameLineIntervals,
   frameStyle, frameDisplayText, getFrameLayout, linkFrames, RECTANGLE_POINTS, removeFrame, reorderFrameLayer, unlinkFrames, validateFrameLayout,
   type PublicationFrame, type PublicationFrameLayout,
 } from '../src/model/publicationFrames.ts';
@@ -285,4 +285,30 @@ test('frame image DPI follows contain geometry, nonuniform scaling and conservat
   assert.equal(collectFrameImageIssues(layout,measured,200,new Set(['source']),copy)[0]?.code,'image-unmeasured');
   assert.equal(collectFrameImageIssues(layout,new Map([['source',{status:'missing'}]]),null,new Set(),copy)[0]?.code,'image-source-missing');
   assert.equal(collectFrameImageIssues(layout,new Map([['source',{status:'vector'}]]),200,new Set(),copy).length,0);
+});
+
+
+test('object style duplication and replacement preserve frame appearance, content and identity', () => {
+  const original = linkFrames(fixture(), 'a', 'b');
+  const layout = duplicateFrameStyle(original, 'frame-style-default', 'alternate', 'Alternate');
+  layout.styles[1]!.properties.color = '#aabbcc';
+  layout.styles[1]!.properties.fontSizePt = 12;
+  layout.frames[1]!.overrides = { color: '#112233' };
+  const before = structuredClone(layout);
+  assert.deepEqual([...frameStyleUsage(layout)], [['frame-style-default', 2], ['alternate', 0]]);
+  const next = replaceAndRemoveFrameStyle(layout, 'frame-style-default', 'alternate');
+  assert.equal(next.styles.length, 1);
+  assert.deepEqual(next.frames.map(frame => frameStyle(next, frame)), before.frames.map(frame => frameStyle(before, frame)));
+  assert.deepEqual(next.stories, before.stories);
+  assert.deepEqual(next.frames.map(({ styleId: _style, overrides: _overrides, ...frame }) => frame), before.frames.map(({ styleId: _style, overrides: _overrides, ...frame }) => frame));
+  assert.deepEqual(layout, before);
+  validateFrameLayout(next);
+  const manuscript = createVersionedTestManuscript();
+  manuscript.extensions = { [FRAME_LAYOUT_EXTENSION]: next };
+  assert.deepEqual(getFrameLayout(parseOmiJson(serializeOmiJson(manuscript)))?.frames.map(frame => frame.styleId), ['alternate', 'alternate']);
+  assert.throws(() => duplicateFrameStyle(layout, 'missing', 'x', 'X'));
+  assert.throws(() => duplicateFrameStyle(layout, 'alternate', 'alternate', 'Duplicate ID'));
+  assert.throws(() => replaceAndRemoveFrameStyle(layout, 'alternate', 'alternate'));
+  layout.styles[1]!.properties.hyphenation = true;
+  assert.throws(() => replaceAndRemoveFrameStyle(layout, 'frame-style-default', 'alternate'));
 });
