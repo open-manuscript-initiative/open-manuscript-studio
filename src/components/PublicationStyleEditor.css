@@ -2548,3 +2548,63 @@
     width: 2.75rem;
   }
 }
+
+
+/* DTP-03: on wide screens the same panel subtree occupies its own right
+   grid track. On smaller screens the existing ribbon overlay is retained. */
+.publication-workspace-dock {
+  display: contents;
+}
+.publication-workspace-dock[hidden] {
+  display: none;
+}
+@media (min-width: 1151px) {
+  .publication-style-editor-shell--with-ribbon {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open {
+    grid-template-columns: 3.5rem minmax(0, 1fr) min(var(--omi-publication-panel-width, 260px), 43vw);
+  }
+  .publication-style-editor-shell--with-ribbon > .publication-style-ribbon {
+    display: contents;
+  }
+  .publication-style-editor-shell--with-ribbon .publication-style-ribbon-row {
+    grid-column: 1;
+    grid-row: 1;
+    background: var(--omi-surface, #f8fafc);
+    border-inline-end: 1px solid var(--omi-border, #cbd5e1);
+    min-width: 0;
+  }
+  .publication-style-editor-shell--with-ribbon > .publication-style-editor-main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .publication-style-editor-shell--with-ribbon .publication-workspace-dock:not([hidden]) {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+    min-height: 0;
+    padding-left: .45rem;
+    background: var(--omi-surface, #fff);
+    border-left: 1px solid var(--omi-border, #cbd5e1);
+    overflow: hidden;
+  }
+  .publication-workspace-dock > .publication-style-ribbon-panel {
+    flex: 1 1 auto;
+    border-left: 0;
+    min-height: 0;
+    box-sizing: border-box;
+  }
+  .publication-workspace-dock > .publication-style-side-resizer {
+    inset: 0 auto 0 0;
+  }
+}
+@media print {
+  .publication-style-editor-shell--with-ribbon > .publication-style-ribbon {
+    display: none;
+  }
+}
