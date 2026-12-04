@@ -13,6 +13,7 @@ export const publicationWorkspaceRegions = {
   controls: 'controls',
   canvas: 'canvas',
   inspector: 'inspector',
+  dock: 'dock',
 } as const;
 
 export const PUBLICATION_DOCK_WIDTH = { min: 194, max: 680, default: 260 } as const;
