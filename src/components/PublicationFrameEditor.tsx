@@ -1,6 +1,8 @@
 import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { PublicationObjectStyles } from './PublicationObjectStyles';
 import { PublicationFrameTransforms } from './PublicationFrameTransforms';
+import { PublicationInkSwatches, PublicationFrameColorInventory } from './PublicationInkSwatches';
+import type { PrintInk } from '../model/printProduction';
 import { PublicationFrameLayers, type FrameEditingFlags, type FrameEditingFlagsById } from './PublicationFrameLayers';
 import { type PublicationPageThumbnail } from '../model/publicationPageNavigation';
 import { PublicationPointInput } from './PublicationPointInput';
@@ -36,6 +38,7 @@ import type { OmiBlock, OmiVisualBlockData, OmiImageBlockData } from '../types/o
 import './PublicationFrameEditor.css';
 
 type Copy = ReturnType<typeof getPublicationFramesCopy>;
+const NO_PRINT_INKS: readonly PrintInk[] = [];
 interface Drag {
   kind: 'move' | 'resize' | 'point' | 'graphic-move' | 'graphic-resize'; point?: number; frame: PublicationFrame; graphic?: FrameGraphicTransform;
   layout: PublicationFrameLayout; x: number; y: number; pixelsPerMm: number;
@@ -135,6 +138,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
     return () => { cancelled = true; clearTimeout(timer); };
   }, [preflightEnabled, imageSources, manuscript.id]);
   const minDpi = publicationStyle.printProduction?.preflightProfile?.minImageAxisDpi ?? null;
+  const printInks = publicationStyle.printProduction?.inks ?? NO_PRINT_INKS;
   const reportIssues = useRef(onLayoutIssues); reportIssues.current = onLayoutIssues;
   useEffect(() => {
     const issues = collectFrameLayoutIssues(layout, flow, sourceIds, {
@@ -388,6 +392,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
       {!preview ? <aside className="omi-frame-inspector" aria-label={copy.mode}>
         <PublicationFramePagePanel layout={layout} pageIndex={activePage} onChange={commit} onSelect={(index) => { setPageSelection(index); setSelectedId(''); }} />
         <PublicationObjectStyles layout={layout} onChange={commit} />
+        <PublicationFrameColorInventory layout={layout} inks={printInks} />
         <PublicationFrameLayers frames={pageFrames} selectedId={selected?.id} flags={editingFlags} onSelect={setSelectedId} onToggle={toggleEditingFlag} />
         <label>{copy.selectFrame}<select aria-label={copy.selectFrame} value={selected?.id ?? ''} onChange={(event) => { setSelectedId(event.target.value); const frame = layout.frames.find((item) => item.id === event.target.value); if (frame) setPageSelection(frame.page); }}><option value="" disabled>{copy.selectFrame}</option>{layout.frames.map((frame) => <option key={frame.id} value={frame.id}>{frame.name}</option>)}</select></label>
         {selected && shared && effective ? <fieldset className="publication-frame-direct-controls" disabled={selectedLocked}>
@@ -406,9 +411,9 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
           {selected.shape === 'polygon' ? <details open><summary>{copy.points}</summary>{selected.points.map((point, index) => <div className="omi-frame-point-fields" key={index}><NumberInput label={`X ${index + 1} (%)`} value={point.x} min={0} max={100} onChange={(x) => updateFrame({ points: selected.points.map((p, i) => i === index ? { ...p, x } : p) })} /><NumberInput label={`Y ${index + 1} (%)`} value={point.y} min={0} max={100} onChange={(y) => updateFrame({ points: selected.points.map((p, i) => i === index ? { ...p, y } : p) })} /><button type="button" disabled={selected.points.length <= 3} onClick={() => updateFrame({ points: selected.points.filter((_, i) => i !== index) })}>{copy.removePoint}</button></div>)}<button type="button" disabled={selected.points.length >= 128} onClick={() => { const a = selected.points.at(-1)!, b = selected.points[0]!; updateFrame({ points: [...selected.points, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }] }); }}>{copy.addPoint}</button></details> : null}
           <label>{copy.style}<select aria-label={copy.style} value={selected.styleId} onChange={(event) => updateFrame({ styleId: event.target.value })}>{layout.styles.map((style) => <option value={style.id} key={style.id}>{style.name}</option>)}</select></label>
           <button type="button" onClick={() => { const id = crypto.randomUUID(); const next = { ...layout, styles: [...layout.styles, { id, name: `${copy.style} ${layout.styles.length + 1}`, properties: { ...effective } }], frames: layout.frames.map((frame) => frame.id === selected.id ? { ...frame, styleId: id, overrides: undefined } : frame) }; commit(next); }}>{copy.newStyle}</button>
-          <details><summary>{copy.editShared}</summary><label>{copy.styleName}<input value={shared.name} onChange={(event) => commit({ ...layout, styles: layout.styles.map((style) => style.id === shared.id ? { ...style, name: event.target.value } : style) })} /></label><StyleFields copy={copy} value={shared.properties} onChange={(patch) => changeStyle(patch, false)} /></details>
+          <details><summary>{copy.editShared}</summary><label>{copy.styleName}<input value={shared.name} onChange={(event) => commit({ ...layout, styles: layout.styles.map((style) => style.id === shared.id ? { ...style, name: event.target.value } : style) })} /></label><StyleFields copy={copy} value={shared.properties} inks={printInks} onChange={(patch) => changeStyle(patch, false)} /></details>
           <label className="omi-frame-checkbox"><input type="checkbox" checked={!!selected.overrides} onChange={(event) => updateFrame({ overrides: event.target.checked ? {} : undefined })} />{copy.local}</label>
-          {selected.overrides ? <StyleFields copy={copy} value={effective} onChange={(patch) => changeStyle(patch, true)} /> : null}
+          {selected.overrides ? <StyleFields copy={copy} value={effective} inks={printInks} onChange={(patch) => changeStyle(patch, true)} /> : null}
           {selected.kind === 'text' && story ? <>
             <label>{copy.text}<textarea ref={storyInput} rows={7} value={story.text} onChange={(event) => commit({ ...layout, stories: layout.stories.map((item) => item.id === story.id ? updateFrameStoryText(item, event.target.value) : item) })} /></label>
             <label className="omi-frame-checkbox"><input type="checkbox" checked={story.autoContinue ?? story.id === layout.autoFlowStoryId} onChange={(event) => commit({ ...layout, stories: layout.stories.map((item) => item.id === story.id ? { ...item, autoContinue: event.target.checked } : item) })} />{paginationCopy.autoContinue}</label>
@@ -446,7 +451,7 @@ function NumberInput({ label, value, min, max, onChange }: { label: string; valu
   if (label.endsWith('(mm)')) return <MatterNumber label={label} value={value} min={min} max={max} disabled={false} unit={unit} commitOnChange onCommit={onChange} />;
   return <label>{label}<input type="number" step="0.1" min={min} max={max} value={Math.round(value * 100) / 100} onChange={(event) => { const next = event.target.valueAsNumber; if (Number.isFinite(next)) onChange(clamp(next, min, max)); }} /></label>;
 }
-function StyleFields({ copy, value, onChange }: { copy: Copy; value: FrameTextStyle; onChange: (patch: Partial<FrameTextStyle>) => void }) {
+function StyleFields({ copy, value, inks, onChange }: { copy: Copy; value: FrameTextStyle; inks: readonly PrintInk[]; onChange: (patch: Partial<FrameTextStyle>) => void }) {
   return <div className="omi-frame-style-fields">
     <label>{copy.font}<input value={value.fontFamily} onChange={(event) => onChange({ fontFamily: event.target.value || 'serif' })} /></label>
     <PublicationPointInput label={copy.size} min={1} max={300} value={value.fontSizePt} onChange={(fontSizePt) => onChange({ fontSizePt })} />
@@ -457,7 +462,7 @@ function StyleFields({ copy, value, onChange }: { copy: Copy; value: FrameTextSt
     <label>{copy.language}<input key={value.language ?? ''} defaultValue={value.language ?? ''} placeholder={copy.documentLanguage} maxLength={85} onBlur={(event) => { const language = event.target.value.trim(); if (!language || /^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(language)) onChange({ language }); else event.target.value = value.language ?? ''; }} /></label>
     <label className="omi-frame-checkbox"><input type="checkbox" checked={value.fontWeight === 700} onChange={(event) => onChange({ fontWeight: event.target.checked ? 700 : 400 })} />{copy.weight}</label>
     <label className="omi-frame-checkbox"><input type="checkbox" checked={value.fontStyle === 'italic'} onChange={(event) => onChange({ fontStyle: event.target.checked ? 'italic' : 'normal' })} />{copy.italic}</label>
-    {(['color', 'fill', 'stroke'] as const).map((key) => <label key={key}>{copy[key]}<input type="color" value={value[key]} onChange={(event) => onChange({ [key]: event.target.value })} /></label>)}
+    {(['color', 'fill', 'stroke'] as const).map((key) => <Fragment key={key}><label>{copy[key]}<input type="color" value={value[key]} onChange={(event) => onChange({ [key]: event.target.value })} /></label><PublicationInkSwatches channel={key} rgb={value[key]} inks={inks} label={copy[key]} onChange={onChange} /></Fragment>)}
     <NumberInput label={copy.strokeWidth} min={0} max={10} value={value.strokeWidthMm} onChange={(strokeWidthMm) => onChange({ strokeWidthMm })} />
   </div>;
 }
