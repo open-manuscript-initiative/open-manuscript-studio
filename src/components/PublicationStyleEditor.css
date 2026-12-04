@@ -2727,3 +2727,42 @@
 @media print {
   .publication-context-formatting { display: none; }
 }
+
+
+/* DTP-05: physical editing overlays, never part of export styles or content. */
+.publication-document-grid-aid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.publication-document-grid-aid--document {
+  background-image: linear-gradient(to right, #527e9c35 1px, transparent 1px),
+    linear-gradient(to bottom, #527e9c35 1px, transparent 1px);
+}
+.publication-document-grid-aid--baseline {
+  background-image: linear-gradient(to bottom, #288d8160 1px, transparent 1px);
+}
+.publication-document-vertical-ruler {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1.65rem;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  color: #475569;
+  background-image: linear-gradient(to bottom, #64748b 1px, transparent 1px);
+  background-repeat: repeat-y;
+  border-inline-end: 1px solid #94a3b8;
+  background-color: #edf2f7e6;
+  font: 9px/1 system-ui, sans-serif;
+}
+.publication-document-vertical-ruler > span {
+  position: absolute;
+  right: 3px;
+  margin-top: 2px;
+}
+@media print {
+  .publication-document-grid-aid,
+  .publication-document-vertical-ruler { display: none !important; }
+}
