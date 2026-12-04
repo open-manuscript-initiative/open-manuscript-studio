@@ -2824,3 +2824,15 @@
 .publication-character-custom { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem; padding-block: .35rem; }
 .publication-character-custom label { display: flex; flex-direction: column; gap: .2rem; font-size: .75rem; }
 .publication-character-custom input { width: 8rem; color: inherit; background: transparent; border: 1px solid var(--omi-border,#cbd5e1); padding: .3rem; }
+
+
+/* DTP-12: read-only resource index, scoped to the publication dock. */
+.publication-resources-panel { display: grid; gap: .4rem; min-width: 0; }
+.publication-resource-tabs { display: flex; flex-wrap: wrap; gap: .25rem; }
+.publication-resources-panel button { border: 1px solid var(--omi-border,#cbd5e1); border-radius: .25rem; background: transparent; color: inherit; padding: .3rem; font: inherit; cursor: pointer; }
+.publication-resources-panel button[aria-pressed=true] { border-color: var(--omi-editor-accent,#286e68); background: var(--omi-editor-accent-soft,#e0f0ef); }
+.publication-resources-panel label { display: grid; gap: .2rem; }
+.publication-resources-panel input { min-width: 0; max-width: 100%; }
+.publication-resources-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.publication-resources-panel li { display: grid; gap: .25rem; overflow-wrap: anywhere; border-block-end: 1px solid var(--omi-border,#cbd5e1); padding-block: .35rem; }
+.publication-resource-location { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; padding: .2rem 0; }
