@@ -200,7 +200,8 @@ test('unsubscribed user can explore every managed service without writes; scope 
  await expect(preview.locator('[data-service-feature]')).toHaveCount(8);
  await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(8);
  const editorial=preview.locator('[data-service-feature="managed-editorial"]');
- await editorial.locator('summary').click();
+ await editorial.locator(':scope > summary').click();
+ await expect(editorial).toHaveAttribute('open','');
  await expect(editorial.getByText('Illustrative sample — not real institution data')).toBeVisible();
  const decision=editorial.locator('[data-service-workspace="editorial-decision"]');
  await expect(decision).toBeVisible();
@@ -208,7 +209,12 @@ test('unsubscribed user can explore every managed service without writes; scope 
  await expect(decision.locator('input[type=email]')).toBeDisabled();
  await expect(decision.locator('textarea')).toBeDisabled();
  await expect(decision.locator('button')).not.toHaveCount(0);
- for(const item of await preview.locator('details:not([open]) summary').all())await item.click();
+ // Only open the eight top-level service cards, not nested workflow-history details.
+ const serviceCards=preview.locator('details[data-service-feature]');
+ for(const card of await serviceCards.all()){
+  if(await card.getAttribute('open')===null)await card.locator(':scope > summary').click();
+  await expect(card).toHaveAttribute('open','');
+ }
  const press=preview.locator('[data-service-workspace="prepress"]');
  await expect(press).toBeVisible();
  await expect(press.getByLabel('PDF/X target')).toHaveValue('pdfx-4');
