@@ -217,9 +217,9 @@ test('unsubscribed user can explore every managed service without writes; scope 
  }
  const press=preview.locator('[data-service-workspace="prepress"]');
  await expect(press).toBeVisible();
- await expect(press.getByLabel('PDF/X target')).toHaveValue('pdfx-4');
- await expect(press.getByLabel('Printing condition / ICC')).toHaveValue('fogra51');
- await expect(press.getByLabel('Requested screening')).toHaveValue('am');
+ await expect(press.getByLabel('PDF/X target').and(press.locator('select'))).toHaveValue('pdfx-4');
+ await expect(press.getByLabel('Printing condition / ICC').and(press.locator('select'))).toHaveValue('fogra51');
+ await expect(press.getByLabel('Requested screening').and(press.locator('select'))).toHaveValue('am');
  await expect(press.getByRole('button',{name:'Prepare print preview'})).toBeDisabled();
  for(const field of await press.locator('input,select,button').all())await expect(field).toBeDisabled();
  const publisher=preview.locator('[data-service-workspace="publisher"]');
