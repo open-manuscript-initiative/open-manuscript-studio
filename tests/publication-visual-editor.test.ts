@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
 import { PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
@@ -1065,4 +1066,17 @@ test('DTP-05 grid preferences are optional and physically bounded', () => {
   assert.match(documentCanvas, /gridOptions\.documentGridMm \* PIXELS_PER_MM \* scale/);
   assert.match(documentCanvas, /!previewOnly && !presentation && showRuler && gridOptions\?\.showVerticalRuler/);
   assert.match(editorStyles, /@media print \{\s*\.publication-document-grid-aid,\s*\.publication-document-vertical-ruler \{ display: none !important; \}/);
+});
+
+
+test('DTP-11 validates Unicode scalar input and curated typography characters', () => {
+  for (const [input, expected] of [['U+2014', '—'], ['202f', '\u202f'], ['1F600', '😀'], ['003C', '<'], ['03A9', 'Ω'], ['00a0', '\u00a0']]) {
+    assert.equal(publicationUnicodeCharacter(input!), expected);
+  }
+  for (const input of ['', 'U+', '110000', 'D800', 'DFFF', '0000', '000A', '202E', '200B', 'E000', 'FFFF', '2028', '<script>', '0x2014']) {
+    assert.equal(publicationUnicodeCharacter(input), undefined);
+  }
+  const codes = publicationCharacterGroups.flatMap(group => [...group.codes] as number[]);
+  assert.equal(new Set(codes).size, codes.length);
+  for (const code of codes) assert.equal(publicationUnicodeCharacter(publicationCodePointLabel(code)), String.fromCodePoint(code));
 });
