@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {servicePreviewCatalogue,servicePreviewState} from '../src/model/servicePreview.ts';
+import {servicePreviewCatalogue,servicePreviewState,complimentaryObservationState} from '../src/model/servicePreview.ts';
 import {planFeatures} from '../server/src/services/subscriptionPolicy.ts';
 
 test('preview catalogue contains every managed service and the actual minimum plan',()=>{
@@ -26,4 +26,16 @@ test('selected institution entitlement is advisory; distinguish trial, expiry an
  assert.equal(servicePreviewState('managed-editorial',{eligible:false,features:[],notice:{status:'expired'}},'ready'),'expired');
  assert.equal(servicePreviewState('managed-editorial',{eligible:false,features:[],notice:{status:'upcoming'}},'ready'),'upcoming');
  assert.equal(servicePreviewState('managed-editorial',journal,'unavailable'),'unavailable');
+});
+
+test('complimentary source is unknown on v1, not equivalent to empty v2; unavailable never claims a grant',()=>{
+ const features=['managed-editorial'];
+ assert.equal(complimentaryObservationState(null),'unavailable');
+ assert.equal(complimentaryObservationState({status:'unavailable',features:[],complimentaryFeatures:[] }),'unavailable');
+ assert.equal(complimentaryObservationState({status:'eligible',features}),'unknown');
+ assert.equal(complimentaryObservationState({status:'not-eligible',features:[]}),'unknown');
+ assert.equal(complimentaryObservationState({status:'eligible',features,complimentaryFeatures:[]}),'none');
+ assert.equal(complimentaryObservationState({status:'not-eligible',features:[],complimentaryFeatures:[]}),'none');
+ assert.equal(complimentaryObservationState({status:'eligible',features,complimentaryFeatures:['managed-storage']}),'none');
+ assert.equal(complimentaryObservationState({status:'eligible',features,complimentaryFeatures:features}),'present');
 });

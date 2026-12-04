@@ -15,7 +15,7 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<SubscriptionAccessOverview | null>(null);
   const [failed, setFailed] = useState(false);
-  const [observations,setObservations] = useState<Record<string,CentralEntitlementObservation | null>>({});
+  const [observationBatch,setObservationBatch] = useState<{revision:number; results:Record<string,CentralEntitlementObservation | null>}>({revision:0,results:{}});
   useEffect(() => {
     let current = true;
     void getSubscriptionAccess().then(value => {
@@ -25,7 +25,7 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
     });
     return () => { current = false; };
   }, [revision]);
-  const refresh = () => { setObservations({}); setData(null); setFailed(false); setRevision(value => value + 1); };
+  const refresh = () => { setObservationBatch(current=>({revision:current.revision+1,results:{}})); setData(null); setFailed(false); setRevision(value => value + 1); };
   return <section className="account-institutional-settings">
     <h3>{copy.title}</h3>
     <p><strong>{copy.personal}</strong></p><p>{copy.description}</p><small>{copy.pilot}</small>
@@ -33,9 +33,9 @@ export function SubscriptionAccessPanel({ locale }: { locale: string }) {
     {failed ? <p role="status">{copy.error}</p> : !data ? <p role="status">{copy.loading}</p> : data.institutions.length === 0 ? <p>{copy.empty}</p> : <div className="account-institution-list">
       {data.institutions.map(item => <article className="account-institution-card" key={item.institutionId}>
         <div className="account-institution-copy"><strong>{item.name}</strong><span>{item.planCode ?? '—'} · {item.eligible ? copy.eligible : copy.inactive}</span>
-        {item.eligible && item.features.length > 0 ? <ul>{item.features.map(feature => <li key={feature}>{(copy.labels as Record<string, string>)[feature] ?? feature}</li>)}</ul> : null}{data.centralObservationEnabled ? <CentralEntitlementObservationPanel institutionId={item.institutionId} locale={locale} localEligible={item.eligible} localFeatures={item.features} onObservation={result=>setObservations(current=>({...current,[item.institutionId]:result}))} /> : null}<OwnRenewalPanel item={item} locale={locale} refresh={refresh} /></div>
+        {item.eligible && item.features.length > 0 ? <ul>{item.features.map(feature => <li key={feature}>{(copy.labels as Record<string, string>)[feature] ?? feature}</li>)}</ul> : null}{data.centralObservationEnabled ? <CentralEntitlementObservationPanel key={revision} institutionId={item.institutionId} locale={locale} localEligible={item.eligible} localFeatures={item.features} onObservation={result=>setObservationBatch(current=>current.revision===revision?{...current,results:{...current.results,[item.institutionId]:result}}:current)} /> : null}<OwnRenewalPanel item={item} locale={locale} refresh={refresh} /></div>
       </article>)}
     </div>}
-    <InstitutionalServicePreview locale={locale} data={data} failed={failed} observations={observations} />
+    <InstitutionalServicePreview locale={locale} data={data} failed={failed} observations={observationBatch.revision===revision?observationBatch.results:{}} />
   </section>;
 }

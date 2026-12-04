@@ -28,3 +28,10 @@ export function servicePreviewState(feature: ServicePreviewFeature, access: Serv
   if (!access.features.includes(feature)) return 'higher-plan';
   return access.subscriptionStatus === 'trial' ? 'trial' : 'active';
 }
+
+/** Distinguish missing v1 metadata from a confirmed empty v2 subset. Not an authorization decision. */
+export function complimentaryObservationState(observation: {status: 'eligible' | 'not-eligible' | 'unavailable'; features: readonly string[]; complimentaryFeatures?: readonly string[]} | null): 'unavailable' | 'unknown' | 'none' | 'present' {
+  if (!observation || observation.status === 'unavailable') return 'unavailable';
+  if (!Array.isArray(observation.complimentaryFeatures)) return 'unknown';
+  return observation.status === 'eligible' && observation.complimentaryFeatures.some(feature => observation.features.includes(feature)) ? 'present' : 'none';
+}

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { complimentaryObservationState } from '../model/servicePreview';
 import { getCentralEntitlementObservation, type CentralEntitlementObservation } from '../services/centralAdminApi';
 const translations = {
  en: { check:'Compare central access', checking:'Checking central access…', note:'Advisory comparison only; local access is unchanged.', unavailable:'Central service unavailable', eligible:'Central: eligible', denied:'Central: not eligible', match:'Matches local service access', differs:'Differs from local service access' },
@@ -11,7 +12,13 @@ export function CentralEntitlementObservationPanel({ institutionId, locale, loca
  const [busy,setBusy] = useState(false);
  const live = useRef(false);
  useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
- const freeLabel = ({en:'Complimentary institutional access',hu:'Díjmentes intézményi hozzáférés',de:'Kostenloser institutioneller Zugang'} as Record<string,string>)[locale.toLowerCase().split('-')[0] ?? 'en'] ?? 'Complimentary institutional access';
+ const sourceCopy = ({
+   en:{present:'Complimentary institutional access',none:'No active complimentary features reported',unknown:'Complimentary access source unknown (v1 server)'},
+   hu:{present:'Díjmentes intézményi hozzáférés',none:'Nincs jelzett aktív díjmentes szolgáltatás',unknown:'A díjmentes hozzáférés forrása ismeretlen (v1 szerver)'},
+   de:{present:'Kostenloser institutioneller Zugang',none:'Keine aktiven kostenlosen Dienste gemeldet',unknown:'Quelle des kostenlosen Zugangs unbekannt (v1-Server)'},
+ } as const);
+ const sourceLabels = sourceCopy[locale.toLowerCase().split('-')[0] as keyof typeof sourceCopy] ?? sourceCopy.en;
+ const sourceState = complimentaryObservationState(result);
  async function check() {
    if (busy) return;
    setBusy(true); setResult(null); onObservation?.(null);
@@ -27,7 +34,7 @@ export function CentralEntitlementObservationPanel({ institutionId, locale, loca
  return <section>
    <small>{copy.note}</small>
    <button type="button" className="account-identity-action" disabled={busy} onClick={() => void check()}>{busy ? copy.checking : copy.check}</button>
-   {result?.status==='eligible' && result.complimentaryFeatures?.length ? <p><strong>{freeLabel}</strong></p> : null}
+   {sourceState !== 'unavailable' ? <p data-central-source={sourceState}><strong>{sourceLabels[sourceState]}</strong></p> : null}
    {result ? <p role="status">{result.status === 'unavailable' ? copy.unavailable : (result.status === 'eligible' ? copy.eligible : copy.denied) + ' · ' + (matches ? copy.match : copy.differs)}</p> : null}
  </section>;
 }
