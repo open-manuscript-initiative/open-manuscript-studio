@@ -5,6 +5,9 @@ import { PROVIDERS, PROVIDER_NAMES, searchResearchDatabase, type ResearchDatabas
 import '../disciplineWorkspaces.css';
 const copy = getResearchModuleCopyByLocale('research-databases-research-database-panel/copy');
 const names: Record<ModuleLocale, Record<ResearchDatabaseProvider, string>> = {
+ el:{eric:'ERIC (εκπαιδευτική έρευνα)','inspire-hep':'INSPIRE-HEP (φυσική υψηλών ενεργειών)',pubchem:'PubChem (χημικές ενώσεις)',gbif:'GBIF (καταγραφές βιοποικιλότητας)',openalex:'OpenAlex (επιστημονική βιβλιογραφία)',sciencebase:'USGS ScienceBase (γεωεπιστημονικά δεδομένα)'},
+ da:{eric:'ERIC (uddannelsesforskning)','inspire-hep':'INSPIRE-HEP (højenergifysik)',pubchem:'PubChem (kemiske forbindelser)',gbif:'GBIF (biodiversitetsforekomster)',openalex:'OpenAlex (videnskabelig litteratur)',sciencebase:'USGS ScienceBase (geovidenskabelige data)'},
+ cs:{eric:'ERIC (výzkum vzdělávání)','inspire-hep':'INSPIRE-HEP (fyzika vysokých energií)',pubchem:'PubChem (chemické sloučeniny)',gbif:'GBIF (záznamy o výskytu biodiverzity)',openalex:'OpenAlex (odborná literatura)',sciencebase:'USGS ScienceBase (geovědní data)'},
  en:{eric:'ERIC (education research)','inspire-hep':'INSPIRE-HEP (high-energy physics)',pubchem:'PubChem (chemical compounds)',gbif:'GBIF (biodiversity occurrences)',openalex:'OpenAlex (scholarly literature)',sciencebase:'USGS ScienceBase (earth science data)'},
  hu:{eric:'ERIC (oktatáskutatás)','inspire-hep':'INSPIRE-HEP (nagyenergiás fizika)',pubchem:'PubChem (kémiai vegyületek)',gbif:'GBIF (biodiverzitási előfordulások)',openalex:'OpenAlex (tudományos szakirodalom)',sciencebase:'USGS ScienceBase (földtudományi adatok)'},
  de:{eric:'ERIC (Bildungsforschung)','inspire-hep':'INSPIRE-HEP (Hochenergiephysik)',pubchem:'PubChem (chemische Verbindungen)',gbif:'GBIF (Biodiversitätsnachweise)',openalex:'OpenAlex (wissenschaftliche Literatur)',sciencebase:'USGS ScienceBase (geowissenschaftliche Daten)'},
