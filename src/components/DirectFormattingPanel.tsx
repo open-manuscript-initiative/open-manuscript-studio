@@ -1,7 +1,7 @@
 import { normalizeListAttribute } from '../model/directListFormatting';
 import { normalizeSourceStyle, sourceStyleBundle } from '../model/sourceWordStyles';
 import type { Editor } from '@tiptap/core';
-import { EyeOff, Unlink, RotateCcw, PaintBucket, Square, ArrowRightToLine, Plus, Trash2, AlignLeft, AlignCenter, AlignRight, AlignJustify, IndentIncrease, IndentDecrease, List, ListOrdered, Pilcrow, Baseline, CaseUpper, Highlighter, LetterText, Palette, RemoveFormatting, Strikethrough, Type, Underline } from 'lucide-react';
+import { Bold, Italic, Superscript, Subscript, EyeOff, Unlink, RotateCcw, PaintBucket, Square, ArrowRightToLine, Plus, Trash2, AlignLeft, AlignCenter, AlignRight, AlignJustify, IndentIncrease, IndentDecrease, List, ListOrdered, Pilcrow, Baseline, CaseUpper, Highlighter, LetterText, Palette, RemoveFormatting, Strikethrough, Type, Underline } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { PUBLICATION_FONT_SIZE_PRESETS } from './PublicationPointInput';
 import { fallbackSystemFontFamilies, queryInstalledSystemFonts, supportsLocalFontAccess } from '../services/systemFonts';
@@ -222,7 +222,7 @@ function ligatureLabel(value: string, l: Labels): string {
   if (value === 'all') return l[7]!;
   return ['standard','contextual','historical','discretional'].flatMap((part,i)=>value.toLowerCase().includes(part)?[l[i+3]!]:[]).join(' + ');
 }
-export function DirectFormattingPanel({ editor, locale }: { editor: Editor; locale: SupportedLocale }) {
+export function DirectFormattingPanel({ editor, locale, compact = false }: { editor: Editor; locale: SupportedLocale; compact?: boolean }) {
   const l = labels(locale);
   const advanced = ADVANCED_CHARACTER_LABELS[locale] ?? ADVANCED_CHARACTER_LABELS.en!;
   const copy = getRichTextCopy(locale);
@@ -255,6 +255,32 @@ export function DirectFormattingPanel({ editor, locale }: { editor: Editor; loca
     const active = editor.isActive(name);
     return <button type="button" key={name} title={label} aria-label={label} aria-pressed={state.mixed ? 'mixed' : active} className={active ? 'is-active' : ''} onMouseDown={e => e.preventDefault()} onClick={() => applyMark(editor, name, active ? null : { value: true })}>{icon}</button>;
   };
+  if (compact) return <div className="publication-formatting-quick" aria-label={l[0]}>
+    <div className="omi-rich-text-command-grid">
+      {([
+        ['bold', copy.bold, <Bold size={16} aria-hidden="true" />],
+        ['italic', copy.italic, <Italic size={16} aria-hidden="true" />],
+        ['omiUnderline', copy.underline, <Underline size={16} aria-hidden="true" />],
+        ['strike', copy.strike, <Strikethrough size={16} aria-hidden="true" />],
+        ['omiSmallCaps', copy.smallCaps, <span aria-hidden="true" style={{ fontVariant: 'small-caps' }}>Aa</span>],
+        ['omiSuperscript', copy.superscript, <Superscript size={16} aria-hidden="true" />],
+        ['omiSubscript', copy.subscript, <Subscript size={16} aria-hidden="true" />],
+      ] as const).filter(([mark]) => !!editor.schema.marks[mark]).map(([mark, label, icon]) =>
+        <button key={mark} type="button" title={label} aria-label={label} aria-pressed={editor.isActive(mark)}
+          onMouseDown={event => event.preventDefault()} onClick={() => {
+            const chain = editor.chain().focus(undefined, { scrollIntoView: false });
+            if (mark === 'omiSuperscript' && !editor.isActive(mark)) chain.unsetMark('omiSubscript');
+            if (mark === 'omiSubscript' && !editor.isActive(mark)) chain.unsetMark('omiSuperscript');
+            chain.toggleMark(mark).run();
+          }}>{icon}</button>)}
+    </div>
+    <div className="omi-direct-format-fields">
+      <FormatField {...common} name="omiSourceFont" attribute="family" label={l[1]!} icon={<Type size={16} aria-hidden="true" />}
+        availableFonts={availableFonts} normalize={normalizeAuthoringFont} />
+      {field('omiFontSize', 2, <LetterText size={16} aria-hidden="true" />, 'number', '12')}
+      {field('omiTracking', 6, <LetterText size={16} aria-hidden="true" />, 'number', '0')}
+    </div>
+  </div>;
   return <div className="omi-rich-text-popover omi-direct-formatting" aria-label={l[0]}>
     <div className="omi-rich-text-command-grid">
       {toggle('omiUppercase', 13, <CaseUpper size={17} aria-hidden="true" />)}
@@ -390,7 +416,7 @@ function selectedParagraphValue(editor: Editor, name: string): { value: string; 
   editor.state.doc.nodesBetween(from, to, node => { if (node.type.name === 'paragraph') values.add(String(node.attrs[name] ?? '')); });
   return { value: values.size === 1 ? [...values][0]! : '', mixed: values.size > 1 };
 }
-export function ParagraphFormattingPanel({ editor, locale }: { editor: Editor; locale: SupportedLocale }) {
+export function ParagraphFormattingPanel({ editor, locale, compact = false }: { editor: Editor; locale: SupportedLocale; compact?: boolean }) {
   const l = paragraphLabels(locale);
   const pagination = PAGINATION_LABELS[locale] ?? PAGINATION_LABELS.en!;
   const copy = getRichTextCopy(locale);
@@ -401,6 +427,21 @@ export function ParagraphFormattingPanel({ editor, locale }: { editor: Editor; l
   const command = (label: string, icon: ReactNode, run: () => void, active = false, disabled = false) =>
     <button key={label} type="button" title={label} aria-label={label} aria-pressed={active} disabled={disabled}
       className={active ? 'is-active' : ''} onMouseDown={e => e.preventDefault()} onClick={run}>{icon}</button>;
+  if (compact) return <div className="publication-formatting-quick" aria-label={l[0]}>
+    <div className="omi-rich-text-command-grid">
+      {(['left', 'center', 'right', 'justify'] as const).map((value, i) => command(l[i + 1]!, [<AlignLeft size={17} />, <AlignCenter size={17} />, <AlignRight size={17} />, <AlignJustify size={17} />][i],
+        () => editor.chain().focus().updateAttributes('paragraph', { omiAlign: value }).run(), align.value === value))}
+      {command(copy.bulletList, <List size={17} />, () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'))}
+      {command(copy.orderedList, <ListOrdered size={17} />, () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'))}
+    </div>
+    <div className="omi-direct-format-fields">
+      {field('omiLeftIndent', 5)}
+      {field('omiRightIndent', 6)}
+      {field('omiFirstLineIndent', 7)}
+      {field('omiSpaceBefore', 8)}
+      {field('omiSpaceAfter', 9)}
+    </div>
+  </div>;
   return <div className="omi-rich-text-popover omi-direct-formatting" aria-label={l[0]}>
     <div className="omi-rich-text-command-grid">
       {(['left', 'center', 'right', 'justify'] as const).map((value, i) => command(l[i + 1]!, [<AlignLeft size={17} />, <AlignCenter size={17} />, <AlignRight size={17} />, <AlignJustify size={17} />][i],
