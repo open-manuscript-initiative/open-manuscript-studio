@@ -1032,7 +1032,7 @@ test('DTP-01 workspace preferences are bounded, versioned and independent of the
 
 test('DTP-01 workspace regions and panel identities preserve the compact export boundary', () => {
   assert.equal(new Set(publicationPanelIds).size, publicationPanelIds.length);
-  assert.equal(new Set(Object.values(publicationWorkspaceRegions)).size, 4);
+  assert.equal(new Set(Object.values(publicationWorkspaceRegions)).size, 5);
   assert.deepEqual(publicationPanelIds.filter(panel => publicationPanelAvailable(panel, true)), ['export']);
   assert.ok(publicationPanelIds.every(panel => publicationPanelAvailable(panel, false)));
   assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(\)\)/);
@@ -1041,4 +1041,12 @@ test('DTP-01 workspace regions and panel identities preserve the compact export 
   assert.match(styleEditor, /publicationWorkspaceRegions\.controls/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.canvas/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.inspector/);
+});
+
+test('DTP-03 places settings in a distinct right dock while preserving compact export', () => {
+  assert.match(styleEditor, /publicationWorkspaceRegions\.dock/);
+  assert.match(styleEditor, /right - event\.clientX/);
+  assert.match(editorStyles, /\.publication-workspace-dock\[hidden\]\s*\{\s*display: none/);
+  assert.match(editorStyles, /\.publication-workspace-dock:not\(\[hidden\]\)[\s\S]*grid-column: 3/);
+  assert.match(editorStyles, /publication-style-editor-shell--compact-export \.publication-style-ribbon-panel--export/);
 });
