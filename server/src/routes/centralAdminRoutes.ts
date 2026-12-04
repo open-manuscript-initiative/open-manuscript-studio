@@ -6,6 +6,7 @@ import { identityPrisma } from '../lib/identityPrisma.js';
 import { institutionInvitationExpiry } from '../services/institutionInvitationPolicy.js';
 import { renewalNotice } from '../services/institutionRenewalPolicy.js';
 import { env } from '../config/env.js';
+import { commercialAdminAllowed, requireCommercialAdminEnabled } from '../middleware/commercialAdminBoundary.js';
 import { createSandboxPaymentAdapter, paymentOutcomes } from '../services/institutionPaymentPolicy.js';
 import { randomBytes } from 'node:crypto';
 import { applySandboxPaymentEvent } from '../services/institutionPaymentService.js';
@@ -24,6 +25,7 @@ import {
 } from '../services/centralAdminService.js';
 
 export const centralAdminRouter = Router();
+const commercialAdminGuard = requireCommercialAdminEnabled(() => env.OMI_CENTRAL_SUBSCRIPTION_ADMIN_ENABLED);
 
 
 
@@ -71,10 +73,11 @@ centralAdminRouter.get('/context', async (request, response) => {
   response.status(200).json({
     centralAdmin: Boolean(grant),
     role: grant?.role ?? null,
+    commercialAdminEnabled: commercialAdminAllowed(env.OMI_CENTRAL_SUBSCRIPTION_ADMIN_ENABLED, grant?.role),
   });
 });
 
-centralAdminRouter.get('/subscription-overview', async (request, response) => {
+centralAdminRouter.get('/subscription-overview', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const query = z.object({ after: z.string().uuid().optional() }).strict().safeParse(request.query);
@@ -512,7 +515,7 @@ const billingProfileInput = z.object({
   addressLine: z.string().trim().min(1).max(300),
   taxIdentifier: z.string().trim().min(1).max(100).nullable(),
 }).strict();
-centralAdminRouter.get('/institutions/:institutionId/billing', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/billing', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
@@ -522,7 +525,7 @@ centralAdminRouter.get('/institutions/:institutionId/billing', async (request, r
   response.json({ mode: 'draft-only', catalogueVersion: draftCatalogueVersion, currency: 'EUR', catalogue: draftPriceCatalogue, profile: row.billingProfile, drafts: row.billingDrafts });
 });
 
-centralAdminRouter.put('/institutions/:institutionId/billing/profile', async (request, response) => {
+centralAdminRouter.put('/institutions/:institutionId/billing/profile', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -540,7 +543,7 @@ centralAdminRouter.put('/institutions/:institutionId/billing/profile', async (re
   response.json({ profile });
 });
 
-centralAdminRouter.delete('/institutions/:institutionId/billing/profile', async (request, response) => {
+centralAdminRouter.delete('/institutions/:institutionId/billing/profile', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -554,7 +557,7 @@ centralAdminRouter.delete('/institutions/:institutionId/billing/profile', async 
   response.sendStatus(204);
 });
 
-centralAdminRouter.post('/institutions/:institutionId/billing/drafts', async (request, response) => {
+centralAdminRouter.post('/institutions/:institutionId/billing/drafts', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -590,7 +593,7 @@ centralAdminRouter.post('/institutions/:institutionId/billing/drafts', async (re
 // Only a process-local synthetic signer. Never reuse this key or adapter for real payments.
 // No public webhook and no client-supplied payment amount, signature or provider identity.
 const sandboxPaymentAdapter = createSandboxPaymentAdapter(randomBytes(32));
-centralAdminRouter.get('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   if (!env.OMI_PAYMENT_SANDBOX_ENABLED) { response.sendStatus(404); return; }
@@ -601,7 +604,7 @@ centralAdminRouter.get('/institutions/:institutionId/billing/drafts/:draftId/san
   response.json({ mode: 'sandbox-only', payment: draft.sandboxPayment });
 });
 
-centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment', async (request, response) => {
+centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -626,7 +629,7 @@ centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sa
   }
 });
 
-centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment/simulate', async (request, response) => {
+centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sandbox-payment/simulate', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -651,7 +654,7 @@ centralAdminRouter.post('/institutions/:institutionId/billing/drafts/:draftId/sa
   }
 });
 
-centralAdminRouter.get('/institutions/:institutionId/service-usage', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/service-usage', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
@@ -663,7 +666,7 @@ centralAdminRouter.get('/institutions/:institutionId/service-usage', async (requ
   response.json({ month, meteringEnabled: env.OMI_INSTITUTION_SUBSCRIPTION_SHADOW && env.OMI_INSTITUTION_USAGE_METERING, mode: 'advisory', metrics: usageMetrics.map(metric => summarizeUsage(metric, institution.monthlyServiceUsage.find(row => row.metric === metric))) });
 });
 
-centralAdminRouter.put('/institutions/:institutionId/service-usage/limit', async (request, response) => {
+centralAdminRouter.put('/institutions/:institutionId/service-usage/limit', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -687,7 +690,7 @@ centralAdminRouter.put('/institutions/:institutionId/service-usage/limit', async
 });
 
 // Requests are non-binding expressions of interest, never payment or subscription activation.
-centralAdminRouter.get('/institutions/:institutionId/renewal-request', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/renewal-request', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
@@ -697,7 +700,7 @@ centralAdminRouter.get('/institutions/:institutionId/renewal-request', async (re
   response.json({ request: institution.renewalRequest });
 });
 
-centralAdminRouter.post('/institutions/:institutionId/renewal-request/close', async (request, response) => {
+centralAdminRouter.post('/institutions/:institutionId/renewal-request/close', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -716,7 +719,7 @@ centralAdminRouter.post('/institutions/:institutionId/renewal-request/close', as
   response.sendStatus(204);
 });
 
-centralAdminRouter.get('/institutions/:institutionId/subscription', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/subscription', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
@@ -727,7 +730,7 @@ centralAdminRouter.get('/institutions/:institutionId/subscription', async (reque
 });
 
 // Separate bounded search includes members without grants. Affiliation alone is not consent or approval.
-centralAdminRouter.get('/institutions/:institutionId/service-members', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/service-members', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
@@ -753,7 +756,7 @@ centralAdminRouter.get('/institutions/:institutionId/service-members', async (re
 });
 
 // Invitations are bound to an existing account ID, never a transferable bearer token.
-centralAdminRouter.get('/institutions/:institutionId/service-invitations', async (request, response) => {
+centralAdminRouter.get('/institutions/:institutionId/service-invitations', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   if (!await requireCentralActor(request, response, ['OWNER'])) return;
   const id = z.string().uuid().safeParse(request.params.institutionId);
@@ -768,7 +771,7 @@ centralAdminRouter.get('/institutions/:institutionId/service-invitations', async
   response.json({ invitations: rows.slice(0, 50).map(row => ({ id: row.id, expiresAt: row.expiresAt, email: row.user.email, fullName: row.user.fullName })), nextCursor: rows.length > 50 ? rows[49]?.id ?? null : null });
 });
 
-centralAdminRouter.post('/institutions/:institutionId/service-invitations', async (request, response) => {
+centralAdminRouter.post('/institutions/:institutionId/service-invitations', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -794,7 +797,7 @@ centralAdminRouter.post('/institutions/:institutionId/service-invitations', asyn
   response.status(201).json({ invitation: created });
 });
 
-centralAdminRouter.delete('/institutions/:institutionId/service-invitations/:invitationId', async (request, response) => {
+centralAdminRouter.delete('/institutions/:institutionId/service-invitations/:invitationId', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -812,7 +815,7 @@ centralAdminRouter.delete('/institutions/:institutionId/service-invitations/:inv
 });
 
 // The only route that can create a trial. The institution marker survives plan changes.
-centralAdminRouter.post('/institutions/:institutionId/trial', async (request, response) => {
+centralAdminRouter.post('/institutions/:institutionId/trial', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -843,7 +846,7 @@ centralAdminRouter.post('/institutions/:institutionId/trial', async (request, re
   }
 });
 
-centralAdminRouter.put('/institutions/:institutionId/subscription', async (request, response) => {
+centralAdminRouter.put('/institutions/:institutionId/subscription', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;
@@ -863,7 +866,7 @@ centralAdminRouter.put('/institutions/:institutionId/subscription', async (reque
   response.json({ subscription: result });
 });
 
-centralAdminRouter.put('/institutions/:institutionId/service-grants/:membershipId', async (request, response) => {
+centralAdminRouter.put('/institutions/:institutionId/service-grants/:membershipId', commercialAdminGuard, async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const actorUserId = await requireCentralActor(request, response, ['OWNER']);
   if (!actorUserId) return;

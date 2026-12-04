@@ -5,8 +5,8 @@ const institutionId = 'c0d04160-754a-4bf1-9c2e-6fa8a95c521d';
 const membershipId = 'a56d38c2-b9ac-4f82-b29a-f8d5fa66a77c';
 const institution = { id: institutionId, name: 'Synthetic University', rorId: null, status: 'ACTIVE', memberCount: 1, apiCredentialCount: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
 
-for (const role of ['OWNER', 'ADMIN'] as const) {
-  test(`central ${role} subscription administration boundary`, async ({ page }) => {
+for (const { role, commercialAdminEnabled } of [{ role: 'OWNER', commercialAdminEnabled: true }, { role: 'ADMIN', commercialAdminEnabled: true }, { role: 'OWNER', commercialAdminEnabled: false }] as const) {
+  test(`central ${role} subscription administration boundary (host enabled: ${commercialAdminEnabled})`, async ({ page }) => {
     await installMockStudioApi(page);
     let enabled = false;
     let subscription: { planCode: string; status: string; startsAt: string; endsAt: string } | null = null;
@@ -22,7 +22,7 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
       const req = route.request();
       const path = new URL(req.url()).pathname;
       const method = req.method();
-      if (path.endsWith('/context')) return route.fulfill({ json: { centralAdmin: true, role } });
+      if (path.endsWith('/context')) return route.fulfill({ json: { centralAdmin: true, role, commercialAdminEnabled } });
       if (path.endsWith('/institutions')) return route.fulfill({ json: { institutions: [institution] } });
       if (path.endsWith('/subscription-overview')) {
         commercialReads++;
@@ -109,7 +109,7 @@ for (const role of ['OWNER', 'ADMIN'] as const) {
     await menu.getByRole('button', { name: 'Account', exact: true }).click();
     await menu.getByRole('tab', { name: /Central administration/i }).click();
     const panel = menu.getByRole('region', { name: 'Institutional subscription' });
-    if (role === 'ADMIN') {
+    if (role !== 'OWNER' || !commercialAdminEnabled) {
       await expect(menu.getByText('Synthetic University', { exact: true }).first()).toBeVisible();
       await expect(panel).toHaveCount(0);
       await expect(menu.getByRole('region', { name: 'Subscription overview' })).toHaveCount(0);
