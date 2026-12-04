@@ -1,5 +1,6 @@
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
+import { PublicationContextFormatting } from './PublicationContextFormatting';
 import { PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
@@ -962,6 +963,7 @@ function PublicationStyleEditorWorkspace() {
           <Download size={16} aria-hidden="true" />{copy.export}
         </button>
       ) : null}
+      {!previewOnly && !matterToolsOpen && !presentation ? <PublicationContextFormatting locale={locale} hint={copy.placeCursor} /> : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
         data-publication-workspace-region={publicationWorkspaceRegions.shell}
         style={{ '--omi-publication-panel-width': `${sidebarWidth}px` } as CSSProperties}>
