@@ -214,3 +214,30 @@ test('page object stack hides and locks only editing, leaving frame model intact
   await expect(editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true })).toBeEnabled();
   expect(await model()).toBe(before);
 });
+
+
+test('vector tools scale a selected frame and construct a polygon', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  const panel = editor.locator('.publication-frame-transforms');
+  await panel.getByText('Vector and transform tools', { exact: true }).click();
+  const width = editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true });
+  const originalWidth = Number(await width.inputValue());
+  await panel.getByRole('spinbutton', { name: 'Scale (%)' }).fill('50');
+  await panel.getByRole('button', { name: 'Scale frame', exact: true }).click();
+  await expect(width).toHaveValue(String(Math.round(originalWidth * 50) / 100));
+  await panel.getByRole('button', { name: 'Rotate right 90°', exact: true }).click();
+  await expect(editor.getByRole('spinbutton', { name: 'Rotation (°)', exact: true })).toHaveValue('90');
+  await panel.getByRole('spinbutton', { name: 'Polygon sides' }).fill('5');
+  await panel.getByRole('button', { name: 'Create regular polygon', exact: true }).click();
+  await expect(editor.getByRole('combobox', { name: 'Frame shape', exact: true })).toHaveValue('polygon');
+  await expect(editor.locator('.omi-frame-point')).toHaveCount(5);
+  await panel.getByRole('button', { name: 'Mirror outline horizontally', exact: true }).click();
+  await expect(editor.locator('.omi-frame-point')).toHaveCount(5);
+});
