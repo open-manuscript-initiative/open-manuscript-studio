@@ -1,5 +1,4 @@
-import type { IssuePdfReviewRow } from '../model/issuePdfReview';
-import { createIssuePdfReviewRows } from '../model/issuePdfReview';
+import { createIssuePdfReviewRows, type IssuePdfReviewRow } from '../model/issuePdfReview';
 import type { IssuePdfRangeProposal } from '../model/issuePdfPageRanges';
 import './IssuePdfRangeReviewPanel.css';
 
