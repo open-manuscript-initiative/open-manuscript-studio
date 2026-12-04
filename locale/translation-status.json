@@ -440,6 +440,15 @@
     ],
     "et": [
       "/citations/resourceTypes/standard"
+    ],
+    "el": [
+      "/uncataloguedUi/components-footer/studio-5b23bd7",
+      "/uncataloguedUi/components-footer/github-sponsors-2bdab7e",
+      "/uncataloguedUi/components-footer/wiki-4f983a6",
+      "/uncataloguedUi/components-footer/omi-studio-9672390",
+      "/uncataloguedUi/components-institutionalprofilessettings/ror-deb99ae",
+      "/uncataloguedUi/components-publicationstyleexportpanel/pdf-e0012bd",
+      "/uncataloguedUi/components-referencelookuppanel/mtmt-02f100e"
     ]
   }
 }

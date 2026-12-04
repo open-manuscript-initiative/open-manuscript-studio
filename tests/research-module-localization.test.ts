@@ -50,6 +50,8 @@ test('research module locale normalization keeps English as the default', () => 
   assert.equal(normalizeModuleLocale('cs_CZ'), 'cs');
   assert.equal(normalizeModuleLocale('da-DK'), 'da');
   assert.equal(normalizeModuleLocale('da_DK'), 'da');
+  assert.equal(normalizeModuleLocale('el-GR'), 'el');
+  assert.equal(normalizeModuleLocale('el_GR'), 'el');
 });
 
 test('runtime locale loading keeps research module shell and search copy localized', () => {
@@ -86,10 +88,11 @@ test('runtime locale loading keeps research module shell and search copy localiz
   );
 });
 
-test('Dutch, Polish, Czech and Danish runtime loading localizes the interface, research panels and Transkribus', () => {
+test('Dutch, Polish, Czech, Danish and Greek runtime loading localizes the interface, research panels and Transkribus', () => {
   for (const expected of [
     { locale: 'nl', regional: 'nl-NL', save: 'Opslaan', navigation: 'Onderzoeksmodules', search: 'Zoeken', model: 'Herkenningsmodel' },
     { locale: 'pl', regional: 'pl-PL', save: 'Zapisz', navigation: 'Moduły badawcze', search: 'Szukaj', model: 'Model rozpoznawania' },
+    { locale: 'el', regional: 'el-GR', save: 'Αποθήκευση', navigation: 'Ερευνητικές μονάδες', search: 'Αναζήτηση', model: 'Μοντέλο αναγνώρισης' },
     { locale: 'da', regional: 'da-DK', save: 'Gem', navigation: 'Forskningsmoduler', search: 'Søg', model: 'Genkendelsesmodel' },
     { locale: 'cs', regional: 'cs-CZ', save: 'Uložit', navigation: 'Výzkumné moduly', search: 'Hledat', model: 'Rozpoznávací model' },
   ] as const) {
