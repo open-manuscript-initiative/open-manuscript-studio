@@ -1003,8 +1003,6 @@ function PublicationStyleEditorWorkspace() {
             />
             </PublicationToolGroup>
             {documentViewMode === 'print' ? <PublicationToolGroup id="pages" label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
-            {documentViewMode === 'print' ? (
-              <>
                 <PublicationRibbonMenuButton
                   panelId="pageStyles"
                   label={publicationPageStylesCopy(locale).title}
@@ -1033,8 +1031,6 @@ function PublicationStyleEditorWorkspace() {
                   open={openPanel === 'margins'}
                   onToggle={() => toggleSidebarPanel('margins')}
                 />
-              </>
-            ) : null}
             </PublicationToolGroup> : null}
             <PublicationToolGroup id="layout" label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
             {documentViewMode === 'print' ? (
