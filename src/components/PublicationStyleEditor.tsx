@@ -1,4 +1,5 @@
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
+import { PublicationToolGroup } from './PublicationToolGroup';
 import { PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
@@ -971,6 +972,7 @@ function PublicationStyleEditorWorkspace() {
       {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" ref={ribbonRef} data-publication-workspace-region={publicationWorkspaceRegions.controls}>
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
+            <PublicationToolGroup id="text" label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
             <PublicationRibbonMenuButton
               panelId="styles"
               label={copy.styles}
@@ -992,6 +994,15 @@ function PublicationStyleEditorWorkspace() {
               open={openPanel === 'tableStyles'}
               onToggle={() => toggleSidebarPanel('tableStyles')}
             />
+            <PublicationRibbonMenuButton
+              panelId="typography"
+              label={copy.typography}
+              icon={<Type size={18} aria-hidden="true" />}
+              open={openPanel === 'typography'}
+              onToggle={() => toggleSidebarPanel('typography')}
+            />
+            </PublicationToolGroup>
+            {documentViewMode === 'print' ? <PublicationToolGroup id="pages" label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
             {documentViewMode === 'print' ? (
               <>
                 <PublicationRibbonMenuButton
@@ -1024,13 +1035,8 @@ function PublicationStyleEditorWorkspace() {
                 />
               </>
             ) : null}
-            <PublicationRibbonMenuButton
-              panelId="typography"
-              label={copy.typography}
-              icon={<Type size={18} aria-hidden="true" />}
-              open={openPanel === 'typography'}
-              onToggle={() => toggleSidebarPanel('typography')}
-            />
+            </PublicationToolGroup> : null}
+            <PublicationToolGroup id="layout" label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
             {documentViewMode === 'print' ? (
               <PublicationRibbonMenuButton
                 panelId="proofing"
@@ -1065,7 +1071,9 @@ function PublicationStyleEditorWorkspace() {
               onClick={() => { setOpenPanel(null); setFrameToolsOpen((visible) => !visible); }}>
               <SquareDashed size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
+            </PublicationToolGroup>
             <span className="publication-style-ribbon-separator" aria-hidden="true" />
+            <PublicationToolGroup id="delivery" label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
             <PublicationRibbonActionButton label={copy.save} onClick={() => { save(); setOpenPanel(null); }}>
               <Save size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
@@ -1082,6 +1090,7 @@ function PublicationStyleEditorWorkspace() {
             <PublicationRibbonActionButton label={copy.reset} onClick={() => { reset(); setOpenPanel(null); }}>
               <RotateCcw size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
+            </PublicationToolGroup>
           </div>
           <div className="publication-style-ribbon-status" aria-live="polite">
             <strong title={style.name}>{style.name || copy.defaultNewName}</strong>
