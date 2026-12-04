@@ -46,6 +46,8 @@ test('research module locale normalization keeps English as the default', () => 
   assert.equal(normalizeModuleLocale('nl_BE'), 'nl');
   assert.equal(normalizeModuleLocale('pl-PL'), 'pl');
   assert.equal(normalizeModuleLocale('pl_PL'), 'pl');
+  assert.equal(normalizeModuleLocale('cs-CZ'), 'cs');
+  assert.equal(normalizeModuleLocale('cs_CZ'), 'cs');
 });
 
 test('runtime locale loading keeps research module shell and search copy localized', () => {
@@ -82,10 +84,11 @@ test('runtime locale loading keeps research module shell and search copy localiz
   );
 });
 
-test('Dutch and Polish runtime loading localizes the interface, research panels and Transkribus', () => {
+test('Dutch, Polish and Czech runtime loading localizes the interface, research panels and Transkribus', () => {
   for (const expected of [
     { locale: 'nl', regional: 'nl-NL', save: 'Opslaan', navigation: 'Onderzoeksmodules', search: 'Zoeken', model: 'Herkenningsmodel' },
     { locale: 'pl', regional: 'pl-PL', save: 'Zapisz', navigation: 'Moduły badawcze', search: 'Szukaj', model: 'Model rozpoznawania' },
+    { locale: 'cs', regional: 'cs-CZ', save: 'Uložit', navigation: 'Výzkumné moduly', search: 'Hledat', model: 'Rozpoznávací model' },
   ] as const) {
     assert.equal(translate(expected.locale, 'common.save'), expected.save);
     assert.equal(getModuleShellCopy(expected.regional).navigation, expected.navigation);

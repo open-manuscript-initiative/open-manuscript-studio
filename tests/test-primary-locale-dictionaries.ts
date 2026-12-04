@@ -5,13 +5,14 @@ import italianDictionaryJson from '../src/i18n/locales/it/studio.json' with { ty
 import spanishDictionaryJson from '../src/i18n/locales/es/studio.json' with { type: 'json' };
 import dutchDictionaryJson from '../src/i18n/locales/nl/studio.json' with { type: 'json' };
 import polishDictionaryJson from '../src/i18n/locales/pl/studio.json' with { type: 'json' };
+import czechDictionaryJson from '../src/i18n/locales/cs/studio.json' with { type: 'json' };
 import {
   loadTranslationDictionary,
   registerTranslationDictionaryLoaders,
 } from '../src/i18n/config.ts';
 import type { TranslationDictionary } from '../src/i18n/types.ts';
 
-const primaryLocales = ['de', 'hu', 'fr', 'it', 'es', 'nl', 'pl'] as const;
+const primaryLocales = ['de', 'hu', 'fr', 'it', 'es', 'nl', 'pl', 'cs'] as const;
 
 export async function loadPrimaryLocaleDictionariesForTest(): Promise<void> {
   registerTranslationDictionaryLoaders({
@@ -29,6 +30,8 @@ export async function loadPrimaryLocaleDictionariesForTest(): Promise<void> {
       dutchDictionaryJson as TranslationDictionary,
     './locales/pl/studio.json': async () =>
       polishDictionaryJson as TranslationDictionary,
+    './locales/cs/studio.json': async () =>
+      czechDictionaryJson as TranslationDictionary,
   });
 
   for (const locale of primaryLocales) {

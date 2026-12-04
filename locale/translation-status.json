@@ -145,7 +145,25 @@
       "/modules/jatsExport/title",
       "/modules/orcidLookup/selected",
       "/modules/richText/linkPlaceholder",
-      "/modules/visualElements/import"
+      "/modules/visualElements/import",
+      "/researchModules/corpus-linguistics-corpus-linguistics-panel/copyByLocale/categoryNames/lemma",
+      "/researchModules/corpus-linguistics-corpus-linguistics-panel/copyByLocale/text",
+      "/researchModules/religious-texts-religious-texts-panel/copyByLocale/sourceNames/bible",
+      "/researchModules/research-reproducibility-research-reproducibility-panel/copy/kinds/software",
+      "/researchModules/statistical-analysis-statistical-analysis-panel/copy/maximum",
+      "/researchModules/statistical-analysis-statistical-analysis-panel/copy/minimum",
+      "/researchModules/experimental-laboratory-experimental-laboratory-panel/words/model",
+      "/researchModules/musicology-musicology-panel/words/tempo",
+      "/uncataloguedUi/components-editorreviewmode/role-61e4c27",
+      "/uncataloguedUi/components-footer/studio-5b23bd7",
+      "/uncataloguedUi/components-footer/github-sponsors-2bdab7e",
+      "/uncataloguedUi/components-footer/wiki-4f983a6",
+      "/uncataloguedUi/components-footer/omi-studio-9672390",
+      "/uncataloguedUi/components-institutionalprofilessettings/ror-deb99ae",
+      "/uncataloguedUi/components-integrationexecutionworkspace/agent-5ce2e6f",
+      "/uncataloguedUi/components-publicationstyleexportpanel/pdf-e0012bd",
+      "/uncataloguedUi/components-referencelookuppanel/web-ca84d13",
+      "/uncataloguedUi/components-referencelookuppanel/mtmt-02f100e"
     ],
     "da": [
       "/navigation/metadata",
@@ -387,6 +405,9 @@
       "/uncataloguedUi/components-publicationstyleexportpanel/pdf-e0012bd",
       "/uncataloguedUi/components-referencelookuppanel/web-ca84d13",
       "/uncataloguedUi/components-referencelookuppanel/mtmt-02f100e"
+    ],
+    "et": [
+      "/citations/resourceTypes/standard"
     ]
   }
 }
