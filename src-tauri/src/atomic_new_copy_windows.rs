@@ -79,7 +79,8 @@ impl Drop for Stage {
         if self.published { return; }
         // Delete only the file referenced by our open handle. If the OS
         // refuses cleanup, retain the stage; do not delete by pathname.
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // windows-sys 0.101 exposes Win32 BOOLEAN as u8 (1 means delete).
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         unsafe {
             SetFileInformationByHandle(self.file.as_raw_handle(), FileDispositionInfo,
                 (&disposition as *const FILE_DISPOSITION_INFO).cast(),

@@ -1,17 +1,31 @@
 # Linux Tauri GTK3 / glib advisory — issue #271
 
-**Checked:** 2026-11-29 · **State:** open; inherited from the upstream GTK3 / WebKitGTK dependency graph. This document records the current security risk, not an assertion that it is fixed.
+**Checked:** 2026-12-04 · **State:** candidate-fixed in the combined native dependency update; issue #271 remains open pending native validation.
+
+## Current dependency candidate — 2026-12-04
+
+The dialog 2.9.0 update requires Tauri 2.13 and filesystem plugin 2.8. The supported upstream graph now resolves `tauri 2.13.0`, `tauri-runtime-wry 2.13.0`, `wry 0.58.2`, `gtk 0.19.0`, `webkit2gtk 3.1.0`, and `glib 0.22.11`. No affected `glib` copy appears in this lockfile. GTK3 is still used: removal of this advisory does not require a claim that Studio migrated to GTK4.
+
+The JavaScript API/CLI, dialog and filesystem packages are updated alongside their Rust counterparts, with Rust 1.94 as the application minimum. CI checks the resolved Rust/JavaScript major-minor pairs before native bundling. The Windows `windows-sys 0.101` update also changes `FILE_DISPOSITION_INFO.DeleteFile` from `bool` to `u8`; cleanup now passes `1`, retaining the existing handle-only deletion semantics and native cancellation regression tests. The `libc 0.2.191` update is included without enabling the optional `libc_unstable_time64` configuration.
+
+This is a supported dependency candidate, not a completed security disposition. The Linux native job must show the reverse dependency tree, build and installer round trip; the other desktop/mobile jobs must pass. Manual webview/editor/dialog/export acceptance remains required by the resolution criteria below. No alert or issue is closed by this change.
+
+Upstream sources: [dialog 2.9.0 manifest](https://github.com/tauri-apps/plugins-workspace/blob/dialog-v2.9.0/plugins/dialog/Cargo.toml), [plugin workspace requirements](https://github.com/tauri-apps/plugins-workspace/blob/dialog-v2.9.0/Cargo.toml), [Tauri 2.13.0 manifest](https://github.com/tauri-apps/tauri/blob/tauri-v2.13.0/crates/tauri/Cargo.toml).
+
+## Historical blocker — checked 2026-11-29
+
+The following records the previous dependency graph and the reason the advisory could not be resolved then.
 
 - Advisory: [RUSTSEC-2024-0429](https://osv.dev/vulnerability/RUSTSEC-2024-0429) / [GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g).
 - Affected Rust `glib` releases: `>=0.15.0 <0.20.0`; upstream fixed it in `0.20.0`.
 - Failure mode: unsound `VariantStrIter` iterator operations, including the possibility of undefined behaviour / crashes when those methods are exercised; this is **not evidence of an exploit in Studio**.
-- Locked Studio graph: `tauri 2.12.2`, `tauri-runtime-wry 2.12.1`, `wry 0.57.0`, `gtk 0.18.2`, `webkit2gtk 2.0.2`, `glib 0.18.5`.
+- Previous locked Studio graph: `tauri 2.12.2`, `tauri-runtime-wry 2.12.1`, `wry 0.57.0`, `gtk 0.18.2`, `webkit2gtk 2.0.2`, `glib 0.18.5`.
 - Platform scope: this GTK3/WebKitGTK chain is used by **Linux native desktop builds**. The shared `Cargo.lock` can include Linux-only dependencies when compiling Windows, macOS or mobile targets; do not mistake their presence in the lockfile for direct use on every target.
 - Do not conflate this crate advisory with an operating-system `libglib2.0` package update. Installing newer OS GLib does **not** change the vulnerable Rust `glib 0.18.5` code linked into the application.
 
-## Why there is no safe dependency-only fix yet
+## Previous upstream dependency constraint
 
-Tauri 2.x currently uses the gtk-rs 0.18/GTK3 family through Wry. Updating only the Rust `glib` dependency can leave the old 0.18 version alongside a new one; a Cargo.lock edit without a supported graph is **not remediation**. A private fork or unreviewed `[patch.crates-io]` backport is not appropriate for this beta without independent native Linux compatibility and safety verification.
+At the November check, Tauri 2.12 used the gtk-rs 0.18/GTK3 family through Wry. Updating only the Rust `glib` dependency can leave the old 0.18 version alongside a new one; a Cargo.lock edit without a supported graph is **not remediation**. A private fork or unreviewed `[patch.crates-io]` backport is not appropriate for this beta without independent native Linux compatibility and safety verification.
 
 Upstream tracked migration PRs rechecked on 2026-11-29 (the migration issues below were checked on 2026-11-01):
 
@@ -36,7 +50,7 @@ A subsequent security update can still fail because the supported GTK3 graph can
 Run at any time:
 
 ```bash
-node --test tests/tauri-glib-risk.test.mjs
+node --test tests/tauri-glib-risk.test.mjs tests/tauri-dependency-alignment.test.mjs
 node scripts/check-tauri-glib-risk.mjs
 ```
 
@@ -58,7 +72,7 @@ A stricter manual or future stable-release gate is available:
 node scripts/check-tauri-glib-risk.mjs --strict
 ```
 
-It fails while the known issue remains. This intentionally **does not block normal beta CI** where the risk is explicitly tracked, but a production-quality Linux desktop distribution requires a separate explicit risk disposition or a fully patched GTK4 dependency graph. It would be misleading to claim Linux security clearance simply because general CI is green.
+It fails while the known issue remains. This intentionally **does not block normal beta CI** where the risk is explicitly tracked, but a production-quality Linux desktop distribution requires a separate explicit risk disposition or a fully patched supported dependency graph. It would be misleading to claim Linux security clearance simply because general CI is green.
 
 ## Criteria for resolving issue #271
 
