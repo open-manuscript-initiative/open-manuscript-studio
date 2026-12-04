@@ -1,4 +1,5 @@
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
+import { PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
 import { PUBLICATION_REVEAL_FRAME_EVENT, type PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
@@ -99,7 +100,7 @@ import { PublicationGraphicsContext, readPublicationViewOptions, savePublication
 import './PublicationStyleEditor.css';
 
 type PageOrientation = 'portrait' | 'landscape';
-type PublicationRibbonPanel = 'styles' | 'paragraphStyles' | 'tableStyles' | 'pageStyles' | 'page' | 'margins' | 'typography' | 'proofing' | 'export' | 'thumbnails' | 'units' | 'view' | null;
+type PublicationRibbonPanel = PublicationWorkspacePanel | null;
 type SystemFontLoadStatus = 'fallback' | 'loading' | 'loaded' | 'unsupported' | 'denied' | 'error';
 
 const LEGACY_STORAGE_KEY = 'omi:publication-style:egyhaztorteneti-szemle';
@@ -323,16 +324,18 @@ function PublicationStyleEditorWorkspace() {
     if (document.fullscreenElement === editorRoot.current) void document.exitFullscreen().catch(() => undefined);
   };
   const [thumbnailsTarget, setThumbnailsTarget] = useState<HTMLDivElement | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [sidebarWidth, setSidebarWidth] = useState(() => readPublicationDockWidth());
+  useEffect(() => { savePublicationDockWidth(sidebarWidth); }, [sidebarWidth]);
   const resizingSidebar = useRef(false);
-  const minSidebarWidth = 194;
-  const maxSidebarWidth = 680;
+  const minSidebarWidth = PUBLICATION_DOCK_WIDTH.min;
+  const maxSidebarWidth = PUBLICATION_DOCK_WIDTH.max;
   const sidebarCopy = locale === 'hu'
     ? { thumbnails: 'Oldalminiatűrök', ruler: 'Vonalzó', units: 'Mértékegységek', resize: 'Oldalsó panel szélessége' }
     : locale === 'de'
       ? { thumbnails: 'Seitenminiaturen', ruler: 'Lineal', units: 'Maßeinheiten', resize: 'Breite des Seitenbereichs' }
       : { thumbnails: 'Page thumbnails', ruler: 'Ruler', units: 'Measurement units', resize: 'Sidebar width' };
   function toggleSidebarPanel(panel: Exclude<PublicationRibbonPanel, null>) {
+    if (!publicationPanelAvailable(panel, previewOnly)) return;
     setFrameToolsOpen(false);
     setOpenPanel((current) => current === panel ? null : panel);
   }
@@ -959,12 +962,13 @@ function PublicationStyleEditorWorkspace() {
         </button>
       ) : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
+        data-publication-workspace-region={publicationWorkspaceRegions.shell}
         style={{ '--omi-publication-panel-width': `${sidebarWidth}px` } as CSSProperties}>
       {/* Keep the same export subtree alive when the viewport crosses the
           preview-only breakpoint. It owns the reviewed PDF, abort controller,
           draft settings, and delivery state. Native mobile reader selection
           remains independent; compact web only exposes export controls. */}
-      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" ref={ribbonRef}>
+      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" ref={ribbonRef} data-publication-workspace-region={publicationWorkspaceRegions.controls}>
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
             <PublicationRibbonMenuButton
@@ -1569,7 +1573,7 @@ function PublicationStyleEditorWorkspace() {
             onPointerMove={(event) => {
               if (!resizingSidebar.current) return;
               const left = ribbonRef.current?.getBoundingClientRect().left ?? 0;
-              setSidebarWidth(Math.max(minSidebarWidth, Math.min(maxSidebarWidth, Math.round(event.clientX - left - 56))));
+              setSidebarWidth(normalizePublicationDockWidth(event.clientX - left - 56));
             }}
             onPointerUp={(event) => { resizingSidebar.current = false; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}
             onPointerCancel={() => { resizingSidebar.current = false; }}
@@ -1577,11 +1581,11 @@ function PublicationStyleEditorWorkspace() {
               if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
               event.preventDefault();
               setSidebarWidth((width) => event.key === 'Home' ? minSidebarWidth : event.key === 'End' ? maxSidebarWidth
-                : Math.max(minSidebarWidth, Math.min(maxSidebarWidth, width + (event.key === 'ArrowRight' ? 28 : -28))));
+                : normalizePublicationDockWidth(width + (event.key === 'ArrowRight' ? 28 : -28)));
             }} />
         ) : null}
       </div> : null}
-      <div className="publication-style-editor-main">
+      <div className="publication-style-editor-main" data-publication-workspace-region={publicationWorkspaceRegions.canvas}>
 
       {ojsTransferOpen ? <button type="button" className="studio-menu-secondary-action" onClick={() => setOjsTransferOpen(false)}>{ojsPublicationCopy(locale).close}</button> : null}
       <OjsPublicationTransferPanel key={manuscript.id} style={style} active={ojsTransferOpen} />
@@ -1608,6 +1612,7 @@ function PublicationStyleEditorWorkspace() {
           <section
             id="publication-frame-inspector-panel"
             className="publication-frame-inspector-panel"
+            data-publication-workspace-region={publicationWorkspaceRegions.inspector}
             aria-label={frameCopy.tools}
             style={!frameToolsOpen ? { display: 'none' } : undefined}
           >
