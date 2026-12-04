@@ -98,7 +98,7 @@ import {
   type PublicationDocumentViewMode,
 } from './PublicationDocumentCanvas';
 import { NON_PRINTING_MARKS_EVENT, readStoredNonPrintingMarks, setNonPrintingMarksVisibility } from '../editor/nonPrintingMarks';
-import { PublicationGraphicsContext, readPublicationViewOptions, savePublicationViewOptions, type PublicationViewOptions } from './publicationViewOptions';
+import { PublicationGraphicsContext, readPublicationViewOptions, savePublicationViewOptions, normalizeGridSpacing, type PublicationViewOptions } from './publicationViewOptions';
 import './PublicationStyleEditor.css';
 
 type PageOrientation = 'portrait' | 'landscape';
@@ -284,6 +284,16 @@ function PublicationStyleEditorWorkspace() {
       : { view: 'View', graphics: 'Graphics', full: 'Full rendering', simplified: 'Fast simplified view',
         outlines: 'Graphic outlines only', aids: 'Editing aids', nonPrintingMarks: 'Non-printing marks',
         marginBoundaries: 'Margin boundaries', alignmentGuides: 'Alignment guides', presentation: 'Fullscreen presentation', exit: 'Exit presentation' };
+  const gridCopy = ({
+    hu: ['Alapvonalrács', 'Dokumentumrács', 'Függőleges vonalzó', 'Alapvonalrács köz (pt)', 'Dokumentumrács köz (mm)'],
+    de: ['Grundlinienraster', 'Dokumentraster', 'Vertikales Lineal', 'Grundlinienrasterabstand (pt)', 'Dokumentrasterabstand (mm)'],
+    fr: ['Grille de ligne de base', 'Grille du document', 'Règle verticale', 'Pas de ligne de base (pt)', 'Pas de grille (mm)'],
+    it: ['Griglia di base', 'Griglia documento', 'Righello verticale', 'Passo griglia di base (pt)', 'Passo griglia (mm)'],
+    es: ['Cuadrícula base', 'Cuadrícula del documento', 'Regla vertical', 'Intervalo de línea base (pt)', 'Intervalo de cuadrícula (mm)'],
+    nl: ['Basislijnraster', 'Documentraster', 'Verticale liniaal', 'Basislijnafstand (pt)', 'Rasterafstand (mm)'],
+    pl: ['Siatka linii bazowych', 'Siatka dokumentu', 'Linijka pionowa', 'Odstęp linii bazowych (pt)', 'Odstęp siatki (mm)'],
+    en: ['Baseline grid', 'Document grid', 'Vertical ruler', 'Baseline grid spacing (pt)', 'Document grid spacing (mm)'],
+  } as Record<string, readonly string[]>)[locale] ?? ['Baseline grid', 'Document grid', 'Vertical ruler', 'Baseline grid spacing (pt)', 'Document grid spacing (mm)'];
   useEffect(() => { savePublicationViewOptions(viewOptions); }, [viewOptions]);
   useEffect(() => { setNonPrintingMarksVisibility(showNonPrintingMarks); }, [showNonPrintingMarks]);
   useEffect(() => {
@@ -1132,6 +1142,19 @@ function PublicationStyleEditorWorkspace() {
                 </label>
               ))}
             </fieldset>
+            {documentViewMode === 'print' ? <fieldset>
+              <legend>{gridCopy[1]}</legend>
+              {(['showBaselineGrid', 'showDocumentGrid', 'showVerticalRuler'] as const).map((key, index) => (
+                <label key={key} className="publication-view-option">
+                  <input type="checkbox" checked={viewOptions[key]} onChange={event => setViewOptions(current => ({ ...current, [key]: event.target.checked }))} />
+                  <span>{gridCopy[index]}</span>
+                </label>
+              ))}
+              <div className="publication-style-grid">
+                <NumberField label={gridCopy[3]!} value={viewOptions.baselineGridPt} step={0.5} onChange={value => setViewOptions(current => ({ ...current, baselineGridPt: normalizeGridSpacing(value, 12, 4, 72) }))} />
+                <NumberField label={gridCopy[4]!} value={viewOptions.documentGridMm} step={0.5} onChange={value => setViewOptions(current => ({ ...current, documentGridMm: normalizeGridSpacing(value, 5, 1, 50) }))} />
+              </div>
+            </fieldset> : null}
             <button type="button" className="publication-view-presentation" onClick={enterPresentation}>
               <Maximize2 size={16} aria-hidden="true" />{viewCopy.presentation}
             </button>
@@ -1617,6 +1640,7 @@ function PublicationStyleEditorWorkspace() {
           presentation={presentation}
           displayOptions={{ nonPrintingMarks: showNonPrintingMarks, showMarginBoundaries: viewOptions.showMarginBoundaries, showAlignmentGuides: viewOptions.showAlignmentGuides }}
           onDisplayOptionChange={onDisplayOptionChange}
+          gridOptions={viewOptions}
         />
         {frameToolsOpen || checkerEnabled ? (
           <section
