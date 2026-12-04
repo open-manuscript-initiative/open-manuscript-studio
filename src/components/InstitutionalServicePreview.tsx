@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { NativeEditorialDecisionPreview } from './NativeEditorialWorkflowPanel';
 import { PrintProductionWorkspacePreview } from './PrintProductionFields';
+import { IssuePublishingWorkspacePreview } from './IssuePdfReviewFields';
+import { AssignmentReportingWorkspacePreview } from './AssignmentRows';
 import { CheckCircle, Clock, Lock, AlertCircle } from 'lucide-react';
 import { servicePreviewCatalogue, servicePreviewState, type ServicePreviewFeature, type ServicePreviewState } from '../model/servicePreview';
 import type { SubscriptionAccessOverview, CentralEntitlementObservation } from '../services/centralAdminApi';
@@ -82,7 +84,7 @@ export function InstitutionalServicePreview({locale,data,failed,observations={}}
     <summary><span className="account-service-preview-title">{example.title}<small>{copy.minimum} {planNames[minimumPlan]}</small></span><span className="account-service-preview-status"><Icon size={16} aria-hidden="true"/>{copy.states[state]}</span>{complimentary?<span className="account-service-preview-complimentary" title={freeCopy.label} data-central-complimentary="true"><CheckCircle size={16} aria-hidden="true"/>{freeCopy.free}</span>:null}</summary>
     <div className="account-service-preview-body">
      <p>{example.description}</p><strong className="account-service-preview-sample">{copy.sample}</strong>
-     {feature === 'managed-editorial' ? <NativeEditorialDecisionPreview locale={locale} /> : feature === 'managed-prepress' ? <PrintProductionWorkspacePreview locale={locale} /> : <>
+     {feature === 'managed-editorial' ? <NativeEditorialDecisionPreview locale={locale} /> : feature === 'managed-prepress' ? <PrintProductionWorkspacePreview locale={locale} /> : feature === 'publisher-workflows' ? <IssuePublishingWorkspacePreview locale={locale}/> : feature === 'assignment-reporting' ? <AssignmentReportingWorkspacePreview locale={locale}/> : <>
      <dl>{example.fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
      <div className="account-service-preview-actions">{example.actions.map(action=><button type="button" className="account-identity-action" key={action} disabled>{action}</button>)}</div>
      </>}

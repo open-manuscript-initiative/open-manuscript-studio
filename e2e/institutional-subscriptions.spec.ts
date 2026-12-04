@@ -179,7 +179,9 @@ for (const { role, commercialAdminEnabled } of [{ role: 'OWNER', commercialAdmin
 test('unsubscribed user can explore every managed service without writes; scope stays institutional', async ({page})=>{
  await installMockStudioApi(page);
  let institutions: {institutionId:string;name:string;planCode:string|null;eligible:boolean;features:string[];subscriptionStatus?:string}[]=[];
- let writes=0,reads=0,fail=false,editorialCalls=0,pressCalls=0;
+ let writes=0,reads=0,fail=false,editorialCalls=0,pressCalls=0,assignmentCalls=0,issueCalls=0;
+ await page.route('**/api/reviews/**',async route=>{assignmentCalls++;return route.fulfill({status:403,json:{}});});
+ await page.route('**/api/publication/**',async route=>{issueCalls++;return route.fulfill({status:403,json:{}});});
  await page.route('**/api/publication/render/press',async route=>{pressCalls++;return route.fulfill({status:403,json:{}});});
  await page.route('**/api/native-editorial/**',async route=>{editorialCalls++;return route.fulfill({status:403,json:{}});});
  await page.route('**/api/subscriptions/**',async route=>{
@@ -214,8 +216,18 @@ test('unsubscribed user can explore every managed service without writes; scope 
  await expect(press.getByLabel('Requested screening')).toHaveValue('am');
  await expect(press.getByRole('button',{name:'Prepare print preview'})).toBeDisabled();
  for(const field of await press.locator('input,select,button').all())await expect(field).toBeDisabled();
+ const publisher=preview.locator('[data-service-workspace="publisher"]');
+ await expect(publisher).toBeVisible();
+ await expect(publisher.getByLabel('First PDF page')).toHaveCount(2);
+ await expect(publisher.getByLabel('First PDF page').first()).toHaveValue('3');
+ for(const field of await publisher.locator('input,button').all())await expect(field).toBeDisabled();
+ const reporting=preview.locator('[data-service-workspace="assignment-reporting"]');
+ await expect(reporting).toBeVisible();
+ await expect(reporting.locator('.studio-language-preference')).toHaveCount(3);
+ await expect(reporting.getByText('hu → en',{exact:true})).toBeVisible();
+ await expect(reporting.getByRole('button',{name:'Export report'})).toBeDisabled();
  for(const button of await preview.getByRole('button').all())await expect(button).toBeDisabled();
- expect(writes).toBe(0);expect(reads).toBe(1);expect(editorialCalls).toBe(0);expect(pressCalls).toBe(0);
+ expect(writes).toBe(0);expect(reads).toBe(1);expect(editorialCalls).toBe(0);expect(pressCalls).toBe(0);expect(issueCalls).toBe(0);expect(assignmentCalls).toBe(0);
  institutions=[{institutionId,name:'Synthetic Journal',planCode:'journal',eligible:true,features:['managed-editorial','assignment-reporting'],subscriptionStatus:'trial'},{institutionId:membershipId,name:'Synthetic Publisher',planCode:'publisher',eligible:true,features:['managed-editorial','assignment-reporting','managed-prepress','publisher-workflows'],subscriptionStatus:'active'}];
  await menu.getByRole('button',{name:'Refresh service access'}).click();
  const select=preview.getByLabel('Institution for service status');
