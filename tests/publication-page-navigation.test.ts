@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { publicationFlowAnchors, fillPublicationThumbnailBoundaries, publicationPageStyleLetter, placePublicationEmptyPage, type PublicationBodyPageThumbnail } from '../src/model/publicationPageNavigation.ts';
+import { assignPublicationThumbnailStyle, publicationThumbnailSpread, publicationFlowAnchors, fillPublicationThumbnailBoundaries, publicationPageStyleLetter, placePublicationEmptyPage, type PublicationBodyPageThumbnail } from '../src/model/publicationPageNavigation.ts';
 import { createFrameLayout, FRAME_LAYOUT_EXTENSION, getFrameLayout, RECTANGLE_POINTS, validateFrameLayout } from '../src/model/publicationFrames.ts';
 import { defaultFramePageStyle, insertFramePage, moveFramePage, withFramePages } from '../src/model/publicationFramePages.ts';
 import { clonePublicationStyleTemplate, withInsertedPublicationPages } from '../src/services/publicationStyleExport.ts';
-import { PUBLICATION_BODY_START, validatePublicationPageStyles } from '../src/model/publicationPageStyles.ts';
+import { capturePublicationPageStyle, resolvePublicationPageStyle, PUBLICATION_BODY_START, validatePublicationPageStyles } from '../src/model/publicationPageStyles.ts';
 import { paginatePublicationBlocks } from '../src/components/publicationPageLayout.ts';
 import { stageMoveSectionToSibling } from '../src/app/sectionActions.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
@@ -143,4 +143,30 @@ test('note-only thumbnail boundary fill preserves next-anchor preference and tra
   assert.equal(input[0]!.firstBlockId, 'a');
   assert.equal(input[101]!.firstBlockId, 'b');
   assert.equal(input[999]!.lastBlockId, 'b-end');
+});
+
+
+test('recto-first thumbnails share spread indices without inserting a phantom verso', () => {
+  assert.deepEqual([0,1,2,3,4,5].map(index => publicationThumbnailSpread(index, true)), [0,1,1,2,2,3]);
+  assert.deepEqual([0,1,2].map(index => publicationThumbnailSpread(index, false)), [0,1,2]);
+});
+
+test('direct master assignment uses printed body numbers or stable inserted-page identity', () => {
+  const style = clonePublicationStyleTemplate();
+  const master = capturePublicationPageStyle(style, 'plate', 'Plate');
+  const collection = { version: 1 as const, styles: [master], sections: [], pages: [],
+    insertions: [{ id: 'blank', afterBlockId: 'last' }] };
+  const page = { ...thumbnail, number: 7 };
+  const assigned = assignPublicationThumbnailStyle(collection, page, 'plate');
+  assert.deepEqual(assigned.pages, [{ from: 7, to: 7, styleId: 'plate' }]);
+  assert.deepEqual(collection.pages, []);
+  const resolved = resolvePublicationPageStyle({ ...style, page: { ...style.page, pageNumberStart: 7 }, pageStyles: assigned }, [], 0);
+  assert.equal(resolved.id, 'plate');
+  const blank = assignPublicationThumbnailStyle(assigned, { ...page, insertionId: 'blank' }, 'plate');
+  assert.deepEqual(blank.insertions, [{ id: 'blank', afterBlockId: 'last', styleId: 'plate' }]);
+  assert.deepEqual(blank.pages, assigned.pages);
+  assert.throws(() => assignPublicationThumbnailStyle(collection, page, 'missing'));
+  assert.throws(() => assignPublicationThumbnailStyle(collection, { ...page, insertionId: 'missing' }, 'plate'));
+  assert.throws(() => assignPublicationThumbnailStyle(collection, { ...page, number: -1 }, 'plate'));
+  validatePublicationPageStyles(blank);
 });
