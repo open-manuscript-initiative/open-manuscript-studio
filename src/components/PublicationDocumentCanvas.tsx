@@ -74,6 +74,7 @@ import { BlockEditor } from './BlockEditor';
 import { TablePaginationContext } from './TablePaginationContext';
 import { PublicationHtmlSectionsEditor } from './PublicationHtmlSectionsEditor';
 import { PublicationSectionRuler } from './PublicationSectionRuler';
+import type { PublicationViewOptions } from './publicationViewOptions';
 import { canvasPageGeometry } from './publicationPageGeometry';
 import { publicationWorkerSections } from './publicationPaginationEngine';
 import { createPublicationPaginationWorkerClient } from './publicationPaginationWorkerClient';
@@ -142,6 +143,7 @@ interface PublicationDocumentCanvasProps {
   pageNavigatorTarget?: HTMLElement | null;
   showRuler?: boolean;
   presentation?: boolean;
+  gridOptions?: Pick<PublicationViewOptions, 'showBaselineGrid' | 'showDocumentGrid' | 'showVerticalRuler' | 'baselineGridPt' | 'documentGridMm'>;
   displayOptions?: { nonPrintingMarks: boolean; showMarginBoundaries: boolean; showAlignmentGuides: boolean };
   onDisplayOptionChange?: (key: 'nonPrintingMarks' | 'showMarginBoundaries' | 'showAlignmentGuides', value: boolean) => void;
 }
@@ -180,6 +182,7 @@ export function PublicationDocumentCanvas({
   navigationTarget,
   pageNavigatorTarget,
   showRuler = true,
+  gridOptions,
   presentation = false,
   displayOptions,
   onDisplayOptionChange,
@@ -1496,6 +1499,23 @@ export function PublicationDocumentCanvas({
                   data-spread={geometry.spread}
                   data-page-label={copy.page(pageNumber)}
                 >
+                  {!previewOnly && !presentation && gridOptions?.showDocumentGrid ? (
+                    <span className="publication-document-grid-aid publication-document-grid-aid--document"
+                      style={{ backgroundSize: `${gridOptions.documentGridMm * PIXELS_PER_MM * scale}px ${gridOptions.documentGridMm * PIXELS_PER_MM * scale}px` }} />
+                  ) : null}
+                  {!previewOnly && !presentation && gridOptions?.showBaselineGrid ? (
+                    <span className="publication-document-grid-aid publication-document-grid-aid--baseline"
+                      style={{ top: geometry.topMargin, right: geometry.right, bottom: geometry.bottomMargin, left: geometry.left,
+                        backgroundSize: `100% ${gridOptions.baselineGridPt * PIXELS_PER_POINT * scale}px` }} />
+                  ) : null}
+                  {!previewOnly && !presentation && showRuler && gridOptions?.showVerticalRuler ? (
+                    <span className="publication-document-vertical-ruler"
+                      style={{ backgroundSize: `100% ${5 * PIXELS_PER_MM * scale}px` }}>
+                      {Array.from({ length: Math.min(100, Math.floor(geometry.height / (10 * PIXELS_PER_MM * scale)) + 1) }, (_, tick) => (
+                        <span key={tick} style={{ top: tick * 10 * PIXELS_PER_MM * scale }}>{tick * 10}</span>
+                      ))}
+                    </span>
+                  ) : null}
                   {displayOptions?.showMarginBoundaries && !presentation ? (
                     <span className="publication-document-margin-boundary"
                       style={{ top: geometry.topMargin, right: geometry.right, bottom: geometry.bottomMargin, left: geometry.left }} />
