@@ -115,3 +115,31 @@ test('desktop publication controls stay on the left and settings dock on the rig
   await expect(rail).not.toHaveCSS('display', 'contents');
   await expect(canvas).toBeVisible();
 });
+
+
+test('publication resource dock lists and filters stored hyperlinks', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const state = useStudioStore.getState();
+    state.loadManuscript({ ...state.manuscript, sections: [{
+      id: 'resource-section', title: 'Link trial', blocks: [{
+        id: 'resource-block', type: 'paragraph',
+        content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Example link', marks: [{ type: 'omiLink', attrs: { href: 'https://example.org/' } }] }] }] }),
+      }],
+    }] });
+  });
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Resources and links', exact: true }).click();
+  const panel = menu.locator('.publication-resources-panel');
+  await panel.getByRole('button', { name: 'Hyperlinks (1)', exact: true }).click();
+  await expect(panel.getByText('https://example.org/', { exact: true })).toBeVisible();
+  await panel.getByRole('searchbox', { name: 'Search' }).fill('absent');
+  await expect(panel.getByText('https://example.org/', { exact: true })).toHaveCount(0);
+  await panel.getByRole('searchbox', { name: 'Search' }).fill('example');
+  await expect(panel.getByText('https://example.org/', { exact: true })).toBeVisible();
+});
