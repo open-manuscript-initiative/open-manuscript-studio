@@ -1,6 +1,7 @@
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
 import { PublicationContextFormatting } from './PublicationContextFormatting';
+import { PublicationResourcesPanel, publicationResourcesLabel } from './PublicationResourcesPanel';
 import { PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
@@ -1054,6 +1055,8 @@ function PublicationStyleEditorWorkspace() {
                 onToggle={() => toggleSidebarPanel('proofing')}
               />
             ) : null}
+            <PublicationRibbonMenuButton panelId="resources" label={publicationResourcesLabel(locale)}
+              icon={<FileText size={18} aria-hidden="true" />} open={openPanel === 'resources'} onToggle={() => toggleSidebarPanel('resources')} />
             <PublicationRibbonMenuButton
               panelId="view"
               label={viewCopy.view}
@@ -1108,6 +1111,11 @@ function PublicationStyleEditorWorkspace() {
 
         <div className="publication-workspace-dock" ref={dockRef} hidden={!openPanel}
           data-publication-workspace-region={publicationWorkspaceRegions.dock}>
+        {openPanel === 'resources' ? <div id="publication-style-ribbon-panel-resources" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationResourcesLabel(locale)}>
+          <PublicationResourcesPanel key={manuscript.id} manuscript={manuscript} onNavigate={location => navigateLayoutIssue({
+            id: 'resource:' + location.id, message: location.label, ...(location.kind === 'frame' ? { frameId: location.id } : { blockId: location.id, sectionId: location.sectionId }),
+          })} />
+        </div> : null}
         {openPanel === 'thumbnails' ? (
           <div id="publication-style-ribbon-panel-thumbnails" className="publication-style-ribbon-panel publication-style-ribbon-panel--thumbnails"
             role="dialog" aria-label={sidebarCopy.thumbnails} ref={setThumbnailsTarget} />
