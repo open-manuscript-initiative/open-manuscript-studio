@@ -175,3 +175,43 @@ for (const { role, commercialAdminEnabled } of [{ role: 'OWNER', commercialAdmin
     expect(writes).toEqual(['trial', 'subscription', 'approve', 'revoke', 'set-limit', 'clear-limit', 'billing-profile', 'billing-draft', 'billing-delete']);
   });
 }
+
+test('unsubscribed user can explore every managed service without writes; scope stays institutional', async ({page})=>{
+ await installMockStudioApi(page);
+ let institutions: {institutionId:string;name:string;planCode:string|null;eligible:boolean;features:string[];subscriptionStatus?:string}[]=[];
+ let writes=0,reads=0,fail=false;
+ await page.route('**/api/subscriptions/**',async route=>{
+  const req=route.request(),path=new URL(req.url()).pathname;
+  if(req.method()!=='GET'){writes++;return route.fulfill({status:403,json:{}});}
+  if(path.endsWith('/me')){reads++;return route.fulfill(fail?{status:503,json:{}}:{json:{mode:'advisory',personal:{plan:'personal',features:['authoring']},institutions}});}
+  return route.fulfill({json:{invitations:[],nextCursor:null}});
+ });
+ await signInToStudio(page);
+ await page.getByRole('button',{name:/^New OMI study/}).click();
+ await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
+ const menu=page.getByRole('dialog',{name:'Manuscript menu'});
+ await menu.getByRole('button',{name:'Account',exact:true}).click();
+ await menu.getByRole('tab',{name:/institutional/i}).click();
+ const preview=menu.getByRole('region',{name:'Explore institutional services'});
+ await expect(preview.locator('[data-service-feature]')).toHaveCount(8);
+ await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(8);
+ const editorial=preview.locator('[data-service-feature="managed-editorial"]');
+ await editorial.locator('summary').click();
+ await expect(editorial.getByText('Illustrative sample — not real institution data')).toBeVisible();
+ await expect(editorial.getByRole('button',{name:'Invite reviewer'})).toBeDisabled();
+ for(const item of await preview.locator('details:not([open]) summary').all())await item.click();
+ for(const button of await preview.getByRole('button').all())await expect(button).toBeDisabled();
+ expect(writes).toBe(0);expect(reads).toBe(1);
+ institutions=[{institutionId,name:'Synthetic Journal',planCode:'journal',eligible:true,features:['managed-editorial','assignment-reporting'],subscriptionStatus:'trial'},{institutionId:membershipId,name:'Synthetic Publisher',planCode:'publisher',eligible:true,features:['managed-editorial','assignment-reporting','managed-prepress','publisher-workflows'],subscriptionStatus:'active'}];
+ await menu.getByRole('button',{name:'Refresh service access'}).click();
+ const select=preview.getByLabel('Institution for service status');
+ await select.selectOption(institutionId);
+ await expect(preview.locator('[data-service-state="trial"]')).toHaveCount(2);
+ await expect(preview.locator('[data-service-state="higher-plan"]')).toHaveCount(6);
+ await select.selectOption(membershipId);
+ await expect(preview.locator('[data-service-state="active"]')).toHaveCount(4);
+ await expect(preview.locator('[data-service-state="higher-plan"]')).toHaveCount(4);
+ fail=true;await menu.getByRole('button',{name:'Refresh service access'}).click();
+ await expect(preview.locator('[data-service-state="unavailable"]')).toHaveCount(8);
+ expect(writes).toBe(0);
+});

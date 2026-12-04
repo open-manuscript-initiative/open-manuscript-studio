@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {servicePreviewCatalogue,servicePreviewState} from '../src/model/servicePreview.ts';
+import {planFeatures} from '../server/src/services/subscriptionPolicy.ts';
+
+test('preview catalogue contains every managed service and the actual minimum plan',()=>{
+ assert.deepEqual(servicePreviewCatalogue.map(x=>x.feature),[...planFeatures.institutional]);
+ for(const item of servicePreviewCatalogue){
+  const first=(['journal','publisher','institutional'] as const).find(plan=>(planFeatures[plan] as readonly string[]).includes(item.feature));
+  assert.equal(first,item.minimumPlan);
+ }
+});
+test('neutral preview and unknown status never indicate eligibility',()=>{
+ for(const item of servicePreviewCatalogue){
+  assert.equal(servicePreviewState(item.feature,null,'ready'),'inactive');
+  assert.equal(servicePreviewState(item.feature,null,'loading'),'loading');
+  assert.equal(servicePreviewState(item.feature,null,'unavailable'),'unavailable');
+  assert.equal(servicePreviewState(item.feature,{eligible:false,features:[item.feature]},'ready'),'inactive');
+ }
+});
+test('selected institution entitlement is advisory; distinguish trial, expiry and higher tier',()=>{
+ const journal={eligible:true,features:planFeatures.journal,subscriptionStatus:'trial'};
+ assert.equal(servicePreviewState('managed-editorial',journal,'ready'),'trial');
+ assert.equal(servicePreviewState('managed-storage',journal,'ready'),'higher-plan');
+ assert.equal(servicePreviewState('managed-editorial',{...journal,subscriptionStatus:'active'},'ready'),'active');
+ assert.equal(servicePreviewState('managed-editorial',{eligible:false,features:[],notice:{status:'expired'}},'ready'),'expired');
+ assert.equal(servicePreviewState('managed-editorial',{eligible:false,features:[],notice:{status:'upcoming'}},'ready'),'upcoming');
+ assert.equal(servicePreviewState('managed-editorial',journal,'unavailable'),'unavailable');
+});

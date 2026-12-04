@@ -77,7 +77,7 @@ export interface SubscriptionAccessOverview {
   mode: 'advisory';
   centralObservationEnabled?: boolean;
   personal: { plan: 'personal'; features: string[] };
-  institutions: { institutionId: string; name: string; planCode: string | null; eligible: boolean; features: string[]; notice?: SubscriptionNotice | null; canRequestRenewal?: boolean; renewalRequest?: RenewalRequest | null; expiryEmailEnabled?: boolean; canManageExpiryEmail?: boolean }[];
+  institutions: { institutionId: string; name: string; planCode: string | null; subscriptionStatus?: string | null; eligible: boolean; features: string[]; notice?: SubscriptionNotice | null; canRequestRenewal?: boolean; renewalRequest?: RenewalRequest | null; expiryEmailEnabled?: boolean; canManageExpiryEmail?: boolean }[];
 }
 
 export interface SubscriptionNotice { status: 'upcoming' | 'active' | 'expiring' | 'expired' | 'inactive'; endsAt: string; daysRemaining: number }
