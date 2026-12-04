@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { regularFramePolygon, scalePublicationFrame, rotatePublicationFrame, mirrorFrameOutline } from '../src/model/publicationFrameTransforms.ts';
 import {
   createFrameLayout, duplicateFrameStyle, frameStyleUsage, replaceAndRemoveFrameStyle, DEFAULT_FRAME_STYLE, FRAME_LAYOUT_EXTENSION, flowFrameStories, frameLineIntervals,
   frameStyle, frameDisplayText, getFrameLayout, linkFrames, RECTANGLE_POINTS, removeFrame, reorderFrameLayer, unlinkFrames, validateFrameLayout,
@@ -311,4 +312,46 @@ test('object style duplication and replacement preserve frame appearance, conten
   assert.throws(() => replaceAndRemoveFrameStyle(layout, 'alternate', 'alternate'));
   layout.styles[1]!.properties.hyphenation = true;
   assert.throws(() => replaceAndRemoveFrameStyle(layout, 'frame-style-default', 'alternate'));
+});
+
+
+test('DTP-09 scaling preserves the selected rotated anchor and frame identity', () => {
+  const layout = fixture();
+  const original = { ...layout.frames[0]!, rotation: 37 };
+  function point(f: PublicationFrame, coefficient: number) {
+    const radians = f.rotation * Math.PI / 180;
+    return [
+      f.xMm + f.widthMm / 2 + coefficient * (f.widthMm * Math.cos(radians) - f.heightMm * Math.sin(radians)),
+      f.yMm + f.heightMm / 2 + coefficient * (f.widthMm * Math.sin(radians) + f.heightMm * Math.cos(radians)),
+    ];
+  }
+  for (const [anchor, coefficient] of [['top-left', -0.5], ['center', 0], ['bottom-right', 0.5]] as const) {
+    const scaled = { ...original, ...scalePublicationFrame(original, 1.5, anchor) };
+    point(original, coefficient).forEach((value, i) => assert.ok(Math.abs(value - point(scaled, coefficient)[i]!) < 1e-9));
+    assert.equal(scaled.widthMm, original.widthMm * 1.5);
+    assert.equal(scaled.heightMm, original.heightMm * 1.5);
+    assert.equal(scaled.storyId, original.storyId);
+    assert.deepEqual(scaled.points, original.points);
+    validateFrameLayout({ ...layout, frames: [scaled, layout.frames[1]!] });
+  }
+  for (const factor of [0, -1, NaN, Infinity, 1000]) assert.throws(() => scalePublicationFrame(original, factor, 'center'));
+  assert.equal(rotatePublicationFrame({ ...original, rotation: 0 }, -90).rotation, 270);
+  assert.equal(rotatePublicationFrame({ ...original, rotation: 270 }, 90).rotation, 0);
+});
+
+test('DTP-09 regular polygon and outline mirroring use the existing export geometry', () => {
+  for (const sides of [3, 5, 6, 8, 128]) {
+    const points = regularFramePolygon(sides);
+    assert.equal(points.length, sides);
+    assert.ok(points.every(p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100));
+    const layout = fixture();
+    const original = { ...layout.frames[0]!, shape: 'polygon' as const, points };
+    const mirrored = { ...original, points: mirrorFrameOutline(original, 'horizontal') };
+    const restored = mirrorFrameOutline(mirrored, 'horizontal');
+    restored.forEach((p, i) => assert.ok(Math.abs(p.x - points[i]!.x) < 1e-9 && p.y === points[i]!.y));
+    const next = { ...layout, frames: [mirrored, layout.frames[1]!] };
+    validateFrameLayout(next);
+    assert.deepEqual(next.stories, layout.stories);
+  }
+  for (const sides of [2, 129, 3.5, NaN]) assert.throws(() => regularFramePolygon(sides));
 });
