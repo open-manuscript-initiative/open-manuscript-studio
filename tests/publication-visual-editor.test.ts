@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
 import { PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
 
@@ -1049,4 +1050,19 @@ test('DTP-03 places settings in a distinct right dock while preserving compact e
   assert.match(editorStyles, /\.publication-workspace-dock\[hidden\]\s*\{\s*display: none/);
   assert.match(editorStyles, /\.publication-workspace-dock:not\(\[hidden\]\)[\s\S]*grid-column: 3/);
   assert.match(editorStyles, /publication-style-editor-shell--compact-export \.publication-style-ribbon-panel--export/);
+});
+
+test('DTP-05 grid preferences are optional and physically bounded', () => {
+  assert.equal(DEFAULT_PUBLICATION_VIEW_OPTIONS.showBaselineGrid, false);
+  assert.equal(DEFAULT_PUBLICATION_VIEW_OPTIONS.showDocumentGrid, false);
+  assert.equal(DEFAULT_PUBLICATION_VIEW_OPTIONS.showVerticalRuler, false);
+  assert.equal(normalizeGridSpacing(NaN, 12, 4, 72), 12);
+  assert.equal(normalizeGridSpacing('8', 5, 1, 50), 5);
+  assert.equal(normalizeGridSpacing(0, 12, 4, 72), 4);
+  assert.equal(normalizeGridSpacing(100, 5, 1, 50), 50);
+  assert.equal(normalizeGridSpacing(7.5, 5, 1, 50), 7.5);
+  assert.match(documentCanvas, /gridOptions\.baselineGridPt \* PIXELS_PER_POINT \* scale/);
+  assert.match(documentCanvas, /gridOptions\.documentGridMm \* PIXELS_PER_MM \* scale/);
+  assert.match(documentCanvas, /!previewOnly && !presentation && showRuler && gridOptions\?\.showVerticalRuler/);
+  assert.match(editorStyles, /@media print \{\s*\.publication-document-grid-aid,\s*\.publication-document-vertical-ruler \{ display: none !important; \}/);
 });
