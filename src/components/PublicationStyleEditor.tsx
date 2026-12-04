@@ -1187,10 +1187,10 @@ function PublicationStyleEditorWorkspace() {
             <fieldset className="publication-style-directory">
               <legend>{copy.styles}</legend>
               <button type="button" className="studio-menu-secondary-action" onClick={() => toggleSidebarPanel('paragraphStyles')}><Pilcrow size={16} aria-hidden="true" />{copy.paragraphStyles} ({style.paragraphStyles.items.length})</button>
-              <button type="button" className="studio-menu-secondary-action" onClick={() => toggleSidebarPanel('tableStyles')}>{copy.tableStyles}</button>
+              <button type="button" className="studio-menu-secondary-action" onClick={() => toggleSidebarPanel('tableStyles')}>{getVisualElementsCopy(locale).tableAppearanceStyles}</button>
               <button type="button" className="studio-menu-secondary-action" onClick={() => toggleSidebarPanel('typography')}><Type size={16} aria-hidden="true" />{copy.typography}</button>
               {documentViewMode === 'print' ? <>
-                <button type="button" className="studio-menu-secondary-action" onClick={() => toggleSidebarPanel('pageStyles')}>{copy.pageStyles}</button>
+                <button type="button" className="studio-menu-secondary-action" onClick={() => toggleSidebarPanel('pageStyles')}>{publicationPageStylesCopy(locale).title}</button>
                 <button type="button" className="studio-menu-secondary-action" onClick={() => { setOpenPanel(null); setFrameToolsOpen(true); }}>{frameCopy.tools}</button>
               </> : null}
             </fieldset>
