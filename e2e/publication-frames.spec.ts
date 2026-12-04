@@ -156,3 +156,27 @@ test('graphic frame exports retain the rendered vector chart and printable page 
   await proof.pdf({ path: testInfo.outputPath('frame-chart.pdf'), preferCSSPageSize: true });
   await proof.close();
 });
+
+
+test('object style manager duplicates and safely replaces a shared definition', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  const manager = editor.locator('.publication-object-styles');
+  await manager.getByText('Object styles', { exact: true }).click();
+  const selection = manager.getByRole('combobox', { name: 'Style to manage' });
+  const original = await selection.inputValue();
+  const count = await selection.locator('option').count();
+  await manager.getByRole('button', { name: 'Duplicate object style', exact: true }).click();
+  await expect(selection.locator('option')).toHaveCount(count + 1);
+  await expect(selection).not.toHaveValue(original);
+  await manager.getByRole('combobox', { name: 'Replacement style' }).selectOption(original);
+  await manager.getByRole('button', { name: 'Remove style and preserve appearance', exact: true }).click();
+  await expect(selection.locator('option')).toHaveCount(count);
+  await expect(selection).toHaveValue(original);
+});
