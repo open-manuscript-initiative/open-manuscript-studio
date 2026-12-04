@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
 
 import { coalescePublicationTextLines, paginatePublicationBlocks, createIncrementalPublicationPaginator, type PublicationFlowBlock } from '../src/components/publicationPageLayout.ts';
@@ -1004,4 +1005,40 @@ test('medium-long publications use worker pagination and retain measured plain-t
   assert.ok(canvas.includes('if (uniformProjectionWidth && block && content.contains(block)'));
   assert.ok(canvas.includes("span.omi-publication-flow-break, img.ProseMirror-separator"));
   assert.ok(canvas.includes('textCharacterTop(range, textNode, middle)'));
+});
+
+
+test('DTP-01 workspace preferences are bounded, versioned and independent of the manuscript', () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+  assert.equal(readPublicationDockWidth(storage), PUBLICATION_DOCK_WIDTH.default);
+  savePublicationDockWidth(412.4, storage);
+  assert.equal(readPublicationDockWidth(storage), 412);
+  assert.deepEqual(JSON.parse(values.get(PUBLICATION_WORKSPACE_STORAGE_KEY)!), { version: 1, dockWidth: 412 });
+  for (const [value, expected] of [[-1, 194], [9999, 680], [NaN, 260], [Infinity, 260], ['300', 260]] as const) {
+    assert.equal(normalizePublicationDockWidth(value), expected);
+  }
+  for (const invalid of ['broken', 'null', '[]', '{"version":2,"dockWidth":400}', '{"version":1,"dockWidth":"300"}']) {
+    values.set(PUBLICATION_WORKSPACE_STORAGE_KEY, invalid);
+    assert.equal(readPublicationDockWidth(storage), PUBLICATION_DOCK_WIDTH.default);
+  }
+  const unavailable = { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('denied'); } };
+  assert.equal(readPublicationDockWidth(unavailable), PUBLICATION_DOCK_WIDTH.default);
+  assert.doesNotThrow(() => savePublicationDockWidth(400, unavailable));
+});
+
+test('DTP-01 workspace regions and panel identities preserve the compact export boundary', () => {
+  assert.equal(new Set(publicationPanelIds).size, publicationPanelIds.length);
+  assert.equal(new Set(Object.values(publicationWorkspaceRegions)).size, 4);
+  assert.deepEqual(publicationPanelIds.filter(panel => publicationPanelAvailable(panel, true)), ['export']);
+  assert.ok(publicationPanelIds.every(panel => publicationPanelAvailable(panel, false)));
+  assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(\)\)/);
+  assert.match(styleEditor, /savePublicationDockWidth\(sidebarWidth\)/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.shell/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.controls/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.canvas/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.inspector/);
 });
