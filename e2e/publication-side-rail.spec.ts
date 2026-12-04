@@ -69,6 +69,27 @@ test('desktop publication controls stay on the left and settings dock on the rig
   await rulerButton.click();
   await expect(canvas.locator('.publication-section-ruler-shell')).toBeVisible();
 
+  const viewButton = rail.getByRole('button', { name: 'View', exact: true });
+  await viewButton.click();
+  const viewPanel = rail.locator('#publication-style-ribbon-panel-view');
+  await viewPanel.getByRole('checkbox', { name: 'Baseline grid', exact: true }).check();
+  await viewPanel.getByRole('checkbox', { name: 'Document grid', exact: true }).check();
+  await viewPanel.getByRole('checkbox', { name: 'Vertical ruler', exact: true }).check();
+  await expect(canvas.locator('.publication-document-grid-aid--baseline').first()).toBeVisible();
+  await expect(canvas.locator('.publication-document-grid-aid--document').first()).toBeVisible();
+  await expect(canvas.locator('.publication-document-vertical-ruler').first()).toBeVisible();
+  await viewPanel.getByRole('spinbutton', { name: 'Document grid spacing (mm)' }).fill('10');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('omi:publication-view-options:v1') ?? '{}').documentGridMm)).toBe(10);
+  await rulerButton.click();
+  await expect(canvas.locator('.publication-document-vertical-ruler')).toHaveCount(0);
+  await rulerButton.click();
+  await expect(canvas.locator('.publication-document-vertical-ruler').first()).toBeVisible();
+  await viewButton.click();
+  await page.emulateMedia({ media: 'print' });
+  await expect(canvas.locator('.publication-document-grid-aid--baseline').first()).toBeHidden();
+  await expect(canvas.locator('.publication-document-vertical-ruler').first()).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
+
   const thumbnailsButton = rail.getByRole('button', { name: 'Page thumbnails', exact: true });
   await thumbnailsButton.click();
   const thumbnailsPanel = rail.locator('#publication-style-ribbon-panel-thumbnails');
