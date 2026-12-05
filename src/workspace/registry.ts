@@ -6,7 +6,7 @@ import type { WorkflowTask } from '../model/workflowRole';
 export const workspaceIds = ['manuscript', 'proofreading', 'publication'] as const;
 export type WorkspaceId = typeof workspaceIds[number];
 export type WorkspacePanelId = 'outline' | 'research-modules' | 'notes' | 'references'
-  | 'proofing' | 'comments' | 'history' | 'validation' | `publication:${PublicationWorkspacePanel}`;
+  | 'proofing' | 'comments' | 'language-checking' | 'history' | 'validation' | `publication:${PublicationWorkspacePanel}`;
 
 export interface WorkspaceDefinition {
   readonly labelKey: string;
@@ -20,7 +20,7 @@ export const workspaceRegistry = {
   manuscript: { labelKey: 'workspace.manuscript', icon: 'file-pen-line', surface: 'continuous',
     leftPanels: ['outline'], dockPanels: ['research-modules', 'notes', 'references'] },
   proofreading: { labelKey: 'workspace.proofreading', icon: 'spell-check', surface: 'continuous',
-    leftPanels: ['outline'], dockPanels: ['proofing', 'comments', 'history', 'validation'] },
+    leftPanels: ['outline'], dockPanels: ['proofing', 'comments', 'language-checking', 'history', 'validation'] },
   publication: { labelKey: 'workspace.publication', icon: 'layout-template', surface: 'paginated',
     leftPanels: ['publication:thumbnails'], dockPanels: publicationPanelIds.map(id => `publication:${id}` as const) },
 } as const satisfies Record<WorkspaceId, WorkspaceDefinition>;

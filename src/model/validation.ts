@@ -149,6 +149,8 @@ export interface ValidationTiming {
   durationMs: number;
 }
 export interface ValidationExecutionObservers {
+  /** Optional cooperative cancellation; an aborted run never returns a report. */
+  signal?: AbortSignal;
   onProgress?: (event: ValidationProgress) => void;
   onTiming?: (event: ValidationTiming) => void;
   /** Allows the host UI to paint between CPU-bound checks, without changing their order. */
@@ -170,6 +172,7 @@ export async function executeValidationChecks(
 ): Promise<ValidationReport> {
   const required = VALIDATION_PROFILES[profile];
   if (!required) throw new Error('Unknown validation profile.');
+  observers.signal?.throwIfAborted();
   // Clone synchronously before any host scheduling yield: edits after the call
   // must never affect the observed snapshot or the report digest.
   const totalStart = clock();
@@ -183,6 +186,7 @@ export async function executeValidationChecks(
     notify(observers.onProgress, { completed: checks.length, total: required.length, currentCheck: id });
     try { await observers.yieldBetweenChecks?.(); }
     catch { /* Scheduling failures must not become validation failures. */ }
+    observers.signal?.throwIfAborted();
     const checkStart = clock();
     let status: ValidationCheckStatus;
     let findings: ValidationFinding[];
@@ -198,6 +202,7 @@ export async function executeValidationChecks(
       complete = false;
       findings = [{ code: 'check-unavailable', severity: 'warning', path: '' }];
     }
+    observers.signal?.throwIfAborted();
     const truncated = findings.length > MAX_VALIDATION_FINDINGS_PER_CHECK;
     const items = findings.slice(0, MAX_VALIDATION_FINDINGS_PER_CHECK).map((finding, index) => {
       const { targetId, relatedId, ...location } = finding;

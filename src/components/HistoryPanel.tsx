@@ -40,7 +40,7 @@ const OPERATION_LABELS: Partial<
   'revision.revert': 'history.operations.reverted',
 };
 
-export function HistoryPanel() {
+export function HistoryPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const { t, locale } = useTranslation();
   const integrityCopy = getStateDigestCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
@@ -71,6 +71,9 @@ export function HistoryPanel() {
     integrity.summary.unsupported === 0;
 
   useEffect(() => {
+    // The existing application session owns automatic checkpointing when
+    // history is docked; opening a presentation must not add another listener.
+    if (embedded) return;
     const checkpointOnWindowBlur = () => checkpoint('window-blur');
     const checkpointWhenHidden = () => {
       if (document.visibilityState === 'hidden') {
@@ -91,7 +94,7 @@ export function HistoryPanel() {
         checkpointWhenHidden,
       );
     };
-  }, [checkpoint]);
+  }, [checkpoint, embedded]);
 
   return (
     <section

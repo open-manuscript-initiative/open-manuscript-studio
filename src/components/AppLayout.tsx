@@ -25,6 +25,8 @@ export function AppLayout({ children, onOpenMenu, onHome, workflowContext }: App
   const selectedResearchModule = researchSelection?.userId === user?.id ? researchSelection?.id ?? null : null;
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
+      proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),
+      proofreadingValidationAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'validation')),
       selectedResearchModule, selectResearchModule: id => { if (user) setResearchSelection({ userId: user.id, id }); } }}>
     <div className="app-layout">
       <CrossSectionClipboardController />

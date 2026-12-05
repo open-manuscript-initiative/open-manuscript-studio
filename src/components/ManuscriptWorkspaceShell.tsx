@@ -13,7 +13,8 @@ import '../styles/manuscript-workspace.css';
  * document session, formatting targets and editor lifecycle untouched. */
 export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { children: ReactNode; menuOpen?: boolean }) {
   const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
-    selectedResearchModule, selectResearchModule } = useAuthoringWorkspace();
+    selectedResearchModule, selectResearchModule, proofreadingHistoryAvailable, proofreadingValidationAvailable } = useAuthoringWorkspace();
+  const manuscriptId = useStudioStore(state => state.manuscript.id);
   const authoringSuspended = useAuthoringViewSuspended();
   const proofingPanelOpen = useStudioStore(state => state.proofingPanelOpen);
   const closeProofingPanel = useStudioStore(state => state.closeProofingPanel);
@@ -24,7 +25,9 @@ export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { child
       data-studio-workspace-region={workspaceRegions.shell} data-studio-workspace-mode={mode}>
       {children}
       {outlineOpen ? <DesktopDocumentOutline onClose={() => setOutlineOpen(false)} /> : null}
-      {proofingPanelOpen ? <ProofingPanel onClose={closeProofingPanel} /> : null}
+      {proofingPanelOpen ? <ProofingPanel onClose={closeProofingPanel} key={manuscriptId}
+        workspace={{ history: proofreadingHistoryAvailable && !menuOpen && !authoringSuspended,
+          validation: proofreadingValidationAvailable && !menuOpen && !authoringSuspended }} /> : null}
       {showResearch ? <ResearchDock selectedModuleId={selectedResearchModule}
         onSelectModule={selectResearchModule} onClose={() => setResearchOpen(false)} /> : null}
     </div>

@@ -6,6 +6,8 @@ interface AuthoringWorkspaceState {
   researchOpen: boolean;
   setResearchOpen: Dispatch<SetStateAction<boolean>>;
   researchAvailable: boolean;
+  proofreadingHistoryAvailable: boolean;
+  proofreadingValidationAvailable: boolean;
   selectedResearchModule: string | null;
   selectResearchModule: (id: string) => void;
 }

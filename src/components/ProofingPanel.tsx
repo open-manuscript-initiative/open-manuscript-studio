@@ -9,11 +9,13 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react';
 
 import { useStudioStore } from '../app/useStudioStore';
 import { workspaceRegions } from '../workspace/regions';
-import { useTranslation } from '../i18n';
+import { translateCatalog, useTranslation } from '../i18n';
+import { resolveProofreadingTab, proofreadingTabs, type ProofreadingTab, type ProofreadingWorkspaceOptions } from '../workspace/proofreadingWorkspace';
+import { ProofreadingSettings } from './ProofreadingSettings';
 import {
   classifyProofingTextChange,
   createProofingTextDiff,
@@ -23,8 +25,11 @@ import {
 import { ProofingColorLegend } from './ProofingColorLegend';
 import './ProofingPanel.css';
 
-export function ProofingPanel({ onClose }: { onClose: () => void }) {
-  const { locale } = useTranslation();
+const LazyHistoryPanel = lazy(() => import('./HistoryPanel').then(module => ({ default: module.HistoryPanel })));
+const LazyValidationPanel = lazy(() => import('./ValidationPanel').then(module => ({ default: module.ValidationPanel })));
+
+export function ProofingPanel({ onClose, workspace }: { onClose: () => void; workspace?: ProofreadingWorkspaceOptions }) {
+  const { locale, t } = useTranslation();
   const copy = proofingCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
   const activeId = useStudioStore((state) => state.activeProofingChangeId);
@@ -37,6 +42,16 @@ export function ProofingPanel({ onClose }: { onClose: () => void }) {
   const rejectAll = useStudioStore((state) => state.rejectAllProofingChanges);
   const addComment = useStudioStore((state) => state.addProofingComment);
   const resolveComment = useStudioStore((state) => state.setProofingCommentResolved);
+  const [requestedTab, setRequestedTab] = useState<ProofreadingTab>('overview');
+  const currentTab = resolveProofreadingTab(requestedTab, workspace);
+  const showChanges = currentTab === 'overview' || currentTab === 'changes';
+  const showComments = currentTab === 'overview' || currentTab === 'comments';
+  const tabLabels: Record<ProofreadingTab, string> = {
+    overview: copy.title, changes: copy.changes, comments: copy.comments,
+    language: locale === 'hu' ? 'Nyelvi ellenőrzés' : locale === 'de' ? 'Sprachprüfung' : 'Language checking',
+    history: t('studio.navigation.history'),
+    validation: translateCatalog(locale, '/uncataloguedUi/validationModel/title'),
+  };
   const [commentBody, setCommentBody] = useState('');
   const [visibility, setVisibility] = useState<'author_and_editor' | 'editor_only'>(
     'author_and_editor',
@@ -85,7 +100,7 @@ export function ProofingPanel({ onClose }: { onClose: () => void }) {
     : undefined;
 
   return (
-    <aside id="omi-proofing-panel" className="proofing-panel" aria-labelledby="proofing-panel-title" data-studio-workspace-region={workspaceRegions.dock}>
+    <aside id="omi-proofing-panel" className={`proofing-panel${workspace ? ' proofing-panel--workspace' : ''}`} aria-labelledby="proofing-panel-title" data-proofreading-tab={currentTab} data-studio-workspace-region={workspaceRegions.dock}>
       <header className="proofing-panel__header">
         <div>
           <span className="proofing-panel__eyebrow"><FileCheck2 size={15} aria-hidden="true" />{copy.review}</span>
@@ -96,7 +111,19 @@ export function ProofingPanel({ onClose }: { onClose: () => void }) {
         </button>
       </header>
 
+      {workspace ? <nav className="proofing-panel__tools" aria-label={copy.review}>
+        {proofreadingTabs(workspace).map(tab => (
+          <button key={tab} type="button" aria-pressed={currentTab === tab} data-proofreading-tool={tab}
+            onClick={() => setRequestedTab(tab)}>
+            {tabLabels[tab]}
+            {tab === 'changes' ? <span aria-hidden="true">{pending.length}</span> : null}
+            {tab === 'comments' ? <span aria-hidden="true">{activeComments.length}</span> : null}
+          </button>
+        ))}
+      </nav> : null}
+
       <div className="proofing-panel__body">
+        {showChanges ? <>
         <label className="proofing-panel__tracking">
           <input
             type="checkbox"
@@ -164,8 +191,9 @@ export function ProofingPanel({ onClose }: { onClose: () => void }) {
             </ol>
           ) : null}
         </section>
+        </> : null}
 
-        <section className="proofing-panel__section" aria-labelledby="proofing-comments-title">
+        {showComments ? <section className="proofing-panel__section" aria-labelledby="proofing-comments-title">
           <div className="proofing-panel__section-heading">
             <h3 id="proofing-comments-title">{copy.comments}</h3>
             <span>{activeComments.length}</span>
@@ -209,7 +237,15 @@ export function ProofingPanel({ onClose }: { onClose: () => void }) {
               ))}
             </ol>
           ) : <p className="proofing-panel__empty">{copy.noComments}</p>}
-        </section>
+        </section> : null}
+
+        {currentTab === 'language' ? <ProofreadingSettings /> : null}
+        {currentTab === 'history' && workspace?.history ? <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <LazyHistoryPanel embedded />
+        </Suspense> : null}
+        {currentTab === 'validation' && workspace?.validation ? <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+          <LazyValidationPanel key={manuscript.id} compact onNavigate={onClose} />
+        </Suspense> : null}
       </div>
     </aside>
   );
