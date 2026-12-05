@@ -13,7 +13,7 @@ export function usePublicationWorkspaceGate(scopeKey: string | null, manuscriptI
     return () => window.removeEventListener('omi:collaboration-access-changed', invalidate);
   }, []);
   useEffect(() => {
-    if (!scopeKey) return;
+    if (!scopeKey) { setResult(null); return; }
     let cancelled = false;
     void canOpenLocalPublicationWorkspace(manuscriptId, {
       enabled: isCollaborationEnabled, access: getCollaborationAccess,
