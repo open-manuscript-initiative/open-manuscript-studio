@@ -11,6 +11,8 @@ import { createSharedStudySurface, type SharedStudyOwner, type SharedStudyConfig
 import { getContinuousPublicationPolicy, setContinuousPublicationPolicy } from '../src/editor/continuousPublicationPolicy';
 import { selectSharedPublicationOwners } from '../src/workspace/sharedPublicationOwners';
 import { createDocumentStructureProfile } from '../src/model/documentProfile';
+import { shouldProgressivelyMountStudyEditors } from '../src/editor/progressiveStudyMounting';
+import { partitionManuscriptStudies } from '../src/model/sectionStructure';
 
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' }, text: { group: 'inline' },
@@ -149,8 +151,10 @@ test('collaboration ownership is not replaced by a local DTP history', () => {
   assert.equal(editor.writes(), 0);
 });
 
-function surfaceFixture(rootSectionId?: string) {
-  const sections: OmiSection[] = rootSectionId ? [{ id: rootSectionId, title: '', blocks: [{ id: `${rootSectionId}-block`, type: 'paragraph', content: rootSectionId }] }] : fixture;
+function surfaceFixture(rootSectionId?: string, count = 1, content?: string) {
+  const sections: OmiSection[] = rootSectionId ? [{ id: rootSectionId, title: '', blocks: Array.from({ length: count }, (_, i) => ({
+    id: `${rootSectionId}-block${count > 1 ? '-' + i : ''}`, type: 'paragraph', content: content ?? rootSectionId,
+  })) }] : fixture;
   let state = EditorState.create({ schema, doc: schema.nodeFromJSON(buildContinuousManuscriptDocument(sections)), plugins: [history()] });
   const element = () => ({ isConnected: true, parentNode: null as unknown, appendChild(child: { parentNode: unknown; isConnected: boolean }) {
     child.parentNode = this; child.isConnected = this.isConnected; return child;
@@ -310,4 +314,50 @@ test('progressive volumes remain on the compatibility route without constructing
   const owners = new Map<string, SharedStudyOwner>();
   assert.equal(selectSharedPublicationOwners({ documentStructure: createDocumentStructureProfile('volume'), sections }, owners), null);
   assert.equal(owners.size, 0);
+});
+
+test('already-mounted progressive owners are reusable without changing mounting thresholds or editor states', () => {
+  const units = Array.from({ length: 8 }, (_, i) => surfaceFixture(`ready-${i}`));
+  const sections = units.flatMap(unit => unit.sections);
+  assert.equal(shouldProgressivelyMountStudyEditors(partitionManuscriptStudies(sections)), true);
+  const owners = new Map(units.map(unit => [unit.owner.blockId, unit.owner]));
+  const before = units.map(unit => unit.read());
+  const selected = selectSharedPublicationOwners({ documentStructure: createDocumentStructureProfile('volume'), sections }, owners);
+  assert.deepEqual(selected, units.map(unit => unit.owner));
+  assert.deepEqual(units.map(unit => unit.read()), before);
+  for (let i = 0; i < units.length; i++) assert.equal(units[i]!.read(), before[i]);
+  assert.equal(owners.size, 8);
+});
+
+test('block-heavy and model-heavy volumes can reuse complete resident owners', () => {
+  for (const units of [
+    [surfaceFixture('blocks-a', 300), surfaceFixture('blocks-b', 300)],
+    [surfaceFixture('bytes-a', 1, 'x'.repeat(510_000)), surfaceFixture('bytes-b', 1, 'y'.repeat(510_000))],
+  ]) {
+    const sections = units.flatMap(unit => unit.sections);
+    assert.equal(shouldProgressivelyMountStudyEditors(partitionManuscriptStudies(sections)), true);
+    const owners = new Map(units.map(unit => [unit.owner.blockId, unit.owner]));
+    assert.deepEqual(selectSharedPublicationOwners({ documentStructure: createDocumentStructureProfile('volume'), sections }, owners), units.map(unit => unit.owner));
+  }
+});
+
+test('fresh print entry requires canonical block and section coverage, not just registered owner names', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  const manuscript = { documentStructure: createDocumentStructureProfile('volume'), sections: [...a.sections, ...b.sections] };
+  const owners = new Map([[a.owner.blockId, a.owner], [b.owner.blockId, b.owner]]);
+  a.apply(a.read().tr.setNodeMarkup(0, undefined, { ...a.read().doc.child(0).attrs, omiBlockId: 'stale-block' }));
+  assert.equal(selectSharedPublicationOwners(manuscript, owners), null);
+  a.apply(a.read().tr.setNodeMarkup(0, undefined, { ...a.read().doc.child(0).attrs, omiBlockId: 'a-block', omiSectionId: 'foreign-section' }));
+  assert.equal(selectSharedPublicationOwners(manuscript, owners), null);
+});
+
+test('a retained projection tolerates pending canonical inserts without weakening uniqueness or owner checks', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  const sections = [...a.sections.map(section => ({ ...section, blocks: [...section.blocks, { id: 'incoming', type: 'paragraph', content: 'Pending canonical insert' }] })), ...b.sections];
+  const manuscript = { documentStructure: createDocumentStructureProfile('volume'), sections };
+  const owners = new Map([[a.owner.blockId, a.owner], [b.owner.blockId, b.owner]]);
+  assert.equal(selectSharedPublicationOwners(manuscript, owners), null);
+  assert.deepEqual(selectSharedPublicationOwners(manuscript, owners, { canonicalCoverage: false }), [a.owner, b.owner]);
+  b.apply(b.read().tr.setNodeMarkup(0, undefined, { ...b.read().doc.child(0).attrs, omiBlockId: 'a-block' }));
+  assert.equal(selectSharedPublicationOwners(manuscript, owners, { canonicalCoverage: false }), null);
 });

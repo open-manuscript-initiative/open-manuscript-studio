@@ -1,0 +1,131 @@
+import type { Editor } from '@tiptap/core';
+import { expect, test, type Page } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { holdDeferredStudyObservers } from './support/progressiveStudyObservers';
+
+test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
+
+async function prepare(page: Page) {
+  await holdDeferredStudyObservers(page);
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
+    const state = useStudioStore.getState();
+    state.loadManuscript({ ...state.manuscript, title: 'Resident progressive volume', documentStructure: createDocumentStructureProfile('volume'), sections:
+      Array.from({ length: 8 }, (_, unit) => ({ id: `progressive-${unit}`, title: `Study ${unit}`, blocks:
+        Array.from({ length: 40 }, (_, block) => ({ id: `progressive-body-${unit}-${block}`, type: 'paragraph', content: `Study ${unit}, paragraph ${block}. ` + 'Scholarly content. '.repeat(3) })),
+      })),
+    });
+  });
+  await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(1);
+  await expect(page.locator('[data-progressive-study-placeholder]')).toHaveCount(7);
+}
+const source = (page: Page, unit: number) => page.locator(`.omi-study-editor[data-study-id="progressive-${unit}"] .omi-continuous-tiptap-editor`);
+async function visit(page: Page, unit: number) {
+  await page.evaluate(async unit => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().selectSection(`progressive-${unit}`), unit);
+  await expect(source(page, unit)).toHaveCount(1);
+}
+async function open(page: Page) {
+  const switcher = page.locator('.focus-workspace-switcher');
+  await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+  const option = switcher.locator('[data-workspace-option="publication"]');
+  await expect(option).not.toHaveAttribute('aria-disabled', 'true'); await option.click();
+  await expect(page.locator('.publication-document-canvas')).toBeVisible();
+}
+async function close(page: Page) {
+  const switcher = page.locator('.focus-workspace-switcher');
+  await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+  await switcher.locator('[data-workspace-option="manuscript"]').click();
+  await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
+}
+
+test('eight visited studies reuse all original views and histories without a second complete volume editor', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  const workers = new Set<object>(); let created = 0;
+  page.on('worker', worker => {
+    if (!worker.url().includes('publicationPagination')) return;
+    created++; workers.add(worker); worker.on('close', () => workers.delete(worker));
+  });
+  await prepare(page);
+  await source(page, 0).locator('> p').first().click();
+  await page.keyboard.press('End'); await page.keyboard.type(' AUTHOR');
+  for (let unit = 1; unit < 8; unit++) await visit(page, unit);
+  await expect(page.locator('[data-progressive-study-placeholder]')).toHaveCount(0);
+  const saved = [];
+  for (let unit = 0; unit < 8; unit++) {
+    await source(page, unit).evaluate((element, index) => element.setAttribute('data-resident-owner', String(index)), unit);
+    saved.push(await source(page, unit).evaluateHandle(element => {
+      const editor = (element as HTMLElement & { editor: Editor }).editor;
+      return { editor, view: editor.view, element, doc: editor.state.doc };
+    }));
+  }
+  const sections = () => page.evaluate(async () => JSON.stringify((await import('/src/app/useStudioStore.ts')).useStudioStore.getState().manuscript.sections));
+  const before = await sections();
+  await open(page);
+  await expect(page.locator('.publication-document-canvas [data-shared-study-projection]')).toHaveCount(8);
+  await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(8);
+  await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(0);
+  await expect.poll(() => created).toBeGreaterThan(0);
+  await expect.poll(() => workers.size).toBe(1);
+  expect(await sections()).toBe(before);
+  for (const owner of saved) expect(await owner.evaluate(s => s.editor.view === s.view && s.editor.state.doc === s.doc && s.editor.view.dom === s.element)).toBe(true);
+  const last = page.locator('[data-resident-owner="7"]');
+  await last.locator('> p').first().click(); await page.keyboard.press('End'); await page.keyboard.type(' PRINT');
+  await close(page);
+  await expect.poll(() => workers.size).toBe(0);
+  const controls = page.locator('.focus-history-controls:visible');
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(last.locator('> p').first()).not.toContainText('PRINT');
+  const first = page.locator('[data-resident-owner="0"]');
+  await expect(first.locator('> p').first()).toContainText('AUTHOR');
+  await first.locator('> p').first().click();
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(first.locator('> p').first()).not.toContainText('AUTHOR');
+  await open(page);
+  await page.evaluate(async () => {
+    const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
+    createAndOpenBlankOmiDocument({ kind: 'study', locale: 'en', title: 'New independent scope' });
+  });
+  await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
+  await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);
+  await expect.poll(() => workers.size).toBe(0);
+  for (const owner of saved) {
+    await expect.poll(() => owner.evaluate(s => s.editor.isDestroyed)).toBe(true);
+    await owner.dispose();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('an incomplete open volume cannot adopt late owners until return and a fresh print entry', async ({ page }) => {
+  await prepare(page);
+  await source(page, 0).locator('> p').first().click();
+  await page.keyboard.press('End'); await page.keyboard.type(' AUTHOR');
+  const first = await source(page, 0).evaluateHandle(element => (element as HTMLElement & { editor: Editor }).editor);
+  const original = await first.evaluate(editor => JSON.stringify(editor.getJSON()));
+  await open(page);
+  const canvas = page.locator('.publication-document-canvas');
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
+  await expect(page.locator('[data-progressive-study-placeholder]')).toHaveCount(7);
+  const paragraph = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="progressive-body-7-0"]');
+  await paragraph.click(); await page.keyboard.press('End'); await page.keyboard.type(' COMPATIBILITY');
+  for (let unit = 1; unit < 8; unit++) await visit(page, unit);
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
+  await expect(canvas.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);
+  expect(await first.evaluate(editor => JSON.stringify(editor.getJSON()))).toBe(original);
+  expect(await first.evaluate(editor => editor.isEditable)).toBe(false);
+  await close(page);
+  await expect(source(page, 7).locator('> p').first()).toContainText('COMPATIBILITY');
+  await open(page);
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(8);
+  await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(8);
+  const liveFirst = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="progressive-body-0-0"]');
+  await liveFirst.click();
+  const menu = page.locator('.publication-command-menu');
+  await menu.getByRole('button', { name: 'Workspace commands: Edit', exact: true }).click();
+  await menu.locator('[data-editor-history-command="undo"]').click();
+  await expect(liveFirst).not.toContainText('AUTHOR');
+  await expect(canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="progressive-body-7-0"]')).toContainText('COMPATIBILITY');
+  await close(page); await first.dispose();
+});

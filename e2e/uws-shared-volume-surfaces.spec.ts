@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { holdDeferredStudyObservers } from './support/progressiveStudyObservers';
 
 test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
 
@@ -145,7 +146,10 @@ for (const facing of [false, true]) test(`later contributions paginate with note
 });
 
 test('progressive volumes keep the whole-volume compatibility editor and reconcile its canonical changes', async ({ page }) => {
-  await prepare(page, 8); await open(page);
+  await holdDeferredStudyObservers(page);
+  await prepare(page, 8);
+  await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(1);
+  await open(page);
   const canvas = page.locator('.publication-document-canvas');
   await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
   await expect(canvas.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);

@@ -206,7 +206,9 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const manuscript = useStudioStore((state) => state.manuscript);
   const compatibleOwners = useMemo(() => {
     if (!sharedOwners) return false;
-    const current = selectSharedPublicationOwners({ documentStructure: manuscript.documentStructure, sections: manuscript.sections }, sharedState.owners);
+    // Retain a live plan while ordinary canonical updates reconcile into its
+    // existing views. A fresh entry requires complete canonical coverage.
+    const current = selectSharedPublicationOwners({ documentStructure: manuscript.documentStructure, sections: manuscript.sections }, sharedState.owners, { canonicalCoverage: false });
     return current?.length === sharedOwners.length && current.every((owner, index) => owner === sharedOwners[index]);
   }, [manuscript.documentStructure, manuscript.sections, sharedOwners, sharedState.owners]);
   const sharing = Boolean(sharedSurface && compatibleOwners && viewMode === 'print' && !previewOnly);

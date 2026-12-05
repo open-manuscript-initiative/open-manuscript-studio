@@ -672,7 +672,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                 ),
               )}
               documentWide={structure.kind === 'study'}
-              shareStudySurface={structure.kind === 'volume' && studies.length > 1 && !progressiveStudyMounting
+              shareStudySurface={structure.kind === 'volume' && studies.length > 1
                 && structure.volumeKind === 'edited-volume'}
               showContributors={
                 structure.kind === 'volume'
