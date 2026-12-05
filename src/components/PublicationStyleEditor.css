@@ -1656,8 +1656,8 @@
   line-height: 0;
 }
 
-/* Synchronous pagination reads use natural flow. This flag lives outside
-   ProseMirror's DOM and is removed before the browser can paint a frame. */
+/* Pagination reads natural flow across measurement chunks. This flag lives
+   outside ProseMirror's DOM and is removed on completion or cancellation. */
 .publication-document-content[data-publication-measuring] {
   --omi-spread-projection: 0;
 }

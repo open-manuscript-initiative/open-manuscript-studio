@@ -29,7 +29,7 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 60_000 });
   const read = () => content.evaluate(el => {
     const data = (el as HTMLElement).dataset;
-    return { passes: Number(data.publicationLayoutPasses ?? 0), commits: Number(data.publicationLayoutCommits ?? 0), durationMs: Number(data.publicationLayoutDurationMs ?? 0), scale: Number(data.publicationLayoutScale ?? 0) };
+    return { passes: Number(data.publicationLayoutPasses ?? 0), commits: Number(data.publicationLayoutCommits ?? 0), durationMs: Number(data.publicationLayoutDurationMs ?? 0), scale: Number(data.publicationLayoutScale ?? 0), phase: data.publicationLayoutPhase ?? 'unknown', trigger: data.publicationLayoutTrigger ?? 'unknown' };
   });
   // Wait for completed work and a quiet period rather than imposing a
   // hardware-dependent absolute millisecond benchmark.
@@ -42,16 +42,24 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   await canvas.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption(targetZoom);
   const targetScale = Number(await canvas.getAttribute('data-publication-layout-scale'));
   expect(targetScale).not.toBe(currentScale);
-  await expect.poll(async () => {
-    const result = await read();
-    return result.commits > beforeZoom.commits && result.scale === targetScale;
-  }, { timeout: 60_000 }).toBe(true);
+  try {
+    await expect.poll(async () => {
+      const result = await read();
+      return result.commits > beforeZoom.commits && result.scale === targetScale;
+    }, { timeout: 60_000 }).toBe(true);
+    await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true');
+  } finally {
+    await testInfo.attach('workspace-zoom-layout-counters.json', {
+      body: JSON.stringify({ fixtureBlocks: 300, currentScale, targetScale, beforeZoom, afterZoom: await read() }),
+      contentType: 'application/json',
+    });
+  }
   let last = await read(), quietSince = Date.now();
   await expect.poll(async () => {
     const now = await read();
     if (now.passes !== last.passes || now.commits !== last.commits) quietSince = Date.now();
     last = now;
-    return now.commits > 0 && Date.now() - quietSince > 700;
+    return now.commits > 0 && now.phase === 'idle' && Date.now() - quietSince > 700;
   }, { timeout: 60_000 }).toBe(true);
   const baseline = await read();
   await canvas.evaluate(el => el.setAttribute('data-workspace-performance-identity', 'retained'));
@@ -72,6 +80,7 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   expect(after.passes).toBe(baseline.passes);
   expect(after.commits).toBe(baseline.commits);
   expect(after.scale).toBe(baseline.scale);
+  expect(after.phase).toBe('idle');
   await expect(canvas).toHaveAttribute('data-workspace-performance-identity', 'retained');
   await expect(canvas.locator('.publication-document-page-guide').first()).toBeAttached();
 });
