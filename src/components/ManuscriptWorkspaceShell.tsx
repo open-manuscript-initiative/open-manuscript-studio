@@ -5,6 +5,7 @@ import { workspaceRegions } from '../workspace/regions';
 import { DesktopDocumentOutline } from './DesktopDocumentOutline';
 import { ProofingPanel } from './ProofingPanel';
 import { ResearchDock } from './ResearchDock';
+import { IntegratedPublicationWorkspace } from './IntegratedPublicationWorkspace';
 import { useAuthoringViewSuspended } from '../editor/publicationEditorActivity';
 import '../styles/manuscript-workspace.css';
 
@@ -13,23 +14,27 @@ import '../styles/manuscript-workspace.css';
  * document session, formatting targets and editor lifecycle untouched. */
 export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { children: ReactNode; menuOpen?: boolean }) {
   const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
-    selectedResearchModule, selectResearchModule, proofreadingHistoryAvailable, proofreadingValidationAvailable } = useAuthoringWorkspace();
+    selectedResearchModule, selectResearchModule, proofreadingHistoryAvailable, proofreadingValidationAvailable,
+    publicationActive, closePublication } = useAuthoringWorkspace();
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const authoringSuspended = useAuthoringViewSuspended();
   const proofingPanelOpen = useStudioStore(state => state.proofingPanelOpen);
   const closeProofingPanel = useStudioStore(state => state.closeProofingPanel);
   const mode = proofingPanelOpen ? 'proofreading' : 'manuscript';
-  const showResearch = researchAvailable && researchOpen && !proofingPanelOpen && !menuOpen && !authoringSuspended;
+  const showResearch = researchAvailable && researchOpen && !proofingPanelOpen && !menuOpen && !authoringSuspended && !publicationActive;
   return (
-    <div className={`focus-workspace omi-authoring-workspace${outlineOpen ? ' focus-workspace--outline' : ''}${proofingPanelOpen ? ' focus-workspace--proofing' : ''}${showResearch ? ' focus-workspace--research' : ''}`}
+    <>
+    <div hidden={publicationActive} inert={publicationActive || undefined} className={`focus-workspace omi-authoring-workspace${outlineOpen ? ' focus-workspace--outline' : ''}${proofingPanelOpen ? ' focus-workspace--proofing' : ''}${showResearch ? ' focus-workspace--research' : ''}`}
       data-studio-workspace-region={workspaceRegions.shell} data-studio-workspace-mode={mode}>
       {children}
-      {outlineOpen ? <DesktopDocumentOutline onClose={() => setOutlineOpen(false)} /> : null}
-      {proofingPanelOpen ? <ProofingPanel onClose={closeProofingPanel} key={manuscriptId}
+      {!publicationActive && outlineOpen ? <DesktopDocumentOutline onClose={() => setOutlineOpen(false)} /> : null}
+      {!publicationActive && proofingPanelOpen ? <ProofingPanel onClose={closeProofingPanel} key={manuscriptId}
         workspace={{ history: proofreadingHistoryAvailable && !menuOpen && !authoringSuspended,
           validation: proofreadingValidationAvailable && !menuOpen && !authoringSuspended }} /> : null}
       {showResearch ? <ResearchDock selectedModuleId={selectedResearchModule}
         onSelectModule={selectResearchModule} onClose={() => setResearchOpen(false)} /> : null}
     </div>
+    {publicationActive && !menuOpen ? <IntegratedPublicationWorkspace key={manuscriptId} onExit={closePublication} /> : null}
+    </>
   );
 }

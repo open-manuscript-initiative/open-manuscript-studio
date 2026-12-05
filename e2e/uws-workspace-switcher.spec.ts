@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 test('compact workspace selector changes proofing presentation without remounting the authoring editor', async ({ page }) => {
-  await installMockStudioApi(page);
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   const editor = page.locator('.omi-continuous-tiptap-editor').first();
@@ -38,7 +38,7 @@ test('compact workspace selector changes proofing presentation without remountin
   await trigger.press('ArrowUp');
   await expect(publication).toBeFocused();
   await expect(publication).toHaveAttribute('aria-disabled', 'true');
-  await expect(publication).toHaveAccessibleDescription('Not yet integrated');
+  await expect(publication).toHaveAccessibleDescription('Not available in this session');
   await publication.press('Enter');
   await expect(menu).toBeVisible();
   await expect(root).toHaveAttribute('data-workspace-switcher-mode', 'proofreading');

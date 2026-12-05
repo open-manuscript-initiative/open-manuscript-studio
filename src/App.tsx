@@ -761,6 +761,8 @@ function StudioApplication() {
       onOpenMenu={() => setMenuOpen(true)}
       onHome={navigateHome}
       workflowContext={externalWorkflowContext}
+      activeTabId={activeDesktopTabId}
+      menuOpen={menuOpen}
     >
       <ProofreadingController />
         <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />

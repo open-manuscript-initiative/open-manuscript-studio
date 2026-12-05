@@ -46,7 +46,8 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const headerCopy = getHeaderSupplementalCopy(locale);
   const menuCopy = getStudioMenuSupplementalCopy(locale);
   const currentNotesCopy = getCurrentStudyNotesCopy(locale);
-  const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable } = useAuthoringWorkspace();
+  const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
+    publicationActive, publicationAvailable, openPublication, closePublication } = useAuthoringWorkspace();
   const researchLabel = getModuleShellCopy(locale).navigation;
   const [searchOpen, setSearchOpen] = useState(false);
   const manuscript = useStudioStore((state) => state.manuscript);
@@ -83,7 +84,8 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
 
   return (
     <>
-      <header className="app-header focus-header" data-studio-workspace-region={workspaceRegions.controls}>
+      <header className="app-header focus-header" data-studio-workspace-region={workspaceRegions.controls}
+        data-unified-publication-active={String(publicationActive)}>
         <div className="focus-header-top-row">
           <button
             type="button"
@@ -95,11 +97,20 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
             <Menu size={19} aria-hidden="true" />
           </button>
 
-          <WorkspaceSwitcher active={proofingPanelOpen ? 'proofreading' : 'manuscript'}
-            available={['manuscript', 'proofreading']}
+          <WorkspaceSwitcher active={publicationActive ? 'publication' : proofingPanelOpen ? 'proofreading' : 'manuscript'}
+            available={publicationAvailable ? ['manuscript', 'proofreading', 'publication'] : ['manuscript', 'proofreading']}
+            unavailableReason={locale === 'hu' ? 'Ebben a munkamenetben nem elérhető' : locale === 'de' ? 'In dieser Sitzung nicht verfügbar' : 'Not available in this session'}
             onSelect={mode => {
-              // The existing tab/session owns proofingPanelOpen. Do not mount
-              // a second editor or apply a stored mode to another document.
+              // Never replace the canonical document/session during a switch.
+              if (mode === 'publication') {
+                if (!publicationAvailable) return;
+                setOutlineOpen(false);
+                closeProofingPanel();
+                if (searchOpen) toggleSearchOverlay();
+                openPublication();
+                return;
+              }
+              closePublication();
               if (mode === 'proofreading') {
                 setOutlineOpen(false);
                 if (!useStudioStore.getState().proofingPanelOpen) toggleProofingPanel();
@@ -232,7 +243,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
             </div>
           </div>
         </div>
-        {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
+        {formattingOpen && !publicationActive ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
       </header>
 
     </>

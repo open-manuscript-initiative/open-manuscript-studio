@@ -21,8 +21,8 @@ test('workspace switcher labels cover all interface locales and stable IDs', () 
 
 test('workspace switcher is bound to the existing tab proofing state, not a new document session', () => {
   const header = readFileSync(new URL('../src/components/Header.tsx', import.meta.url), 'utf8');
-  assert.match(header, /<WorkspaceSwitcher active=\{proofingPanelOpen \? 'proofreading' : 'manuscript'\}/);
-  assert.match(header, /available=\{\['manuscript', 'proofreading'\]\}/);
+  assert.match(header, /<WorkspaceSwitcher active=\{publicationActive \? 'publication' : proofingPanelOpen \? 'proofreading' : 'manuscript'\}/);
+  assert.match(header, /available=\{publicationAvailable \? \['manuscript', 'proofreading', 'publication'\] : \['manuscript', 'proofreading'\]\}/);
   assert.match(header, /if \(!useStudioStore.getState\(\).proofingPanelOpen\) toggleProofingPanel\(\)/);
   assert.match(header, /if \(useStudioStore.getState\(\).proofingPanelOpen\) closeProofingPanel\(\)/);
   const switcher = readFileSync(new URL('../src/components/WorkspaceSwitcher.tsx', import.meta.url), 'utf8');

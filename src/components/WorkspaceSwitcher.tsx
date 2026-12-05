@@ -11,11 +11,12 @@ interface WorkspaceSwitcherProps {
   active: WorkspaceId;
   available: readonly WorkspaceId[];
   onSelect: (mode: WorkspaceId) => void;
+  unavailableReason?: string;
 }
 
 /** Controlled presentation switch: never creates an editor, document or
  * checkpoint. Unavailable modes are discoverable but cannot dispatch. */
-export function WorkspaceSwitcher({ active, available, onSelect }: WorkspaceSwitcherProps) {
+export function WorkspaceSwitcher({ active, available, onSelect, unavailableReason }: WorkspaceSwitcherProps) {
   const { locale } = useTranslation();
   const copy = getWorkspaceSwitcherCopy(locale);
   const menuId = useId();
@@ -112,7 +113,7 @@ export function WorkspaceSwitcher({ active, available, onSelect }: WorkspaceSwit
                 <ModeIcon size={17} aria-hidden="true" />
                 <span className="focus-workspace-switcher-option-text">
                   <span>{copy.modes[mode]}</span>
-                  {!enabled ? <small id={reasonId}>{copy.pending}</small> : null}
+                  {!enabled ? <small id={reasonId}>{unavailableReason ?? copy.pending}</small> : null}
                 </span>
                 {active === mode ? <Check size={16} aria-hidden="true" /> : <span aria-hidden="true" />}
               </button>
