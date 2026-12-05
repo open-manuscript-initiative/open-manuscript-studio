@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSampleManuscript } from '../src/document/sampleManuscript';
-import { prepareVolumeWorkingFormatting } from '../src/editor/volumeWorkingFormatting';
+import { prepareVolumeWorkingFormatting, prepareVolumeWorkingPublication, reduceVolumeWorkingPublication } from '../src/editor/volumeWorkingFormatting';
 import { createCheckpointDescriptor } from '../src/model/workingState';
 
 function fixture() {
@@ -39,4 +39,19 @@ test('unchanged projection retains original working state without a new event', 
   assert.equal(result.manuscript, manuscript);
   assert.equal(result.pendingChangeSet, null);
   assert.equal(result.events.length, 0);
+});
+
+test('canonical reducer publishes manuscript and pending changes as one patch', () => {
+  const { manuscript, input } = fixture();
+  const publication = prepareVolumeWorkingPublication(manuscript, null, input)!;
+  assert.ok(publication);
+  const current = { hasOpenDocument: true, manuscript, pendingChangeSet: null };
+  const patch = reduceVolumeWorkingPublication(current, publication)!;
+  assert.ok(patch);
+  assert.equal(patch.manuscript, publication.manuscript);
+  assert.equal(patch.pendingChangeSet, publication.pendingChangeSet);
+  assert.equal(reduceVolumeWorkingPublication({ ...current, ...patch }, publication), null);
+  assert.equal(reduceVolumeWorkingPublication({ ...current, hasOpenDocument: false }, publication), null);
+  assert.equal(reduceVolumeWorkingPublication({ ...current, manuscript: { ...manuscript, title: 'edited' } }, publication), null);
+  assert.equal(reduceVolumeWorkingPublication({ ...current, pendingChangeSet: publication.pendingChangeSet }, publication), null);
 });

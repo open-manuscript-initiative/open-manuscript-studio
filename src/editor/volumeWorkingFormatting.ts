@@ -52,3 +52,33 @@ export function prepareVolumeWorkingFormatting(manuscript: OmiManuscript,
     return { manuscript: { ...manuscript, sections: [...input.sections], updatedAt: timestamp }, pendingChangeSet, events };
   } catch { return null; }
 }
+
+/** Prepared working-state publication, bound to the exact store snapshot.
+ * This is not permission to dispatch independent live editors. */
+export function prepareVolumeWorkingPublication(manuscript: OmiManuscript,
+  pending: OmiPendingChangeSet | null, input: VolumeWorkingFormattingInput,
+  actorAgentId?: string, timestamp?: string) {
+  const prepared = prepareVolumeWorkingFormatting(manuscript, pending, input, actorAgentId, timestamp);
+  if (!prepared) return null;
+  return {
+    ...prepared,
+    isCurrent(current: OmiManuscript, currentPending: OmiPendingChangeSet | null): boolean {
+      return current === manuscript && currentPending === pending;
+    },
+  };
+}
+
+export interface VolumeWorkingStoreSnapshot {
+  readonly hasOpenDocument: boolean;
+  readonly manuscript: OmiManuscript;
+  readonly pendingChangeSet: OmiPendingChangeSet | null;
+}
+
+/** Pure reducer for the canonical half of a future exclusive live commit.
+ * The surrounding adapter must first guarantee editor/history coordination.
+ * No global store setter or timer is called here. */
+export function reduceVolumeWorkingPublication(current: VolumeWorkingStoreSnapshot,
+  publication: NonNullable<ReturnType<typeof prepareVolumeWorkingPublication>>) {
+  if (!current.hasOpenDocument || !publication.isCurrent(current.manuscript, current.pendingChangeSet)) return null;
+  return { manuscript: publication.manuscript, pendingChangeSet: publication.pendingChangeSet };
+}
