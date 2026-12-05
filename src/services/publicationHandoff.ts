@@ -27,7 +27,10 @@ export function publicationHandoffFonts(manuscript: OmiManuscript): string[] {
   }
   const layout = getFrameLayout(manuscript);
   if (layout) for (const frame of layout.frames) add(frameStyle(layout, frame).fontFamily);
-  for (const page of getPublicationMatter(manuscript)?.pages ?? []) add(page.appearance.fontFamily);
+  for (const page of getPublicationMatter(manuscript)?.pages ?? []) {
+    add(page.appearance.fontFamily);
+    for (const frame of page.frames ?? []) add(frame.style.fontFamily);
+  }
   return [...fonts].sort((a, b) => a.localeCompare(b));
 }
 
