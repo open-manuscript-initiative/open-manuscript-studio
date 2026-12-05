@@ -15,6 +15,7 @@ import { preparePressPreviewManuscript, pressPreviewSourceKey, hasActivePressSou
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { buildPressHtml, requestPressPackage, type PreparedPressPackage } from '../services/printProductionExport';
 import { assessPrinterProfile } from '../services/printValidationReport';
+import { PressEvidenceOverview } from './PressEvidenceOverview';
 import type { OmiManuscript } from '../types/omi';
 import type { PublicationArtifactSidecarInput } from '../services/publicationBuildSidecar';
 
@@ -210,6 +211,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       {busy && phase === 'ready' && <p role="status">{c.finalizing}</p>}
       {error && <p role="alert">{error}</p>}
       {review && phase === 'ready' && <section className="print-production-review" aria-label={c.reviewTitle}>
+      <PressEvidenceOverview report={review.result.report} />
       {pdfUrl && <>
         {Viewer ? <Viewer pdf={review.result.pdf} locale={locale} proofDefaultThreshold={review.result.report.settings.preflightProfile?.maxSampledCmykPercent ?? null} proofBinding={{ pdfSha256: review.result.report.pdfSha256, iccSha256: review.result.report.iccSha256, pageCount: review.result.report.pages.length, spotCount: review.result.report.spotPlates.length }} />
           : viewerLoadFailed ? <p role="alert">{c.pdfViewerLoadFailed}</p>
