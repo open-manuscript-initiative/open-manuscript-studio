@@ -139,3 +139,18 @@ test('a command observed with additional transactions cannot be confirmed', () =
   assert.equal(s.valid, false);
   assert.equal(a.text(), 'X');
 });
+
+test('registration uses the actual mounted state even before the editor accessor is ready', () => {
+  const s = createVolumeHistorySession();
+  const state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph')]), plugins: [history()] });
+  const owner = { readState: () => { throw new Error('view not assigned'); }, dispatch: () => {}, usable: () => false };
+  assert.equal(s.register(owner, state), true);
+  assert.equal(s.valid, true);
+});
+test('mounted native history cannot be hidden by a stale empty editor state', () => {
+  const s = createVolumeHistorySession();
+  const empty = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph')]), plugins: [history()] });
+  const edited = empty.apply(empty.tr.insertText('A', 1));
+  assert.equal(s.register({ readState: () => empty, dispatch: () => {}, usable: () => true }, edited), false);
+  assert.equal(s.valid, false);
+});

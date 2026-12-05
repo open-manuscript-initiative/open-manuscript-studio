@@ -1,0 +1,3 @@
+# UWS-19N — Experimental isolation and mounted-state registration
+
+Installs the history observation plugin only when the explicit session-storage opt-in is already present at editor creation. Default sessions no longer incur transaction observation or retain history batches. Enabling the flag requires reopening the document or reloading the tab. Registration uses the actual ProseMirror view state supplied at plugin-view creation rather than assuming Tiptap has already assigned its public editor view. Two unit tests cover unavailable editor accessors and stale empty accessor state. This is a hardening step, not default activation: the positive browser gate and full CI remain unverified.

@@ -278,7 +278,7 @@ function BlockEditorComponent({
   const editor = useEditor({
     editable: effectiveEditable,
     extensions: [
-      ...(surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? [Extension.create({
+      ...(surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration && isExperimentalVolumeHistoryEnabled() ? [Extension.create({
         name: 'omiVolumeHistoryObservation',
         addProseMirrorPlugins() {
           const ownerEditor = this.editor;

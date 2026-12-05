@@ -66,9 +66,9 @@ export function createVolumeHistorySession() {
     },
     canExecute(kind: 'undo' | 'redo'): boolean { return target(kind) !== null; },
     executeDetailed,
-    register(owner: VolumeHistoryOwner) {
+    register(owner: VolumeHistoryOwner, mountedState?: EditorState) {
       if (!valid || owners.has(owner)) return false;
-      const state = owner.readState();
+      const state = mountedState ?? owner.readState();
       if (undoDepth(state) || redoDepth(state)) { invalidate(); return false; }
       if (!journal.register(owner, 0)) { invalidate(); return false; }
       owners.add(owner); return true;

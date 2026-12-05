@@ -1,7 +1,7 @@
 import type { Transaction } from '@tiptap/pm/state';
 import { Plugin } from '@tiptap/pm/state';
 import type { VolumeHistoryOwner } from './volumeHistorySession';
-import { createVolumeHistorySession } from './volumeHistorySession';
+import type { createVolumeHistorySession } from './volumeHistorySession';
 
 type Session = ReturnType<typeof createVolumeHistorySession>;
 
@@ -23,7 +23,7 @@ export function createVolumeHistoryObservationPlugin(session: Session, owner: Vo
     },
     view(view) {
       let previous = view.state;
-      const registered = session.register(owner);
+      const registered = session.register(owner, view.state);
       return {
         update(nextView, oldState) {
           const next = nextView.state;
