@@ -26,7 +26,7 @@ test('one stable authoring canvas and declarative panel ownership replace global
   assert.match(shell, /\{children\}\s*\{outlineOpen \? <DesktopDocumentOutline[\s\S]*?\{proofingPanelOpen \? <ProofingPanel/);
   assert.doesNotMatch(shell, /checkpoint\(|loadManuscript|new Editor\(|useEditor\(/);
   assert.doesNotMatch(header, /document\.querySelector<HTMLElement>\('\.focus-workspace'\)|createPortal\(/);
-  assert.match(app, /<ManuscriptWorkspaceShell><EditorPane ojsContributors=\{ojsContributors\} \/><\/ManuscriptWorkspaceShell>/);
+  assert.match(app, /<ManuscriptWorkspaceShell menuOpen=\{menuOpen\}><EditorPane ojsContributors=\{ojsContributors\} \/><\/ManuscriptWorkspaceShell>/);
   assert.match(app, /<MobileLayout[\s\S]*?<div className="focus-workspace">\s*<EditorPane/);
   assert.equal((source('src/components/EditorPane.tsx').match(/<ContinuousManuscriptEditor\b/g) ?? []).length, 1);
 });

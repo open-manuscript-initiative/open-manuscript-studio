@@ -760,6 +760,7 @@ function StudioApplication() {
     <AppLayout
       onOpenMenu={() => setMenuOpen(true)}
       onHome={navigateHome}
+      workflowContext={externalWorkflowContext}
     >
       <ProofreadingController />
         <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
@@ -769,7 +770,7 @@ function StudioApplication() {
         onActivate={activateDesktopTab}
         onClose={closeDesktopTab}
       />
-      <ManuscriptWorkspaceShell><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
+      <ManuscriptWorkspaceShell menuOpen={menuOpen}><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
       <SearchReplaceOverlay />
       <StudioMenuWithHelp
         open={menuOpen}

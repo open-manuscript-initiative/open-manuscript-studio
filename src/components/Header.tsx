@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuthoringWorkspace } from '../workspace/authoringWorkspaceContext';
 import { workspaceRegions } from '../workspace/regions';
 import {
+  Boxes,
   CheckCircle2,
   Clock3,
   FileCheck2,
@@ -15,6 +16,7 @@ import {
 
 import { useStudioStore } from '../app/useStudioStore';
 import { useFormattingStore } from '../editor/useFormattingEditor';
+import { getModuleShellCopy } from '../modules/moduleShellTranslations';
 import { getCurrentStudyNotesCopy } from '../i18n/currentStudyNotes';
 import { getHeaderSupplementalCopy } from '../i18n/headerSupplementalTranslations';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
@@ -44,7 +46,8 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const headerCopy = getHeaderSupplementalCopy(locale);
   const menuCopy = getStudioMenuSupplementalCopy(locale);
   const currentNotesCopy = getCurrentStudyNotesCopy(locale);
-  const { outlineOpen, setOutlineOpen } = useAuthoringWorkspace();
+  const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable } = useAuthoringWorkspace();
+  const researchLabel = getModuleShellCopy(locale).navigation;
   const [searchOpen, setSearchOpen] = useState(false);
   const manuscript = useStudioStore((state) => state.manuscript);
   const pending = useStudioStore((state) => state.pendingChangeSet);
@@ -134,6 +137,16 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
           <div className="focus-header-secondary-row">
             <div className="focus-header-tools">
               <HeaderNoteInsertButton />
+              {researchAvailable ? <button type="button"
+                className={`focus-menu-button focus-research-button${researchOpen && !proofingPanelOpen ? ' is-active' : ''}`}
+                aria-label={researchLabel} title={researchLabel}
+                aria-expanded={researchOpen && !proofingPanelOpen} aria-controls="omi-research-dock"
+                onClick={() => {
+                  if (proofingPanelOpen) { closeProofingPanel(); setResearchOpen(true); }
+                  else setResearchOpen(current => !current);
+                }}>
+                <Boxes size={18} aria-hidden="true" />
+              </button> : null}
               <button
                 type="button"
                 className="focus-menu-button focus-outline-button"

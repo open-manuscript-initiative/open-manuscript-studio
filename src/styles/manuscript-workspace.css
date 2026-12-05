@@ -2,7 +2,7 @@
  * screens without forcing a fixed-height scrolling canvas onto authoring.
  * Legacy narrow-screen panel behavior and the native mobile shell stay intact. */
 @media (min-width: 1151px) {
-  .omi-authoring-workspace:is(.focus-workspace--outline, .focus-workspace--proofing) {
+  .omi-authoring-workspace:is(.focus-workspace--outline, .focus-workspace--proofing, .focus-workspace--research) {
     display: grid;
     align-items: start;
     grid-template-columns: minmax(0, 1fr);
@@ -13,11 +13,11 @@
     grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr);
     grid-template-areas: "inspector canvas";
   }
-  .omi-authoring-workspace.focus-workspace--proofing {
+  .omi-authoring-workspace:is(.focus-workspace--proofing, .focus-workspace--research) {
     grid-template-columns: minmax(0, 1fr) clamp(17rem, 23vw, 23rem);
     grid-template-areas: "canvas dock";
   }
-  .omi-authoring-workspace.focus-workspace--outline.focus-workspace--proofing {
+  .omi-authoring-workspace.focus-workspace--outline:is(.focus-workspace--proofing, .focus-workspace--research) {
     grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) clamp(17rem, 23vw, 23rem);
     grid-template-areas: "inspector canvas dock";
   }
