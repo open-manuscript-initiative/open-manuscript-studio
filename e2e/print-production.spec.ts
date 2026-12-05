@@ -95,6 +95,14 @@ for (const badDigest of [false,true]) {
       const previewBytes = await page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url!)).arrayBuffer())),pdfUrl);
       expect(Buffer.from(previewBytes)).toEqual(previewPdf());
       await expect(review).toContainText('Not run');
+      const evidence = review.getByRole('region', { name: 'Press evidence overview' });
+      await expect(evidence).toBeVisible();
+      await expect(evidence).toContainText('Full independent PDF/X validation');
+      await expect(evidence).toContainText('Not run');
+      await expect(evidence).toContainText('not printer approval or a certificate');
+      await evidence.getByText('Page formats and bleed (1)', { exact: true }).click();
+      await expect(evidence).toContainText('PDF pages: 1–2');
+      await evidence.getByText('Page formats and bleed (1)', { exact: true }).click();
       await review.locator('.print-production-preview-details > summary').click();
       await expect(review.locator('.print-production-preview-report')).toContainText('publication.pdf');
       await review.locator('.print-production-preview-details > summary').click();
