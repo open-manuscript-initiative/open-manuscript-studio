@@ -1,7 +1,5 @@
-import type { Transaction } from '@tiptap/pm/state';
-import { Plugin } from '@tiptap/pm/state';
-import type { VolumeHistoryOwner } from './volumeHistorySession';
-import type { createVolumeHistorySession } from './volumeHistorySession';
+import { Plugin, type Transaction } from '@tiptap/pm/state';
+import type { VolumeHistoryOwner, createVolumeHistorySession } from './volumeHistorySession';
 
 type Session = ReturnType<typeof createVolumeHistorySession>;
 

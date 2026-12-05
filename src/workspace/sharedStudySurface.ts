@@ -1,9 +1,8 @@
 import type { Editor } from '@tiptap/core';
 import { selectSharedPublicationOwners } from './sharedPublicationOwners';
-import type { OmiManuscriptState } from '../types/omi';
 import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
-import type { OmiPublicationCorrection } from '../types/omi';
+import type { OmiManuscriptState, OmiPublicationCorrection } from '../types/omi';
 import type { OmiPublicationFlowBreak } from '../editor/extensions/OmiProofingMarksExtension';
 import type { ProofingSelection } from '../model/proofing';
 import { createWorkspaceDocumentSession, type WorkspaceDocumentIdentity, type WorkspaceEditorScope, type WorkspaceSessionLease } from './documentSession';
