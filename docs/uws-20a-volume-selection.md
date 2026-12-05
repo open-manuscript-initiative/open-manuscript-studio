@@ -1,0 +1,3 @@
+# UWS-20A — Logical cross-study selection model
+
+Introduces immutable logical endpoints and per-study ranges in canonical owner order. Supports forward/backward selection, rejects duplicate owners and invalid positions, and invalidates on changed document snapshots, owner replacement, scope changes or reordered selected studies. Callers must provide complete canonical coverage (future shared surface integration); this model alone cannot detect missing intermediate owners. No DOM integration, clipboard, formatting or destructive operations are enabled. Three focused unit tests are added to the existing test command. CI pending.
