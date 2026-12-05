@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { assignPublicationShortcut, DEFAULT_PUBLICATION_SHORTCUTS, matchPublicationShortcut, normalizePublicationShortcuts, readPublicationShortcuts, savePublicationShortcuts, publicationShortcutIds, PUBLICATION_SHORTCUTS_KEY } from '../src/components/publicationShortcuts.ts';
 import { createPublicationCommandRegistry, executePublicationCommand, publicationCommandDefinitions, publicationCommandAvailable, publicationCommandCategories } from '../src/components/publicationCommands.ts';
 import type { PublicationToolId } from '../src/components/publicationWorkspaceLayout.ts';
 import { activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY } from '../src/components/publicationWorkspaceLayout.ts';
@@ -1191,4 +1192,35 @@ test('DTP-16 command registry covers every tool and rejects unavailable actions'
     assert.equal(publicationCommandAvailable(id, { ...context, viewMode: 'html' }), false);
   }
   assert.equal(publicationCommandAvailable('export', { ...context, viewMode: 'html' }), true);
+});
+
+
+test('DTP-17 shortcut assignment rejects conflicts, invalid keys and unsafe event contexts', () => {
+  const initial = { ...DEFAULT_PUBLICATION_SHORTCUTS };
+  assert.deepEqual(assignPublicationShortcut(initial, 'resources', 'KeyP'), { ok: false, conflict: 'thumbnails' });
+  assert.deepEqual(assignPublicationShortcut(initial, 'resources', 'Enter'), { ok: false });
+  const result = assignPublicationShortcut(initial, 'resources', 'KeyR');
+  assert.equal(result.ok, true);
+  if (!result.ok) throw new Error('Expected assignment');
+  assert.equal(initial.thumbnails, 'KeyP');
+  const event = { ctrlKey: true, altKey: true, shiftKey: true, metaKey: false, code: 'KeyR',
+    repeat: false, isComposing: false, defaultPrevented: false, getModifierState: (_key: string) => false };
+  assert.equal(matchPublicationShortcut(result.bindings, event), 'resources');
+  for (const patch of [{ ctrlKey: false }, { altKey: false }, { shiftKey: false }, { metaKey: true },
+    { repeat: true }, { isComposing: true }, { defaultPrevented: true }, { code: 'Enter' }, { getModifierState: () => true }]) {
+    assert.equal(matchPublicationShortcut(result.bindings, { ...event, ...patch }), undefined);
+  }
+  assert.equal(publicationShortcutIds.some(id => ['save', 'reset', 'ojs'].includes(id)), false);
+  assert.deepEqual(normalizePublicationShortcuts({ styles: 'KeyA', resources: 'KeyA', ruler: 'Enter', unknown: 'KeyB' }), { styles: 'KeyA' });
+  const removed = assignPublicationShortcut(result.bindings, 'resources', '');
+  assert.equal(removed.ok && removed.bindings.resources, undefined);
+  const values = new Map<string,string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  assert.deepEqual(readPublicationShortcuts(storage), initial);
+  savePublicationShortcuts(result.bindings, storage);
+  assert.deepEqual(readPublicationShortcuts(storage), result.bindings);
+  savePublicationShortcuts({}, storage);
+  assert.deepEqual(readPublicationShortcuts(storage), {});
+  values.set(PUBLICATION_SHORTCUTS_KEY, '{"version":99}');
+  assert.deepEqual(readPublicationShortcuts(storage), initial);
 });
