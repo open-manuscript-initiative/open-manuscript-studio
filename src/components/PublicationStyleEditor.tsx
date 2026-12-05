@@ -1,6 +1,8 @@
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
 import { PublicationContextFormatting } from './PublicationContextFormatting';
+import { PublicationCommandMenu } from './PublicationCommandMenu';
+import { createPublicationCommandRegistry, executePublicationCommand } from './publicationCommands';
 import { PublicationWorkspaceSettings, publicationWorkspaceLabel } from './PublicationWorkspaceSettings';
 import { PublicationResourcesPanel, publicationResourcesLabel } from './PublicationResourcesPanel';
 import { activePublicationArrangement, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, type PublicationToolId, PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
@@ -909,6 +911,40 @@ function PublicationStyleEditorWorkspace() {
     setActiveParagraphStyleId(selectedParagraphStyleId);
   }, [paragraphStyleAssignable, proofingSelection?.blockId, selectedParagraphStyleId]);
 
+  const commandNames: Record<PublicationToolId, string> = {
+    styles: copy.styles, paragraphStyles: copy.paragraphStyles, tableStyles: getVisualElementsCopy(locale).tableAppearanceStyles,
+    typography: copy.typography, pageStyles: publicationPageStylesCopy(locale).title, thumbnails: sidebarCopy.thumbnails,
+    page: copy.page, margins: copy.margins, proofing: copy.proofing, resources: publicationResourcesLabel(locale),
+    view: viewCopy.view, units: sidebarCopy.units, ruler: sidebarCopy.ruler, presentation: viewCopy.presentation,
+    frames: frameCopy.tools, workspace: publicationWorkspaceLabel(locale), save: copy.save, export: copy.export,
+    ojs: ojsPublicationCopy(locale).title, reset: copy.reset,
+  };
+  const commandRegistry = createPublicationCommandRegistry(
+    { viewMode: documentViewMode, previewOnly, presentation, matterToolsOpen }, commandNames, {
+      styles: () => toggleSidebarPanel('styles'),
+      paragraphStyles: () => toggleSidebarPanel('paragraphStyles'),
+      tableStyles: () => toggleSidebarPanel('tableStyles'),
+      typography: () => toggleSidebarPanel('typography'),
+      pageStyles: () => toggleSidebarPanel('pageStyles'),
+      thumbnails: () => toggleSidebarPanel('thumbnails'),
+      page: () => toggleSidebarPanel('page'),
+      margins: () => toggleSidebarPanel('margins'),
+      proofing: () => toggleSidebarPanel('proofing'),
+      resources: () => toggleSidebarPanel('resources'),
+      view: () => toggleSidebarPanel('view'),
+      units: () => toggleSidebarPanel('units'),
+      workspace: () => toggleSidebarPanel('workspace'),
+      export: () => toggleSidebarPanel('export'),
+      ruler: () => setRulerVisible(visible => !visible),
+      presentation: enterPresentation,
+      frames: () => { setOpenPanel(null); setFrameToolsOpen(visible => !visible); },
+      save: () => { save(); setOpenPanel(null); },
+      ojs: () => { setOjsTransferOpen(current => !current); setOpenPanel(null); },
+      reset: () => { reset(); setOpenPanel(null); },
+    }, { ...(openPanel ? { [openPanel]: true } : {}), ruler: rulerVisible, frames: frameToolsOpen, ojs: ojsTransferOpen }
+  );
+  const runCommand = (id: PublicationToolId) => executePublicationCommand(commandRegistry, id);
+
   return (
     <PublicationGraphicsContext.Provider value={presentation ? 'screen' : previewOnly ? 'full' : viewOptions.graphicsMode}>
     <section
@@ -975,10 +1011,11 @@ function PublicationStyleEditorWorkspace() {
       {previewOnly && !matterToolsOpen ? (
         <button type="button" className="studio-menu-secondary-action publication-compact-export-toggle"
           aria-controls="publication-style-ribbon-panel-export" aria-expanded={openPanel === 'export'}
-          onClick={() => toggleSidebarPanel('export')}>
+          onClick={() => runCommand('export')}>
           <Download size={16} aria-hidden="true" />{copy.export}
         </button>
       ) : null}
+      {!previewOnly && !matterToolsOpen && !presentation ? <PublicationCommandMenu registry={commandRegistry} /> : null}
       {!previewOnly && !matterToolsOpen && !presentation ? <PublicationContextFormatting locale={locale} hint={copy.placeCursor} /> : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
         data-workspace-dock-side={workspaceArrangement.dockSide}
@@ -998,28 +1035,28 @@ function PublicationStyleEditorWorkspace() {
               label={copy.styles}
               icon={<Palette size={18} aria-hidden="true" />}
               open={openPanel === 'styles'}
-              onToggle={() => toggleSidebarPanel('styles')}
+              onToggle={() => runCommand('styles')}
             />
             <PublicationRibbonMenuButton
               panelId="paragraphStyles"
               label={copy.paragraphStyles}
               icon={<Pilcrow size={18} aria-hidden="true" />}
               open={openPanel === 'paragraphStyles'}
-              onToggle={() => toggleSidebarPanel('paragraphStyles')}
+              onToggle={() => runCommand('paragraphStyles')}
             />
             <PublicationRibbonMenuButton
               panelId="tableStyles"
               label={getVisualElementsCopy(locale).tableAppearanceStyles}
               icon={<SquareDashed size={18} aria-hidden="true" />}
               open={openPanel === 'tableStyles'}
-              onToggle={() => toggleSidebarPanel('tableStyles')}
+              onToggle={() => runCommand('tableStyles')}
             />
             <PublicationRibbonMenuButton
               panelId="typography"
               label={copy.typography}
               icon={<Type size={18} aria-hidden="true" />}
               open={openPanel === 'typography'}
-              onToggle={() => toggleSidebarPanel('typography')}
+              onToggle={() => runCommand('typography')}
             />
             </PublicationToolGroup>,
             pages: documentViewMode === 'print' ? <PublicationToolGroup key="pages" id="pages" order={workspaceArrangement.toolOrder.pages} label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
@@ -1028,28 +1065,28 @@ function PublicationStyleEditorWorkspace() {
                   label={publicationPageStylesCopy(locale).title}
                   icon={<Copy size={18} aria-hidden="true" />}
                   open={openPanel === 'pageStyles'}
-                  onToggle={() => toggleSidebarPanel('pageStyles')}
+                  onToggle={() => runCommand('pageStyles')}
                 />
                 <PublicationRibbonMenuButton
                   panelId="thumbnails"
                   label={sidebarCopy.thumbnails}
                   icon={<PanelsLeftBottom size={18} aria-hidden="true" />}
                   open={openPanel === 'thumbnails'}
-                  onToggle={() => toggleSidebarPanel('thumbnails')}
+                  onToggle={() => runCommand('thumbnails')}
                 />
                 <PublicationRibbonMenuButton
                   panelId="page"
                   label={copy.page}
                   icon={<FileText size={18} aria-hidden="true" />}
                   open={openPanel === 'page'}
-                  onToggle={() => toggleSidebarPanel('page')}
+                  onToggle={() => runCommand('page')}
                 />
                 <PublicationRibbonMenuButton
                   panelId="margins"
                   label={copy.margins}
                   icon={<Move size={18} aria-hidden="true" />}
                   open={openPanel === 'margins'}
-                  onToggle={() => toggleSidebarPanel('margins')}
+                  onToggle={() => runCommand('margins')}
                 />
             </PublicationToolGroup> : null,
             layout: <PublicationToolGroup key="layout" id="layout" order={workspaceArrangement.toolOrder.layout} label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
@@ -1059,40 +1096,40 @@ function PublicationStyleEditorWorkspace() {
                 label={copy.proofing}
                 icon={<Scissors size={18} aria-hidden="true" />}
                 open={openPanel === 'proofing'}
-                onToggle={() => toggleSidebarPanel('proofing')}
+                onToggle={() => runCommand('proofing')}
               />
             ) : null}
             <PublicationRibbonMenuButton panelId="resources" label={publicationResourcesLabel(locale)}
-              icon={<FileText size={18} aria-hidden="true" />} open={openPanel === 'resources'} onToggle={() => toggleSidebarPanel('resources')} />
+              icon={<FileText size={18} aria-hidden="true" />} open={openPanel === 'resources'} onToggle={() => runCommand('resources')} />
             <PublicationRibbonMenuButton
               panelId="view"
               label={viewCopy.view}
               icon={<Eye size={18} aria-hidden="true" />}
               open={openPanel === 'view'}
-              onToggle={() => toggleSidebarPanel('view')}
+              onToggle={() => runCommand('view')}
             />
             <PublicationRibbonMenuButton
               panelId="units"
               label={sidebarCopy.units}
               icon={<DraftingCompass size={18} aria-hidden="true" />}
               open={openPanel === 'units'}
-              onToggle={() => toggleSidebarPanel('units')}
+              onToggle={() => runCommand('units')}
             />
-            <PublicationRibbonMenuButton panelId="workspace" label={publicationWorkspaceLabel(locale)} icon={<PanelsLeftBottom size={18} aria-hidden="true" />} open={openPanel === 'workspace'} onToggle={() => toggleSidebarPanel('workspace')} />
-            <PublicationRibbonActionButton toolId="ruler" label={sidebarCopy.ruler} pressed={rulerVisible} onClick={() => setRulerVisible((visible) => !visible)}>
+            <PublicationRibbonMenuButton panelId="workspace" label={publicationWorkspaceLabel(locale)} icon={<PanelsLeftBottom size={18} aria-hidden="true" />} open={openPanel === 'workspace'} onToggle={() => runCommand('workspace')} />
+            <PublicationRibbonActionButton toolId="ruler" label={sidebarCopy.ruler} pressed={rulerVisible} onClick={() => runCommand('ruler')}>
               <Ruler size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            <PublicationRibbonActionButton toolId="presentation" label={viewCopy.presentation} onClick={enterPresentation}>
+            <PublicationRibbonActionButton toolId="presentation" label={viewCopy.presentation} onClick={() => runCommand('presentation')}>
               <Maximize2 size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             <PublicationRibbonActionButton toolId="frames" label={frameCopy.tools} pressed={frameToolsOpen}
               expanded={frameToolsOpen} controls="publication-frame-inspector-panel"
-              onClick={() => { setOpenPanel(null); setFrameToolsOpen((visible) => !visible); }}>
+              onClick={() => runCommand('frames')}>
               <SquareDashed size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             </PublicationToolGroup>,
             delivery: <PublicationToolGroup key="delivery" id="delivery" order={workspaceArrangement.toolOrder.delivery} label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
-            <PublicationRibbonActionButton toolId="save" label={copy.save} onClick={() => { save(); setOpenPanel(null); }}>
+            <PublicationRibbonActionButton toolId="save" label={copy.save} onClick={() => runCommand('save')}>
               <Save size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             <PublicationRibbonMenuButton
@@ -1100,12 +1137,12 @@ function PublicationStyleEditorWorkspace() {
               label={copy.export}
               icon={<Download size={18} aria-hidden="true" />}
               open={openPanel === 'export'}
-              onToggle={() => toggleSidebarPanel('export')}
+              onToggle={() => runCommand('export')}
             />
-            <PublicationRibbonActionButton toolId="ojs" label={ojsPublicationCopy(locale).title} onClick={() => { setOjsTransferOpen(current => !current); setOpenPanel(null); }}>
+            <PublicationRibbonActionButton toolId="ojs" label={ojsPublicationCopy(locale).title} onClick={() => runCommand('ojs')}>
               <FileCode2 size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            <PublicationRibbonActionButton toolId="reset" label={copy.reset} onClick={() => { reset(); setOpenPanel(null); }}>
+            <PublicationRibbonActionButton toolId="reset" label={copy.reset} onClick={() => runCommand('reset')}>
               <RotateCcw size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             </PublicationToolGroup>,
@@ -1122,7 +1159,7 @@ function PublicationStyleEditorWorkspace() {
         {openPanel === 'workspace' ? <div id="publication-style-ribbon-panel-workspace" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationWorkspaceLabel(locale)}>
           <PublicationWorkspaceSettings preferences={workspacePreferences} onChange={setWorkspacePreferences}
             groupNames={{ text: `${copy.styles} / ${copy.typography}`, pages: `${copy.page} / ${sidebarCopy.thumbnails}`, layout: `${viewCopy.view} / ${frameCopy.tools}`, delivery: `${copy.save} / ${copy.export}` }}
-            toolNames={{ styles: copy.styles, paragraphStyles: copy.paragraphStyles, tableStyles: getVisualElementsCopy(locale).tableAppearanceStyles, typography: copy.typography, pageStyles: publicationPageStylesCopy(locale).title, thumbnails: sidebarCopy.thumbnails, page: copy.page, margins: copy.margins, proofing: copy.proofing, resources: publicationResourcesLabel(locale), view: viewCopy.view, units: sidebarCopy.units, ruler: sidebarCopy.ruler, presentation: viewCopy.presentation, frames: frameCopy.tools, workspace: publicationWorkspaceLabel(locale), save: copy.save, export: copy.export, ojs: ojsPublicationCopy(locale).title, reset: copy.reset }} />
+            toolNames={commandNames} />
         </div> : null}
         {openPanel === 'resources' ? <div id="publication-style-ribbon-panel-resources" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationResourcesLabel(locale)}>
           <PublicationResourcesPanel key={manuscript.id} manuscript={manuscript} onNavigate={location => navigateLayoutIssue({
