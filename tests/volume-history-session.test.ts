@@ -42,3 +42,34 @@ test('external reconciliation invalidates global routing', () => {
   a.edit('A'); a.owner.dispatch(a.owner.readState().tr.insertText('X', 1).setMeta('addToHistory', false));
   assert.equal(s.valid, false); assert.equal(s.execute('undo'), false); assert.equal(a.text(), 'XA');
 });
+
+test('command availability is read-only and an inaccessible target blocks rather than redirects', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.edit('A'); b.edit('B');
+  assert.equal(s.canExecute('undo'), true);
+  assert.equal(s.canExecute('redo'), false);
+  assert.equal(b.text(), 'B');
+  b.hide();
+  assert.equal(s.canExecute('undo'), false);
+  assert.equal(s.executeDetailed('undo'), 'blocked');
+  assert.equal(a.text(), 'A');
+  assert.equal(b.text(), 'B');
+});
+test('a command that throws after dispatch is uncertain, not safe to retry', () => {
+  const s = createVolumeHistorySession(), a = fixture(s);
+  a.edit('A');
+  const dispatch = a.owner.dispatch;
+  a.owner.dispatch = tr => { dispatch(tr); throw new Error('after dispatch'); };
+  assert.equal(s.executeDetailed('undo'), 'uncertain');
+  assert.equal(a.text(), '');
+  assert.equal(s.valid, false);
+  assert.equal(s.executeDetailed('undo'), 'blocked');
+});
+test('owner loss during a native command invalidates its result', () => {
+  const s = createVolumeHistorySession(), a = fixture(s);
+  a.edit('A');
+  const dispatch = a.owner.dispatch;
+  a.owner.dispatch = tr => { dispatch(tr); s.unregister(a.owner); };
+  assert.equal(s.executeDetailed('undo'), 'uncertain');
+  assert.equal(s.valid, false);
+});

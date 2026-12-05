@@ -3,6 +3,8 @@ import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { createVolumeHistoryJournal } from './volumeHistoryJournal';
 import { observeNativeHistory } from './nativeHistoryObserver';
 
+export type VolumeHistoryCommandResult = 'applied' | 'blocked' | 'uncertain';
+
 export interface VolumeHistoryOwner {
   readState(): EditorState;
   dispatch(transaction: Transaction): void;
@@ -17,7 +19,41 @@ export function createVolumeHistorySession() {
   let valid = true;
   let executing = false;
   function invalidate() { valid = false; journal.reset(); }
+  function target(kind: 'undo' | 'redo'): VolumeHistoryOwner | null {
+    if (!valid || executing) return null;
+    try {
+      return journal.peek(kind, candidate => owners.has(candidate) && candidate.usable()
+        ? undoDepth(candidate.readState()) : null);
+    } catch { invalidate(); return null; }
+  }
+  function executeDetailed(kind: 'undo' | 'redo'): VolumeHistoryCommandResult {
+    const owner = target(kind);
+    if (!owner) return 'blocked';
+    let dispatched = false;
+    executing = true;
+    try {
+      const before = owner.readState();
+      const changed = (kind === 'undo' ? undo : redo)(before, transaction => {
+        dispatched = true;
+        owner.dispatch(transaction);
+      });
+      if (!changed || !dispatched || !valid || !owners.has(owner) || !owner.usable()) {
+        invalidate(); return dispatched ? 'uncertain' : 'blocked';
+      }
+      const after = owner.readState();
+      if (redoDepth(after) !== redoDepth(before) + (kind === 'undo' ? 1 : -1)
+        || !journal.commit(kind, owner, undoDepth(after))) {
+        invalidate(); return 'uncertain';
+      }
+      return 'applied';
+    } catch {
+      invalidate();
+      return dispatched ? 'uncertain' : 'blocked';
+    } finally { executing = false; }
+  }
   return {
+    canExecute(kind: 'undo' | 'redo'): boolean { return target(kind) !== null; },
+    executeDetailed,
     register(owner: VolumeHistoryOwner) {
       if (!valid || owners.has(owner)) return false;
       const state = owner.readState();
@@ -38,27 +74,7 @@ export function createVolumeHistorySession() {
       if (kind !== 'event' || !journal.record(owner, undoDepth(after), true)) invalidate();
     },
     execute(kind: 'undo' | 'redo'): boolean {
-      if (!valid || executing) return false;
-      const owner = journal.peek(kind, candidate => owners.has(candidate) && candidate.usable()
-        ? undoDepth(candidate.readState()) : null);
-      if (!owner) return false;
-      const before = owner.readState();
-      let dispatched = false;
-      executing = true;
-      try {
-        const changed = (kind === 'undo' ? undo : redo)(before, transaction => {
-          dispatched = true;
-          owner.dispatch(transaction);
-        });
-        if (!changed || !dispatched || !owner.usable()) { invalidate(); return false; }
-        const after = owner.readState();
-        if (redoDepth(after) !== redoDepth(before) + (kind === 'undo' ? 1 : -1)
-          || !journal.commit(kind, owner, undoDepth(after))) { invalidate(); return false; }
-        return true;
-      } catch {
-        invalidate();
-        return false;
-      } finally { executing = false; }
+      return executeDetailed(kind) === 'applied';
     },
     get valid() { return valid; },
   };
