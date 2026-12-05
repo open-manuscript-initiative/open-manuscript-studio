@@ -1,0 +1,3 @@
+# UWS-20F — Local toolbar isolation
+
+The existing experimental preview cleared its logical selection on toolbar pointerdown, allowing the same activation to mutate a local native caret. Guard existing header, publication-context and floating formatting controls at capture phase while a current volume selection exists. Preserve the preview until Escape or an outside interaction. No local command fallback is enabled. This intentionally blocks those marked controls rather than pretending to support grouped formatting; actual group execution and browser coverage remain outstanding. Adds a regression test for control detection. CI pending.
