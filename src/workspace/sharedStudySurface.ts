@@ -59,6 +59,7 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
   return {
     store,
     historyObservation,
+    readVolumeSelectionOwners: selectionOwners,
     setVolumeSelection(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
       anchor: VolumeSelectionPoint, head: VolumeSelectionPoint): VolumeSelection | null {
       const owners = selectionOwners(manuscript, currentIdentity);

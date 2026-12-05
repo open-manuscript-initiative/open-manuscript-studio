@@ -1,6 +1,8 @@
 import type { SharedStudyOwner, SharedStudySurface } from '../workspace/sharedStudySurface';
 import type { WorkspaceDocumentIdentity } from '../workspace/documentSession';
 import type { OmiManuscriptState } from '../types/omi';
+import type { VolumeSelectionPoint } from './volumeSelection';
+import { extendVolumeSelectionByStudy, volumeSelectionKeyDirection } from './volumeKeyboardSelection';
 import { createVolumePointerSelection } from './volumePointerSelection';
 import { buildVolumeDOMRanges, resolveVolumePointerHit, volumePointerHitIsCurrent, type VolumeSelectionView } from './volumeSelectionDOM';
 
@@ -37,14 +39,15 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   const views = (): VolumeSelectionView[] => [...surface.store.getState().owners.values()].flatMap(owner =>
     owner.scope?.kind === 'study' && !owner.editor.isDestroyed ? [{ rootSectionId: owner.scope.rootSectionId, identity: owner.editor, view: owner.editor.view }] : []);
   const clear = () => { surface.clearVolumeSelection(); highlight.clear(); };
+  function select(anchor: VolumeSelectionPoint, head: VolumeSelectionPoint) {
+    const selection = surface.setVolumeSelection(readManuscript(), identity, anchor, head);
+    if (selection && highlight.render(buildVolumeDOMRanges(selection, views()))) return selection;
+    clear(); return null;
+  }
   const controller = createVolumePointerSelection({
     hit: (x, y) => resolveVolumePointerHit(views(), document.elementFromPoint(x, y), x, y),
     isCurrent: hit => volumePointerHitIsCurrent(hit, views()),
-    select(anchor, head) {
-      const selection = surface.setVolumeSelection(readManuscript(), identity, anchor, head);
-      if (selection && highlight.render(buildVolumeDOMRanges(selection, views()))) return selection;
-      clear(); return null;
-    },
+    select,
     clear,
   });
   let pointer: number | null = null;
@@ -71,7 +74,22 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   };
   // Preview only: never allow a logical selection to be mistaken for an
   // actionable native selection on a subsequent keyboard operation.
-  const key = () => cancel();
+  const key = (event: KeyboardEvent) => {
+    const direction = volumeSelectionKeyDirection(event);
+    if (direction === null || pointer !== null) { cancel(); return; }
+    const focused = views().filter(owner => owner.view.hasFocus() && owner.view.dom.contains(document.activeElement));
+    const owner = focused[0];
+    const manuscript = readManuscript();
+    const owners = surface.readVolumeSelectionOwners(manuscript, identity);
+    if (focused.length !== 1 || !owner || !owners || !owner.view.state.selection.empty) { cancel(); return; }
+    const previous = surface.readVolumeSelection(manuscript, identity);
+    if (previous && previous.anchor.rootSectionId !== owner.rootSectionId) { cancel(); return; }
+    const anchor = { rootSectionId: owner.rootSectionId, position: owner.view.state.selection.anchor };
+    const next = extendVolumeSelectionByStudy(owners, anchor, previous, direction, select);
+    if (!next) clear();
+    // Only explicit preview shortcuts inside a fully eligible editor are consumed.
+    event.preventDefault();
+  };
   const unsubscribe = surface.store.subscribe(cancel);
   const editors = new Set<SharedStudyOwner>();
   const onTransaction = () => cancel();
