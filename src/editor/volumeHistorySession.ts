@@ -22,6 +22,7 @@ export function createVolumeHistorySession() {
   const maxTrackedNativeDepth = 50;
   let valid = true;
   let executing = false;
+  let expected: { owner: VolumeHistoryOwner; before: EditorState; transaction: Transaction; observed: EditorState | null } | null = null;
   function invalidate() { valid = false; journal.reset(); owners.clear(); }
   function target(kind: 'undo' | 'redo'): VolumeHistoryOwner | null {
     if (!valid || executing) return null;
@@ -39,13 +40,15 @@ export function createVolumeHistorySession() {
       const before = owner.readState();
       const changed = (kind === 'undo' ? undo : redo)(before, transaction => {
         dispatched = true;
+        expected = { owner, before, transaction, observed: null };
         owner.dispatch(transaction);
       });
       if (!changed || !dispatched || !valid || !owners.has(owner) || !owner.usable()) {
         invalidate(); return dispatched ? 'uncertain' : 'blocked';
       }
       const after = owner.readState();
-      if (redoDepth(after) !== redoDepth(before) + (kind === 'undo' ? 1 : -1)
+      const confirmation = expected as { observed: EditorState | null } | null;
+      if (confirmation?.observed !== after || redoDepth(after) !== redoDepth(before) + (kind === 'undo' ? 1 : -1)
         || !journal.commit(kind, owner, undoDepth(after))) {
         invalidate(); return 'uncertain';
       }
@@ -53,7 +56,7 @@ export function createVolumeHistorySession() {
     } catch {
       invalidate();
       return dispatched ? 'uncertain' : 'blocked';
-    } finally { executing = false; }
+    } finally { expected = null; executing = false; }
   }
   return {
     covers(identities: readonly object[]): boolean {
@@ -75,7 +78,12 @@ export function createVolumeHistorySession() {
     },
     observe(owner: VolumeHistoryOwner, before: EditorState, after: EditorState, transactions: readonly Transaction[]) {
       if (!valid || !owners.has(owner)) return;
-      if (executing) return;
+      if (executing) {
+        if (!expected || expected.owner !== owner || expected.before !== before || expected.observed
+          || transactions.length !== 1 || transactions[0] !== expected.transaction) { invalidate(); return; }
+        expected.observed = after;
+        return;
+      }
       const kind = observeNativeHistory(before, after, transactions);
       if (kind === 'none') return;
       const depth = undoDepth(after);

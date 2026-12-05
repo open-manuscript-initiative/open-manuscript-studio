@@ -107,3 +107,35 @@ test('coverage requires the exact set of independently observed owners', () => {
   s.unregister(b.owner);
   assert.equal(s.covers([a.owner.identity, b.owner.identity]), false);
 });
+
+test('native command must be confirmed by the exact observed transaction', () => {
+  const s = createVolumeHistorySession(), a = fixture(s);
+  a.edit('A');
+  a.owner.dispatch = () => {};
+  assert.equal(s.executeDetailed('undo'), 'uncertain');
+  assert.equal(a.text(), 'A');
+  assert.equal(s.valid, false);
+});
+test('another owner changing during dispatch invalidates the command', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.edit('A'); b.edit('B');
+  const dispatch = b.owner.dispatch;
+  b.owner.dispatch = tr => { dispatch(tr); a.edit('X'); };
+  assert.equal(s.executeDetailed('undo'), 'uncertain');
+  assert.equal(s.valid, false);
+  assert.equal(s.canExecute('redo'), false);
+  assert.equal(a.text(), 'XA'); assert.equal(b.text(), '');
+});
+test('a command observed with additional transactions cannot be confirmed', () => {
+  const s = createVolumeHistorySession(), a = fixture(s);
+  a.edit('A');
+  const dispatch = a.owner.dispatch;
+  a.owner.dispatch = tr => {
+    dispatch(tr);
+    a.owner.dispatch = dispatch;
+    a.edit('X');
+  };
+  assert.equal(s.executeDetailed('undo'), 'uncertain');
+  assert.equal(s.valid, false);
+  assert.equal(a.text(), 'X');
+});
