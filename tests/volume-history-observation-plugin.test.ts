@@ -27,3 +27,21 @@ test('observer retains root and appended transactions as one applied batch', () 
   assert.deepEqual(batch?.transactions, result.transactions);
   assert.equal(calls.length, 0);
 });
+
+test('synchronous plugin view recreation preserves registration but real destruction releases it', async () => {
+  const calls: string[] = [];
+  const session = { register: () => { calls.push('register'); return true; }, unregister: () => { calls.push('unregister'); }, observe: () => {} } as unknown as ReturnType<typeof createVolumeHistorySession>;
+  const state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph')]), plugins: [history()] });
+  const owner = { readState: () => state, dispatch: () => {}, usable: () => true };
+  const plugin = createVolumeHistoryObservationPlugin(session, owner);
+  const mounted = state.reconfigure({ plugins: [...state.plugins, plugin] });
+  const view = { state: mounted } as Parameters<NonNullable<typeof plugin.spec.view>>[0];
+  const first = plugin.spec.view!(view);
+  first.destroy?.();
+  const second = plugin.spec.view!(view);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['register']);
+  second.destroy?.();
+  await Promise.resolve();
+  assert.deepEqual(calls, ['register', 'unregister']);
+});

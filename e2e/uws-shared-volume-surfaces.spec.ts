@@ -257,7 +257,7 @@ test('experimental volume commands undo across owners and preserve canonical tex
     const target = useFormattingStore.getState().target;
     const surface = target?.volumeSurface?.();
     const manuscript = useStudioStore.getState().manuscript;
-    return { valid: surface?.historyObservation.valid, ownerCount: surface?.store.getState().owners.size,
+    return { valid: surface?.historyObservation.valid, reason: surface?.historyObservation.invalidationReason, ownerCount: surface?.store.getState().owners.size,
       matchingDocument: surface?.matchesManuscript(manuscript.id),
       eligible: target && surface?.canUseVolumeHistory(manuscript, target.editor),
       undo: surface?.historyObservation.canExecute('undo') };

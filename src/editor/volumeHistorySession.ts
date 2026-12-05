@@ -23,7 +23,8 @@ export function createVolumeHistorySession() {
   let valid = true;
   let executing = false;
   let expected: { owner: VolumeHistoryOwner; before: EditorState; transaction: Transaction; observed: EditorState | null } | null = null;
-  function invalidate() { valid = false; journal.reset(); owners.clear(); }
+  let invalidationReason: string | null = null;
+  function invalidate(reason = 'command-verification') { if (valid) invalidationReason = reason; valid = false; journal.reset(); owners.clear(); }
   function target(kind: 'undo' | 'redo'): VolumeHistoryOwner | null {
     if (!valid || executing) return null;
     try {
@@ -69,12 +70,12 @@ export function createVolumeHistorySession() {
     register(owner: VolumeHistoryOwner, mountedState?: EditorState) {
       if (!valid || owners.has(owner)) return false;
       const state = mountedState ?? owner.readState();
-      if (undoDepth(state) || redoDepth(state)) { invalidate(); return false; }
-      if (!journal.register(owner, 0)) { invalidate(); return false; }
+      if (undoDepth(state) || redoDepth(state)) { invalidate('nonempty-registration'); return false; }
+      if (!journal.register(owner, 0)) { invalidate('duplicate-registration'); return false; }
       owners.add(owner); return true;
     },
-    unregister(owner: VolumeHistoryOwner) {
-      if (owners.delete(owner)) invalidate();
+    unregister(owner: VolumeHistoryOwner, reason = 'owner-unregistered') {
+      if (owners.delete(owner)) invalidate(reason);
     },
     observe(owner: VolumeHistoryOwner, before: EditorState, after: EditorState, transactions: readonly Transaction[]) {
       if (!valid || !owners.has(owner)) return;
@@ -88,17 +89,18 @@ export function createVolumeHistorySession() {
       const kind = observeNativeHistory(before, after, transactions);
       if (kind === 'none') return;
       const depth = undoDepth(after);
-      if (depth >= maxTrackedNativeDepth) { invalidate(); return; }
+      if (depth >= maxTrackedNativeDepth) { invalidate('depth-limit'); return; }
       if (kind === 'group-candidate') {
         // A group spanning another owner's edit cannot be globally ordered.
-        if (!journal.extendLatest(owner, depth)) invalidate();
+        if (!journal.extendLatest(owner, depth)) invalidate('interleaved-group');
         return;
       }
-      if (kind !== 'event' || !journal.record(owner, depth, true)) invalidate();
+      if (kind !== 'event' || !journal.record(owner, depth, true)) invalidate('observation:' + kind);
     },
     execute(kind: 'undo' | 'redo'): boolean {
       return executeDetailed(kind) === 'applied';
     },
+    get invalidationReason() { return invalidationReason; },
     get valid() { return valid; },
   };
 }
