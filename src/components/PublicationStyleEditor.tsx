@@ -2,6 +2,8 @@ import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
 import { PublicationContextFormatting } from './PublicationContextFormatting';
 import { PublicationCommandMenu } from './PublicationCommandMenu';
+import { PublicationShortcutSettings } from './PublicationShortcutSettings';
+import { readPublicationShortcuts, savePublicationShortcuts, matchPublicationShortcut } from './publicationShortcuts';
 import { createPublicationCommandRegistry, executePublicationCommand } from './publicationCommands';
 import { PublicationWorkspaceSettings, publicationWorkspaceLabel } from './PublicationWorkspaceSettings';
 import { PublicationResourcesPanel, publicationResourcesLabel } from './PublicationResourcesPanel';
@@ -342,6 +344,8 @@ function PublicationStyleEditorWorkspace() {
   };
   const [thumbnailsTarget, setThumbnailsTarget] = useState<HTMLDivElement | null>(null);
   const [workspacePreferences, setWorkspacePreferences] = useState(readPublicationWorkspacePreferences);
+  const [shortcuts, setShortcuts] = useState(readPublicationShortcuts);
+  useEffect(() => { savePublicationShortcuts(shortcuts); }, [shortcuts]);
   const workspaceArrangement = useMemo(() => activePublicationArrangement(workspacePreferences), [workspacePreferences]);
   useEffect(() => { savePublicationWorkspacePreferences(workspacePreferences); }, [workspacePreferences]);
   const [sidebarWidth, setSidebarWidth] = useState(() => readPublicationDockWidth());
@@ -949,6 +953,16 @@ function PublicationStyleEditorWorkspace() {
     <PublicationGraphicsContext.Provider value={presentation ? 'screen' : previewOnly ? 'full' : viewOptions.graphicsMode}>
     <section
       ref={editorRoot}
+      onKeyDown={event => {
+        if (previewOnly || presentation || matterToolsOpen) return;
+        const target = event.target;
+        // Never intercept typing, IME, input controls, or events from React
+        // portals that are not physically inside this publication workspace.
+        if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target) ||
+            target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [contenteditable="true"], [role="dialog"]:not(.publication-style-ribbon-panel)')) return;
+        const id = matchPublicationShortcut(shortcuts, event.nativeEvent);
+        if (id && runCommand(id)) { event.preventDefault(); event.stopPropagation(); }
+      }}
       className={`publication-style-editor${previewOnly ? ' publication-style-editor--preview' : ''}${presentation ? ' publication-style-editor--presentation' : ''}`}
       data-graphics-mode={presentation ? 'screen' : viewOptions.graphicsMode}
       data-publication-page-count={bodyPageCount}
@@ -1015,7 +1029,7 @@ function PublicationStyleEditorWorkspace() {
           <Download size={16} aria-hidden="true" />{copy.export}
         </button>
       ) : null}
-      {!previewOnly && !matterToolsOpen && !presentation ? <PublicationCommandMenu registry={commandRegistry} /> : null}
+      {!previewOnly && !matterToolsOpen && !presentation ? <PublicationCommandMenu registry={commandRegistry} shortcuts={shortcuts} /> : null}
       {!previewOnly && !matterToolsOpen && !presentation ? <PublicationContextFormatting locale={locale} hint={copy.placeCursor} /> : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
         data-workspace-dock-side={workspaceArrangement.dockSide}
@@ -1160,6 +1174,7 @@ function PublicationStyleEditorWorkspace() {
           <PublicationWorkspaceSettings preferences={workspacePreferences} onChange={setWorkspacePreferences}
             groupNames={{ text: `${copy.styles} / ${copy.typography}`, pages: `${copy.page} / ${sidebarCopy.thumbnails}`, layout: `${viewCopy.view} / ${frameCopy.tools}`, delivery: `${copy.save} / ${copy.export}` }}
             toolNames={commandNames} />
+          <PublicationShortcutSettings bindings={shortcuts} onChange={setShortcuts} toolNames={commandNames} />
         </div> : null}
         {openPanel === 'resources' ? <div id="publication-style-ribbon-panel-resources" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationResourcesLabel(locale)}>
           <PublicationResourcesPanel key={manuscript.id} manuscript={manuscript} onNavigate={location => navigateLayoutIssue({
