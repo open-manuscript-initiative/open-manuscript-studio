@@ -1656,8 +1656,8 @@
   line-height: 0;
 }
 
-/* Synchronous pagination reads use natural flow. This flag lives outside
-   ProseMirror's DOM and is removed before the browser can paint a frame. */
+/* Pagination reads natural flow across measurement chunks. This flag lives
+   outside ProseMirror's DOM and is removed on completion or cancellation. */
 .publication-document-content[data-publication-measuring] {
   --omi-spread-projection: 0;
 }
@@ -2870,7 +2870,7 @@
 
 
 /* DTP-16: disclosure menus share the toolbar command registry. */
-.publication-command-menu { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: .15rem; min-width: 0; position: relative; z-index: 20; padding: .2rem .35rem; background: var(--omi-editor-surface,var(--omi-surface,#fff)); color: var(--omi-editor-text,inherit); border-block-end: 1px solid var(--omi-border,#cbd5e1); }
+.publication-command-menu { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: .15rem; min-width: 0; position: relative; z-index: 95; padding: .2rem .35rem; background: var(--omi-editor-surface,var(--omi-surface,#fff)); color: var(--omi-editor-text,inherit); border-block-end: 1px solid var(--omi-border,#cbd5e1); }
 .publication-command-group { position: relative; }
 .publication-command-menu button { font: inherit; font-size: .78rem; color: inherit; background: transparent; border: 1px solid transparent; border-radius: .2rem; cursor: pointer; }
 .publication-command-category { display: inline-flex; gap: .25rem; align-items: center; padding: .3rem .4rem; }
@@ -2882,3 +2882,12 @@
 .publication-command-list button[aria-pressed=true] { border-color: var(--omi-editor-accent,#286e68); }
 .publication-command-list button:disabled { opacity: .5; cursor: default; }
 @media print { .publication-command-menu { display: none !important; } }
+
+
+/* DTP-17: keep command shortcuts legible in the shared menu and dock. */
+.publication-command-list button { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.publication-command-list kbd { font: .67rem system-ui, sans-serif; white-space: nowrap; opacity: .8; }
+.publication-shortcut-settings { display: grid; gap: .45rem; min-width: 0; border-block-start: 1px solid var(--omi-border,#cbd5e1); margin-block-start: .65rem; padding-block-start: .65rem; }
+.publication-shortcut-settings h4, .publication-shortcut-settings p { margin: 0; }
+.publication-shortcut-settings label { display: grid; gap: .2rem; }
+.publication-shortcut-settings select { min-width: 0; max-width: 100%; }

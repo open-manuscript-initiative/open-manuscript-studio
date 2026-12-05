@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { assignPublicationShortcut, DEFAULT_PUBLICATION_SHORTCUTS, matchPublicationShortcut, normalizePublicationShortcuts, readPublicationShortcuts, savePublicationShortcuts, publicationShortcutIds, PUBLICATION_SHORTCUTS_KEY } from '../src/components/publicationShortcuts.ts';
 import { createPublicationCommandRegistry, executePublicationCommand, publicationCommandDefinitions, publicationCommandAvailable, publicationCommandCategories } from '../src/components/publicationCommands.ts';
-import type { PublicationToolId } from '../src/components/publicationWorkspaceLayout.ts';
-import { activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY } from '../src/components/publicationWorkspaceLayout.ts';
+import { type PublicationToolId, activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY, PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { collectPublicationResources } from '../src/model/publicationResources.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
@@ -11,7 +11,6 @@ import { createImageBlock } from '../src/model/visualBlocks.ts';
 import { createPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/model/publicationMatter.ts';
 import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
-import { PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
 
 import { coalescePublicationTextLines, paginatePublicationBlocks, createIncrementalPublicationPaginator, type PublicationFlowBlock } from '../src/components/publicationPageLayout.ts';
@@ -1011,7 +1010,15 @@ test('medium-long publications use worker pagination and retain measured plain-t
   const canvas = readFileSync(new URL('../src/components/PublicationDocumentCanvas.tsx', import.meta.url), 'utf8');
   assert.match(canvas, /const LARGE_PUBLICATION_DOCUMENT_NODE_COUNT = 256;/);
   assert.match(canvas, /worker\?\.available && measuredBlocks\.length > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT/);
-  assert.ok(canvas.includes('if (uniformProjectionWidth && target === measuredEditor'));
+  // Top-level reparenting is harmless only when the exact measured DOM
+  // nodes remain in the same order, regardless of page-master widths.
+  assert.ok(canvas.includes("if (target === measuredEditor && record.type === 'childList'"));
+  assert.ok(canvas.includes('changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))'));
+  assert.ok(canvas.includes('next.length === measuredFlowElements.length && next.every((item, index) => item.element === measuredFlowElements[index])'));
+  assert.ok(canvas.includes('if (sameFlow) continue;'));
+  // Inline plain-text geometry retains the stricter uniform-width guard.
+  assert.ok(canvas.includes('pagination.preparedScale === scale'));
+  assert.ok(canvas.includes('projectionMatchesScale ? pagination.flowBreaks : EMPTY_PUBLICATION_FLOW_BREAKS'));
   assert.ok(canvas.includes('if (uniformProjectionWidth && block && content.contains(block)'));
   assert.ok(canvas.includes("span.omi-publication-flow-break, img.ProseMirror-separator"));
   assert.ok(canvas.includes('textCharacterTop(range, textNode, middle)'));
@@ -1191,4 +1198,35 @@ test('DTP-16 command registry covers every tool and rejects unavailable actions'
     assert.equal(publicationCommandAvailable(id, { ...context, viewMode: 'html' }), false);
   }
   assert.equal(publicationCommandAvailable('export', { ...context, viewMode: 'html' }), true);
+});
+
+
+test('DTP-17 shortcut assignment rejects conflicts, invalid keys and unsafe event contexts', () => {
+  const initial = { ...DEFAULT_PUBLICATION_SHORTCUTS };
+  assert.deepEqual(assignPublicationShortcut(initial, 'resources', 'KeyP'), { ok: false, conflict: 'thumbnails' });
+  assert.deepEqual(assignPublicationShortcut(initial, 'resources', 'Enter'), { ok: false });
+  const result = assignPublicationShortcut(initial, 'resources', 'KeyR');
+  assert.equal(result.ok, true);
+  if (!result.ok) throw new Error('Expected assignment');
+  assert.equal(initial.thumbnails, 'KeyP');
+  const event = { ctrlKey: true, altKey: true, shiftKey: true, metaKey: false, code: 'KeyR',
+    repeat: false, isComposing: false, defaultPrevented: false, getModifierState: (_key: string) => false };
+  assert.equal(matchPublicationShortcut(result.bindings, event), 'resources');
+  for (const patch of [{ ctrlKey: false }, { altKey: false }, { shiftKey: false }, { metaKey: true },
+    { repeat: true }, { isComposing: true }, { defaultPrevented: true }, { code: 'Enter' }, { getModifierState: () => true }]) {
+    assert.equal(matchPublicationShortcut(result.bindings, { ...event, ...patch }), undefined);
+  }
+  assert.equal(publicationShortcutIds.some(id => ['save', 'reset', 'ojs'].includes(id)), false);
+  assert.deepEqual(normalizePublicationShortcuts({ styles: 'KeyA', resources: 'KeyA', ruler: 'Enter', unknown: 'KeyB' }), { styles: 'KeyA' });
+  const removed = assignPublicationShortcut(result.bindings, 'resources', '');
+  assert.equal(removed.ok && removed.bindings.resources, undefined);
+  const values = new Map<string,string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  assert.deepEqual(readPublicationShortcuts(storage), initial);
+  savePublicationShortcuts(result.bindings, storage);
+  assert.deepEqual(readPublicationShortcuts(storage), result.bindings);
+  savePublicationShortcuts({}, storage);
+  assert.deepEqual(readPublicationShortcuts(storage), {});
+  values.set(PUBLICATION_SHORTCUTS_KEY, '{"version":99}');
+  assert.deepEqual(readPublicationShortcuts(storage), initial);
 });

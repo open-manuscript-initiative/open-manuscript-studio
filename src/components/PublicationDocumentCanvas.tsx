@@ -121,6 +121,7 @@ interface NoteBodyCacheEntry {
 
 interface PublicationPaginationState {
   preparedManuscriptId?: string;
+  preparedScale?: number;
   pageCount: number;
   css: string;
   pageNotes: PublicationPageNote[][];
@@ -279,7 +280,12 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const pageGap = Math.max(28, bleed * 2 + 12);
   const pageStride = pageHeight + pageGap;
   const pageCount = viewMode === 'print' ? pagination.pageCount : 1;
-  const initialLayoutPending = viewMode === 'print' && pagination.preparedManuscriptId !== manuscriptId;
+  const projectionMatchesScale = pagination.preparedManuscriptId === manuscriptId && pagination.preparedScale === scale;
+  const initialLayoutPending = viewMode === 'print' && !projectionMatchesScale;
+  // Inline spacers and continuation offsets are pixel geometry from a
+  // completed layout. Never feed an old zoom's decorations into a new pass.
+  // Keep the scaled-point page-master widths in the CSS until replacement.
+  const activeFlowBreaks = projectionMatchesScale ? pagination.flowBreaks : EMPTY_PUBLICATION_FLOW_BREAKS;
   const usablePageHeight = Math.max(
     80,
     pageHeight - topMargin - bottomMargin,
@@ -471,9 +477,9 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const tableBlockIds = useMemo(() => new Set(manuscript.sections.flatMap((section) =>
     section.blocks.filter((block) => block.visual?.kind === 'table').map((block) => block.id),
   )), [manuscript.sections]);
-  const textFlowBreaks = useMemo(() => pagination.flowBreaks.filter((item) =>
+  const textFlowBreaks = useMemo(() => activeFlowBreaks.filter((item) =>
     !tableBlockIds.has(item.targetBlockId),
-  ), [pagination.flowBreaks, tableBlockIds]);
+  ), [activeFlowBreaks, tableBlockIds]);
 
   useLayoutEffect(() => {
     if (!active || viewMode !== 'print') return;
@@ -590,13 +596,18 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     };
     content.ownerDocument.addEventListener('visibilitychange', visibilityChanged);
     const finish = () => {
+      if (cancelled) return;
+      delete content.dataset.publicationMeasuring;
       measuring = false;
-      if (pending && !cancelled) { pending = false; schedule(pendingReason); }
+      content.dataset.publicationLayoutPhase = 'idle';
+      if (pending) { pending = false; schedule(pendingReason); }
     };
     const update = () => {
       queued = false;
-      if (cancelled || !content.getClientRects().length) return;
+      if (cancelled) return;
+      if (!content.getClientRects().length) { finish(); return; }
       measuring = true;
+      content.dataset.publicationLayoutPhase = 'measuring';
       const passStartedAt = performance.now();
       content.dataset.publicationLayoutPasses = String(++layoutPassCount.current);
       const version = structureVersion;
@@ -647,6 +658,11 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       let flowIndex = 0;
       let existingFlowBreakHeight = 0;
       const hasInlineProjection = content.querySelector('.omi-publication-flow-break, .omi-publication-spread-continuation') !== null;
+      // Suppress screen-only inline geometry once per measurement pass, not
+      // once per animation-frame chunk. Toggling this ancestor repeatedly
+      // invalidates layout for every paragraph in a long projected document.
+      // finish() and effect cleanup always restore the presentation.
+      if (hasInlineProjection) content.dataset.publicationMeasuring = 'true';
 
       const measureBlocksChunk = () => {
         if (cancelled || version !== structureVersion || !content.getClientRects().length) { finish(); return; }
@@ -654,12 +670,10 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
         // This React-owned ancestor is outside ProseMirror's observed DOM.
         // Touching a paragraph/node-view style would make ProseMirror reparse
         // and recreate it, restarting measurement and losing active controls.
-        // Inline page spacers can change wrapping and must be hidden. Top-level
-        // translations stay: offsets ignore them, and line/anchor coordinates
-        // are relative to their translated block. Avoid invalidating every block
-        // between chunks, particularly before the first projection even exists.
-        if (hasInlineProjection) content.dataset.publicationMeasuring = 'true';
-        try {
+        // Inline page spacers are hidden for this pass. Top-level translations
+        // stay: offsets ignore them, and line/anchor coordinates are relative
+        // to their translated block.
+        {
           while (flowIndex < flow.length
             && (flowIndex === 0 || performance.now() - startedAt < 8)) {
             const { element } = flow[flowIndex]!;
@@ -733,8 +747,6 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
             existingFlowBreakHeight += ownFlowBreakHeight;
             flowIndex += 1;
           }
-        } finally {
-          if (hasInlineProjection) delete content.dataset.publicationMeasuring;
         }
 
         if (flowIndex < flow.length) {
@@ -742,6 +754,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
           return;
         }
         if (cancelled) return;
+        delete content.dataset.publicationMeasuring;
         const { metrics, insertionStyles, snapshot, restore } = createPublicationPageMetricsResolver(
           (index, sectionId, insertedStyleId) => canvasPageGeometry(
             preparedPageStyles.resolve(index, sectionId, insertedStyleId), scale,
@@ -890,11 +903,13 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
           updateProvisionalProjection();
           // Local, content-free instrumentation; no telemetry or network calls.
           content.dataset.publicationLayoutCommits = String(++layoutCommitCount.current);
+          content.dataset.publicationLayoutScale = String(scale);
           content.dataset.publicationLayoutDurationMs = String(Math.round(performance.now() - passStartedAt));
           pageCountChange.current?.(manuscriptId, layout.pageCount);
           setPagination((current) => {
             const sameBreaks = publicationFlowBreaksEqual(current.flowBreaks, flowBreaks);
             if (current.preparedManuscriptId === manuscriptId
+              && current.preparedScale === scale
               && current.pageCount === layout.pageCount
               && JSON.stringify(current.pageNotes) === JSON.stringify(layout.pageNotes ?? [])
               && JSON.stringify(current.pageSectionIds) === JSON.stringify(layout.pageSectionIds)
@@ -904,7 +919,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
               && current.css === css && sameBreaks) return current;
             // Do not dispatch a new ProseMirror decoration payload just because
             // thumbnails or page metadata changed. Reuse unchanged breaks.
-            return { preparedManuscriptId: manuscriptId, pageCount: layout.pageCount, css,
+            return { preparedManuscriptId: manuscriptId, preparedScale: scale, pageCount: layout.pageCount, css,
               flowBreaks: sameBreaks ? current.flowBreaks : flowBreaks,
               pageNotes: layout.pageNotes ?? [], pageSectionIds: layout.pageSectionIds,
               insertedPages: layout.insertedPages, sectionWarnings, thumbnails };
@@ -915,6 +930,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
         // for larger publications is delegated to the persistent worker.
         if (worker?.available && measuredBlocks.length > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT) {
           paginator.clear();
+          content.dataset.publicationLayoutPhase = 'worker';
           void worker.paginate(measuredBlocks, footnotes, cacheBudget).then(result => {
             if (cancelled || version !== structureVersion || !content.getClientRects().length) { finish(); return; }
             if (result) { restore(result.metricsState); publishLayout(result.layout); }
@@ -934,6 +950,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       queued = true;
       // A bounded, content-free diagnostic for browser smoke tests and support.
       content.dataset.publicationLayoutTrigger = reason;
+      content.dataset.publicationLayoutPhase = 'queued';
       if (paginationDebounceMs > 0) {
         scheduleTimer = setTimeout(() => {
           scheduleTimer = null;
@@ -1058,7 +1075,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
             // Reparenting existing top-level editor children without changing
             // their final identity or order is not a structural edit. Actual
             // insertions/deletions and all descendant mutations still count.
-            if (uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
+            if (target === measuredEditor && record.type === 'childList'
               && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))) {
               if (sameFlow === undefined) {
                 const next = collectPublicationFlowElements(content);
@@ -1121,6 +1138,8 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
 
     return () => {
       cancelled = true;
+      delete content.dataset.publicationMeasuring;
+      content.dataset.publicationLayoutPhase = 'cancelled';
       worker?.close();
       content.ownerDocument.removeEventListener('visibilitychange', visibilityChanged);
       cancelFontPreparation();
@@ -1406,6 +1425,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       id={canvasId}
       className={`publication-document-canvas publication-document-canvas--${viewMode}${previewOnly ? ' publication-document-canvas--preview' : ''}${presentation ? ' publication-document-canvas--presentation' : ''}`}
       data-publication-layout-ready={viewMode === 'print' ? String(!initialLayoutPending) : undefined}
+      data-publication-layout-scale={viewMode === 'print' ? String(scale) : undefined}
       data-layout-checker-target={navigationTarget ? 'true' : undefined}
       data-layout-checker-section={navigationTarget?.sectionId}
       aria-labelledby="publication-document-canvas-title"
@@ -1659,7 +1679,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
                     onProofingSelection={onProofingSelection}
                   />
                 ) : (
-                  <TablePaginationContext.Provider value={pagination.flowBreaks}>
+                  <TablePaginationContext.Provider value={activeFlowBreaks}>
                     <BlockEditor
                       blockId={`omi-publication-document-${manuscript.id}`}
                       blockType="manuscript"

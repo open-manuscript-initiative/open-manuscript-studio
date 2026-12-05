@@ -1,5 +1,4 @@
-import type { FrameTextStyle, PublicationFrameLayout } from './publicationFrames';
-import { frameStyle } from './publicationFrames';
+import { frameStyle, type FrameTextStyle, type PublicationFrameLayout } from './publicationFrames';
 import type { PrintInk } from './printProduction';
 
 export const frameColorChannels = ['color', 'fill', 'stroke'] as const;

@@ -67,6 +67,8 @@ import { applyDefaultPublicationTableStyle, inheritPublicationTableGeometry } fr
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
 import { TableAppearancePanel } from './TableAppearancePanel';
 import { TableRangeTypographyPanel } from './TableRangeTypographyPanel';
+import { TableRangeGeometryPanel } from './TableRangeGeometryPanel';
+import { mergeTableRectangle } from '../model/tableRangeGeometry';
 import { PublicationPreviewContext } from './PublicationPreviewContext';
 import { PublicationGraphicsContext } from './publicationViewOptions';
 
@@ -485,8 +487,14 @@ function EditableGrid({
   const selectedColumn=selectedMerge?.column??rawColumn;
   const selectedRowSplit=data.kind==='table'?data.rowSplitOverrides?.[String(rawRow)]:undefined;
   const selectedHeight=tableRowHeight(data.kind==='table'?data:{},rawRow);
-  const mergeRight=extendTableMerge(cells,mergeLayout.merges,selectedRow,selectedColumn,'right',headerCount);
-  const mergeDown=extendTableMerge(cells,mergeLayout.merges,selectedRow,selectedColumn,'down',headerCount);
+  const safeExtension=(direction:'right'|'down')=>{
+    if(data.kind!=='table'||previewOnly) return undefined;
+    const candidate=extendTableMerge(cells,mergeLayout.merges,selectedRow,selectedColumn,direction,headerCount);
+    const anchor=candidate?.find(merge=>merge.row===selectedRow&&merge.column===selectedColumn);
+    return anchor?mergeTableRectangle(data,{row:selectedRow,column:selectedColumn},{row:selectedRow+anchor.rowSpan-1,column:selectedColumn+anchor.colSpan-1})?.cellMerges:undefined;
+  };
+  const mergeRight=safeExtension('right');
+  const mergeDown=safeExtension('down');
   const cellFormats = data.kind === 'table' ? data.cellFormats : undefined;
   const selectedFormat = tableCellFormat(cellFormats, selectedRow, selectedColumn);
   const start={row:rawRow,column:rawColumn};
@@ -798,6 +806,7 @@ function EditableGrid({
             })}
           </details>
           <small>{copy.mergeHint}</small>
+          {boundedEnd?<TableRangeGeometryPanel table={data} start={start} end={boundedEnd} onChange={onChange} onSplit={next=>onChange(inherit(next))}/>:null}
           {multi?<TableRangeTypographyPanel key={start.row+':'+start.column+':'+boundedEnd?.row+':'+boundedEnd?.column} table={data} start={start} end={boundedEnd??start} onChange={onChange}/>:null}
           {!multi?<details open>
             <summary>{copy.editCellText}</summary>

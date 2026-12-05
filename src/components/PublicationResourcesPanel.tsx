@@ -3,6 +3,7 @@ import { useTranslation } from '../i18n';
 import type { OmiManuscript } from '../types/omi';
 import { collectPublicationResources, type PublicationResourceLocation } from '../model/publicationResources';
 import { hasAssetPayload } from '../services/assetRepository';
+import { PublicationReferenceInventory, publicationReferenceLabel } from './PublicationReferenceInventory';
 
 const labels: Record<string, readonly string[]> = {
   en: ['Resources and links', 'Assets', 'Visual objects', 'Hyperlinks', 'Search', 'Missing asset metadata', 'No reference in scanned content', 'Check local payload', 'Available locally', 'Not found locally', 'Check failed', 'Reveal object', 'Missing graphic source', 'Stored links only; no external network requests. Counts cover scanned content, not revision history or all note formats.'],
@@ -14,7 +15,7 @@ export function publicationResourcesLabel(locale: string) { return (labels[local
 export function PublicationResourcesPanel({ manuscript, onNavigate }: { manuscript: OmiManuscript; onNavigate: (location: PublicationResourceLocation) => void }) {
   const { locale } = useTranslation();
   const copy = labels[locale] ?? labels.en!;
-  const [tab, setTab] = useState<'assets' | 'visuals' | 'links'>('assets');
+  const [tab, setTab] = useState<'assets' | 'visuals' | 'links' | 'references'>('assets');
   const [query, setQuery] = useState('');
   const [checks, setChecks] = useState<Record<string, 'busy' | 'available' | 'missing' | 'error'>>({});
   const inventory = useMemo(() => collectPublicationResources(manuscript), [manuscript]);
@@ -37,6 +38,7 @@ export function PublicationResourcesPanel({ manuscript, onNavigate }: { manuscri
   return <section className="publication-resources-panel">
     <div role="group" aria-label={copy[0]} className="publication-resource-tabs">
       {(['assets', 'visuals', 'links'] as const).map((value, index) => <button type="button" key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{copy[index + 1]} ({inventory[value].length})</button>)}
+      <button type="button" aria-pressed={tab === 'references'} onClick={() => setTab('references')}>{publicationReferenceLabel(locale)} ({manuscript.crossReferences?.length ?? 0})</button>
     </div>
     <label>{copy[4]}<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <small>{copy[13]}</small>
@@ -53,6 +55,7 @@ export function PublicationResourcesPanel({ manuscript, onNavigate }: { manuscri
       {inventory.visuals.filter(entry => matches(entry.id, entry.kind, entry.location.label)).map(entry => <li key={entry.id}><strong>{entry.kind} · {entry.location.label}</strong><small>{entry.id}</small>{locationList([entry.location])}</li>)}
       {inventory.missingFrameSources.filter(location => matches(location.id, location.label)).map(location => <li key={location.id}><strong>{copy[12]}: {location.label}</strong>{locationList([location])}</li>)}
     </ul> : null}
+    {tab === 'references' ? <PublicationReferenceInventory manuscript={manuscript} query={query} onNavigate={onNavigate} /> : null}
     {tab === 'links' ? <ul>
       {inventory.links.filter(entry => matches(entry.href)).map(entry => <li key={entry.href}><strong>{entry.href}</strong>{locationList(entry.locations)}</li>)}
     </ul> : null}

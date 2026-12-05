@@ -1,5 +1,5 @@
 import { validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
-import { createRunningStudyFields, normalizeRunningShortcodes, containsStudyRunningShortcodes } from '../model/publicationRunningShortcodes';
+import { createRunningStudyFields, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { normalizePublicationTableStyles, type PublicationTableStyles } from '../model/tableAppearancePresets';
 import { publicationFirstPageNumber } from '../model/publicationSpreads';
 import { inlinePublicationArtifactImages } from './publicationHtmlArtifact';
@@ -929,7 +929,8 @@ export function withPrintRunningHeader(
   if (!style.runningHeaders.enabled && !style.pageStyles) return html;
   const studyFields = manuscript.id && manuscript.locale && manuscript.sections && manuscript.agents && manuscript.contributions ? createRunningStudyFields(manuscript as OmiManuscript) : undefined;
   const dynamicStudy = !!studyFields && studyFields.bySection.size > 0 && [style.runningHeaders, ...(style.pageStyles?.styles.map(item => item.runningHeaders) ?? []), ...(style.pageStyles?.sections.flatMap(item => item.runningHeaders ? [item.runningHeaders] : []) ?? [])].some(header => [header.even.left, header.even.right, header.odd.left, header.odd.right].some(containsStudyRunningShortcodes));
-  const effectiveStyle = dynamicStudy && !style.pageStyles ? { ...style, pageStyles: { version: 1 as const, styles: [], sections: [], pages: [] } } : style;
+  const dynamicSection = style.runningHeaders.enabled && [style.runningHeaders.even.left, style.runningHeaders.even.right, style.runningHeaders.odd.left, style.runningHeaders.odd.right].some(containsSectionRunningShortcodes);
+  const effectiveStyle = (dynamicStudy || dynamicSection) && !style.pageStyles ? { ...style, pageStyles: { version: 1 as const, styles: [], sections: [], pages: [] } } : style;
   const values = {
     ...studyFields?.fallback,
     articleTitle: manuscript.title,

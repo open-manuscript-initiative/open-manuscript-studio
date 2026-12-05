@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { preparePublicationHandoff } from '../src/services/publicationHandoff.ts';
+import { clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
+import { PUBLICATION_TEMPLATE_EXTENSION, getAppliedPublicationTemplate } from '../src/model/publicationTemplates.ts';
 
 import { inspectMissingManuscriptAssets, restoreMissingAssetsFromVerifiedPackage } from '../src/services/assetRecovery.ts';
 import { applyOmiContainerImportPlan } from '../src/app/omiContainerImportActions.ts';
@@ -473,4 +476,37 @@ test('shared frozen container fixture verifies nested previews, payload and revi
   const rejected = await inspectOmiContainer(future);
   assert.equal(rejected.validForImport, false);
   assert.ok(rejected.diagnostics.some(issue => issue.code === 'unsupported-container-profile'));
+});
+
+
+test('DTP-18 reviewed handoff verifies actual OMI bytes and preserves the portable publication format', async () => {
+  clearMemoryAssetCache();
+  const { manuscript, asset, bytes } = await createCommittedAssetManuscript();
+  const style = clonePublicationStyleTemplate();
+  style.page.facingPages = true;
+  style.fonts.body.family = 'Example Editorial Family';
+  const next = extractManuscriptState(manuscript);
+  next.extensions = { ...next.extensions, [PUBLICATION_TEMPLATE_EXTENSION]: {
+    version: 1, source: 'document-style', id: 'publication-format', name: style.name, style,
+  } };
+  const formatted = commitManuscriptRevision(manuscript, next, {
+    summary: 'Save publication format', timestamp: '2026-08-07T12:02:00.000Z',
+    events: [{ operation: 'publication.template.set', targetId: manuscript.id, path: '/extensions', previousValue: manuscript.extensions, nextValue: next.extensions }],
+  });
+  const before = structuredClone(formatted);
+  await assert.rejects(() => preparePublicationHandoff(formatted), /unavailable/i);
+  await putAssetPayload(formatted.id, asset.id, bytes);
+  const review = await preparePublicationHandoff(formatted);
+  assert.equal(review.manuscriptId, formatted.id);
+  assert.equal(review.headRevisionId, formatted.headRevisionId);
+  assert.equal(review.summary.assetCount, 1);
+  assert.equal(review.summary.verifiedChecksums, review.summary.declaredChecksums);
+  assert.ok(review.fontFamilies.includes('Example Editorial Family'));
+  const reopened = await inspectOmiContainer(await review.blob.arrayBuffer());
+  assert.equal(reopened.validForImport, true, JSON.stringify(reopened.diagnostics));
+  assert.deepEqual(getAppliedPublicationTemplate(reopened.manuscript!)?.style, style);
+  assert.deepEqual(formatted, before);
+  await putAssetPayload(formatted.id, asset.id, new TextEncoder().encode('corrupt'));
+  await assert.rejects(() => preparePublicationHandoff(formatted), /digest or size/i);
+  await assert.rejects(() => preparePublicationHandoff(manuscript), /save the publication style/i);
 });

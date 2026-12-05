@@ -1,4 +1,8 @@
 import { PrintProductionPanel } from './PrintProductionPanel';
+import { preparePublicationHandoff, type PublicationHandoff } from '../services/publicationHandoff';
+import { stageAppliedPublicationStyle } from '../app/publicationTemplateActions';
+import { ensureManuscriptRevisionStateDigests } from '../model/revisionIntegrity';
+import { saveExportBlob } from '../services/exportFileDelivery';
 import { Download, FileCode2, FileText, Printer } from 'lucide-react';
 import { useState } from 'react';
 
@@ -44,7 +48,10 @@ export function PublicationStyleExportPanel() {
   const htmlCopy = getExportFormatCopy(locale);
   const manuscriptId = useStudioStore((state) => state.manuscript.id);
   const checkpoint = useStudioStore((state) => state.checkpoint);
-  const [busy, setBusy] = useState<'pdf' | 'html' | 'press' | null>(null);
+  const [busy, setBusy] = useState<'pdf' | 'html' | 'press' | 'handoff' | null>(null);
+  const [handoff, setHandoff] = useState<PublicationHandoff | null>(null);
+  const handoffCopy = handoffLabels[locale] ?? handoffLabels.en!;
+  const currentHandoff = handoff?.manuscriptId === manuscriptId ? handoff : null;
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
   const [pdfMode, setPdfMode] = useState<PdfExportMode>('print');
   const [htmlPackaging, setHtmlPackaging] = useState<HtmlExportPackaging>('standalone');
@@ -78,6 +85,37 @@ export function PublicationStyleExportPanel() {
         ? successMessage
         : copy.saveCancelled,
     );
+  }
+
+  async function prepareHandoff(): Promise<void> {
+    if (busy) return;
+    setBusy('handoff'); setMessage(''); setHandoff(null); setWebDownload(null);
+    try {
+      const source = useStudioStore.getState().manuscript;
+      await externalizeActiveManuscriptAssets();
+      if (useStudioStore.getState().manuscript.id !== source.id) throw new Error(handoffCopy[10]);
+      // Persist the effective publication format in its existing portable extension.
+      stageAppliedPublicationStyle(loadPublicationStyle(useStudioStore.getState().manuscript));
+      checkpoint('export');
+      const committed = useStudioStore.getState().manuscript;
+      const enriched = ensureManuscriptRevisionStateDigests(committed);
+      if (enriched !== committed) useStudioStore.setState({ manuscript: enriched });
+      const prepared = await preparePublicationHandoff(enriched);
+      if (useStudioStore.getState().manuscript !== enriched) throw new Error(handoffCopy[10]);
+      setHandoff(prepared);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : copy.exportError);
+    } finally { setBusy(null); }
+  }
+
+  async function deliverHandoff(): Promise<void> {
+    if (busy || !currentHandoff) return;
+    setBusy('handoff');
+    try {
+      const saved = await saveExportBlob(currentHandoff.blob, currentHandoff.fileName);
+      setMessage(saved.saved ? handoffCopy[9]! : copy.saveCancelled);
+    } catch (error) { setMessage(error instanceof Error ? error.message : copy.exportError); }
+    finally { setBusy(null); }
   }
 
   async function exportHtml(): Promise<void> {
@@ -242,6 +280,25 @@ export function PublicationStyleExportPanel() {
         </article>
       </div>
 
+      <section className="publication-handoff-panel" aria-label={handoffCopy[0]}>
+        <h4>{handoffCopy[0]}</h4>
+        <p>{handoffCopy[1]}</p>
+        <button type="button" className="studio-menu-secondary-action" disabled={busy !== null} onClick={() => void prepareHandoff()}>{busy === 'handoff' ? copy.preparing : handoffCopy[2]}</button>
+        {currentHandoff ? <div className="publication-handoff-review">
+          <strong>{handoffCopy[3]}</strong>
+          <dl>
+            <dt>{handoffCopy[4]}</dt><dd>{currentHandoff.summary.assetCount}</dd>
+            <dt>{handoffCopy[5]}</dt><dd>{currentHandoff.summary.revisionCount}</dd>
+            <dt>{handoffCopy[6]}</dt><dd>{currentHandoff.summary.verifiedChecksums}/{currentHandoff.summary.declaredChecksums}</dd>
+            <dt>{handoffCopy[7]}</dt><dd>{currentHandoff.fontFamilies.join(', ') || '—'}</dd>
+            <dt>{handoffCopy[11]}</dt><dd>{(currentHandoff.blob.size / 1048576).toLocaleString(locale, { maximumFractionDigits: 2 })} MiB</dd>
+            <dt>{handoffCopy[12]}</dt><dd>{currentHandoff.headRevisionId}</dd>
+          </dl>
+          {currentHandoff.warnings.length ? <ul>{currentHandoff.warnings.map((warning, index) => <li key={index}>{warning.message}</li>)}</ul> : null}
+          <button type="button" className="studio-menu-primary-action" disabled={busy !== null} onClick={() => void deliverHandoff()}><Download size={16} aria-hidden="true" />{handoffCopy[8]}</button>
+          <button type="button" className="studio-menu-secondary-action" disabled={busy !== null} onClick={() => setHandoff(null)}>{handoffCopy[13]}</button>
+        </div> : null}
+      </section>
       <PrintProductionPanel key={manuscriptId} disabled={busy !== null} busy={busy === 'press'} onBusy={(active) => { setBusy(active ? 'press' : null); if (active) { setMessage(''); setWebDownload(null); } }} deliver={deliverPublication} />
       {message ? <p className="publication-style-export-message" role="status">{message}</p> : null}
       {webDownload ? <WebPublicationDownloads download={webDownload} /> : null}
@@ -308,3 +365,10 @@ function copyFor(locale: string) {
     note: 'The typeset variant uses the saved publication-style print geometry. The editorial variant formats only the document semantic structure and content as a readable printout.'
   };
 }
+
+
+const handoffLabels: Record<string, readonly string[]> = {
+ en: ['Verified OMI handoff', 'Includes the manuscript, revision history (including unpublished content), saved publication settings and stored assets. Font names are listed, not font files. Share only with authorized recipients. Preparation saves the current style and checkpoints the manuscript.', 'Prepare and verify package', 'Archive round-trip checks passed', 'Assets', 'Revisions', 'Verified SHA-256 checksums', 'Declared style font families (partial)', 'Save reviewed OMI snapshot', 'The OMI snapshot was saved or download started.', 'The manuscript changed during preparation. Try again.', 'Archive size', 'Packaged head revision', 'Discard reviewed snapshot'],
+ hu: ['Ellenőrzött OMI-átadási csomag', 'Tartalmazza a kéziratot, a verziótörténetet (a nem publikált tartalmakat is), a mentett kiadványbeállításokat és a tárolt erőforrásokat. A betűtípusok neveit listázza, nem a betűtípusfájlokat. Csak jogosult címzettnek add át. Az előkészítés menti az aktuális stílust és verziópontot hoz létre.', 'Csomag előkészítése és ellenőrzése', 'A csomag visszaolvasási ellenőrzése sikeres', 'Erőforrások', 'Verziók', 'Ellenőrzött SHA-256 összegek', 'Deklarált stílusbetűtípusok (részleges)', 'Ellenőrzött OMI-pillanatkép mentése', 'Az OMI-pillanatkép mentése vagy letöltése elindult.', 'A kézirat megváltozott az előkészítés közben. Próbáld újra.', 'Csomagméret', 'Csomagolt vezető verzió', 'Ellenőrzött pillanatkép elvetése'],
+ de: ['Geprüftes OMI-Übergabepaket', 'Enthält Manuskript, Versionsverlauf (auch unveröffentlichte Inhalte), gespeicherte Publikationseinstellungen und Ressourcen. Schriftfamilien werden aufgelistet, Schriftdateien nicht. Nur an berechtigte Empfänger weitergeben. Die Vorbereitung speichert den Stil und erstellt einen Versionspunkt.', 'Paket vorbereiten und prüfen', 'Archiv-Rückleseprüfung bestanden', 'Ressourcen', 'Revisionen', 'Geprüfte SHA-256-Prüfsummen', 'Deklarierte Stil-Schriftfamilien (teilweise)', 'Geprüften OMI-Stand speichern', 'OMI-Stand gespeichert oder Download gestartet.', 'Das Manuskript wurde während der Vorbereitung geändert. Erneut versuchen.', 'Archivgröße', 'Verpackte Hauptrevision', 'Geprüften Stand verwerfen'],
+};

@@ -6,7 +6,7 @@ import { getFrameLayout } from './publicationFrames';
 import { extractOmiInlineRuns } from './inlineSemantics';
 
 export interface PublicationResourceLocation {
-  kind: 'block' | 'matter' | 'frame';
+  kind: 'block' | 'matter' | 'frame' | 'section';
   id: string;
   label: string;
   sectionId?: string;
