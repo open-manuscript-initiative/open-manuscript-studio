@@ -1,6 +1,8 @@
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
 import { PublicationContextFormatting } from './PublicationContextFormatting';
+import { PublicationWorkspaceSettings, publicationWorkspaceLabel } from './PublicationWorkspaceSettings';
+import { activePublicationArrangement, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, type PublicationToolId } from './publicationWorkspaceLayout';
 import { PublicationResourcesPanel, publicationResourcesLabel } from './PublicationResourcesPanel';
 import { PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
@@ -337,6 +339,9 @@ function PublicationStyleEditorWorkspace() {
     if (document.fullscreenElement === editorRoot.current) void document.exitFullscreen().catch(() => undefined);
   };
   const [thumbnailsTarget, setThumbnailsTarget] = useState<HTMLDivElement | null>(null);
+  const [workspacePreferences, setWorkspacePreferences] = useState(readPublicationWorkspacePreferences);
+  const workspaceArrangement = useMemo(() => activePublicationArrangement(workspacePreferences), [workspacePreferences]);
+  useEffect(() => { savePublicationWorkspacePreferences(workspacePreferences); }, [workspacePreferences]);
   const [sidebarWidth, setSidebarWidth] = useState(() => readPublicationDockWidth());
   useEffect(() => { savePublicationDockWidth(sidebarWidth); }, [sidebarWidth]);
   const resizingSidebar = useRef(false);
@@ -976,6 +981,7 @@ function PublicationStyleEditorWorkspace() {
       ) : null}
       {!previewOnly && !matterToolsOpen && !presentation ? <PublicationContextFormatting locale={locale} hint={copy.placeCursor} /> : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
+        data-workspace-dock-side={workspaceArrangement.dockSide}
         data-publication-workspace-region={publicationWorkspaceRegions.shell}
         style={{ '--omi-publication-panel-width': `${sidebarWidth}px` } as CSSProperties}>
       {/* Keep the same export subtree alive when the viewport crosses the
@@ -985,7 +991,8 @@ function PublicationStyleEditorWorkspace() {
       {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" data-publication-workspace-region={publicationWorkspaceRegions.controls}>
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
-            <PublicationToolGroup id="text" label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
+            {workspaceArrangement.groupOrder.map(group => ({
+            text: <PublicationToolGroup key="text" id="text" order={workspaceArrangement.toolOrder.text} label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
             <PublicationRibbonMenuButton
               panelId="styles"
               label={copy.styles}
@@ -1015,7 +1022,7 @@ function PublicationStyleEditorWorkspace() {
               onToggle={() => toggleSidebarPanel('typography')}
             />
             </PublicationToolGroup>
-            {documentViewMode === 'print' ? <PublicationToolGroup id="pages" label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
+            , pages: documentViewMode === 'print' ? <PublicationToolGroup key="pages" id="pages" order={workspaceArrangement.toolOrder.pages} label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
                 <PublicationRibbonMenuButton
                   panelId="pageStyles"
                   label={publicationPageStylesCopy(locale).title}
@@ -1044,8 +1051,8 @@ function PublicationStyleEditorWorkspace() {
                   open={openPanel === 'margins'}
                   onToggle={() => toggleSidebarPanel('margins')}
                 />
-            </PublicationToolGroup> : null}
-            <PublicationToolGroup id="layout" label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
+            </PublicationToolGroup> : null,
+            layout: <PublicationToolGroup key="layout" id="layout" order={workspaceArrangement.toolOrder.layout} label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
             {documentViewMode === 'print' ? (
               <PublicationRibbonMenuButton
                 panelId="proofing"
@@ -1071,21 +1078,21 @@ function PublicationStyleEditorWorkspace() {
               open={openPanel === 'units'}
               onToggle={() => toggleSidebarPanel('units')}
             />
-            <PublicationRibbonActionButton label={sidebarCopy.ruler} pressed={rulerVisible} onClick={() => setRulerVisible((visible) => !visible)}>
+            <PublicationRibbonMenuButton panelId="workspace" label={publicationWorkspaceLabel(locale)} icon={<PanelsLeftBottom size={18} aria-hidden="true" />} open={openPanel === 'workspace'} onToggle={() => toggleSidebarPanel('workspace')} />
+            <PublicationRibbonActionButton toolId="ruler" label={sidebarCopy.ruler} pressed={rulerVisible} onClick={() => setRulerVisible((visible) => !visible)}>
               <Ruler size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            <PublicationRibbonActionButton label={viewCopy.presentation} onClick={enterPresentation}>
+            <PublicationRibbonActionButton toolId="presentation" label={viewCopy.presentation} onClick={enterPresentation}>
               <Maximize2 size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            <PublicationRibbonActionButton label={frameCopy.tools} pressed={frameToolsOpen}
+            <PublicationRibbonActionButton toolId="frames" label={frameCopy.tools} pressed={frameToolsOpen}
               expanded={frameToolsOpen} controls="publication-frame-inspector-panel"
               onClick={() => { setOpenPanel(null); setFrameToolsOpen((visible) => !visible); }}>
               <SquareDashed size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             </PublicationToolGroup>
-            <span className="publication-style-ribbon-separator" aria-hidden="true" />
-            <PublicationToolGroup id="delivery" label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
-            <PublicationRibbonActionButton label={copy.save} onClick={() => { save(); setOpenPanel(null); }}>
+            , delivery: <PublicationToolGroup key="delivery" id="delivery" order={workspaceArrangement.toolOrder.delivery} label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
+            <PublicationRibbonActionButton toolId="save" label={copy.save} onClick={() => { save(); setOpenPanel(null); }}>
               <Save size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             <PublicationRibbonMenuButton
@@ -1095,13 +1102,14 @@ function PublicationStyleEditorWorkspace() {
               open={openPanel === 'export'}
               onToggle={() => toggleSidebarPanel('export')}
             />
-            <PublicationRibbonActionButton label={ojsPublicationCopy(locale).title} onClick={() => { setOjsTransferOpen(current => !current); setOpenPanel(null); }}>
+            <PublicationRibbonActionButton toolId="ojs" label={ojsPublicationCopy(locale).title} onClick={() => { setOjsTransferOpen(current => !current); setOpenPanel(null); }}>
               <FileCode2 size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            <PublicationRibbonActionButton label={copy.reset} onClick={() => { reset(); setOpenPanel(null); }}>
+            <PublicationRibbonActionButton toolId="reset" label={copy.reset} onClick={() => { reset(); setOpenPanel(null); }}>
               <RotateCcw size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            </PublicationToolGroup>
+            </PublicationToolGroup>,
+            })[group])}
           </div>
           <div className="publication-style-ribbon-status" aria-live="polite">
             <strong title={style.name}>{style.name || copy.defaultNewName}</strong>
@@ -1111,6 +1119,11 @@ function PublicationStyleEditorWorkspace() {
 
         <div className="publication-workspace-dock" ref={dockRef} hidden={!openPanel}
           data-publication-workspace-region={publicationWorkspaceRegions.dock}>
+        {openPanel === 'workspace' ? <div id="publication-style-ribbon-panel-workspace" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationWorkspaceLabel(locale)}>
+          <PublicationWorkspaceSettings preferences={workspacePreferences} onChange={setWorkspacePreferences}
+            groupNames={{ text: `${copy.styles} / ${copy.typography}`, pages: `${copy.page} / ${sidebarCopy.thumbnails}`, layout: `${viewCopy.view} / ${frameCopy.tools}`, delivery: `${copy.save} / ${copy.export}` }}
+            toolNames={{ styles: copy.styles, paragraphStyles: copy.paragraphStyles, tableStyles: getVisualElementsCopy(locale).tableAppearanceStyles, typography: copy.typography, pageStyles: publicationPageStylesCopy(locale).title, thumbnails: sidebarCopy.thumbnails, page: copy.page, margins: copy.margins, proofing: copy.proofing, resources: publicationResourcesLabel(locale), view: viewCopy.view, units: sidebarCopy.units, ruler: sidebarCopy.ruler, presentation: viewCopy.presentation, frames: frameCopy.tools, workspace: publicationWorkspaceLabel(locale), save: copy.save, export: copy.export, ojs: ojsPublicationCopy(locale).title, reset: copy.reset }} />
+        </div> : null}
         {openPanel === 'resources' ? <div id="publication-style-ribbon-panel-resources" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationResourcesLabel(locale)}>
           <PublicationResourcesPanel key={manuscript.id} manuscript={manuscript} onNavigate={location => navigateLayoutIssue({
             id: 'resource:' + location.id, message: location.label, ...(location.kind === 'frame' ? { frameId: location.id } : { blockId: location.id, sectionId: location.sectionId }),
@@ -1624,8 +1637,12 @@ function PublicationStyleEditorWorkspace() {
             onPointerDown={(event) => { if (event.button !== 0) return; resizingSidebar.current = true; event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }}
             onPointerMove={(event) => {
               if (!resizingSidebar.current) return;
-              const right = dockRef.current?.getBoundingClientRect().right;
-              if (right !== undefined) setSidebarWidth(normalizePublicationDockWidth(right - event.clientX));
+              const bounds = dockRef.current?.getBoundingClientRect();
+              if (bounds) {
+                const right = bounds.right;
+                const leftDock = workspaceArrangement.dockSide === 'left' && window.matchMedia('(min-width: 1151px)').matches;
+                setSidebarWidth(normalizePublicationDockWidth(leftDock ? event.clientX - bounds.left : right - event.clientX));
+              }
             }}
             onPointerUp={(event) => { resizingSidebar.current = false; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}
             onPointerCancel={() => { resizingSidebar.current = false; }}
@@ -1633,7 +1650,7 @@ function PublicationStyleEditorWorkspace() {
               if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
               event.preventDefault();
               setSidebarWidth((width) => event.key === 'Home' ? minSidebarWidth : event.key === 'End' ? maxSidebarWidth
-                : normalizePublicationDockWidth(width + (event.key === 'ArrowLeft' ? 28 : -28)));
+                : normalizePublicationDockWidth(width + (event.key === (workspaceArrangement.dockSide === 'left' && window.matchMedia('(min-width: 1151px)').matches ? 'ArrowRight' : 'ArrowLeft') ? 28 : -28)));
             }} />
         ) : null}
         </div>
@@ -2102,6 +2119,7 @@ function PublicationRibbonActionButton({
   pressed?: boolean;
   expanded?: boolean;
   controls?: string;
+  toolId?: PublicationToolId;
 }) {
   return (
     <button
