@@ -1,7 +1,7 @@
 import type { SharedStudyOwner, SharedStudySurface } from '../workspace/sharedStudySurface';
 import type { WorkspaceDocumentIdentity } from '../workspace/documentSession';
 import type { OmiManuscriptState } from '../types/omi';
-import type { VolumeSelectionPoint } from './volumeSelection';
+import type { VolumeSelectionOwner, VolumeSelectionPoint } from './volumeSelection';
 import { extendVolumeSelectionByStudy, volumeSelectionKeyDirection } from './volumeKeyboardSelection';
 import { buildVolumeClipboard, isVolumeCopyShortcut, writeVolumeClipboard } from './volumeSelectionClipboard';
 import { createVolumePointerSelection } from './volumePointerSelection';
@@ -27,6 +27,20 @@ export function createVolumeHighlight(registry: HighlightRegistry, create: (rang
   };
 }
 
+/** Match the entire canonical owner set, never a partial mounted volume. */
+export function eligibleVolumePreviewViews(owners: readonly VolumeSelectionOwner[] | null,
+  views: readonly VolumeSelectionView[]): VolumeSelectionView[] {
+  if (!owners || owners.length < 2 || owners.length !== views.length) return [];
+  const result: VolumeSelectionView[] = [];
+  for (const owner of owners) {
+    const matches = views.filter(view => view.rootSectionId === owner.rootSectionId && view.identity === owner.identity
+      && view.view.state.doc === owner.doc && view.view.dom.isConnected);
+    if (matches.length !== 1) return [];
+    result.push(matches[0]!);
+  }
+  return new Set(result).size === owners.length ? result : [];
+}
+
 /** Experimental read-only preview. Until mutation routing is
  * implemented, use an explicit Alt-drag gesture rather than replacing native
  * selection. Unsupported browsers retain all existing behavior. */
@@ -37,8 +51,15 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   const registry = api?.CSS?.highlights, Highlight = api?.Highlight;
   if (!win || !registry || !Highlight) return () => {};
   const highlight = createVolumeHighlight(registry, ranges => new Highlight(...ranges));
-  const views = (): VolumeSelectionView[] => [...surface.store.getState().owners.values()].flatMap(owner =>
-    owner.scope?.kind === 'study' && !owner.editor.isDestroyed ? [{ rootSectionId: owner.scope.rootSectionId, identity: owner.editor, view: owner.editor.view }] : []);
+  const views = (): VolumeSelectionView[] => {
+    try {
+      const owners = surface.readVolumeSelectionOwners(readManuscript(), identity);
+      if (!owners) return [];
+      const mounted = [...surface.store.getState().owners.values()].flatMap(owner =>
+        owner.scope?.kind === 'study' && !owner.editor.isDestroyed ? [{ rootSectionId: owner.scope.rootSectionId, identity: owner.editor, view: owner.editor.view }] : []);
+      return eligibleVolumePreviewViews(owners, mounted);
+    } catch { return []; }
+  };
   const clear = () => { surface.clearVolumeSelection(); highlight.clear(); };
   function select(anchor: VolumeSelectionPoint, head: VolumeSelectionPoint) {
     const selection = surface.setVolumeSelection(readManuscript(), identity, anchor, head);
@@ -60,7 +81,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   });
   const start = (event: PointerEvent) => {
     cancel();
-    if (!event.altKey || !controller.start(normalized(event))) return;
+    if (!event.altKey || !views().length || !controller.start(normalized(event))) return;
     pointer = event.pointerId;
     event.preventDefault();
   };
@@ -76,7 +97,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   // Preview only: never allow a logical selection to be mistaken for an
   // actionable native selection on a subsequent keyboard operation.
   const copy = (event: ClipboardEvent) => {
-    if (pointer !== null) return;
+    if (pointer !== null || !event.isTrusted) return;
     const selection = surface.readVolumeSelection(readManuscript(), identity);
     const active = document.activeElement;
     if (!selection || !active || !views().some(owner => owner.view.dom.contains(active))) return;

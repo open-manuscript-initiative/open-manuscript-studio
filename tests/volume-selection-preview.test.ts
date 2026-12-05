@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVolumeHighlight, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
+import { createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
 
 test('highlight replaces its own ranges and clears on invalid input', () => {
   const registry = new Map<string, unknown>();
@@ -19,4 +19,19 @@ test('cleanup never deletes a highlight replaced by a different owner', () => {
   registry.set(VOLUME_HIGHLIGHT_NAME, replacement);
   highlight.clear();
   assert.equal(registry.get(VOLUME_HIGHLIGHT_NAME), replacement);
+});
+
+test('preview eligibility requires exact complete canonical owner coverage', () => {
+  const entries = ['a', 'b'].map(rootSectionId => {
+    const identity = {}, doc = {};
+    return { owner: { rootSectionId, identity, doc }, view: { rootSectionId, identity,
+      view: { state: { doc }, dom: { isConnected: true } } } };
+  });
+  const owners = entries.map(e => e.owner) as unknown as Parameters<typeof eligibleVolumePreviewViews>[0];
+  const views = entries.map(e => e.view) as unknown as Parameters<typeof eligibleVolumePreviewViews>[1];
+  assert.deepEqual(eligibleVolumePreviewViews(owners, [...views].reverse()), views);
+  assert.deepEqual(eligibleVolumePreviewViews(null, views), []);
+  assert.deepEqual(eligibleVolumePreviewViews(owners, views.slice(0, 1)), []);
+  assert.deepEqual(eligibleVolumePreviewViews(owners, [views[0]!, views[0]!]), []);
+  assert.deepEqual(eligibleVolumePreviewViews(owners, [{ ...views[0]!, identity: {} }, views[1]!]), []);
 });
