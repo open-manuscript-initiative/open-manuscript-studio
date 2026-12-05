@@ -45,7 +45,7 @@ export interface PublicationCommand {
 export type PublicationCommandRegistry = Record<PublicationToolId, PublicationCommand>;
 
 export function publicationCommandAvailable(id: PublicationToolId, context: PublicationCommandContext): boolean {
-  const definition: { printOnly?: boolean; compact?: boolean } = publicationCommandDefinitions[id];
+  const definition: { category: PublicationCommandCategory; printOnly?: boolean; compact?: boolean } = publicationCommandDefinitions[id];
   return !context.presentation && !context.matterToolsOpen
     && (!context.previewOnly || definition.compact === true)
     && (!definition.printOnly || context.viewMode === 'print');
