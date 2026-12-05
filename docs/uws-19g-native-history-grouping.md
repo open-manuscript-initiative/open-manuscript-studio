@@ -1,0 +1,3 @@
+# UWS-19G — Conservative native event grouping
+
+Accepts equal-depth single-transaction group candidates only when the most recent global event belongs to the same owner, no global redo branch remains, and the native depth is below 50. Groups spanning another study invalidate routing rather than reorder edits. The cap is deliberately below the default ProseMirror history depth of 100; custom history configurations, appended batches and pruning still need stronger provenance before exposing global commands. Existing local history is unchanged. Three additional real ProseMirror tests cover consecutive typing, interleaved owners and the cap. No UI activation; cumulative CI pending.

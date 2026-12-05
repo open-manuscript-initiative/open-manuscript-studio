@@ -22,11 +22,11 @@ test('native history events and last redo are distinguished', () => {
   redo(state, tr => assert.equal(apply(tr), 'redo'));
 });
 
-test('grouped edits and external reconciliation remain ambiguous', () => {
+test('grouped edits are candidates; external reconciliation remains ambiguous', () => {
   const before = fixture();
   const first = before.apply(before.tr.insertText('a', 1).setTime(1000));
   const grouped = first.applyTransaction(first.tr.insertText('b', 2).setTime(1001));
-  assert.equal(observeNativeHistory(first, grouped.state, grouped.transactions), 'ambiguous');
+  assert.equal(observeNativeHistory(first, grouped.state, grouped.transactions), 'group-candidate');
   const external = first.applyTransaction(first.tr.insertText('x', 1).setMeta('addToHistory', false));
   assert.equal(observeNativeHistory(first, external.state, external.transactions), 'ambiguous');
 });

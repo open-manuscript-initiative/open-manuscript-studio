@@ -16,6 +16,9 @@ export interface VolumeHistoryOwner {
 export function createVolumeHistorySession() {
   const journal = createVolumeHistoryJournal<VolumeHistoryOwner>();
   const owners = new Set<VolumeHistoryOwner>();
+  // Stay below the default native history limit (100). This is a conservative
+  // prototype limit, not a proof for arbitrary history configurations.
+  const maxTrackedNativeDepth = 50;
   let valid = true;
   let executing = false;
   function invalidate() { valid = false; journal.reset(); }
@@ -69,9 +72,14 @@ export function createVolumeHistorySession() {
       if (executing) return;
       const kind = observeNativeHistory(before, after, transactions);
       if (kind === 'none') return;
-      // Local shortcuts, grouped changes, pruning and external updates may
-      // break cross-owner ordering; never infer a global command from them.
-      if (kind !== 'event' || !journal.record(owner, undoDepth(after), true)) invalidate();
+      const depth = undoDepth(after);
+      if (depth >= maxTrackedNativeDepth) { invalidate(); return; }
+      if (kind === 'group-candidate') {
+        // A group spanning another owner's edit cannot be globally ordered.
+        if (!journal.extendLatest(owner, depth)) invalidate();
+        return;
+      }
+      if (kind !== 'event' || !journal.record(owner, depth, true)) invalidate();
     },
     execute(kind: 'undo' | 'redo'): boolean {
       return executeDetailed(kind) === 'applied';

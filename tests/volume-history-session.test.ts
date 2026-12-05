@@ -21,7 +21,8 @@ function fixture(session: ReturnType<typeof createVolumeHistorySession>) {
   };
   assert.equal(session.register(owner), true);
   return { owner, text: () => state.doc.textContent, hide: () => { visible = false; },
-    edit: (value: string) => owner.dispatch(closeHistory(state.tr.insertText(value, 1))) };
+    edit: (value: string) => owner.dispatch(closeHistory(state.tr.insertText(value, 1))),
+    type: (value: string, time: number) => owner.dispatch(state.tr.insertText(value, state.doc.content.size - 1).setTime(time)) };
 }
 test('session routes native history to the latest owner and redoes in global order', () => {
   const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
@@ -72,4 +73,26 @@ test('owner loss during a native command invalidates its result', () => {
   a.owner.dispatch = tr => { dispatch(tr); s.unregister(a.owner); };
   assert.equal(s.executeDetailed('undo'), 'uncertain');
   assert.equal(s.valid, false);
+});
+
+test('consecutive typing in one study preserves the native group', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.type('A', 1000); a.type('B', 1001); b.type('C', 1002);
+  assert.equal(s.valid, true);
+  assert.equal(s.execute('undo'), true); assert.equal(b.text(), '');
+  assert.equal(s.execute('undo'), true); assert.equal(a.text(), '');
+});
+test('a native group that spans another study is not globally orderable', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.type('A', 1000); b.type('B', 1001); a.type('C', 1002);
+  assert.equal(s.valid, false);
+  assert.equal(s.executeDetailed('undo'), 'blocked');
+  assert.equal(a.text(), 'AC'); assert.equal(b.text(), 'B');
+});
+test('the conservative native depth cap disables global routing before default pruning', () => {
+  const s = createVolumeHistorySession(), a = fixture(s);
+  for (let i = 0; i < 50; i++) a.edit('x');
+  assert.equal(s.valid, false);
+  assert.equal(s.canExecute('undo'), false);
+  assert.equal(a.text().length, 50);
 });

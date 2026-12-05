@@ -32,6 +32,13 @@ export function createVolumeHistoryJournal<Owner extends object>() {
       undo.push({ owner, depth }); redo.length = 0; depths.set(owner, depth);
       return true;
     },
+    extendLatest(owner: Owner, depth: number): boolean {
+      const latest = undo.at(-1);
+      if (!latest || latest.owner !== owner || latest.depth !== depth || depths.get(owner) !== depth || redo.length) {
+        reset(); return false;
+      }
+      return true;
+    },
     peek(kind: 'undo' | 'redo', readDepth: (owner: Owner) => number | null): Owner | null {
       const entry = (kind === 'undo' ? undo : redo).at(-1);
       if (!entry || readDepth(entry.owner) !== entry.depth - (kind === 'redo' ? 1 : 0)) return null;
