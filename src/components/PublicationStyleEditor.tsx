@@ -2,9 +2,8 @@ import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
 import { PublicationContextFormatting } from './PublicationContextFormatting';
 import { PublicationWorkspaceSettings, publicationWorkspaceLabel } from './PublicationWorkspaceSettings';
-import { activePublicationArrangement, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, type PublicationToolId } from './publicationWorkspaceLayout';
 import { PublicationResourcesPanel, publicationResourcesLabel } from './PublicationResourcesPanel';
-import { PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
+import { activePublicationArrangement, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, type PublicationToolId, PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
 import { PUBLICATION_REVEAL_FRAME_EVENT, type PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
@@ -991,7 +990,7 @@ function PublicationStyleEditorWorkspace() {
       {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" data-publication-workspace-region={publicationWorkspaceRegions.controls}>
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
-            {workspaceArrangement.groupOrder.map(group => ({
+            {(() => { const groups = {
             text: <PublicationToolGroup key="text" id="text" order={workspaceArrangement.toolOrder.text} label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
             <PublicationRibbonMenuButton
               panelId="styles"
@@ -1021,8 +1020,8 @@ function PublicationStyleEditorWorkspace() {
               open={openPanel === 'typography'}
               onToggle={() => toggleSidebarPanel('typography')}
             />
-            </PublicationToolGroup>
-            , pages: documentViewMode === 'print' ? <PublicationToolGroup key="pages" id="pages" order={workspaceArrangement.toolOrder.pages} label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
+            </PublicationToolGroup>,
+            pages: documentViewMode === 'print' ? <PublicationToolGroup key="pages" id="pages" order={workspaceArrangement.toolOrder.pages} label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
                 <PublicationRibbonMenuButton
                   panelId="pageStyles"
                   label={publicationPageStylesCopy(locale).title}
@@ -1090,8 +1089,8 @@ function PublicationStyleEditorWorkspace() {
               onClick={() => { setOpenPanel(null); setFrameToolsOpen((visible) => !visible); }}>
               <SquareDashed size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
-            </PublicationToolGroup>
-            , delivery: <PublicationToolGroup key="delivery" id="delivery" order={workspaceArrangement.toolOrder.delivery} label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
+            </PublicationToolGroup>,
+            delivery: <PublicationToolGroup key="delivery" id="delivery" order={workspaceArrangement.toolOrder.delivery} label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
             <PublicationRibbonActionButton toolId="save" label={copy.save} onClick={() => { save(); setOpenPanel(null); }}>
               <Save size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
@@ -1109,7 +1108,7 @@ function PublicationStyleEditorWorkspace() {
               <RotateCcw size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             </PublicationToolGroup>,
-            })[group])}
+            }; return workspaceArrangement.groupOrder.map(group => groups[group]); })()}
           </div>
           <div className="publication-style-ribbon-status" aria-live="polite">
             <strong title={style.name}>{style.name || copy.defaultNewName}</strong>
