@@ -29,13 +29,23 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 60_000 });
   const read = () => content.evaluate(el => {
     const data = (el as HTMLElement).dataset;
-    return { passes: Number(data.publicationLayoutPasses ?? 0), commits: Number(data.publicationLayoutCommits ?? 0), durationMs: Number(data.publicationLayoutDurationMs ?? 0) };
+    return { passes: Number(data.publicationLayoutPasses ?? 0), commits: Number(data.publicationLayoutCommits ?? 0), durationMs: Number(data.publicationLayoutDurationMs ?? 0), scale: Number(data.publicationLayoutScale ?? 0) };
   });
   // Wait for completed work and a quiet period rather than imposing a
   // hardware-dependent absolute millisecond benchmark.
+  // Fit may already resolve to 75% (or another fixed scale). Select a
+  // genuinely different scale rather than requiring work for a no-op zoom.
+  const currentScale = Number(await canvas.getAttribute('data-publication-layout-scale'));
+  expect(currentScale).toBeGreaterThan(0);
+  const targetZoom = currentScale >= 0.625 ? '50' : '75';
   const beforeZoom = await read();
-  await canvas.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption('75');
-  await expect.poll(async () => (await read()).commits, { timeout: 60_000 }).toBeGreaterThan(beforeZoom.commits);
+  await canvas.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption(targetZoom);
+  const targetScale = Number(await canvas.getAttribute('data-publication-layout-scale'));
+  expect(targetScale).not.toBe(currentScale);
+  await expect.poll(async () => {
+    const result = await read();
+    return result.commits > beforeZoom.commits && result.scale === targetScale;
+  }, { timeout: 60_000 }).toBe(true);
   let last = await read(), quietSince = Date.now();
   await expect.poll(async () => {
     const now = await read();
@@ -61,6 +71,7 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   await testInfo.attach('workspace-layout-counters.json', { body: JSON.stringify({ fixtureBlocks: 300, baseline, after }), contentType: 'application/json' });
   expect(after.passes).toBe(baseline.passes);
   expect(after.commits).toBe(baseline.commits);
+  expect(after.scale).toBe(baseline.scale);
   await expect(canvas).toHaveAttribute('data-workspace-performance-identity', 'retained');
   await expect(canvas.locator('.publication-document-page-guide').first()).toBeAttached();
 });

@@ -268,7 +268,16 @@ test('publication handoff prepares a verified snapshot before allowing download'
   const save = panel.getByRole('button', { name: 'Save reviewed OMI snapshot' });
   await expect(save).toHaveCount(0);
   await expect(panel).toContainText('revision history');
-  await panel.getByRole('button', { name: 'Prepare and verify package' }).click();
+  const prepare = panel.getByRole('button', { name: 'Prepare and verify package' });
+  // An untitled draft is intentionally not a valid canonical OMI package.
+  await prepare.click();
+  await expect(editor.locator('.publication-style-export-message')).toContainText('/title minLength');
+  await expect(save).toHaveCount(0);
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Verified publication handoff fixture');
+  });
+  await prepare.click();
   await expect(panel.getByText('Archive round-trip checks passed', { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(save).toBeEnabled();
   const download = page.waitForEvent('download');

@@ -959,7 +959,11 @@ function PublicationStyleEditorWorkspace() {
         // Never intercept typing, IME, input controls, or events from React
         // portals that are not physically inside this publication workspace.
         if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target) ||
-            target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [contenteditable="true"], [role="dialog"]:not(.publication-style-ribbon-panel)')) return;
+            target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], [contenteditable="true"]')) return;
+        // The enclosing manuscript-menu dialog owns this workspace, so only
+        // dialogs nested inside the editor should suppress workspace shortcuts.
+        const nestedDialog = target.closest('[role="dialog"]:not(.publication-style-ribbon-panel)');
+        if (nestedDialog && event.currentTarget.contains(nestedDialog)) return;
         const id = matchPublicationShortcut(shortcuts, event.nativeEvent);
         if (id && runCommand(id)) { event.preventDefault(); event.stopPropagation(); }
       }}

@@ -890,6 +890,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
           updateProvisionalProjection();
           // Local, content-free instrumentation; no telemetry or network calls.
           content.dataset.publicationLayoutCommits = String(++layoutCommitCount.current);
+          content.dataset.publicationLayoutScale = String(scale);
           content.dataset.publicationLayoutDurationMs = String(Math.round(performance.now() - passStartedAt));
           pageCountChange.current?.(manuscriptId, layout.pageCount);
           setPagination((current) => {
@@ -1406,6 +1407,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       id={canvasId}
       className={`publication-document-canvas publication-document-canvas--${viewMode}${previewOnly ? ' publication-document-canvas--preview' : ''}${presentation ? ' publication-document-canvas--presentation' : ''}`}
       data-publication-layout-ready={viewMode === 'print' ? String(!initialLayoutPending) : undefined}
+      data-publication-layout-scale={viewMode === 'print' ? String(scale) : undefined}
       data-layout-checker-target={navigationTarget ? 'true' : undefined}
       data-layout-checker-section={navigationTarget?.sectionId}
       aria-labelledby="publication-document-canvas-title"
