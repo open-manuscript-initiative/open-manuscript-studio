@@ -12,6 +12,18 @@ export interface VolumeHistoryOwner {
   usable(): boolean;
 }
 
+export interface VolumeHistoryGroupMember {
+  readonly owner: VolumeHistoryOwner;
+  readonly before: EditorState;
+  readonly transaction: Transaction;
+}
+
+/** Must publish the complete group atomically, including canonical state,
+ * and report each root batch through the session observer. Sequential live
+ * dispatch is not a valid implementation. */
+export type VolumeHistoryGroupCommit = (members: readonly VolumeHistoryGroupMember[],
+  validate: () => boolean) => VolumeHistoryCommandResult;
+
 /** One instance per document session. Native history remains authoritative.
  * Only explicitly observed, unambiguous events are eligible for routing. */
 export function createVolumeHistorySession() {
@@ -25,6 +37,7 @@ export function createVolumeHistorySession() {
   let hasEvents = false;
   let executing = false;
   let expected: { owner: VolumeHistoryOwner; before: EditorState; transaction: Transaction; observed: EditorState | null } | null = null;
+  let expectedGroup: Map<VolumeHistoryOwner, { member: VolumeHistoryGroupMember; observed: EditorState | null }> | null = null;
   function invalidate(reason: string) {
     if (valid) invalidationReason = reason;
     valid = false; journal.reset(); owners.clear();
@@ -63,7 +76,65 @@ export function createVolumeHistorySession() {
       return dispatched ? 'uncertain' : 'blocked';
     } finally { expected = null; executing = false; }
   }
+  function runGroup(kind: 'event' | 'undo' | 'redo', members: readonly VolumeHistoryGroupMember[],
+    commit: VolumeHistoryGroupCommit): VolumeHistoryCommandResult {
+    if (!valid || executing || members.length < 2 || new Set(members.map(m => m.owner)).size !== members.length) return 'blocked';
+    executing = true;
+    let attempted = false;
+    try {
+      const validate = () => valid && members.every(m => owners.has(m.owner) && m.owner.usable()
+        && m.owner.readState() === m.before && m.transaction.before === m.before.doc
+        && m.transaction.docChanged && undoDepth(m.before) < maxTrackedNativeDepth - 1);
+      if (!validate()) return 'blocked';
+      expectedGroup = new Map(members.map(member => [member.owner, { member, observed: null }]));
+      attempted = true;
+      const result = commit(members, validate);
+      if (result === 'blocked' && valid && [...expectedGroup.values()].every(item => !item.observed) && validate()) return 'blocked';
+      if (result !== 'applied' || !valid) {
+        invalidate('group-dispatch-not-confirmed'); return 'uncertain';
+      }
+      const confirmations = [];
+      for (const member of members) {
+        const after = member.owner.readState();
+        const observation = expectedGroup.get(member.owner);
+        const delta = kind === 'undo' ? -1 : 1;
+        if (!owners.has(member.owner) || !member.owner.usable() || observation?.observed !== after
+          || undoDepth(after) !== undoDepth(member.before) + delta
+          || (kind === 'event' ? redoDepth(after) !== 0 : redoDepth(after) !== redoDepth(member.before) - delta)) {
+          invalidate('group-native-depth-or-state-mismatch'); return 'uncertain';
+        }
+        confirmations.push({ owner: member.owner, depth: undoDepth(after) });
+      }
+      if (!(kind === 'event' ? journal.recordGroup(confirmations) : journal.commitGroup(kind, confirmations))) {
+        invalidate('group-journal-mismatch'); return 'uncertain';
+      }
+      hasEvents = true;
+      return 'applied';
+    } catch {
+      if (attempted) { invalidate('group-command-exception'); return 'uncertain'; }
+      return 'blocked';
+    } finally { expectedGroup = null; executing = false; }
+  }
   return {
+    /** Explicit group adapter only; ordinary keyboard routing remains unchanged. */
+    executeGroupEdit(members: readonly VolumeHistoryGroupMember[], commit: VolumeHistoryGroupCommit) {
+      return runGroup('event', members, commit);
+    },
+    executeGroupHistory(kind: 'undo' | 'redo', commit: VolumeHistoryGroupCommit): VolumeHistoryCommandResult {
+      if (!valid || executing) return 'blocked';
+      try {
+        const group = journal.peekGroup(kind, owner => owners.has(owner) && owner.usable() ? undoDepth(owner.readState()) : null);
+        if (!group || group.length < 2) return 'blocked';
+        const members: VolumeHistoryGroupMember[] = [];
+        for (const { owner } of group) {
+          const before = owner.readState();
+          let transaction: Transaction | undefined;
+          if (!(kind === 'undo' ? undo : redo)(before, tr => { transaction = tr; }) || !transaction) return 'blocked';
+          members.push({ owner, before, transaction });
+        }
+        return runGroup(kind, members, commit);
+      } catch { invalidate('group-target-read-failed'); return 'blocked'; }
+    },
     covers(identities: readonly object[]): boolean {
       if (!valid || identities.length < 2 || identities.length !== owners.size || new Set(identities).size !== identities.length) return false;
       const registered = new Set([...owners].map(owner => owner.identity));
@@ -92,6 +163,16 @@ export function createVolumeHistorySession() {
     observe(owner: VolumeHistoryOwner, before: EditorState, after: EditorState, transactions: readonly Transaction[]) {
       if (!valid || !owners.has(owner)) return;
       if (executing) {
+        if (expectedGroup) {
+          const item = expectedGroup.get(owner);
+          if (!item || item.observed || item.member.before !== before || !isRootHistoryBatch(transactions)
+            || transactions[0] !== item.member.transaction
+            || transactions.slice(1).some(tr => tr.docChanged)) {
+            invalidate('unexpected-group-native-batch'); return;
+          }
+          item.observed = after;
+          return;
+        }
         if (!expected || expected.owner !== owner || expected.before !== before || expected.observed
           || !isRootHistoryBatch(transactions) || transactions[0] !== expected.transaction
           || transactions.slice(1).some(tr => tr.docChanged && tr.getMeta('addToHistory') === false)) { invalidate('unexpected-native-dispatch-batch'); return; }

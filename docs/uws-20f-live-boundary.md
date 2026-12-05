@@ -1,0 +1,3 @@
+# UWS-20F/6d — Semantic and roundtrip guard for live publication
+
+The existing BlockEditor onUpdate synchronously publishes individual study changes and external reconciliation explicitly suppresses history. Neither path establishes a true multi-editor atomic commit. Rather than enable a partially atomic live command, this change hardens the canonical boundary: normalize only supported marks and paragraph attributes, compare the remaining semantic tree, and require exact editor→OMI→editor roundtrip. Adds a regression test for link preservation. This is a prerequisite, not a production atomic adapter. No live dispatch or store write is enabled. CI pending.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, type Transaction } from '@tiptap/pm/state';
 import { history, closeHistory } from '@tiptap/pm/history';
-import { createVolumeHistorySession } from '../src/editor/volumeHistorySession';
+import { createVolumeHistorySession, type VolumeHistoryGroupCommit } from '../src/editor/volumeHistorySession';
 
 const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*' }, text: {} } });
 function fixture(session: ReturnType<typeof createVolumeHistorySession>) {
@@ -168,4 +168,37 @@ test('external initialization before the first history event establishes a clean
   a.owner.dispatch(a.owner.readState().tr.insertText('X', 1).setMeta('addToHistory', false));
   assert.equal(s.valid, false);
   assert.equal(s.invalidationReason, 'native-observation:ambiguous');
+});
+
+test('explicit group adapter records and reverses the complete native history group', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  // Test-only synchronous dispatcher. Not an atomic production adapter.
+  const commit: VolumeHistoryGroupCommit = (members, validate) => {
+    assert.equal(validate(), true);
+    for (const member of members) member.owner.dispatch(member.transaction);
+    return 'applied';
+  };
+  const members = [a.owner, b.owner].map(owner => {
+    const before = owner.readState();
+    return { owner, before, transaction: closeHistory(before.tr.insertText('X', 1)) };
+  });
+  assert.equal(s.executeGroupEdit(members, commit), 'applied');
+  assert.equal(s.executeDetailed('undo'), 'blocked');
+  assert.equal(s.executeGroupHistory('undo', commit), 'applied');
+  assert.equal(a.text(), ''); assert.equal(b.text(), '');
+  assert.equal(s.executeGroupHistory('redo', commit), 'applied');
+  assert.equal(a.text(), 'X'); assert.equal(b.text(), 'X');
+});
+test('partial group observation invalidates routing rather than accepting success', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  const members = [a.owner, b.owner].map(owner => {
+    const before = owner.readState();
+    return { owner, before, transaction: closeHistory(before.tr.insertText('X', 1)) };
+  });
+  assert.equal(s.executeGroupEdit(members, group => {
+    group[0]!.owner.dispatch(group[0]!.transaction);
+    return 'applied';
+  }), 'uncertain');
+  assert.equal(s.valid, false);
+  assert.equal(s.executeGroupHistory('undo', () => 'applied'), 'blocked');
 });
