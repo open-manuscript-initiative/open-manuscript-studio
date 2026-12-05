@@ -214,3 +214,42 @@ test('publication menu and toolbar dispatch the same commands and retain context
   await page.setViewportSize({ width: 393, height: 851 });
   await expect(nav).toHaveCount(0);
 });
+
+
+test('workspace shortcuts are configurable, conflict checked and scoped to non-editing controls', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const editor = menu.locator('.publication-style-editor');
+  const rail = editor.locator('.publication-style-ribbon');
+  const workspace = rail.getByRole('button', { name: 'Workspace', exact: true });
+  await workspace.click();
+  const settings = editor.locator('.publication-shortcut-settings');
+  const binding = settings.locator('[data-shortcut-command="resources"]');
+  await binding.selectOption('KeyP');
+  await expect(settings.getByRole('alert')).toContainText('already assigned');
+  await expect(binding).toHaveValue('');
+  await binding.selectOption('KeyR');
+  await expect(binding).toHaveValue('KeyR');
+  await expect(settings.getByRole('alert')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('omi.publication.shortcuts.v1') ?? '{}').bindings?.resources)).toBe('KeyR');
+  await binding.press('Control+Alt+Shift+r');
+  await expect(settings).toBeVisible();
+  await workspace.focus();
+  await workspace.press('Control+Alt+Shift+r');
+  await expect(editor.locator('.publication-resources-panel')).toBeVisible();
+  await workspace.press('Control+Alt+Shift+r');
+  await expect(editor.locator('.publication-resources-panel')).toHaveCount(0);
+  const nav = editor.getByRole('navigation', { name: 'Publication commands' });
+  const objects = nav.getByRole('button', { name: 'Publication commands: Objects', exact: true });
+  await objects.click();
+  await expect(nav.locator('[data-publication-command="resources"]')).toHaveAttribute('aria-keyshortcuts', 'Control+Alt+Shift+R');
+  await objects.press('Escape');
+  await workspace.click();
+  await settings.getByRole('button', { name: 'Restore default shortcuts', exact: true }).click();
+  await expect(binding).toHaveValue('');
+  await expect(settings.locator('[data-shortcut-command="thumbnails"]')).toHaveValue('KeyP');
+});
