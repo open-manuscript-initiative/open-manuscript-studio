@@ -50,6 +50,15 @@ export function blocksVolumePreviewKey(event: Pick<KeyboardEvent, 'key' | 'ctrlK
   return event.key.length === 1;
 }
 
+/** All existing local formatting panels share these markers. Keep the
+ * logical selection intact and consume their activation until group routing
+ * is available; clearing it on pointerdown would allow a local mutation. */
+export function isVolumeLocalFormattingControl(target: EventTarget | null): boolean {
+  const element = target as Element | null;
+  return Boolean(element && typeof element.closest === 'function'
+    && element.closest('[data-editor-formatting-controls], .omi-rich-text-toolbar'));
+}
+
 /** Experimental read-only preview. Until mutation routing is
  * implemented, use an explicit Alt-drag gesture rather than replacing native
  * selection. Unsupported browsers retain all existing behavior. */
@@ -88,7 +97,15 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     buttons: event.buttons, clientX: event.clientX, clientY: event.clientY,
     altKey: false, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey,
   });
+  const blockLocalFormatting = (event: Event): boolean => {
+    if (!isVolumeLocalFormattingControl(event.target)
+      || !surface.readVolumeSelection(readManuscript(), identity)) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return true;
+  };
   const start = (event: PointerEvent) => {
+    if (blockLocalFormatting(event)) return;
     cancel();
     if (!event.altKey || !views().length || !controller.start(normalized(event))) return;
     pointer = event.pointerId;
@@ -115,6 +132,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     else cancel();
   };
   const key = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' && blockLocalFormatting(event)) return;
     // Let the browser generate a trusted copy event; don't clear the preview
     // before that event arrives. Modifier-only key presses also retain it.
     if (isVolumeCopyShortcut(event) || ['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) return;
@@ -163,7 +181,12 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   };
   sync();
   const unsubscribeOwners = surface.store.subscribe(sync);
+  const localActivation = (event: Event) => { blockLocalFormatting(event); };
   document.addEventListener('pointerdown', start, true);
+  document.addEventListener('mousedown', localActivation, true);
+  document.addEventListener('click', localActivation, true);
+  document.addEventListener('change', localActivation, true);
+  document.addEventListener('input', localActivation, true);
   document.addEventListener('pointermove', move, true);
   document.addEventListener('pointerup', finish, true);
   document.addEventListener('pointercancel', cancel, true);
@@ -175,6 +198,10 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     cancel(); unsubscribe(); unsubscribeOwners();
     for (const owner of editors) owner.editor.off('transaction', onTransaction);
     document.removeEventListener('pointerdown', start, true);
+    document.removeEventListener('mousedown', localActivation, true);
+    document.removeEventListener('click', localActivation, true);
+    document.removeEventListener('change', localActivation, true);
+    document.removeEventListener('input', localActivation, true);
     document.removeEventListener('pointermove', move, true);
     document.removeEventListener('pointerup', finish, true);
     document.removeEventListener('pointercancel', cancel, true);
