@@ -393,3 +393,46 @@ test('shared history surface is tied to its manuscript identity', () => {
   assert.equal(surface.matchesManuscript(identity.manuscriptId), true);
   assert.equal(surface.matchesManuscript('other-manuscript'), false);
 });
+
+test('shared volume selection requires complete canonical coverage and current document identity', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b'), c = surfaceFixture('c');
+  const surface = a.surface;
+  const manuscript = { id: identity.manuscriptId, documentStructure: createDocumentStructureProfile('volume'), sections: [...a.sections, ...b.sections, ...c.sections] };
+  const anchor = { rootSectionId: 'a', position: 1 }, head = { rootSectionId: 'c', position: 2 };
+  for (const f of [a, b, c]) Object.defineProperty(f.owner.editor.view, 'dom', { value: { isConnected: true, closest: () => null } });
+  surface.register(c.owner); surface.register(a.owner);
+  assert.equal(surface.setVolumeSelection(manuscript, identity, anchor, head), null);
+  const release = surface.register(b.owner)!;
+  const selection = surface.setVolumeSelection(manuscript, identity, anchor, head)!;
+  assert.ok(selection);
+  assert.deepEqual(selection.ranges.map(range => range.rootSectionId), ['a', 'b', 'c']);
+  assert.equal(surface.readVolumeSelection(manuscript, identity), selection);
+  assert.equal(surface.readVolumeSelection(manuscript, { ...identity, tabId: 'foreign' }), null);
+  assert.ok(surface.setVolumeSelection(manuscript, identity, anchor, head));
+  release();
+  assert.equal(surface.readVolumeSelection(manuscript, identity), null);
+});
+test('shared volume selection is read-only and expires on content changes or projection transitions', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  const surface = a.surface;
+  const manuscript = { id: identity.manuscriptId, documentStructure: createDocumentStructureProfile('volume'), sections: [...a.sections, ...b.sections] };
+  for (const f of [a, b]) {
+    Object.defineProperty(f.owner.editor.view, 'dom', { value: { isConnected: true, closest: () => null } });
+    surface.register(f.owner);
+  }
+  const anchor = { rootSectionId: 'a', position: 1 }, head = { rootSectionId: 'b', position: 2 };
+  const before = a.read();
+  assert.ok(surface.setVolumeSelection(manuscript, identity, anchor, head));
+  assert.equal(a.read(), before);
+  a.apply(before.tr.insertText('X', 1));
+  assert.equal(surface.readVolumeSelection(manuscript, identity), null);
+  assert.ok(surface.setVolumeSelection(manuscript, identity, anchor, head));
+  const pa = surface.project(a.owner, a.destination, a.configuration)!;
+  assert.equal(surface.readVolumeSelection(manuscript, identity), null);
+  assert.equal(surface.setVolumeSelection(manuscript, identity, anchor, head), null);
+  const pb = surface.project(b.owner, b.destination, b.configuration)!;
+  assert.ok(surface.setVolumeSelection(manuscript, identity, anchor, head));
+  surface.clearVolumeSelection();
+  assert.equal(surface.readVolumeSelection(manuscript, identity), null);
+  pb.release(); pa.release();
+});
