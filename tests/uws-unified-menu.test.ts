@@ -68,3 +68,17 @@ test('desktop menu reuses legacy panels and direct navigation has a scoped reque
   assert.ok(source('src/components/PublicationCommandMenu.tsx').includes('executeUnifiedMenuEntry(command, registry, navigation?.open)'));
   assert.ok(source('src/components/StudioMenuWithHelp.tsx').includes('availableDirectWorkspaceRoutes('));
 });
+
+
+test('unrelated document and account scopes cannot expose previous external assignment routes', () => {
+  const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(source, /matchesExternalWorkspaceScope\(externalHandoffScope, menuUserId, activeManuscriptId, hasOpenDocument\)/);
+  for (const name of ['storedOjsAssignment', 'storedOmpAuthorAssignment', 'storedWorkflowContext']) {
+    assert.ok(source.includes('handoffActive ? ' + name + ' : null'));
+  }
+  assert.ok(source.includes('handoffActive ? storedOjsContributors : []'));
+  assert.equal(source.split('bindExternalHandoff(manuscript.id);').length - 1, 2);
+  assert.ok(source.includes('hasAssignment={Boolean(ojsAssignment)}'));
+  assert.ok(source.includes("key={menuScopeKey + ':' + (activeMenuRoute ?? 'legacy-menu')}"));
+  assert.ok(source.includes('key={menuScopeKey}'));
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isWorkflowTaskVisible, normalizeWorkflowRole, resolveWorkflowRole, workflowContextFromHandoff, workflowRoles } from '../src/model/workflowRole.ts';
+import { matchesExternalWorkspaceScope, isWorkflowTaskVisible, normalizeWorkflowRole, resolveWorkflowRole, workflowContextFromHandoff, workflowRoles } from '../src/model/workflowRole.ts';
 import { getWorkflowRoleCopy } from '../src/i18n/workflowRoleTranslations.ts';
 import { workflowRolePreferences } from '../server/src/services/workflowRolePreference.ts';
 
@@ -82,4 +82,15 @@ test('specialist presets focus real menu tasks without granting permissions', ()
     assert.equal(workflowContextFromHandoff('article', 'ojs', role), null);
     assert.equal(resolveWorkflowRole(role, workflowContextFromHandoff('article', 'omp', 'author'), 'article').role, 'author');
   }
+});
+
+
+test('external workspace context never follows an unrelated document or account', () => {
+  const scope = { userId: 'alice', manuscriptId: 'article' };
+  assert.equal(matchesExternalWorkspaceScope(scope, 'alice', 'article', true), true);
+  assert.equal(matchesExternalWorkspaceScope(scope, 'alice', 'other', true), false);
+  assert.equal(matchesExternalWorkspaceScope(scope, 'bob', 'article', true), false);
+  assert.equal(matchesExternalWorkspaceScope(scope, 'alice', 'article', false), false);
+  assert.equal(matchesExternalWorkspaceScope(scope, undefined, 'article', true), false);
+  assert.equal(matchesExternalWorkspaceScope(null, 'alice', 'article', true), false);
 });

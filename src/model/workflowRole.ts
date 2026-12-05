@@ -56,3 +56,18 @@ export function isWorkflowTaskVisible(role: WorkflowRole, task: WorkflowTask, sh
       && ['lists', 'modules', 'agents', 'integrations'].includes(task)) return true;
   return roleTasks[role].includes(task);
 }
+
+/** A verified external handoff is document/account scoped, not a global menu grant. */
+export interface ExternalWorkspaceScope {
+  userId: string;
+  manuscriptId: string;
+}
+
+export function matchesExternalWorkspaceScope(
+  scope: ExternalWorkspaceScope | null | undefined,
+  userId: string | null | undefined,
+  manuscriptId: string,
+  hasOpenDocument: boolean,
+): boolean {
+  return Boolean(hasOpenDocument && userId && scope && scope.userId === userId && scope.manuscriptId === manuscriptId);
+}
