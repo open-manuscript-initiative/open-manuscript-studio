@@ -98,7 +98,7 @@ test('inactive author view coalesces publication edits, preserves selection/hist
     block: value.editor.state.selection.$anchor.node(1).attrs.omiBlockId,
     selected: value.editor.state.doc.textBetween(value.editor.state.selection.from, value.editor.state.selection.to),
   }));
-  expect(restored).toEqual({ sameInstance: true, editable: true, changed: 1, replacements: 1, block: 'source-90', selected: 'Paragraph' });
+  expect(restored).toEqual({ sameInstance: true, editable: true, changed: 1, replacements: 0, block: 'source-90', selected: 'Paragraph' });
   await saved.evaluate(value => { value.editor.commands.insertContent('AUTHOR'); });
   await expect(author.locator('[data-block-id="source-90"]')).toContainText('AUTHOR');
   await saved.evaluate(value => { value.editor.commands.undo(); });

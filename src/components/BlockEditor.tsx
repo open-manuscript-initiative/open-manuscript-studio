@@ -12,9 +12,8 @@ import {
   useEditor,
 } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
-import { closeHistory } from '@tiptap/pm/history';
 import { usePublicationReaderActive } from '../editor/publicationEditorActivity';
-import { remapDeferredEditorSelection } from '../editor/deferredEditorSelection';
+import { reconcileDeferredEditorHistory } from '../editor/deferredEditorHistory';
 import { collectChangedWorkspaceReferences } from '../editor/changedWorkspaceReferences';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
@@ -201,6 +200,7 @@ function BlockEditorComponent({
   const blockLabel = formatBlockType(blockType, t);
   const publicationReaderActive = usePublicationReaderActive();
   const effectiveEditable = editable && capabilities.editText && !suspendExternalUpdates && !publicationReaderActive;
+  const reconcileLocalContinuousHistory = continuous && !collaboration;
   const externalIntegrationsAllowed = effectiveEditable && capabilities.reconcileWorkspaceReferences;
   const editorStyle = {
     '--omi-editor-placeholder': JSON.stringify(t('editor.emptyParagraph')),
@@ -691,12 +691,8 @@ function BlockEditorComponent({
     const incomingDocument = parseStoredContent(content);
     if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
     recentLocalContentRef.current.clear();
-    const { doc, selection } = editor.state;
-    editor.view.dispatch(closeHistory(editor.state.tr));
-    editor.commands.setContent(incomingDocument, { emitUpdate: false });
-    editor.view.dispatch(closeHistory(editor.state.tr.setSelection(
-      remapDeferredEditorSelection(doc, selection, editor.state.doc),
-    )));
+    const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
+    if (transaction) editor.view.dispatch(transaction);
   }, [content, editor, suspendExternalUpdates]);
 
   useEffect(() => {
@@ -714,6 +710,12 @@ function BlockEditorComponent({
     const incomingDocument = parseStoredContent(content);
     if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
 
+    if (reconcileLocalContinuousHistory) {
+      const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
+      if (transaction) editor.view.dispatch(transaction);
+      return;
+    }
+
     const formattingActive = useFormattingStore.getState().target?.editor === editor
       && Boolean(document.activeElement?.closest('[data-editor-formatting-controls], .omi-rich-text-toolbar'));
     if (editor.isFocused || formattingActive) {
@@ -727,7 +729,7 @@ function BlockEditorComponent({
     }
 
     editor.commands.setContent(incomingDocument, { emitUpdate: false });
-  }, [content, editor, suspendExternalUpdates]);
+  }, [content, editor, suspendExternalUpdates, reconcileLocalContinuousHistory]);
 
   function closeSecondaryEditors(): void {
     setActiveNoteId(null);
