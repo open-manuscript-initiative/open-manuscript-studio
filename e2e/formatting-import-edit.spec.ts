@@ -44,6 +44,15 @@ async function importFixture(page: Page, width: number): Promise<Locator> {
   await confirm.click();
   const editor = page.locator('section.editor');
   await expect(editor).toContainText('UNFORMATTED_CONTROL');
+  // Import must finish and release the menu before editing the new document.
+  await expect(page.getByRole('dialog', { name: 'Manuscript menu' })).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  // Formatting is an explicitly opened shared toolbar, on desktop and mobile.
+  const formatting = page.locator('.focus-formatting-button');
+  await expect(formatting).toBeVisible();
+  if (await formatting.getAttribute('aria-expanded') === 'false') await formatting.click();
+  await expect(formatting).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.omi-rich-text-toolbar')).toBeVisible();
   return editor;
 }
 async function selectParagraph(paragraph: Locator): Promise<void> {

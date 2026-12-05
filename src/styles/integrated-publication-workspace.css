@@ -1,0 +1,22 @@
+/* Keep the authoring subtree mounted for its local selection/history, but
+ * remove it from layout and input while DTP owns the active surface. */
+.omi-authoring-workspace[hidden] { display: none !important; }
+.app-header[data-unified-publication-active="true"] .focus-header-tools,
+.app-header[data-unified-publication-active="true"] .focus-header-primary-action { display: none; }
+.omi-integrated-publication-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: max(25rem, calc(100dvh - 7.5rem));
+  padding: .35rem;
+  box-sizing: border-box;
+}
+.omi-integrated-publication-workspace > .publication-style-editor:not(.publication-style-editor--presentation) {
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}

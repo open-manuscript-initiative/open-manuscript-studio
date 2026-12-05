@@ -223,7 +223,9 @@ export function validateStudioManuscript(source: OmiManuscript, options: Manuscr
       if (assets.length && !options.loadAsset) return { skipped: true, findings: [{ code: 'asset-check-unavailable', severity: 'warning', path: '/assets' }] };
       const findings: ValidationFinding[] = [];
       for (const [index, asset] of assets.entries()) {
+        options.signal?.throwIfAborted();
         const bytes = await options.loadAsset!(snapshot.id, asset.id);
+        options.signal?.throwIfAborted();
         if (!bytes) findings.push({ code: 'missing-asset', severity: 'error', path: `/assets/${index}`, targetId: asset.id });
         else if (bytes.byteLength !== asset.size || asset.checksum.algorithm !== 'sha256' || asset.checksum.scope !== 'raw-bytes'
           || sha256HexSync(bytes).toLowerCase() !== asset.checksum.value.toLowerCase()) findings.push({ code: 'invalid-asset', severity: 'error', path: `/assets/${index}`, targetId: asset.id });

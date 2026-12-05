@@ -1,0 +1,72 @@
+/* Match the DTP shell's independent inspector/canvas/dock tracks on wide
+ * screens without forcing a fixed-height scrolling canvas onto authoring.
+ * Legacy narrow-screen panel behavior and the native mobile shell stay intact. */
+@media (min-width: 1151px) {
+  .omi-authoring-workspace:is(.focus-workspace--outline, .focus-workspace--proofing, .focus-workspace--research) {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "canvas";
+    gap: clamp(.6rem, 1.2vw, 1.1rem);
+  }
+  .omi-authoring-workspace.focus-workspace--outline {
+    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr);
+    grid-template-areas: "inspector canvas";
+  }
+  .omi-authoring-workspace:is(.focus-workspace--proofing, .focus-workspace--research) {
+    grid-template-columns: minmax(0, 1fr) min(var(--omi-authoring-dock-width, 260px), 42vw);
+    grid-template-areas: "canvas dock";
+  }
+  .omi-authoring-workspace.focus-workspace--outline:is(.focus-workspace--proofing, .focus-workspace--research) {
+    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) min(var(--omi-authoring-dock-width, 260px), 32vw);
+    grid-template-areas: "inspector canvas dock";
+  }
+  .omi-authoring-workspace > [data-studio-workspace-region="canvas"] {
+    grid-area: canvas;
+    min-width: 0;
+  }
+  .omi-authoring-workspace > [data-studio-workspace-region="inspector"] {
+    grid-area: inspector;
+    width: 100%;
+    min-width: 0;
+  }
+  .omi-authoring-workspace > [data-studio-workspace-region="dock"] {
+    grid-area: dock;
+    width: 100%;
+    min-width: 0;
+  }
+  .omi-authoring-workspace > :is([data-studio-workspace-region="inspector"], [data-studio-workspace-region="dock"]) {
+    border-color: var(--omi-border, var(--omi-academic-line));
+    background: var(--omi-surface, var(--omi-academic-paper));
+  }
+}
+
+/* Geometry is a local presentation preference. Constrain it on smaller
+ * desktops so the central editor always retains usable width. */
+@media (min-width: 1151px) {
+  .omi-authoring-workspace[data-authoring-dock-side="left"]:is(.focus-workspace--proofing, .focus-workspace--research) {
+    grid-template-columns: min(var(--omi-authoring-dock-width, 260px), 42vw) minmax(0, 1fr);
+    grid-template-areas: "dock canvas";
+  }
+  .omi-authoring-workspace[data-authoring-dock-side="left"].focus-workspace--outline:is(.focus-workspace--proofing, .focus-workspace--research) {
+    grid-template-columns: min(var(--omi-authoring-dock-width, 260px), 32vw) clamp(14rem, 19vw, 19rem) minmax(0, 1fr);
+    grid-template-areas: "dock inspector canvas";
+  }
+}
+.omi-authoring-workspace .omi-workspace-dock-settings { flex: 0 0 auto; padding: .35rem .5rem; border-block-end: 1px solid var(--omi-border, var(--omi-academic-line)); font-size: .75rem; }
+.omi-workspace-dock-settings summary { cursor: pointer; }
+.omi-workspace-dock-settings label { display: grid; gap: .25rem; margin-block: .4rem; }
+.omi-workspace-dock-settings input, .omi-workspace-dock-settings select { min-width: 0; width: 100%; }
+.omi-workspace-dock-settings button { font: inherit; max-width: 100%; }
+@media (max-width: 1150px) {
+  .omi-workspace-dock-settings [data-wide-dock-setting] { display: none; }
+}
+
+.omi-workspace-layout-controls { margin-block-start: .65rem; border-block-start: 1px solid var(--omi-border, var(--omi-academic-line)); padding-block-start: .35rem; }
+.omi-workspace-layout-controls fieldset { min-width: 0; margin: .45rem 0; padding: .3rem; border: 1px solid var(--omi-border, var(--omi-academic-line)); }
+.omi-workspace-layout-controls .omi-workspace-panel-row { display: flex; align-items: center; gap: .25rem; }
+.omi-workspace-panel-row > label { flex: 1; min-width: 0; }
+.omi-workspace-dock-settings .omi-workspace-panel-toggle { display: flex; align-items: center; gap: .35rem; overflow-wrap: anywhere; }
+.omi-workspace-dock-settings .omi-workspace-panel-toggle input { flex: 0 0 auto; width: auto; }
+.omi-workspace-layout-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
+.omi-workspace-layout-controls input, .omi-workspace-layout-controls select { box-sizing: border-box; }

@@ -1,0 +1,42 @@
+import { expect, test } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+test('desktop DTP menus expose legacy panels by theme and reuse their existing navigation', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const author = page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor').first();
+  await expect(author).toBeVisible();
+  await author.evaluate(element => element.setAttribute('data-uws-menu-author', 'stable'));
+  const switcher = page.locator('.focus-workspace-switcher');
+  const enterDtp = async () => {
+    await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+    const item = switcher.locator('[data-workspace-option="publication"]');
+    await expect(item).not.toHaveAttribute('aria-disabled', 'true');
+    await item.click();
+    await expect(page.locator('[data-integrated-publication-workspace="true"]')).toBeVisible();
+  };
+  await enterDtp();
+  const commands = page.locator('[data-unified-command-menu="true"]');
+  await commands.getByRole('button', { name: 'Workspace commands: Format', exact: true }).click();
+  await expect(commands.locator('[data-publication-command="typography"]')).toBeVisible();
+  await commands.locator('[data-publication-command="typography"]').click();
+  await expect(page.locator('#publication-style-ribbon-panel-typography')).toBeVisible();
+  await commands.getByRole('button', { name: 'Workspace commands: File', exact: true }).click();
+  await commands.locator('[data-workspace-command="route:document"]').click();
+  await expect(page.locator('[data-integrated-publication-workspace="true"]')).toHaveCount(0);
+  const drawer = page.getByRole('dialog', { name: 'Manuscript menu', exact: true });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator('.studio-menu-content').getByRole('button', { name: /^New OMI study/ })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await expect(drawer.getByRole('group', { name: 'File', exact: true })).toBeVisible();
+  await expect(drawer.locator('[data-workspace-legacy-route="references"]')).toBeVisible();
+  await drawer.locator('[data-home-navigation]').click();
+  await expect(drawer).toHaveCount(0);
+  await expect(author).toHaveAttribute('data-uws-menu-author', 'stable');
+  await enterDtp();
+  await commands.getByRole('button', { name: 'Workspace commands: Research', exact: true }).click();
+  await commands.locator('[data-workspace-command="route:modules"]').click();
+  await expect(drawer.locator('.studio-module-portal')).toBeVisible();
+  await expect(page.locator('[data-integrated-publication-workspace="true"]')).toHaveCount(0);
+});

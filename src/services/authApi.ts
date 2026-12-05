@@ -587,18 +587,21 @@ async function createApiError(response: Response): Promise<Error> {
   if (contentType.includes('application/json')) {
     try {
       const payload = (await response.json()) as ErrorResponse;
-      return new Error(
+      // Keep the existing Error message contract; expose machine-readable
+      // status for consumers that must distinguish explicit non-membership
+      // from transport/server failures.
+      return Object.assign(new Error(
         payload.error?.message ||
           `Authentication request failed with HTTP ${response.status}.`,
-      );
+      ), { status: response.status, code: payload.error?.code });
     } catch {
       // Fall through to the generic HTTP error below.
     }
   }
 
-  return new Error(
+  return Object.assign(new Error(
     `Authentication request failed with HTTP ${response.status}.`,
-  );
+  ), { status: response.status });
 }
 
 function authHeaders(input: HeadersInit = {}): Headers {

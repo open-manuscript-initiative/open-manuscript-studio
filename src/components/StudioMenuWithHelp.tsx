@@ -22,7 +22,10 @@ import { readLocalManuscriptBytes } from '../services/localManuscriptImport';
 import { LongTaskStatus } from './LongTaskStatus';
 import { getModuleShellCopy } from '../modules/moduleShellTranslations';
 import { StudioMenu } from './StudioMenu';
-import type { ExternalWorkflowContext } from '../model/workflowRole';
+import { resolveWorkflowRole, type ExternalWorkflowContext } from '../model/workflowRole';
+import { getCurrentUser, useAuthStore } from '../store/authStore';
+import { availableDirectWorkspaceRoutes, isLegacyStudioView, type DirectWorkspaceRoute } from '../workspace/unifiedMenu';
+import { getAgentsLabel, getIntegrationsLabel, getListsLabel } from '../i18n/workspaceMenuLabels';
 import './StudioMenuWithHelp.css';
 
 const LazyHelpPanel = lazy(async () => {
@@ -61,6 +64,7 @@ const LazyModuleManagerPanel = lazy(async () => {
 });
 
 interface StudioMenuWithHelpProps {
+  initialRoute?: DirectWorkspaceRoute;
   workflowContext?: ExternalWorkflowContext | null;
   open: boolean;
   onClose: () => void;
@@ -74,6 +78,7 @@ export function StudioMenuWithHelp({
   onClose,
   ojsAssignment = null,
   ompAuthorContext = null,
+  initialRoute,
 }: StudioMenuWithHelpProps) {
   const { t, locale } = useTranslation();
   const copy = getLocalizedHelpCopy(locale);
@@ -86,20 +91,22 @@ export function StudioMenuWithHelp({
   const localFileLabels = getLocalFileLabels(locale, platform);
   const native = isNativeStudio();
   const manuscript = useStudioStore((state) => state.manuscript);
+  const user = useAuthStore(getCurrentUser);
+  const role = resolveWorkflowRole(user?.preferences.workflowRole, workflowContext, manuscript.id);
+  const directRoute = initialRoute && availableDirectWorkspaceRoutes({ role: role.role, hasUser: Boolean(user), hasAssignment: Boolean(ojsAssignment) }).includes(initialRoute)
+    ? initialRoute : undefined;
   const loadManuscript = useStudioStore((state) => state.loadManuscript);
   const previousManuscriptRef = useRef(manuscript);
   const browserFileInputRef = useRef<HTMLInputElement>(null);
   const [documentAlreadyClosed, setDocumentAlreadyClosed] = useState(() => !useStudioStore.getState().hasOpenDocument);
   const [browserOpenMessage, setBrowserOpenMessage] = useState('');
-  const [ompRevisionBusy, setOmpRevisionBusy] = useState(false);
-  const [ompRevisionMessage, setOmpRevisionMessage] = useState('');
-  const [helpOpen, setHelpOpen] = useState(false);
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(directRoute === 'help');
+  const [feedbackOpen, setFeedbackOpen] = useState(directRoute === 'feedback');
   const [playFeedbackError, setPlayFeedbackError] = useState('');
-  const [integrationsOpen, setIntegrationsOpen] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(false);
-  const [listsOpen, setListsOpen] = useState(false);
-  const [modulesOpen, setModulesOpen] = useState(false);
+  const [integrationsOpen, setIntegrationsOpen] = useState(directRoute === 'integrations');
+  const [agentsOpen, setAgentsOpen] = useState(directRoute === 'agents');
+  const [listsOpen, setListsOpen] = useState(directRoute === 'lists');
+  const [modulesOpen, setModulesOpen] = useState(directRoute === 'modules');
   const [navigationHost, setNavigationHost] = useState<HTMLElement | null>(null);
   const [contentHost, setContentHost] = useState<HTMLElement | null>(null);
   const externalContentActive = helpOpen || feedbackOpen || integrationsOpen || agentsOpen || listsOpen || modulesOpen;
@@ -142,29 +149,6 @@ export function StudioMenuWithHelp({
     onClose();
     void closeCurrentDocument();
   };
-
-  async function sendOmpRevision(): Promise<void> {
-    if (!ompAuthorContext?.writable || ompRevisionBusy) return;
-    setOmpRevisionBusy(true);
-    setOmpRevisionMessage('');
-    try {
-      const result = await sendAuthorRevisionToOmp(
-        ompAuthorContext.id,
-        useStudioStore.getState().manuscript,
-      );
-      setOmpRevisionMessage(
-        result.written
-          ? getOmpRevisionCopy(locale).sent
-          : getOmpRevisionCopy(locale).failed,
-      );
-    } catch (error) {
-      setOmpRevisionMessage(
-        error instanceof Error ? error.message : getOmpRevisionCopy(locale).failed,
-      );
-    } finally {
-      setOmpRevisionBusy(false);
-    }
-  }
 
   async function openBrowserDocument(file: File | undefined): Promise<void> {
     if (!file) return;
@@ -237,21 +221,8 @@ export function StudioMenuWithHelp({
           {browserOpenMessage ? <span role="status" aria-live="polite">{browserOpenMessage}</span> : null}
         </>
       ) : null}
-      {ompAuthorContext ? (
-        <>
-          <button
-            type="button"
-            className="studio-menu-primary-action"
-            disabled={!ompAuthorContext.writable || ompRevisionBusy}
-            onClick={() => void sendOmpRevision()}
-            title={!ompAuthorContext.writable ? getOmpRevisionCopy(locale).notWritable : undefined}
-          >
-            <UploadCloud size={16} aria-hidden="true" />
-            <span>{ompRevisionBusy ? getOmpRevisionCopy(locale).sending : getOmpRevisionCopy(locale).label}</span>
-          </button>
-          {ompRevisionMessage ? <span role="status" aria-live="polite">{ompRevisionMessage}</span> : null}
-        </>
-      ) : null}
+      {ompAuthorContext ? <OmpRevisionAction key={JSON.stringify([manuscript.id, ompAuthorContext.id])}
+        context={ompAuthorContext} locale={locale} manuscriptId={manuscript.id} userId={user?.id} /> : null}
       {!documentAlreadyClosed ? (
         <button type="button" data-document-close="true" className="studio-menu-secondary-action studio-menu-danger-action" onClick={requestDocumentClose}><CircleX size={16} aria-hidden="true" /><span>{closeDocumentCopy.label}</span></button>
       ) : null}
@@ -260,6 +231,8 @@ export function StudioMenuWithHelp({
 
   return <>
     <StudioMenu
+      initialView={directRoute && isLegacyStudioView(directRoute) ? directRoute : undefined}
+      directOpen={Boolean(directRoute)}
       workflowContext={workflowContext}
       open={open}
       onClose={onClose}
@@ -355,12 +328,37 @@ function getOmpRevisionCopy(locale: string) {
   };
 }
 
-function getAgentsLabel(locale: string): string { return ({ de: 'OMI Agents', en: 'OMI Agents', hu: 'OMI Agents' } as Record<string, string>)[locale] ?? 'OMI Agents'; }
-function getListsLabel(locale: string): string { return ({ de: 'Verzeichnisse', en: 'Lists', hu: 'Jegyzékek' } as Record<string, string>)[locale] ?? 'Lists'; }
-function getIntegrationsLabel(locale: string): string {
-  const labels: Record<string, string> = { bg: 'Интеграции', cs: 'Integrace', da: 'Integrationer', de: 'Integrationen', el: 'Ενσωματώσεις', en: 'Integrations', es: 'Integraciones', et: 'Integratsioonid', fi: 'Integraatiot', fr: 'Intégrations', ga: 'Comhtháthuithe', hr: 'Integracije', hu: 'Integrációk', it: 'Integrazioni', lt: 'Integracijos', lv: 'Integrācijas', mt: 'Integrazzjonijiet', nl: 'Integraties', pl: 'Integracje', pt: 'Integrações', ro: 'Integrări', sk: 'Integrácie', sl: 'Integracije', sv: 'Integrationer' };
-  return labels[locale] ?? labels.en;
+/** Keep external operation state separate from the persistent local menu. */
+function OmpRevisionAction({ context, locale, manuscriptId, userId }: {
+  context: OmpNativeAuthorContext; locale: string; manuscriptId: string; userId: string | undefined;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const copy = getOmpRevisionCopy(locale);
+  async function sendRevision(): Promise<void> {
+    const current = useStudioStore.getState();
+    const manuscript = current.manuscript;
+    if (!context.writable || busy || !userId || !current.hasOpenDocument
+      || manuscript.id !== manuscriptId || getCurrentUser(useAuthStore.getState())?.id !== userId) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await sendAuthorRevisionToOmp(context.id, manuscript);
+      setMessage(result.written ? copy.sent : copy.failed);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : copy.failed);
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="studio-menu-primary-action" disabled={!context.writable || busy}
+      onClick={() => void sendRevision()} title={!context.writable ? copy.notWritable : undefined}>
+      <UploadCloud size={16} aria-hidden="true" />
+      <span>{busy ? copy.sending : copy.label}</span>
+    </button>
+    {message ? <span role="status" aria-live="polite">{message}</span> : null}
+  </>;
 }
+
 function getCloseDocumentCopy(locale: string) {
   if (locale === 'hu') return { label: 'Dokumentum bezárása', confirm: 'Bezárja az aktuális dokumentumot? A dokumentum kikerül a visszaállított munkamenetből. A külön fájlba vagy külső rendszerbe még el nem mentett tartalom elveszhet.' };
   if (locale === 'de') return { label: 'Dokument schließen', confirm: 'Aktuelles Dokument schließen? Es wird aus der wiederhergestellten Sitzung entfernt. Inhalte, die noch nicht in einer separaten Datei oder einem externen System gespeichert wurden, können verloren gehen.' };

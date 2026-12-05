@@ -1,0 +1,126 @@
+import { Check, ChevronDown, FilePenLine, LayoutTemplate, SpellCheck } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useTranslation } from '../i18n';
+import { getWorkspaceSwitcherCopy } from '../i18n/workspaceSwitcher';
+import { workspaceIds, workspaceRegistry, type WorkspaceId } from '../workspace/registry';
+import '../styles/workspace-switcher.css';
+
+const icons = { 'file-pen-line': FilePenLine, 'spell-check': SpellCheck, 'layout-template': LayoutTemplate } as const;
+
+interface WorkspaceSwitcherProps {
+  active: WorkspaceId;
+  available: readonly WorkspaceId[];
+  onSelect: (mode: WorkspaceId) => void;
+  unavailableReason?: string;
+}
+
+/** Controlled presentation switch: never creates an editor, document or
+ * checkpoint. Unavailable modes are discoverable but cannot dispatch. */
+export function WorkspaceSwitcher({ active, available, onSelect, unavailableReason }: WorkspaceSwitcherProps) {
+  const { locale } = useTranslation();
+  const copy = getWorkspaceSwitcherCopy(locale);
+  const menuId = useId();
+  const triggerId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const initialIndex = useRef(0);
+  const [open, setOpen] = useState(false);
+  const ActiveIcon = icons[workspaceRegistry[active].icon];
+
+  const openMenu = (index = workspaceIds.indexOf(active)) => {
+    initialIndex.current = index;
+    setOpen(true);
+  };
+  const closeMenu = (restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus();
+  };
+  useLayoutEffect(() => {
+    if (open) itemRefs.current[initialIndex.current]?.focus();
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+    };
+  }, [open]);
+
+  function handleItemKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = workspaceIds.length - 1;
+    const target = event.key === 'ArrowDown' ? (index + 1) % workspaceIds.length
+      : event.key === 'ArrowUp' ? (index + last) % workspaceIds.length
+      : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
+    if (target !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      itemRefs.current[target]?.focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(true);
+    } else if (event.key === 'Tab') {
+      // Return the tab sequence to the trigger; allow native Tab/Shift+Tab.
+      closeMenu(true);
+    }
+  }
+
+  return (
+    <div ref={rootRef} className="focus-workspace-switcher" data-workspace-switcher-mode={active}>
+      <button ref={triggerRef} type="button" id={triggerId}
+        className="focus-menu-button focus-workspace-switcher-trigger"
+        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+        aria-label={copy.switcher + ': ' + copy.modes[active]} title={copy.switcher + ': ' + copy.modes[active]}
+        onClick={() => { if (open) closeMenu(); else openMenu(); }}
+        onKeyDown={event => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            const index = event.key === 'ArrowDown' ? 0 : workspaceIds.length - 1;
+            if (open) itemRefs.current[index]?.focus(); else openMenu(index);
+          } else if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeMenu(true);
+          }
+        }}>
+        <ActiveIcon size={18} aria-hidden="true" />
+        <ChevronDown size={11} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div className="focus-workspace-switcher-menu" id={menuId} role="menu" aria-label={copy.switcher}>
+          {workspaceIds.map((mode, index) => {
+            const ModeIcon = icons[workspaceRegistry[mode].icon];
+            const enabled = available.includes(mode);
+            const reasonId = menuId + '-' + mode + '-reason';
+            return (
+              <button key={mode} ref={element => { itemRefs.current[index] = element; }} type="button"
+                role="menuitemradio" aria-checked={active === mode} aria-disabled={!enabled || undefined}
+                aria-label={copy.modes[mode]} aria-describedby={enabled ? undefined : reasonId} tabIndex={-1}
+                data-workspace-option={mode}
+                onKeyDown={event => handleItemKey(event, index)}
+                onClick={() => {
+                  if (!enabled) return;
+                  if (mode !== active) onSelect(mode);
+                  closeMenu(true);
+                }}>
+                <ModeIcon size={17} aria-hidden="true" />
+                <span className="focus-workspace-switcher-option-text">
+                  <span>{copy.modes[mode]}</span>
+                  {!enabled ? <small id={reasonId}>{unavailableReason ?? copy.pending}</small> : null}
+                </span>
+                {active === mode ? <Check size={16} aria-hidden="true" /> : <span aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}

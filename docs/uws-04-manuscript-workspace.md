@@ -1,0 +1,9 @@
+# UWS-04 — Manuscript workspace shell
+
+Tracks #1216 and builds on UWS-01–03. Authoring now shares the existing DTP region vocabulary (shell, controls, canvas, inspector, dock). DTP retains its original data attributes and behavior, adding common region metadata for subsequent integration.
+
+AppLayout owns outline presentation state and supplies it to the existing Header and a declarative ManuscriptWorkspaceShell. The shell keeps the same EditorPane child at a fixed React position, and mounts the outline/proofing panels as explicit siblings. This replaces global document.querySelector and portal attachment to a discovered DOM host. The existing document manager, study editors, collaboration, formatting store, editor suspension, search, tabs and document commands remain unchanged. Proofing mode continues to derive from the existing tab's proofing-panel state; the UWS-02 lease prototype is not yet attached to real editor owners.
+
+The wide desktop layout uses DTP-style independent inspector/canvas/dock tracks, but keeps authoring's normal document scroll, sticky panels and no extra toolbar row. Narrow web and native mobile behavior are retained. The existing character/paragraph toolbar remains available in the header; the full common DTP command/menu migration is UWS-08. UWS-05 will fill the research dock and UWS-06 will extend the proofing workspace; UWS-07 is required for true unified paginated editing. No claim is made that the DTP editor has been merged into the authoring editor.
+
+Two source/contract tests and a Playwright regression verify region parity, stable editor DOM, real text/undo/redo, and correct side-panel placement. The package also fixes the duplicate ProseMirror state import in the UWS-02 test reported by UWS-03 CI lint. No existing checks weakened. Actual test execution remains CI-dependent.

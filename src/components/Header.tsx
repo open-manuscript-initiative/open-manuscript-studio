@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useAuthoringWorkspace } from '../workspace/authoringWorkspaceContext';
+import { workspaceRegions } from '../workspace/regions';
 import {
+  Boxes,
   CheckCircle2,
   Clock3,
   FileCheck2,
@@ -14,6 +16,7 @@ import {
 
 import { useStudioStore } from '../app/useStudioStore';
 import { useFormattingStore } from '../editor/useFormattingEditor';
+import { getModuleShellCopy } from '../modules/moduleShellTranslations';
 import { getCurrentStudyNotesCopy } from '../i18n/currentStudyNotes';
 import { getHeaderSupplementalCopy } from '../i18n/headerSupplementalTranslations';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
@@ -22,11 +25,10 @@ import {
   countStudyNotes,
   resolveCurrentStudy,
 } from '../model/currentStudyNotes';
-import { DesktopDocumentOutline } from './DesktopDocumentOutline';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { HeaderInsertMenu } from './HeaderInsertMenu';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { HeaderFormattingButton, HeaderFormattingPanel } from './HeaderFormattingPanel';
-import { ProofingPanel } from './ProofingPanel';
 import {
   getCloseSearchLabel,
   subscribeSearchOverlayState,
@@ -44,9 +46,10 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const headerCopy = getHeaderSupplementalCopy(locale);
   const menuCopy = getStudioMenuSupplementalCopy(locale);
   const currentNotesCopy = getCurrentStudyNotesCopy(locale);
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
+    publicationActive, publicationAvailable, openPublication, closePublication } = useAuthoringWorkspace();
+  const researchLabel = getModuleShellCopy(locale).navigation;
   const [searchOpen, setSearchOpen] = useState(false);
-  const [outlineHost, setOutlineHost] = useState<HTMLElement | null>(null);
   const manuscript = useStudioStore((state) => state.manuscript);
   const pending = useStudioStore((state) => state.pendingChangeSet);
   const selectedId = useStudioStore((state) => state.selectedSectionId);
@@ -73,19 +76,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
       ? 'Korrektur und Änderungsverfolgung'
       : 'Proofing and tracked changes';
 
-  useEffect(() => {
-    const host = document.querySelector<HTMLElement>('.focus-workspace');
-    setOutlineHost(host);
-    if (!host) return;
-
-    host.classList.toggle('focus-workspace--outline', outlineOpen);
-    host.classList.toggle('focus-workspace--proofing', proofingPanelOpen);
-    return () => {
-      host.classList.remove('focus-workspace--outline');
-      host.classList.remove('focus-workspace--proofing');
-    };
-  }, [outlineOpen, proofingPanelOpen]);
-
   useEffect(() => subscribeSearchOverlayState(setSearchOpen), []);
 
   const searchLabel = searchOpen
@@ -94,7 +84,8 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
 
   return (
     <>
-      <header className="app-header focus-header">
+      <header className="app-header focus-header" data-studio-workspace-region={workspaceRegions.controls}
+        data-unified-publication-active={String(publicationActive)}>
         <div className="focus-header-top-row">
           <button
             type="button"
@@ -105,6 +96,28 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
           >
             <Menu size={19} aria-hidden="true" />
           </button>
+
+          <WorkspaceSwitcher active={publicationActive ? 'publication' : proofingPanelOpen ? 'proofreading' : 'manuscript'}
+            available={publicationAvailable ? ['manuscript', 'proofreading', 'publication'] : ['manuscript', 'proofreading']}
+            unavailableReason={locale === 'hu' ? 'Ebben a munkamenetben nem elérhető' : locale === 'de' ? 'In dieser Sitzung nicht verfügbar' : 'Not available in this session'}
+            onSelect={mode => {
+              // Never replace the canonical document/session during a switch.
+              if (mode === 'publication') {
+                if (!publicationAvailable) return;
+                setOutlineOpen(false);
+                closeProofingPanel();
+                if (searchOpen) toggleSearchOverlay();
+                openPublication();
+                return;
+              }
+              closePublication();
+              if (mode === 'proofreading') {
+                setOutlineOpen(false);
+                if (!useStudioStore.getState().proofingPanelOpen) toggleProofingPanel();
+              } else if (mode === 'manuscript') {
+                if (useStudioStore.getState().proofingPanelOpen) closeProofingPanel();
+              }
+            }} />
 
           <button
             type="button"
@@ -135,6 +148,16 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
           <div className="focus-header-secondary-row">
             <div className="focus-header-tools">
               <HeaderNoteInsertButton />
+              {researchAvailable ? <button type="button"
+                className={`focus-menu-button focus-research-button${researchOpen && !proofingPanelOpen ? ' is-active' : ''}`}
+                aria-label={researchLabel} title={researchLabel}
+                aria-expanded={researchOpen && !proofingPanelOpen} aria-controls="omi-research-dock"
+                onClick={() => {
+                  if (proofingPanelOpen) { closeProofingPanel(); setResearchOpen(true); }
+                  else setResearchOpen(current => !current);
+                }}>
+                <Boxes size={18} aria-hidden="true" />
+              </button> : null}
               <button
                 type="button"
                 className="focus-menu-button focus-outline-button"
@@ -220,22 +243,8 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
             </div>
           </div>
         </div>
-        {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
+        {formattingOpen && !publicationActive ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
       </header>
-
-      {outlineOpen && outlineHost
-        ? createPortal(
-            <DesktopDocumentOutline onClose={() => setOutlineOpen(false)} />,
-            outlineHost,
-          )
-        : null}
-
-      {proofingPanelOpen && outlineHost
-        ? createPortal(
-            <ProofingPanel onClose={closeProofingPanel} />,
-            outlineHost,
-          )
-        : null}
 
     </>
   );

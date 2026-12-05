@@ -1,4 +1,5 @@
 import { ListTree, X } from 'lucide-react';
+import { workspaceRegions } from '../workspace/regions';
 import { useEffect, useMemo, type CSSProperties } from 'react';
 
 import { useStudioStore } from '../app/useStudioStore';
@@ -112,7 +113,7 @@ export function DesktopDocumentOutline({ onClose }: DesktopDocumentOutlineProps)
   };
 
   return (
-    <aside className="desktop-document-outline" aria-label={labels.title}>
+    <aside className="desktop-document-outline" aria-label={labels.title} data-studio-workspace-region={workspaceRegions.inspector}>
       <header className="desktop-document-outline-header">
         <span className="desktop-document-outline-title">
           <ListTree size={17} aria-hidden="true" />

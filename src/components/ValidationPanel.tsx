@@ -14,7 +14,7 @@ import './ValidationPanel.css';
 import { CoreModelReviewPanel } from './CoreModelReviewPanel';
 import { ModelSupportPanel } from './ModelSupportPanel';
 
-export function ValidationPanel({ onNavigate }: { onNavigate: () => void }) {
+export function ValidationPanel({ onNavigate, compact = false }: { onNavigate: () => void; compact?: boolean }) {
   const { locale } = useTranslation();
   const copy = (key: string) => translateCatalog(locale, `/uncataloguedUi/validationModel/${key}`);
   const progressCopy = getValidationProgressCopy(locale);
@@ -30,6 +30,11 @@ export function ValidationPanel({ onNavigate }: { onNavigate: () => void }) {
   const [filter, setFilter] = useState<ValidationSeverity | 'all'>('all');
   const [page, setPage] = useState(0);
   const request = useRef(0);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    request.current++;
+    controller.current?.abort();
+  }, []);
   useEffect(() => {
     if (!busy || startedAt === null) return;
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
@@ -42,6 +47,9 @@ export function ValidationPanel({ onNavigate }: { onNavigate: () => void }) {
 
   async function run() {
     const requestId = ++request.current;
+    controller.current?.abort();
+    const activeController = new AbortController();
+    controller.current = activeController;
     const source = useStudioStore.getState().manuscript;
     const started = Date.now();
     setBusy(true);
@@ -56,6 +64,7 @@ export function ValidationPanel({ onNavigate }: { onNavigate: () => void }) {
       await new Promise<void>((resolve) => { window.setTimeout(resolve, 0); });
       const next = await validateStudioManuscript(source, {
         profile,
+        signal: activeController.signal,
         loadAsset: getAssetPayload,
         onProgress: (nextProgress) => { if (requestId === request.current) setProgress(nextProgress); },
         // Only check IDs and aggregate timings are logged; no manuscript contents.
@@ -142,5 +151,5 @@ export function ValidationPanel({ onNavigate }: { onNavigate: () => void }) {
         <button type="button" disabled={currentPage + 1 >= totalPages} onClick={() => setPage(currentPage + 1)}>{copy('next')}</button>
       </div> : null}
     </>}
-  </section><ModelSupportPanel /><CoreModelReviewPanel /></>;
+  </section>{!compact ? <><ModelSupportPanel /><CoreModelReviewPanel /></> : null}</>;
 }

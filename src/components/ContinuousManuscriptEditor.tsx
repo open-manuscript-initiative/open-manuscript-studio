@@ -3,6 +3,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,6 +47,7 @@ import {
 import { buildSectionNumberMap } from '../model/sectionNumbering';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { createInitialCollaborationDocument } from '../editor/collaborationDocument';
+import { registerCollaborativeAuthoring } from '../editor/publicationEditorActivity';
 import { CollaborationChat } from './CollaborationChat';
 import {
   createCollaborationDocument,
@@ -373,6 +375,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [collaborationEnabled, setCollaborationEnabled] = useState(false);
   const [collaborationAccess, setCollaborationAccess] = useState<CollaborationAccess | null>(null);
   const [collaborationSession, setCollaborationSession] = useState<CollaborationSession | null>(null);
+  const collaborativeOwner = Boolean(collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
+  useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [invitationEmail, setInvitationEmail] = useState('');
   const [invitationAgentId, setInvitationAgentId] = useState('');

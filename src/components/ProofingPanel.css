@@ -100,3 +100,16 @@
 @media (max-width: 760px) {
   .proofing-panel { position: fixed; inset: 3.5rem 0 0 auto; z-index: 90; width: min(24rem, 94vw); height: calc(100dvh - 3.5rem); border-radius: 0; }
 }
+
+/* UWS-06: the dock has its own tool selector, not another app header row. */
+.proofing-panel--workspace { display: flex; flex-direction: column; }
+.proofing-panel--workspace > .proofing-panel__header { flex: 0 0 auto; }
+.proofing-panel__tools { display: flex; flex-wrap: wrap; gap: .25rem; padding: .4rem; border-bottom: 1px solid var(--omi-border, var(--omi-academic-line)); }
+.proofing-panel__tools button { display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .45rem; border: 1px solid var(--omi-border, var(--omi-academic-line)); border-radius: .3rem; background: transparent; color: inherit; font: inherit; font-size: .73rem; cursor: pointer; }
+.proofing-panel__tools button[aria-pressed='true'] { background: var(--omi-academic-burgundy-soft); color: var(--omi-academic-burgundy-dark); border-color: currentColor; }
+.proofing-panel__tools button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.proofing-panel__tools button span { font-variant-numeric: tabular-nums; }
+.proofing-panel--workspace > .proofing-panel__body { flex: 1 1 auto; height: auto; min-height: 0; min-width: 0; overflow: auto; }
+.proofing-panel--workspace :is(.omi-history-panel, .omi-validation-panel, .studio-settings-card) { min-width: 0; padding: .5rem; overflow-wrap: anywhere; }
+.proofing-panel--workspace :is(.omi-history-header, .history-item, .history-pending-heading, .history-tombstone-list li) { flex-wrap: wrap; }
+.proofing-panel--workspace .omi-validation-controls > * { max-width: 100%; }

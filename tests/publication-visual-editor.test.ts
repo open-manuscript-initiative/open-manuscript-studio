@@ -134,8 +134,8 @@ test('live publication editor opens as its own full-screen menu workspace', () =
 });
 
 test('Studio navigation collapses without leaving the active workspace and Home is explicit', () => {
-  assert.match(studioMenu, /const \[navigationOpen, setNavigationOpen\] = useState\(true\)/);
-  assert.match(studioMenu, /useState<StudioMenuView \| null>\(null\)/);
+  assert.match(studioMenu, /const \[navigationOpen, setNavigationOpen\] = useState\(!directOpen\)/);
+  assert.match(studioMenu, /useState<StudioMenuView \| null>\(initialView \?\? null\)/);
   assert.match(studioMenu, /externalContentActive = false/);
   assert.match(studioMenu, /const hasActiveContent = activeView !== null \|\| externalContentActive/);
   assert.match(studioMenu, /studio-menu-drawer--navigation-only/);
@@ -1052,8 +1052,8 @@ test('DTP-01 workspace regions and panel identities preserve the compact export 
   assert.equal(new Set(Object.values(publicationWorkspaceRegions)).size, 5);
   assert.deepEqual(publicationPanelIds.filter(panel => publicationPanelAvailable(panel, true)), ['export']);
   assert.ok(publicationPanelIds.every(panel => publicationPanelAvailable(panel, false)));
-  assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(\)\)/);
-  assert.match(styleEditor, /savePublicationDockWidth\(sidebarWidth\)/);
+  assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(workspaceStorage\)\)/);
+  assert.match(styleEditor, /savePublicationDockWidth\(sidebarWidth, workspaceStorage\)/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.shell/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.controls/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.canvas/);

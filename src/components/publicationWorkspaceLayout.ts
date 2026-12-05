@@ -68,6 +68,8 @@ export interface PublicationWorkspaceArrangement {
   groupOrder: PublicationToolGroupId[];
   toolOrder: Record<PublicationToolGroupId, PublicationToolId[]>;
   dockSide: 'left' | 'right';
+  hiddenGroups?: PublicationToolGroupId[];
+  hiddenTools?: PublicationToolId[];
 }
 export interface PublicationWorkspacePreferences {
   preset: PublicationWorkspacePreset;
@@ -81,7 +83,12 @@ export function normalizeWorkspaceOrder<T extends string>(value: unknown, defaul
 }
 export function normalizePublicationArrangement(value: unknown): PublicationWorkspaceArrangement {
   const raw = value && typeof value === 'object' ? value as Partial<PublicationWorkspaceArrangement> : {};
+  const hiddenGroups = Array.isArray(raw.hiddenGroups) ? [...new Set(raw.hiddenGroups.filter(id => id !== 'layout' && publicationToolGroups.includes(id)))] : [];
+  const allTools: readonly PublicationToolId[] = Object.values(publicationTools).flat();
+  const hiddenTools = Array.isArray(raw.hiddenTools) ? [...new Set(raw.hiddenTools.filter(id => id !== 'workspace' && allTools.includes(id)))] : [];
   return {
+    ...(hiddenGroups.length ? { hiddenGroups } : {}),
+    ...(hiddenTools.length ? { hiddenTools } : {}),
     groupOrder: normalizeWorkspaceOrder(raw.groupOrder, publicationToolGroups),
     toolOrder: Object.fromEntries(publicationToolGroups.map(group =>
       [group, normalizeWorkspaceOrder<PublicationToolId>(raw.toolOrder?.[group], publicationTools[group])])) as PublicationWorkspaceArrangement['toolOrder'],
@@ -126,4 +133,14 @@ export function readPublicationWorkspacePreferences(storage?: WorkspaceStorage):
 export function savePublicationWorkspacePreferences(prefs: PublicationWorkspacePreferences, storage?: WorkspaceStorage): void {
   try { (storage ?? globalThis.localStorage)?.setItem(PUBLICATION_ARRANGEMENT_KEY, JSON.stringify({ version: 1, preset: prefs.preset, custom: normalizePublicationArrangement(prefs.custom) })); }
   catch { /* local storage availability is not required for editing */ }
+}
+
+
+/** Visibility affects the ribbon only; command menus and shortcuts keep the
+ * existing registry and availability checks. Settings remain recoverable. */
+export function visiblePublicationGroups(arrangement: PublicationWorkspaceArrangement): PublicationToolGroupId[] {
+  return arrangement.groupOrder.filter(id => id === 'layout' || !arrangement.hiddenGroups?.includes(id));
+}
+export function visiblePublicationRibbonTool(id: PublicationToolId, arrangement: PublicationWorkspaceArrangement): boolean {
+  return id === 'workspace' || !arrangement.hiddenTools?.includes(id);
 }

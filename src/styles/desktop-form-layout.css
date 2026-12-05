@@ -185,6 +185,18 @@
     max-width: calc(var(--omi-form-track) + var(--omi-form-track) + var(--omi-form-gap-x));
   }
 
+  /* Keep the complete contributor form visible in the fullscreen desktop
+   * menu while retaining control heights and content-sized columns. */
+  .studio-menu-content:not(.studio-menu-content--publication-editor)
+    .contributor-form-grid {
+    row-gap: .25rem;
+  }
+
+  .studio-menu-content:not(.studio-menu-content--publication-editor)
+    .contributor-card {
+    padding-block: .25rem;
+  }
+
   .studio-menu-content:not(.studio-menu-content--publication-editor)
     .contributor-compact-field {
     grid-column: span 1;

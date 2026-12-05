@@ -23,6 +23,7 @@ import {
 } from './app/lastSessionPersistence';
 import { useStudioStore } from './app/useStudioStore';
 import { AppLayout } from './components/AppLayout';
+import { ManuscriptWorkspaceShell } from './components/ManuscriptWorkspaceShell';
 import { ClosedDocumentScreen } from './components/ClosedDocumentScreen';
 import { ProofreadingController } from './components/ProofreadingController';
 import { NoteHoverPreview } from './components/NoteHoverPreview';
@@ -37,7 +38,9 @@ import { EditorPane } from './components/EditorPane';
 import { ReviewPortal } from './components/ReviewPortal';
 import { SearchReplaceOverlay } from './components/SearchReplaceOverlay';
 import { StudioMenuWithHelp } from './components/StudioMenuWithHelp';
-import { workflowContextFromHandoff, type ExternalWorkflowContext } from './model/workflowRole';
+import { matchesExternalWorkspaceScope, workflowContextFromHandoff, type ExternalWorkspaceScope, type ExternalWorkflowContext } from './model/workflowRole';
+import { matchesWorkspaceHandoffScope, type WorkspaceHandoffScope } from './workspace/workflowBoundary';
+import type { DirectWorkspaceRoute } from './workspace/unifiedMenu';
 import {
   createManuscriptFromOmpLaunch,
   fetchOmpHandoff,
@@ -192,6 +195,8 @@ function StudioApplication() {
   const [deferredRecovery, setDeferredRecovery] = useState<string | null>(null);
   const recoveryKey = recoveryStatus.status === 'pending' ? recoveryStatus.recordDigest : recoveryStatus.status === 'corrupt' ? recoveryStatus.discardDigest ?? 'corrupt' : recoveryStatus.status;
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuUserId = useAuthStore(state => getCurrentUser(state)?.id);
+  const [menuRoute, setMenuRoute] = useState<{ route: DirectWorkspaceRoute; tabId: string; manuscriptId: string; userId: string | undefined } | null>(null);
   const [localOpenError, setLocalOpenError] = useState<string | null>(null);
   const [androidDocxReceipt, setAndroidDocxReceipt] = useState<OfficeImportReceipt | null>(null);
   const [androidImportMode, setAndroidImportMode] = useState<DocumentImportMode>('editorial');
@@ -208,25 +213,56 @@ function StudioApplication() {
     setAndroidIncludeSource(false);
     setLocalOpenError(null);
   }, [cancelAndroidConfirmation]);
-  const navigateHome = useCallback(() => setMenuOpen(false), []);
+  const navigateHome = useCallback(() => { setMenuOpen(false); setMenuRoute(null); }, []);
   const [externalImportState, setExternalImportState] = useState<ExternalImportState>(() =>
     !reviewMode && (hasInitialOjsLaunch() || hasInitialOmpLaunch())
       ? { status: 'loading' }
       : { status: 'idle' },
   );
-  const [ojsContributors, setOjsContributors] = useState<OjsContributors>([]);
-  const [externalWorkflowContext, setExternalWorkflowContext] = useState<ExternalWorkflowContext | null>(null);
-  const [ojsAssignment, setOjsAssignment] = useState<{
+  const [storedOjsContributors, setOjsContributors] = useState<OjsContributors>([]);
+  const [storedWorkflowContext, setExternalWorkflowContext] = useState<ExternalWorkflowContext | null>(null);
+  const [storedOjsAssignment, setOjsAssignment] = useState<{
     actorMode: 'editor' | 'author';
     context: OjsAssignmentLaunchContext;
   } | null>(null);
-  const [ompAuthorAssignment, setOmpAuthorAssignment] = useState<{
+  const [storedOmpAuthorAssignment, setOmpAuthorAssignment] = useState<{
     manuscriptId: string;
     context: OmpNativeAuthorContext;
   } | null>(null);
+  const [externalHandoffScope, setExternalHandoffScope] = useState<ExternalWorkspaceScope | null>(null);
+  const [handoffScope, setHandoffScope] = useState<WorkspaceHandoffScope | null>(null);
   const [documentSessions] = useState(() => createStudioDocumentSessions(restoredDesktopSession.current));
   const sessionSnapshot = useSyncExternalStore(documentSessions.subscribe, documentSessions.getSnapshot);
   const { tabs: desktopTabs, activeTabId: activeDesktopTabId } = sessionSnapshot;
+  const handoffMatches = matchesWorkspaceHandoffScope(handoffScope, menuUserId, activeManuscriptId, activeDesktopTabId, hasOpenDocument);
+  const handoffActive = handoffMatches && matchesExternalWorkspaceScope(externalHandoffScope, menuUserId, activeManuscriptId, hasOpenDocument);
+  const ojsContributors = handoffActive ? storedOjsContributors : [];
+  const externalWorkflowContext = handoffActive ? storedWorkflowContext : null;
+  const ojsAssignment = handoffActive ? storedOjsAssignment : null;
+  const ompAuthorAssignment = handoffActive ? storedOmpAuthorAssignment : null;
+  useEffect(() => {
+    if (externalHandoffScope && externalHandoffScope.userId !== menuUserId) {
+      setExternalHandoffScope(null);
+      setHandoffScope(null);
+      setOjsContributors([]);
+      setExternalWorkflowContext(null);
+      setOjsAssignment(null);
+      setOmpAuthorAssignment(null);
+    }
+  }, [externalHandoffScope, menuUserId]);
+  // Keep the legacy menu alive during a local document replacement: the
+  // document import confirmation and standalone DTP own asynchronous work.
+  // Account changes still remount the menu; external panels are scoped below.
+  const menuScopeKey = JSON.stringify([menuUserId]);
+  const activeMenuRoute = menuOpen && menuRoute?.tabId === activeDesktopTabId
+    && menuRoute.manuscriptId === activeManuscriptId && menuRoute.userId === menuUserId ? menuRoute.route : undefined;
+  // A direct document-import route must survive its own successful document
+  // replacement until the owner closes the menu. Other direct routes lose
+  // their scoped request as soon as the document/account changes.
+  const retainedDocumentRoute = menuOpen && menuRoute?.route === 'document' && menuRoute.userId === menuUserId;
+  useEffect(() => {
+    if (!menuOpen || (menuRoute && !activeMenuRoute && !retainedDocumentRoute)) setMenuRoute(null);
+  }, [menuOpen, menuRoute, activeMenuRoute, retainedDocumentRoute]);
   useEffect(() => reviewMode ? undefined : documentSessions.connect(), [documentSessions, reviewMode]);
   const activateDesktopTab = documentSessions.activate;
   const closeDesktopTab = documentSessions.close;
@@ -294,8 +330,19 @@ function StudioApplication() {
       }
 
       if (!cancelled) setExternalImportState({ status: 'loading' });
+      const launchUserId = getCurrentUser(useAuthStore.getState())?.id;
+      const bindExternalHandoff = (manuscriptId: string) => {
+        if (!launchUserId || getCurrentUser(useAuthStore.getState())?.id !== launchUserId)
+          throw new Error('The active account changed during the external handoff.');
+        setExternalHandoffScope({ userId: launchUserId, manuscriptId });
+      };
 
       try {
+        const launchUserId = getCurrentUser(useAuthStore.getState())?.id;
+        if (!launchUserId) throw new Error('No active account.');
+        const assertLaunchAccount = () => {
+          if (getCurrentUser(useAuthStore.getState())?.id !== launchUserId) throw new Error('The account changed. Launch the document again.');
+        };
         if (volumeToken) {
           if (issueToken || ompHandoffToken || ojsHandoffToken) throw new Error('Conflicting external launch tokens.');
           let request = volumeHandoffRequests.current.get(volumeToken);
@@ -305,6 +352,7 @@ function StudioApplication() {
           }
           const launch = await request;
           if (cancelled) return;
+          assertLaunchAccount();
           const tabs = documentSessions.getSnapshot().tabs.filter(tab => isSameOmpVolume(tab.manuscript, launch));
           if (tabs.length > 1) throw new Error('Multiple copies of this OMP volume are open.');
           if (tabs.length === 1) documentSessions.activate(tabs[0]!.id);
@@ -336,6 +384,7 @@ function StudioApplication() {
           }
           const launch = await request;
           if (cancelled) return;
+          assertLaunchAccount();
           const tabs = documentSessions.getSnapshot().tabs.filter(tab => isSameOjsIssue(tab.manuscript, launch));
           if (tabs.length > 1) throw new Error('Multiple copies of this OJS issue are open. Close the duplicates and launch again.');
           if (tabs.length === 1) documentSessions.activate(tabs[0]!.id);
@@ -361,11 +410,13 @@ function StudioApplication() {
         if (ompHandoffToken) {
           const launch = await fetchOmpHandoff(ompHandoffToken);
           if (cancelled) return;
+          assertLaunchAccount();
           const manuscript = createManuscriptFromOmpLaunch(launch);
           if (!manuscript) {
             throw new Error('The OMP monograph could not be initialized.');
           }
 
+          bindExternalHandoff(manuscript.id);
           setOjsContributors([]);
           setExternalWorkflowContext(workflowContextFromHandoff(manuscript.id, 'omp', launch.actorMode));
           setOjsAssignment((launch.actorMode === 'editor' || launch.actorMode === 'author') && launch.assignmentContext?.grant
@@ -376,6 +427,7 @@ function StudioApplication() {
               : null,
           );
           loadManuscript(manuscript);
+          setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id, tabId: documentSessions.getSnapshot().activeTabId });
           url.searchParams.delete('omiOmpLaunch');
           window.history.replaceState(
             null,
@@ -399,6 +451,7 @@ function StudioApplication() {
         }
 
         if (cancelled) return;
+        assertLaunchAccount();
         if (!launch) {
           throw new Error('The OJS launch payload is unavailable or has expired.');
         }
@@ -408,6 +461,7 @@ function StudioApplication() {
           throw new Error('The OJS manuscript could not be imported.');
         }
 
+        bindExternalHandoff(manuscript.id);
         setExternalWorkflowContext(ojsHandoffToken && ojsHandoffToken !== '1'
           ? workflowContextFromHandoff(manuscript.id, 'ojs', launch.actorMode)
           : null);
@@ -417,6 +471,7 @@ function StudioApplication() {
         );
         setOmpAuthorAssignment(null);
         if (
+          ojsHandoffToken && ojsHandoffToken !== '1' &&
           (launch.actorMode === 'editor' || launch.actorMode === 'author') &&
           launch.assignmentContext?.grant
         ) {
@@ -429,6 +484,7 @@ function StudioApplication() {
         }
 
         loadManuscript(manuscript);
+        setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id, tabId: documentSessions.getSnapshot().activeTabId });
         clearOjsLaunchPayload();
         if (url.searchParams.has('omiOjsLaunch')) {
           url.searchParams.delete('omiOjsLaunch');
@@ -480,7 +536,7 @@ function StudioApplication() {
     return () => window.removeEventListener('keydown', handleNativeFileShortcut);
   }, [loadManuscript, reviewMode]);
 
-  if (reviewMode) return <ReviewPortal />;
+  if (reviewMode) return <ReviewPortal key={menuUserId} />;
 
   if (localOpenError) {
     return <main className="auth-page" role="alert">
@@ -741,15 +797,12 @@ function StudioApplication() {
           <SearchReplaceOverlay />
         </MobileLayout>
         <StudioMenuWithHelp
+          key={menuScopeKey}
           open={menuOpen}
           onClose={navigateHome}
           workflowContext={hasOpenDocument ? externalWorkflowContext : null}
           ojsAssignment={ojsAssignment}
-          ompAuthorContext={
-            ompAuthorAssignment?.manuscriptId === activeManuscriptId
-              ? ompAuthorAssignment.context
-              : null
-          }
+          ompAuthorContext={ompAuthorAssignment?.manuscriptId === activeManuscriptId ? ompAuthorAssignment.context : null}
         />
       </>
     );
@@ -757,8 +810,16 @@ function StudioApplication() {
 
   return (
     <AppLayout
-      onOpenMenu={() => setMenuOpen(true)}
+      onOpenMenu={() => { setMenuRoute(null); setMenuOpen(true); }}
+      onOpenLegacyRoute={route => {
+        setMenuRoute({ route, tabId: activeDesktopTabId, manuscriptId: activeManuscriptId, userId: menuUserId });
+        setMenuOpen(true);
+      }}
+      hasAssignment={Boolean(ojsAssignment)}
       onHome={navigateHome}
+      workflowContext={externalWorkflowContext}
+      activeTabId={activeDesktopTabId}
+      menuOpen={menuOpen}
     >
       <ProofreadingController />
         <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
@@ -768,18 +829,16 @@ function StudioApplication() {
         onActivate={activateDesktopTab}
         onClose={closeDesktopTab}
       />
-      <div className="focus-workspace"><EditorPane ojsContributors={ojsContributors} /></div>
+      <ManuscriptWorkspaceShell menuOpen={menuOpen}><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
       <SearchReplaceOverlay />
       <StudioMenuWithHelp
+        key={menuScopeKey + ':' + (retainedDocumentRoute ? 'document' : activeMenuRoute ?? 'legacy-menu')}
+        initialRoute={activeMenuRoute}
         open={menuOpen}
         onClose={navigateHome}
         workflowContext={hasOpenDocument ? externalWorkflowContext : null}
         ojsAssignment={ojsAssignment}
-        ompAuthorContext={
-          ompAuthorAssignment?.manuscriptId === activeManuscriptId
-            ? ompAuthorAssignment.context
-            : null
-        }
+        ompAuthorContext={ompAuthorAssignment?.manuscriptId === activeManuscriptId ? ompAuthorAssignment.context : null}
       />
     </AppLayout>
   );

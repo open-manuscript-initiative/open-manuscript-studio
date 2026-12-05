@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+test('proofreading dock has keyboard-adjustable independent geometry and restores it after closing', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const shell = page.locator('.omi-authoring-workspace');
+  const editor = shell.locator('.omi-continuous-tiptap-editor').first();
+  await expect(editor).toBeVisible();
+  await editor.evaluate(element => element.setAttribute('data-uws-preference-editor', 'stable'));
+  const button = page.locator('.focus-proofing-button');
+  await button.click();
+  const dock = page.locator('#omi-proofing-panel');
+  await dock.getByText('Dock settings', { exact: true }).click();
+  const width = dock.getByRole('slider', { name: 'Dock width', exact: true });
+  await width.focus();
+  await width.press('End');
+  await expect(width).toHaveValue('680');
+  await dock.getByRole('combobox', { name: 'Dock position', exact: true }).selectOption('left');
+  await expect(shell).toHaveAttribute('data-authoring-dock-side', 'left');
+  await dock.locator('[data-proofreading-tool="comments"]').click();
+  await button.click();
+  await expect(dock).toHaveCount(0);
+  await expect(shell).toHaveAttribute('data-authoring-dock-side', 'right');
+  await button.click();
+  await expect(shell).toHaveAttribute('data-authoring-dock-side', 'left');
+  await expect(dock).toHaveAttribute('data-proofreading-tab', 'comments');
+  await dock.getByText('Dock settings', { exact: true }).click();
+  await expect(width).toHaveValue('680');
+  await dock.getByRole('button', { name: 'Reset workspace', exact: true }).click();
+  await expect(shell).toHaveAttribute('data-authoring-dock-side', 'right');
+  await expect(width).toHaveValue('260');
+  await expect(dock).toHaveAttribute('data-proofreading-tab', 'overview');
+  await expect(editor).toHaveAttribute('data-uws-preference-editor', 'stable');
+});
+
+
+test('named proofreading layout restores visibility, order and geometry without replacing the editor', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const shell = page.locator('.omi-authoring-workspace');
+  const editor = shell.locator('.omi-continuous-tiptap-editor').first();
+  await expect(editor).toBeVisible();
+  await editor.evaluate(element => element.setAttribute('data-uws-layout-editor', 'stable'));
+  await page.locator('.focus-proofing-button').click();
+  const dock = page.locator('#omi-proofing-panel');
+  await dock.getByText('Dock settings', { exact: true }).click();
+  await dock.locator('[data-workspace-panel-setting="proofing"] input').uncheck();
+  await expect(dock.locator('[data-proofreading-tool="changes"]')).toHaveCount(0);
+  await dock.getByRole('button', { name: 'Move up: Comments', exact: true }).click();
+  await dock.getByRole('combobox', { name: 'Dock position', exact: true }).selectOption('left');
+  await dock.getByRole('textbox', { name: 'Layout name', exact: true }).fill('Focused review');
+  await dock.getByRole('button', { name: 'Save current layout', exact: true }).click();
+  await expect(dock.getByRole('combobox', { name: 'Saved layout', exact: true })).toHaveValue('Focused review');
+  await dock.getByRole('button', { name: 'Reset workspace', exact: true }).click();
+  await expect(dock.locator('[data-proofreading-tool="changes"]')).toBeVisible();
+  await dock.getByRole('button', { name: 'Apply layout', exact: true }).click();
+  await expect(dock.locator('[data-proofreading-tool="changes"]')).toHaveCount(0);
+  await expect(shell).toHaveAttribute('data-authoring-dock-side', 'left');
+  await expect(dock.locator('[data-workspace-panel-setting]').first()).toHaveAttribute('data-workspace-panel-setting', 'comments');
+  await expect(editor).toHaveAttribute('data-uws-layout-editor', 'stable');
+  await dock.getByRole('button', { name: 'Delete layout', exact: true }).click();
+  await expect(dock.getByRole('combobox', { name: 'Saved layout', exact: true })).toHaveValue('');
+});
