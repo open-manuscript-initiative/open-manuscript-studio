@@ -9,12 +9,13 @@ export const SharedStudySurfaceContext = createContext<SharedStudySurface | null
 const empty = createSharedStudySurface({ tabId: '', manuscriptId: '' });
 export function SharedStudySurfaceProvider({ identity, children }: { identity: WorkspaceDocumentIdentity; children: ReactNode }) {
   const [surface] = useState(() => createSharedStudySurface(identity));
+  const { tabId, manuscriptId } = identity;
   useEffect(() => {
     try {
       if (window.sessionStorage.getItem('omi.experimental.volumeSelection') !== 'true') return;
     } catch { return; }
-    return attachVolumeSelectionPreview(surface, identity, () => useStudioStore.getState().manuscript, document);
-  }, [surface, identity.tabId, identity.manuscriptId]);
+    return attachVolumeSelectionPreview(surface, { tabId, manuscriptId }, () => useStudioStore.getState().manuscript, document);
+  }, [surface, tabId, manuscriptId]);
   return <SharedStudySurfaceContext.Provider value={surface}>{children}</SharedStudySurfaceContext.Provider>;
 }
 export function useSharedStudySurface() { return useContext(SharedStudySurfaceContext); }
