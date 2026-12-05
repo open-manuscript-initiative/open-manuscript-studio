@@ -143,3 +143,42 @@ test('publication resource dock lists and filters stored hyperlinks', async ({ p
   await panel.getByRole('searchbox', { name: 'Search' }).fill('example');
   await expect(panel.getByText('https://example.org/', { exact: true })).toBeVisible();
 });
+
+
+test('workspace presets and custom ordering update the live rail and dock', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const editor = menu.locator('.publication-style-editor');
+  const rail = editor.locator('.publication-style-ribbon');
+  const canvas = editor.locator('.publication-document-canvas');
+  await canvas.evaluate(el => el.setAttribute('data-workspace-test', 'retained'));
+  await rail.getByRole('button', { name: 'Workspace', exact: true }).click();
+  const panel = editor.locator('.publication-workspace-settings');
+  await panel.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('press');
+  await expect(rail.locator('[data-publication-tool-group]').first()).toHaveAttribute('data-publication-tool-group', 'delivery');
+  await expect(rail.locator('[data-publication-tool-group="delivery"] .publication-tool-group-actions > button').first()).toHaveAttribute('aria-controls', 'publication-style-ribbon-panel-export');
+  await panel.getByRole('combobox', { name: 'Panel position', exact: true }).selectOption('left');
+  await expect(panel.getByRole('combobox', { name: 'Preset', exact: true })).toHaveValue('custom');
+  const dock = editor.locator('.publication-workspace-dock');
+  expect((await dock.boundingBox())!.x).toBeLessThan((await canvas.boundingBox())!.x);
+  const oldWidth = (await dock.boundingBox())!.width;
+  await rail.getByRole('separator', { name: 'Sidebar width' }).press('ArrowRight');
+  expect((await dock.boundingBox())!.width).toBeGreaterThan(oldWidth);
+  const groups = panel.locator('.publication-workspace-order').first();
+  await groups.locator('[data-workspace-item="text"] button').first().click();
+  await expect(rail.locator('[data-publication-tool-group]').nth(2)).toHaveAttribute('data-publication-tool-group', 'text');
+  await groups.locator('[data-workspace-item="text"] .publication-workspace-grip').dragTo(groups.locator('[data-workspace-item="delivery"]'));
+  await expect(rail.locator('[data-publication-tool-group]').first()).toHaveAttribute('data-publication-tool-group', 'text');
+  await expect(canvas).toHaveAttribute('data-workspace-test', 'retained');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('omi.publication.arrangement.v1') ?? '{}').custom?.groupOrder?.[0])).toBe('text');
+  await panel.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('layout');
+  await expect(editor.locator('[data-workspace-dock-side]')).toHaveAttribute('data-workspace-dock-side', 'right');
+  await panel.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('custom');
+  await expect(editor.locator('[data-workspace-dock-side]')).toHaveAttribute('data-workspace-dock-side', 'left');
+  await panel.getByRole('button', { name: 'Reset workspace', exact: true }).click();
+  await expect(panel.getByRole('combobox', { name: 'Preset', exact: true })).toHaveValue('layout');
+});
