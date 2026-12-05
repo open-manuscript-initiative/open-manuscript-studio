@@ -1178,7 +1178,7 @@ function PublicationStyleEditorWorkspace() {
         </div> : null}
         {openPanel === 'resources' ? <div id="publication-style-ribbon-panel-resources" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationResourcesLabel(locale)}>
           <PublicationResourcesPanel key={manuscript.id} manuscript={manuscript} onNavigate={location => navigateLayoutIssue({
-            id: 'resource:' + location.id, message: location.label, ...(location.kind === 'frame' ? { frameId: location.id } : { blockId: location.id, sectionId: location.sectionId }),
+            id: 'resource:' + location.id, message: location.label, ...(location.kind === 'frame' ? { frameId: location.id } : location.kind === 'section' ? { sectionId: location.id } : { blockId: location.id, sectionId: location.sectionId }),
           })} />
         </div> : null}
         {openPanel === 'thumbnails' ? (
