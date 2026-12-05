@@ -1,0 +1,3 @@
+# UWS-20C/2 — DOM coordinate and range adapter
+
+Maps mouse coordinates through the unique connected live ProseMirror view, rejects interactive widgets and hidden hosts, and validates exact owner/document identity. Builds DOM Range objects for cross-study visual highlighting without changing native selection or document state. Rejects stale or incomplete ranges as a whole. Two unit tests cover hit ownership and range ordering. This is the rendering adapter foundation: CSS highlight registration and scoped browser event listeners are not yet installed. Browser geometry and nested visual blocks require real Playwright validation. Full CI pending.
