@@ -387,3 +387,9 @@ test('volume history eligibility requires canonical and observed owners, editabl
   Object.defineProperty(b.owner.editor, 'isEditable', { value: false });
   assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), false);
 });
+
+test('shared history surface is tied to its manuscript identity', () => {
+  const surface = createSharedStudySurface(identity);
+  assert.equal(surface.matchesManuscript(identity.manuscriptId), true);
+  assert.equal(surface.matchesManuscript('other-manuscript'), false);
+});

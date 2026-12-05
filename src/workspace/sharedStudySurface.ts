@@ -42,6 +42,7 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
   return {
     store,
     historyObservation,
+    matchesManuscript(manuscriptId: string): boolean { return identity.manuscriptId === manuscriptId; },
     canUseVolumeHistory(manuscript: Pick<OmiManuscriptState, 'documentStructure' | 'sections'>, activeEditor: Editor): boolean {
       const current = store.getState();
       try {
