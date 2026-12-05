@@ -25,6 +25,7 @@ import {
 import { DesktopDocumentOutline } from './DesktopDocumentOutline';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { HeaderInsertMenu } from './HeaderInsertMenu';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { HeaderFormattingButton, HeaderFormattingPanel } from './HeaderFormattingPanel';
 import { ProofingPanel } from './ProofingPanel';
 import {
@@ -105,6 +106,19 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
           >
             <Menu size={19} aria-hidden="true" />
           </button>
+
+          <WorkspaceSwitcher active={proofingPanelOpen ? 'proofreading' : 'manuscript'}
+            available={['manuscript', 'proofreading']}
+            onSelect={mode => {
+              // The existing tab/session owns proofingPanelOpen. Do not mount
+              // a second editor or apply a stored mode to another document.
+              if (mode === 'proofreading') {
+                setOutlineOpen(false);
+                if (!useStudioStore.getState().proofingPanelOpen) toggleProofingPanel();
+              } else if (mode === 'manuscript') {
+                if (useStudioStore.getState().proofingPanelOpen) closeProofingPanel();
+              }
+            }} />
 
           <button
             type="button"

@@ -1,0 +1,79 @@
+/* Same persistent top row as the primary menu; outside the horizontal
+ * scrolling tools strip so the dropdown cannot be clipped by that strip. */
+.focus-header-top-row > .focus-workspace-switcher {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.focus-workspace-switcher .focus-workspace-switcher-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: auto;
+  min-width: 2.35rem;
+  padding-inline: .35rem;
+}
+.focus-workspace-switcher-menu {
+  position: absolute;
+  z-index: 81;
+  inset-block-start: calc(100% + .35rem);
+  inset-inline-start: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(14rem, calc(100vw - 5.5rem));
+  max-width: min(24rem, calc(100vw - 5.5rem));
+  max-height: 65vh;
+  overflow-y: auto;
+  padding: .3rem;
+  border: 1px solid var(--omi-academic-line, #b8b8b8);
+  border-radius: .5rem;
+  background: var(--omi-academic-paper, Canvas);
+  color: var(--omi-academic-ink, CanvasText);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+}
+.focus-workspace-switcher-menu > button {
+  display: grid;
+  grid-template-columns: 1.15rem minmax(0, 1fr) 1rem;
+  align-items: center;
+  gap: .55rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: .45rem .55rem;
+  border: 1px solid transparent;
+  border-radius: .3rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.focus-workspace-switcher-menu > button[aria-checked='true'],
+.focus-workspace-switcher-menu > button:hover,
+.focus-workspace-switcher-menu > button:focus-visible {
+  border-color: var(--omi-academic-line, #b8b8b8);
+  background: var(--omi-academic-burgundy-soft, rgba(127, 127, 127, .12));
+}
+.focus-workspace-switcher-menu > button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.focus-workspace-switcher-menu > button[aria-disabled='true'] {
+  opacity: .7;
+  cursor: default;
+}
+.focus-workspace-switcher-option-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  overflow-wrap: anywhere;
+}
+.focus-workspace-switcher-option-text small {
+  font-size: .75em;
+}
