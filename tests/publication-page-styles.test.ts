@@ -178,3 +178,25 @@ test('prepared page resolver reuses a single section traversal across a long pub
   assert.equal(createPublicationPageStyleResolver(changed, sections).resolve(0, 'child').page.margins.top, 55);
   assert.equal(prepared.resolve(0, 'child').page.margins.top, 40);
 });
+
+
+test('DTP-20 header shortcode aliases use existing render semantics and keep unknown tokens literal', async () => {
+  const { normalizeRunningShortcodes, appendRunningHeaderToken, containsSectionRunningShortcodes } = await import('../src/model/publicationRunningShortcodes.ts');
+  assert.equal(normalizeRunningShortcodes('[omi:page-number] [omi:section-title] [omi:short-section-title] [omi:journal] [omi:volume] [omi:number] [omi:year] [omi:unknown]'),
+    '{{pageNumber}} {{sectionTitle}} {{shortSectionTitle}} {{journalTitle}} {{volume}} {{issue}} {{year}} [omi:unknown]');
+  assert.equal(appendRunningHeaderToken('Existing', 'page-number'), 'Existing [omi:page-number]');
+  assert.equal(appendRunningHeaderToken('x'.repeat(1000), 'year'), undefined);
+  assert.equal(containsSectionRunningShortcodes('[omi:section-title]'), true);
+  assert.equal(containsSectionRunningShortcodes('{{shortSectionTitle}}'), true);
+  const style = clonePublicationStyleTemplate();
+  style.runningHeaders.enabled = true;
+  style.runningHeaders.odd.left = '[omi:section-title]';
+  style.runningHeaders.odd.right = '[omi:page-number]';
+  const identity = clonePublicationPublisherTemplate();
+  const manuscript = { title: 'Volume', updatedAt: '2026-01-01T00:00:00.000Z', sections };
+  const rendered = withPrintRunningHeader('<html><head></head><body><article class="omi-scholarly-article"></article></body></html>', manuscript, style, identity);
+  assert.match(rendered, /string\(omi_section_title, first\)/);
+  assert.match(rendered, /counter\(page\)/);
+  assert.match(rendered, /omi_section_title "First article"/);
+  assert.equal(style.pageStyles, undefined);
+});
