@@ -182,3 +182,35 @@ test('workspace presets and custom ordering update the live rail and dock', asyn
   await panel.getByRole('button', { name: 'Reset workspace', exact: true }).click();
   await expect(panel.getByRole('combobox', { name: 'Preset', exact: true })).toHaveValue('layout');
 });
+
+
+test('publication menu and toolbar dispatch the same commands and retain context restrictions', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const editor = menu.locator('.publication-style-editor');
+  const nav = editor.getByRole('navigation', { name: 'Publication commands' });
+  const rail = editor.locator('.publication-style-ribbon');
+  const layout = nav.getByRole('button', { name: 'Publication commands: Layout', exact: true });
+  await layout.click();
+  await nav.locator('[data-publication-command="thumbnails"]').click();
+  await expect(editor.locator('#publication-style-ribbon-panel-thumbnails')).toBeVisible();
+  await expect(rail.getByRole('button', { name: 'Page thumbnails', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await rail.getByRole('button', { name: 'Page thumbnails', exact: true }).click();
+  await expect(editor.locator('#publication-style-ribbon-panel-thumbnails')).toHaveCount(0);
+  await layout.focus(); await layout.press('Enter');
+  await expect(layout).toHaveAttribute('aria-expanded', 'true');
+  await layout.press('Escape');
+  await expect(layout).toHaveAttribute('aria-expanded', 'false');
+  await expect(layout).toBeFocused();
+  await editor.getByRole('button', { name: 'HTML5 visual editor', exact: true }).click();
+  await layout.click();
+  await expect(nav.locator('[data-publication-command="thumbnails"]')).toBeDisabled();
+  await expect(nav.locator('[data-publication-command="pageStyles"]')).toBeDisabled();
+  await layout.press('Escape');
+  await page.setViewportSize({ width: 393, height: 851 });
+  await expect(nav).toHaveCount(0);
+});
