@@ -4,14 +4,16 @@
 export interface WorkspaceHandoffScope {
   readonly userId: string;
   readonly manuscriptId: string;
+  readonly tabId: string;
 }
 
 export function matchesWorkspaceHandoffScope(
   scope: WorkspaceHandoffScope | null,
   userId: string | null | undefined,
   manuscriptId: string,
+  tabId: string,
   hasOpenDocument: boolean,
 ): boolean {
   return Boolean(hasOpenDocument && scope && userId
-    && scope.userId === userId && scope.manuscriptId === manuscriptId);
+    && tabId && scope.tabId === tabId && scope.userId === userId && scope.manuscriptId === manuscriptId);
 }

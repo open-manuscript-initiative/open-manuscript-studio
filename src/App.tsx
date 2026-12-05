@@ -235,7 +235,7 @@ function StudioApplication() {
   const { tabs: desktopTabs, activeTabId: activeDesktopTabId } = sessionSnapshot;
   // Handoff metadata and bearer grants belong to the imported document and
   // authenticated account, never the currently selected tab by association.
-  const handoffMatches = matchesWorkspaceHandoffScope(handoffScope, menuUserId, activeManuscriptId, hasOpenDocument);
+  const handoffMatches = matchesWorkspaceHandoffScope(handoffScope, menuUserId, activeManuscriptId, activeDesktopTabId, hasOpenDocument);
   const ojsContributors = handoffMatches ? storedOjsContributors : [];
   const externalWorkflowContext = handoffMatches ? storedExternalWorkflowContext : null;
   const ojsAssignment = handoffMatches ? storedOjsAssignment : null;
@@ -396,7 +396,6 @@ function StudioApplication() {
           }
 
           setOjsContributors([]);
-          setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id });
           setExternalWorkflowContext(workflowContextFromHandoff(manuscript.id, 'omp', launch.actorMode));
           setOjsAssignment((launch.actorMode === 'editor' || launch.actorMode === 'author') && launch.assignmentContext?.grant
             ? { actorMode: launch.actorMode, context: { ...launch.assignmentContext, platform: 'omp' } } : null);
@@ -406,6 +405,7 @@ function StudioApplication() {
               : null,
           );
           loadManuscript(manuscript);
+          setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id, tabId: documentSessions.getSnapshot().activeTabId });
           url.searchParams.delete('omiOmpLaunch');
           window.history.replaceState(
             null,
@@ -439,7 +439,6 @@ function StudioApplication() {
           throw new Error('The OJS manuscript could not be imported.');
         }
 
-        setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id });
         setExternalWorkflowContext(ojsHandoffToken && ojsHandoffToken !== '1'
           ? workflowContextFromHandoff(manuscript.id, 'ojs', launch.actorMode)
           : null);
@@ -462,6 +461,7 @@ function StudioApplication() {
         }
 
         loadManuscript(manuscript);
+        setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id, tabId: documentSessions.getSnapshot().activeTabId });
         clearOjsLaunchPayload();
         if (url.searchParams.has('omiOjsLaunch')) {
           url.searchParams.delete('omiOjsLaunch');

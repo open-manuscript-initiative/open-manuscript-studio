@@ -9,13 +9,15 @@ import { matchesTranslationPair, validateAssignmentTranslation } from '../server
 import { personalFeatures, resolveInstitutionalServiceAccess } from '../server/src/services/subscriptionPolicy';
 
 test('PKP handoff metadata and grants cannot follow an unrelated document or account', () => {
-  const scope = { userId: 'alice', manuscriptId: 'article' };
-  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'article', true), true);
-  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'other', true), false);
-  assert.equal(matchesWorkspaceHandoffScope(scope, 'bob', 'article', true), false);
-  assert.equal(matchesWorkspaceHandoffScope(scope, undefined, 'article', true), false);
-  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'article', false), false);
-  assert.equal(matchesWorkspaceHandoffScope(null, 'alice', 'article', true), false);
+  const scope = { userId: 'alice', manuscriptId: 'article', tabId: 'tab-a' };
+  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'article', 'tab-a', true), true);
+  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'article', 'reopened-tab', true), false);
+  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'article', '', true), false);
+  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'other', 'tab-a', true), false);
+  assert.equal(matchesWorkspaceHandoffScope(scope, 'bob', 'article', 'tab-a', true), false);
+  assert.equal(matchesWorkspaceHandoffScope(scope, undefined, 'article', 'tab-a', true), false);
+  assert.equal(matchesWorkspaceHandoffScope(scope, 'alice', 'article', 'tab-a', false), false);
+  assert.equal(matchesWorkspaceHandoffScope(null, 'alice', 'article', 'tab-a', true), false);
 });
 
 test('verified external role overrides profile only within its manuscript; assignment route needs a grant context', () => {
@@ -72,7 +74,7 @@ test('institutional catalogue eligibility does not authorize personal editing or
 test('live normal menu uses scoped PKP metadata and review portal remains isolated', () => {
   const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
   const app = source('src/App.tsx');
-  assert.match(app, /matchesWorkspaceHandoffScope\(handoffScope, menuUserId, activeManuscriptId, hasOpenDocument\)/);
+  assert.match(app, /matchesWorkspaceHandoffScope\(handoffScope, menuUserId, activeManuscriptId, activeDesktopTabId, hasOpenDocument\)/);
   assert.match(app, /const ojsAssignment = handoffMatches \? storedOjsAssignment : null/);
   assert.match(app, /const ojsContributors = handoffMatches \? storedOjsContributors : \[\]/);
   assert.match(app, /if \(reviewMode\) return <ReviewPortal key=\{menuUserId\} \/>/);
