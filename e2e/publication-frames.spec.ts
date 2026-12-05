@@ -1,23 +1,56 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+// Keep asynchronous Vite imports strongly reachable in the page realm until
+// completion. Poll a serializable status instead of awaiting the module-load
+// promise across the DevTools protocol (Chromium can collect that promise).
+async function initializeFrameFixture(page: Page, kind: 'image' | 'chart') {
+  await page.evaluate((kind) => {
+    const host = window as Window & { __omiFrameFixture?: {
+      status: 'pending' | 'done' | 'failed'; error?: string; task?: Promise<void>;
+    } };
+    const fixture: NonNullable<typeof host.__omiFrameFixture> = { status: 'pending' };
+    host.__omiFrameFixture = fixture;
+    fixture.task = (async () => {
+      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+      const { createImageBlock, createChartBlock } = await import('/src/model/visualBlocks.ts');
+      const manuscript = useStudioStore.getState().manuscript;
+      if (kind === 'image') {
+        useStudioStore.getState().loadManuscript({ ...manuscript, title: 'Frame publication',
+          sections: [{ id: 'frame-source', title: 'Source', blocks: [
+            { id: 'original-paragraph', type: 'paragraph', content: 'Original structured manuscript text.' },
+            createImageBlock({ src: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 150"><rect width="200" height="150" fill="#ddbb88"/><circle cx="100" cy="75" r="45" fill="#739883"/></svg>'), mediaType: 'image/svg+xml', alt: 'Geometric test graphic' }, 'frame-graphic'),
+          ] }],
+        });
+      } else {
+        useStudioStore.getState().loadManuscript({ ...manuscript, title: 'Chart publication',
+          sections: [{ id: 'charts', title: '', blocks: [createChartBlock([['Year', 'Count'], ['2026', '14'], ['2027', '17']], {}, 'chart-source')] }],
+        });
+      }
+      fixture.status = 'done';
+    })().catch(error => {
+      fixture.error = String(error);
+      fixture.status = 'failed';
+    });
+  }, kind);
+  try {
+    await expect.poll(() => page.evaluate(() => {
+      const fixture = (window as Window & { __omiFrameFixture?: { status: string; error?: string } }).__omiFrameFixture;
+      if (fixture?.status === 'failed') throw new Error(fixture.error);
+      return fixture?.status;
+    }), { timeout: 20_000, message: 'Frame fixture initialization must complete' }).toBe('done');
+  } finally {
+    await page.evaluate(() => { delete (window as Window & { __omiFrameFixture?: unknown }).__omiFrameFixture; });
+  }
+}
 
 test('frame stories link, split and reflow with shared/local styles, shapes, graphics and mobile preview', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createImageBlock } = await import('/src/model/visualBlocks.ts');
-    const manuscript = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...manuscript, title: 'Frame publication',
-      sections: [{ id: 'frame-source', title: 'Source', blocks: [
-        { id: 'original-paragraph', type: 'paragraph', content: 'Original structured manuscript text.' },
-        createImageBlock({ src: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 150"><rect width="200" height="150" fill="#ddbb88"/><circle cx="100" cy="75" r="45" fill="#739883"/></svg>'), mediaType: 'image/svg+xml', alt: 'Geometric test graphic' }, 'frame-graphic'),
-      ] }],
-    });
-  });
+  await initializeFrameFixture(page, 'image');
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
@@ -129,12 +162,7 @@ test('graphic frame exports retain the rendered vector chart and printable page 
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createChartBlock } = await import('/src/model/visualBlocks.ts');
-    const manuscript = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...manuscript, title: 'Chart publication', sections: [{ id: 'charts', title: '', blocks: [createChartBlock([['Year', 'Count'], ['2026', '14'], ['2027', '17']], {}, 'chart-source')] }] });
-  });
+  await initializeFrameFixture(page, 'chart');
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
