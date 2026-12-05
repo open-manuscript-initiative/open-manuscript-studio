@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY } from '../src/components/publicationWorkspaceLayout.ts';
 import { collectPublicationResources } from '../src/model/publicationResources.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
@@ -1114,4 +1115,37 @@ test('DTP-12 resource inventory finds nested and disabled matter assets and stor
   assert.equal(inventory.links[0]?.locations.length, 2);
   assert.deepEqual(manuscript, before);
   assert.equal(publicationPanelAvailable('resources', true), false);
+});
+
+
+test('DTP-14 presets preserve every stable tool identity and a separate custom layout', () => {
+  const values = new Map<string,string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  const initial = defaultPublicationWorkspacePreferences();
+  assert.deepEqual(readPublicationWorkspacePreferences(storage), initial);
+  for (const preset of publicationWorkspacePresets) {
+    const arrangement = activePublicationArrangement({ ...initial, preset });
+    assert.deepEqual([...arrangement.groupOrder].sort(), [...publicationToolGroups].sort());
+    for (const group of publicationToolGroups) assert.deepEqual([...arrangement.toolOrder[group]].sort(), [...publicationTools[group]].sort());
+  }
+  assert.equal(activePublicationArrangement({ ...initial, preset: 'press' }).groupOrder[0], 'delivery');
+  assert.equal(activePublicationArrangement({ ...initial, preset: 'graphics' }).toolOrder.layout[0], 'frames');
+  const custom = normalizePublicationArrangement({ groupOrder: ['delivery', 'invalid', 'delivery'], toolOrder: { text: ['typography', 'invalid', 'typography'] }, dockSide: 'left' });
+  assert.equal(custom.groupOrder[0], 'delivery');
+  assert.equal(custom.toolOrder.text[0], 'typography');
+  assert.equal(custom.dockSide, 'left');
+  const prefs = { preset: 'custom' as const, custom };
+  savePublicationWorkspacePreferences(prefs, storage);
+  assert.deepEqual(readPublicationWorkspacePreferences(storage), prefs);
+  assert.equal(activePublicationArrangement({ ...prefs, preset: 'layout' }).dockSide, 'right');
+  assert.deepEqual(activePublicationArrangement(prefs), custom);
+  assert.deepEqual(moveWorkspaceItem(['a', 'b', 'c'], 'c', 'a'), ['c', 'a', 'b']);
+  assert.deepEqual(moveWorkspaceItem(['a', 'b', 'c'], 'a', 'c'), ['b', 'c', 'a']);
+  assert.deepEqual(moveWorkspaceItem(['a', 'b'], 'x', 'a'), ['a', 'b']);
+  values.set(PUBLICATION_ARRANGEMENT_KEY, '{"version":99}');
+  assert.deepEqual(readPublicationWorkspacePreferences(storage), initial);
+  const unavailable = { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('denied'); } };
+  assert.deepEqual(readPublicationWorkspacePreferences(unavailable), initial);
+  assert.doesNotThrow(() => savePublicationWorkspacePreferences(prefs, unavailable));
+  assert.equal(publicationPanelAvailable('workspace', true), false);
 });
