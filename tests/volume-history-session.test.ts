@@ -154,3 +154,18 @@ test('mounted native history cannot be hidden by a stale empty editor state', ()
   assert.equal(s.register({ readState: () => empty, dispatch: () => {}, usable: () => true }, edited), false);
   assert.equal(s.valid, false);
 });
+
+test('external initialization before the first history event establishes a clean baseline', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.owner.dispatch(a.owner.readState().tr.insertText('Initial', 1).setMeta('addToHistory', false));
+  assert.equal(s.valid, true);
+  assert.equal(s.canExecute('undo'), false);
+  a.edit('A'); b.edit('B');
+  assert.equal(s.execute('undo'), true);
+  assert.equal(b.text(), '');
+  assert.equal(s.execute('undo'), true);
+  assert.equal(a.text(), 'Initial');
+  a.owner.dispatch(a.owner.readState().tr.insertText('X', 1).setMeta('addToHistory', false));
+  assert.equal(s.valid, false);
+  assert.equal(s.invalidationReason, 'native-observation:ambiguous');
+});

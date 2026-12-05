@@ -21,15 +21,20 @@ export function createVolumeHistorySession() {
   // prototype limit, not a proof for arbitrary history configurations.
   const maxTrackedNativeDepth = 50;
   let valid = true;
+  let invalidationReason: string | null = null;
+  let hasEvents = false;
   let executing = false;
   let expected: { owner: VolumeHistoryOwner; before: EditorState; transaction: Transaction; observed: EditorState | null } | null = null;
-  function invalidate() { valid = false; journal.reset(); owners.clear(); }
+  function invalidate(reason: string) {
+    if (valid) invalidationReason = reason;
+    valid = false; journal.reset(); owners.clear();
+  }
   function target(kind: 'undo' | 'redo'): VolumeHistoryOwner | null {
     if (!valid || executing) return null;
     try {
       return journal.peek(kind, candidate => owners.has(candidate) && candidate.usable()
         ? undoDepth(candidate.readState()) : null);
-    } catch { invalidate(); return null; }
+    } catch { invalidate('target-read-failed'); return null; }
   }
   function executeDetailed(kind: 'undo' | 'redo'): VolumeHistoryCommandResult {
     const owner = target(kind);
@@ -44,17 +49,17 @@ export function createVolumeHistorySession() {
         owner.dispatch(transaction);
       });
       if (!changed || !dispatched || !valid || !owners.has(owner) || !owner.usable()) {
-        invalidate(); return dispatched ? 'uncertain' : 'blocked';
+        invalidate('native-dispatch-not-confirmed'); return dispatched ? 'uncertain' : 'blocked';
       }
       const after = owner.readState();
       const confirmation = expected as { observed: EditorState | null } | null;
       if (confirmation?.observed !== after || redoDepth(after) !== redoDepth(before) + (kind === 'undo' ? 1 : -1)
         || !journal.commit(kind, owner, undoDepth(after))) {
-        invalidate(); return 'uncertain';
+        invalidate('native-depth-or-state-mismatch'); return 'uncertain';
       }
       return 'applied';
     } catch {
-      invalidate();
+      invalidate('native-command-exception');
       return dispatched ? 'uncertain' : 'blocked';
     } finally { expected = null; executing = false; }
   }
@@ -69,36 +74,50 @@ export function createVolumeHistorySession() {
     register(owner: VolumeHistoryOwner, mountedState?: EditorState) {
       if (!valid || owners.has(owner)) return false;
       const state = mountedState ?? owner.readState();
-      if (undoDepth(state) || redoDepth(state)) { invalidate(); return false; }
-      if (!journal.register(owner, 0)) { invalidate(); return false; }
+      if (undoDepth(state) || redoDepth(state)) { invalidate('registered-with-existing-history'); return false; }
+      if (!journal.register(owner, 0)) { invalidate('duplicate-journal-owner'); return false; }
       owners.add(owner); return true;
     },
-    unregister(owner: VolumeHistoryOwner) {
-      if (owners.delete(owner)) invalidate();
+    unregister(owner: VolumeHistoryOwner, reason = 'owner-removed') {
+      if (!owners.delete(owner)) return;
+      if (hasEvents || executing) { invalidate(reason); return; }
+      // Before the first native event there is no chronology to lose.
+      journal.reset();
+      for (const remaining of owners) {
+        if (undoDepth(remaining.readState()) || redoDepth(remaining.readState()) || !journal.register(remaining, 0)) {
+          invalidate(reason); return;
+        }
+      }
     },
     observe(owner: VolumeHistoryOwner, before: EditorState, after: EditorState, transactions: readonly Transaction[]) {
       if (!valid || !owners.has(owner)) return;
       if (executing) {
         if (!expected || expected.owner !== owner || expected.before !== before || expected.observed
           || !isRootHistoryBatch(transactions) || transactions[0] !== expected.transaction
-          || transactions.slice(1).some(tr => tr.docChanged && tr.getMeta('addToHistory') === false)) { invalidate(); return; }
+          || transactions.slice(1).some(tr => tr.docChanged && tr.getMeta('addToHistory') === false)) { invalidate('unexpected-native-dispatch-batch'); return; }
         expected.observed = after;
         return;
       }
       const kind = observeNativeHistory(before, after, transactions);
       if (kind === 'none') return;
+      if (!hasEvents && !undoDepth(before) && !redoDepth(before) && !undoDepth(after) && !redoDepth(after)
+        && isRootHistoryBatch(transactions) && transactions[0]?.getMeta('addToHistory') === false) return;
       const depth = undoDepth(after);
-      if (depth >= maxTrackedNativeDepth) { invalidate(); return; }
+      if (depth >= maxTrackedNativeDepth) { invalidate('native-depth-limit'); return; }
       if (kind === 'group-candidate') {
         // A group spanning another owner's edit cannot be globally ordered.
-        if (!journal.extendLatest(owner, depth)) invalidate();
+        if (!journal.extendLatest(owner, depth)) invalidate('cross-owner-native-group');
         return;
       }
-      if (kind !== 'event' || !journal.record(owner, depth, true)) invalidate();
+      if (kind !== 'event' || !journal.record(owner, depth, true)) {
+        invalidate('native-observation:' + kind); return;
+      }
+      hasEvents = true;
     },
     execute(kind: 'undo' | 'redo'): boolean {
       return executeDetailed(kind) === 'applied';
     },
     get valid() { return valid; },
+    get invalidationReason() { return invalidationReason; },
   };
 }
