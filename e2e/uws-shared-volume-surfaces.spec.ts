@@ -8,6 +8,7 @@ test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXEC
 async function prepare(page: Page, count = 2, layout = false, facing = false) {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
   await page.evaluate(async ({ count, layout, facing }) => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
@@ -178,4 +179,50 @@ test('removing a contribution releases the shared plan and keeps the remaining c
   await close(page);
   await expect(page.locator('.omi-study-editor[data-study-id="volume-1"] .omi-continuous-tiptap-editor > p')).toHaveText('Paragraph 1 REMAINING');
   expect(errors).toEqual([]);
+});
+
+test('volume commands remain opt-in and ordinary local history stays isolated', async ({ page }) => {
+  await prepare(page);
+  const a = page.locator('.omi-study-editor[data-study-id="volume-0"] .omi-continuous-tiptap-editor > p');
+  const b = page.locator('.omi-study-editor[data-study-id="volume-1"] .omi-continuous-tiptap-editor > p');
+  const controls = page.locator('.focus-history-controls:visible');
+  await a.click(); await page.keyboard.press('End'); await page.keyboard.type(' FIRST');
+  await b.click(); await page.keyboard.press('End'); await page.keyboard.type(' SECOND');
+  await expect(page.locator('[data-volume-history-command]')).toHaveCount(0);
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(a).toHaveText('Paragraph 0 FIRST');
+  await expect(b).toHaveText('Paragraph 1');
+  await controls.getByRole('button', { name: 'Redo (Ctrl+Y / Ctrl+Shift+Z)', exact: true }).click();
+  await expect(b).toHaveText('Paragraph 1 SECOND');
+});
+
+test('experimental controls cannot dispatch when the volume is only partly resident', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('omi.experimental.volumeHistory', 'true'));
+  await holdDeferredStudyObservers(page);
+  await prepare(page, 8);
+  await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(1);
+  const paragraph = page.locator('.omi-study-editor[data-study-id="volume-0"] .omi-continuous-tiptap-editor > p');
+  await paragraph.click(); await page.keyboard.press('End'); await page.keyboard.type(' PARTIAL');
+  const controls = page.locator('.focus-history-controls:visible');
+  await expect(controls.locator('[data-volume-history-command="undo"]')).toBeDisabled();
+  await expect(controls.locator('[data-volume-history-command="redo"]')).toBeDisabled();
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(paragraph).toHaveText('Paragraph 0');
+});
+
+test('experimental controls disappear when opening an independent study', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('omi.experimental.volumeHistory', 'true'));
+  await prepare(page);
+  const paragraph = page.locator('.omi-study-editor[data-study-id="volume-0"] .omi-continuous-tiptap-editor > p');
+  await paragraph.click();
+  const controls = page.locator('.focus-history-controls:visible');
+  await expect(controls.locator('[data-volume-history-command="undo"]')).toBeVisible();
+  await page.evaluate(async () => {
+    const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
+    createAndOpenBlankOmiDocument({ kind: 'study', locale: 'en', title: 'Independent history scope' });
+  });
+  const independent = page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor:visible').first();
+  await expect(independent).toBeVisible();
+  await independent.click();
+  await expect(controls.locator('[data-volume-history-command]')).toHaveCount(0);
 });

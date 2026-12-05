@@ -1,0 +1,3 @@
+# UWS-19M — Browser regression gates (part 1)
+
+Adds three Playwright cases to the existing shared-volume suite: default-off controls with isolated native undo/redo, disabled explicit volume commands for partially resident volumes, and removal of experimental controls on transition to a separate study. Adds an explicit editor readiness guard to fixture initialization. These are negative-path and compatibility gates, not proof of successful global command dispatch. Positive cross-owner dispatch, canonical persistence and DTP round-trip verification remain necessary before default activation. Tests have not been executed in this session; cumulative CI is required.
