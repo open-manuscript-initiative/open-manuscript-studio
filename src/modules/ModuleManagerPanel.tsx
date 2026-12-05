@@ -48,6 +48,8 @@ interface ModuleManagerPanelProps {
   presentation?: 'page' | 'dock';
   selectedModuleId?: StudioModuleId | null;
   onSelectModule?: (id: StudioModuleId) => void;
+  moduleOrder?: StudioModuleId[];
+  onModuleOrderChange?: (order: StudioModuleId[]) => void;
 }
 
 export function ModuleManagerPanel({ workspaceId = 'default', ...props }: ModuleManagerPanelProps) {
@@ -58,7 +60,7 @@ export function ModuleManagerPanel({ workspaceId = 'default', ...props }: Module
 }
 
 function ModuleManagerContent({
-  userId, workspaceId, presentation = 'page', selectedModuleId, onSelectModule,
+  userId, workspaceId, presentation = 'page', selectedModuleId, onSelectModule, moduleOrder, onModuleOrderChange,
 }: ModuleManagerPanelProps & { userId: string; workspaceId: string }) {
   const { locale, t } = useTranslation();
   const dock = presentation === 'dock';
@@ -132,7 +134,7 @@ function ModuleManagerContent({
   );
 
   const dockModules = dock && policyLoaded && !policyError
-    ? resolveResearchDockModules(modules, installationPolicy, preferences, dockOrder) : [];
+    ? resolveResearchDockModules(modules, installationPolicy, preferences, moduleOrder ?? dockOrder) : [];
   const selected = dockModules.find(module => module.id === selectedModuleId) ?? dockModules[0];
   const visibleModules = dock ? dockModules.filter(module => module.id === selected?.id) : activeModules;
   const selectedIndex = dockModules.findIndex(module => module.id === selected?.id);
@@ -142,11 +144,13 @@ function ModuleManagerContent({
     if (!selected) return;
     const ids = moveResearchDockModule(dockModules.map(module => module.id), selected.id, delta);
     // Persist presentation order only; never send it as activation policy.
-    const next = readWorkspacePreferences(userId);
-    next.modes.manuscript.researchModuleOrder = ids;
-    saveWorkspacePreferences(userId, next);
-    setDockOrder(ids);
-    onSelectModule?.(selected.id);
+    if (onModuleOrderChange) onModuleOrderChange(ids);
+    else {
+      const next = readWorkspacePreferences(userId);
+      next.modes.manuscript.researchModuleOrder = ids;
+      saveWorkspacePreferences(userId, next);
+      setDockOrder(ids);
+    }
   };
 
   return (

@@ -19,6 +19,8 @@ export interface WorkspaceViewPreferences {
   /** Ordering hints, NOT an activation/installation/authorization decision.
    * Server-owned module policy remains authoritative. */
   researchModuleOrder: StudioModuleId[];
+  selectedResearchModuleId: StudioModuleId | null;
+  proofreadingTool: 'overview' | 'changes' | 'comments' | 'language' | 'history' | 'validation';
 }
 export interface WorkspacePreferences {
   version: 1;
@@ -46,7 +48,7 @@ function moduleOrder(value: unknown): StudioModuleId[] {
 function defaultMode(mode: WorkspaceId): WorkspaceViewPreferences {
   const panelOrder: WorkspacePanelId[] = [...workspaceRegistry[mode].dockPanels];
   return { dockWidth: normalizePublicationDockWidth(undefined), dockSide: 'right',
-    panelOrder, visiblePanels: [...panelOrder], activePanel: panelOrder[0] ?? null, researchModuleOrder: [] };
+    panelOrder, visiblePanels: [...panelOrder], activePanel: panelOrder[0] ?? null, researchModuleOrder: [], selectedResearchModuleId: null, proofreadingTool: 'overview' };
 }
 export function defaultWorkspacePreferences(): WorkspacePreferences {
   return { version: 1, activeWorkspace: 'manuscript',
@@ -70,6 +72,10 @@ function normalizeMode(mode: WorkspaceId, raw: unknown, fallback: WorkspaceViewP
       ? requested as WorkspacePanelId : panelOrder.find(id => visiblePanels.includes(id)) ?? null,
     researchModuleOrder: mode === 'manuscript'
       ? moduleOrder(source.researchModuleOrder ?? fallback.researchModuleOrder) : [],
+    selectedResearchModuleId: mode === 'manuscript'
+      ? moduleOrder([source.selectedResearchModuleId === undefined ? fallback.selectedResearchModuleId : source.selectedResearchModuleId])[0] ?? null : null,
+    proofreadingTool: mode === 'proofreading' && ['overview', 'changes', 'comments', 'language', 'history', 'validation'].includes(String(source.proofreadingTool))
+      ? source.proofreadingTool as WorkspaceViewPreferences['proofreadingTool'] : 'overview',
   };
 }
 
@@ -110,8 +116,8 @@ export function readWorkspacePreferences(userId: string, storage = browserStorag
   } catch { return fallback; }
 }
 
-/** Explicit future opt-in only. No UI invokes this in UWS-01. Refuse to
- * overwrite a future-version envelope; do not touch legacy keys. */
+/** Explicit presentation changes only. Refuse to overwrite a future-version
+ * envelope; do not touch legacy keys. */
 export function saveWorkspacePreferences(userId: string, preferences: WorkspacePreferences, storage = browserStorage()): boolean {
   if (!storage) return false;
   try {

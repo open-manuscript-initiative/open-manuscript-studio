@@ -1,4 +1,5 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
+import type { WorkspacePreferences, WorkspaceViewPreferences } from './preferences';
 
 interface AuthoringWorkspaceState {
   outlineOpen: boolean;
@@ -14,6 +15,9 @@ interface AuthoringWorkspaceState {
   proofreadingValidationAvailable: boolean;
   selectedResearchModule: string | null;
   selectResearchModule: (id: string) => void;
+  preferences: WorkspacePreferences;
+  updateView: (mode: 'manuscript' | 'proofreading', patch: Partial<WorkspaceViewPreferences>) => void;
+  resetView: (mode: 'manuscript' | 'proofreading') => void;
 }
 export const AuthoringWorkspaceContext = createContext<AuthoringWorkspaceState | null>(null);
 

@@ -19,8 +19,9 @@ class ResearchDockBoundary extends Component<{ locale: string; children: ReactNo
   }
 }
 
-export function ResearchDock({ selectedModuleId, onSelectModule, onClose }: {
+export function ResearchDock({ selectedModuleId, onSelectModule, onClose, dockSettings, moduleOrder, onModuleOrderChange }: {
   selectedModuleId: string | null; onSelectModule: (id: string) => void; onClose: () => void;
+  dockSettings?: ReactNode; moduleOrder?: string[]; onModuleOrderChange?: (order: string[]) => void;
 }) {
   const { locale, t } = useTranslation();
   const copy = getModuleShellCopy(locale);
@@ -29,10 +30,12 @@ export function ResearchDock({ selectedModuleId, onSelectModule, onClose }: {
     <header><h2><Boxes size={17} aria-hidden="true" />{copy.navigation}</h2>
       <button type="button" aria-label={close} title={close} onClick={onClose}><X size={18} aria-hidden="true" /></button>
     </header>
+    {dockSettings}
     <div className="omi-research-dock-content">
       <ResearchDockBoundary locale={locale}>
         <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-          <LazyModuleManagerPanel presentation="dock" selectedModuleId={selectedModuleId} onSelectModule={onSelectModule} />
+          <LazyModuleManagerPanel presentation="dock" selectedModuleId={selectedModuleId} onSelectModule={onSelectModule}
+            moduleOrder={moduleOrder} onModuleOrderChange={onModuleOrderChange} />
         </Suspense>
       </ResearchDockBoundary>
     </div>

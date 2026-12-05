@@ -5,9 +5,9 @@ import { PublicationStyleEditor } from './PublicationStyleEditor';
 
 /** Preserve the established desktop module-loading path. Mobile selects
  * the isolated reader before mounting any editable publication workspace. */
-export function PublicationWorkspaceEntry() {
+export function PublicationWorkspaceEntry({ workspaceStorage }: { workspaceStorage?: Pick<Storage, 'getItem' | 'setItem'> } = {}) {
   const id = useStudioStore(state => state.manuscript.id);
   const mobile = useMobilePublicationPresentation();
   if (mobile) return <MobilePublicationPresentation key={id} />;
-  return <PublicationStyleEditor />;
+  return <PublicationStyleEditor workspaceStorage={workspaceStorage} />;
 }

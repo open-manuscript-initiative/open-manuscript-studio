@@ -129,9 +129,9 @@ test('missing, corrupt, restricted and newer-version storage are safe', () => {
   assert.equal(saveWorkspacePreferences('a/b', defaultWorkspacePreferences(), null), false);
 });
 
-test('UWS-01 has no production mounting or document-state migration', () => {
-  for (const path of ['src/App.tsx', 'src/components/Header.tsx', 'src/components/EditorPane.tsx',
-    'src/components/StudioMenu.tsx', 'src/components/PublicationStyleEditor.tsx', 'src/app/useStudioStore.ts']) {
-    assert.doesNotMatch(source(path), /(?:from\s+|import\()['"][^'"]*workspace\/(?:registry|preferences)['"]/);
-  }
+test('workspace preferences are presentation only, never persisted into the canonical document store', () => {
+  assert.doesNotMatch(source('src/app/useStudioStore.ts'), /workspace\/(?:registry|preferences|publicationPreferenceStorage)/);
+  assert.doesNotMatch(source('src/workspace/preferences.ts'), /useStudioStore|loadManuscript|checkpoint\(/);
+  assert.doesNotMatch(source('src/components/AppLayout.tsx'), /loadManuscript\(|checkpoint\(/);
+  assert.match(source('src/components/StudioMenu.tsx'), /legacyMenuCategories/);
 });

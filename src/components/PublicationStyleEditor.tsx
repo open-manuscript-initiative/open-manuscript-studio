@@ -221,7 +221,7 @@ function copyFor(locale: string) {
   };
 }
 
-export function PublicationStyleEditor() {
+export function PublicationStyleEditor({ workspaceStorage }: { workspaceStorage?: Pick<Storage, 'getItem' | 'setItem'> } = {}) {
   const id = useStudioStore((state) => state.manuscript.id);
   return <PublicationStyleEditorWorkspace key={id} />;
 }
@@ -343,13 +343,13 @@ function PublicationStyleEditorWorkspace() {
     if (document.fullscreenElement === editorRoot.current) void document.exitFullscreen().catch(() => undefined);
   };
   const [thumbnailsTarget, setThumbnailsTarget] = useState<HTMLDivElement | null>(null);
-  const [workspacePreferences, setWorkspacePreferences] = useState(readPublicationWorkspacePreferences);
+  const [workspacePreferences, setWorkspacePreferences] = useState(() => readPublicationWorkspacePreferences(workspaceStorage));
   const [shortcuts, setShortcuts] = useState(readPublicationShortcuts);
   useEffect(() => { savePublicationShortcuts(shortcuts); }, [shortcuts]);
   const workspaceArrangement = useMemo(() => activePublicationArrangement(workspacePreferences), [workspacePreferences]);
-  useEffect(() => { savePublicationWorkspacePreferences(workspacePreferences); }, [workspacePreferences]);
-  const [sidebarWidth, setSidebarWidth] = useState(() => readPublicationDockWidth());
-  useEffect(() => { savePublicationDockWidth(sidebarWidth); }, [sidebarWidth]);
+  useEffect(() => { savePublicationWorkspacePreferences(workspacePreferences, workspaceStorage); }, [workspacePreferences, workspaceStorage]);
+  const [sidebarWidth, setSidebarWidth] = useState(() => readPublicationDockWidth(workspaceStorage));
+  useEffect(() => { savePublicationDockWidth(sidebarWidth, workspaceStorage); }, [sidebarWidth, workspaceStorage]);
   const resizingSidebar = useRef(false);
   const minSidebarWidth = PUBLICATION_DOCK_WIDTH.min;
   const maxSidebarWidth = PUBLICATION_DOCK_WIDTH.max;

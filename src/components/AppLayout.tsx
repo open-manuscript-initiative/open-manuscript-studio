@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { defaultWorkspacePreferences, normalizeWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences, type WorkspacePreferences, type WorkspaceViewPreferences } from '../workspace/preferences';
 import { AuthoringWorkspaceContext } from '../workspace/authoringWorkspaceContext';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
 import { useStudioStore } from '../app/useStudioStore';
@@ -57,15 +58,28 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
     },
   } : null;
   const researchAvailable = Boolean(user && isWorkflowTaskVisible(role.role, 'modules'));
-  const [researchSelection, setResearchSelection] = useState<{ userId: string; id: string } | null>(null);
-  const selectedResearchModule = researchSelection?.userId === user?.id ? researchSelection?.id ?? null : null;
+  const preferenceUserId = user?.id;
+  const storedPreferences = useMemo(() => preferenceUserId ? readWorkspacePreferences(preferenceUserId) : defaultWorkspacePreferences(), [preferenceUserId]);
+  const [localPreferences, setLocalPreferences] = useState<{ userId: string; value: WorkspacePreferences } | null>(null);
+  const preferences = localPreferences && localPreferences.userId === preferenceUserId ? localPreferences.value : storedPreferences;
+  const updateView = (mode: 'manuscript' | 'proofreading', patch: Partial<WorkspaceViewPreferences>) => {
+    if (!preferenceUserId) return;
+    const next = normalizeWorkspacePreferences({ ...preferences, modes: {
+      ...preferences.modes, [mode]: { ...preferences.modes[mode], ...patch },
+    } });
+    saveWorkspacePreferences(preferenceUserId, next);
+    setLocalPreferences({ userId: preferenceUserId, value: next });
+  };
+  const resetView = (mode: 'manuscript' | 'proofreading') => updateView(mode, defaultWorkspacePreferences().modes[mode]);
+  const selectedResearchModule = preferences.modes.manuscript.selectedResearchModuleId;
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
       publicationActive, publicationAvailable, closePublication,
       openPublication: () => { if (publicationAvailable && !menuOpen) setPublicationKey(scopeKey); },
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),
       proofreadingValidationAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'validation')),
-      selectedResearchModule, selectResearchModule: id => { if (user) setResearchSelection({ userId: user.id, id }); } }}>
+      preferences, updateView, resetView,
+      selectedResearchModule, selectResearchModule: id => updateView('manuscript', { selectedResearchModuleId: id }) }}>
     <WorkspaceMenuNavigationContext.Provider value={menuNavigation}>
     <div className="app-layout">
       <CrossSectionClipboardController />

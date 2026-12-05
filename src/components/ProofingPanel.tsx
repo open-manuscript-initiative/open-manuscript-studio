@@ -9,7 +9,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
 import { useStudioStore } from '../app/useStudioStore';
 import { workspaceRegions } from '../workspace/regions';
@@ -28,7 +28,10 @@ import './ProofingPanel.css';
 const LazyHistoryPanel = lazy(() => import('./HistoryPanel').then(module => ({ default: module.HistoryPanel })));
 const LazyValidationPanel = lazy(() => import('./ValidationPanel').then(module => ({ default: module.ValidationPanel })));
 
-export function ProofingPanel({ onClose, workspace }: { onClose: () => void; workspace?: ProofreadingWorkspaceOptions }) {
+export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, onSelectTool }: {
+  onClose: () => void; workspace?: ProofreadingWorkspaceOptions; dockSettings?: ReactNode;
+  selectedTool?: ProofreadingTab; onSelectTool?: (tool: ProofreadingTab) => void;
+}) {
   const { locale, t } = useTranslation();
   const copy = proofingCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
@@ -43,7 +46,7 @@ export function ProofingPanel({ onClose, workspace }: { onClose: () => void; wor
   const addComment = useStudioStore((state) => state.addProofingComment);
   const resolveComment = useStudioStore((state) => state.setProofingCommentResolved);
   const [requestedTab, setRequestedTab] = useState<ProofreadingTab>('overview');
-  const currentTab = resolveProofreadingTab(requestedTab, workspace);
+  const currentTab = resolveProofreadingTab(selectedTool ?? requestedTab, workspace);
   const showChanges = currentTab === 'overview' || currentTab === 'changes';
   const showComments = currentTab === 'overview' || currentTab === 'comments';
   const tabLabels: Record<ProofreadingTab, string> = {
@@ -111,10 +114,11 @@ export function ProofingPanel({ onClose, workspace }: { onClose: () => void; wor
         </button>
       </header>
 
+      {dockSettings}
       {workspace ? <nav className="proofing-panel__tools" aria-label={copy.review}>
         {proofreadingTabs(workspace).map(tab => (
           <button key={tab} type="button" aria-pressed={currentTab === tab} data-proofreading-tool={tab}
-            onClick={() => setRequestedTab(tab)}>
+            onClick={() => { if (onSelectTool) onSelectTool(tab); else setRequestedTab(tab); }}>
             {tabLabels[tab]}
             {tab === 'changes' ? <span aria-hidden="true">{pending.length}</span> : null}
             {tab === 'comments' ? <span aria-hidden="true">{activeComments.length}</span> : null}

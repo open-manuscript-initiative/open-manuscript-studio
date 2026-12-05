@@ -134,8 +134,8 @@ test('live publication editor opens as its own full-screen menu workspace', () =
 });
 
 test('Studio navigation collapses without leaving the active workspace and Home is explicit', () => {
-  assert.match(studioMenu, /const \[navigationOpen, setNavigationOpen\] = useState\(true\)/);
-  assert.match(studioMenu, /useState<StudioMenuView \| null>\(null\)/);
+  assert.match(studioMenu, /const \[navigationOpen, setNavigationOpen\] = useState\(!directOpen\)/);
+  assert.match(studioMenu, /useState<StudioMenuView \| null>\(initialView \?\? null\)/);
   assert.match(studioMenu, /externalContentActive = false/);
   assert.match(studioMenu, /const hasActiveContent = activeView !== null \|\| externalContentActive/);
   assert.match(studioMenu, /studio-menu-drawer--navigation-only/);

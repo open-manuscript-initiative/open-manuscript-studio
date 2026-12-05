@@ -14,11 +14,11 @@
     grid-template-areas: "inspector canvas";
   }
   .omi-authoring-workspace:is(.focus-workspace--proofing, .focus-workspace--research) {
-    grid-template-columns: minmax(0, 1fr) clamp(17rem, 23vw, 23rem);
+    grid-template-columns: minmax(0, 1fr) min(var(--omi-authoring-dock-width, 260px), 42vw);
     grid-template-areas: "canvas dock";
   }
   .omi-authoring-workspace.focus-workspace--outline:is(.focus-workspace--proofing, .focus-workspace--research) {
-    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) clamp(17rem, 23vw, 23rem);
+    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) min(var(--omi-authoring-dock-width, 260px), 42vw);
     grid-template-areas: "inspector canvas dock";
   }
   .omi-authoring-workspace > [data-studio-workspace-region="canvas"] {
@@ -39,4 +39,25 @@
     border-color: var(--omi-border, var(--omi-academic-line));
     background: var(--omi-surface, var(--omi-academic-paper));
   }
+}
+
+/* Geometry is a local presentation preference. Constrain it on smaller
+ * desktops so the central editor always retains usable width. */
+@media (min-width: 1151px) {
+  .omi-authoring-workspace[data-authoring-dock-side="left"]:is(.focus-workspace--proofing, .focus-workspace--research) {
+    grid-template-columns: min(var(--omi-authoring-dock-width, 260px), 42vw) minmax(0, 1fr);
+    grid-template-areas: "dock canvas";
+  }
+  .omi-authoring-workspace[data-authoring-dock-side="left"].focus-workspace--outline:is(.focus-workspace--proofing, .focus-workspace--research) {
+    grid-template-columns: min(var(--omi-authoring-dock-width, 260px), 32vw) clamp(14rem, 19vw, 19rem) minmax(0, 1fr);
+    grid-template-areas: "dock inspector canvas";
+  }
+}
+.omi-authoring-workspace .omi-workspace-dock-settings { flex: 0 0 auto; padding: .35rem .5rem; border-block-end: 1px solid var(--omi-border, var(--omi-academic-line)); font-size: .75rem; }
+.omi-workspace-dock-settings summary { cursor: pointer; }
+.omi-workspace-dock-settings label { display: grid; gap: .25rem; margin-block: .4rem; }
+.omi-workspace-dock-settings input, .omi-workspace-dock-settings select { min-width: 0; width: 100%; }
+.omi-workspace-dock-settings button { font: inherit; max-width: 100%; }
+@media (max-width: 1150px) {
+  .omi-workspace-dock-settings [data-wide-dock-setting] { display: none; }
 }
