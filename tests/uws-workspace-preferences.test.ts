@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyNamedWorkspaceLayout, deleteNamedWorkspaceLayout, saveNamedWorkspaceLayout, normalizeWorkspacePreferences, defaultWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences } from '../src/workspace/preferences';
 import { addNamedPublicationLayout, deleteNamedPublicationLayout, readNamedPublicationLayouts, writeNamedPublicationLayouts, NAMED_PUBLICATION_LAYOUTS_KEY } from '../src/workspace/namedPublicationLayouts';
-import { visiblePublicationGroups, visiblePublicationRibbonTool, activePublicationArrangement, normalizePublicationArrangement, defaultPublicationWorkspacePreferences } from '../src/components/publicationWorkspaceLayout';
+import { visiblePublicationGroups, visiblePublicationRibbonTool, activePublicationArrangement, normalizePublicationArrangement, defaultPublicationWorkspacePreferences, PUBLICATION_WORKSPACE_STORAGE_KEY, PUBLICATION_ARRANGEMENT_KEY, readPublicationDockWidth, savePublicationDockWidth, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences } from '../src/components/publicationWorkspaceLayout';
 import { publicationPreferenceStorage } from '../src/workspace/publicationPreferenceStorage';
-import { PUBLICATION_WORKSPACE_STORAGE_KEY, PUBLICATION_ARRANGEMENT_KEY, readPublicationDockWidth, savePublicationDockWidth, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences } from '../src/components/publicationWorkspaceLayout';
 
 function memoryStorage() {
   const data = new Map<string, string>();
