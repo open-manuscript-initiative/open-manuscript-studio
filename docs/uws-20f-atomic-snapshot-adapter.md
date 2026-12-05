@@ -1,0 +1,3 @@
+# UWS-20F/4 — Detached atomic snapshot reference adapter
+
+Stages independent immutable editor states before publishing one complete snapshot. A rejected or appended transaction blocks publication. Groups detached snapshot undo and redo into one event, and clears redo after a new edit. Three tests cover success, rejected second member and branching. This is intentionally a reference adapter, not a second production document store. Only detached, exclusively owned states with pure plugins are permitted. Live editor reconciliation, persistence and existing native history integration remain unresolved; no UI activation. CI pending.
