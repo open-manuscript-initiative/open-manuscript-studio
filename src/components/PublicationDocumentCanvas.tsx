@@ -17,6 +17,7 @@ import type { JSONContent } from '@tiptap/core';
 import { createTextProjectionCache, editorMemoryPool } from '../model/derivedMemoryCache';
 import { FileCode2, FileText } from 'lucide-react';
 import {
+  memo,
   useEffect,
   useCallback,
   useContext,
@@ -170,7 +171,7 @@ interface PublicationCanvasCopy {
   empty: string;
 }
 
-export function PublicationDocumentCanvas({
+export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas({
   active = true,
   style,
   onStyleChange,
@@ -226,6 +227,8 @@ export function PublicationDocumentCanvas({
   const noteAnchorCacheRef = useRef(new Map<string, NoteAnchorCacheEntry>());
   const noteBodyCacheRef = useRef(new Map<string, NoteBodyCacheEntry>());
   const [stageWidth, setStageWidth] = useState(0);
+  const layoutPassCount = useRef(0);
+  const layoutCommitCount = useRef(0);
   const [visiblePageRange, setVisiblePageRange] = useState({ start: 0, end: 16 });
   const [pagination, setPagination] = useState<PublicationPaginationState>({
     pageCount: 1,
@@ -446,19 +449,24 @@ export function PublicationDocumentCanvas({
   const visiblePageEnd = Math.min(pageCount, Math.max(firstVisiblePage + 1, visiblePageRange.end));
 
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || viewMode !== 'print' || zoom !== 'fit') return;
     const stage = stageRef.current;
     if (!stage) return;
+    // Fixed-scale print and responsive HTML do not consume stageWidth.
+    // In fit mode coalesce observer deliveries to one update per frame.
     const update = () => {
-      // A hidden workspace has no measurable width. Keep the last visible layout.
       if (stage.clientWidth > 0) setStageWidth(stage.clientWidth);
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(update);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; update(); });
+    });
     observer.observe(stage);
-    return () => observer.disconnect();
-  }, [active]);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [active, viewMode, zoom]);
 
   const tableBlockIds = useMemo(() => new Set(manuscript.sections.flatMap((section) =>
     section.blocks.filter((block) => block.visual?.kind === 'table').map((block) => block.id),
@@ -589,6 +597,8 @@ export function PublicationDocumentCanvas({
       queued = false;
       if (cancelled || !content.getClientRects().length) return;
       measuring = true;
+      const passStartedAt = performance.now();
+      content.dataset.publicationLayoutPasses = String(++layoutPassCount.current);
       const version = structureVersion;
       const flow = collectPublicationFlowElements(content);
       measuredFlowElements = flow.map(item => item.element);
@@ -878,6 +888,9 @@ export function PublicationDocumentCanvas({
           if (!content.getClientRects().length) { finish(); return; }
           projectionRulesRef.current = projectionRules;
           updateProvisionalProjection();
+          // Local, content-free instrumentation; no telemetry or network calls.
+          content.dataset.publicationLayoutCommits = String(++layoutCommitCount.current);
+          content.dataset.publicationLayoutDurationMs = String(Math.round(performance.now() - passStartedAt));
           pageCountChange.current?.(manuscriptId, layout.pageCount);
           setPagination((current) => {
             const sameBreaks = publicationFlowBreaksEqual(current.flowBreaks, flowBreaks);
@@ -1193,6 +1206,8 @@ export function PublicationDocumentCanvas({
     scale,
   );
   const runningStudyFields = useMemo(() => createRunningStudyFields(manuscript), [manuscript]);
+  const headerSectionById = useMemo(() => new Map(manuscript.sections.map(section => [section.id, section])), [manuscript.sections]);
+  const insertedPageByIndex = useMemo(() => new Map((pagination.insertedPages ?? []).map(item => [item.pageIndex, item.id])), [pagination.insertedPages]);
   const runningHeaderValues = {
     articleTitle: manuscript.title,
     shortArticleTitle: shorten(manuscript.title, 72),
@@ -1482,7 +1497,7 @@ export function PublicationDocumentCanvas({
               const resolved = geometry.resolved;
               const header = pageNumber % 2 === 0 ? resolved.runningHeaders.even : resolved.runningHeaders.odd;
               const showRunningHeader = resolved.runningHeaders.enabled && (!geometry.firstSectionPage || resolved.showFirstPage);
-              const headerSection = manuscript.sections.find((section) => section.id === (resolved.headerSectionId ?? geometry.sectionId));
+              const headerSection = headerSectionById.get(resolved.headerSectionId ?? geometry.sectionId ?? '');
               const headerValues = { ...runningHeaderValues, ...(runningStudyFields.bySection.get(geometry.sectionId ?? '') ?? runningStudyFields.fallback), sectionTitle: headerSection?.title ?? '', shortSectionTitle: shorten(headerSection?.title ?? '', 72), pageNumber: String(pageNumber) };
 
               return (
@@ -1501,7 +1516,7 @@ export function PublicationDocumentCanvas({
                     '--omi-publication-page-bottom-margin': `${geometry.bottomMargin}px`,
                   } as CSSProperties}
                   data-page-style={resolved.id}
-                  data-inserted-page={pagination.insertedPages?.find((item) => item.pageIndex === index)?.id}
+                  data-inserted-page={insertedPageByIndex.get(index)}
                   data-section-id={geometry.sectionId}
                   data-page-number={pageNumber}
                   data-page-side={geometry.side}
@@ -1714,7 +1729,7 @@ export function PublicationDocumentCanvas({
     </section>
     </PublicationPreviewContext.Provider>
   );
-}
+});
 
 
 function AutoGrowPublicationField({
