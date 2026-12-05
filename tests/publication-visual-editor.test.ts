@@ -621,7 +621,8 @@ test('publication style list applies an assignable style and HTML reports the ac
   assert.match(documentCanvas, /<PublicationHtmlSectionsEditor[\s\S]*?onProofingSelection=\{onProofingSelection\}/);
   assert.match(htmlSectionsEditor, /onProofingSelection=\{onProofingSelection\}\s+reportProofingSelectionOnlyWhenFocused/);
   const blockEditorSource = readFileSync(new URL('../src/components/BlockEditor.tsx', import.meta.url), 'utf8');
-  assert.match(blockEditorSource, /!reportProofingSelectionOnlyWhenFocused \|\| editor\.isFocused/);
+  assert.match(blockEditorSource, /reportSelectionOnlyWhenFocused = reportProofingSelectionOnlyWhenFocused \|\| Boolean\(shareDocumentSurface && sharedStudyRootSectionId\)/);
+  assert.match(blockEditorSource, /!reportSelectionOnlyWhenFocused \|\| editor\.isFocused/);
 });
 
 test('print hyphenation selects lazy language modules from BCP 47 tags', () => {
@@ -1012,7 +1013,8 @@ test('medium-long publications use worker pagination and retain measured plain-t
   assert.match(canvas, /worker\?\.available && measuredBlocks\.length > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT/);
   // Top-level reparenting is harmless only when the exact measured DOM
   // nodes remain in the same order, regardless of page-master widths.
-  assert.ok(canvas.includes("if (target === measuredEditor && record.type === 'childList'"));
+  assert.ok(canvas.includes("if (target instanceof HTMLElement && measuredEditors.has(target) && record.type === 'childList'"));
+  assert.ok(canvas.includes("measuredEditors = new Set(content.querySelectorAll<HTMLElement>('.omi-continuous-tiptap-editor'))"));
   assert.ok(canvas.includes('changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))'));
   assert.ok(canvas.includes('next.length === measuredFlowElements.length && next.every((item, index) => item.element === measuredFlowElements[index])'));
   assert.ok(canvas.includes('if (sameFlow) continue;'));

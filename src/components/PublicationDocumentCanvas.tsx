@@ -2,6 +2,7 @@ import { createRunningStudyFields, normalizeRunningShortcodes } from '../model/p
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { SharedStudyProjectionSlot } from './SharedStudyProjectionSlot';
+import { selectSharedPublicationOwners } from '../workspace/sharedPublicationOwners';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { createPortal } from 'react-dom';
@@ -198,11 +199,17 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const sharedState = useSharedStudySurfaceState();
   // Choose only an owner already mounted when this canvas opens. A legacy
   // canvas must not switch owners after the user has started editing it.
-  const [sharedOwner] = useState(() => previewOnly ? null : sharedSurface?.store.getState().owner ?? null);
-  const sharing = Boolean(sharedSurface && sharedOwner && sharedState.owner === sharedOwner && viewMode === 'print' && !previewOnly);
+  const [sharedOwners] = useState(() => previewOnly || !sharedSurface ? null
+    : selectSharedPublicationOwners(useStudioStore.getState().manuscript, sharedSurface.store.getState().owners));
   useLayoutEffect(() => previewOnly ? undefined : registerPublicationEditor(), [previewOnly]);
   const canvasId = `publication-canvas-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const manuscript = useStudioStore((state) => state.manuscript);
+  const compatibleOwners = useMemo(() => {
+    if (!sharedOwners) return false;
+    const current = selectSharedPublicationOwners({ documentStructure: manuscript.documentStructure, sections: manuscript.sections }, sharedState.owners);
+    return current?.length === sharedOwners.length && current.every((owner, index) => owner === sharedOwners[index]);
+  }, [manuscript.documentStructure, manuscript.sections, sharedOwners, sharedState.owners]);
+  const sharing = Boolean(sharedSurface && compatibleOwners && viewMode === 'print' && !previewOnly);
   const pageCountChange = useRef(onPageCountChange); pageCountChange.current = onPageCountChange;
   const reportIssues = useRef(onLayoutIssues); reportIssues.current = onLayoutIssues;
   const {
@@ -350,7 +357,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const localProjectionRef = useRef<{ manuscriptId: string; sections: readonly OmiSection[]; content: string; nodeCount: number; sectionNumbers: ReadonlyMap<string, string>; nextStyles: ReadonlyMap<string, string>; defaultStyle: string } | null>(null);
   const document = useMemo(() => {
     if (viewMode !== 'print') return { content: '', nodeCount: 0 };
-    if (sharing && sharedOwner) return { content: '', nodeCount: sharedOwner.editor.state.doc.childCount };
+    if (sharing && sharedOwners) return { content: '', nodeCount: sharedOwners.reduce((count, owner) => count + owner.editor.state.doc.childCount, 0) };
     const previous = localProjectionRef.current;
     if (previous && previous.manuscriptId === manuscriptId
       && previous.nextStyles === paragraphStyleNextById
@@ -367,7 +374,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       style.paragraphStyles.defaultStyleId,
     );
     return { content: JSON.stringify(built), nodeCount: built.content?.length ?? 0 };
-  }, [manuscriptId, manuscript.sections, paragraphStyleNextById, sectionNumbers, style.paragraphStyles.defaultStyleId, viewMode, sharing, sharedOwner]);
+  }, [manuscriptId, manuscript.sections, paragraphStyleNextById, sectionNumbers, style.paragraphStyles.defaultStyleId, viewMode, sharing, sharedOwners]);
   const paginationDebounceMs = document.nodeCount > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT
     ? LARGE_PUBLICATION_PAGINATION_DEBOUNCE_MS
     : 0;
@@ -566,11 +573,9 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     // inserted paragraph temporarily follows its nearest preceding sheet.
     const updateProvisionalProjection = () => {
       if (!facingPages || !provisionalProjectionRef.current) return;
-      const editor = content.querySelector<HTMLElement>('.omi-continuous-tiptap-editor');
-      if (!editor) return;
       let previous: string | undefined;
       const provisional: string[] = [];
-      Array.from(editor.children).forEach((child, index) => {
+      Array.from(content.querySelectorAll<HTMLElement>('.omi-continuous-tiptap-editor')).flatMap(editor => Array.from(editor.children)).forEach((child, index) => {
         if (!(child instanceof HTMLElement)) return;
         const selector = publicationEditorBlockSelector(child, index);
         const known = projectionRulesRef.current.get(selector);
@@ -601,7 +606,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     let uniformProjectionWidth = false;
     let measuredFlowElements: HTMLElement[] = [];
     let measuredFlowSet = new Set<HTMLElement>();
-    let measuredEditor: HTMLElement | null = null;
+    let measuredEditors = new Set<HTMLElement>();
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
       if (content.ownerDocument.visibilityState !== 'hidden') return;
@@ -628,7 +633,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       const flow = collectPublicationFlowElements(content);
       measuredFlowElements = flow.map(item => item.element);
       measuredFlowSet = new Set(measuredFlowElements);
-      measuredEditor = content.querySelector<HTMLElement>('.omi-continuous-tiptap-editor');
+      measuredEditors = new Set(content.querySelectorAll<HTMLElement>('.omi-continuous-tiptap-editor'));
       const noteElements = Array.from(
         noteMeasureRef.current?.querySelectorAll<HTMLElement>('[data-publication-note-id]') ?? [],
       );
@@ -1089,7 +1094,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
             // Reparenting existing top-level editor children without changing
             // their final identity or order is not a structural edit. Actual
             // insertions/deletions and all descendant mutations still count.
-            if (target === measuredEditor && record.type === 'childList'
+            if (target instanceof HTMLElement && measuredEditors.has(target) && record.type === 'childList'
               && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))) {
               if (sameFlow === undefined) {
                 const next = collectPublicationFlowElements(content);
@@ -1681,7 +1686,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
             </header>
 
             {manuscript.sections.length ? (
-              <div className="publication-document-body" aria-label={copy.body}>
+              <div className={`publication-document-body${sharing && sharedOwners && sharedOwners.length > 1 ? ' publication-document-body--shared-volume' : ''}`} aria-label={copy.body}>
                 {viewMode === 'html' ? (
                   <PublicationHtmlSectionsEditor
                     sections={manuscript.sections}
@@ -1693,7 +1698,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
                     onProofingSelection={onProofingSelection}
                   />
                 ) : (
-                  sharing && sharedSurface && sharedOwner ? <SharedStudyProjectionSlot surface={sharedSurface} owner={sharedOwner} configuration={sharedConfiguration} /> : <TablePaginationContext.Provider value={activeFlowBreaks}>
+                  sharing && sharedSurface && sharedOwners ? sharedOwners.map(owner => <SharedStudyProjectionSlot key={owner.blockId} surface={sharedSurface} owner={owner} configuration={sharedConfiguration} />) : <TablePaginationContext.Provider value={activeFlowBreaks}>
                     <BlockEditor
                       blockId={`omi-publication-document-${manuscript.id}`}
                       blockType="manuscript"
@@ -1892,8 +1897,7 @@ function collectPublicationFlowElements(root: HTMLElement): PublicationFlowEleme
     flow.push({ element: frontMatter, selector: '.publication-document-front-matter' });
   }
 
-  const editor = root.querySelector<HTMLElement>('.omi-continuous-tiptap-editor');
-  if (editor) {
+  for (const editor of root.querySelectorAll<HTMLElement>('.omi-continuous-tiptap-editor')) {
     Array.from(editor.children).forEach((child, index) => {
       if (!(child instanceof HTMLElement)) return;
       flow.push({

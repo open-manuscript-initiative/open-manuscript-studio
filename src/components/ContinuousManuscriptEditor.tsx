@@ -84,6 +84,7 @@ interface StudyEditorProps {
   manuscriptLanguage: string;
   ariaLabel: string;
   documentWide?: boolean;
+  shareStudySurface?: boolean;
   showContributors?: boolean;
   contributorTitle: string;
   contributorDescription: string;
@@ -103,6 +104,7 @@ function StudyEditor({
   manuscriptLanguage,
   ariaLabel,
   documentWide = false,
+  shareStudySurface = false,
   showContributors = false,
   contributorTitle,
   contributorDescription,
@@ -112,8 +114,8 @@ function StudyEditor({
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const documentBlockId = documentWide ? `omi-study-document-${manuscriptId}` : `omi-study-${study.rootSectionId}`;
   const shared = useSharedStudySurfaceState();
-  const projection = documentWide && !collaboration && shared.projection?.owner.blockId === documentBlockId
-    ? shared.projection.configuration : null;
+  const projection = !collaboration && (documentWide || shareStudySurface)
+    ? shared.projections.get(documentBlockId)?.configuration ?? null : null;
   // A live Yjs editor remains a canonical synchronization bridge while hidden.
   const suspendUpdates = suspended && !collaboration && !projection;
   const localProjectionRef = useRef<{
@@ -202,7 +204,8 @@ function StudyEditor({
         </details>
       ) : null}
       <BlockEditor
-        shareDocumentSurface={documentWide && !collaboration}
+        shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration}
+        sharedStudyRootSectionId={documentWide ? undefined : study.rootSectionId}
         blockId={documentBlockId}
         blockType="manuscript"
         content={serializedDocument}
@@ -669,6 +672,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                 ),
               )}
               documentWide={structure.kind === 'study'}
+              shareStudySurface={structure.kind === 'volume' && studies.length > 1 && !progressiveStudyMounting
+                && structure.volumeKind === 'edited-volume'}
               showContributors={
                 structure.kind === 'volume'
                 && structure.volumeKind === 'edited-volume'

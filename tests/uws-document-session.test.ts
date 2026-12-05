@@ -9,6 +9,8 @@ import type { OmiSection } from '../src/types/omi';
 import type { Editor } from '@tiptap/core';
 import { createSharedStudySurface, type SharedStudyOwner, type SharedStudyConfiguration } from '../src/workspace/sharedStudySurface';
 import { getContinuousPublicationPolicy, setContinuousPublicationPolicy } from '../src/editor/continuousPublicationPolicy';
+import { selectSharedPublicationOwners } from '../src/workspace/sharedPublicationOwners';
+import { createDocumentStructureProfile } from '../src/model/documentProfile';
 
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' }, text: { group: 'inline' },
@@ -147,17 +149,19 @@ test('collaboration ownership is not replaced by a local DTP history', () => {
   assert.equal(editor.writes(), 0);
 });
 
-function surfaceFixture() {
-  let state = EditorState.create({ schema, doc: schema.nodeFromJSON(buildContinuousManuscriptDocument(fixture)), plugins: [history()] });
+function surfaceFixture(rootSectionId?: string) {
+  const sections: OmiSection[] = rootSectionId ? [{ id: rootSectionId, title: '', blocks: [{ id: `${rootSectionId}-block`, type: 'paragraph', content: rootSectionId }] }] : fixture;
+  let state = EditorState.create({ schema, doc: schema.nodeFromJSON(buildContinuousManuscriptDocument(sections)), plugins: [history()] });
   const element = () => ({ isConnected: true, parentNode: null as unknown, appendChild(child: { parentNode: unknown; isConnected: boolean }) {
     child.parentNode = this; child.isConnected = this.isConnected; return child;
   } }) as unknown as HTMLElement;
   const home = element(), host = element(), destination = element();
   const editor = { isDestroyed: false, get state() { return state; }, view: { dispatch(tr: Transaction) { state = state.apply(tr); } } } as unknown as Editor;
-  const owner: SharedStudyOwner = { blockId: 'document-a', editor, home, host };
+  const owner: SharedStudyOwner = { blockId: rootSectionId ? `omi-study-${rootSectionId}` : 'document-a', editor, home, host,
+    scope: rootSectionId ? { kind: 'study', rootSectionId } : { kind: 'document' } };
   const configuration: SharedStudyConfiguration = { editable: true, corrections: [], flowBreaks: [], textFlowBreaks: [], nextStyles: new Map([['body', 'body']]), defaultStyle: 'body' };
   const surface = createSharedStudySurface(identity);
-  return { surface, owner, configuration, destination, read: () => state, apply: (tr: Transaction) => { state = state.apply(tr); } };
+  return { surface, owner, configuration, destination, sections, read: () => state, apply: (tr: Transaction) => { state = state.apply(tr); } };
 }
 
 test('mounted document projection retains its exact real state and undo owner without transactions', () => {
@@ -233,4 +237,77 @@ test('publication next-style policy is owner-scoped and stale cleanup cannot rem
   assert.equal(getContinuousPublicationPolicy(b), undefined);
   clearSecond();
   assert.equal(getContinuousPublicationPolicy(a), undefined);
+});
+
+test('study publication requires its explicit matching scope, including an already projected lease', () => {
+  const editor = editorHarness({ scope: { kind: 'study', rootSectionId: 'study-a' } });
+  const session = createWorkspaceDocumentSession(() => identity);
+  const lease = session.attach(editor.port)!;
+  assert.equal(session.switchWorkspace(lease, 'publication'), 'incompatible-scope');
+  assert.equal(session.switchWorkspace(lease, 'publication', { kind: 'study', rootSectionId: 'study-b' }), 'incompatible-scope');
+  assert.equal(session.switchWorkspace(lease, 'publication', { kind: 'study', rootSectionId: 'study-a' }), 'changed');
+  assert.equal(session.switchWorkspace(lease, 'publication'), 'incompatible-scope');
+  assert.equal(editor.writes(), 0);
+  session.release(lease);
+  assert.equal(session.switchWorkspace(lease, 'publication', { kind: 'study', rootSectionId: 'study-a' }), 'stale-session');
+});
+
+test('two study projections retain independent real histories and current owner identity', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  a.apply(a.read().tr.insertText('AUTHOR ', 1));
+  b.apply(b.read().tr.insertText('EDITOR ', 1));
+  const stateA = a.read(), stateB = b.read();
+  const releaseA = a.surface.register(a.owner)!, releaseB = a.surface.register(b.owner)!;
+  const pa = a.surface.project(a.owner, a.destination, a.configuration)!;
+  const pb = a.surface.project(b.owner, b.destination, b.configuration)!;
+  assert.ok(pa && pb);
+  assert.equal(a.surface.store.getState().projections.size, 2);
+  assert.equal(a.read(), stateA); assert.equal(b.read(), stateB);
+  assert.equal(undo(a.read(), a.apply), true);
+  assert.equal(b.read(), stateB);
+  assert.equal(redo(a.read(), a.apply), true);
+  assert.ok(a.read().doc.eq(stateA.doc));
+  pa.release(); pb.release(); releaseA(); releaseB();
+  assert.equal(a.owner.host.parentNode, a.owner.home);
+  assert.equal(b.owner.host.parentNode, b.owner.home);
+});
+
+test('releasing one study cannot change the other projection, and duplicate scopes cannot register', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b'), duplicate = surfaceFixture('a'), whole = surfaceFixture();
+  const releaseA = a.surface.register(a.owner)!;
+  a.surface.register(b.owner);
+  assert.equal(a.surface.register(duplicate.owner), undefined);
+  assert.equal(a.surface.register(whole.owner), undefined);
+  const pa = a.surface.project(a.owner, a.destination, a.configuration)!;
+  const pb = a.surface.project(b.owner, b.destination, b.configuration)!;
+  releaseA(); pa.update({ ...a.configuration, editable: false }); pa.release();
+  assert.equal(a.surface.store.getState().projections.size, 1);
+  assert.equal(a.surface.store.getState().projections.get(b.owner.blockId)?.owner, b.owner);
+  assert.equal(b.owner.host.parentNode, b.destination);
+  pb.release();
+});
+
+test('volume owner planning follows canonical study order and requires every exact mounted scope', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  const manuscript = { documentStructure: createDocumentStructureProfile('volume'), sections: [...b.sections, ...a.sections] };
+  const owners = new Map([[a.owner.blockId, a.owner], [b.owner.blockId, b.owner]]);
+  assert.deepEqual(selectSharedPublicationOwners(manuscript, owners), [b.owner, a.owner]);
+  assert.equal(selectSharedPublicationOwners(manuscript, new Map([[a.owner.blockId, a.owner]])), null);
+  assert.equal(selectSharedPublicationOwners({ ...manuscript, documentStructure: createDocumentStructureProfile('volume', 'monograph') }, owners), null);
+  Object.defineProperty(b.owner.host, 'isConnected', { value: false });
+  assert.equal(selectSharedPublicationOwners(manuscript, owners), null);
+});
+
+test('duplicate block identity across studies cannot enter shared volume pagination', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  b.apply(b.read().tr.setNodeMarkup(0, undefined, { ...b.read().doc.child(0).attrs, omiBlockId: 'a-block' }));
+  const manuscript = { documentStructure: createDocumentStructureProfile('volume'), sections: [...a.sections, ...b.sections] };
+  assert.equal(selectSharedPublicationOwners(manuscript, new Map([[a.owner.blockId, a.owner], [b.owner.blockId, b.owner]])), null);
+});
+
+test('progressive volumes remain on the compatibility route without constructing missing owners', () => {
+  const sections: OmiSection[] = Array.from({ length: 8 }, (_, index) => ({ id: `study-${index}`, title: '', blocks: [{ id: `body-${index}`, type: 'paragraph', content: 'text' }] }));
+  const owners = new Map<string, SharedStudyOwner>();
+  assert.equal(selectSharedPublicationOwners({ documentStructure: createDocumentStructureProfile('volume'), sections }, owners), null);
+  assert.equal(owners.size, 0);
 });

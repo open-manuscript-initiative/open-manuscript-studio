@@ -118,6 +118,7 @@ import { SelectionIntegrationDialog } from './SelectionIntegrationDialog';
 
 interface BlockEditorProps {
   shareDocumentSurface?: boolean;
+  sharedStudyRootSectionId?: string;
   blockId: string;
   blockType: string;
   content: string;
@@ -145,6 +146,7 @@ const EMPTY_PUBLICATION_FLOW_BREAKS: readonly OmiPublicationFlowBreak[] = [];
 
 function BlockEditorComponent({
   shareDocumentSurface = false,
+  sharedStudyRootSectionId,
   blockId,
   blockType,
   content,
@@ -164,11 +166,12 @@ function BlockEditorComponent({
 }: BlockEditorProps) {
   const surface = useSharedStudySurface();
   const shared = useSharedStudySurfaceState();
-  const projection = shareDocumentSurface && shared.projection?.owner.blockId === blockId ? shared.projection.configuration : null;
+  const projection = shareDocumentSurface ? shared.projections.get(blockId)?.configuration ?? null : null;
   const proofingMode = projection ? 'publication' : requestedProofingMode;
   const publicationCorrections = projection?.corrections ?? requestedCorrections;
   const publicationFlowBreaks = projection?.textFlowBreaks ?? requestedFlowBreaks;
   const onProofingSelection = projection?.onProofingSelection ?? requestedProofingSelection;
+  const reportSelectionOnlyWhenFocused = reportProofingSelectionOnlyWhenFocused || Boolean(shareDocumentSurface && sharedStudyRootSectionId);
   const className = projection ? 'publication-layout-document-editor' : requestedClassName;
   const inheritedTableBreaks = useContext(TablePaginationContext);
   const home = useRef<HTMLDivElement>(null);
@@ -551,8 +554,9 @@ function BlockEditorComponent({
   useLayoutEffect(() => {
     if (!surface || !shareDocumentSurface || !editor || !transportHost || !home.current) return;
     transportHost.style.display = 'contents';
-    return surface.register({ editor, blockId, home: home.current, host: transportHost });
-  }, [surface, shareDocumentSurface, editor, transportHost, blockId]);
+    return surface.register({ editor, blockId, home: home.current, host: transportHost,
+      scope: sharedStudyRootSectionId ? { kind: 'study', rootSectionId: sharedStudyRootSectionId } : { kind: 'document' } });
+  }, [surface, shareDocumentSurface, editor, transportHost, blockId, sharedStudyRootSectionId]);
   useLayoutEffect(() => editor && projection ? setContinuousPublicationPolicy(editor, projection) : undefined,
     [editor, projection]);
 
@@ -616,11 +620,12 @@ function BlockEditorComponent({
       activeBlockIdRef.current = active.blockId;
       if (
         active.sectionId &&
+        (!reportSelectionOnlyWhenFocused || editor.isFocused) &&
         useStudioStore.getState().selectedSectionId !== active.sectionId
       ) {
         useStudioStore.getState().selectSection(active.sectionId);
       }
-      if (!reportProofingSelectionOnlyWhenFocused || editor.isFocused) {
+      if (!reportSelectionOnlyWhenFocused || editor.isFocused) {
         const next = resolveProofingSelection(editor, active.blockId);
         if (reportedSelection === undefined || (next === null
           ? reportedSelection !== null
@@ -646,7 +651,7 @@ function BlockEditorComponent({
       editor.off('transaction', syncActiveBlock);
       editor.off('focus', onFocus);
     };
-  }, [continuous, editor, reportProofingSelectionOnlyWhenFocused, suspendExternalUpdates, onProofingSelection]);
+  }, [continuous, editor, reportSelectionOnlyWhenFocused, suspendExternalUpdates, onProofingSelection]);
 
   useEffect(() => {
     if (!editor || continuous || !onProofingSelectionRef.current || suspendExternalUpdates) return;

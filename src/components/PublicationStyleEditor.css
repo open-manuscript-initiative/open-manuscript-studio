@@ -1478,6 +1478,11 @@
   text-indent: var(--omi-publication-first-line);
 }
 
+/* Independent contribution editors form one measured publication flow. */
+.publication-document-body--shared-volume .publication-layout-document-editor .omi-continuous-tiptap-editor {
+  min-height: 0;
+}
+
 .publication-layout-document-editor .omi-continuous-tiptap-editor > h1,
 .publication-layout-document-editor .omi-continuous-tiptap-editor > h2,
 .publication-layout-document-editor .omi-continuous-tiptap-editor > h3,

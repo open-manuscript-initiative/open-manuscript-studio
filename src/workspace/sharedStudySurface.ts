@@ -3,9 +3,10 @@ import { createStore } from 'zustand/vanilla';
 import type { OmiPublicationCorrection } from '../types/omi';
 import type { OmiPublicationFlowBreak } from '../editor/extensions/OmiProofingMarksExtension';
 import type { ProofingSelection } from '../model/proofing';
-import { createWorkspaceDocumentSession, type WorkspaceDocumentIdentity, type WorkspaceSessionLease } from './documentSession';
+import { createWorkspaceDocumentSession, type WorkspaceDocumentIdentity, type WorkspaceEditorScope, type WorkspaceSessionLease } from './documentSession';
 
 export interface SharedStudyOwner {
+  scope?: WorkspaceEditorScope;
   blockId: string;
   editor: Editor;
   host: HTMLElement;
@@ -21,53 +22,74 @@ export interface SharedStudyConfiguration {
   defaultStyle: string;
 }
 
-/** One local document owner, scoped by the shell to account/tab/manuscript.
- * Transport the stable portal host, never clone a view or transfer plugin state. */
+/** Local document or independent study owners, scoped to account/tab/manuscript.
+ * Transport stable portal hosts; every owner retains its own view and history. */
 export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
-  const session = createWorkspaceDocumentSession(() => identity);
+  type Projection = { owner: SharedStudyOwner; configuration: SharedStudyConfiguration };
   const store = createStore<{
+    owners: ReadonlyMap<string, SharedStudyOwner>;
+    projections: ReadonlyMap<string, Projection>;
     owner: SharedStudyOwner | null;
-    projection: { owner: SharedStudyOwner; configuration: SharedStudyConfiguration } | null;
-  }>(() => ({ owner: null, projection: null }));
-  let lease: WorkspaceSessionLease | null = null;
-  let releaseProjection: (() => void) | null = null;
+    projection: Projection | null;
+  }>(() => ({ owners: new Map(), projections: new Map(), owner: null, projection: null }));
+  const registrations = new Map<SharedStudyOwner, { session: ReturnType<typeof createWorkspaceDocumentSession>;
+    lease: WorkspaceSessionLease;
+    scope: WorkspaceEditorScope; releaseProjection: (() => void) | null }>();
   return {
     store,
     register(owner: SharedStudyOwner): (() => void) | undefined {
-      if (store.getState().owner || owner.editor.isDestroyed || !owner.home.isConnected) return;
-      lease = session.attach({ identity, scope: { kind: 'document' }, historyOwner: 'prosemirror',
+      const current = store.getState();
+      const scope = owner.scope ?? { kind: 'document' };
+      if (current.owners.has(owner.blockId) || current.owner || (scope.kind === 'document' && current.owners.size)
+        || owner.editor.isDestroyed || !owner.home.isConnected
+        || [...registrations.values()].some(entry => entry.scope.kind === 'study' && scope.kind === 'study' && entry.scope.rootSectionId === scope.rootSectionId)) return;
+      const session = createWorkspaceDocumentSession(() => identity);
+      const lease = session.attach({ identity, scope, historyOwner: 'prosemirror',
         readState: () => owner.editor.state, dispatch: tr => owner.editor.view.dispatch(tr) });
       if (!lease) return;
+      const registration = { session, lease, scope, releaseProjection: null as (() => void) | null };
+      registrations.set(owner, registration);
       owner.home.appendChild(owner.host);
-      store.setState({ owner });
+      store.setState(state => ({ owners: new Map(state.owners).set(owner.blockId, owner), owner: scope.kind === 'document' ? owner : state.owner }));
       return () => {
-        if (store.getState().owner !== owner) return;
-        releaseProjection?.();
-        if (lease) session.release(lease);
-        lease = null;
-        store.setState({ owner: null, projection: null });
+        if (registrations.get(owner) !== registration) return;
+        registration.releaseProjection?.();
+        session.release(lease);
+        registrations.delete(owner);
+        store.setState(state => {
+          const owners = new Map(state.owners); owners.delete(owner.blockId);
+          return { owners, owner: state.owner === owner ? null : state.owner };
+        });
       };
     },
     project(owner: SharedStudyOwner, destination: HTMLElement, configuration: SharedStudyConfiguration) {
-      if (store.getState().owner !== owner || releaseProjection || !lease
+      const registration = registrations.get(owner);
+      if (store.getState().owners.get(owner.blockId) !== owner || !registration || registration.releaseProjection
         || owner.editor.isDestroyed || !owner.host.isConnected || !destination.isConnected
-        || session.switchWorkspace(lease, 'publication') === 'stale-session') return null;
+        || !['changed', 'unchanged'].includes(registration.session.switchWorkspace(registration.lease, 'publication', registration.scope))) return null;
       destination.appendChild(owner.host);
-      store.setState({ projection: { owner, configuration } });
       const release = () => {
-        if (releaseProjection !== release) return;
+        if (registration.releaseProjection !== release) return;
         // Restore synchronously before the destination is removed from the DOM.
         owner.home.appendChild(owner.host);
-        if (lease) session.switchWorkspace(lease, 'manuscript');
-        releaseProjection = null;
-        store.setState({ projection: null });
+        registration.session.switchWorkspace(registration.lease, 'manuscript');
+        registration.releaseProjection = null;
+        store.setState(state => {
+          const projections = new Map(state.projections); projections.delete(owner.blockId);
+          return { projections, projection: state.projection?.owner === owner ? null : state.projection };
+        });
       };
-      releaseProjection = release;
+      registration.releaseProjection = release;
+      const publish = (next: SharedStudyConfiguration) => store.setState(state => {
+        const projection = { owner, configuration: next };
+        return { projections: new Map(state.projections).set(owner.blockId, projection),
+          projection: registration.scope.kind === 'document' ? projection : state.projection };
+      });
+      publish(configuration);
       return {
         release,
         update(next: SharedStudyConfiguration) {
-          if (releaseProjection === release && store.getState().owner === owner)
-            store.setState({ projection: { owner, configuration: next } });
+          if (registration.releaseProjection === release && registrations.get(owner) === registration) publish(next);
         },
       };
     },
