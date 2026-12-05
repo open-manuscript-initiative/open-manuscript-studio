@@ -11,8 +11,9 @@ for (const mode of ['integrated', 'standalone'] as const) {
     await page.getByRole('button', { name: /^New OMI study/ }).click();
     await page.evaluate(async () => {
       const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+      const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
       const state = useStudioStore.getState();
-      state.loadManuscript({ ...state.manuscript, title: 'Deferred history fixture', sections: [
+      state.loadManuscript({ ...state.manuscript, documentStructure: createDocumentStructureProfile('volume'), title: 'Deferred history fixture', sections: [
         { id: 'deferred-history-section', title: '', blocks: ['a', 'b', 'c'].map(id => ({ id, type: 'paragraph', content: `Paragraph ${id}` })) },
       ] });
     });

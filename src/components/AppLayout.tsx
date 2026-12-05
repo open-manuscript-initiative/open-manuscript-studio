@@ -81,6 +81,7 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const selectedResearchModule = preferences.modes.manuscript.selectedResearchModuleId;
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
+      documentScopeKey: scopeKey, documentIdentity: { tabId: activeTabId ?? manuscriptId, manuscriptId },
       publicationActive, publicationAvailable, publicationReader: surface === 'reader', closePublication,
       openPublication: () => { if (publicationAvailable && !menuOpen) setPublicationKey(scopeKey); },
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),

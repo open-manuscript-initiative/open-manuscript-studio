@@ -1,5 +1,7 @@
 import { createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
+import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
+import { SharedStudyProjectionSlot } from './SharedStudyProjectionSlot';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { createPortal } from 'react-dom';
@@ -192,6 +194,12 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const { locale } = useTranslation();
   const copy = useMemo(() => canvasCopy(locale), [locale]);
   const previewOnly = usePublicationPreview();
+  const sharedSurface = useSharedStudySurface();
+  const sharedState = useSharedStudySurfaceState();
+  // Choose only an owner already mounted when this canvas opens. A legacy
+  // canvas must not switch owners after the user has started editing it.
+  const [sharedOwner] = useState(() => previewOnly ? null : sharedSurface?.store.getState().owner ?? null);
+  const sharing = Boolean(sharedSurface && sharedOwner && sharedState.owner === sharedOwner && viewMode === 'print' && !previewOnly);
   useLayoutEffect(() => previewOnly ? undefined : registerPublicationEditor(), [previewOnly]);
   const canvasId = `publication-canvas-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const manuscript = useStudioStore((state) => state.manuscript);
@@ -342,6 +350,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const localProjectionRef = useRef<{ manuscriptId: string; sections: readonly OmiSection[]; content: string; nodeCount: number; sectionNumbers: ReadonlyMap<string, string>; nextStyles: ReadonlyMap<string, string>; defaultStyle: string } | null>(null);
   const document = useMemo(() => {
     if (viewMode !== 'print') return { content: '', nodeCount: 0 };
+    if (sharing && sharedOwner) return { content: '', nodeCount: sharedOwner.editor.state.doc.childCount };
     const previous = localProjectionRef.current;
     if (previous && previous.manuscriptId === manuscriptId
       && previous.nextStyles === paragraphStyleNextById
@@ -358,7 +367,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       style.paragraphStyles.defaultStyleId,
     );
     return { content: JSON.stringify(built), nodeCount: built.content?.length ?? 0 };
-  }, [manuscriptId, manuscript.sections, paragraphStyleNextById, sectionNumbers, style.paragraphStyles.defaultStyleId, viewMode]);
+  }, [manuscriptId, manuscript.sections, paragraphStyleNextById, sectionNumbers, style.paragraphStyles.defaultStyleId, viewMode, sharing, sharedOwner]);
   const paginationDebounceMs = document.nodeCount > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT
     ? LARGE_PUBLICATION_PAGINATION_DEBOUNCE_MS
     : 0;
@@ -480,6 +489,11 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const textFlowBreaks = useMemo(() => activeFlowBreaks.filter((item) =>
     !tableBlockIds.has(item.targetBlockId),
   ), [activeFlowBreaks, tableBlockIds]);
+  const sharedConfiguration = useMemo(() => ({ editable: active && !previewOnly && !presentation,
+    onProofingSelection,
+    corrections: publicationCorrections, flowBreaks: activeFlowBreaks, textFlowBreaks,
+    nextStyles: paragraphStyleNextById, defaultStyle: style.paragraphStyles.defaultStyleId }),
+  [active, previewOnly, presentation, publicationCorrections, activeFlowBreaks, textFlowBreaks, paragraphStyleNextById, style.paragraphStyles.defaultStyleId, onProofingSelection]);
 
   useLayoutEffect(() => {
     if (!active || viewMode !== 'print') return;
@@ -1679,7 +1693,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
                     onProofingSelection={onProofingSelection}
                   />
                 ) : (
-                  <TablePaginationContext.Provider value={activeFlowBreaks}>
+                  sharing && sharedSurface && sharedOwner ? <SharedStudyProjectionSlot surface={sharedSurface} owner={sharedOwner} configuration={sharedConfiguration} /> : <TablePaginationContext.Provider value={activeFlowBreaks}>
                     <BlockEditor
                       blockId={`omi-publication-document-${manuscript.id}`}
                       blockType="manuscript"

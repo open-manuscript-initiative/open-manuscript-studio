@@ -11,11 +11,19 @@ import { IntegratedPublicationWorkspace } from './IntegratedPublicationWorkspace
 import { PublicationReaderWorkspace } from './PublicationReaderWorkspace';
 import { useAuthoringViewSuspended } from '../editor/publicationEditorActivity';
 import '../styles/manuscript-workspace.css';
+import { SharedStudySurfaceProvider } from '../workspace/sharedStudySurfaceContext';
 
 /** One stable canvas with explicit side-panel ownership. Conditional panels
  * never change the canvas position in the React child tree. Keep the existing
  * document session, formatting targets and editor lifecycle untouched. */
 export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { children: ReactNode; menuOpen?: boolean }) {
+  const { documentScopeKey, documentIdentity } = useAuthoringWorkspace();
+  return <SharedStudySurfaceProvider key={documentScopeKey} identity={documentIdentity}>
+    <ManuscriptWorkspaceContents menuOpen={menuOpen}>{children}</ManuscriptWorkspaceContents>
+  </SharedStudySurfaceProvider>;
+}
+
+function ManuscriptWorkspaceContents({ children, menuOpen }: { children: ReactNode; menuOpen: boolean }) {
   const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
     selectedResearchModule, selectResearchModule, proofreadingHistoryAvailable, proofreadingValidationAvailable,
     publicationActive, publicationReader, closePublication, preferences, updateView, resetView, preferenceUserId, saveLayout, applyLayout, deleteLayout } = useAuthoringWorkspace();

@@ -1,5 +1,6 @@
 import {
   memo,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -12,6 +13,10 @@ import {
   useEditor,
 } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
+import { createPortal } from 'react-dom';
+import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
+import { TablePaginationContext } from './TablePaginationContext';
+import { setContinuousPublicationPolicy } from '../editor/continuousPublicationPolicy';
 import { usePublicationReaderActive } from '../editor/publicationEditorActivity';
 import { reconcileDeferredEditorHistory } from '../editor/deferredEditorHistory';
 import { collectChangedWorkspaceReferences } from '../editor/changedWorkspaceReferences';
@@ -112,6 +117,7 @@ import { SelectionActionToolbar } from './SelectionActionToolbar';
 import { SelectionIntegrationDialog } from './SelectionIntegrationDialog';
 
 interface BlockEditorProps {
+  shareDocumentSurface?: boolean;
   blockId: string;
   blockType: string;
   content: string;
@@ -138,6 +144,7 @@ const EMPTY_PUBLICATION_CORRECTIONS: readonly OmiPublicationCorrection[] = [];
 const EMPTY_PUBLICATION_FLOW_BREAKS: readonly OmiPublicationFlowBreak[] = [];
 
 function BlockEditorComponent({
+  shareDocumentSurface = false,
   blockId,
   blockType,
   content,
@@ -146,15 +153,26 @@ function BlockEditorComponent({
   suspendExternalUpdates = false,
   capabilities = getEditorCapabilities('author'),
   manuscriptLanguage,
-  className,
+  className: requestedClassName,
   continuous = false,
-  proofingMode,
-  publicationCorrections = EMPTY_PUBLICATION_CORRECTIONS,
-  publicationFlowBreaks = EMPTY_PUBLICATION_FLOW_BREAKS,
-  onProofingSelection,
+  proofingMode: requestedProofingMode,
+  publicationCorrections: requestedCorrections = EMPTY_PUBLICATION_CORRECTIONS,
+  publicationFlowBreaks: requestedFlowBreaks = EMPTY_PUBLICATION_FLOW_BREAKS,
+  onProofingSelection: requestedProofingSelection,
   reportProofingSelectionOnlyWhenFocused = false,
   collaboration,
 }: BlockEditorProps) {
+  const surface = useSharedStudySurface();
+  const shared = useSharedStudySurfaceState();
+  const projection = shareDocumentSurface && shared.projection?.owner.blockId === blockId ? shared.projection.configuration : null;
+  const proofingMode = projection ? 'publication' : requestedProofingMode;
+  const publicationCorrections = projection?.corrections ?? requestedCorrections;
+  const publicationFlowBreaks = projection?.textFlowBreaks ?? requestedFlowBreaks;
+  const onProofingSelection = projection?.onProofingSelection ?? requestedProofingSelection;
+  const className = projection ? 'publication-layout-document-editor' : requestedClassName;
+  const inheritedTableBreaks = useContext(TablePaginationContext);
+  const home = useRef<HTMLDivElement>(null);
+  const [transportHost] = useState(() => surface && shareDocumentSurface ? document.createElement('div') : null);
   const { t, locale } = useTranslation();
   const crossReferenceCopy = getCrossReferenceCopy(locale);
   // Subscribe only to editor-adjacent semantic state. The manuscript sections
@@ -530,6 +548,14 @@ function BlockEditorComponent({
     },
   });
 
+  useLayoutEffect(() => {
+    if (!surface || !shareDocumentSurface || !editor || !transportHost || !home.current) return;
+    transportHost.style.display = 'contents';
+    return surface.register({ editor, blockId, home: home.current, host: transportHost });
+  }, [surface, shareDocumentSurface, editor, transportHost, blockId]);
+  useLayoutEffect(() => editor && projection ? setContinuousPublicationPolicy(editor, projection) : undefined,
+    [editor, projection]);
+
   // Warm immutable projections after opening or replacing a document, without changing editor state.
   useEffect(() => {
     if (!editor || !continuous || suspendExternalUpdates) return;
@@ -568,7 +594,7 @@ function BlockEditorComponent({
     blockId,
     manuscriptLanguage ?? manuscriptLocale,
     continuous ? resolveContinuousProofreadingScope : undefined,
-    proofingMode !== 'none' && !suspendExternalUpdates && !publicationReaderActive,
+    proofingMode !== 'none' && !suspendExternalUpdates && !publicationReaderActive && (!projection || projection.editable),
   );
   proofreadingSelectRef.current = proofreading.selectIssue;
 
@@ -620,7 +646,7 @@ function BlockEditorComponent({
       editor.off('transaction', syncActiveBlock);
       editor.off('focus', onFocus);
     };
-  }, [continuous, editor, reportProofingSelectionOnlyWhenFocused, suspendExternalUpdates]);
+  }, [continuous, editor, reportProofingSelectionOnlyWhenFocused, suspendExternalUpdates, onProofingSelection]);
 
   useEffect(() => {
     if (!editor || continuous || !onProofingSelectionRef.current || suspendExternalUpdates) return;
@@ -961,7 +987,7 @@ function BlockEditorComponent({
     );
   }
 
-  return (
+  const body = (
     <article
       className={`omi-block-editor${className ? ` ${className}` : ''}`}
       data-block-id={continuous ? undefined : blockId}
@@ -1038,6 +1064,10 @@ function BlockEditorComponent({
       ) : null}
     </article>
   );
+  return surface && shareDocumentSurface && transportHost ? <>
+    <div ref={home} data-shared-study-home="true" style={{ display: 'contents' }} />
+    {createPortal(<TablePaginationContext.Provider value={projection?.flowBreaks ?? inheritedTableBreaks}>{body}</TablePaginationContext.Provider>, transportHost)}
+  </> : body;
 }
 
 function textToTableLabel(locale: string): string {

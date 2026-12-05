@@ -1,14 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
-test('integrated publication mode returns to the same authoring editor with canonical changes', async ({ page }) => {
+test('integrated volume publication returns to the suspended authoring editor with canonical changes', async ({ page }) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await page.evaluate(async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
     const source = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...source, title: 'UWS publication fixture', sections: [
+    useStudioStore.getState().loadManuscript({ ...source, documentStructure: createDocumentStructureProfile('volume'), title: 'UWS publication fixture', sections: [
       { id: 'uws-section', title: '', blocks: [{ id: 'uws-block', type: 'paragraph', content: 'Original paragraph' }] },
     ] });
   });

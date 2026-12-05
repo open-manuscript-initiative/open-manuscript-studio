@@ -1,6 +1,7 @@
 import { Extension } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { getContinuousPublicationPolicy } from '../continuousPublicationPolicy';
 
 import {
   getTopLevelBlockFromResolvedPosition,
@@ -132,6 +133,8 @@ export const OmiContinuousStructureExtension = Extension.create({
             const ownNextParagraphStyleId = stringAttribute(
               original.omiNextParagraphStyleId,
             );
+            const policy = getContinuousPublicationPolicy(this.editor);
+            const projectedNextStyle = policy?.nextStyles.get(stringAttribute(original.omiParagraphStyleId) || policy.defaultStyle);
             const nextAttributes = {
               ...original,
               omiBlockId: blockId,
@@ -142,7 +145,7 @@ export const OmiContinuousStructureExtension = Extension.create({
               omiParagraphStyleId: heading
                 ? null
                 : newlyCreated
-                  ? ownNextParagraphStyleId || previousNextParagraphStyleId || null
+                  ? projectedNextStyle || ownNextParagraphStyleId || previousNextParagraphStyleId || null
                   : original.omiParagraphStyleId ?? null,
               omiNextParagraphStyleId: heading
                 ? null

@@ -132,7 +132,8 @@ test('the UI mounts one Tiptap host per study and supports multiple focus target
   );
 
   assert.match(editorSource, /studies\.map/);
-  assert.match(editorSource, /blockId=\{`omi-study-\$\{study\.rootSectionId\}`\}/);
+  assert.match(editorSource, /documentWide \? `omi-study-document-\$\{manuscriptId\}` : `omi-study-\$\{study\.rootSectionId\}`/);
+  assert.match(editorSource, /blockId=\{documentBlockId\}/);
   assert.match(editorSource, /stageInsertTopLevelSection\(\)/);
   assert.match(editorSource, /importOmiDocumentAsStudy\(file\)/);
   assert.match(focusRegistrySource, /const continuousEditors = new Set<Editor>\(\)/);

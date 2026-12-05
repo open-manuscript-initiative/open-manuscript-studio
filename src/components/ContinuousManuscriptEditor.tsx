@@ -67,6 +67,7 @@ import {
   type ManuscriptStudy,
 } from '../model/sectionStructure';
 import { BlockEditor } from './BlockEditor';
+import { useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { ContributorEditor } from './ContributorEditor';
 import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 
@@ -108,8 +109,13 @@ function StudyEditor({
   collaboration,
   suspended = false,
 }: StudyEditorProps) {
+  const manuscriptId = useStudioStore(state => state.manuscript.id);
+  const documentBlockId = documentWide ? `omi-study-document-${manuscriptId}` : `omi-study-${study.rootSectionId}`;
+  const shared = useSharedStudySurfaceState();
+  const projection = documentWide && !collaboration && shared.projection?.owner.blockId === documentBlockId
+    ? shared.projection.configuration : null;
   // A live Yjs editor remains a canonical synchronization bridge while hidden.
-  const suspendUpdates = suspended && !collaboration;
+  const suspendUpdates = suspended && !collaboration && !projection;
   const localProjectionRef = useRef<{
     sections: ReadonlyArray<ManuscriptStudy['sections'][number]>;
     content: string;
@@ -196,10 +202,12 @@ function StudyEditor({
         </details>
       ) : null}
       <BlockEditor
-        blockId={`omi-study-${study.rootSectionId}`}
+        shareDocumentSurface={documentWide && !collaboration}
+        blockId={documentBlockId}
         blockType="manuscript"
         content={serializedDocument}
         suspendExternalUpdates={suspendUpdates}
+        editable={projection?.editable ?? true}
         onUpdate={updateDocument}
         manuscriptLanguage={manuscriptLanguage}
         className="omi-continuous-document-editor"
@@ -641,7 +649,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         const showNotes = currentStudyNotesVisible
           && currentStudy?.rootSectionId === study.rootSectionId;
         return (
-          <Fragment key={study.rootSectionId}>
+          <Fragment key={structure.kind === 'study' ? manuscript.id : study.rootSectionId}>
             <ProgressiveStudyEditor
               suspended={suspended}
               study={study}

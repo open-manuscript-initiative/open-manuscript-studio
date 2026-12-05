@@ -6,6 +6,9 @@ import { history, undo, redo, undoDepth, redoDepth } from '@tiptap/pm/history';
 import { createWorkspaceDocumentSession, type WorkspaceDocumentIdentity, type WorkspaceEditorPort } from '../src/workspace/documentSession';
 import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument } from '../src/editor/continuousManuscriptDocument';
 import type { OmiSection } from '../src/types/omi';
+import type { Editor } from '@tiptap/core';
+import { createSharedStudySurface, type SharedStudyOwner, type SharedStudyConfiguration } from '../src/workspace/sharedStudySurface';
+import { getContinuousPublicationPolicy, setContinuousPublicationPolicy } from '../src/editor/continuousPublicationPolicy';
 
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' }, text: { group: 'inline' },
@@ -142,4 +145,92 @@ test('collaboration ownership is not replaced by a local DTP history', () => {
   assert.equal(session.read(lease)?.historyOwner, 'collaboration');
   assert.equal(session.read(lease)?.state, editor.port.readState());
   assert.equal(editor.writes(), 0);
+});
+
+function surfaceFixture() {
+  let state = EditorState.create({ schema, doc: schema.nodeFromJSON(buildContinuousManuscriptDocument(fixture)), plugins: [history()] });
+  const element = () => ({ isConnected: true, parentNode: null as unknown, appendChild(child: { parentNode: unknown; isConnected: boolean }) {
+    child.parentNode = this; child.isConnected = this.isConnected; return child;
+  } }) as unknown as HTMLElement;
+  const home = element(), host = element(), destination = element();
+  const editor = { isDestroyed: false, get state() { return state; }, view: { dispatch(tr: Transaction) { state = state.apply(tr); } } } as unknown as Editor;
+  const owner: SharedStudyOwner = { blockId: 'document-a', editor, home, host };
+  const configuration: SharedStudyConfiguration = { editable: true, corrections: [], flowBreaks: [], textFlowBreaks: [], nextStyles: new Map([['body', 'body']]), defaultStyle: 'body' };
+  const surface = createSharedStudySurface(identity);
+  return { surface, owner, configuration, destination, read: () => state, apply: (tr: Transaction) => { state = state.apply(tr); } };
+}
+
+test('mounted document projection retains its exact real state and undo owner without transactions', () => {
+  const f = surfaceFixture();
+  f.apply(f.read().tr.insertText('AUTHOR ', 1));
+  const edited = f.read();
+  const unregister = f.surface.register(f.owner)!;
+  for (let i = 0; i < 3; i++) {
+    const lease = f.surface.project(f.owner, f.destination, f.configuration)!;
+    assert.ok(lease);
+    assert.equal(f.owner.host.parentNode, f.destination);
+    assert.equal(f.read(), edited);
+    lease.update({ ...f.configuration, editable: false });
+    assert.equal(f.read(), edited);
+    lease.release();
+    assert.equal(f.owner.host.parentNode, f.owner.home);
+    assert.equal(f.read(), edited);
+  }
+  assert.equal(undo(f.read(), f.apply), true);
+  assert.equal(f.read().doc.textContent.includes('AUTHOR'), false);
+  assert.equal(redo(f.read(), f.apply), true);
+  assert.ok(f.read().doc.eq(edited.doc));
+  unregister();
+});
+
+test('projection rejects a competing owner/destination and ignores released callbacks', () => {
+  const f = surfaceFixture(), other = surfaceFixture();
+  const unregister = f.surface.register(f.owner)!;
+  assert.equal(f.surface.register(other.owner), undefined);
+  assert.equal(f.surface.project(other.owner, f.destination, f.configuration), null);
+  const a = f.surface.project(f.owner, f.destination, f.configuration)!;
+  assert.equal(f.surface.project(f.owner, other.destination, f.configuration), null);
+  a.release();
+  const b = f.surface.project(f.owner, other.destination, f.configuration)!;
+  a.update({ ...f.configuration, editable: false });
+  a.release();
+  assert.equal(f.owner.host.parentNode, other.destination);
+  assert.equal(f.surface.store.getState().projection?.configuration.editable, true);
+  b.release(); unregister();
+});
+
+test('owner release restores the live host and prevents stale projection in another document scope', () => {
+  const f = surfaceFixture();
+  const unregister = f.surface.register(f.owner)!;
+  const lease = f.surface.project(f.owner, f.destination, f.configuration)!;
+  unregister(); unregister(); lease.release();
+  assert.equal(f.owner.host.parentNode, f.owner.home);
+  assert.equal(f.surface.store.getState().owner, null);
+  assert.equal(f.surface.project(f.owner, f.destination, f.configuration), null);
+  const next = createSharedStudySurface({ tabId: 'other-tab', manuscriptId: 'other-document' });
+  assert.equal(next.project(f.owner, f.destination, f.configuration), null);
+});
+
+test('unmounted and destroyed views cannot start a projection', () => {
+  for (const kind of ['host', 'destination', 'destroyed'] as const) {
+    const f = surfaceFixture();
+    f.surface.register(f.owner);
+    if (kind === 'destroyed') Object.defineProperty(f.owner.editor, 'isDestroyed', { value: true });
+    else Object.defineProperty(kind === 'host' ? f.owner.host : f.destination, 'isConnected', { value: false });
+    assert.equal(f.surface.project(f.owner, f.destination, f.configuration), null);
+    assert.equal(f.surface.store.getState().projection, null);
+  }
+});
+
+test('publication next-style policy is owner-scoped and stale cleanup cannot remove a newer policy', () => {
+  const a = {}, b = {};
+  const first = { nextStyles: new Map([['heading', 'body']]), defaultStyle: 'body' };
+  const second = { nextStyles: new Map([['heading', 'quote']]), defaultStyle: 'quote' };
+  const clearFirst = setContinuousPublicationPolicy(a, first);
+  const clearSecond = setContinuousPublicationPolicy(a, second);
+  clearFirst();
+  assert.equal(getContinuousPublicationPolicy(a), second);
+  assert.equal(getContinuousPublicationPolicy(b), undefined);
+  clearSecond();
+  assert.equal(getContinuousPublicationPolicy(a), undefined);
 });

@@ -11,8 +11,9 @@ async function prepare(page: Page) {
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await page.evaluate(async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
     const source = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...source, title: 'Publication editing fixture', sections: [{ id: 'source-section', title: '',
+    useStudioStore.getState().loadManuscript({ ...source, documentStructure: createDocumentStructureProfile('volume'), title: 'Publication editing fixture', sections: [{ id: 'source-section', title: '',
       blocks: Array.from({ length: 100 }, (_, i) => ({ id: `source-${i}`, type: 'paragraph', content: `Paragraph ${i}` })),
     }] });
   });
