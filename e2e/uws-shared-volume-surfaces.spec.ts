@@ -251,6 +251,19 @@ test('experimental volume commands undo across owners and preserve canonical tex
   const redo = controls.locator('[data-volume-history-command="redo"]');
   // Focus the older owner: global undo must still select the newer event.
   await a.click();
+  const diagnostic = await page.evaluate(async () => {
+    const { useFormattingStore } = await import('/src/editor/useFormattingEditor.ts');
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const target = useFormattingStore.getState().target;
+    const surface = target?.volumeSurface?.();
+    const manuscript = useStudioStore.getState().manuscript;
+    return { valid: surface?.historyObservation.valid, ownerCount: surface?.store.getState().owners.size,
+      matchingDocument: surface?.matchesManuscript(manuscript.id),
+      eligible: target && surface?.canUseVolumeHistory(manuscript, target.editor),
+      undo: surface?.historyObservation.canExecute('undo') };
+  });
+  test.info().annotations.push({ type: 'volume-history-diagnostics', description: JSON.stringify(diagnostic) });
+  console.log('Volume history diagnostics:', JSON.stringify(diagnostic));
   await expect(undo).toBeEnabled();
   await undo.click();
   await expect(a).toHaveText('Paragraph 0 FIRST');

@@ -1,7 +1,7 @@
 import { undoDepth, redoDepth, undo, redo } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
 import { createVolumeHistoryJournal } from './volumeHistoryJournal';
-import { observeNativeHistory } from './nativeHistoryObserver';
+import { isRootHistoryBatch, observeNativeHistory } from './nativeHistoryObserver';
 
 export type VolumeHistoryCommandResult = 'applied' | 'blocked' | 'uncertain';
 
@@ -80,7 +80,8 @@ export function createVolumeHistorySession() {
       if (!valid || !owners.has(owner)) return;
       if (executing) {
         if (!expected || expected.owner !== owner || expected.before !== before || expected.observed
-          || transactions.length !== 1 || transactions[0] !== expected.transaction) { invalidate(); return; }
+          || !isRootHistoryBatch(transactions) || transactions[0] !== expected.transaction
+          || transactions.slice(1).some(tr => tr.docChanged && tr.getMeta('addToHistory') === false)) { invalidate(); return; }
         expected.observed = after;
         return;
       }
