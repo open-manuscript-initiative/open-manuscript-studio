@@ -153,13 +153,15 @@ export function StudioMenuWithHelp({
   };
 
   async function sendOmpRevision(): Promise<void> {
-    if (!ompAuthorContext?.writable || ompRevisionBusy) return;
+    if (!ompAuthorContext?.writable || ompRevisionBusy || !user) return;
+    const current = useStudioStore.getState();
+    if (!current.hasOpenDocument || current.manuscript.id !== manuscript.id || getCurrentUser(useAuthStore.getState())?.id !== user.id) return;
     setOmpRevisionBusy(true);
     setOmpRevisionMessage('');
     try {
       const result = await sendAuthorRevisionToOmp(
         ompAuthorContext.id,
-        useStudioStore.getState().manuscript,
+        current.manuscript,
       );
       setOmpRevisionMessage(
         result.written

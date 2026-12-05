@@ -38,7 +38,8 @@ import { EditorPane } from './components/EditorPane';
 import { ReviewPortal } from './components/ReviewPortal';
 import { SearchReplaceOverlay } from './components/SearchReplaceOverlay';
 import { StudioMenuWithHelp } from './components/StudioMenuWithHelp';
-import { workflowContextFromHandoff, type ExternalWorkflowContext } from './model/workflowRole';
+import { resolveWorkflowRole, workflowContextFromHandoff, type ExternalWorkflowContext } from './model/workflowRole';
+import { matchesWorkspaceHandoffScope, type WorkspaceHandoffScope } from './workspace/workflowBoundary';
 import type { DirectWorkspaceRoute } from './workspace/unifiedMenu';
 import {
   createManuscriptFromOmpLaunch,
@@ -218,9 +219,10 @@ function StudioApplication() {
       ? { status: 'loading' }
       : { status: 'idle' },
   );
-  const [ojsContributors, setOjsContributors] = useState<OjsContributors>([]);
-  const [externalWorkflowContext, setExternalWorkflowContext] = useState<ExternalWorkflowContext | null>(null);
-  const [ojsAssignment, setOjsAssignment] = useState<{
+  const [handoffScope, setHandoffScope] = useState<WorkspaceHandoffScope | null>(null);
+  const [storedOjsContributors, setOjsContributors] = useState<OjsContributors>([]);
+  const [storedExternalWorkflowContext, setExternalWorkflowContext] = useState<ExternalWorkflowContext | null>(null);
+  const [storedOjsAssignment, setOjsAssignment] = useState<{
     actorMode: 'editor' | 'author';
     context: OjsAssignmentLaunchContext;
   } | null>(null);
@@ -231,6 +233,16 @@ function StudioApplication() {
   const [documentSessions] = useState(() => createStudioDocumentSessions(restoredDesktopSession.current));
   const sessionSnapshot = useSyncExternalStore(documentSessions.subscribe, documentSessions.getSnapshot);
   const { tabs: desktopTabs, activeTabId: activeDesktopTabId } = sessionSnapshot;
+  // Handoff metadata and bearer grants belong to the imported document and
+  // authenticated account, never the currently selected tab by association.
+  const handoffMatches = matchesWorkspaceHandoffScope(handoffScope, menuUserId, activeManuscriptId, hasOpenDocument);
+  const ojsContributors = handoffMatches ? storedOjsContributors : [];
+  const externalWorkflowContext = handoffMatches ? storedExternalWorkflowContext : null;
+  const ojsAssignment = handoffMatches ? storedOjsAssignment : null;
+  const activeOmpAuthorContext = handoffMatches && ompAuthorAssignment?.manuscriptId === activeManuscriptId ? ompAuthorAssignment.context : null;
+  const preferredWorkflowRole = useAuthStore(state => getCurrentUser(state)?.preferences.workflowRole);
+  const menuRole = resolveWorkflowRole(preferredWorkflowRole, externalWorkflowContext, activeManuscriptId);
+  const menuScopeKey = JSON.stringify([menuUserId, activeDesktopTabId, activeManuscriptId, menuRole.source, menuRole.role]);
   const activeMenuRoute = menuOpen && menuRoute?.tabId === activeDesktopTabId
     && menuRoute.manuscriptId === activeManuscriptId && menuRoute.userId === menuUserId ? menuRoute.route : undefined;
   useEffect(() => {
@@ -305,6 +317,11 @@ function StudioApplication() {
       if (!cancelled) setExternalImportState({ status: 'loading' });
 
       try {
+        const launchUserId = getCurrentUser(useAuthStore.getState())?.id;
+        if (!launchUserId) throw new Error('No active account.');
+        const assertLaunchAccount = () => {
+          if (getCurrentUser(useAuthStore.getState())?.id !== launchUserId) throw new Error('The account changed. Launch the document again.');
+        };
         if (volumeToken) {
           if (issueToken || ompHandoffToken || ojsHandoffToken) throw new Error('Conflicting external launch tokens.');
           let request = volumeHandoffRequests.current.get(volumeToken);
@@ -314,6 +331,7 @@ function StudioApplication() {
           }
           const launch = await request;
           if (cancelled) return;
+          assertLaunchAccount();
           const tabs = documentSessions.getSnapshot().tabs.filter(tab => isSameOmpVolume(tab.manuscript, launch));
           if (tabs.length > 1) throw new Error('Multiple copies of this OMP volume are open.');
           if (tabs.length === 1) documentSessions.activate(tabs[0]!.id);
@@ -345,6 +363,7 @@ function StudioApplication() {
           }
           const launch = await request;
           if (cancelled) return;
+          assertLaunchAccount();
           const tabs = documentSessions.getSnapshot().tabs.filter(tab => isSameOjsIssue(tab.manuscript, launch));
           if (tabs.length > 1) throw new Error('Multiple copies of this OJS issue are open. Close the duplicates and launch again.');
           if (tabs.length === 1) documentSessions.activate(tabs[0]!.id);
@@ -370,12 +389,14 @@ function StudioApplication() {
         if (ompHandoffToken) {
           const launch = await fetchOmpHandoff(ompHandoffToken);
           if (cancelled) return;
+          assertLaunchAccount();
           const manuscript = createManuscriptFromOmpLaunch(launch);
           if (!manuscript) {
             throw new Error('The OMP monograph could not be initialized.');
           }
 
           setOjsContributors([]);
+          setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id });
           setExternalWorkflowContext(workflowContextFromHandoff(manuscript.id, 'omp', launch.actorMode));
           setOjsAssignment((launch.actorMode === 'editor' || launch.actorMode === 'author') && launch.assignmentContext?.grant
             ? { actorMode: launch.actorMode, context: { ...launch.assignmentContext, platform: 'omp' } } : null);
@@ -408,6 +429,7 @@ function StudioApplication() {
         }
 
         if (cancelled) return;
+        assertLaunchAccount();
         if (!launch) {
           throw new Error('The OJS launch payload is unavailable or has expired.');
         }
@@ -417,6 +439,7 @@ function StudioApplication() {
           throw new Error('The OJS manuscript could not be imported.');
         }
 
+        setHandoffScope({ userId: launchUserId, manuscriptId: manuscript.id });
         setExternalWorkflowContext(ojsHandoffToken && ojsHandoffToken !== '1'
           ? workflowContextFromHandoff(manuscript.id, 'ojs', launch.actorMode)
           : null);
@@ -426,6 +449,7 @@ function StudioApplication() {
         );
         setOmpAuthorAssignment(null);
         if (
+          ojsHandoffToken && ojsHandoffToken !== '1' &&
           (launch.actorMode === 'editor' || launch.actorMode === 'author') &&
           launch.assignmentContext?.grant
         ) {
@@ -489,7 +513,7 @@ function StudioApplication() {
     return () => window.removeEventListener('keydown', handleNativeFileShortcut);
   }, [loadManuscript, reviewMode]);
 
-  if (reviewMode) return <ReviewPortal />;
+  if (reviewMode) return <ReviewPortal key={menuUserId} />;
 
   if (localOpenError) {
     return <main className="auth-page" role="alert">
@@ -750,15 +774,12 @@ function StudioApplication() {
           <SearchReplaceOverlay />
         </MobileLayout>
         <StudioMenuWithHelp
+          key={menuScopeKey}
           open={menuOpen}
           onClose={navigateHome}
           workflowContext={hasOpenDocument ? externalWorkflowContext : null}
           ojsAssignment={ojsAssignment}
-          ompAuthorContext={
-            ompAuthorAssignment?.manuscriptId === activeManuscriptId
-              ? ompAuthorAssignment.context
-              : null
-          }
+          ompAuthorContext={activeOmpAuthorContext}
         />
       </>
     );
@@ -788,17 +809,13 @@ function StudioApplication() {
       <ManuscriptWorkspaceShell menuOpen={menuOpen}><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
       <SearchReplaceOverlay />
       <StudioMenuWithHelp
-        key={activeMenuRoute ? 'workspace-route:' + activeMenuRoute + ':' + activeDesktopTabId : 'legacy-menu'}
+        key={menuScopeKey + ':' + (activeMenuRoute ?? 'legacy-menu')}
         initialRoute={activeMenuRoute}
         open={menuOpen}
         onClose={navigateHome}
         workflowContext={hasOpenDocument ? externalWorkflowContext : null}
         ojsAssignment={ojsAssignment}
-        ompAuthorContext={
-          ompAuthorAssignment?.manuscriptId === activeManuscriptId
-            ? ompAuthorAssignment.context
-            : null
-        }
+        ompAuthorContext={activeOmpAuthorContext}
       />
     </AppLayout>
   );
