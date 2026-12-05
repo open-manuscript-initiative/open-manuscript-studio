@@ -3,6 +3,7 @@ import type { WorkspaceDocumentIdentity } from '../workspace/documentSession';
 import type { OmiManuscriptState } from '../types/omi';
 import type { VolumeSelectionPoint } from './volumeSelection';
 import { extendVolumeSelectionByStudy, volumeSelectionKeyDirection } from './volumeKeyboardSelection';
+import { buildVolumeClipboard, isVolumeCopyShortcut, writeVolumeClipboard } from './volumeSelectionClipboard';
 import { createVolumePointerSelection } from './volumePointerSelection';
 import { buildVolumeDOMRanges, resolveVolumePointerHit, volumePointerHitIsCurrent, type VolumeSelectionView } from './volumeSelectionDOM';
 
@@ -26,7 +27,7 @@ export function createVolumeHighlight(registry: HighlightRegistry, create: (rang
   };
 }
 
-/** Experimental read-only preview. Until clipboard and mutation routing are
+/** Experimental read-only preview. Until mutation routing is
  * implemented, use an explicit Alt-drag gesture rather than replacing native
  * selection. Unsupported browsers retain all existing behavior. */
 export function attachVolumeSelectionPreview(surface: SharedStudySurface, identity: WorkspaceDocumentIdentity,
@@ -74,7 +75,19 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   };
   // Preview only: never allow a logical selection to be mistaken for an
   // actionable native selection on a subsequent keyboard operation.
+  const copy = (event: ClipboardEvent) => {
+    if (pointer !== null) return;
+    const selection = surface.readVolumeSelection(readManuscript(), identity);
+    const active = document.activeElement;
+    if (!selection || !active || !views().some(owner => owner.view.dom.contains(active))) return;
+    const payload = buildVolumeClipboard(selection, document);
+    if (payload && writeVolumeClipboard(event, payload)) event.stopImmediatePropagation();
+    else cancel();
+  };
   const key = (event: KeyboardEvent) => {
+    // Let the browser generate a trusted copy event; don't clear the preview
+    // before that event arrives. Modifier-only key presses also retain it.
+    if (isVolumeCopyShortcut(event) || ['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) return;
     const direction = volumeSelectionKeyDirection(event);
     if (direction === null || pointer !== null) { cancel(); return; }
     const focused = views().filter(owner => owner.view.hasFocus() && owner.view.dom.contains(document.activeElement));
@@ -105,6 +118,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   document.addEventListener('pointerup', finish, true);
   document.addEventListener('pointercancel', cancel, true);
   document.addEventListener('keydown', key, true);
+  document.addEventListener('copy', copy, true);
   win.addEventListener('blur', cancel);
   return () => {
     cancel(); unsubscribe(); unsubscribeOwners();
@@ -114,6 +128,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     document.removeEventListener('pointerup', finish, true);
     document.removeEventListener('pointercancel', cancel, true);
     document.removeEventListener('keydown', key, true);
+    document.removeEventListener('copy', copy, true);
     win.removeEventListener('blur', cancel);
   };
 }
