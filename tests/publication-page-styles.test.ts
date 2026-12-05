@@ -200,3 +200,26 @@ test('DTP-20 header shortcode aliases use existing render semantics and keep unk
   assert.match(rendered, /omi_section_title "First article"/);
   assert.equal(style.pageStyles, undefined);
 });
+
+
+test('DTP-20 cross-reference inventory resolves current targets and detects inconsistent anchors', async () => {
+  const { publicationReferenceInventory } = await import('../src/model/publicationReferenceInventory.ts');
+  const { createCrossReference } = await import('../src/model/crossReferences.ts');
+  const { createVersionedTestManuscript } = await import('./testManuscriptFixture.ts');
+  const manuscript = createVersionedTestManuscript();
+  const reference = createCrossReference({ id: 'ref', anchorId: 'anchor', sourceBlockId: 'source', targetId: 'target', targetKind: 'section', displayStyle: 'title' });
+  const content = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'omiCrossReference', attrs: { crossReferenceId: 'ref', anchorId: 'anchor', label: 'Old title' } }] }] });
+  manuscript.sections = [{ id: 'source-section', title: 'Source', blocks: [{ id: 'source', type: 'paragraph', content }] }, { id: 'target', title: 'New title', blocks: [] }];
+  manuscript.crossReferences = [reference];
+  const before = structuredClone(manuscript);
+  const item = publicationReferenceInventory(manuscript, 'en')[0]!;
+  assert.equal(item.label, 'New title');
+  assert.equal(item.anchorMismatch, false);
+  assert.equal(item.missingTarget, false);
+  assert.equal(item.source?.sectionId, 'source-section');
+  assert.deepEqual(manuscript, before);
+  const missing = publicationReferenceInventory({ ...manuscript, sections: [manuscript.sections[0]!] }, 'en')[0]!;
+  assert.equal(missing.missingTarget, true);
+  assert.equal(publicationReferenceInventory({ ...manuscript, crossReferences: [{ ...reference, anchorId: 'wrong' }] }, 'en')[0]!.anchorMismatch, true);
+  assert.equal(publicationReferenceInventory({ ...manuscript, sections: [{ ...manuscript.sections[0]!, blocks: [] }, manuscript.sections[1]!] }, 'en')[0]!.anchorMismatch, true);
+});
