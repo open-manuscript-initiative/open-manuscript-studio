@@ -3,8 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { assignPublicationShortcut, DEFAULT_PUBLICATION_SHORTCUTS, matchPublicationShortcut, normalizePublicationShortcuts, readPublicationShortcuts, savePublicationShortcuts, publicationShortcutIds, PUBLICATION_SHORTCUTS_KEY } from '../src/components/publicationShortcuts.ts';
 import { createPublicationCommandRegistry, executePublicationCommand, publicationCommandDefinitions, publicationCommandAvailable, publicationCommandCategories } from '../src/components/publicationCommands.ts';
-import type { PublicationToolId } from '../src/components/publicationWorkspaceLayout.ts';
-import { activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY } from '../src/components/publicationWorkspaceLayout.ts';
+import { type PublicationToolId, activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY, PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { collectPublicationResources } from '../src/model/publicationResources.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
@@ -12,7 +11,6 @@ import { createImageBlock } from '../src/model/visualBlocks.ts';
 import { createPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/model/publicationMatter.ts';
 import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
-import { PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
 
 import { coalescePublicationTextLines, paginatePublicationBlocks, createIncrementalPublicationPaginator, type PublicationFlowBlock } from '../src/components/publicationPageLayout.ts';
