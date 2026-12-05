@@ -27,13 +27,15 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   const canvas = menu.locator('.publication-document-canvas');
   const content = canvas.locator('.publication-document-content');
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 60_000 });
-  await canvas.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption('75');
   const read = () => content.evaluate(el => {
     const data = (el as HTMLElement).dataset;
     return { passes: Number(data.publicationLayoutPasses ?? 0), commits: Number(data.publicationLayoutCommits ?? 0), durationMs: Number(data.publicationLayoutDurationMs ?? 0) };
   });
   // Wait for completed work and a quiet period rather than imposing a
   // hardware-dependent absolute millisecond benchmark.
+  const beforeZoom = await read();
+  await canvas.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption('75');
+  await expect.poll(async () => (await read()).commits, { timeout: 60_000 }).toBeGreaterThan(beforeZoom.commits);
   let last = await read(), quietSince = Date.now();
   await expect.poll(async () => {
     const now = await read();
