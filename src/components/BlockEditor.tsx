@@ -12,7 +12,8 @@ import {
   type JSONContent,
   useEditor,
 } from '@tiptap/react';
-import type { Editor } from '@tiptap/core';
+import { Extension, type Editor } from '@tiptap/core';
+import { createVolumeHistoryObservationPlugin } from '../editor/volumeHistoryObservationPlugin';
 import { createPortal } from 'react-dom';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { TablePaginationContext } from './TablePaginationContext';
@@ -276,6 +277,18 @@ function BlockEditorComponent({
   const editor = useEditor({
     editable: effectiveEditable,
     extensions: [
+      ...(surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? [Extension.create({
+        name: 'omiVolumeHistoryObservation',
+        addProseMirrorPlugins() {
+          const ownerEditor = this.editor;
+          return [createVolumeHistoryObservationPlugin(surface.historyObservation, {
+            readState: () => ownerEditor.state,
+            dispatch: tr => ownerEditor.view.dispatch(tr),
+            usable: () => !ownerEditor.isDestroyed && ownerEditor.isEditable && ownerEditor.view.dom.isConnected
+              && !ownerEditor.view.dom.closest('[hidden], [inert]'),
+          })];
+        },
+      })] : []),
       StarterKit.configure(
         capabilities.editStructure
           ? { horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) }

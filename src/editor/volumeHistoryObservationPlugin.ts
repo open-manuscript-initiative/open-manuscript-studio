@@ -1,4 +1,4 @@
-import type { EditorState, Transaction } from '@tiptap/pm/state';
+import type { Transaction } from '@tiptap/pm/state';
 import { Plugin } from '@tiptap/pm/state';
 import type { VolumeHistoryOwner } from './volumeHistorySession';
 import { createVolumeHistorySession } from './volumeHistorySession';
@@ -9,16 +9,16 @@ type Session = ReturnType<typeof createVolumeHistorySession>;
  * transaction event. Keep batches local to the plugin state and never dispatch
  * from the observer. Uncertain or skipped updates invalidate routing. */
 export function createVolumeHistoryObservationPlugin(session: Session, owner: VolumeHistoryOwner) {
-  type Batch = { before: EditorState; transactions: readonly Transaction[] };
+  type Batch = { token: object; previousToken: object | null; transactions: readonly Transaction[] };
   const plugin: Plugin<Batch | null> = new Plugin<Batch | null>({
     state: {
       init: () => null,
-      apply(transaction, batch, before) {
+      apply(transaction, batch) {
         const root = transaction.getMeta('appendedTransaction') as Transaction | undefined;
         if (root && batch?.transactions[0] === root) {
-          return { before: batch.before, transactions: [...batch.transactions, transaction] };
+          return { token: {}, previousToken: batch.previousToken, transactions: [...batch.transactions, transaction] };
         }
-        return { before, transactions: [transaction] };
+        return { token: {}, previousToken: batch?.token ?? null, transactions: [transaction] };
       },
     },
     view(view) {
@@ -29,7 +29,7 @@ export function createVolumeHistoryObservationPlugin(session: Session, owner: Vo
           const next = nextView.state;
           if (!registered || next === previous) return;
           const batch = plugin.getState(next);
-          if (oldState !== previous || !batch || batch.before !== previous) {
+          if (oldState !== previous || !batch || batch.previousToken !== (plugin.getState(previous)?.token ?? null)) {
             session.unregister(owner);
           } else {
             session.observe(owner, previous, next, batch.transactions);

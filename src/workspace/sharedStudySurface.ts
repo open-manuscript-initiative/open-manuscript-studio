@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core';
+import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
 import type { OmiPublicationCorrection } from '../types/omi';
 import type { OmiPublicationFlowBreak } from '../editor/extensions/OmiProofingMarksExtension';
@@ -35,8 +36,10 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
   const registrations = new Map<SharedStudyOwner, { session: ReturnType<typeof createWorkspaceDocumentSession>;
     lease: WorkspaceSessionLease;
     scope: WorkspaceEditorScope; releaseProjection: (() => void) | null }>();
+  const historyObservation = createVolumeHistorySession();
   return {
     store,
+    historyObservation,
     register(owner: SharedStudyOwner): (() => void) | undefined {
       const current = store.getState();
       const scope = owner.scope ?? { kind: 'document' };
