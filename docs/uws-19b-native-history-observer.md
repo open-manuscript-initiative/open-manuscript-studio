@@ -1,0 +1,3 @@
+# UWS-19B — Native history observation
+
+Adds an isolated ProseMirror transaction-batch classifier for UWS-19A. Uses public undoDepth/redoDepth and applied transactions; no private history plugin state. Selection-only changes are ignored; grouped edits, external reconciliation and uncertain batches are conservative invalidation signals. Depth transitions are not sufficient proof of event identity in every case: pruning and native command provenance still require explicit integration safeguards. The observer is not yet attached to shared study owners or command routing. Existing UI and history behavior remain unchanged. Two real ProseMirror unit tests are added to npm test; execution pending.
