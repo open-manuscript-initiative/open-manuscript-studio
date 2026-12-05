@@ -186,3 +186,12 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 .press-source-gamut-map canvas { display: block; width: auto; height: auto; max-width: 100%; margin: .5rem auto; border: 1px solid #8794a2; image-rendering: pixelated; }
 .press-source-gamut-map canvas[hidden] { display: none; }
 .press-source-gamut-map select { max-width: 100%; }
+
+
+/* DTP-13: evidence levels remain distinct, including in compact review. */
+.press-evidence-overview { display: grid; gap: .45rem; padding: .65rem; border: 1px solid var(--omi-border,#cbd5e1); border-radius: .4rem; min-width: 0; overflow-wrap: anywhere; }
+.press-evidence-overview h4, .press-evidence-overview p { margin: 0; }
+.press-evidence-overview [data-evidence="passed"] { font-weight: 600; }
+.press-evidence-overview [data-evidence="unknown"] { font-weight: 500; }
+.press-evidence-counts { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding-block: .2rem; }
+.press-evidence-overview details ul { max-height: 12rem; overflow: auto; margin-block: .3rem; padding-inline-start: 1.4rem; }
