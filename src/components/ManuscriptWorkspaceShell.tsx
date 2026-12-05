@@ -8,6 +8,7 @@ import { DesktopDocumentOutline } from './DesktopDocumentOutline';
 import { ProofingPanel } from './ProofingPanel';
 import { ResearchDock } from './ResearchDock';
 import { IntegratedPublicationWorkspace } from './IntegratedPublicationWorkspace';
+import { PublicationReaderWorkspace } from './PublicationReaderWorkspace';
 import { useAuthoringViewSuspended } from '../editor/publicationEditorActivity';
 import '../styles/manuscript-workspace.css';
 
@@ -17,7 +18,7 @@ import '../styles/manuscript-workspace.css';
 export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { children: ReactNode; menuOpen?: boolean }) {
   const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
     selectedResearchModule, selectResearchModule, proofreadingHistoryAvailable, proofreadingValidationAvailable,
-    publicationActive, closePublication, preferences, updateView, resetView, preferenceUserId, saveLayout, applyLayout, deleteLayout } = useAuthoringWorkspace();
+    publicationActive, publicationReader, closePublication, preferences, updateView, resetView, preferenceUserId, saveLayout, applyLayout, deleteLayout } = useAuthoringWorkspace();
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const authoringSuspended = useAuthoringViewSuspended();
   const proofingPanelOpen = useStudioStore(state => state.proofingPanelOpen);
@@ -53,7 +54,9 @@ export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { child
         onHiddenModuleIdsChange={hiddenResearchModuleIds => updateView('manuscript', { hiddenResearchModuleIds })}
         onModuleOrderChange={researchModuleOrder => updateView('manuscript', { researchModuleOrder })} /> : null}
     </div>
-    {publicationActive && !menuOpen ? <IntegratedPublicationWorkspace key={manuscriptId} onExit={closePublication} /> : null}
+    {publicationActive && !menuOpen ? publicationReader
+      ? <PublicationReaderWorkspace key={manuscriptId} />
+      : <IntegratedPublicationWorkspace key={manuscriptId} onExit={closePublication} /> : null}
     </>
   );
 }

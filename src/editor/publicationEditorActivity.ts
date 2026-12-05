@@ -18,6 +18,23 @@ export function useAuthoringViewSuspended(): boolean {
   return useActivity(state => state.owners.size > 0);
 }
 
+// A reader has no competing transaction owner. Disable local input without
+// freezing external reconciliation or replaying content when the reader closes.
+const useReaderActivity = create<{ owners: ReadonlySet<symbol> }>(() => ({ owners: new Set() }));
+export function registerPublicationReader(): () => void {
+  const owner = Symbol('publication-reader');
+  useReaderActivity.setState(state => ({ owners: new Set([...state.owners, owner]) }));
+  return () => useReaderActivity.setState(state => {
+    if (!state.owners.has(owner)) return state;
+    const owners = new Set(state.owners);
+    owners.delete(owner);
+    return { owners };
+  });
+}
+export function usePublicationReaderActive(): boolean {
+  return useReaderActivity(state => state.owners.size > 0);
+}
+
 
 // A separate runtime signal for the existing collaborative authoring owner.
 // It is not a permission grant and does not change Yjs synchronization.

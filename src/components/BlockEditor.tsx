@@ -13,6 +13,7 @@ import {
 } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
+import { usePublicationReaderActive } from '../editor/publicationEditorActivity';
 import { remapDeferredEditorSelection } from '../editor/deferredEditorSelection';
 import { collectChangedWorkspaceReferences } from '../editor/changedWorkspaceReferences';
 import StarterKit from '@tiptap/starter-kit';
@@ -198,7 +199,8 @@ function BlockEditorComponent({
   const proofreadingSelectRef = useRef<(id: string | null) => void>(() => undefined);
   const activeBlockIdRef = useRef(blockId);
   const blockLabel = formatBlockType(blockType, t);
-  const effectiveEditable = editable && capabilities.editText && !suspendExternalUpdates;
+  const publicationReaderActive = usePublicationReaderActive();
+  const effectiveEditable = editable && capabilities.editText && !suspendExternalUpdates && !publicationReaderActive;
   const externalIntegrationsAllowed = effectiveEditable && capabilities.reconcileWorkspaceReferences;
   const editorStyle = {
     '--omi-editor-placeholder': JSON.stringify(t('editor.emptyParagraph')),
@@ -566,7 +568,7 @@ function BlockEditorComponent({
     blockId,
     manuscriptLanguage ?? manuscriptLocale,
     continuous ? resolveContinuousProofreadingScope : undefined,
-    proofingMode !== 'none' && !suspendExternalUpdates,
+    proofingMode !== 'none' && !suspendExternalUpdates && !publicationReaderActive,
   );
   proofreadingSelectRef.current = proofreading.selectIssue;
 
@@ -673,12 +675,14 @@ function BlockEditorComponent({
     suspendedRef.current = suspendExternalUpdates;
     if (suspendExternalUpdates) {
       resumeSelectionRef.current = true;
+    }
+    if (suspendExternalUpdates || publicationReaderActive) {
       if (useFormattingStore.getState().target?.editor === editor)
         useFormattingStore.setState({ target: null });
     }
     // Changing editability must not emit an update containing the stale view.
     editor?.setEditable(effectiveEditable, false);
-  }, [effectiveEditable, editor, suspendExternalUpdates]);
+  }, [effectiveEditable, editor, suspendExternalUpdates, publicationReaderActive]);
 
   useLayoutEffect(() => {
     if (!editor || suspendExternalUpdates || !resumeSelectionRef.current) return;

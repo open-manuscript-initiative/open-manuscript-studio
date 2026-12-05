@@ -30,6 +30,11 @@ import {
 } from '../../components/searchOverlayEvents';
 import { getStudioMenuSupplementalCopy } from '../../i18n/studioMenuSupplementalTranslations';
 import { useTranslation } from '../../i18n';
+import { getCurrentUser, useAuthStore } from '../../store/authStore';
+import { resolveWorkflowRole, isWorkflowTaskVisible, type ExternalWorkflowContext } from '../../model/workflowRole';
+import { WorkspaceSwitcher } from '../../components/WorkspaceSwitcher';
+import { PublicationReaderWorkspace } from '../../components/PublicationReaderWorkspace';
+import { publicationSurface } from '../../workspace/publicationSurface';
 import '../styles/mobile.css';
 
 interface MobileLayoutProps {
@@ -37,6 +42,9 @@ interface MobileLayoutProps {
   documentTabs?: ReactNode;
   onOpenMenu: () => void;
   onHome: () => void;
+  activeTabId?: string;
+  menuOpen?: boolean;
+  workflowContext?: ExternalWorkflowContext | null;
 }
 
 const searchLabels: Record<string, string> = {
@@ -45,13 +53,24 @@ const searchLabels: Record<string, string> = {
   hu: 'Keresés',
 };
 
-export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: MobileLayoutProps) {
+export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activeTabId, menuOpen = false, workflowContext }: MobileLayoutProps) {
   const { t, locale } = useTranslation();
   const formattingOpen = useFormattingStore((state) => state.open);
   const menuCopy = getStudioMenuSupplementalCopy(locale);
   const headerCopy = getHeaderSupplementalCopy(locale);
   const notesCopy = getCurrentStudyNotesCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
+  const hasOpenDocument = useStudioStore(state => state.hasOpenDocument);
+  const user = useAuthStore(getCurrentUser);
+  const role = resolveWorkflowRole(user?.preferences.workflowRole, workflowContext, manuscript.id);
+  const readerAvailable = publicationSurface({ hasUser: Boolean(user), hasOpenDocument,
+    taskVisible: isWorkflowTaskVisible(role.role, 'publication-editor'), presentationDevice: true,
+    viewportPreview: true, collaborativeOwner: false }) === 'reader';
+  const scopeKey = JSON.stringify([user?.id ?? null, activeTabId ?? null, manuscript.id]);
+  const [readerKey, setReaderKey] = useState<string | null>(null);
+  const readerActive = readerAvailable && readerKey === scopeKey && !menuOpen;
+  useEffect(() => { setReaderKey(null); }, [scopeKey]);
+  useEffect(() => { if (!readerAvailable || menuOpen) setReaderKey(null); }, [readerAvailable, menuOpen]);
   const selectedSectionId = useStudioStore((state) => state.selectedSectionId);
   const pendingChanges = useStudioStore((state) => state.pendingChangeSet);
   const notesVisible = useStudioStore((state) => state.currentStudyNotesVisible);
@@ -88,22 +107,40 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
   }, [outlineOpen, proofingOpen]);
 
   return (
-    <div className={`mobile-shell${documentTabs ? ' mobile-shell--document-tabs' : ''}`}>
+    <div className={`mobile-shell${documentTabs ? ' mobile-shell--document-tabs' : ''}`} data-publication-reader-active={String(readerActive)}>
       <div className="mobile-editor-tools">
       <header className="mobile-header">
         <button
           type="button"
           className="mobile-icon-button"
-          onClick={onOpenMenu}
+          onClick={() => { setReaderKey(null); onOpenMenu(); }}
           aria-label={t('studio.menu')}
         >
           <Menu size={22} aria-hidden="true" />
         </button>
 
+        <WorkspaceSwitcher active={readerActive ? 'publication' : proofingOpen ? 'proofreading' : 'manuscript'}
+          available={readerAvailable ? ['manuscript', 'proofreading', 'publication'] : ['manuscript', 'proofreading']}
+          unavailableReason={locale === 'hu' ? 'Ebben a munkamenetben nem elérhető' : locale === 'de' ? 'In dieser Sitzung nicht verfügbar' : 'Not available in this session'}
+          onSelect={mode => {
+            setOutlineOpen(false);
+            if (mode === 'publication') {
+              if (!readerAvailable) return;
+              closeProofing();
+              if (searchOpen) toggleSearchOverlay();
+              setReaderKey(scopeKey);
+              return;
+            }
+            setReaderKey(null);
+            if (mode === 'proofreading' && !useStudioStore.getState().proofingPanelOpen) toggleProofing();
+            if (mode === 'manuscript') closeProofing();
+          }} />
+
         <button
           type="button"
           className="mobile-header-title mobile-header-home"
           onClick={() => {
+            setReaderKey(null);
             setOutlineOpen(false);
             closeProofing();
             if (searchOpen) toggleSearchOverlay();
@@ -185,7 +222,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
           </div>
         </div>
       </header>
-        {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
+        {formattingOpen && !readerActive ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
         </div>
 
       {documentTabs ? (
@@ -193,13 +230,14 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome }: Mob
       ) : null}
 
       <main className="mobile-workspace">
-        {children}
+        <div className="mobile-authoring-surface" hidden={readerActive} inert={readerActive || undefined}>{children}</div>
+        {readerActive ? <PublicationReaderWorkspace key={scopeKey} /> : null}
         <Footer />
       </main>
-      {outlineOpen && outlineHost
+      {!readerActive && !menuOpen && outlineOpen && outlineHost
         ? createPortal(<DesktopDocumentOutline onClose={() => setOutlineOpen(false)} />, outlineHost)
         : null}
-      {proofingOpen && outlineHost
+      {!readerActive && !menuOpen && proofingOpen && outlineHost
         ? createPortal(<ProofingPanel onClose={closeProofing} />, outlineHost)
         : null}
     </div>

@@ -1,0 +1,26 @@
+.omi-publication-reader-workspace {
+  min-width: 0;
+  min-height: max(25rem, calc(100dvh - 9rem));
+  padding: .65rem;
+  box-sizing: border-box;
+}
+.omi-publication-reader-workspace > .mobile-publication-presentation {
+  min-height: max(25rem, calc(100dvh - 10.5rem));
+}
+.mobile-authoring-surface { display: contents; }
+.mobile-authoring-surface[hidden] { display: none !important; }
+.mobile-shell[data-publication-reader-active="true"] .mobile-action-bar,
+.mobile-shell[data-publication-reader-active="true"] .focus-header-formatting { display: none; }
+.mobile-header > .focus-workspace-switcher {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.mobile-header .focus-workspace-switcher-trigger {
+  height: 44px;
+  min-width: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+}

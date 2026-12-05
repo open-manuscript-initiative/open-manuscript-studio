@@ -9,6 +9,7 @@ interface AuthoringWorkspaceState {
   researchAvailable: boolean;
   publicationActive: boolean;
   publicationAvailable: boolean;
+  publicationReader: boolean;
   openPublication: () => void;
   closePublication: () => void;
   proofreadingHistoryAvailable: boolean;

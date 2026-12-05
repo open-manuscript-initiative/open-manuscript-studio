@@ -780,6 +780,9 @@ function StudioApplication() {
         <ProofreadingController />
       <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
         <MobileLayout
+          activeTabId={activeDesktopTabId}
+          menuOpen={menuOpen}
+          workflowContext={externalWorkflowContext}
           onOpenMenu={() => setMenuOpen(true)}
           onHome={navigateHome}
           documentTabs={
