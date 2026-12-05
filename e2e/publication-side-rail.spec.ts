@@ -253,3 +253,27 @@ test('workspace shortcuts are configurable, conflict checked and scoped to non-e
   await expect(binding).toHaveValue('');
   await expect(settings.locator('[data-shortcut-command="thumbnails"]')).toHaveValue('KeyP');
 });
+
+
+test('publication handoff prepares a verified snapshot before allowing download', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const editor = menu.locator('.publication-style-editor');
+  await editor.locator('.publication-style-ribbon').getByRole('button', { name: 'Export style', exact: true }).click();
+  const panel = editor.getByRole('region', { name: 'Verified OMI handoff' });
+  const save = panel.getByRole('button', { name: 'Save reviewed OMI snapshot' });
+  await expect(save).toHaveCount(0);
+  await expect(panel).toContainText('revision history');
+  await panel.getByRole('button', { name: 'Prepare and verify package' }).click();
+  await expect(panel.getByText('Archive round-trip checks passed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(save).toBeEnabled();
+  const download = page.waitForEvent('download');
+  await save.click();
+  expect((await download).suggestedFilename()).toMatch(/\.omi$/i);
+  await panel.getByRole('button', { name: 'Discard reviewed snapshot' }).click();
+  await expect(save).toHaveCount(0);
+});
