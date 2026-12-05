@@ -319,10 +319,11 @@ function PublicationStyleEditorWorkspace() {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [presentation]);
-  const onDisplayOptionChange = (key: 'nonPrintingMarks' | 'showMarginBoundaries' | 'showAlignmentGuides', value: boolean) => {
+  const onDisplayOptionChange = useCallback((key: 'nonPrintingMarks' | 'showMarginBoundaries' | 'showAlignmentGuides', value: boolean) => {
     if (key === 'nonPrintingMarks') setShowNonPrintingMarks(value);
     else setViewOptions((current) => ({ ...current, [key]: value }));
-  };
+  }, []);
+  const canvasDisplayOptions = useMemo(() => ({ nonPrintingMarks: showNonPrintingMarks, showMarginBoundaries: viewOptions.showMarginBoundaries, showAlignmentGuides: viewOptions.showAlignmentGuides }), [showNonPrintingMarks, viewOptions.showMarginBoundaries, viewOptions.showAlignmentGuides]);
   const enterPresentation = () => {
     setOpenPanel(null);
     setFrameToolsOpen(false);
@@ -460,11 +461,11 @@ function PublicationStyleEditorWorkspace() {
     setStyle(update);
   }
 
-  function changeDocumentViewMode(mode: PublicationDocumentViewMode): void {
+  const changeDocumentViewMode = useCallback((mode: PublicationDocumentViewMode): void => {
     setDocumentViewMode(mode);
     setOpenPanel(null);
     setProofingSelection(null);
-  }
+  }, []);
 
   function setPage<K extends keyof PublicationStyle['page']>(
     key: K,
@@ -1674,7 +1675,7 @@ function PublicationStyleEditorWorkspace() {
           pageNavigatorTarget={openPanel === 'thumbnails' ? thumbnailsTarget : null}
           showRuler={rulerVisible}
           presentation={presentation}
-          displayOptions={{ nonPrintingMarks: showNonPrintingMarks, showMarginBoundaries: viewOptions.showMarginBoundaries, showAlignmentGuides: viewOptions.showAlignmentGuides }}
+          displayOptions={canvasDisplayOptions}
           onDisplayOptionChange={onDisplayOptionChange}
           gridOptions={viewOptions}
         />
