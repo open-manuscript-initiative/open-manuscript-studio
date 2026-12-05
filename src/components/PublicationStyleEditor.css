@@ -2836,3 +2836,34 @@
 .publication-resources-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
 .publication-resources-panel li { display: grid; gap: .25rem; overflow-wrap: anywhere; border-block-end: 1px solid var(--omi-border,#cbd5e1); padding-block: .35rem; }
 .publication-resource-location { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; padding: .2rem 0; }
+
+
+/* DTP-14: alternative dock position; keep the tool rail and document mounted. */
+@media (min-width: 1151px) {
+  .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open[data-workspace-dock-side="left"] {
+    grid-template-columns: 3.5rem min(var(--omi-publication-panel-width, 260px), 43vw) minmax(0, 1fr);
+  }
+  .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open[data-workspace-dock-side="left"] > .publication-style-editor-main {
+    grid-column: 3;
+  }
+  .publication-style-editor-shell--with-ribbon[data-workspace-dock-side="left"] .publication-workspace-dock:not([hidden]) {
+    grid-column: 2;
+    padding-left: 0;
+    padding-right: .45rem;
+    border-left: 0;
+    border-right: 1px solid var(--omi-border,#cbd5e1);
+  }
+  .publication-style-editor-shell--with-ribbon[data-workspace-dock-side="left"] .publication-workspace-dock > .publication-style-side-resizer {
+    inset: 0 0 0 auto;
+  }
+}
+.publication-workspace-settings { display: grid; gap: .45rem; min-width: 0; }
+.publication-workspace-settings h4 { margin: .3rem 0 0; }
+.publication-workspace-settings label { display: grid; gap: .2rem; }
+.publication-workspace-settings select { min-width: 0; max-width: 100%; }
+.publication-workspace-order { display: grid; gap: .2rem; list-style: none; padding: 0; margin: .25rem 0; }
+.publication-workspace-order li { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: .2rem; padding: .2rem; border: 1px solid var(--omi-border,#cbd5e1); border-radius: .25rem; overflow-wrap: anywhere; }
+.publication-workspace-grip { display: flex; cursor: grab; }
+.publication-workspace-grip:active { cursor: grabbing; }
+.publication-workspace-order button { display: inline-flex; align-items: center; justify-content: center; padding: .2rem; background: transparent; color: inherit; border: 1px solid var(--omi-border,#cbd5e1); border-radius: .2rem; }
+.publication-workspace-order button:disabled { opacity: .4; }
