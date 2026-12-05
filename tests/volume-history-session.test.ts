@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Schema } from '@tiptap/pm/model';
+import { EditorState, type Transaction } from '@tiptap/pm/state';
+import { history, closeHistory } from '@tiptap/pm/history';
+import { createVolumeHistorySession } from '../src/editor/volumeHistorySession';
+
+const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*' }, text: {} } });
+function fixture(session: ReturnType<typeof createVolumeHistorySession>) {
+  let state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph')]), plugins: [history()] });
+  let visible = true;
+  const owner = {
+    readState: () => state,
+    usable: () => visible,
+    dispatch(tr: Transaction) {
+      const before = state;
+      const result = state.applyTransaction(tr);
+      state = result.state;
+      session.observe(owner, before, state, result.transactions);
+    },
+  };
+  assert.equal(session.register(owner), true);
+  return { owner, text: () => state.doc.textContent, hide: () => { visible = false; },
+    edit: (value: string) => owner.dispatch(closeHistory(state.tr.insertText(value, 1))) };
+}
+test('session routes native history to the latest owner and redoes in global order', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.edit('A'); b.edit('B');
+  assert.equal(s.execute('undo'), true); assert.equal(b.text(), ''); assert.equal(a.text(), 'A');
+  assert.equal(s.execute('undo'), true); assert.equal(a.text(), '');
+  assert.equal(s.execute('redo'), true); assert.equal(a.text(), 'A');
+  assert.equal(s.execute('redo'), true); assert.equal(b.text(), 'B');
+});
+test('unavailable latest owner cannot redirect undo to another study', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  a.edit('A'); b.edit('B'); b.hide();
+  assert.equal(s.execute('undo'), false); assert.equal(a.text(), 'A'); assert.equal(b.text(), 'B');
+  s.unregister(b.owner); assert.equal(s.valid, false);
+});
+test('external reconciliation invalidates global routing', () => {
+  const s = createVolumeHistorySession(), a = fixture(s);
+  a.edit('A'); a.owner.dispatch(a.owner.readState().tr.insertText('X', 1).setMeta('addToHistory', false));
+  assert.equal(s.valid, false); assert.equal(s.execute('undo'), false); assert.equal(a.text(), 'XA');
+});
