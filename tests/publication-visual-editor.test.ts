@@ -1052,8 +1052,8 @@ test('DTP-01 workspace regions and panel identities preserve the compact export 
   assert.equal(new Set(Object.values(publicationWorkspaceRegions)).size, 5);
   assert.deepEqual(publicationPanelIds.filter(panel => publicationPanelAvailable(panel, true)), ['export']);
   assert.ok(publicationPanelIds.every(panel => publicationPanelAvailable(panel, false)));
-  assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(\)\)/);
-  assert.match(styleEditor, /savePublicationDockWidth\(sidebarWidth\)/);
+  assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(workspaceStorage\)\)/);
+  assert.match(styleEditor, /savePublicationDockWidth\(sidebarWidth, workspaceStorage\)/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.shell/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.controls/);
   assert.match(styleEditor, /publicationWorkspaceRegions\.canvas/);

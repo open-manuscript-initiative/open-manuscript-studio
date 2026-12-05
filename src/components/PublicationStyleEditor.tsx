@@ -223,10 +223,10 @@ function copyFor(locale: string) {
 
 export function PublicationStyleEditor({ workspaceStorage }: { workspaceStorage?: Pick<Storage, 'getItem' | 'setItem'> } = {}) {
   const id = useStudioStore((state) => state.manuscript.id);
-  return <PublicationStyleEditorWorkspace key={id} />;
+  return <PublicationStyleEditorWorkspace key={id} workspaceStorage={workspaceStorage} />;
 }
 
-function PublicationStyleEditorWorkspace() {
+function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorage?: Pick<Storage, 'getItem' | 'setItem'> }) {
   const { locale } = useTranslation();
   const manuscript = useStudioStore((state) => state.manuscript);
   const manuscriptLanguage = manuscript.locale;

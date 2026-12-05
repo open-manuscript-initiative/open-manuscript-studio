@@ -18,7 +18,7 @@
     grid-template-areas: "canvas dock";
   }
   .omi-authoring-workspace.focus-workspace--outline:is(.focus-workspace--proofing, .focus-workspace--research) {
-    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) min(var(--omi-authoring-dock-width, 260px), 42vw);
+    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) min(var(--omi-authoring-dock-width, 260px), 32vw);
     grid-template-areas: "inspector canvas dock";
   }
   .omi-authoring-workspace > [data-studio-workspace-region="canvas"] {
