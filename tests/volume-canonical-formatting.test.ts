@@ -9,7 +9,7 @@ import { projectVolumeFormattingSections } from '../src/editor/volumeCanonicalFo
 const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', attrs: {
   omiBlockId: { default: null }, omiSectionId: { default: null }, omiBlockType: { default: null }, omiAnchorId: { default: null },
   omiParagraphStyleId: { default: null }, omiNextParagraphStyleId: { default: null }, omiAlign: { default: null },
-} }, text: {} }, marks: { bold: {} } });
+} }, text: {} }, marks: { bold: {}, link: { attrs: { href: {} } } } });
 function fixture() {
   const sections: OmiSection[] = ['a', 'b', 'c'].map(id => ({ id, title: '', blocks: [{ id: id + '-block', type: 'paragraph', content: 'abcd' }] }));
   const changes = sections.slice(0, 2).map(section => {
@@ -45,4 +45,19 @@ test('duplicate changes and text edits cannot be accepted as formatting', () => 
   assert.equal(projectVolumeFormattingSections(sections, [change, change]), null);
   const state = EditorState.create({ schema, doc: change.after });
   assert.equal(projectVolumeFormattingSections(sections, [{ ...change, after: state.tr.insertText('X', 1).doc }]), null);
+});
+
+test('semantic marks cannot be silently removed by a formatting projection', () => {
+  const { sections } = fixture();
+  const linked = { ...sections[0]!, blocks: [{ ...sections[0]!.blocks[0]!,
+    content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'text', text: 'abcd', marks: [{ type: 'link', attrs: { href: 'https://example.org' } }] },
+    ] }] }) }] };
+  const canonical = [linked, ...sections.slice(1)];
+  const before = schema.nodeFromJSON(buildContinuousManuscriptDocument([linked]));
+  const state = EditorState.create({ schema, doc: before });
+  const after = state.tr.removeMark(1, 5, schema.marks.link!).doc;
+  assert.equal(projectVolumeFormattingSections(canonical, [{ rootSectionId: 'a', before, after }]), null);
+  const formatted = state.tr.addMark(1, 3, schema.marks.bold!.create()).doc;
+  assert.ok(projectVolumeFormattingSections(canonical, [{ rootSectionId: 'a', before, after: formatted }]));
 });
