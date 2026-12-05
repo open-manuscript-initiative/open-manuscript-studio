@@ -1,0 +1,3 @@
+# UWS-20F/2 — Paragraph formatting preparation
+
+Extends the validated cross-study transaction planner with existing OMI direct paragraph attributes and named paragraph styles. Uses the existing normalizeParagraphValue validator, explicit null for inheritance, and caller-supplied current style/next-style mapping. Only top-level paragraphs with declared schema attributes are supported; any intersecting unsupported block rejects the entire plan, including headings, tables and lists. No dispatch or UI activation. Style catalog validity must be rechecked by future execution adapter; atomic multi-owner commit is still unresolved. Two regression tests. CI pending.
