@@ -226,3 +226,55 @@ test('experimental controls disappear when opening an independent study', async 
   await independent.click();
   await expect(controls.locator('[data-volume-history-command]')).toHaveCount(0);
 });
+
+test('experimental volume commands undo across owners and preserve canonical text through DTP', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('omi.experimental.volumeHistory', 'true'));
+  await prepare(page);
+  const a = page.locator('.omi-continuous-tiptap-editor > p[data-block-id="volume-body-0"]');
+  const b = page.locator('.omi-continuous-tiptap-editor > p[data-block-id="volume-body-1"]');
+  await expect(a).toBeVisible(); await expect(b).toBeVisible();
+  const canonical = () => page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    return useStudioStore.getState().manuscript.sections.flatMap(section => section.blocks)
+      .filter(block => /^volume-body-[01]$/.test(block.id)).map(block => ({ id: block.id, content: block.content }));
+  });
+  const checkCanonical = async (first: string, second: string) => {
+    await expect.poll(async () => (await canonical()).map(block => block.id)).toEqual(['volume-body-0', 'volume-body-1']);
+    await expect.poll(async () => (await canonical())[0]?.content).toContain(first);
+    await expect.poll(async () => (await canonical())[1]?.content).toContain(second);
+  };
+  await a.click(); await page.keyboard.press('End'); await page.keyboard.insertText(' FIRST');
+  await b.click(); await page.keyboard.press('End'); await page.keyboard.insertText(' SECOND');
+  await checkCanonical('Paragraph 0 FIRST', 'Paragraph 1 SECOND');
+  const controls = page.locator('.focus-history-controls:visible');
+  const undo = controls.locator('[data-volume-history-command="undo"]');
+  const redo = controls.locator('[data-volume-history-command="redo"]');
+  // Focus the older owner: global undo must still select the newer event.
+  await a.click();
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(a).toHaveText('Paragraph 0 FIRST');
+  await expect(b).toHaveText('Paragraph 1');
+  await expect.poll(async () => (await canonical())[1]?.content).not.toContain('SECOND');
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(a).toHaveText('Paragraph 0');
+  await expect.poll(async () => (await canonical())[0]?.content).not.toContain('FIRST');
+  await expect(redo).toBeEnabled();
+  await redo.click();
+  await expect(a).toHaveText('Paragraph 0 FIRST');
+  await expect(b).toHaveText('Paragraph 1');
+  await open(page);
+  await expect(page.locator('.publication-document-canvas [data-shared-study-projection]')).toHaveCount(2);
+  await a.click();
+  const menu = page.locator('.publication-command-menu');
+  await menu.getByRole('button', { name: 'Workspace commands: Edit', exact: true }).click();
+  const dtpRedo = menu.locator('[data-volume-history-command="redo"]');
+  await expect(dtpRedo).toBeEnabled();
+  await dtpRedo.click();
+  await expect(b).toHaveText('Paragraph 1 SECOND');
+  await checkCanonical('Paragraph 0 FIRST', 'Paragraph 1 SECOND');
+  await close(page);
+  await expect(a).toHaveText('Paragraph 0 FIRST');
+  await expect(b).toHaveText('Paragraph 1 SECOND');
+});
