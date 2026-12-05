@@ -352,7 +352,7 @@ export interface TranslationDictionary {
 }
 
 export type CoreLocale = 'en' | 'hu' | 'de';
-export type SupportedLocale = CoreLocale | 'fr' | 'it' | 'es' | 'nl' | 'pl';
+export type SupportedLocale = CoreLocale | 'fr' | 'it' | 'es' | 'nl' | 'pl' | 'cs' | 'da' | 'el';
 
 type NestedKeyOf<T> = {
   [K in keyof T & string]:

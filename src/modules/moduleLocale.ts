@@ -1,4 +1,4 @@
-export const MODULE_LOCALES = ['en', 'hu', 'de', 'fr', 'it', 'es', 'nl', 'pl'] as const;
+export const MODULE_LOCALES = ['en', 'hu', 'de', 'fr', 'it', 'es', 'nl', 'pl', 'cs', 'da', 'el'] as const;
 
 export type ModuleLocale = (typeof MODULE_LOCALES)[number];
 

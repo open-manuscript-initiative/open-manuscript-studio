@@ -7,7 +7,7 @@ import { flattenStrings, parsePo } from '../scripts/po-utils.mjs';
 import { loadTranslationOverlay, resolveReviewedTranslation } from '../scripts/translation-overlays.mjs';
 
 const repositoryRoot = process.cwd();
-const primaryLocales = ['en', 'de', 'hu', 'nl', 'pl'];
+const primaryLocales = ['en', 'de', 'hu', 'nl', 'pl', 'cs', 'da', 'el'];
 
 async function readCatalog(locale) {
   const source = await readFile(
