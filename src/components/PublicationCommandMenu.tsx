@@ -3,13 +3,15 @@ import { ChevronDown } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { publicationCommandCategories, executePublicationCommand, type PublicationCommandCategory, type PublicationCommandRegistry } from './publicationCommands';
 
+import { publicationShortcutLabel, publicationShortcutAria, type PublicationShortcuts, type PublicationShortcutId } from './publicationShortcuts';
+
 const labels: Record<string, readonly string[]> = {
   en: ['Publication commands', 'Document', 'Layout', 'Typography', 'Objects', 'Tables', 'Publishing', 'View', 'Workspace', 'Integrations'],
   hu: ['Kiadványszerkesztési parancsok', 'Dokumentum', 'Tördelés', 'Tipográfia', 'Objektumok', 'Táblázat', 'Publikálás', 'Nézet', 'Munkaterület', 'Integrációk'],
   de: ['Publikationsbefehle', 'Dokument', 'Satz', 'Typografie', 'Objekte', 'Tabellen', 'Publizieren', 'Ansicht', 'Arbeitsbereich', 'Integrationen'],
 };
 
-export function PublicationCommandMenu({ registry }: { registry: PublicationCommandRegistry }) {
+export function PublicationCommandMenu({ registry, shortcuts }: { registry: PublicationCommandRegistry; shortcuts: PublicationShortcuts }) {
   const { locale } = useTranslation();
   const copy = labels[locale] ?? labels.en!;
   const [open, setOpen] = useState<PublicationCommandCategory | null>(null);
@@ -42,14 +44,14 @@ export function PublicationCommandMenu({ registry }: { registry: PublicationComm
           {copy[index + 1]}<ChevronDown size={12} aria-hidden="true" />
         </button>
         {open === category ? <div className="publication-command-list">
-          {commands.map(command => <button key={command.id} type="button" disabled={!command.enabled}
-            data-publication-command={command.id} aria-pressed={command.active}
+          {commands.map(command => { const shortcut = shortcuts[command.id as PublicationShortcutId]; return <button key={command.id} type="button" disabled={!command.enabled}
+            data-publication-command={command.id} aria-pressed={command.active} aria-keyshortcuts={shortcut ? publicationShortcutAria(shortcut) : undefined}
             onClick={() => {
               if (executePublicationCommand(registry, command.id)) {
                 buttons.current[category]?.focus();
                 setOpen(null);
               }
-            }}>{command.label}</button>)}
+            }}><span>{command.label}</span>{shortcut ? <kbd>{publicationShortcutLabel(shortcut)}</kbd> : null}</button>; })}
         </div> : null}
       </div>;
     })}
