@@ -33,7 +33,8 @@ export const MAX_NAMED_WORKSPACE_LAYOUTS = 20;
 export function normalizeWorkspaceLayoutName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const name = value.trim();
-  return name.length > 0 && name.length <= 60 && !/[\u0000-\u001f\u007f]/.test(name) ? name : null;
+  const hasControl = Array.from(name).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+  return name.length > 0 && name.length <= 60 && !hasControl ? name : null;
 }
 
 export interface WorkspacePreferences {

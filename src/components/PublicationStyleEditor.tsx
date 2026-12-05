@@ -7,7 +7,8 @@ import { readPublicationShortcuts, savePublicationShortcuts, matchPublicationSho
 import { createPublicationCommandRegistry, executePublicationCommand } from './publicationCommands';
 import { PublicationWorkspaceSettings, publicationWorkspaceLabel } from './PublicationWorkspaceSettings';
 import { PublicationResourcesPanel, publicationResourcesLabel } from './PublicationResourcesPanel';
-import { activePublicationArrangement, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, type PublicationToolId, PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
+import { addNamedPublicationLayout, deleteNamedPublicationLayout, readNamedPublicationLayouts, writeNamedPublicationLayouts, type NamedPublicationLayout } from '../workspace/namedPublicationLayouts';
+import { visiblePublicationGroups, activePublicationArrangement, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, type PublicationToolId, PUBLICATION_DOCK_WIDTH, normalizePublicationDockWidth, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth, type PublicationWorkspacePanel } from './publicationWorkspaceLayout';
 import { withoutPublicationPageAssignments } from '../model/publicationPageStyles';
 import { PublicationLayoutChecker } from './PublicationLayoutChecker';
 import { PUBLICATION_REVEAL_FRAME_EVENT, type PublicationLayoutIssue } from '../model/publicationLayoutDiagnostics';
@@ -350,6 +351,19 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   useEffect(() => { savePublicationWorkspacePreferences(workspacePreferences, workspaceStorage); }, [workspacePreferences, workspaceStorage]);
   const [sidebarWidth, setSidebarWidth] = useState(() => readPublicationDockWidth(workspaceStorage));
   useEffect(() => { savePublicationDockWidth(sidebarWidth, workspaceStorage); }, [sidebarWidth, workspaceStorage]);
+  const [namedLayouts, setNamedLayouts] = useState(() => readNamedPublicationLayouts(workspaceStorage));
+  const persistNamedLayouts = (next: NamedPublicationLayout[] | null): boolean => {
+    if (!next || !writeNamedPublicationLayouts(next, workspaceStorage)) return false;
+    setNamedLayouts(next);
+    return true;
+  };
+  const applyNamedLayout = (name: string): boolean => {
+    const layout = namedLayouts.find(item => item.name === name);
+    if (!layout) return false;
+    setWorkspacePreferences(layout.preferences);
+    setSidebarWidth(layout.dockWidth);
+    return true;
+  };
   const resizingSidebar = useRef(false);
   const minSidebarWidth = PUBLICATION_DOCK_WIDTH.min;
   const maxSidebarWidth = PUBLICATION_DOCK_WIDTH.max;
@@ -1033,7 +1047,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
           <Download size={16} aria-hidden="true" />{copy.export}
         </button>
       ) : null}
-      {!previewOnly && !matterToolsOpen && !presentation ? <PublicationCommandMenu registry={commandRegistry} shortcuts={shortcuts} /> : null}
+      {!previewOnly && !matterToolsOpen && !presentation ? <PublicationCommandMenu registry={commandRegistry} shortcuts={shortcuts} namedLayouts={namedLayouts} onApplyLayout={applyNamedLayout} /> : null}
       {!previewOnly && !matterToolsOpen && !presentation ? <PublicationContextFormatting locale={locale} hint={copy.placeCursor} /> : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
         data-workspace-dock-side={workspaceArrangement.dockSide}
@@ -1047,7 +1061,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
             {(() => { const groups = {
-            text: <PublicationToolGroup key="text" id="text" order={workspaceArrangement.toolOrder.text} label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
+            text: <PublicationToolGroup key="text" id="text" order={workspaceArrangement.toolOrder.text} arrangement={workspaceArrangement} label={`${copy.styles} / ${copy.typography}`} icon={<Type size={16} aria-hidden="true" />}>
             <PublicationRibbonMenuButton
               panelId="styles"
               label={copy.styles}
@@ -1077,7 +1091,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
               onToggle={() => runCommand('typography')}
             />
             </PublicationToolGroup>,
-            pages: documentViewMode === 'print' ? <PublicationToolGroup key="pages" id="pages" order={workspaceArrangement.toolOrder.pages} label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
+            pages: documentViewMode === 'print' ? <PublicationToolGroup key="pages" id="pages" order={workspaceArrangement.toolOrder.pages} arrangement={workspaceArrangement} label={`${copy.page} / ${sidebarCopy.thumbnails}`} icon={<FileText size={16} aria-hidden="true" />}>
                 <PublicationRibbonMenuButton
                   panelId="pageStyles"
                   label={publicationPageStylesCopy(locale).title}
@@ -1107,7 +1121,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
                   onToggle={() => runCommand('margins')}
                 />
             </PublicationToolGroup> : null,
-            layout: <PublicationToolGroup key="layout" id="layout" order={workspaceArrangement.toolOrder.layout} label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
+            layout: <PublicationToolGroup key="layout" id="layout" order={workspaceArrangement.toolOrder.layout} arrangement={workspaceArrangement} label={`${viewCopy.view} / ${frameCopy.tools}`} icon={<SquareDashed size={16} aria-hidden="true" />}>
             {documentViewMode === 'print' ? (
               <PublicationRibbonMenuButton
                 panelId="proofing"
@@ -1146,7 +1160,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
               <SquareDashed size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             </PublicationToolGroup>,
-            delivery: <PublicationToolGroup key="delivery" id="delivery" order={workspaceArrangement.toolOrder.delivery} label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
+            delivery: <PublicationToolGroup key="delivery" id="delivery" order={workspaceArrangement.toolOrder.delivery} arrangement={workspaceArrangement} label={`${copy.save} / ${copy.export}`} icon={<Download size={16} aria-hidden="true" />}>
             <PublicationRibbonActionButton toolId="save" label={copy.save} onClick={() => runCommand('save')}>
               <Save size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
@@ -1164,7 +1178,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
               <RotateCcw size={18} aria-hidden="true" />
             </PublicationRibbonActionButton>
             </PublicationToolGroup>,
-            }; return workspaceArrangement.groupOrder.map(group => groups[group]); })()}
+            }; return visiblePublicationGroups(workspaceArrangement).map(group => groups[group]); })()}
           </div>
           <div className="publication-style-ribbon-status" aria-live="polite">
             <strong title={style.name}>{style.name || copy.defaultNewName}</strong>
@@ -1176,6 +1190,9 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
           data-publication-workspace-region={publicationWorkspaceRegions.dock} data-studio-workspace-region={publicationWorkspaceRegions.dock}>
         {openPanel === 'workspace' ? <div id="publication-style-ribbon-panel-workspace" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationWorkspaceLabel(locale)}>
           <PublicationWorkspaceSettings preferences={workspacePreferences} onChange={setWorkspacePreferences}
+            dockWidth={sidebarWidth} onDockWidthChange={setSidebarWidth} namedLayouts={namedLayouts}
+            onSaveLayout={name => persistNamedLayouts(addNamedPublicationLayout(namedLayouts, name, workspacePreferences, sidebarWidth))}
+            onApplyLayout={applyNamedLayout} onDeleteLayout={name => persistNamedLayouts(deleteNamedPublicationLayout(namedLayouts, name))}
             groupNames={{ text: `${copy.styles} / ${copy.typography}`, pages: `${copy.page} / ${sidebarCopy.thumbnails}`, layout: `${viewCopy.view} / ${frameCopy.tools}`, delivery: `${copy.save} / ${copy.export}` }}
             toolNames={commandNames} />
           <PublicationShortcutSettings bindings={shortcuts} onChange={setShortcuts} toolNames={commandNames} />

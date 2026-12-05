@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyNamedWorkspaceLayout, deleteNamedWorkspaceLayout, saveNamedWorkspaceLayout, normalizeWorkspacePreferences, defaultWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences } from '../src/workspace/preferences';
+import { addNamedPublicationLayout, deleteNamedPublicationLayout, readNamedPublicationLayouts, writeNamedPublicationLayouts, NAMED_PUBLICATION_LAYOUTS_KEY } from '../src/workspace/namedPublicationLayouts';
+import { visiblePublicationGroups, visiblePublicationRibbonTool, activePublicationArrangement, normalizePublicationArrangement, defaultPublicationWorkspacePreferences } from '../src/components/publicationWorkspaceLayout';
 import { publicationPreferenceStorage } from '../src/workspace/publicationPreferenceStorage';
 import { PUBLICATION_WORKSPACE_STORAGE_KEY, PUBLICATION_ARRANGEMENT_KEY, readPublicationDockWidth, savePublicationDockWidth, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences } from '../src/components/publicationWorkspaceLayout';
 
@@ -90,4 +92,40 @@ test('named layout normalization rejects foreign modes and duplicate names and c
   let many = defaultWorkspacePreferences();
   for (let i = 0; i < 20; i++) many = saveNamedWorkspaceLayout(many, 'manuscript', 'Layout ' + i)!;
   assert.equal(saveNamedWorkspaceLayout(many, 'manuscript', 'Too many'), null);
+});
+
+
+test('named DTP layouts preserve effective arrangement and width, and never leak legacy or another account names', () => {
+  const storage = memoryStorage();
+  storage.setItem(NAMED_PUBLICATION_LAYOUTS_KEY, JSON.stringify({ version: 1, layouts: [{ name: 'Unscoped', preferences: defaultPublicationWorkspacePreferences(), dockWidth: 260 }] }));
+  const alice = publicationPreferenceStorage('alice', storage);
+  const bob = publicationPreferenceStorage('bob', storage);
+  assert.deepEqual(readNamedPublicationLayouts(alice), []);
+  const press = { ...defaultPublicationWorkspacePreferences(), preset: 'press' as const };
+  const named = addNamedPublicationLayout([], ' Press ', press, 420)!;
+  assert.equal(named[0]!.name, 'Press');
+  assert.equal(activePublicationArrangement(named[0]!.preferences).groupOrder[0], 'delivery');
+  assert.equal(named[0]!.dockWidth, 420);
+  assert.ok(writeNamedPublicationLayouts(named, alice));
+  assert.deepEqual(readNamedPublicationLayouts(alice), named);
+  assert.deepEqual(readNamedPublicationLayouts(bob), []);
+  assert.equal(addNamedPublicationLayout(named, 'Press', press, 400), null);
+  assert.equal(addNamedPublicationLayout(named, 'Bad' + String.fromCharCode(0), press, 400), null);
+  assert.ok(writeNamedPublicationLayouts(deleteNamedPublicationLayout(named, 'Press')!, alice));
+  assert.deepEqual(readNamedPublicationLayouts(alice), []);
+  const key = 'omi.studio.publication:alice:' + NAMED_PUBLICATION_LAYOUTS_KEY;
+  storage.setItem(key, '{"version":2}');
+  assert.equal(writeNamedPublicationLayouts(named, alice), false);
+  assert.equal(storage.getItem(key), '{"version":2}');
+});
+
+test('DTP ribbon visibility is bounded and keeps workspace settings accessible', () => {
+  const arrangement = normalizePublicationArrangement({ hiddenGroups: ['layout', 'text', 'invalid', 'text'], hiddenTools: ['workspace', 'save', 'invalid', 'save'] });
+  assert.deepEqual(arrangement.hiddenGroups, ['text']);
+  assert.deepEqual(arrangement.hiddenTools, ['save']);
+  assert.ok(visiblePublicationGroups(arrangement).includes('layout'));
+  assert.ok(!visiblePublicationGroups(arrangement).includes('text'));
+  assert.ok(visiblePublicationRibbonTool('workspace', arrangement));
+  assert.ok(!visiblePublicationRibbonTool('save', arrangement));
+  assert.ok(visiblePublicationRibbonTool('export', arrangement));
 });

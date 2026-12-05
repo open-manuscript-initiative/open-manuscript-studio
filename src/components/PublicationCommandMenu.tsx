@@ -1,3 +1,4 @@
+import type { NamedPublicationLayout } from '../workspace/namedPublicationLayouts';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -15,7 +16,8 @@ const labels: Record<string, readonly string[]> = {
   de: ['Publikationsbefehle', 'Dokument', 'Satz', 'Typografie', 'Objekte', 'Tabellen', 'Publizieren', 'Ansicht', 'Arbeitsbereich', 'Integrationen'],
 };
 
-export function PublicationCommandMenu({ registry, shortcuts }: { registry: PublicationCommandRegistry; shortcuts: PublicationShortcuts }) {
+export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [], onApplyLayout }: { registry: PublicationCommandRegistry; shortcuts: PublicationShortcuts;
+  namedLayouts?: readonly NamedPublicationLayout[]; onApplyLayout?: (name: string) => boolean }) {
   const { locale, t } = useTranslation();
   const navigation = useContext(WorkspaceMenuNavigationContext);
   const unifiedLabels = getWorkspaceMenuLabels(locale);
@@ -24,6 +26,7 @@ export function PublicationCommandMenu({ registry, shortcuts }: { registry: Publ
   const categories: readonly MenuCategory[] = navigation ? workspaceMenuCategories : publicationCommandCategories;
   const menuName = navigation ? unifiedLabels.title : (labels[locale] ?? labels.en!)[0];
   const copy = labels[locale] ?? labels.en!;
+  const layoutLabel = locale === 'hu' ? 'Elrendezés alkalmazása' : locale === 'de' ? 'Layout anwenden' : 'Apply layout';
   const [open, setOpen] = useState<MenuCategory | null>(null);
   const root = useRef<HTMLElement>(null);
   const buttons = useRef<Partial<Record<MenuCategory, HTMLButtonElement | null>>>({});
@@ -70,6 +73,10 @@ export function PublicationCommandMenu({ registry, shortcuts }: { registry: Publ
                 setOpen(null);
               }
             }}><span>{command.label}</span>{shortcut ? <kbd>{publicationShortcutLabel(shortcut)}</kbd> : null}</button>; })}
+          {category === 'workspace' && registry.workspace.enabled && onApplyLayout ? namedLayouts.map(layout => <button key={'layout:' + layout.name} type="button" data-publication-named-layout={layout.name}
+            onClick={() => { if (onApplyLayout(layout.name)) { buttons.current[category]?.focus(); setOpen(null); } }}>
+            <span>{layoutLabel + ': ' + layout.name}</span>
+          </button>) : null}
         </div> : null}
       </div>;
     })}

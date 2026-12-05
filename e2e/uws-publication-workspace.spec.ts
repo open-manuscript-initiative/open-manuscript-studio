@@ -59,3 +59,41 @@ test('unverified collaboration access cannot start an integrated publication edi
   await publication.press('Enter');
   await expect(page.locator('[data-integrated-publication-workspace="true"]')).toHaveCount(0);
 });
+
+
+test('named publication layout restores toolbar visibility and geometry from the existing workspace menu', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const switcher = page.locator('.focus-workspace-switcher');
+  await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+  const option = switcher.locator('[data-workspace-option="publication"]');
+  await expect(option).not.toHaveAttribute('aria-disabled', 'true');
+  await option.click();
+  const integrated = page.locator('[data-integrated-publication-workspace="true"]');
+  const canvas = integrated.locator('.publication-document-canvas');
+  await expect(canvas).toBeVisible();
+  await canvas.evaluate(element => element.setAttribute('data-uws-layout-canvas', 'stable'));
+  const menu = integrated.locator('.publication-command-menu');
+  await menu.getByRole('button', { name: /: Workspace$/ }).click();
+  await menu.locator('[data-publication-command="workspace"]').click();
+  const settings = integrated.locator('.publication-workspace-settings');
+  await expect(settings).toBeVisible();
+  const group = settings.locator('[data-workspace-item="text"]');
+  await group.getByRole('checkbox').uncheck();
+  await expect(integrated.locator('[data-publication-tool-group="text"]')).toHaveCount(0);
+  await settings.getByRole('slider', { name: 'Dock width' }).fill('420');
+  await settings.getByRole('textbox', { name: 'Layout name' }).fill('Press desk');
+  await settings.getByRole('button', { name: 'Save current layout', exact: true }).click();
+  await expect(settings.getByRole('combobox', { name: 'Saved layout' })).toHaveValue('Press desk');
+  await settings.getByRole('button', { name: 'Reset workspace', exact: true }).click();
+  await expect(integrated.locator('[data-publication-tool-group="text"]')).toBeVisible();
+  await menu.getByRole('button', { name: /: Workspace$/ }).click();
+  await menu.getByRole('button', { name: 'Apply layout: Press desk', exact: true }).click();
+  await expect(integrated.locator('[data-publication-tool-group="text"]')).toHaveCount(0);
+  await expect(settings.getByRole('slider', { name: 'Dock width' })).toHaveValue('420');
+  await expect(canvas).toHaveAttribute('data-uws-layout-canvas', 'stable');
+  await settings.getByRole('button', { name: 'Delete layout', exact: true }).click();
+  await expect(settings.getByRole('combobox', { name: 'Saved layout' })).toHaveValue('');
+});
