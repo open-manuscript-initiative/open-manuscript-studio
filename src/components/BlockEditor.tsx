@@ -13,7 +13,7 @@ import {
   useEditor,
 } from '@tiptap/react';
 import { Extension, type Editor } from '@tiptap/core';
-import { createVolumeHistoryActions } from '../editor/volumeHistoryActions';
+import { createVolumeHistoryActions, isExperimentalVolumeHistoryEnabled } from '../editor/volumeHistoryActions';
 import { createVolumeHistoryObservationPlugin } from '../editor/volumeHistoryObservationPlugin';
 import { createPortal } from 'react-dom';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
@@ -373,10 +373,7 @@ function BlockEditorComponent({
         // remain unchanged; never retry a volume command against local history.
         if (surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration
           && event.altKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-          let experimental = false;
-          try { experimental = window.sessionStorage.getItem('omi.experimental.volumeHistory') === 'true'; }
-          catch { /* Storage may be disabled. */ }
-          if (experimental) {
+          if (isExperimentalVolumeHistoryEnabled()) {
             const active = () => {
               const target = useFormattingStore.getState().target?.editor;
               const manuscript = useStudioStore.getState().manuscript;
@@ -1016,7 +1013,7 @@ function BlockEditorComponent({
       onAssistant={externalIntegrationsAllowed ? () => openIntegrationAction('agent') : undefined}
     />
   ) : null;
-  useFormattingEditor(editor, { actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
+  useFormattingEditor(editor, { volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
 
   if (!editor) {
     return (

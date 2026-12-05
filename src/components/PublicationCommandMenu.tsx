@@ -9,7 +9,7 @@ import { WorkspaceMenuNavigationContext } from '../workspace/workspaceMenuNaviga
 import { buildHistoryMenu, buildUnifiedMenu, executeUnifiedMenuEntry, type UnifiedMenuEntry } from '../workspace/unifiedMenu';
 import { getWorkspaceMenuLabels, getLegacyRouteLabels } from '../i18n/workspaceMenuLabels';
 import { workspaceMenuCategories, type WorkspaceMenuCategory } from '../workspace/registry';
-import { useEditorHistoryActions } from '../editor/useEditorHistoryActions';
+import { useVolumeHistoryActions, useEditorHistoryActions } from '../editor/useEditorHistoryActions';
 
 const labels: Record<string, readonly string[]> = {
   en: ['Publication commands', 'Document', 'Layout', 'Typography', 'Objects', 'Tables', 'Publishing', 'View', 'Workspace', 'Integrations'],
@@ -22,6 +22,7 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
   const { locale, t } = useTranslation();
   const navigation = useContext(WorkspaceMenuNavigationContext);
   const history = useEditorHistoryActions(locale, registry.typography.enabled);
+  const volume = useVolumeHistoryActions(locale, registry.typography.enabled);
   const unifiedLabels = getWorkspaceMenuLabels(locale);
   const unified = navigation ? buildUnifiedMenu(registry, navigation.routes, getLegacyRouteLabels(locale, t), history) : null;
   type MenuCategory = PublicationCommandCategory | WorkspaceMenuCategory;
@@ -82,6 +83,11 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
               }
             }}><span>{command.label}</span>{shortcut ? <kbd>{publicationShortcutLabel(shortcut)}</kbd>
               : command.kind === 'history' ? <kbd>{command.command === 'undo' ? 'Ctrl+Z' : 'Ctrl+Y'}</kbd> : null}</button>; })}
+          {category === 'edit' && volume ? (['undo', 'redo'] as const).map(kind =>
+            <button key={'volume-history:' + kind} type="button" disabled={!volume[kind].enabled}
+              data-volume-history-command={kind} onClick={() => { volume[kind].execute(); setOpen(null); }}>
+              <span>{volume[kind].label}</span>
+            </button>) : null}
           {category === 'workspace' && registry.workspace.enabled && onApplyLayout ? namedLayouts.map(layout => <button key={'layout:' + layout.name} type="button" data-publication-named-layout={layout.name}
             onClick={() => { if (onApplyLayout(layout.name)) { buttons.current[category]?.focus(); setOpen(null); } }}>
             <span>{layoutLabel + ': ' + layout.name}</span>

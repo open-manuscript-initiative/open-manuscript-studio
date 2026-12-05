@@ -1,5 +1,5 @@
 import { Redo2, Undo2 } from 'lucide-react';
-import { useEditorHistoryActions } from '../editor/useEditorHistoryActions';
+import { useVolumeHistoryActions, useEditorHistoryActions } from '../editor/useEditorHistoryActions';
 
 import { useTranslation } from '../i18n';
 
@@ -11,6 +11,7 @@ import { useTranslation } from '../i18n';
 export function UndoRedoControls() {
   const { locale } = useTranslation();
   const history = useEditorHistoryActions(locale);
+  const volume = useVolumeHistoryActions(locale);
   const copy = { undo: history.undo.label, redo: history.redo.label };
 
   return (
@@ -37,6 +38,13 @@ export function UndoRedoControls() {
       >
         <Redo2 size={21} strokeWidth={2.5} aria-hidden="true" />
       </button>
+      {volume ? (['undo', 'redo'] as const).map(kind => <button key={kind} type="button"
+        className="focus-history-button" data-volume-history-command={kind}
+        aria-label={volume[kind].label} title={volume[kind].label} disabled={!volume[kind].enabled}
+        onMouseDown={event => event.preventDefault()} onClick={() => volume[kind].execute()}>
+        {kind === 'undo' ? <Undo2 size={17} aria-hidden="true" /> : <Redo2 size={17} aria-hidden="true" />}
+        <small aria-hidden="true">V</small>
+      </button>) : null}
     </div>
   );
 }

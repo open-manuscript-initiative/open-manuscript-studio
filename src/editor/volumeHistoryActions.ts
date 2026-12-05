@@ -31,3 +31,8 @@ export function createVolumeHistoryActions(session: VolumeHistoryCommandPort,
     },
   };
 }
+
+export function isExperimentalVolumeHistoryEnabled(): boolean {
+  try { return window.sessionStorage.getItem('omi.experimental.volumeHistory') === 'true'; }
+  catch { return false; }
+}
