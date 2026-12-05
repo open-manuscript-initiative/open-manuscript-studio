@@ -41,6 +41,15 @@ export function eligibleVolumePreviewViews(owners: readonly VolumeSelectionOwner
   return new Set(result).size === owners.length ? result : [];
 }
 
+/** While a read-only volume selection is visible, editing shortcuts must
+ * never fall through to the unrelated native caret or selection. */
+export function blocksVolumePreviewKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'isComposing'>): boolean {
+  if (event.isComposing) return true;
+  if (event.key === 'Backspace' || event.key === 'Delete' || event.key === 'Enter' || event.key === 'Tab') return true;
+  if (event.ctrlKey || event.metaKey) return ['b', 'i', 'u', 'x', 'v', 'z', 'y'].includes(event.key.toLowerCase());
+  return event.key.length === 1;
+}
+
 /** Experimental read-only preview. Until mutation routing is
  * implemented, use an explicit Alt-drag gesture rather than replacing native
  * selection. Unsupported browsers retain all existing behavior. */
@@ -109,6 +118,14 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     // Let the browser generate a trusted copy event; don't clear the preview
     // before that event arrives. Modifier-only key presses also retain it.
     if (isVolumeCopyShortcut(event) || ['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) return;
+    const currentSelection = surface.readVolumeSelection(readManuscript(), identity);
+    const active = document.activeElement;
+    if (currentSelection && active && views().some(owner => owner.view.dom.contains(active))
+      && blocksVolumePreviewKey(event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     const direction = volumeSelectionKeyDirection(event);
     if (direction === null || pointer !== null) { cancel(); return; }
     const focused = views().filter(owner => owner.view.hasFocus() && owner.view.dom.contains(document.activeElement));
@@ -123,6 +140,18 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     if (!next) clear();
     // Only explicit preview shortcuts inside a fully eligible editor are consumed.
     event.preventDefault();
+  };
+  const beforeInput = (event: InputEvent) => {
+    const active = document.activeElement;
+    if (!active || !views().some(owner => owner.view.dom.contains(active))
+      || !surface.readVolumeSelection(readManuscript(), identity)) return;
+    if (event.cancelable) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else {
+      // An IME/noncancelable browser edit cannot safely retain the preview.
+      cancel();
+    }
   };
   const unsubscribe = surface.store.subscribe(cancel);
   const editors = new Set<SharedStudyOwner>();
@@ -140,6 +169,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   document.addEventListener('pointercancel', cancel, true);
   document.addEventListener('keydown', key, true);
   document.addEventListener('copy', copy, true);
+  document.addEventListener('beforeinput', beforeInput, true);
   win.addEventListener('blur', cancel);
   return () => {
     cancel(); unsubscribe(); unsubscribeOwners();
@@ -150,6 +180,7 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     document.removeEventListener('pointercancel', cancel, true);
     document.removeEventListener('keydown', key, true);
     document.removeEventListener('copy', copy, true);
+    document.removeEventListener('beforeinput', beforeInput, true);
     win.removeEventListener('blur', cancel);
   };
 }

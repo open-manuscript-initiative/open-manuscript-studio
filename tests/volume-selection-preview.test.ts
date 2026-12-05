@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
+import { blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
 
 test('highlight replaces its own ranges and clears on invalid input', () => {
   const registry = new Map<string, unknown>();
@@ -34,4 +34,16 @@ test('preview eligibility requires exact complete canonical owner coverage', () 
   assert.deepEqual(eligibleVolumePreviewViews(owners, views.slice(0, 1)), []);
   assert.deepEqual(eligibleVolumePreviewViews(owners, [views[0]!, views[0]!]), []);
   assert.deepEqual(eligibleVolumePreviewViews(owners, [{ ...views[0]!, identity: {} }, views[1]!]), []);
+});
+
+test('read-only volume preview blocks native mutation keys but preserves navigation and copy', () => {
+  const key = (key: string, ctrlKey = false, metaKey = false) => ({ key, ctrlKey, metaKey, altKey: false, isComposing: false });
+  for (const value of ['a', ' ', 'Backspace', 'Delete', 'Enter', 'Tab']) assert.equal(blocksVolumePreviewKey(key(value)), true);
+  for (const value of ['b', 'i', 'u', 'x', 'v', 'z', 'y']) {
+    assert.equal(blocksVolumePreviewKey(key(value, true)), true);
+    assert.equal(blocksVolumePreviewKey(key(value, false, true)), true);
+  }
+  for (const value of ['Escape', 'ArrowLeft', 'PageDown', 'Shift']) assert.equal(blocksVolumePreviewKey(key(value)), false);
+  assert.equal(blocksVolumePreviewKey(key('c', true)), false);
+  assert.equal(blocksVolumePreviewKey({ ...key('Process'), isComposing: true }), true);
 });
