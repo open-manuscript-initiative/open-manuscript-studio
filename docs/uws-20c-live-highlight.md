@@ -1,0 +1,3 @@
+# UWS-20C/3 — Experimental cross-study selection preview
+
+Connects the shared surface to a CSS Custom Highlight preview with scoped Alt+mouse drag. Opt in before opening the document using sessionStorage `omi.experimental.volumeSelection=true`. The preview is read-only, clears on keyboard input, editor transactions, ownership changes, blur and teardown; ordinary native gestures are unchanged. Browsers without Custom Highlight keep native behavior. Alt-drag is deliberately provisional until clipboard and mutation routing are implemented. Two highlight ownership tests added. Real browser gesture, geometry and OS Alt-drag compatibility remain unverified; CI pending. No default activation.
