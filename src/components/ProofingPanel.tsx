@@ -12,6 +12,7 @@ import {
 import { useMemo, useState, type FormEvent } from 'react';
 
 import { useStudioStore } from '../app/useStudioStore';
+import { workspaceRegions } from '../workspace/regions';
 import { useTranslation } from '../i18n';
 import {
   classifyProofingTextChange,
@@ -84,7 +85,7 @@ export function ProofingPanel({ onClose }: { onClose: () => void }) {
     : undefined;
 
   return (
-    <aside id="omi-proofing-panel" className="proofing-panel" aria-labelledby="proofing-panel-title">
+    <aside id="omi-proofing-panel" className="proofing-panel" aria-labelledby="proofing-panel-title" data-studio-workspace-region={workspaceRegions.dock}>
       <header className="proofing-panel__header">
         <div>
           <span className="proofing-panel__eyebrow"><FileCheck2 size={15} aria-hidden="true" />{copy.review}</span>

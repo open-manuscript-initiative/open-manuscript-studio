@@ -1,0 +1,42 @@
+/* Match the DTP shell's independent inspector/canvas/dock tracks on wide
+ * screens without forcing a fixed-height scrolling canvas onto authoring.
+ * Legacy narrow-screen panel behavior and the native mobile shell stay intact. */
+@media (min-width: 1151px) {
+  .omi-authoring-workspace:is(.focus-workspace--outline, .focus-workspace--proofing) {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "canvas";
+    gap: clamp(.6rem, 1.2vw, 1.1rem);
+  }
+  .omi-authoring-workspace.focus-workspace--outline {
+    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr);
+    grid-template-areas: "inspector canvas";
+  }
+  .omi-authoring-workspace.focus-workspace--proofing {
+    grid-template-columns: minmax(0, 1fr) clamp(17rem, 23vw, 23rem);
+    grid-template-areas: "canvas dock";
+  }
+  .omi-authoring-workspace.focus-workspace--outline.focus-workspace--proofing {
+    grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr) clamp(17rem, 23vw, 23rem);
+    grid-template-areas: "inspector canvas dock";
+  }
+  .omi-authoring-workspace > [data-studio-workspace-region="canvas"] {
+    grid-area: canvas;
+    min-width: 0;
+  }
+  .omi-authoring-workspace > [data-studio-workspace-region="inspector"] {
+    grid-area: inspector;
+    width: 100%;
+    min-width: 0;
+  }
+  .omi-authoring-workspace > [data-studio-workspace-region="dock"] {
+    grid-area: dock;
+    width: 100%;
+    min-width: 0;
+  }
+  .omi-authoring-workspace > :is([data-studio-workspace-region="inspector"], [data-studio-workspace-region="dock"]) {
+    border-color: var(--omi-border, var(--omi-academic-line));
+    background: var(--omi-surface, var(--omi-academic-paper));
+  }
+}

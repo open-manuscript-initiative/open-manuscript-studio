@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Schema } from '@tiptap/pm/model';
-import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { history, undo, redo, undoDepth, redoDepth } from '@tiptap/pm/history';
-import type { Transaction } from '@tiptap/pm/state';
 import { createWorkspaceDocumentSession, type WorkspaceDocumentIdentity, type WorkspaceEditorPort } from '../src/workspace/documentSession';
 import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument } from '../src/editor/continuousManuscriptDocument';
 import type { OmiSection } from '../src/types/omi';

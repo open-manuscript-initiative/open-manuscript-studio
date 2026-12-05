@@ -23,6 +23,7 @@ import {
 } from './app/lastSessionPersistence';
 import { useStudioStore } from './app/useStudioStore';
 import { AppLayout } from './components/AppLayout';
+import { ManuscriptWorkspaceShell } from './components/ManuscriptWorkspaceShell';
 import { ClosedDocumentScreen } from './components/ClosedDocumentScreen';
 import { ProofreadingController } from './components/ProofreadingController';
 import { NoteHoverPreview } from './components/NoteHoverPreview';
@@ -768,7 +769,7 @@ function StudioApplication() {
         onActivate={activateDesktopTab}
         onClose={closeDesktopTab}
       />
-      <div className="focus-workspace"><EditorPane ojsContributors={ojsContributors} /></div>
+      <ManuscriptWorkspaceShell><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
       <SearchReplaceOverlay />
       <StudioMenuWithHelp
         open={menuOpen}

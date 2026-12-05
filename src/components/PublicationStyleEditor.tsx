@@ -1037,13 +1037,13 @@ function PublicationStyleEditorWorkspace() {
       {!previewOnly && !matterToolsOpen && !presentation ? <PublicationContextFormatting locale={locale} hint={copy.placeCursor} /> : null}
       <div className={`publication-style-editor-shell${!previewOnly && !matterToolsOpen ? ' publication-style-editor-shell--with-ribbon' : ''}${openPanel ? ' publication-style-editor-shell--panel-open' : ''}${previewOnly && openPanel === 'export' && !matterToolsOpen ? ' publication-style-editor-shell--compact-export' : ''}`}
         data-workspace-dock-side={workspaceArrangement.dockSide}
-        data-publication-workspace-region={publicationWorkspaceRegions.shell}
+        data-publication-workspace-region={publicationWorkspaceRegions.shell} data-studio-workspace-region={publicationWorkspaceRegions.shell} data-studio-workspace-mode="publication"
         style={{ '--omi-publication-panel-width': `${sidebarWidth}px` } as CSSProperties}>
       {/* Keep the same export subtree alive when the viewport crosses the
           preview-only breakpoint. It owns the reviewed PDF, abort controller,
           draft settings, and delivery state. Native mobile reader selection
           remains independent; compact web only exposes export controls. */}
-      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" data-publication-workspace-region={publicationWorkspaceRegions.controls}>
+      {!matterToolsOpen && (!previewOnly || openPanel === 'export') ? <div className="publication-style-ribbon" data-publication-workspace-region={publicationWorkspaceRegions.controls} data-studio-workspace-region={publicationWorkspaceRegions.controls}>
         <div className="publication-style-ribbon-row" hidden={previewOnly}>
           <div className="publication-style-ribbon-actions" role="toolbar" aria-label={copy.title}>
             {(() => { const groups = {
@@ -1173,7 +1173,7 @@ function PublicationStyleEditorWorkspace() {
         </div>
 
         <div className="publication-workspace-dock" ref={dockRef} hidden={!openPanel}
-          data-publication-workspace-region={publicationWorkspaceRegions.dock}>
+          data-publication-workspace-region={publicationWorkspaceRegions.dock} data-studio-workspace-region={publicationWorkspaceRegions.dock}>
         {openPanel === 'workspace' ? <div id="publication-style-ribbon-panel-workspace" className="publication-style-ribbon-panel" role="dialog" aria-label={publicationWorkspaceLabel(locale)}>
           <PublicationWorkspaceSettings preferences={workspacePreferences} onChange={setWorkspacePreferences}
             groupNames={{ text: `${copy.styles} / ${copy.typography}`, pages: `${copy.page} / ${sidebarCopy.thumbnails}`, layout: `${viewCopy.view} / ${frameCopy.tools}`, delivery: `${copy.save} / ${copy.export}` }}
@@ -1711,7 +1711,7 @@ function PublicationStyleEditorWorkspace() {
         ) : null}
         </div>
       </div> : null}
-      <div className="publication-style-editor-main" data-publication-workspace-region={publicationWorkspaceRegions.canvas}>
+      <div className="publication-style-editor-main" data-publication-workspace-region={publicationWorkspaceRegions.canvas} data-studio-workspace-region={publicationWorkspaceRegions.canvas}>
 
       {ojsTransferOpen ? <button type="button" className="studio-menu-secondary-action" onClick={() => setOjsTransferOpen(false)}>{ojsPublicationCopy(locale).close}</button> : null}
       <OjsPublicationTransferPanel key={manuscript.id} style={style} active={ojsTransferOpen} />

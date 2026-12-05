@@ -1,4 +1,5 @@
 import { useStudioStore } from '../app/useStudioStore';
+import { workspaceRegions } from '../workspace/regions';
 import { useAuthoringViewSuspended } from '../editor/publicationEditorActivity';
 import { useTranslation } from '../i18n';
 import type { OjsLaunchPayload } from '../integrations/ojs/importOjsLaunch';
@@ -24,6 +25,7 @@ export function EditorPane({ ojsContributors = [] }: EditorPaneProps) {
       aria-label={t('studio.editorAria')}
       inert={suspended || undefined}
       data-authoring-suspended={String(suspended)}
+      data-studio-workspace-region={workspaceRegions.canvas}
     >
       <section
         className="omi-writing-pane focus-writing-pane omi-document-canvas"

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useAuthoringWorkspace } from '../workspace/authoringWorkspaceContext';
+import { workspaceRegions } from '../workspace/regions';
 import {
   CheckCircle2,
   Clock3,
@@ -22,12 +23,10 @@ import {
   countStudyNotes,
   resolveCurrentStudy,
 } from '../model/currentStudyNotes';
-import { DesktopDocumentOutline } from './DesktopDocumentOutline';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { HeaderInsertMenu } from './HeaderInsertMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { HeaderFormattingButton, HeaderFormattingPanel } from './HeaderFormattingPanel';
-import { ProofingPanel } from './ProofingPanel';
 import {
   getCloseSearchLabel,
   subscribeSearchOverlayState,
@@ -45,9 +44,8 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const headerCopy = getHeaderSupplementalCopy(locale);
   const menuCopy = getStudioMenuSupplementalCopy(locale);
   const currentNotesCopy = getCurrentStudyNotesCopy(locale);
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const { outlineOpen, setOutlineOpen } = useAuthoringWorkspace();
   const [searchOpen, setSearchOpen] = useState(false);
-  const [outlineHost, setOutlineHost] = useState<HTMLElement | null>(null);
   const manuscript = useStudioStore((state) => state.manuscript);
   const pending = useStudioStore((state) => state.pendingChangeSet);
   const selectedId = useStudioStore((state) => state.selectedSectionId);
@@ -74,19 +72,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
       ? 'Korrektur und Änderungsverfolgung'
       : 'Proofing and tracked changes';
 
-  useEffect(() => {
-    const host = document.querySelector<HTMLElement>('.focus-workspace');
-    setOutlineHost(host);
-    if (!host) return;
-
-    host.classList.toggle('focus-workspace--outline', outlineOpen);
-    host.classList.toggle('focus-workspace--proofing', proofingPanelOpen);
-    return () => {
-      host.classList.remove('focus-workspace--outline');
-      host.classList.remove('focus-workspace--proofing');
-    };
-  }, [outlineOpen, proofingPanelOpen]);
-
   useEffect(() => subscribeSearchOverlayState(setSearchOpen), []);
 
   const searchLabel = searchOpen
@@ -95,7 +80,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
 
   return (
     <>
-      <header className="app-header focus-header">
+      <header className="app-header focus-header" data-studio-workspace-region={workspaceRegions.controls}>
         <div className="focus-header-top-row">
           <button
             type="button"
@@ -236,20 +221,6 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
         </div>
         {formattingOpen ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
       </header>
-
-      {outlineOpen && outlineHost
-        ? createPortal(
-            <DesktopDocumentOutline onClose={() => setOutlineOpen(false)} />,
-            outlineHost,
-          )
-        : null}
-
-      {proofingPanelOpen && outlineHost
-        ? createPortal(
-            <ProofingPanel onClose={closeProofingPanel} />,
-            outlineHost,
-          )
-        : null}
 
     </>
   );
