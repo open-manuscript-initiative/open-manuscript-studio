@@ -100,8 +100,6 @@ export function StudioMenuWithHelp({
   const browserFileInputRef = useRef<HTMLInputElement>(null);
   const [documentAlreadyClosed, setDocumentAlreadyClosed] = useState(() => !useStudioStore.getState().hasOpenDocument);
   const [browserOpenMessage, setBrowserOpenMessage] = useState('');
-  const [ompRevisionBusy, setOmpRevisionBusy] = useState(false);
-  const [ompRevisionMessage, setOmpRevisionMessage] = useState('');
   const [helpOpen, setHelpOpen] = useState(directRoute === 'help');
   const [feedbackOpen, setFeedbackOpen] = useState(directRoute === 'feedback');
   const [playFeedbackError, setPlayFeedbackError] = useState('');
@@ -151,29 +149,6 @@ export function StudioMenuWithHelp({
     onClose();
     void closeCurrentDocument();
   };
-
-  async function sendOmpRevision(): Promise<void> {
-    if (!ompAuthorContext?.writable || ompRevisionBusy) return;
-    setOmpRevisionBusy(true);
-    setOmpRevisionMessage('');
-    try {
-      const result = await sendAuthorRevisionToOmp(
-        ompAuthorContext.id,
-        useStudioStore.getState().manuscript,
-      );
-      setOmpRevisionMessage(
-        result.written
-          ? getOmpRevisionCopy(locale).sent
-          : getOmpRevisionCopy(locale).failed,
-      );
-    } catch (error) {
-      setOmpRevisionMessage(
-        error instanceof Error ? error.message : getOmpRevisionCopy(locale).failed,
-      );
-    } finally {
-      setOmpRevisionBusy(false);
-    }
-  }
 
   async function openBrowserDocument(file: File | undefined): Promise<void> {
     if (!file) return;
@@ -246,21 +221,8 @@ export function StudioMenuWithHelp({
           {browserOpenMessage ? <span role="status" aria-live="polite">{browserOpenMessage}</span> : null}
         </>
       ) : null}
-      {ompAuthorContext ? (
-        <>
-          <button
-            type="button"
-            className="studio-menu-primary-action"
-            disabled={!ompAuthorContext.writable || ompRevisionBusy}
-            onClick={() => void sendOmpRevision()}
-            title={!ompAuthorContext.writable ? getOmpRevisionCopy(locale).notWritable : undefined}
-          >
-            <UploadCloud size={16} aria-hidden="true" />
-            <span>{ompRevisionBusy ? getOmpRevisionCopy(locale).sending : getOmpRevisionCopy(locale).label}</span>
-          </button>
-          {ompRevisionMessage ? <span role="status" aria-live="polite">{ompRevisionMessage}</span> : null}
-        </>
-      ) : null}
+      {ompAuthorContext ? <OmpRevisionAction key={JSON.stringify([manuscript.id, ompAuthorContext.id])}
+        context={ompAuthorContext} locale={locale} manuscriptId={manuscript.id} /> : null}
       {!documentAlreadyClosed ? (
         <button type="button" data-document-close="true" className="studio-menu-secondary-action studio-menu-danger-action" onClick={requestDocumentClose}><CircleX size={16} aria-hidden="true" /><span>{closeDocumentCopy.label}</span></button>
       ) : null}
@@ -364,6 +326,35 @@ function getOmpRevisionCopy(locale: string) {
     failed: 'The revised manuscript could not be sent to OMP.',
     notWritable: 'The current OMP workflow does not allow an author revision upload.',
   };
+}
+
+/** Keep external operation state separate from the persistent local menu. */
+function OmpRevisionAction({ context, locale, manuscriptId }: {
+  context: OmpNativeAuthorContext; locale: string; manuscriptId: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const copy = getOmpRevisionCopy(locale);
+  async function sendRevision(): Promise<void> {
+    const manuscript = useStudioStore.getState().manuscript;
+    if (!context.writable || busy || manuscript.id !== manuscriptId) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await sendAuthorRevisionToOmp(context.id, manuscript);
+      setMessage(result.written ? copy.sent : copy.failed);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : copy.failed);
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="studio-menu-primary-action" disabled={!context.writable || busy}
+      onClick={() => void sendRevision()} title={!context.writable ? copy.notWritable : undefined}>
+      <UploadCloud size={16} aria-hidden="true" />
+      <span>{busy ? copy.sending : copy.label}</span>
+    </button>
+    {message ? <span role="status" aria-live="polite">{message}</span> : null}
+  </>;
 }
 
 function getCloseDocumentCopy(locale: string) {

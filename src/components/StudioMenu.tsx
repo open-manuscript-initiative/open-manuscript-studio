@@ -180,6 +180,14 @@ export function StudioMenu({
   const [navigationOpen, setNavigationOpen] = useState(!directOpen);
   const navigationToggleRef = useRef<HTMLButtonElement>(null);
   const [activeView, setActiveView] = useState<StudioMenuView | null>(initialView ?? null);
+  // The assignment panel itself is document/grant-scoped. Local document
+  // import and the existing publication view must not be remounted globally.
+  useEffect(() => {
+    if (activeView === 'assignments' && !ojsAssignment) {
+      setActiveView(null);
+      setNavigationOpen(true);
+    }
+  }, [activeView, ojsAssignment]);
   const isViewActive = (view: StudioMenuView) => !externalContentActive && activeView === view;
   const canShow = (view: Exclude<StudioMenuView, 'account' | 'interface-language'>) => activeView === view || isWorkflowTaskVisible(effectiveRole.role, view, showAllTools);
   const canShowSupplementary = (task: 'lists' | 'agents' | 'integrations' | 'modules') =>
@@ -355,7 +363,7 @@ export function StudioMenu({
             {activeView === 'notes' ? <NotesPanel onNavigate={returnHome} /> : null}
             {activeView === 'references' ? <ReferencesView /> : null}
             {activeView === 'editorial-workflow' ? <NativeEditorialWorkflowPanel /> : null}
-            {activeView === 'assignments' && ojsAssignment ? <OjsAssignmentPanel actorMode={ojsAssignment.actorMode} context={ojsAssignment.context} /> : null}
+            {activeView === 'assignments' && ojsAssignment ? <OjsAssignmentPanel key={JSON.stringify([manuscriptId, ojsAssignment.actorMode, ojsAssignment.context.grant])} actorMode={ojsAssignment.actorMode} context={ojsAssignment.context} /> : null}
             {activeView === 'signatures' ? <AuthorSignaturePanel /> : null}
             {activeView === 'history' ? <HistoryPanel /> : null}
             {activeView === 'publication-editor' ? <PublicationStyleEditor /> : null}

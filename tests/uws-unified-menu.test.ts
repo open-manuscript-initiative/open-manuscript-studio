@@ -79,6 +79,16 @@ test('unrelated document and account scopes cannot expose previous external assi
   assert.ok(source.includes('handoffActive ? storedOjsContributors : []'));
   assert.equal(source.split('bindExternalHandoff(manuscript.id);').length - 1, 2);
   assert.ok(source.includes('hasAssignment={Boolean(ojsAssignment)}'));
-  assert.ok(source.includes("key={menuScopeKey + ':' + (activeMenuRoute ?? 'legacy-menu')}"));
+  assert.ok(source.includes("key={menuScopeKey + ':' + (retainedDocumentRoute ? 'document' : activeMenuRoute ?? 'legacy-menu')}"));
   assert.ok(source.includes('key={menuScopeKey}'));
+});
+
+
+test('legacy menu survives a local replacement, while external assignment panels remain scoped', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  assert.match(source('src/App.tsx'), /const menuScopeKey = JSON\.stringify\(\[menuUserId\]\)/);
+  assert.match(source('src/App.tsx'), /menuRoute\?\.route === 'document' && menuRoute.userId === menuUserId/);
+  assert.match(source('src/components/StudioMenu.tsx'), /<OjsAssignmentPanel key=\{JSON\.stringify\(\[manuscriptId, ojsAssignment.actorMode, ojsAssignment.context.grant\]\)\}/);
+  assert.match(source('src/components/StudioMenuWithHelp.tsx'), /<OmpRevisionAction key=\{JSON\.stringify\(\[manuscript.id, ompAuthorContext.id\]\)\}/);
+  assert.match(source('src/components/StudioMenuWithHelp.tsx'), /manuscript.id !== manuscriptId/);
 });

@@ -11,3 +11,7 @@ The unified menu and dock are presentation adapters, not authorization layers. L
 ## Verification
 
 Extend existing workflow-role and UWS unified-menu tests with account/document/closed-document/no-account negatives and check both mobile and desktop integration wiring. Existing subscription policy/service preview, module policy and publication gate tests remain in the cumulative CI suite. Browser handoff and server authorization integration checks remain required before production validation.
+
+## Regression correction
+
+Do not key the complete legacy menu to a local document ID: a confirmed Office import replaces the document before its completion callback, and unmounting cancels that callback. The legacy DTP must also keep its menu owner across a document replacement. The menu is keyed by account; direct routes remain document-scoped, with the document-import route retained until its owning action closes the menu. External assignments and OMP revision actions have their own document/grant or document/context keys. Existing account/document handoff projection remains enforced. Formatting import browser tests explicitly open the shared toolbar and assert completion/closure of the import menu before editing.

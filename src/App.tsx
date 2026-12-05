@@ -246,14 +246,19 @@ function StudioApplication() {
   const [documentSessions] = useState(() => createStudioDocumentSessions(restoredDesktopSession.current));
   const sessionSnapshot = useSyncExternalStore(documentSessions.subscribe, documentSessions.getSnapshot);
   const { tabs: desktopTabs, activeTabId: activeDesktopTabId } = sessionSnapshot;
-  // A legacy or direct menu must not retain mounted panel state across document/account switches.
-  const menuScopeKey = JSON.stringify([menuUserId, activeDesktopTabId, activeManuscriptId,
-    externalWorkflowContext?.source, externalWorkflowContext?.role]);
+  // Keep the legacy menu alive during a local document replacement: the
+  // document import confirmation and standalone DTP own asynchronous work.
+  // Account changes still remount the menu; external panels are scoped below.
+  const menuScopeKey = JSON.stringify([menuUserId]);
   const activeMenuRoute = menuOpen && menuRoute?.tabId === activeDesktopTabId
     && menuRoute.manuscriptId === activeManuscriptId && menuRoute.userId === menuUserId ? menuRoute.route : undefined;
+  // A direct document-import route must survive its own successful document
+  // replacement until the owner closes the menu. Other direct routes lose
+  // their scoped request as soon as the document/account changes.
+  const retainedDocumentRoute = menuOpen && menuRoute?.route === 'document' && menuRoute.userId === menuUserId;
   useEffect(() => {
-    if (!menuOpen || (menuRoute && !activeMenuRoute)) setMenuRoute(null);
-  }, [menuOpen, menuRoute, activeMenuRoute]);
+    if (!menuOpen || (menuRoute && !activeMenuRoute && !retainedDocumentRoute)) setMenuRoute(null);
+  }, [menuOpen, menuRoute, activeMenuRoute, retainedDocumentRoute]);
   useEffect(() => reviewMode ? undefined : documentSessions.connect(), [documentSessions, reviewMode]);
   const activateDesktopTab = documentSessions.activate;
   const closeDesktopTab = documentSessions.close;
@@ -815,7 +820,7 @@ function StudioApplication() {
       <ManuscriptWorkspaceShell menuOpen={menuOpen}><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
       <SearchReplaceOverlay />
       <StudioMenuWithHelp
-        key={menuScopeKey + ':' + (activeMenuRoute ?? 'legacy-menu')}
+        key={menuScopeKey + ':' + (retainedDocumentRoute ? 'document' : activeMenuRoute ?? 'legacy-menu')}
         initialRoute={activeMenuRoute}
         open={menuOpen}
         onClose={navigateHome}
