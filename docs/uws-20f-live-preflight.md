@@ -1,0 +1,3 @@
+# UWS-20F/5b — Live formatting preflight bridge
+
+Connects the shared surface's live registered editor states and projection permissions to the existing formatting planner and canonical projection. Revalidates exact native states after pure preparation; returns an uncommitted plan and canonical section references. No dispatch, plugin application, store mutation or persistence occurs. Existing Studio store stageWorkingChange is the pending revision/checkpoint boundary; a production integration must coordinate it with independent editor state publication and grouped native history, which cannot be guaranteed by sequential dispatch. The live mutation command remains disabled. One regression test covers no-op and locked owner. CI pending.

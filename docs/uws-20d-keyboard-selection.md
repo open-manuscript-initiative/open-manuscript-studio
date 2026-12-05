@@ -1,0 +1,3 @@
+# UWS-20D — Experimental keyboard selection extension
+
+Adds explicit Alt+Shift+PageDown/PageUp whole-study preview navigation using native text cursor boundaries in canonical study order. Repeated extension retains the logical anchor; reversing to the anchor study clears the cross-study preview. Requires complete live coverage, focused owner and a collapsed native selection. Ordinary arrows, native selection and document history are unchanged. This is not yet character-level cross-editor keyboard selection, clipboard or editing; shortcut compatibility and browser focus need validation. Three unit tests added. Experimental flag unchanged; CI pending.

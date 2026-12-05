@@ -70,3 +70,5 @@
 .omi-workspace-dock-settings .omi-workspace-panel-toggle input { flex: 0 0 auto; width: auto; }
 .omi-workspace-layout-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
 .omi-workspace-layout-controls input, .omi-workspace-layout-controls select { box-sizing: border-box; }
+
+::highlight(omi-volume-selection) { background-color: #397bd666; color: inherit; }

@@ -1,5 +1,8 @@
 import type { Editor } from '@tiptap/core';
 import { selectSharedPublicationOwners } from './sharedPublicationOwners';
+import { createVolumeSelection, volumeSelectionIsCurrent, type VolumeSelection, type VolumeSelectionPoint } from '../editor/volumeSelection';
+import { planVolumeFormatting, volumeFormattingPlanIsCurrent, type VolumeFormattingCommand, type VolumeFormattingOwner } from '../editor/volumeSelectionFormatting';
+import { projectVolumeFormattingSections, type VolumeCanonicalProjectionOptions } from '../editor/volumeCanonicalFormatting';
 import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
 import type { OmiManuscriptState, OmiPublicationCorrection } from '../types/omi';
@@ -38,9 +41,69 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
     lease: WorkspaceSessionLease;
     scope: WorkspaceEditorScope; releaseProjection: (() => void) | null }>();
   const historyObservation = createVolumeHistorySession();
+  let volumeSelection: VolumeSelection | null = null;
+  type SelectionManuscript = Pick<OmiManuscriptState, 'id' | 'documentStructure' | 'sections'>;
+  function selectionOwners(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity) {
+    if (identity.tabId !== currentIdentity.tabId || identity.manuscriptId !== currentIdentity.manuscriptId
+      || manuscript.id !== identity.manuscriptId) return null;
+    const current = store.getState();
+    try {
+      const selected = selectSharedPublicationOwners(manuscript, current.owners);
+      if (!selected || selected.length < 2 || selected.length !== current.owners.size
+        || (current.projections.size !== 0 && current.projections.size !== selected.length)) return null;
+      if (!selected.every(owner => owner.scope?.kind === 'study' && owner.editor.view.dom.isConnected
+        && !owner.editor.view.dom.closest('[hidden], [inert]')
+        && (!current.projections.size || current.projections.get(owner.blockId)?.owner === owner))) return null;
+      return selected.flatMap(owner => owner.scope?.kind === 'study'
+        ? [{ rootSectionId: owner.scope.rootSectionId, identity: owner.editor, doc: owner.editor.state.doc }] : []);
+    } catch { return null; }
+  }
+  function formattingOwners(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity): VolumeFormattingOwner[] | null {
+    const selected = selectionOwners(manuscript, currentIdentity);
+    if (!selected) return null;
+    const current = store.getState();
+    try {
+      return selected.map(snapshot => {
+        const owner = [...current.owners.values()].find(candidate => candidate.editor === snapshot.identity);
+        if (!owner || owner.editor.isDestroyed || owner.editor.state.doc !== snapshot.doc) throw new Error('Stale formatting owner');
+        return { ...snapshot, state: owner.editor.state, editable: owner.editor.isEditable
+          && (!current.projections.size || current.projections.get(owner.blockId)?.configuration.editable === true) };
+      });
+    } catch { return null; }
+  }
   return {
     store,
     historyObservation,
+    readVolumeSelectionOwners: selectionOwners,
+    /** Read-only bridge to the live owners and canonical document. Never dispatch
+     * or apply live plugins during preflight. The result is not a commit token. */
+    prepareVolumeFormatting(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
+      command: VolumeFormattingCommand, options: VolumeCanonicalProjectionOptions = {}) {
+      if (!volumeSelection) return null;
+      const owners = formattingOwners(manuscript, currentIdentity);
+      if (!owners || !volumeSelectionIsCurrent(volumeSelection, identity, owners)) return null;
+      const plan = planVolumeFormatting(volumeSelection, identity, owners, command);
+      if (!plan) return null;
+      const sections = plan.steps.length ? projectVolumeFormattingSections(manuscript.sections,
+        plan.steps.map(step => ({ rootSectionId: step.rootSectionId, before: step.before.doc, after: step.transaction.doc })), options) : manuscript.sections;
+      if (!sections) return null;
+      const latest = formattingOwners(manuscript, currentIdentity);
+      if (!latest || !volumeFormattingPlanIsCurrent(plan, identity, latest)) return null;
+      return { plan, beforeSections: manuscript.sections, sections };
+    },
+    setVolumeSelection(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
+      anchor: VolumeSelectionPoint, head: VolumeSelectionPoint): VolumeSelection | null {
+      const owners = selectionOwners(manuscript, currentIdentity);
+      volumeSelection = owners ? createVolumeSelection(identity, owners, anchor, head) : null;
+      return volumeSelection;
+    },
+    readVolumeSelection(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity): VolumeSelection | null {
+      if (!volumeSelection) return null;
+      const owners = selectionOwners(manuscript, currentIdentity);
+      if (!owners || !volumeSelectionIsCurrent(volumeSelection, identity, owners)) volumeSelection = null;
+      return volumeSelection;
+    },
+    clearVolumeSelection(): void { volumeSelection = null; },
     matchesManuscript(manuscriptId: string): boolean { return identity.manuscriptId === manuscriptId; },
     canUseVolumeHistory(manuscript: Pick<OmiManuscriptState, 'documentStructure' | 'sections'>, activeEditor: Editor): boolean {
       const current = store.getState();
@@ -69,6 +132,7 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
         readState: () => owner.editor.state, dispatch: tr => owner.editor.view.dispatch(tr) });
       if (!lease) return;
       const registration = { session, lease, scope, releaseProjection: null as (() => void) | null };
+      volumeSelection = null;
       registrations.set(owner, registration);
       owner.home.appendChild(owner.host);
       store.setState(state => ({ owners: new Map(state.owners).set(owner.blockId, owner), owner: scope.kind === 'document' ? owner : state.owner }));
@@ -76,6 +140,7 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
         if (registrations.get(owner) !== registration) return;
         registration.releaseProjection?.();
         session.release(lease);
+        volumeSelection = null;
         registrations.delete(owner);
         store.setState(state => {
           const owners = new Map(state.owners); owners.delete(owner.blockId);
@@ -88,10 +153,12 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
       if (store.getState().owners.get(owner.blockId) !== owner || !registration || registration.releaseProjection
         || owner.editor.isDestroyed || !owner.host.isConnected || !destination.isConnected
         || !['changed', 'unchanged'].includes(registration.session.switchWorkspace(registration.lease, 'publication', registration.scope))) return null;
+      volumeSelection = null;
       destination.appendChild(owner.host);
       const release = () => {
         if (registration.releaseProjection !== release) return;
         // Restore synchronously before the destination is removed from the DOM.
+        volumeSelection = null;
         owner.home.appendChild(owner.host);
         registration.session.switchWorkspace(registration.lease, 'manuscript');
         registration.releaseProjection = null;

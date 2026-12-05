@@ -1,0 +1,3 @@
+# UWS-20E — Experimental cross-study clipboard
+
+Serializes immutable ProseMirror selection fragments in canonical study order to text/plain and text/html. Removes editing identity/data attributes and interactive elements; does not promise full OMI semantic roundtrip. Handles trusted browser copy events within the focused eligible surface and retains logical preview on copy shortcuts. Cut, paste, mutation and character-level selection remain out of scope. Two unit tests cover clipboard writes and shortcut recognition; actual HTML serialization and clipboard browser acceptance remain unverified. Experimental flag unchanged. CI pending.

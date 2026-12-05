@@ -1,0 +1,3 @@
+# UWS-20F/3 — Atomic formatting execution contract
+
+Introduces a single-request execution boundary for prepared cross-study formatting plans. The adapter must guarantee all-or-none publication and a single grouped history event; the existing sequential independent editor dispatch is explicitly not an implementation. Validates scope and exact states before commit and provides an additional validation callback for the adapter's exclusive boundary. Uncertain results or exceptions after commit starts quarantine the executor without retry or speculative rollback. Four contract tests. No production adapter, grouped history implementation or live mutation UI is enabled. CI pending.
