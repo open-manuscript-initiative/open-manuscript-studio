@@ -2,6 +2,7 @@ import { isWorkflowTaskVisible, type WorkflowRole } from '../model/workflowRole'
 import { executePublicationCommand, type PublicationCommandCategory, type PublicationCommandRegistry } from '../components/publicationCommands';
 import type { PublicationToolId } from '../components/publicationWorkspaceLayout';
 import { legacyMenuCategories, publicationMenuCategories, workspaceMenuCategories, type LegacyMenuRoute, type WorkspaceMenuCategory } from './registry';
+import type { EditorHistoryActions, EditorHistoryKind } from '../editor/editorHistoryCommands';
 
 export const legacyStudioViews = [
   'document', 'manuscript', 'contributors', 'translations', 'notes', 'references', 'history',
@@ -40,7 +41,13 @@ interface MenuEntryBase {
 export type UnifiedMenuEntry = MenuEntryBase & (
   { kind: 'publication'; id: `publication:${PublicationToolId}`; command: PublicationToolId }
   | { kind: 'route'; id: `route:${DirectWorkspaceRoute}`; route: DirectWorkspaceRoute }
+  | { kind: 'history'; id: `action:edit.${EditorHistoryKind}`; command: EditorHistoryKind }
 );
+
+export function buildHistoryMenu(history: EditorHistoryActions): UnifiedMenuEntry[] {
+  return (['undo', 'redo'] as const).map(command => ({ kind: 'history', id: `action:edit.${command}`,
+    command, category: 'edit', label: history[command].label, enabled: history[command].enabled }));
+}
 
 /** Presentation adapter only. Labels, enabled states and handlers belong to
  * existing command/route owners. No arbitrary action strings or DOM clicks. */
@@ -48,6 +55,7 @@ export function buildUnifiedMenu(
   registry: PublicationCommandRegistry,
   routes: readonly DirectWorkspaceRoute[],
   labels: Record<LegacyMenuRoute, string>,
+  history?: EditorHistoryActions,
 ): UnifiedMenuEntry[] {
   const commands: UnifiedMenuEntry[] = Object.values(registry).map(command => ({
     kind: 'publication', id: `publication:${command.id}`, command: command.id,
@@ -58,12 +66,17 @@ export function buildUnifiedMenu(
     commands.push({ kind: 'route', id: `route:${route}`, route,
       category: legacyMenuCategories[route], label: labels[route], enabled: true });
   }
+  if (history) commands.push(...buildHistoryMenu(history));
   return workspaceMenuCategories.flatMap(category => commands.filter(command => command.category === category));
 }
 
 export function executeUnifiedMenuEntry(entry: UnifiedMenuEntry, registry: PublicationCommandRegistry,
-  openRoute?: (route: DirectWorkspaceRoute) => boolean): boolean {
+  openRoute?: (route: DirectWorkspaceRoute) => boolean, history?: EditorHistoryActions): boolean {
   if (!entry.enabled) return false;
+  if (entry.kind === 'history') {
+    const action = history?.[entry.command];
+    return action?.enabled ? action.execute() : false;
+  }
   return entry.kind === 'publication'
     ? executePublicationCommand(registry, entry.command)
     : openRoute?.(entry.route) ?? false;
