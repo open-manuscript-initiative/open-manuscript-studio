@@ -15,7 +15,14 @@ test('browser mobile exposes the manuscript tab strip and real editorial tools',
   const toolbar = page.locator('.focus-header-secondary-row');
   await expect(toolbar.getByRole('button', { name: 'Show document outline' })).toBeVisible();
   await expect(toolbar.getByRole('button', { name: 'Proofing and tracked changes' })).toBeVisible();
-  await expect(toolbar.getByRole('button', { name: 'Search' })).toBeVisible();
+  // Research modules is a separate control; substring matching also finds it.
+  const search = toolbar.getByRole('button', { name: 'Search', exact: true });
+  await expect(search).toBeVisible();
+  await expect(search).toHaveAttribute('aria-controls', 'omi-search-replace');
+  await search.click();
+  await expect(page.getByRole('search', { name: 'Find' })).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Close search', exact: true }).click();
+  await expect(page.getByRole('search', { name: 'Find' })).toBeHidden();
   await expect(toolbar.locator('.focus-formatting-button')).toBeVisible();
   await expect(page.locator('.desktop-document-tabs')).toBeVisible();
   await expect(page.locator('.desktop-document-tabs').getByRole('tab')).toHaveCount(1);
@@ -32,7 +39,7 @@ test('Android mobile exposes the same outline, proofing, notes, search and save 
   const toolbar = page.locator('.mobile-action-bar');
   const outline = toolbar.getByRole('button', { name: 'Show document outline' });
   const proofing = toolbar.getByRole('button', { name: 'Proofing and tracked changes' });
-  const search = toolbar.getByRole('button', { name: 'Search' });
+  const search = toolbar.getByRole('button', { name: 'Search', exact: true });
   await expect(outline).toBeVisible();
   await expect(proofing).toBeVisible();
   await expect(search).toBeVisible();
