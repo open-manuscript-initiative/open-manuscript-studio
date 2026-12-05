@@ -62,7 +62,11 @@ test('author revision action remains bound to the imported OMP manuscript contex
 
   assert.match(app, /ompAuthorAssignment\?\.manuscriptId === activeManuscriptId/);
   assert.match(menu, /sendAuthorRevisionToOmp/);
-  assert.match(menu, /ompAuthorContext\?\.writable/);
+  assert.match(menu, /context=\{ompAuthorContext\}/);
+  assert.match(menu, /disabled=\{!context\.writable \|\| busy\}/);
+  assert.match(menu, /if \(!context\.writable \|\| busy \|\| !userId \|\| !current\.hasOpenDocument/);
+  assert.match(menu, /manuscript\.id !== manuscriptId/);
+  assert.match(menu, /getCurrentUser\(useAuthStore\.getState\(\)\)\?\.id !== userId/);
   assert.match(api, /buildDocxExport/);
   assert.match(api, /\/integrations\/omp\/native\/author\//);
 });

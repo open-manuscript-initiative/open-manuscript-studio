@@ -222,7 +222,7 @@ export function StudioMenuWithHelp({
         </>
       ) : null}
       {ompAuthorContext ? <OmpRevisionAction key={JSON.stringify([manuscript.id, ompAuthorContext.id])}
-        context={ompAuthorContext} locale={locale} manuscriptId={manuscript.id} /> : null}
+        context={ompAuthorContext} locale={locale} manuscriptId={manuscript.id} userId={user?.id} /> : null}
       {!documentAlreadyClosed ? (
         <button type="button" data-document-close="true" className="studio-menu-secondary-action studio-menu-danger-action" onClick={requestDocumentClose}><CircleX size={16} aria-hidden="true" /><span>{closeDocumentCopy.label}</span></button>
       ) : null}
@@ -329,15 +329,17 @@ function getOmpRevisionCopy(locale: string) {
 }
 
 /** Keep external operation state separate from the persistent local menu. */
-function OmpRevisionAction({ context, locale, manuscriptId }: {
-  context: OmpNativeAuthorContext; locale: string; manuscriptId: string;
+function OmpRevisionAction({ context, locale, manuscriptId, userId }: {
+  context: OmpNativeAuthorContext; locale: string; manuscriptId: string; userId: string | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const copy = getOmpRevisionCopy(locale);
   async function sendRevision(): Promise<void> {
-    const manuscript = useStudioStore.getState().manuscript;
-    if (!context.writable || busy || manuscript.id !== manuscriptId) return;
+    const current = useStudioStore.getState();
+    const manuscript = current.manuscript;
+    if (!context.writable || busy || !userId || !current.hasOpenDocument
+      || manuscript.id !== manuscriptId || getCurrentUser(useAuthStore.getState())?.id !== userId) return;
     setBusy(true);
     setMessage('');
     try {

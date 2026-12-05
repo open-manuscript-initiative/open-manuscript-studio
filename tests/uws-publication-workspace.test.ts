@@ -22,7 +22,9 @@ test('integrated DTP reuses its existing entry and suspends the same authoring s
   assert.match(shell, /\{children\}/);
   assert.match(shell, /publicationActive && !menuOpen \? <IntegratedPublicationWorkspace/);
   const integrated = source('src/components/IntegratedPublicationWorkspace.tsx');
-  assert.match(integrated, /import\('\.\/PublicationWorkspaceEntry'\)/);
+  assert.match(integrated, /import \{ PublicationWorkspaceEntry \} from '\.\/PublicationWorkspaceEntry'/);
+  assert.match(integrated, /<PublicationWorkspaceEntry key=\{userId\}/);
+  assert.doesNotMatch(integrated, /<Suspense|lazy\(/);
   assert.match(integrated, /useLayoutEffect\(\(\) => registerPublicationEditor\(\), \[\]\)/);
   assert.doesNotMatch(integrated, /loadManuscript|checkpoint\(|new Editor\(/);
   const layout = source('src/components/AppLayout.tsx');
