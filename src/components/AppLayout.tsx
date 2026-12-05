@@ -10,17 +10,21 @@ import { usePublicationWorkspaceGate } from '../workspace/usePublicationWorkspac
 import { usePublicationPreview } from './PublicationPreviewContext';
 import { useMobilePublicationPresentation } from '../mobile/platform/publicationPresentation';
 import { useCollaborativeAuthoringActive } from '../editor/publicationEditorActivity';
+import { WorkspaceMenuNavigationContext } from '../workspace/workspaceMenuNavigationContext';
+import { availableDirectWorkspaceRoutes, type DirectWorkspaceRoute } from '../workspace/unifiedMenu';
 
 interface AppLayoutProps {
   children: ReactNode;
   onOpenMenu: () => void;
+  onOpenLegacyRoute?: (route: DirectWorkspaceRoute) => void;
+  hasAssignment?: boolean;
   onHome: () => void;
   workflowContext?: ExternalWorkflowContext | null;
   activeTabId?: string;
   menuOpen?: boolean;
 }
 
-export function AppLayout({ children, onOpenMenu, onHome, workflowContext, activeTabId, menuOpen = false }: AppLayoutProps) {
+export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignment = false, onHome, workflowContext, activeTabId, menuOpen = false }: AppLayoutProps) {
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [researchOpen, setResearchOpen] = useState(false);
   const user = useAuthStore(getCurrentUser);
@@ -42,6 +46,16 @@ export function AppLayout({ children, onOpenMenu, onHome, workflowContext, activ
   useEffect(() => { setPublicationKey(null); }, [scopeKey]);
   useEffect(() => { if (!publicationAvailable || menuOpen) setPublicationKey(null); }, [publicationAvailable, menuOpen]);
   const closePublication = () => setPublicationKey(null);
+  const directRoutes = availableDirectWorkspaceRoutes({ role: role.role, hasUser: Boolean(user), hasAssignment });
+  const menuNavigation = publicationActive && onOpenLegacyRoute ? {
+    routes: directRoutes,
+    open: (route: DirectWorkspaceRoute) => {
+      if (!directRoutes.includes(route) || !publicationActive || menuOpen) return false;
+      closePublication();
+      onOpenLegacyRoute(route);
+      return true;
+    },
+  } : null;
   const researchAvailable = Boolean(user && isWorkflowTaskVisible(role.role, 'modules'));
   const [researchSelection, setResearchSelection] = useState<{ userId: string; id: string } | null>(null);
   const selectedResearchModule = researchSelection?.userId === user?.id ? researchSelection?.id ?? null : null;
@@ -52,12 +66,14 @@ export function AppLayout({ children, onOpenMenu, onHome, workflowContext, activ
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),
       proofreadingValidationAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'validation')),
       selectedResearchModule, selectResearchModule: id => { if (user) setResearchSelection({ userId: user.id, id }); } }}>
+    <WorkspaceMenuNavigationContext.Provider value={menuNavigation}>
     <div className="app-layout">
       <CrossSectionClipboardController />
       <Header onOpenMenu={() => { closePublication(); onOpenMenu(); }} onHome={() => { closePublication(); onHome(); }} />
       <main className="app-layout-main">{children}</main>
       <Footer />
     </div>
+    </WorkspaceMenuNavigationContext.Provider>
     </AuthoringWorkspaceContext.Provider>
   );
 }

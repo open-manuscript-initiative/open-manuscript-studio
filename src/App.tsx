@@ -39,6 +39,7 @@ import { ReviewPortal } from './components/ReviewPortal';
 import { SearchReplaceOverlay } from './components/SearchReplaceOverlay';
 import { StudioMenuWithHelp } from './components/StudioMenuWithHelp';
 import { workflowContextFromHandoff, type ExternalWorkflowContext } from './model/workflowRole';
+import type { DirectWorkspaceRoute } from './workspace/unifiedMenu';
 import {
   createManuscriptFromOmpLaunch,
   fetchOmpHandoff,
@@ -193,6 +194,8 @@ function StudioApplication() {
   const [deferredRecovery, setDeferredRecovery] = useState<string | null>(null);
   const recoveryKey = recoveryStatus.status === 'pending' ? recoveryStatus.recordDigest : recoveryStatus.status === 'corrupt' ? recoveryStatus.discardDigest ?? 'corrupt' : recoveryStatus.status;
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuUserId = useAuthStore(state => getCurrentUser(state)?.id);
+  const [menuRoute, setMenuRoute] = useState<{ route: DirectWorkspaceRoute; tabId: string; manuscriptId: string; userId: string | undefined } | null>(null);
   const [localOpenError, setLocalOpenError] = useState<string | null>(null);
   const [androidDocxReceipt, setAndroidDocxReceipt] = useState<OfficeImportReceipt | null>(null);
   const [androidImportMode, setAndroidImportMode] = useState<DocumentImportMode>('editorial');
@@ -209,7 +212,7 @@ function StudioApplication() {
     setAndroidIncludeSource(false);
     setLocalOpenError(null);
   }, [cancelAndroidConfirmation]);
-  const navigateHome = useCallback(() => setMenuOpen(false), []);
+  const navigateHome = useCallback(() => { setMenuOpen(false); setMenuRoute(null); }, []);
   const [externalImportState, setExternalImportState] = useState<ExternalImportState>(() =>
     !reviewMode && (hasInitialOjsLaunch() || hasInitialOmpLaunch())
       ? { status: 'loading' }
@@ -228,6 +231,11 @@ function StudioApplication() {
   const [documentSessions] = useState(() => createStudioDocumentSessions(restoredDesktopSession.current));
   const sessionSnapshot = useSyncExternalStore(documentSessions.subscribe, documentSessions.getSnapshot);
   const { tabs: desktopTabs, activeTabId: activeDesktopTabId } = sessionSnapshot;
+  const activeMenuRoute = menuOpen && menuRoute?.tabId === activeDesktopTabId
+    && menuRoute.manuscriptId === activeManuscriptId && menuRoute.userId === menuUserId ? menuRoute.route : undefined;
+  useEffect(() => {
+    if (!menuOpen || (menuRoute && !activeMenuRoute)) setMenuRoute(null);
+  }, [menuOpen, menuRoute, activeMenuRoute]);
   useEffect(() => reviewMode ? undefined : documentSessions.connect(), [documentSessions, reviewMode]);
   const activateDesktopTab = documentSessions.activate;
   const closeDesktopTab = documentSessions.close;
@@ -758,7 +766,12 @@ function StudioApplication() {
 
   return (
     <AppLayout
-      onOpenMenu={() => setMenuOpen(true)}
+      onOpenMenu={() => { setMenuRoute(null); setMenuOpen(true); }}
+      onOpenLegacyRoute={route => {
+        setMenuRoute({ route, tabId: activeDesktopTabId, manuscriptId: activeManuscriptId, userId: menuUserId });
+        setMenuOpen(true);
+      }}
+      hasAssignment={Boolean(ojsAssignment)}
       onHome={navigateHome}
       workflowContext={externalWorkflowContext}
       activeTabId={activeDesktopTabId}
@@ -775,6 +788,8 @@ function StudioApplication() {
       <ManuscriptWorkspaceShell menuOpen={menuOpen}><EditorPane ojsContributors={ojsContributors} /></ManuscriptWorkspaceShell>
       <SearchReplaceOverlay />
       <StudioMenuWithHelp
+        key={activeMenuRoute ? 'workspace-route:' + activeMenuRoute + ':' + activeDesktopTabId : 'legacy-menu'}
+        initialRoute={activeMenuRoute}
         open={menuOpen}
         onClose={navigateHome}
         workflowContext={hasOpenDocument ? externalWorkflowContext : null}

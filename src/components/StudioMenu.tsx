@@ -45,6 +45,8 @@ import { getPublicationProfileCopy } from '../i18n/publicationProfile';
 import { getStudioMenuSupplementalCopy } from '../i18n/studioMenuSupplementalTranslations';
 import { getHeaderSupplementalCopy } from '../i18n/headerSupplementalTranslations';
 import { getWorkflowRoleCopy } from '../i18n/workflowRoleTranslations';
+import { getWorkspaceMenuLabels } from '../i18n/workspaceMenuLabels';
+import { legacyMenuCategories, workspaceMenuCategories, type LegacyMenuRoute, type WorkspaceMenuCategory } from '../workspace/registry';
 import { isWorkflowTaskVisible, resolveWorkflowRole, type ExternalWorkflowContext, type WorkflowRole } from '../model/workflowRole';
 import '../styles/workflow-role.css';
 import { getStudioPlatform, type StudioPlatform } from '../mobile/platform/platform';
@@ -122,6 +124,8 @@ type StudioMenuView =
   | 'interface-language';
 
 interface StudioMenuProps {
+  initialView?: StudioMenuView;
+  directOpen?: boolean;
   workflowContext?: ExternalWorkflowContext | null;
   open: boolean;
   onClose: () => void;
@@ -154,6 +158,8 @@ export function StudioMenu({
   navigationAfterSettings,
   documentCloseAction,
   externalContentActive = false,
+  initialView,
+  directOpen = false,
 }: StudioMenuProps) {
   const { t, locale } = useTranslation();
   const manuscriptId = useStudioStore((state) => state.manuscript.id);
@@ -171,14 +177,42 @@ export function StudioMenu({
   const editorialWorkflowLabel = supplementalCopy.editorialWorkspace;
   const platform = getStudioPlatform();
   const nativeMobile = platform === 'android' || platform === 'ios';
-  const [navigationOpen, setNavigationOpen] = useState(true);
+  const [navigationOpen, setNavigationOpen] = useState(!directOpen);
   const navigationToggleRef = useRef<HTMLButtonElement>(null);
-  const [activeView, setActiveView] = useState<StudioMenuView | null>(null);
+  const [activeView, setActiveView] = useState<StudioMenuView | null>(initialView ?? null);
   const isViewActive = (view: StudioMenuView) => !externalContentActive && activeView === view;
   const canShow = (view: Exclude<StudioMenuView, 'account' | 'interface-language'>) => activeView === view || isWorkflowTaskVisible(effectiveRole.role, view, showAllTools);
   const canShowSupplementary = (task: 'lists' | 'agents' | 'integrations' | 'modules') =>
     activeSupplementaryTask === task || isWorkflowTaskVisible(effectiveRole.role, task, showAllTools);
   const hasActiveContent = activeView !== null || externalContentActive;
+  const categoryLabels = getWorkspaceMenuLabels(locale);
+  const routeNodes: Partial<Record<LegacyMenuRoute, ReactNode>> = {
+    'document': canShow('document') ? <MenuButton active={isViewActive('document')} icon={<BookOpen size={18} aria-hidden="true" />} label={t('studio.navigation.document')} onClick={() => setActiveView('document')} /> : null,
+    'manuscript': canShow('manuscript') ? <MenuButton active={isViewActive('manuscript')} icon={<FileText size={18} aria-hidden="true" />} label={t('studio.navigation.manuscript')} onClick={() => setActiveView('manuscript')} /> : null,
+    'contributors': canShow('contributors') ? <MenuButton active={isViewActive('contributors')} icon={<Users size={18} aria-hidden="true" />} label={t('studio.navigation.contributors')} onClick={() => setActiveView('contributors')} /> : null,
+    'translations': canShow('translations') ? <MenuButton active={isViewActive('translations')} icon={<Languages size={18} aria-hidden="true" />} label={translateCatalog(locale, '/translationModel/title')} onClick={() => setActiveView('translations')} /> : null,
+    'notes': canShow('notes') ? <MenuButton active={isViewActive('notes')} icon={<StickyNote size={18} aria-hidden="true" />} label={t('studio.navigation.notes')} onClick={() => setActiveView('notes')} /> : null,
+    'references': canShow('references') ? <MenuButton active={isViewActive('references')} icon={<Library size={18} aria-hidden="true" />} label={t('studio.navigation.references')} onClick={() => setActiveView('references')} /> : null,
+    'history': canShow('history') ? <MenuButton active={isViewActive('history')} icon={<HistoryIcon size={18} aria-hidden="true" />} label={t('studio.navigation.history')} onClick={() => setActiveView('history')} /> : null,
+    'validation': canShow('validation') ? <MenuButton active={isViewActive('validation')} icon={<ShieldCheck size={18} aria-hidden="true" />} label={translateCatalog(locale, '/uncataloguedUi/validationModel/title')} onClick={() => setActiveView('validation')} /> : null,
+    'editorial-workflow': canShow('editorial-workflow') ? <MenuButton active={isViewActive('editorial-workflow')} icon={<Inbox size={18} aria-hidden="true" />} label={editorialWorkflowLabel} onClick={() => setActiveView('editorial-workflow')} /> : null,
+    'assignments': ojsAssignment && canShow('assignments') ? <MenuButton active={isViewActive('assignments')} icon={<UserPlus size={18} aria-hidden="true" />} label={supplementalCopy.assignments} onClick={() => setActiveView('assignments')} /> : null,
+    'signatures': canShow('signatures') ? <MenuButton active={isViewActive('signatures')} icon={<Fingerprint size={18} aria-hidden="true" />} label={supplementalCopy.signatures} onClick={() => setActiveView('signatures')} /> : null,
+    'publication-editor': canShow('publication-editor') ? <MenuButton active={isViewActive('publication-editor')} icon={<LayoutTemplate size={18} aria-hidden="true" />} label={supplementalCopy.publicationEditor} onClick={() => setActiveView('publication-editor')} /> : null,
+    'publication': canShow('publication') ? <MenuButton active={isViewActive('publication')} icon={<Printer size={18} aria-hidden="true" />} label={publicationCopy.navigation} onClick={() => setActiveView('publication')} /> : null,
+    'tools': <MenuButton active={isViewActive('tools')} icon={<Wrench size={18} aria-hidden="true" />} label={supplementalCopy.tools} onClick={() => setActiveView('tools')} />,
+    'account': user ? <MenuButton active={isViewActive('account')} icon={<UserRound size={18} aria-hidden="true" />} label={accountLabel} onClick={() => setActiveView('account')} /> : null,
+    'interface-language': <MenuButton active={isViewActive('interface-language')} icon={<Languages size={18} aria-hidden="true" />} label={t('studio.languageSwitcher')} onClick={() => setActiveView('interface-language')} />,
+    'settings': <MenuButton active={isViewActive('settings')} icon={<Settings2 size={18} aria-hidden="true" />} label={t('studio.navigation.settings')} onClick={() => setActiveView('settings')} />,
+    lists: canShowSupplementary('lists') ? navigationAfterReferences : null,
+    agents: canShowSupplementary('agents') ? agentsNavigation : null,
+    integrations: canShowSupplementary('integrations') ? integrationsNavigation : null,
+    modules: canShowSupplementary('modules') ? modulesNavigation : null,
+    help: navigationAfterSettings,
+  };
+  const routesIn = (category: WorkspaceMenuCategory) => Object.keys(routeNodes)
+    .filter(route => legacyMenuCategories[route as LegacyMenuRoute] === category && routeNodes[route as LegacyMenuRoute] != null)
+    .map(route => <div key={route} data-workspace-legacy-route={route}>{routeNodes[route as LegacyMenuRoute]}</div>);
 
   const returnHome = () => {
     setActiveView(null);
@@ -187,13 +221,14 @@ export function StudioMenu({
 
   useEffect(() => {
     if (!open) return;
-    setNavigationOpen(true);
+    setNavigationOpen(!directOpen);
+    if (directOpen) navigationToggleRef.current?.focus({ preventScroll: true });
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = previousOverflow;
     };
-  }, [open]);
+  }, [open, directOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -268,39 +303,48 @@ export function StudioMenu({
                 </label>
               </section>
             ) : null}
+            {nativeMobile ? <>
             <MenuNavGroup category="manuscript" label={supplementalCopy.manuscriptGroup}>
-              {canShow('document') ? <MenuButton active={isViewActive('document')} icon={<BookOpen size={18} aria-hidden="true" />} label={t('studio.navigation.document')} onClick={() => setActiveView('document')} /> : null}
-              {canShow('manuscript') ? <MenuButton active={isViewActive('manuscript')} icon={<FileText size={18} aria-hidden="true" />} label={t('studio.navigation.manuscript')} onClick={() => setActiveView('manuscript')} /> : null}
-              {canShow('contributors') ? <MenuButton active={isViewActive('contributors')} icon={<Users size={18} aria-hidden="true" />} label={t('studio.navigation.contributors')} onClick={() => setActiveView('contributors')} /> : null}
-              {canShow('translations') ? <MenuButton active={isViewActive('translations')} icon={<Languages size={18} aria-hidden="true" />} label={translateCatalog(locale, '/translationModel/title')} onClick={() => setActiveView('translations')} /> : null}
-              {canShow('notes') ? <MenuButton active={isViewActive('notes')} icon={<StickyNote size={18} aria-hidden="true" />} label={t('studio.navigation.notes')} onClick={() => setActiveView('notes')} /> : null}
-              {canShow('references') ? <MenuButton active={isViewActive('references')} icon={<Library size={18} aria-hidden="true" />} label={t('studio.navigation.references')} onClick={() => setActiveView('references')} /> : null}
-              {canShowSupplementary('lists') ? navigationAfterReferences : null}
-              {canShow('history') ? <MenuButton active={isViewActive('history')} icon={<HistoryIcon size={18} aria-hidden="true" />} label={t('studio.navigation.history')} onClick={() => setActiveView('history')} /> : null}
-              {canShow('validation') ? <MenuButton active={isViewActive('validation')} icon={<ShieldCheck size={18} aria-hidden="true" />} label={translateCatalog(locale, '/uncataloguedUi/validationModel/title')} onClick={() => setActiveView('validation')} /> : null}
+              {routeNodes['document']}
+              {routeNodes['manuscript']}
+              {routeNodes['contributors']}
+              {routeNodes['translations']}
+              {routeNodes['notes']}
+              {routeNodes['references']}
+              {routeNodes.lists}
+              {routeNodes['history']}
+              {routeNodes['validation']}
             </MenuNavGroup>
             <MenuNavGroup category="editorial" label={supplementalCopy.editorialGroup} hidden={!['editorial-workflow', 'assignments', 'signatures'].some((view) => canShow(view as 'editorial-workflow' | 'assignments' | 'signatures'))}>
-              {canShow('editorial-workflow') ? <MenuButton active={isViewActive('editorial-workflow')} icon={<Inbox size={18} aria-hidden="true" />} label={editorialWorkflowLabel} onClick={() => setActiveView('editorial-workflow')} /> : null}
-              {ojsAssignment && canShow('assignments') ? <MenuButton active={isViewActive('assignments')} icon={<UserPlus size={18} aria-hidden="true" />} label={supplementalCopy.assignments} onClick={() => setActiveView('assignments')} /> : null}
-              {canShow('signatures') ? <MenuButton active={isViewActive('signatures')} icon={<Fingerprint size={18} aria-hidden="true" />} label={supplementalCopy.signatures} onClick={() => setActiveView('signatures')} /> : null}
+              {routeNodes['editorial-workflow']}
+              {routeNodes['assignments']}
+              {routeNodes['signatures']}
             </MenuNavGroup>
             <MenuNavGroup category="publication" label={supplementalCopy.publicationGroup} hidden={!canShow('publication-editor') && !canShow('publication')}>
-              {canShow('publication-editor') ? <MenuButton active={isViewActive('publication-editor')} icon={<LayoutTemplate size={18} aria-hidden="true" />} label={supplementalCopy.publicationEditor} onClick={() => setActiveView('publication-editor')} /> : null}
-              {canShow('publication') ? <MenuButton active={isViewActive('publication')} icon={<Printer size={18} aria-hidden="true" />} label={publicationCopy.navigation} onClick={() => setActiveView('publication')} /> : null}
+              {routeNodes['publication-editor']}
+              {routeNodes['publication']}
             </MenuNavGroup>
             <MenuNavGroup category="tools" label={supplementalCopy.toolsGroup}>
               {navigationBeforeTools}
-              {canShowSupplementary('agents') ? agentsNavigation : null}
-              {canShowSupplementary('integrations') ? integrationsNavigation : null}
-              <MenuButton active={isViewActive('tools')} icon={<Wrench size={18} aria-hidden="true" />} label={supplementalCopy.tools} onClick={() => setActiveView('tools')} />
+              {routeNodes.agents}
+              {routeNodes.integrations}
+              {routeNodes['tools']}
             </MenuNavGroup>
             <MenuNavGroup category="preferences" label={supplementalCopy.preferencesGroup}>
-              {user ? <MenuButton active={isViewActive('account')} icon={<UserRound size={18} aria-hidden="true" />} label={accountLabel} onClick={() => setActiveView('account')} /> : null}
-              <MenuButton active={isViewActive('interface-language')} icon={<Languages size={18} aria-hidden="true" />} label={t('studio.languageSwitcher')} onClick={() => setActiveView('interface-language')} />
-              <MenuButton active={isViewActive('settings')} icon={<Settings2 size={18} aria-hidden="true" />} label={t('studio.navigation.settings')} onClick={() => setActiveView('settings')} />
-              {canShowSupplementary('modules') ? modulesNavigation : null}
-              {navigationAfterSettings}
+              {routeNodes['account']}
+              {routeNodes['interface-language']}
+              {routeNodes['settings']}
+              {routeNodes.modules}
+              {routeNodes.help}
             </MenuNavGroup>
+            </> : workspaceMenuCategories.map(category => {
+              const nodes = routesIn(category);
+              if (!nodes.length && !(category === 'document' && navigationBeforeTools)) return null;
+              return <MenuNavGroup key={category} category={category} label={categoryLabels.categories[category]}>
+                {category === 'document' ? navigationBeforeTools : null}
+                {nodes}
+              </MenuNavGroup>;
+            })}
           </nav>
           <div className={`studio-menu-content${isViewActive('publication-editor') ? ' studio-menu-content--publication-editor' : ''}${externalContentActive ? ' studio-menu-content--help-open' : ''}${!hasActiveContent ? ' studio-menu-content--empty' : ''}`}>
             {activeView === 'document' ? <DocumentMenuView workflowRole={effectiveRole.role} documentCloseAction={documentCloseAction} onCreated={returnHome} /> : null}
@@ -350,7 +394,7 @@ function MenuButton({ active, icon, label, onClick }: MenuButtonProps) {
   return <button type="button" className={`studio-menu-nav-button${active ? ' studio-menu-nav-button--active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onClick}>{icon}<span>{label}</span></button>;
 }
 
-function MenuNavGroup({ label, children, hidden = false, category }: { label: string; children: ReactNode; hidden?: boolean; category?: 'manuscript' | 'editorial' | 'publication' | 'tools' | 'preferences' }) {
+function MenuNavGroup({ label, children, hidden = false, category }: { label: string; children: ReactNode; hidden?: boolean; category?: WorkspaceMenuCategory | 'manuscript' | 'editorial' | 'publication' | 'tools' | 'preferences' }) {
   if (hidden) return null;
   return <div className="studio-menu-nav-group" data-tile-category={category} role="group" aria-label={label}>
     <span className="studio-menu-nav-group-label" aria-hidden="true">{label}</span>

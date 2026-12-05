@@ -144,8 +144,8 @@ export function listWorkspaceCommands(): readonly WorkspaceCommandDescriptor[] {
   ];
 }
 
-/** No execution port in UWS-01. A later adapter must resolve actual availability
- * through the owning controller, including server authorization/entitlement. */
+/** Descriptors alone do not authorize execution. The UWS-08 menu adapter
+ * delegates to current owning controllers; backend permission checks remain required. */
 export function findWorkspaceCommand(id: WorkspaceCommandId): WorkspaceCommandDescriptor | undefined {
   return listWorkspaceCommands().find(command => command.id === id);
 }

@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from '../i18n';
-import { publicationCommandCategories, executePublicationCommand, type PublicationCommandCategory, type PublicationCommandRegistry } from './publicationCommands';
+import { publicationCommandCategories, type PublicationCommandCategory, type PublicationCommandRegistry } from './publicationCommands';
 
 import { publicationShortcutLabel, publicationShortcutAria, type PublicationShortcuts, type PublicationShortcutId } from './publicationShortcuts';
+import { WorkspaceMenuNavigationContext } from '../workspace/workspaceMenuNavigationContext';
+import { buildUnifiedMenu, executeUnifiedMenuEntry, type UnifiedMenuEntry } from '../workspace/unifiedMenu';
+import { getWorkspaceMenuLabels, getLegacyRouteLabels } from '../i18n/workspaceMenuLabels';
+import { workspaceMenuCategories, type WorkspaceMenuCategory } from '../workspace/registry';
 
 const labels: Record<string, readonly string[]> = {
   en: ['Publication commands', 'Document', 'Layout', 'Typography', 'Objects', 'Tables', 'Publishing', 'View', 'Workspace', 'Integrations'],
@@ -12,11 +16,17 @@ const labels: Record<string, readonly string[]> = {
 };
 
 export function PublicationCommandMenu({ registry, shortcuts }: { registry: PublicationCommandRegistry; shortcuts: PublicationShortcuts }) {
-  const { locale } = useTranslation();
+  const { locale, t } = useTranslation();
+  const navigation = useContext(WorkspaceMenuNavigationContext);
+  const unifiedLabels = getWorkspaceMenuLabels(locale);
+  const unified = navigation ? buildUnifiedMenu(registry, navigation.routes, getLegacyRouteLabels(locale, t)) : null;
+  type MenuCategory = PublicationCommandCategory | WorkspaceMenuCategory;
+  const categories: readonly MenuCategory[] = navigation ? workspaceMenuCategories : publicationCommandCategories;
+  const menuName = navigation ? unifiedLabels.title : (labels[locale] ?? labels.en!)[0];
   const copy = labels[locale] ?? labels.en!;
-  const [open, setOpen] = useState<PublicationCommandCategory | null>(null);
+  const [open, setOpen] = useState<MenuCategory | null>(null);
   const root = useRef<HTMLElement>(null);
-  const buttons = useRef<Partial<Record<PublicationCommandCategory, HTMLButtonElement | null>>>({});
+  const buttons = useRef<Partial<Record<MenuCategory, HTMLButtonElement | null>>>({});
   useEffect(() => {
     if (!open) return;
     function outside(event: PointerEvent) {
@@ -25,7 +35,7 @@ export function PublicationCommandMenu({ registry, shortcuts }: { registry: Publ
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
-  return <nav ref={root} className="publication-command-menu" aria-label={copy[0]} onKeyDown={event => {
+  return <nav ref={root} className="publication-command-menu" data-unified-command-menu={navigation ? 'true' : undefined} aria-label={menuName} onKeyDown={event => {
     if (event.key === 'Escape' && open) {
       event.preventDefault();
       event.stopPropagation();
@@ -35,19 +45,27 @@ export function PublicationCommandMenu({ registry, shortcuts }: { registry: Publ
   }} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null);
   }}>
-    {publicationCommandCategories.map((category, index) => {
-      const commands = Object.values(registry).filter(command => command.category === category);
+    {categories.map((category, index) => {
+      const commands: UnifiedMenuEntry[] = unified
+        ? unified.filter(command => command.category === category)
+        : Object.values(registry).filter(command => command.category === category).map(command => ({
+          kind: 'publication', id: `publication:${command.id}`, category: command.category, label: command.label,
+          command: command.id, enabled: command.enabled, active: command.active,
+        }));
+      if (!commands.length) return null;
+      const label = navigation ? unifiedLabels.categories[category as WorkspaceMenuCategory] : copy[index + 1];
       return <div key={category} className="publication-command-group">
         <button type="button" className="publication-command-category" ref={element => { buttons.current[category] = element; }}
-          aria-label={copy[0] + ': ' + copy[index + 1]} aria-expanded={open === category}
+          aria-label={menuName + ': ' + label} aria-expanded={open === category}
           onClick={() => setOpen(current => current === category ? null : category)}>
-          {copy[index + 1]}<ChevronDown size={12} aria-hidden="true" />
+          {label}<ChevronDown size={12} aria-hidden="true" />
         </button>
         {open === category ? <div className="publication-command-list">
-          {commands.map(command => { const shortcut = shortcuts[command.id as PublicationShortcutId]; return <button key={command.id} type="button" disabled={!command.enabled}
-            data-publication-command={command.id} aria-pressed={command.active} aria-keyshortcuts={shortcut ? publicationShortcutAria(shortcut) : undefined}
+          {commands.map(command => { const shortcut = command.kind === 'publication' ? shortcuts[command.command as PublicationShortcutId] : undefined; return <button key={command.id} type="button" disabled={!command.enabled}
+            data-workspace-command={command.id}
+            data-publication-command={command.kind === 'publication' ? command.command : undefined} aria-pressed={command.active} aria-keyshortcuts={shortcut ? publicationShortcutAria(shortcut) : undefined}
             onClick={() => {
-              if (executePublicationCommand(registry, command.id)) {
+              if (executeUnifiedMenuEntry(command, registry, navigation?.open)) {
                 buttons.current[category]?.focus();
                 setOpen(null);
               }
