@@ -99,8 +99,8 @@ test('the native mobile OMI brand is an explicit Home control', () => {
   assert.match(mobileLayout, /onHome\(\);/);
 });
 
-test('native mobile keeps only menu and Home in the top row', () => {
-  assert.match(mobileLayout, /<header className="mobile-header">[\s\S]*?onClick=\{onOpenMenu\}[\s\S]*?mobile-header-title mobile-header-home/);
+test('native mobile keeps menu, workspace selector and Home in the top row', () => {
+  assert.match(mobileLayout, /<header className="mobile-header">[\s\S]*?onOpenMenu\(\); \}\}[\s\S]*?<WorkspaceSwitcher[\s\S]*?mobile-header-title mobile-header-home/);
   assert.doesNotMatch(mobileLayout, /LanguageSwitcher|mobile-account-button|mobile-top-logout|mobile-bottom-nav|mobile-nav-item/);
 });
 

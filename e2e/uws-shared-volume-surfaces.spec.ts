@@ -1,0 +1,181 @@
+import type { Editor } from '@tiptap/core';
+import { expect, test, type Page } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { holdDeferredStudyObservers } from './support/progressiveStudyObservers';
+
+test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
+
+async function prepare(page: Page, count = 2, layout = false, facing = false) {
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async ({ count, layout, facing }) => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
+    const { createNoteAnnotation } = await import('/src/model/notes.ts');
+    const { createTableBlock } = await import('/src/model/visualBlocks.ts');
+    const { clonePublicationStyleTemplate, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
+    const style = clonePublicationStyleTemplate(); style.page.facingPages = facing;
+    localStorage.setItem(PUBLICATION_STYLE_STORAGE_KEY, JSON.stringify(style));
+    const state = useStudioStore.getState();
+    state.loadManuscript({ ...state.manuscript, title: 'Independent volume contributions', documentStructure: createDocumentStructureProfile('volume'),
+      sections: Array.from({ length: count }, (_, i) => ({ id: `volume-${i}`, title: `Study ${i}`, blocks: [
+        { id: `volume-body-${i}`, type: 'paragraph', content: layout ? JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+          { type: 'text', text: `Paragraph ${i}` }, { type: 'omiNote', attrs: { noteId: `volume-note-${i}`, anchorId: `volume-anchor-${i}`, label: '1', noteType: 'footnote' } },
+        ] }] }) : `Paragraph ${i}` },
+        ...(layout && i === 0 ? Array.from({ length: 16 }, (_, j) => ({ id: `long-${j}`, type: 'paragraph', content: 'Scholarly publication content. '.repeat(14) })) : []),
+        ...(layout && i === 1 ? [createTableBlock([['Name', 'Text'], ...Array.from({ length: 30 }, (_, j) => [`Row ${j}`, 'Table text. '.repeat(6)])], {}, 'volume-table')] : []),
+      ] })), annotations: layout ? Array.from({ length: count }, (_, i) => createNoteAnnotation({ id: `volume-note-${i}`, anchorId: `volume-anchor-${i}`, targetBlockId: `volume-body-${i}`, body: `Footnote for study ${i}` })) : [],
+    });
+  }, { count, layout, facing });
+  await expect(page.locator('.omi-study-editor[data-study-id="volume-0"] .omi-continuous-tiptap-editor')).toBeVisible();
+}
+async function open(page: Page) {
+  const switcher = page.locator('.focus-workspace-switcher');
+  await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+  const option = switcher.locator('[data-workspace-option="publication"]');
+  await expect(option).not.toHaveAttribute('aria-disabled', 'true'); await option.click();
+  await expect(page.locator('.publication-document-canvas')).toBeVisible();
+}
+async function close(page: Page) {
+  const switcher = page.locator('.focus-workspace-switcher');
+  await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+  await switcher.locator('[data-workspace-option="manuscript"]').click();
+  await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
+}
+
+test('volume print retains each contribution editor and routes undo only to the focused study', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await prepare(page);
+  const owners = [];
+  for (let i = 0; i < 2; i++) {
+    const editor = page.locator(`.omi-study-editor[data-study-id="volume-${i}"] .omi-continuous-tiptap-editor`);
+    await expect(editor).toBeVisible();
+    await editor.evaluate((element, index) => element.setAttribute('data-volume-owner', String(index)), i);
+    owners.push(await editor.evaluateHandle(element => {
+      const editor = (element as HTMLElement & { editor: Editor }).editor;
+      return { editor, view: editor.view, element };
+    }));
+  }
+  const a = page.locator('[data-volume-owner="0"]'), b = page.locator('[data-volume-owner="1"]');
+  await a.locator('> p').click(); await page.keyboard.press('End'); await page.keyboard.type(' AUTHOR');
+  const aDocument = await owners[0]!.evaluate(s => JSON.stringify(s.editor.getJSON()));
+  await open(page);
+  await expect(page.locator('.publication-document-canvas [data-shared-study-projection]')).toHaveCount(2);
+  await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(2);
+  await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(0);
+  await expect(a).toBeVisible(); await expect(b).toBeVisible();
+  await b.locator('> p').click(); await page.keyboard.press('End'); await page.keyboard.type(' PRINT');
+  expect(await owners[0]!.evaluate(s => JSON.stringify(s.editor.getJSON()))).toBe(aDocument);
+  await expect.poll(() => page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().selectedSectionId)).toBe('volume-1');
+  const menu = page.locator('.publication-command-menu');
+  await menu.getByRole('button', { name: 'Workspace commands: Edit', exact: true }).click();
+  await menu.locator('[data-editor-history-command="undo"]').click();
+  await expect(b.locator('> p')).toHaveText('Paragraph 1');
+  await expect(a.locator('> p')).toHaveText('Paragraph 0 AUTHOR');
+  await menu.getByRole('button', { name: 'Workspace commands: Edit', exact: true }).click();
+  await menu.locator('[data-editor-history-command="redo"]').click();
+  await close(page);
+  await a.locator('> p').click();
+  const controls = page.locator('.focus-history-controls:visible');
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(a.locator('> p')).toHaveText('Paragraph 0');
+  await expect(b.locator('> p')).toHaveText('Paragraph 1 PRINT');
+  await controls.getByRole('button', { name: 'Redo (Ctrl+Y / Ctrl+Shift+Z)', exact: true }).click();
+  await open(page); await b.locator('> p').click();
+  await menu.getByRole('button', { name: 'Workspace commands: Edit', exact: true }).click();
+  await menu.locator('[data-editor-history-command="undo"]').click();
+  await expect(b.locator('> p')).toHaveText('Paragraph 1');
+  await expect(a.locator('> p')).toHaveText('Paragraph 0 AUTHOR');
+  await a.locator('> p').click();
+  await expect.poll(() => page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().selectedSectionId)).toBe('volume-0');
+  await close(page);
+  await expect.poll(() => page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().selectedSectionId)).toBe('volume-0');
+  // The header must retain that owner without requiring another body click.
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(a.locator('> p')).toHaveText('Paragraph 0');
+  await expect(b.locator('> p')).toHaveText('Paragraph 1');
+  for (const owner of owners) {
+    expect(await owner.evaluate(s => !s.editor.isDestroyed && s.editor.view === s.view && s.editor.view.dom === s.element)).toBe(true);
+    await owner.dispose();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('aggregate contribution size uses one pagination worker and releases it on return', async ({ page }) => {
+  let created = 0;
+  const active = new Set<object>();
+  page.on('worker', worker => {
+    if (!worker.url().includes('publicationPagination')) return;
+    created++; active.add(worker);
+    worker.on('close', () => active.delete(worker));
+  });
+  await prepare(page);
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const state = useStudioStore.getState();
+    state.loadManuscript({ ...state.manuscript, sections: state.manuscript.sections.map((section, index) => ({ ...section,
+      blocks: Array.from({ length: 140 }, (_, i) => ({ id: `aggregate-${index}-${i}`, type: 'paragraph', content: `Contribution ${index}, paragraph ${i}. ` + 'Scholarly text. '.repeat(5) })),
+    })) });
+  });
+  for (let i = 0; i < 2; i++) await expect(page.locator(`.omi-study-editor[data-study-id="volume-${i}"] .omi-continuous-tiptap-editor > p`)).toHaveCount(140);
+  await open(page);
+  await expect(page.locator('.publication-document-canvas [data-shared-study-projection]')).toHaveCount(2);
+  await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(2);
+  await expect.poll(() => created).toBeGreaterThan(0);
+  await expect.poll(() => active.size).toBe(1);
+  await close(page);
+  await expect.poll(() => active.size).toBe(0);
+});
+
+for (const facing of [false, true]) test(`later contributions paginate with notes and tables (${facing ? 'facing pages' : 'single pages'})`, async ({ page }) => {
+  await prepare(page, 2, true, facing); await open(page);
+  const canvas = page.locator('.publication-document-canvas');
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(2);
+  await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true');
+  const note = canvas.locator('.publication-page-footnotes:not(.publication-page-footnotes--measure)').filter({ hasText: 'Footnote for study 1' }).first();
+  await expect(note).toBeVisible();
+  expect(Number(await note.getAttribute('data-footnote-page'))).toBeGreaterThan(0);
+  await expect(canvas.locator('.omi-table-page-break')).not.toHaveCount(0);
+  await expect(canvas.locator('[data-note-id="volume-note-0"]')).toHaveCount(1);
+  await expect(canvas.locator('[data-note-id="volume-note-1"]')).toHaveCount(1);
+  const cell = canvas.getByRole('textbox', { name: 'Cell 2, 2', exact: true });
+  await cell.fill('Second contribution table edit');
+  await close(page);
+  await expect(page.getByRole('textbox', { name: 'Cell 2, 2', exact: true })).toHaveValue('Second contribution table edit');
+  await expect(page.locator('.omi-table-page-break')).toHaveCount(0);
+});
+
+test('progressive volumes keep the whole-volume compatibility editor and reconcile its canonical changes', async ({ page }) => {
+  await holdDeferredStudyObservers(page);
+  await prepare(page, 8);
+  await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(1);
+  await open(page);
+  const canvas = page.locator('.publication-document-canvas');
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
+  await expect(canvas.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);
+  await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(1);
+  const paragraph = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="volume-body-7"]');
+  await paragraph.click(); await page.keyboard.press('End'); await page.keyboard.type(' COMPATIBILITY');
+  await close(page);
+  await page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().selectSection('volume-7'));
+  await expect(page.locator('.omi-study-editor[data-study-id="volume-7"] .omi-continuous-tiptap-editor > p')).toHaveText('Paragraph 7 COMPATIBILITY');
+});
+
+test('removing a contribution releases the shared plan and keeps the remaining canonical volume editable', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await prepare(page); await open(page);
+  await expect(page.locator('[data-shared-study-projection]')).toHaveCount(2);
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const state = useStudioStore.getState();
+    state.loadManuscript({ ...state.manuscript, sections: state.manuscript.sections.filter(section => section.id !== 'volume-0') });
+  });
+  const canvas = page.locator('.publication-document-canvas');
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
+  await expect(canvas.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);
+  const remaining = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="volume-body-1"]');
+  await remaining.click(); await page.keyboard.press('End'); await page.keyboard.type(' REMAINING');
+  await close(page);
+  await expect(page.locator('.omi-study-editor[data-study-id="volume-1"] .omi-continuous-tiptap-editor > p')).toHaveText('Paragraph 1 REMAINING');
+  expect(errors).toEqual([]);
+});

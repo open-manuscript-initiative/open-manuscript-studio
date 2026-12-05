@@ -1,0 +1,3 @@
+# UWS-19A — Native volume history journal prototype
+
+Tracks #1216 and builds on UWS-18. This isolated prototype orders confirmed native history event boundaries across independent owners. It stores owner identity and depth only, never document snapshots. Stale depths, owner loss, grouped or ambiguous changes invalidate or block chronology conservatively. It is not connected to the production command path yet. A subsequent integration must observe actual ProseMirror grouping, history pruning and appended transactions, isolate account/tab/manuscript scope, validate owner eligibility and distinguish command transactions from external reconciliation. Existing local history remains authoritative. Tests are included in npm test; runtime validation remains pending.

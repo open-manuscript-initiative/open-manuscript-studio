@@ -20,7 +20,9 @@ test('integrated DTP reuses its existing entry and suspends the same authoring s
   const shell = source('src/components/ManuscriptWorkspaceShell.tsx');
   assert.match(shell, /hidden=\{publicationActive\} inert=\{publicationActive \|\| undefined\}/);
   assert.match(shell, /\{children\}/);
-  assert.match(shell, /publicationActive && !menuOpen \? <IntegratedPublicationWorkspace/);
+  assert.match(shell, /publicationActive && !menuOpen \? publicationReader/);
+  assert.match(shell, /<PublicationReaderWorkspace key=\{manuscriptId\}/);
+  assert.match(shell, /<IntegratedPublicationWorkspace key=\{manuscriptId\}/);
   const integrated = source('src/components/IntegratedPublicationWorkspace.tsx');
   assert.match(integrated, /import \{ PublicationWorkspaceEntry \} from '\.\/PublicationWorkspaceEntry'/);
   assert.match(integrated, /<PublicationWorkspaceEntry key=\{userId\}/);
@@ -28,8 +30,34 @@ test('integrated DTP reuses its existing entry and suspends the same authoring s
   assert.match(integrated, /useLayoutEffect\(\(\) => registerPublicationEditor\(\), \[\]\)/);
   assert.doesNotMatch(integrated, /loadManuscript|checkpoint\(|new Editor\(/);
   const layout = source('src/components/AppLayout.tsx');
-  assert.match(layout, /!collaborativeOwnerActive && isWorkflowTaskVisible\(role.role, 'publication-editor'\)/);
+  assert.match(layout, /taskVisible: isWorkflowTaskVisible\(role.role, 'publication-editor'\)/);
+  assert.match(layout, /collaborativeOwner: collaborativeOwnerActive/);
+  assert.match(layout, /usePublicationWorkspaceGate\(surface === 'editor' \? scopeKey : null/);
   assert.match(layout, /publicationKey === scopeKey && !menuOpen/);
   assert.match(layout, /closePublication\(\); onOpenMenu\(\);/);
   assert.match(source('src/workspace/usePublicationWorkspaceGate.ts'), /result\?\.key === scopeKey && result\.revision === revision/);
+});
+
+
+test('publication routing keeps mobile read-only and desktop editing gated', async () => {
+  const { publicationSurface } = await import('../src/workspace/publicationSurface');
+  const context = { hasUser: true, hasOpenDocument: true, taskVisible: true,
+    presentationDevice: false, viewportPreview: false, collaborativeOwner: false };
+  assert.equal(publicationSurface(context), 'editor');
+  assert.equal(publicationSurface({ ...context, viewportPreview: true }), null);
+  assert.equal(publicationSurface({ ...context, collaborativeOwner: true }), null);
+  for (const collaborativeOwner of [false, true]) {
+    assert.equal(publicationSurface({ ...context, presentationDevice: true, viewportPreview: true, collaborativeOwner }), 'reader');
+    for (const denied of ['hasUser', 'hasOpenDocument', 'taskVisible'] as const) {
+      assert.equal(publicationSurface({ ...context, presentationDevice: true, collaborativeOwner, [denied]: false }), null);
+    }
+  }
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const reader = source('src/components/PublicationReaderWorkspace.tsx');
+  assert.doesNotMatch(reader, /PublicationStyleEditor|PublicationDocumentCanvas|checkpoint\(|loadManuscript|new Editor/);
+  assert.match(reader, /<MobilePublicationPresentation/);
+  const native = source('src/mobile/navigation/MobileLayout.tsx');
+  assert.match(native, /readerKey === scopeKey && !menuOpen/);
+  assert.match(native, /activeTabId \?\? null, manuscript.id/);
+  assert.match(native, /hidden=\{readerActive\} inert=\{readerActive \|\| undefined\}/);
 });

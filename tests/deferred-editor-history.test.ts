@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Schema, type Node } from '@tiptap/pm/model';
+import { AllSelection, EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { history, redo, redoDepth, undo, undoDepth } from '@tiptap/pm/history';
+import { reconcileDeferredEditorHistory } from '../src/editor/deferredEditorHistory';
+
+const attrs = { omiBlockId: { default: null }, align: { default: null } };
+const schema = new Schema({ nodes: {
+  doc: { content: 'block+' }, text: { group: 'inline' },
+  paragraph: { group: 'block', content: 'inline*', attrs },
+  heading: { group: 'block', content: 'inline*', attrs },
+  figure: { group: 'block', atom: true, attrs },
+  note: { group: 'inline', inline: true, atom: true, attrs: { noteId: {} } },
+  quote: { group: 'block', content: 'block+', attrs },
+  table: { group: 'block', content: 'row+', attrs },
+  row: { content: 'cell+' }, cell: { content: 'block+' },
+}, marks: { strong: {}, em: {} } });
+const p = (id: string | null, text: string) => schema.node('paragraph', { omiBlockId: id }, text ? schema.text(text) : undefined);
+const doc = (...nodes: Node[]) => schema.node('doc', null, nodes);
+const fixture = () => EditorState.create({ schema, doc: doc(p('a', 'Alpha'), p('b', 'Beta'), p('c', 'Gamma')), plugins: [history()] });
+function pos(state: EditorState, id: string): number {
+  let result = -1;
+  state.doc.forEach((node, offset) => { if (node.attrs.omiBlockId === id) result = offset + 1; });
+  assert.notEqual(result, -1);
+  return result;
+}
+function text(state: EditorState, id: string): string {
+  return state.doc.nodeAt(pos(state, id) - 1)!.textContent;
+}
+
+test('distant publication edits preserve an intervening author undo and redo', () => {
+  let state = fixture();
+  state = state.apply(state.tr.insertText(' AUTHOR', pos(state, 'b') + 4));
+  const incoming = doc(p('a', 'NEW Alpha'), p('b', 'Beta AUTHOR'), p('c', 'Gamma PRINT'));
+  const tr = reconcileDeferredEditorHistory(state, incoming)!;
+  assert.equal(tr.getMeta('addToHistory'), false);
+  assert.equal(tr.getMeta('preventUpdate'), true);
+  state = state.apply(tr);
+  assert.ok(state.doc.eq(incoming));
+  assert.equal(undoDepth(state), 1); // No publication batch added to local history.
+  assert.equal(undo(state, tr => { state = state.apply(tr); }), true);
+  assert.equal(text(state, 'b'), 'Beta');
+  assert.equal(text(state, 'a'), 'NEW Alpha');
+  assert.equal(text(state, 'c'), 'Gamma PRINT');
+  assert.equal(redo(state, tr => { state = state.apply(tr); }), true);
+  assert.ok(state.doc.eq(incoming));
+});
+
+test('an existing redo branch survives reconciliation', () => {
+  let state = fixture();
+  state = state.apply(state.tr.insertText('!', pos(state, 'b') + 4));
+  undo(state, tr => { state = state.apply(tr); });
+  state = state.apply(reconcileDeferredEditorHistory(state, doc(p('a', 'Publication'), p('b', 'Beta'), p('c', 'Gamma')))!);
+  assert.equal(undoDepth(state), 0);
+  assert.equal(redoDepth(state), 1);
+  redo(state, tr => { state = state.apply(tr); });
+  assert.equal(text(state, 'b'), 'Beta!');
+});
+
+test('typing after reconciliation starts a separate local history group', () => {
+  let state = fixture();
+  state = state.apply(state.tr.insertText('!', pos(state, 'b') + 4));
+  state = state.apply(reconcileDeferredEditorHistory(state, doc(p('a', 'Publication'), p('b', 'Beta!'), p('c', 'Gamma')))!);
+  state = state.apply(state.tr.insertText('?', pos(state, 'b') + 5));
+  undo(state, tr => { state = state.apply(tr); });
+  assert.equal(text(state, 'b'), 'Beta!');
+  assert.equal(text(state, 'a'), 'Publication');
+});
+
+test('identical content produces no synchronization transaction', () => {
+  const state = fixture();
+  assert.equal(reconcileDeferredEditorHistory(state, schema.nodeFromJSON(state.doc.toJSON())), null);
+  assert.equal(undoDepth(state), 0);
+  assert.equal(redoDepth(state), 0);
+});
+
+test('insertions, deletion and reordering retain canonical content and semantic backward selection', () => {
+  let state = fixture();
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos(state, 'b') + 4, pos(state, 'b') + 1)));
+  const incoming = doc(p('new', 'Start'), p('c', 'Moved'), p('b', 'Beta'), schema.node('heading', { omiBlockId: 'title' }, schema.text('End')));
+  state = state.apply(reconcileDeferredEditorHistory(state, incoming)!);
+  assert.ok(state.doc.eq(incoming));
+  assert.equal(state.selection.$anchor.node(1).attrs.omiBlockId, 'b');
+  assert.ok(state.selection.anchor > state.selection.head);
+  assert.equal(state.doc.textBetween(state.selection.from, state.selection.to), 'eta');
+});
+
+test('node and select-all selections survive reconciliation, with valid fallback after removal', () => {
+  const image = schema.node('figure', { omiBlockId: 'image' });
+  const source = doc(p('a', 'Text'), image);
+  for (const selection of [NodeSelection.create(source, source.child(0).nodeSize), new AllSelection(source)]) {
+    let state = EditorState.create({ schema, doc: source, selection, plugins: [history()] });
+    state = state.apply(reconcileDeferredEditorHistory(state, doc(p('new', 'New'), p('a', 'Text'), image))!);
+    if (selection instanceof NodeSelection) {
+      assert.ok(state.selection instanceof NodeSelection);
+      assert.equal(state.selection.node.attrs.omiBlockId, 'image');
+    } else assert.ok(state.selection instanceof AllSelection);
+    state = state.apply(reconcileDeferredEditorHistory(state, doc(p('new', 'Only')))!);
+    assert.ok(state.selection.from >= 0 && state.selection.to <= state.doc.content.size);
+  }
+});
+
+test('rich marks, inline note atoms, nested tables and block type changes reconcile exactly', () => {
+  const cell = (value: string) => schema.node('cell', null, [p(null, value)]);
+  const table = (value: string) => schema.node('table', { omiBlockId: 'table' }, [schema.node('row', null, [cell(value), cell('Stable')])]);
+  let state = EditorState.create({ schema, doc: doc(p('a', 'Title'), table('Old'), p('b', 'Note')), plugins: [history()] });
+  const incoming = doc(schema.node('heading', { omiBlockId: 'a' }, schema.text('Title', [schema.mark('strong')])), table('New cell'),
+    schema.node('paragraph', { omiBlockId: 'b' }, [schema.text('Note ', [schema.mark('em')]), schema.node('note', { noteId: 'note-1' })]));
+  state = state.apply(reconcileDeferredEditorHistory(state, incoming)!);
+  assert.ok(state.doc.eq(incoming));
+  assert.equal(undoDepth(state), 0);
+});
+
+test('overlapping deletion cannot resurrect a removed block through local undo', () => {
+  let state = fixture();
+  state = state.apply(state.tr.insertText(' AUTHOR', pos(state, 'b') + 4));
+  const incoming = doc(p('a', 'Alpha'), p('c', 'Gamma'));
+  state = state.apply(reconcileDeferredEditorHistory(state, incoming)!);
+  undo(state, tr => { state = state.apply(tr); });
+  assert.ok(state.doc.eq(incoming));
+});
+
+test('publication paragraph attributes and compatible node types retain interior text history', () => {
+  let state = fixture();
+  state = state.apply(state.tr.insertText(' AUTHOR', pos(state, 'b') + 4));
+  const incoming = doc(p('a', 'Alpha'), schema.node('heading', { omiBlockId: 'b', align: 'right' }, schema.text('Beta AUTHOR')), p('c', 'Gamma'));
+  state = state.apply(reconcileDeferredEditorHistory(state, incoming)!);
+  assert.ok(state.doc.eq(incoming));
+  undo(state, tr => { state = state.apply(tr); });
+  assert.equal(text(state, 'b'), 'Beta');
+  const heading = state.doc.nodeAt(pos(state, 'b') - 1)!;
+  assert.equal(heading.type.name, 'heading');
+  assert.equal(heading.attrs.align, 'right');
+});
+
+test('legacy and duplicate identities fall back safely; deterministic structural variants match canonical nodes', () => {
+  let seed = 8723;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32; };
+  for (let iteration = 0; iteration < 200; iteration++) {
+    const make = () => {
+      const nodes = Array.from({ length: 1 + Math.floor(random() * 15) }, (_, index) => p(
+        iteration % 7 === 0 ? null : iteration % 11 === 0 ? 'duplicate' : String(index),
+        'x'.repeat(Math.floor(random() * 20))));
+      for (let i = nodes.length - 1; i > 0; i--) {
+        const other = Math.floor(random() * (i + 1));
+        [nodes[i], nodes[other]] = [nodes[other]!, nodes[i]!];
+      }
+      return doc(...nodes);
+    };
+    const before = make(), after = make();
+    const state = EditorState.create({ schema, doc: before, plugins: [history()] });
+    const tr = reconcileDeferredEditorHistory(state, after);
+    assert.ok((tr ? state.apply(tr).doc : state.doc).eq(after), `variant ${iteration}`);
+  }
+});
+
+test('a 2000-block document reconciles two distant edits without replacing intervening history', () => {
+  let state = EditorState.create({ schema, doc: doc(...Array.from({ length: 2000 }, (_, i) => p(String(i), `Paragraph ${i}`))), plugins: [history()] });
+  state = state.apply(state.tr.insertText(' AUTHOR', pos(state, '1000') + 'Paragraph 1000'.length));
+  const nodes: Node[] = [];
+  state.doc.forEach((node, _offset, index) => nodes.push(index === 0 || index === 1999 ? p(String(index), node.textContent + ' PRINT') : node));
+  const incoming = doc(...nodes);
+  const tr = reconcileDeferredEditorHistory(state, incoming)!;
+  assert.equal(tr.steps.length, 2);
+  state = state.apply(tr);
+  assert.ok(state.doc.eq(incoming));
+  assert.equal(undoDepth(state), 1);
+  undo(state, tr => { state = state.apply(tr); });
+  assert.equal(text(state, '1000'), 'Paragraph 1000');
+  assert.equal(text(state, '0'), 'Paragraph 0 PRINT');
+  assert.equal(text(state, '1999'), 'Paragraph 1999 PRINT');
+});

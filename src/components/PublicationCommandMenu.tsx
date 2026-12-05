@@ -6,9 +6,10 @@ import { publicationCommandCategories, type PublicationCommandCategory, type Pub
 
 import { publicationShortcutLabel, publicationShortcutAria, type PublicationShortcuts, type PublicationShortcutId } from './publicationShortcuts';
 import { WorkspaceMenuNavigationContext } from '../workspace/workspaceMenuNavigationContext';
-import { buildUnifiedMenu, executeUnifiedMenuEntry, type UnifiedMenuEntry } from '../workspace/unifiedMenu';
+import { buildHistoryMenu, buildUnifiedMenu, executeUnifiedMenuEntry, type UnifiedMenuEntry } from '../workspace/unifiedMenu';
 import { getWorkspaceMenuLabels, getLegacyRouteLabels } from '../i18n/workspaceMenuLabels';
 import { workspaceMenuCategories, type WorkspaceMenuCategory } from '../workspace/registry';
+import { useEditorHistoryActions } from '../editor/useEditorHistoryActions';
 
 const labels: Record<string, readonly string[]> = {
   en: ['Publication commands', 'Document', 'Layout', 'Typography', 'Objects', 'Tables', 'Publishing', 'View', 'Workspace', 'Integrations'],
@@ -20,10 +21,12 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
   namedLayouts?: readonly NamedPublicationLayout[]; onApplyLayout?: (name: string) => boolean }) {
   const { locale, t } = useTranslation();
   const navigation = useContext(WorkspaceMenuNavigationContext);
+  const history = useEditorHistoryActions(locale, registry.typography.enabled);
   const unifiedLabels = getWorkspaceMenuLabels(locale);
-  const unified = navigation ? buildUnifiedMenu(registry, navigation.routes, getLegacyRouteLabels(locale, t)) : null;
+  const unified = navigation ? buildUnifiedMenu(registry, navigation.routes, getLegacyRouteLabels(locale, t), history) : null;
   type MenuCategory = PublicationCommandCategory | WorkspaceMenuCategory;
-  const categories: readonly MenuCategory[] = navigation ? workspaceMenuCategories : publicationCommandCategories;
+  const categories: readonly MenuCategory[] = navigation ? workspaceMenuCategories
+    : ['document', 'edit', ...publicationCommandCategories.filter(category => category !== 'document')];
   const menuName = navigation ? unifiedLabels.title : (labels[locale] ?? labels.en!)[0];
   const copy = labels[locale] ?? labels.en!;
   const layoutLabel = locale === 'hu' ? 'Elrendezés alkalmazása' : locale === 'de' ? 'Layout anwenden' : 'Apply layout';
@@ -48,15 +51,17 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
   }} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null);
   }}>
-    {categories.map((category, index) => {
+    {categories.map(category => {
       const commands: UnifiedMenuEntry[] = unified
         ? unified.filter(command => command.category === category)
         : Object.values(registry).filter(command => command.category === category).map(command => ({
           kind: 'publication', id: `publication:${command.id}`, category: command.category, label: command.label,
           command: command.id, enabled: command.enabled, active: command.active,
         }));
+      if (!unified && category === 'edit') commands.push(...buildHistoryMenu(history));
       if (!commands.length) return null;
-      const label = navigation ? unifiedLabels.categories[category as WorkspaceMenuCategory] : copy[index + 1];
+      const label = navigation || category === 'edit' ? unifiedLabels.categories[category as WorkspaceMenuCategory]
+        : copy[publicationCommandCategories.indexOf(category as PublicationCommandCategory) + 1];
       return <div key={category} className="publication-command-group">
         <button type="button" className="publication-command-category" ref={element => { buttons.current[category] = element; }}
           aria-label={menuName + ': ' + label} aria-expanded={open === category}
@@ -66,13 +71,17 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
         {open === category ? <div className="publication-command-list">
           {commands.map(command => { const shortcut = command.kind === 'publication' ? shortcuts[command.command as PublicationShortcutId] : undefined; return <button key={command.id} type="button" disabled={!command.enabled}
             data-workspace-command={command.id}
-            data-publication-command={command.kind === 'publication' ? command.command : undefined} aria-pressed={command.active} aria-keyshortcuts={shortcut ? publicationShortcutAria(shortcut) : undefined}
+            data-editor-history-command={command.kind === 'history' ? command.command : undefined}
+            data-publication-command={command.kind === 'publication' ? command.command : undefined} aria-pressed={command.active}
+            aria-keyshortcuts={shortcut ? publicationShortcutAria(shortcut) : command.kind === 'history'
+              ? command.command === 'undo' ? 'Control+z Meta+z' : 'Control+y Control+Shift+z Meta+Shift+z' : undefined}
             onClick={() => {
-              if (executeUnifiedMenuEntry(command, registry, navigation?.open)) {
-                buttons.current[category]?.focus();
+              if (executeUnifiedMenuEntry(command, registry, navigation?.open, history)) {
+                if (command.kind !== 'history') buttons.current[category]?.focus();
                 setOpen(null);
               }
-            }}><span>{command.label}</span>{shortcut ? <kbd>{publicationShortcutLabel(shortcut)}</kbd> : null}</button>; })}
+            }}><span>{command.label}</span>{shortcut ? <kbd>{publicationShortcutLabel(shortcut)}</kbd>
+              : command.kind === 'history' ? <kbd>{command.command === 'undo' ? 'Ctrl+Z' : 'Ctrl+Y'}</kbd> : null}</button>; })}
           {category === 'workspace' && registry.workspace.enabled && onApplyLayout ? namedLayouts.map(layout => <button key={'layout:' + layout.name} type="button" data-publication-named-layout={layout.name}
             onClick={() => { if (onApplyLayout(layout.name)) { buttons.current[category]?.focus(); setOpen(null); } }}>
             <span>{layoutLabel + ': ' + layout.name}</span>

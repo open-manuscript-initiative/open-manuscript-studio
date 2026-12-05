@@ -62,15 +62,17 @@ export function createWorkspaceDocumentSession(readIdentity: () => WorkspaceDocu
     /** Change presentation only. The exact existing EditorState and plugin
      * histories survive. A study-scoped owner cannot masquerade as the full
      * volume DTP editor, and collaborative publication requires a future
-     * verified projection adapter rather than a second editing authority. */
-    switchWorkspace(lease: WorkspaceSessionLease, target: WorkspaceId): WorkspaceTransitionResult {
+     * verified projection adapter rather than a second editing authority.
+     * An explicit study projection is restricted to that exact study root. */
+    switchWorkspace(lease: WorkspaceSessionLease, target: WorkspaceId, projectionScope?: WorkspaceEditorScope): WorkspaceTransitionResult {
       const current = owned(lease);
       if (!current) return 'stale-session';
-      if (target === current.mode) return 'unchanged';
       if (target === 'publication') {
         if (current.port.historyOwner === 'collaboration') return 'collaboration-publication-unverified';
-        if (current.port.scope.kind !== 'document') return 'incompatible-scope';
+        if (current.port.scope.kind !== 'document'
+          && (projectionScope?.kind !== 'study' || projectionScope.rootSectionId !== current.port.scope.rootSectionId)) return 'incompatible-scope';
       }
+      if (target === current.mode) return 'unchanged';
       current.mode = target;
       return 'changed';
     },

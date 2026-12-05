@@ -2,6 +2,8 @@ import { createContext, useContext, type Dispatch, type SetStateAction } from 'r
 import type { AuthoringWorkspaceMode, WorkspacePreferences, WorkspaceViewPreferences } from './preferences';
 
 interface AuthoringWorkspaceState {
+  documentScopeKey: string;
+  documentIdentity: { tabId: string; manuscriptId: string };
   outlineOpen: boolean;
   setOutlineOpen: Dispatch<SetStateAction<boolean>>;
   researchOpen: boolean;
@@ -9,6 +11,7 @@ interface AuthoringWorkspaceState {
   researchAvailable: boolean;
   publicationActive: boolean;
   publicationAvailable: boolean;
+  publicationReader: boolean;
   openPublication: () => void;
   closePublication: () => void;
   proofreadingHistoryAvailable: boolean;

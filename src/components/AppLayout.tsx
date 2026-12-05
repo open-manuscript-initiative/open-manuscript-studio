@@ -13,6 +13,7 @@ import { useMobilePublicationPresentation } from '../mobile/platform/publication
 import { useCollaborativeAuthoringActive } from '../editor/publicationEditorActivity';
 import { WorkspaceMenuNavigationContext } from '../workspace/workspaceMenuNavigationContext';
 import { availableDirectWorkspaceRoutes, type DirectWorkspaceRoute } from '../workspace/unifiedMenu';
+import { publicationSurface } from '../workspace/publicationSurface';
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -36,10 +37,11 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const mobilePresentation = useMobilePublicationPresentation();
   const collaborativeOwnerActive = useCollaborativeAuthoringActive();
   const scopeKey = JSON.stringify([user?.id ?? null, activeTabId ?? null, manuscriptId]);
-  const mayOfferPublication = Boolean(user && hasOpenDocument && !previewOnly && !mobilePresentation
-    && !collaborativeOwnerActive && isWorkflowTaskVisible(role.role, 'publication-editor'));
-  const gate = usePublicationWorkspaceGate(mayOfferPublication ? scopeKey : null, manuscriptId);
-  const publicationAvailable = mayOfferPublication && gate;
+  const surface = publicationSurface({ hasUser: Boolean(user), hasOpenDocument,
+    taskVisible: isWorkflowTaskVisible(role.role, 'publication-editor'), presentationDevice: mobilePresentation,
+    viewportPreview: previewOnly, collaborativeOwner: collaborativeOwnerActive });
+  const gate = usePublicationWorkspaceGate(surface === 'editor' ? scopeKey : null, manuscriptId);
+  const publicationAvailable = surface === 'reader' || (surface === 'editor' && gate);
   const [publicationKey, setPublicationKey] = useState<string | null>(null);
   const publicationActive = publicationAvailable && publicationKey === scopeKey && !menuOpen;
   // A mode request is scoped to the current account/tab/document and cannot
@@ -79,7 +81,8 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const selectedResearchModule = preferences.modes.manuscript.selectedResearchModuleId;
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
-      publicationActive, publicationAvailable, closePublication,
+      documentScopeKey: scopeKey, documentIdentity: { tabId: activeTabId ?? manuscriptId, manuscriptId },
+      publicationActive, publicationAvailable, publicationReader: surface === 'reader', closePublication,
       openPublication: () => { if (publicationAvailable && !menuOpen) setPublicationKey(scopeKey); },
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),
       proofreadingValidationAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'validation')),

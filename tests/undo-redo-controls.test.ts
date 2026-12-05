@@ -11,5 +11,5 @@ test('undo and redo controls use clearly visible standard icons without a colore
   assert.match(source, /<Redo2 size=\{21\} strokeWidth=\{2\.5\}/);
   assert.match(styles, /\.focus-history-button[\s\S]*background: transparent/);
   assert.match(styles, /\.focus-history-button:disabled[\s\S]*opacity: 1/);
-  assert.match(styles, /\.focus-history-button:disabled[\s\S]*color: #6b7280/);
+  assert.match(styles, /\.focus-history-button:disabled[\s\S]*color: #7a8088/);
 });

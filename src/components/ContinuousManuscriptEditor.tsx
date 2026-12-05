@@ -67,6 +67,7 @@ import {
   type ManuscriptStudy,
 } from '../model/sectionStructure';
 import { BlockEditor } from './BlockEditor';
+import { useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { ContributorEditor } from './ContributorEditor';
 import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 
@@ -83,6 +84,7 @@ interface StudyEditorProps {
   manuscriptLanguage: string;
   ariaLabel: string;
   documentWide?: boolean;
+  shareStudySurface?: boolean;
   showContributors?: boolean;
   contributorTitle: string;
   contributorDescription: string;
@@ -102,14 +104,20 @@ function StudyEditor({
   manuscriptLanguage,
   ariaLabel,
   documentWide = false,
+  shareStudySurface = false,
   showContributors = false,
   contributorTitle,
   contributorDescription,
   collaboration,
   suspended = false,
 }: StudyEditorProps) {
+  const manuscriptId = useStudioStore(state => state.manuscript.id);
+  const documentBlockId = documentWide ? `omi-study-document-${manuscriptId}` : `omi-study-${study.rootSectionId}`;
+  const shared = useSharedStudySurfaceState();
+  const projection = !collaboration && (documentWide || shareStudySurface)
+    ? shared.projections.get(documentBlockId)?.configuration ?? null : null;
   // A live Yjs editor remains a canonical synchronization bridge while hidden.
-  const suspendUpdates = suspended && !collaboration;
+  const suspendUpdates = suspended && !collaboration && !projection;
   const localProjectionRef = useRef<{
     sections: ReadonlyArray<ManuscriptStudy['sections'][number]>;
     content: string;
@@ -196,10 +204,13 @@ function StudyEditor({
         </details>
       ) : null}
       <BlockEditor
-        blockId={`omi-study-${study.rootSectionId}`}
+        shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration}
+        sharedStudyRootSectionId={documentWide ? undefined : study.rootSectionId}
+        blockId={documentBlockId}
         blockType="manuscript"
         content={serializedDocument}
         suspendExternalUpdates={suspendUpdates}
+        editable={projection?.editable ?? true}
         onUpdate={updateDocument}
         manuscriptLanguage={manuscriptLanguage}
         className="omi-continuous-document-editor"
@@ -641,7 +652,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         const showNotes = currentStudyNotesVisible
           && currentStudy?.rootSectionId === study.rootSectionId;
         return (
-          <Fragment key={study.rootSectionId}>
+          <Fragment key={structure.kind === 'study' ? manuscript.id : study.rootSectionId}>
             <ProgressiveStudyEditor
               suspended={suspended}
               study={study}
@@ -661,6 +672,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                 ),
               )}
               documentWide={structure.kind === 'study'}
+              shareStudySurface={structure.kind === 'volume' && studies.length > 1
+                && structure.volumeKind === 'edited-volume'}
               showContributors={
                 structure.kind === 'volume'
                 && structure.volumeKind === 'edited-volume'

@@ -1,5 +1,6 @@
 import {
   memo,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -12,8 +13,12 @@ import {
   useEditor,
 } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
-import { closeHistory } from '@tiptap/pm/history';
-import { remapDeferredEditorSelection } from '../editor/deferredEditorSelection';
+import { createPortal } from 'react-dom';
+import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
+import { TablePaginationContext } from './TablePaginationContext';
+import { setContinuousPublicationPolicy } from '../editor/continuousPublicationPolicy';
+import { usePublicationReaderActive } from '../editor/publicationEditorActivity';
+import { reconcileDeferredEditorHistory } from '../editor/deferredEditorHistory';
 import { collectChangedWorkspaceReferences } from '../editor/changedWorkspaceReferences';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
@@ -112,6 +117,8 @@ import { SelectionActionToolbar } from './SelectionActionToolbar';
 import { SelectionIntegrationDialog } from './SelectionIntegrationDialog';
 
 interface BlockEditorProps {
+  shareDocumentSurface?: boolean;
+  sharedStudyRootSectionId?: string;
   blockId: string;
   blockType: string;
   content: string;
@@ -138,6 +145,8 @@ const EMPTY_PUBLICATION_CORRECTIONS: readonly OmiPublicationCorrection[] = [];
 const EMPTY_PUBLICATION_FLOW_BREAKS: readonly OmiPublicationFlowBreak[] = [];
 
 function BlockEditorComponent({
+  shareDocumentSurface = false,
+  sharedStudyRootSectionId,
   blockId,
   blockType,
   content,
@@ -146,15 +155,27 @@ function BlockEditorComponent({
   suspendExternalUpdates = false,
   capabilities = getEditorCapabilities('author'),
   manuscriptLanguage,
-  className,
+  className: requestedClassName,
   continuous = false,
-  proofingMode,
-  publicationCorrections = EMPTY_PUBLICATION_CORRECTIONS,
-  publicationFlowBreaks = EMPTY_PUBLICATION_FLOW_BREAKS,
-  onProofingSelection,
+  proofingMode: requestedProofingMode,
+  publicationCorrections: requestedCorrections = EMPTY_PUBLICATION_CORRECTIONS,
+  publicationFlowBreaks: requestedFlowBreaks = EMPTY_PUBLICATION_FLOW_BREAKS,
+  onProofingSelection: requestedProofingSelection,
   reportProofingSelectionOnlyWhenFocused = false,
   collaboration,
 }: BlockEditorProps) {
+  const surface = useSharedStudySurface();
+  const shared = useSharedStudySurfaceState();
+  const projection = shareDocumentSurface ? shared.projections.get(blockId)?.configuration ?? null : null;
+  const proofingMode = projection ? 'publication' : requestedProofingMode;
+  const publicationCorrections = projection?.corrections ?? requestedCorrections;
+  const publicationFlowBreaks = projection?.textFlowBreaks ?? requestedFlowBreaks;
+  const onProofingSelection = projection?.onProofingSelection ?? requestedProofingSelection;
+  const reportSelectionOnlyWhenFocused = reportProofingSelectionOnlyWhenFocused || Boolean(shareDocumentSurface && sharedStudyRootSectionId);
+  const className = projection ? 'publication-layout-document-editor' : requestedClassName;
+  const inheritedTableBreaks = useContext(TablePaginationContext);
+  const home = useRef<HTMLDivElement>(null);
+  const [transportHost] = useState(() => surface && shareDocumentSurface ? document.createElement('div') : null);
   const { t, locale } = useTranslation();
   const crossReferenceCopy = getCrossReferenceCopy(locale);
   // Subscribe only to editor-adjacent semantic state. The manuscript sections
@@ -198,7 +219,9 @@ function BlockEditorComponent({
   const proofreadingSelectRef = useRef<(id: string | null) => void>(() => undefined);
   const activeBlockIdRef = useRef(blockId);
   const blockLabel = formatBlockType(blockType, t);
-  const effectiveEditable = editable && capabilities.editText && !suspendExternalUpdates;
+  const publicationReaderActive = usePublicationReaderActive();
+  const effectiveEditable = editable && capabilities.editText && !suspendExternalUpdates && !publicationReaderActive;
+  const reconcileLocalContinuousHistory = continuous && !collaboration;
   const externalIntegrationsAllowed = effectiveEditable && capabilities.reconcileWorkspaceReferences;
   const editorStyle = {
     '--omi-editor-placeholder': JSON.stringify(t('editor.emptyParagraph')),
@@ -528,6 +551,15 @@ function BlockEditorComponent({
     },
   });
 
+  useLayoutEffect(() => {
+    if (!surface || !shareDocumentSurface || !editor || !transportHost || !home.current) return;
+    transportHost.style.display = 'contents';
+    return surface.register({ editor, blockId, home: home.current, host: transportHost,
+      scope: sharedStudyRootSectionId ? { kind: 'study', rootSectionId: sharedStudyRootSectionId } : { kind: 'document' } });
+  }, [surface, shareDocumentSurface, editor, transportHost, blockId, sharedStudyRootSectionId]);
+  useLayoutEffect(() => editor && projection ? setContinuousPublicationPolicy(editor, projection) : undefined,
+    [editor, projection]);
+
   // Warm immutable projections after opening or replacing a document, without changing editor state.
   useEffect(() => {
     if (!editor || !continuous || suspendExternalUpdates) return;
@@ -566,7 +598,7 @@ function BlockEditorComponent({
     blockId,
     manuscriptLanguage ?? manuscriptLocale,
     continuous ? resolveContinuousProofreadingScope : undefined,
-    proofingMode !== 'none' && !suspendExternalUpdates,
+    proofingMode !== 'none' && !suspendExternalUpdates && !publicationReaderActive && (!projection || projection.editable),
   );
   proofreadingSelectRef.current = proofreading.selectIssue;
 
@@ -588,11 +620,12 @@ function BlockEditorComponent({
       activeBlockIdRef.current = active.blockId;
       if (
         active.sectionId &&
+        (!reportSelectionOnlyWhenFocused || editor.isFocused) &&
         useStudioStore.getState().selectedSectionId !== active.sectionId
       ) {
         useStudioStore.getState().selectSection(active.sectionId);
       }
-      if (!reportProofingSelectionOnlyWhenFocused || editor.isFocused) {
+      if (!reportSelectionOnlyWhenFocused || editor.isFocused) {
         const next = resolveProofingSelection(editor, active.blockId);
         if (reportedSelection === undefined || (next === null
           ? reportedSelection !== null
@@ -618,7 +651,7 @@ function BlockEditorComponent({
       editor.off('transaction', syncActiveBlock);
       editor.off('focus', onFocus);
     };
-  }, [continuous, editor, reportProofingSelectionOnlyWhenFocused, suspendExternalUpdates]);
+  }, [continuous, editor, reportSelectionOnlyWhenFocused, suspendExternalUpdates, onProofingSelection]);
 
   useEffect(() => {
     if (!editor || continuous || !onProofingSelectionRef.current || suspendExternalUpdates) return;
@@ -673,12 +706,14 @@ function BlockEditorComponent({
     suspendedRef.current = suspendExternalUpdates;
     if (suspendExternalUpdates) {
       resumeSelectionRef.current = true;
+    }
+    if (suspendExternalUpdates || publicationReaderActive) {
       if (useFormattingStore.getState().target?.editor === editor)
         useFormattingStore.setState({ target: null });
     }
     // Changing editability must not emit an update containing the stale view.
     editor?.setEditable(effectiveEditable, false);
-  }, [effectiveEditable, editor, suspendExternalUpdates]);
+  }, [effectiveEditable, editor, suspendExternalUpdates, publicationReaderActive]);
 
   useLayoutEffect(() => {
     if (!editor || suspendExternalUpdates || !resumeSelectionRef.current) return;
@@ -687,12 +722,8 @@ function BlockEditorComponent({
     const incomingDocument = parseStoredContent(content);
     if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
     recentLocalContentRef.current.clear();
-    const { doc, selection } = editor.state;
-    editor.view.dispatch(closeHistory(editor.state.tr));
-    editor.commands.setContent(incomingDocument, { emitUpdate: false });
-    editor.view.dispatch(closeHistory(editor.state.tr.setSelection(
-      remapDeferredEditorSelection(doc, selection, editor.state.doc),
-    )));
+    const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
+    if (transaction) editor.view.dispatch(transaction);
   }, [content, editor, suspendExternalUpdates]);
 
   useEffect(() => {
@@ -710,6 +741,12 @@ function BlockEditorComponent({
     const incomingDocument = parseStoredContent(content);
     if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
 
+    if (reconcileLocalContinuousHistory) {
+      const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
+      if (transaction) editor.view.dispatch(transaction);
+      return;
+    }
+
     const formattingActive = useFormattingStore.getState().target?.editor === editor
       && Boolean(document.activeElement?.closest('[data-editor-formatting-controls], .omi-rich-text-toolbar'));
     if (editor.isFocused || formattingActive) {
@@ -723,7 +760,7 @@ function BlockEditorComponent({
     }
 
     editor.commands.setContent(incomingDocument, { emitUpdate: false });
-  }, [content, editor, suspendExternalUpdates]);
+  }, [content, editor, suspendExternalUpdates, reconcileLocalContinuousHistory]);
 
   function closeSecondaryEditors(): void {
     setActiveNoteId(null);
@@ -955,7 +992,7 @@ function BlockEditorComponent({
     );
   }
 
-  return (
+  const body = (
     <article
       className={`omi-block-editor${className ? ` ${className}` : ''}`}
       data-block-id={continuous ? undefined : blockId}
@@ -1032,6 +1069,10 @@ function BlockEditorComponent({
       ) : null}
     </article>
   );
+  return surface && shareDocumentSurface && transportHost ? <>
+    <div ref={home} data-shared-study-home="true" style={{ display: 'contents' }} />
+    {createPortal(<TablePaginationContext.Provider value={projection?.flowBreaks ?? inheritedTableBreaks}>{body}</TablePaginationContext.Provider>, transportHost)}
+  </> : body;
 }
 
 function textToTableLabel(locale: string): string {

@@ -11,8 +11,9 @@ async function prepare(page: Page) {
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await page.evaluate(async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
     const source = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...source, title: 'Publication editing fixture', sections: [{ id: 'source-section', title: '',
+    useStudioStore.getState().loadManuscript({ ...source, documentStructure: createDocumentStructureProfile('volume'), title: 'Publication editing fixture', sections: [{ id: 'source-section', title: '',
       blocks: Array.from({ length: 100 }, (_, i) => ({ id: `source-${i}`, type: 'paragraph', content: `Paragraph ${i}` })),
     }] });
   });
@@ -98,7 +99,7 @@ test('inactive author view coalesces publication edits, preserves selection/hist
     block: value.editor.state.selection.$anchor.node(1).attrs.omiBlockId,
     selected: value.editor.state.doc.textBetween(value.editor.state.selection.from, value.editor.state.selection.to),
   }));
-  expect(restored).toEqual({ sameInstance: true, editable: true, changed: 1, replacements: 1, block: 'source-90', selected: 'Paragraph' });
+  expect(restored).toEqual({ sameInstance: true, editable: true, changed: 1, replacements: 0, block: 'source-90', selected: 'Paragraph' });
   await saved.evaluate(value => { value.editor.commands.insertContent('AUTHOR'); });
   await expect(author.locator('[data-block-id="source-90"]')).toContainText('AUTHOR');
   await saved.evaluate(value => { value.editor.commands.undo(); });
