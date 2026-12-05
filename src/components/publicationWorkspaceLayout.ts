@@ -84,7 +84,7 @@ export function normalizePublicationArrangement(value: unknown): PublicationWork
   return {
     groupOrder: normalizeWorkspaceOrder(raw.groupOrder, publicationToolGroups),
     toolOrder: Object.fromEntries(publicationToolGroups.map(group =>
-      [group, normalizeWorkspaceOrder(raw.toolOrder?.[group], publicationTools[group])])) as PublicationWorkspaceArrangement['toolOrder'],
+      [group, normalizeWorkspaceOrder<PublicationToolId>(raw.toolOrder?.[group], publicationTools[group])])) as PublicationWorkspaceArrangement['toolOrder'],
     dockSide: raw.dockSide === 'left' ? 'left' : 'right',
   };
 }
