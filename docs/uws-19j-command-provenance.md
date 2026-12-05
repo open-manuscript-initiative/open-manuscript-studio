@@ -1,0 +1,3 @@
+# UWS-19J — Native command provenance
+
+A global command now requires a synchronous observation of its exact transaction object, original state, owner and resulting state. Unexpected or repeated observations and concurrent changes by other owners invalidate chronology. A missing confirmation after dispatch yields uncertain, never a fallback local command. Three regression tests exercise dropped dispatch, cross-owner reentrancy and extra dispatch. The passive observer and existing local commands remain unchanged; global UI activation is still gated on real browser validation. Cumulative CI pending.

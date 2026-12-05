@@ -7,3 +7,10 @@ const labels = {
 export function getEditorHistoryCopy(locale: string) {
   return labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
 }
+
+export function getVolumeHistoryCopy(locale: string) {
+  const language = locale.split(/[-_]/)[0];
+  return language === 'hu' ? { undo: 'Kötetszintű visszavonás', redo: 'Kötetszintű újraalkalmazás' }
+    : language === 'de' ? { undo: 'Bandweit rückgängig', redo: 'Bandweit wiederholen' }
+    : { undo: 'Volume undo', redo: 'Volume redo' };
+}

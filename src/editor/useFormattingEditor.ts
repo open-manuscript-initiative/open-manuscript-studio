@@ -1,10 +1,12 @@
 import type { Editor } from '@tiptap/core';
 import { cloneElement, isValidElement, useEffect, useRef, type ReactNode } from 'react';
 import { create } from 'zustand';
+import type { SharedStudySurface } from '../workspace/sharedStudySurface';
 
 interface FormattingTarget {
   editor: Editor;
   noteId: string | null;
+  volumeSurface?: () => SharedStudySurface | null;
   insertCitation: (() => void) | null;
   insertNote?: (() => void) | null;
   renderActions: () => ReactNode;
@@ -31,7 +33,7 @@ useFormattingStore.subscribe((state, previous) => {
 /** Keep the last editable surface selected while the user operates the header. */
 export function useFormattingEditor(
   editor: Editor | null,
-  options: { noteId?: string; onCitation?: () => void; onNote?: () => void; actions?: ReactNode } = {},
+  options: { noteId?: string; onCitation?: () => void; onNote?: () => void; actions?: ReactNode; volumeSurface?: SharedStudySurface | null } = {},
 ): void {
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -47,6 +49,7 @@ export function useFormattingEditor(
       useFormattingStore.setState({ target: {
         editor,
         noteId,
+        volumeSurface: () => optionsRef.current.volumeSurface ?? null,
         insertCitation: optionsRef.current.onCitation
           ? () => optionsRef.current.onCitation?.()
           : null,

@@ -1,0 +1,3 @@
+# UWS-19D — Applied history batch observation foundation
+
+Adds a ProseMirror plugin that collects root and appended transactions and forwards applied batches through its view lifecycle to a scoped volume history session. Registration and destruction are paired. Skipped state transitions invalidate the owner rather than inventing chronology. The plugin is deliberately not installed in production yet: the shared surface must establish ownership before plugin view registration and handle view reconfiguration, progressive owners, and compatibility-mode transitions. Existing editor behavior is unchanged. One unit test checks root/appended batch collection. Full lifecycle and browser tests remain pending.

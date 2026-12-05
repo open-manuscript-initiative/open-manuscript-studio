@@ -1,0 +1,3 @@
+# UWS-19I — Exact volume history owner coverage
+
+Adds a live eligibility predicate for the future explicit global commands. It reuses canonical study coverage and checks exact observed editor identity, active editor membership, editable connected visible views and all-or-none shared publication projection. Invalidating chronology releases retained owner references. Two unit tests cover identity and surface eligibility, including partial projection and read-only views. The predicate is not yet a production permission boundary or wired to a toolbar/shortcut; native event provenance and end-to-end verification remain required. Local history is unchanged. Full cumulative CI pending.

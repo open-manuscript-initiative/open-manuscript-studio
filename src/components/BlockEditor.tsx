@@ -12,7 +12,9 @@ import {
   type JSONContent,
   useEditor,
 } from '@tiptap/react';
-import type { Editor } from '@tiptap/core';
+import { Extension, type Editor } from '@tiptap/core';
+import { createVolumeHistoryActions, isExperimentalVolumeHistoryEnabled } from '../editor/volumeHistoryActions';
+import { createVolumeHistoryObservationPlugin } from '../editor/volumeHistoryObservationPlugin';
 import { createPortal } from 'react-dom';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { TablePaginationContext } from './TablePaginationContext';
@@ -276,6 +278,19 @@ function BlockEditorComponent({
   const editor = useEditor({
     editable: effectiveEditable,
     extensions: [
+      ...(surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration && isExperimentalVolumeHistoryEnabled() ? [Extension.create({
+        name: 'omiVolumeHistoryObservation',
+        addProseMirrorPlugins() {
+          const ownerEditor = this.editor;
+          return [createVolumeHistoryObservationPlugin(surface.historyObservation, {
+            identity: ownerEditor,
+            readState: () => ownerEditor.state,
+            dispatch: tr => ownerEditor.view.dispatch(tr),
+            usable: () => !ownerEditor.isDestroyed && ownerEditor.isEditable && ownerEditor.view.dom.isConnected
+              && !ownerEditor.view.dom.closest('[hidden], [inert]'),
+          })];
+        },
+      })] : []),
       StarterKit.configure(
         capabilities.editStructure
           ? { horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) }
@@ -354,6 +369,22 @@ function BlockEditorComponent({
       },
       transformPastedHTML: (html) => sanitizeRichTextPasteHtml(html),
       handleKeyDown: (view, event) => {
+        // Explicit opt-in for browser validation only. Ordinary native shortcuts
+        // remain unchanged; never retry a volume command against local history.
+        if (surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration
+          && event.altKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+          if (isExperimentalVolumeHistoryEnabled()) {
+            const active = () => {
+              const target = useFormattingStore.getState().target?.editor;
+              const manuscript = useStudioStore.getState().manuscript;
+              return target && !target.isDestroyed && target.view === view && view.hasFocus()
+                && surface.matchesManuscript(manuscript.id) && surface.canUseVolumeHistory(manuscript, target);
+            };
+            const actions = createVolumeHistoryActions(surface.historyObservation,
+              () => active() ? surface.historyObservation : null, () => Boolean(active()));
+            if (actions.handleShortcut(event)) return true;
+          }
+        }
         if (
           continuous
           && effectiveEditable
@@ -982,7 +1013,7 @@ function BlockEditorComponent({
       onAssistant={externalIntegrationsAllowed ? () => openIntegrationAction('agent') : undefined}
     />
   ) : null;
-  useFormattingEditor(editor, { actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
+  useFormattingEditor(editor, { volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
 
   if (!editor) {
     return (

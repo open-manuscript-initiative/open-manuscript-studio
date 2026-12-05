@@ -1,0 +1,3 @@
+# UWS-19F — Explicit history command contract
+
+Adds separate availability and detailed command outcomes (applied, blocked, uncertain) for the future toolbar and keyboard adapter. An uncertain result means a native dispatch may already have changed the document; it must not trigger a fallback undo or redo. Owner loss during dispatch invalidates routing. Existing boolean API remains for prototype tests. Adds three tests covering availability, post-dispatch exceptions and owner loss. No global command is activated in the UI: grouping, pruning, owner completeness and live view lifecycle still require validation. Full CI pending.

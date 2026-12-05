@@ -1,0 +1,3 @@
+# UWS-19L — Experimental volume history toolbar and Edit menu
+
+Adds separate volume undo/redo buttons to the existing header and Edit menu when the current tab opts in with sessionStorage `omi.experimental.volumeHistory=true`. The formatting target exposes a live surface accessor; invocation rechecks the exact target, surface, manuscript, eligibility and command availability. Local commands are unchanged. Labels are supplied in English, Hungarian and German with English fallback. The controls refresh on owner transactions and registration changes. This remains an experimental feature, not enabled by default; browser integration tests and CI verification remain outstanding.

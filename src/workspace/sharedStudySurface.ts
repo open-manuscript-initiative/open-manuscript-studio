@@ -1,6 +1,8 @@
 import type { Editor } from '@tiptap/core';
+import { selectSharedPublicationOwners } from './sharedPublicationOwners';
+import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
-import type { OmiPublicationCorrection } from '../types/omi';
+import type { OmiManuscriptState, OmiPublicationCorrection } from '../types/omi';
 import type { OmiPublicationFlowBreak } from '../editor/extensions/OmiProofingMarksExtension';
 import type { ProofingSelection } from '../model/proofing';
 import { createWorkspaceDocumentSession, type WorkspaceDocumentIdentity, type WorkspaceEditorScope, type WorkspaceSessionLease } from './documentSession';
@@ -35,8 +37,27 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
   const registrations = new Map<SharedStudyOwner, { session: ReturnType<typeof createWorkspaceDocumentSession>;
     lease: WorkspaceSessionLease;
     scope: WorkspaceEditorScope; releaseProjection: (() => void) | null }>();
+  const historyObservation = createVolumeHistorySession();
   return {
     store,
+    historyObservation,
+    matchesManuscript(manuscriptId: string): boolean { return identity.manuscriptId === manuscriptId; },
+    canUseVolumeHistory(manuscript: Pick<OmiManuscriptState, 'documentStructure' | 'sections'>, activeEditor: Editor): boolean {
+      const current = store.getState();
+      try {
+        const selected = selectSharedPublicationOwners(manuscript, current.owners);
+        if (!selected || selected.length < 2 || selected.length !== current.owners.size
+          || !selected.some(owner => owner.editor === activeEditor)
+          || !historyObservation.covers(selected.map(owner => owner.editor))) return false;
+        if (current.projections.size !== 0 && current.projections.size !== selected.length) return false;
+        return selected.every(owner => {
+          const projection = current.projections.get(owner.blockId);
+          return (!current.projections.size || (projection?.owner === owner && projection.configuration.editable))
+            && owner.editor.isEditable && owner.editor.view.dom.isConnected
+            && !owner.editor.view.dom.closest('[hidden], [inert]');
+        });
+      } catch { return false; }
+    },
     register(owner: SharedStudyOwner): (() => void) | undefined {
       const current = store.getState();
       const scope = owner.scope ?? { kind: 'document' };

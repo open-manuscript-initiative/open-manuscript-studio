@@ -1,0 +1,3 @@
+# UWS-19M — Positive browser acceptance gate
+
+Adds a strict positive Playwright scenario for explicit global undo/redo across two live studies, including older-owner focus, canonical block identity and content checks, DTP menu redo and return to manuscript. It uses single insertText operations to avoid depending on typing speed. The test deliberately requires working global dispatch rather than accepting a disabled control. It is an acceptance gate, not evidence that the implementation passes. Full CI has not yet run; investigate any failure before activation or merge. Default activation remains disabled.

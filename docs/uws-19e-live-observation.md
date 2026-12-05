@@ -1,0 +1,3 @@
+# UWS-19E — Passive live study observation
+
+Installs the applied-batch observer at creation of local shared study editors only, with one observation session per shared surface. The UI continues to invoke native local history; no global commands are exposed. Avoid retaining prior EditorState chains by recording batch identity tokens instead. A view reconfiguration or ambiguous edit conservatively disables global chronology; collaboration and single-document owners are excluded. This is passive instrumentation, not complete cross-study undo/redo. Integration and performance validation remain required.
