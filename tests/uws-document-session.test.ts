@@ -436,3 +436,25 @@ test('shared volume selection is read-only and expires on content changes or pro
   assert.equal(surface.readVolumeSelection(manuscript, identity), null);
   pb.release(); pa.release();
 });
+
+test('live formatting preflight rejects locked owners and never dispatches', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  const surface = a.surface;
+  const manuscript = { id: identity.manuscriptId, documentStructure: createDocumentStructureProfile('volume'), sections: [...a.sections, ...b.sections] };
+  for (const f of [a, b]) {
+    Object.defineProperty(f.owner.editor, 'isEditable', { value: true, configurable: true });
+    Object.defineProperty(f.owner.editor.view, 'dom', { value: { isConnected: true, closest: () => null } });
+    surface.register(f.owner);
+  }
+  assert.ok(surface.setVolumeSelection(manuscript, identity, { rootSectionId: 'a', position: 1 }, { rootSectionId: 'b', position: 2 }));
+  const before = [a.read(), b.read()];
+  const command = { kind: 'paragraph', values: {} } as const;
+  const prepared = surface.prepareVolumeFormatting(manuscript, identity, command);
+  assert.ok(prepared);
+  assert.equal(prepared.sections, manuscript.sections);
+  assert.equal(prepared.plan.steps.length, 0);
+  Object.defineProperty(b.owner.editor, 'isEditable', { value: false });
+  assert.equal(surface.prepareVolumeFormatting(manuscript, identity, command), null);
+  assert.equal(a.read(), before[0]);
+  assert.equal(b.read(), before[1]);
+});
