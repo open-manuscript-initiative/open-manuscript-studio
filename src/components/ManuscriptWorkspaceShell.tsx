@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { WorkspaceLayoutControls } from './WorkspaceLayoutControls';
 import { WorkspaceDockSettings } from './WorkspaceDockSettings';
 import { useStudioStore } from '../app/useStudioStore';
 import { useAuthoringWorkspace } from '../workspace/authoringWorkspaceContext';
@@ -16,7 +17,7 @@ import '../styles/manuscript-workspace.css';
 export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { children: ReactNode; menuOpen?: boolean }) {
   const { outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
     selectedResearchModule, selectResearchModule, proofreadingHistoryAvailable, proofreadingValidationAvailable,
-    publicationActive, closePublication, preferences, updateView, resetView } = useAuthoringWorkspace();
+    publicationActive, closePublication, preferences, updateView, resetView, preferenceUserId, saveLayout, applyLayout, deleteLayout } = useAuthoringWorkspace();
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const authoringSuspended = useAuthoringViewSuspended();
   const proofingPanelOpen = useStudioStore(state => state.proofingPanelOpen);
@@ -25,7 +26,12 @@ export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { child
   const view = preferences.modes[mode];
   const dockSettings = <WorkspaceDockSettings width={view.dockWidth} side={view.dockSide}
     onWidth={dockWidth => updateView(mode, { dockWidth })} onSide={dockSide => updateView(mode, { dockSide })}
-    onReset={() => resetView(mode)} />;
+    key={JSON.stringify([preferenceUserId, mode])} onReset={() => resetView(mode)}>
+    <WorkspaceLayoutControls mode={mode} view={view} layouts={preferences.layouts}
+      historyAvailable={proofreadingHistoryAvailable} validationAvailable={proofreadingValidationAvailable}
+      onUpdate={patch => updateView(mode, patch)} onSave={name => saveLayout(mode, name)}
+      onApply={name => applyLayout(mode, name)} onDelete={name => deleteLayout(mode, name)} />
+  </WorkspaceDockSettings>;
   const showResearch = researchAvailable && researchOpen && !proofingPanelOpen && !menuOpen && !authoringSuspended && !publicationActive;
   return (
     <>
@@ -38,10 +44,13 @@ export function ManuscriptWorkspaceShell({ children, menuOpen = false }: { child
         dockSettings={dockSettings} selectedTool={preferences.modes.proofreading.proofreadingTool}
         onSelectTool={proofreadingTool => updateView('proofreading', { proofreadingTool })}
         workspace={{ history: proofreadingHistoryAvailable && !menuOpen && !authoringSuspended,
-          validation: proofreadingValidationAvailable && !menuOpen && !authoringSuspended }} /> : null}
+          validation: proofreadingValidationAvailable && !menuOpen && !authoringSuspended,
+          panelOrder: view.panelOrder, visiblePanels: view.visiblePanels }} /> : null}
       {showResearch ? <ResearchDock selectedModuleId={selectedResearchModule}
         onSelectModule={selectResearchModule} onClose={() => setResearchOpen(false)}
         dockSettings={dockSettings} moduleOrder={view.researchModuleOrder}
+        hiddenModuleIds={view.hiddenResearchModuleIds}
+        onHiddenModuleIdsChange={hiddenResearchModuleIds => updateView('manuscript', { hiddenResearchModuleIds })}
         onModuleOrderChange={researchModuleOrder => updateView('manuscript', { researchModuleOrder })} /> : null}
     </div>
     {publicationActive && !menuOpen ? <IntegratedPublicationWorkspace key={manuscriptId} onExit={closePublication} /> : null}

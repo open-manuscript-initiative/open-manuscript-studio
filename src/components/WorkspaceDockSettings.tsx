@@ -1,9 +1,10 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from '../i18n';
 import { normalizePublicationDockWidth, PUBLICATION_DOCK_WIDTH } from './publicationWorkspaceLayout';
 
-export function WorkspaceDockSettings({ width, side, onWidth, onSide, onReset }: {
+export function WorkspaceDockSettings({ width, side, onWidth, onSide, onReset, children }: {
   width: number; side: 'left' | 'right'; onWidth: (value: number) => void;
-  onSide: (value: 'left' | 'right') => void; onReset: () => void;
+  onSide: (value: 'left' | 'right') => void; onReset: () => void; children?: ReactNode;
 }) {
   const { locale } = useTranslation();
   const c = locale === 'hu' ? ['Dokk beállításai', 'Dokk szélessége', 'Dokk helye', 'Bal', 'Jobb', 'Munkaterület visszaállítása']
@@ -21,5 +22,6 @@ export function WorkspaceDockSettings({ width, side, onWidth, onSide, onReset }:
       </select>
     </label>
     <button type="button" onClick={onReset}>{c[5]}</button>
+    {children}
   </details>;
 }

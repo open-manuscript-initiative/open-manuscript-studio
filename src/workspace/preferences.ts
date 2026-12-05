@@ -20,12 +20,27 @@ export interface WorkspaceViewPreferences {
    * Server-owned module policy remains authoritative. */
   researchModuleOrder: StudioModuleId[];
   selectedResearchModuleId: StudioModuleId | null;
+  hiddenResearchModuleIds: StudioModuleId[];
   proofreadingTool: 'overview' | 'changes' | 'comments' | 'language' | 'history' | 'validation';
 }
+export type AuthoringWorkspaceMode = 'manuscript' | 'proofreading';
+export interface NamedWorkspaceLayout {
+  name: string;
+  mode: AuthoringWorkspaceMode;
+  view: WorkspaceViewPreferences;
+}
+export const MAX_NAMED_WORKSPACE_LAYOUTS = 20;
+export function normalizeWorkspaceLayoutName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.trim();
+  return name.length > 0 && name.length <= 60 && !/[\u0000-\u001f\u007f]/.test(name) ? name : null;
+}
+
 export interface WorkspacePreferences {
   version: 1;
   activeWorkspace: WorkspaceId;
   modes: Record<WorkspaceId, WorkspaceViewPreferences>;
+  layouts: NamedWorkspaceLayout[];
 }
 
 const PREFIX = 'omi.studio.workspace.v1:';
@@ -48,10 +63,10 @@ function moduleOrder(value: unknown): StudioModuleId[] {
 function defaultMode(mode: WorkspaceId): WorkspaceViewPreferences {
   const panelOrder: WorkspacePanelId[] = [...workspaceRegistry[mode].dockPanels];
   return { dockWidth: normalizePublicationDockWidth(undefined), dockSide: 'right',
-    panelOrder, visiblePanels: [...panelOrder], activePanel: panelOrder[0] ?? null, researchModuleOrder: [], selectedResearchModuleId: null, proofreadingTool: 'overview' };
+    panelOrder, visiblePanels: [...panelOrder], activePanel: panelOrder[0] ?? null, researchModuleOrder: [], selectedResearchModuleId: null, hiddenResearchModuleIds: [], proofreadingTool: 'overview' };
 }
 export function defaultWorkspacePreferences(): WorkspacePreferences {
-  return { version: 1, activeWorkspace: 'manuscript',
+  return { version: 1, activeWorkspace: 'manuscript', layouts: [],
     modes: { manuscript: defaultMode('manuscript'), proofreading: defaultMode('proofreading'), publication: defaultMode('publication') } };
 }
 
@@ -74,16 +89,35 @@ function normalizeMode(mode: WorkspaceId, raw: unknown, fallback: WorkspaceViewP
       ? moduleOrder(source.researchModuleOrder ?? fallback.researchModuleOrder) : [],
     selectedResearchModuleId: mode === 'manuscript'
       ? moduleOrder([source.selectedResearchModuleId === undefined ? fallback.selectedResearchModuleId : source.selectedResearchModuleId])[0] ?? null : null,
+    hiddenResearchModuleIds: mode === 'manuscript'
+      ? moduleOrder(source.hiddenResearchModuleIds ?? fallback.hiddenResearchModuleIds) : [],
     proofreadingTool: mode === 'proofreading' && ['overview', 'changes', 'comments', 'language', 'history', 'validation'].includes(String(source.proofreadingTool))
       ? source.proofreadingTool as WorkspaceViewPreferences['proofreadingTool'] : 'overview',
   };
+}
+
+function normalizeNamedLayouts(raw: unknown): NamedWorkspaceLayout[] {
+  if (!Array.isArray(raw)) return [];
+  const result: NamedWorkspaceLayout[] = [];
+  for (const item of raw.slice(0, 100)) {
+    const value = record(item);
+    const mode = value.mode;
+    const name = normalizeWorkspaceLayoutName(value.name);
+    if (!name || (mode !== 'manuscript' && mode !== 'proofreading')
+      || !value.view || typeof value.view !== 'object' || Array.isArray(value.view)
+      || result.some(layout => layout.mode === mode && layout.name === name)) continue;
+    result.push({ name, mode, view: normalizeMode(mode, value.view, defaultMode(mode)) });
+    if (result.length >= MAX_NAMED_WORKSPACE_LAYOUTS) break;
+  }
+  return result;
 }
 
 export function normalizeWorkspacePreferences(raw: unknown, fallback = defaultWorkspacePreferences()): WorkspacePreferences {
   const value = record(raw);
   if (value.version !== 1) return normalizeWorkspacePreferences(fallback, defaultWorkspacePreferences());
   const modes = record(value.modes);
-  return { version: 1, activeWorkspace: workspaceIds.includes(value.activeWorkspace as WorkspaceId)
+  return { version: 1, layouts: normalizeNamedLayouts(value.layouts ?? fallback.layouts),
+    activeWorkspace: workspaceIds.includes(value.activeWorkspace as WorkspaceId)
       ? value.activeWorkspace as WorkspaceId : fallback.activeWorkspace,
     modes: {
       manuscript: normalizeMode('manuscript', modes.manuscript, fallback.modes.manuscript),
@@ -132,4 +166,24 @@ export function saveWorkspacePreferences(userId: string, preferences: WorkspaceP
     storage.setItem(key, JSON.stringify(normalizeWorkspacePreferences(preferences)));
     return true;
   } catch { return false; }
+}
+
+
+/** Named snapshots contain only normalized presentation preferences. Saving
+ * an existing name is refused so an accidental click cannot overwrite it. */
+export function saveNamedWorkspaceLayout(preferences: WorkspacePreferences, mode: AuthoringWorkspaceMode, rawName: string): WorkspacePreferences | null {
+  const name = normalizeWorkspaceLayoutName(rawName);
+  if (!name || preferences.layouts.length >= MAX_NAMED_WORKSPACE_LAYOUTS
+    || preferences.layouts.some(layout => layout.mode === mode && layout.name === name)) return null;
+  return normalizeWorkspacePreferences({ ...preferences, layouts: [
+    ...preferences.layouts, { name, mode, view: preferences.modes[mode] },
+  ] });
+}
+export function applyNamedWorkspaceLayout(preferences: WorkspacePreferences, mode: AuthoringWorkspaceMode, name: string): WorkspacePreferences | null {
+  const layout = preferences.layouts.find(item => item.mode === mode && item.name === name);
+  return layout ? normalizeWorkspacePreferences({ ...preferences, modes: { ...preferences.modes, [mode]: layout.view } }) : null;
+}
+export function deleteNamedWorkspaceLayout(preferences: WorkspacePreferences, mode: AuthoringWorkspaceMode, name: string): WorkspacePreferences | null {
+  const layouts = preferences.layouts.filter(item => item.mode !== mode || item.name !== name);
+  return layouts.length === preferences.layouts.length ? null : normalizeWorkspacePreferences({ ...preferences, layouts });
 }

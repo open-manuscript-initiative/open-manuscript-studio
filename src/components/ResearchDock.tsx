@@ -19,9 +19,10 @@ class ResearchDockBoundary extends Component<{ locale: string; children: ReactNo
   }
 }
 
-export function ResearchDock({ selectedModuleId, onSelectModule, onClose, dockSettings, moduleOrder, onModuleOrderChange }: {
+export function ResearchDock({ selectedModuleId, onSelectModule, onClose, dockSettings, moduleOrder, onModuleOrderChange, hiddenModuleIds, onHiddenModuleIdsChange }: {
   selectedModuleId: string | null; onSelectModule: (id: string) => void; onClose: () => void;
   dockSettings?: ReactNode; moduleOrder?: string[]; onModuleOrderChange?: (order: string[]) => void;
+  hiddenModuleIds?: string[]; onHiddenModuleIdsChange?: (ids: string[]) => void;
 }) {
   const { locale, t } = useTranslation();
   const copy = getModuleShellCopy(locale);
@@ -35,7 +36,8 @@ export function ResearchDock({ selectedModuleId, onSelectModule, onClose, dockSe
       <ResearchDockBoundary locale={locale}>
         <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <LazyModuleManagerPanel presentation="dock" selectedModuleId={selectedModuleId} onSelectModule={onSelectModule}
-            moduleOrder={moduleOrder} onModuleOrderChange={onModuleOrderChange} />
+            moduleOrder={moduleOrder} onModuleOrderChange={onModuleOrderChange}
+            hiddenModuleIds={hiddenModuleIds} onHiddenModuleIdsChange={onHiddenModuleIdsChange} />
         </Suspense>
       </ResearchDockBoundary>
     </div>

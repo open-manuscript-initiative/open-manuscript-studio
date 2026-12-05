@@ -43,3 +43,14 @@ test('validation cancellation prevents a partial report from being presented as 
   }), { name: 'AbortError' });
   assert.equal(yields, 1);
 });
+
+
+test('custom panel order and visibility intersect current role availability and retain overview', () => {
+  const options = { history: false, validation: true,
+    panelOrder: ['history', 'validation', 'comments', 'proofing'] as const,
+    visiblePanels: ['history', 'validation', 'comments'] as const };
+  assert.deepEqual(proofreadingTabs(options), ['overview', 'validation', 'comments']);
+  assert.equal(resolveProofreadingTab('history', options), 'overview');
+  assert.equal(resolveProofreadingTab('changes', options), 'overview');
+  assert.deepEqual(proofreadingTabs({ ...options, visiblePanels: [] }), ['overview']);
+});

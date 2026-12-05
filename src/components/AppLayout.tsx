@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { defaultWorkspacePreferences, normalizeWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences, type WorkspacePreferences, type WorkspaceViewPreferences } from '../workspace/preferences';
+import { applyNamedWorkspaceLayout, deleteNamedWorkspaceLayout, saveNamedWorkspaceLayout, defaultWorkspacePreferences, normalizeWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences, type WorkspacePreferences, type WorkspaceViewPreferences } from '../workspace/preferences';
 import { AuthoringWorkspaceContext } from '../workspace/authoringWorkspaceContext';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
 import { useStudioStore } from '../app/useStudioStore';
@@ -71,6 +71,11 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
     setLocalPreferences({ userId: preferenceUserId, value: next });
   };
   const resetView = (mode: 'manuscript' | 'proofreading') => updateView(mode, defaultWorkspacePreferences().modes[mode]);
+  const persistLayoutChange = (next: WorkspacePreferences | null): boolean => {
+    if (!preferenceUserId || !next || !saveWorkspacePreferences(preferenceUserId, next)) return false;
+    setLocalPreferences({ userId: preferenceUserId, value: next });
+    return true;
+  };
   const selectedResearchModule = preferences.modes.manuscript.selectedResearchModuleId;
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
@@ -78,7 +83,10 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
       openPublication: () => { if (publicationAvailable && !menuOpen) setPublicationKey(scopeKey); },
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),
       proofreadingValidationAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'validation')),
-      preferences, updateView, resetView,
+      preferences, updateView, resetView, preferenceUserId,
+      saveLayout: (mode, name) => persistLayoutChange(saveNamedWorkspaceLayout(preferences, mode, name)),
+      applyLayout: (mode, name) => persistLayoutChange(applyNamedWorkspaceLayout(preferences, mode, name)),
+      deleteLayout: (mode, name) => persistLayoutChange(deleteNamedWorkspaceLayout(preferences, mode, name)),
       selectedResearchModule, selectResearchModule: id => updateView('manuscript', { selectedResearchModuleId: id }) }}>
     <WorkspaceMenuNavigationContext.Provider value={menuNavigation}>
     <div className="app-layout">

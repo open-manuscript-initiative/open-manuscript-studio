@@ -50,6 +50,8 @@ interface ModuleManagerPanelProps {
   onSelectModule?: (id: StudioModuleId) => void;
   moduleOrder?: StudioModuleId[];
   onModuleOrderChange?: (order: StudioModuleId[]) => void;
+  hiddenModuleIds?: StudioModuleId[];
+  onHiddenModuleIdsChange?: (ids: StudioModuleId[]) => void;
 }
 
 export function ModuleManagerPanel({ workspaceId = 'default', ...props }: ModuleManagerPanelProps) {
@@ -60,7 +62,7 @@ export function ModuleManagerPanel({ workspaceId = 'default', ...props }: Module
 }
 
 function ModuleManagerContent({
-  userId, workspaceId, presentation = 'page', selectedModuleId, onSelectModule, moduleOrder, onModuleOrderChange,
+  userId, workspaceId, presentation = 'page', selectedModuleId, onSelectModule, moduleOrder, onModuleOrderChange, hiddenModuleIds, onHiddenModuleIdsChange,
 }: ModuleManagerPanelProps & { userId: string; workspaceId: string }) {
   const { locale, t } = useTranslation();
   const dock = presentation === 'dock';
@@ -133,8 +135,9 @@ function ModuleManagerContent({
     ) === 'active',
   );
 
-  const dockModules = dock && policyLoaded && !policyError
+  const eligibleDockModules = dock && policyLoaded && !policyError
     ? resolveResearchDockModules(modules, installationPolicy, preferences, moduleOrder ?? dockOrder) : [];
+  const dockModules = eligibleDockModules.filter(module => !hiddenModuleIds?.includes(module.id));
   const selected = dockModules.find(module => module.id === selectedModuleId) ?? dockModules[0];
   const visibleModules = dock ? dockModules.filter(module => module.id === selected?.id) : activeModules;
   const selectedIndex = dockModules.findIndex(module => module.id === selected?.id);
@@ -142,7 +145,10 @@ function ModuleManagerContent({
     : locale === 'de' ? ['Nach oben', 'Nach unten'] : ['Move up', 'Move down'];
   const move = (delta: -1 | 1) => {
     if (!selected) return;
-    const ids = moveResearchDockModule(dockModules.map(module => module.id), selected.id, delta);
+    const visibleOrder = moveResearchDockModule(dockModules.map(module => module.id), selected.id, delta);
+    // Keep hidden items in their relative slots when moving visible tools.
+    let index = 0;
+    const ids = eligibleDockModules.map(module => hiddenModuleIds?.includes(module.id) ? module.id : visibleOrder[index++]!);
     // Persist presentation order only; never send it as activation policy.
     if (onModuleOrderChange) onModuleOrderChange(ids);
     else {
@@ -162,6 +168,17 @@ function ModuleManagerContent({
         </div>
       </div> : null}
       {dock && !policyLoaded ? <p role="status">{t('common.loading')}</p> : null}
+      {dock && onHiddenModuleIdsChange && eligibleDockModules.length > 0 ? <details className="omi-workspace-dock-settings">
+        <summary>{locale === 'hu' ? 'Látható kutatási modulok' : locale === 'de' ? 'Sichtbare Forschungsmodule' : 'Visible research modules'}</summary>
+        {eligibleDockModules.map(module => <label key={module.id} className="omi-workspace-panel-toggle">
+          <input type="checkbox" checked={!hiddenModuleIds?.includes(module.id)}
+            onChange={event => {
+              const ids = (hiddenModuleIds ?? []).filter(id => id !== module.id);
+              onHiddenModuleIdsChange(event.target.checked ? ids : [...ids, module.id]);
+            }} />
+          {copy.modules[module.id]?.title ?? module.titleKey}
+        </label>)}
+      </details> : null}
       {dock && selected ? <div className="omi-research-dock-picker">
         <label>{copy.navigation}
           <select value={selected.id} onChange={event => {
@@ -177,7 +194,8 @@ function ModuleManagerContent({
       </div> : null}
 
       {visibleModules.length === 0 ? (
-        !dock || (policyLoaded && !policyError) ? <div className="studio-module-empty">{copy.noActiveModules}</div> : null
+        !dock || (policyLoaded && !policyError) ? <div className="studio-module-empty">{dock && eligibleDockModules.length > 0
+          ? (locale === 'hu' ? 'Minden aktív modul el van rejtve.' : locale === 'de' ? 'Alle aktiven Module sind ausgeblendet.' : 'All active modules are hidden.') : copy.noActiveModules}</div> : null
       ) : visibleModules.flatMap((module) => {
         const details = copy.modules[module.id];
         return module.contributions

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences } from '../src/workspace/preferences';
+import { applyNamedWorkspaceLayout, deleteNamedWorkspaceLayout, saveNamedWorkspaceLayout, normalizeWorkspacePreferences, defaultWorkspacePreferences, readWorkspacePreferences, saveWorkspacePreferences } from '../src/workspace/preferences';
 import { publicationPreferenceStorage } from '../src/workspace/publicationPreferenceStorage';
 import { PUBLICATION_WORKSPACE_STORAGE_KEY, PUBLICATION_ARRANGEMENT_KEY, readPublicationDockWidth, savePublicationDockWidth, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences } from '../src/components/publicationWorkspaceLayout';
 
@@ -47,4 +47,47 @@ test('integrated DTP reuses its native serializers without overwriting legacy ke
   assert.equal(storage.getItem(PUBLICATION_ARRANGEMENT_KEY), null);
   alice.setItem('unexpected', 'never');
   assert.equal(alice.getItem('unexpected'), null);
+});
+
+
+test('named layouts are independent immutable presentation snapshots scoped to mode and account', () => {
+  const storage = memoryStorage();
+  const initial = defaultWorkspacePreferences();
+  initial.modes.manuscript.dockWidth = 480;
+  initial.modes.manuscript.hiddenResearchModuleIds = ['genealogy'];
+  const saved = saveNamedWorkspaceLayout(initial, 'manuscript', '  Research  ')!;
+  assert.ok(saved);
+  assert.equal(saved.layouts[0]!.name, 'Research');
+  assert.equal(saveNamedWorkspaceLayout(saved, 'manuscript', 'Research'), null);
+  assert.equal(saveNamedWorkspaceLayout(saved, 'manuscript', ' '), null);
+  assert.equal(saveNamedWorkspaceLayout(saved, 'manuscript', 'x'.repeat(61)), null);
+  assert.equal(applyNamedWorkspaceLayout(saved, 'proofreading', 'Research'), null);
+  saved.modes.manuscript.dockWidth = 260;
+  saved.modes.manuscript.hiddenResearchModuleIds = [];
+  const restored = applyNamedWorkspaceLayout(saved, 'manuscript', 'Research')!;
+  assert.equal(restored.modes.manuscript.dockWidth, 480);
+  assert.deepEqual(restored.modes.manuscript.hiddenResearchModuleIds, ['genealogy']);
+  assert.equal(restored.modes.proofreading.dockWidth, 260);
+  assert.ok(saveWorkspacePreferences('alice', restored, storage));
+  assert.equal(readWorkspacePreferences('alice', storage).layouts.length, 1);
+  assert.deepEqual(readWorkspacePreferences('bob', storage).layouts, []);
+  assert.equal(deleteNamedWorkspaceLayout(restored, 'manuscript', 'Research')!.layouts.length, 0);
+  assert.equal(restored.layouts.length, 1);
+});
+
+test('named layout normalization rejects foreign modes and duplicate names and clamps presentation data', () => {
+  const state = normalizeWorkspacePreferences({ version: 1, layouts: [
+    { mode: 'publication', name: 'Unsupported', view: {} },
+    { mode: 'proofreading', name: 'Review', view: { dockWidth: 9999, visiblePanels: ['history', 'bogus'], hiddenResearchModuleIds: ['genealogy'], grant: 'ignored' } },
+    { mode: 'proofreading', name: 'Review', view: { dockWidth: 200 } },
+  ] });
+  assert.equal(state.layouts.length, 1);
+  const view = state.layouts[0]!.view;
+  assert.equal(view.dockWidth, 680);
+  assert.deepEqual(view.visiblePanels, ['history']);
+  assert.deepEqual(view.hiddenResearchModuleIds, []);
+  assert.equal('grant' in view, false);
+  let many = defaultWorkspacePreferences();
+  for (let i = 0; i < 20; i++) many = saveNamedWorkspaceLayout(many, 'manuscript', 'Layout ' + i)!;
+  assert.equal(saveNamedWorkspaceLayout(many, 'manuscript', 'Too many'), null);
 });

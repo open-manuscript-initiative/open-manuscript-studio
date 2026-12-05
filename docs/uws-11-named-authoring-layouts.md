@@ -1,0 +1,7 @@
+# UWS-11 — Named authoring workspace layouts
+
+From the existing Dock settings section, save the current manuscript or proofreading layout under a name, explicitly restore it or delete it. No extra toolbar row or additional editor. Names are trimmed, unique per mode, limited to 60 characters; the account-local envelope holds up to 20 layouts. Old version-1 preferences migrate by defaulting to an empty list. A future envelope remains protected against writes. Resetting the live mode preserves named snapshots.
+
+Proofreading panels can be hidden and reordered, with an always-available overview and settings recovery path. Hidden changes/comments are also removed from overview. History and validation still intersect existing role/session visibility. Research dock can hide individual currently active modules without changing server activation; hidden modules remain recoverable in the visibility selector. Ordering, selected tools, dock side and width are included in snapshots. All snapshots are normalized and contain presentation data only.
+
+DTP retains its native preset/custom arrangement and storage ownership; named DTP snapshots and currently unmounted manuscript notes/references docks are outside this increment. Layouts are device-local, not synchronized across devices. The mobile-native shell is unchanged. Existing primary locales HU/DE/EN with English fallback. Unit and browser regressions extend the existing UWS suites; CI execution required.

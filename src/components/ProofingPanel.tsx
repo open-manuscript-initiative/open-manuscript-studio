@@ -47,8 +47,9 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
   const resolveComment = useStudioStore((state) => state.setProofingCommentResolved);
   const [requestedTab, setRequestedTab] = useState<ProofreadingTab>('overview');
   const currentTab = resolveProofreadingTab(selectedTool ?? requestedTab, workspace);
-  const showChanges = currentTab === 'overview' || currentTab === 'changes';
-  const showComments = currentTab === 'overview' || currentTab === 'comments';
+  const availableTabs: ProofreadingTab[] = workspace ? proofreadingTabs(workspace) : ['overview', 'changes', 'comments'];
+  const showChanges = availableTabs.includes('changes') && (currentTab === 'overview' || currentTab === 'changes');
+  const showComments = availableTabs.includes('comments') && (currentTab === 'overview' || currentTab === 'comments');
   const tabLabels: Record<ProofreadingTab, string> = {
     overview: copy.title, changes: copy.changes, comments: copy.comments,
     language: locale === 'hu' ? 'Nyelvi ellenőrzés' : locale === 'de' ? 'Sprachprüfung' : 'Language checking',
@@ -116,7 +117,7 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
 
       {dockSettings}
       {workspace ? <nav className="proofing-panel__tools" aria-label={copy.review}>
-        {proofreadingTabs(workspace).map(tab => (
+        {availableTabs.map(tab => (
           <button key={tab} type="button" aria-pressed={currentTab === tab} data-proofreading-tool={tab}
             onClick={() => { if (onSelectTool) onSelectTool(tab); else setRequestedTab(tab); }}>
             {tabLabels[tab]}
@@ -127,6 +128,11 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
       </nav> : null}
 
       <div className="proofing-panel__body">
+        {currentTab === 'overview' && !showChanges && !showComments ? <p className="proofing-panel__empty">
+          {locale === 'hu' ? 'Válasszon egy eszközt, vagy állítsa vissza a paneleket a dokk beállításainál.'
+            : locale === 'de' ? 'Werkzeug wählen oder die Panels in den Dock-Einstellungen wiederherstellen.'
+            : 'Select a tool or restore panels in Dock settings.'}
+        </p> : null}
         {showChanges ? <>
         <label className="proofing-panel__tracking">
           <input
