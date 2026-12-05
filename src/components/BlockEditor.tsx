@@ -282,6 +282,7 @@ function BlockEditorComponent({
         addProseMirrorPlugins() {
           const ownerEditor = this.editor;
           return [createVolumeHistoryObservationPlugin(surface.historyObservation, {
+            identity: ownerEditor,
             readState: () => ownerEditor.state,
             dispatch: tr => ownerEditor.view.dispatch(tr),
             usable: () => !ownerEditor.isDestroyed && ownerEditor.isEditable && ownerEditor.view.dom.isConnected

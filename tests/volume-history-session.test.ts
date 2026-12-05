@@ -10,6 +10,7 @@ function fixture(session: ReturnType<typeof createVolumeHistorySession>) {
   let state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph')]), plugins: [history()] });
   let visible = true;
   const owner = {
+    identity: {},
     readState: () => state,
     usable: () => visible,
     dispatch(tr: Transaction) {
@@ -95,4 +96,14 @@ test('the conservative native depth cap disables global routing before default p
   assert.equal(s.valid, false);
   assert.equal(s.canExecute('undo'), false);
   assert.equal(a.text().length, 50);
+});
+
+test('coverage requires the exact set of independently observed owners', () => {
+  const s = createVolumeHistorySession(), a = fixture(s), b = fixture(s);
+  assert.equal(s.covers([a.owner.identity, b.owner.identity]), true);
+  assert.equal(s.covers([a.owner.identity]), false);
+  assert.equal(s.covers([a.owner.identity, a.owner.identity]), false);
+  assert.equal(s.covers([a.owner.identity, {}]), false);
+  s.unregister(b.owner);
+  assert.equal(s.covers([a.owner.identity, b.owner.identity]), false);
 });

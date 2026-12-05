@@ -6,6 +6,7 @@ import { observeNativeHistory } from './nativeHistoryObserver';
 export type VolumeHistoryCommandResult = 'applied' | 'blocked' | 'uncertain';
 
 export interface VolumeHistoryOwner {
+  readonly identity?: object;
   readState(): EditorState;
   dispatch(transaction: Transaction): void;
   usable(): boolean;
@@ -21,7 +22,7 @@ export function createVolumeHistorySession() {
   const maxTrackedNativeDepth = 50;
   let valid = true;
   let executing = false;
-  function invalidate() { valid = false; journal.reset(); }
+  function invalidate() { valid = false; journal.reset(); owners.clear(); }
   function target(kind: 'undo' | 'redo'): VolumeHistoryOwner | null {
     if (!valid || executing) return null;
     try {
@@ -55,6 +56,11 @@ export function createVolumeHistorySession() {
     } finally { executing = false; }
   }
   return {
+    covers(identities: readonly object[]): boolean {
+      if (!valid || identities.length < 2 || identities.length !== owners.size || new Set(identities).size !== identities.length) return false;
+      const registered = new Set([...owners].map(owner => owner.identity));
+      return identities.every(identity => registered.has(identity));
+    },
     canExecute(kind: 'undo' | 'redo'): boolean { return target(kind) !== null; },
     executeDetailed,
     register(owner: VolumeHistoryOwner) {

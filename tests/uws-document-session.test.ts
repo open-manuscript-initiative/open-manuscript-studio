@@ -361,3 +361,29 @@ test('a retained projection tolerates pending canonical inserts without weakenin
   b.apply(b.read().tr.setNodeMarkup(0, undefined, { ...b.read().doc.child(0).attrs, omiBlockId: 'a-block' }));
   assert.equal(selectSharedPublicationOwners(manuscript, owners, { canonicalCoverage: false }), null);
 });
+
+test('volume history eligibility requires canonical and observed owners, editable views and complete projection', () => {
+  const a = surfaceFixture('a'), b = surfaceFixture('b');
+  const surface = a.surface;
+  const manuscript = { documentStructure: createDocumentStructureProfile('volume'), sections: [...a.sections, ...b.sections] };
+  for (const f of [a, b]) {
+    Object.defineProperty(f.owner.editor, 'isEditable', { value: true, configurable: true });
+    Object.defineProperty(f.owner.editor.view, 'dom', { value: { isConnected: true, closest: () => null } });
+    surface.register(f.owner);
+  }
+  assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), false);
+  for (const f of [a, b]) {
+    assert.equal(surface.historyObservation.register({ identity: f.owner.editor, readState: f.read, dispatch: f.apply, usable: () => true }), true);
+  }
+  assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), true);
+  assert.equal(surface.canUseVolumeHistory(manuscript, surfaceFixture('other').owner.editor), false);
+  const pa = surface.project(a.owner, a.destination, a.configuration)!;
+  assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), false);
+  const pb = surface.project(b.owner, b.destination, b.configuration)!;
+  assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), true);
+  pb.update({ ...b.configuration, editable: false });
+  assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), false);
+  pb.release(); pa.release();
+  Object.defineProperty(b.owner.editor, 'isEditable', { value: false });
+  assert.equal(surface.canUseVolumeHistory(manuscript, a.owner.editor), false);
+});
