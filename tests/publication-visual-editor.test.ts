@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createPublicationCommandRegistry, executePublicationCommand, publicationCommandDefinitions, publicationCommandAvailable, publicationCommandCategories } from '../src/components/publicationCommands.ts';
+import type { PublicationToolId } from '../src/components/publicationWorkspaceLayout.ts';
 import { activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY } from '../src/components/publicationWorkspaceLayout.ts';
 import { collectPublicationResources } from '../src/model/publicationResources.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
@@ -1162,4 +1164,31 @@ test('DTP-15 workspace-only changes retain stable canvas props and fixed-scale m
   assert.match(documentCanvas, /content\.dataset\.publicationLayoutCommits = String\(\+\+layoutCommitCount\.current\)/);
   assert.match(documentCanvas, /headerSectionById\.get/);
   assert.match(documentCanvas, /insertedPageByIndex\.get\(index\)/);
+});
+
+
+test('DTP-16 command registry covers every tool and rejects unavailable actions', () => {
+  const ids = Object.keys(publicationCommandDefinitions) as PublicationToolId[];
+  assert.deepEqual([...ids].sort(), Object.values(publicationTools).flat().sort());
+  assert.equal(new Set(Object.values(publicationCommandDefinitions).map(definition => definition.category)).size, publicationCommandCategories.length);
+  const names = Object.fromEntries(ids.map(id => [id, id])) as Record<PublicationToolId, string>;
+  const executed: PublicationToolId[] = [];
+  const handlers = Object.fromEntries(ids.map(id => [id, () => { executed.push(id); }])) as Record<PublicationToolId, () => void>;
+  const context = { viewMode: 'print' as const, previewOnly: false, presentation: false, matterToolsOpen: false };
+  const registry = createPublicationCommandRegistry(context, names, handlers, { ruler: true });
+  assert.equal(registry.ruler.active, true);
+  for (const id of ids) assert.equal(executePublicationCommand(registry, id), true);
+  assert.deepEqual(executed, ids);
+  executed.length = 0;
+  const compact = createPublicationCommandRegistry({ ...context, previewOnly: true }, names, handlers);
+  for (const id of ids) assert.equal(executePublicationCommand(compact, id), id === 'export');
+  assert.deepEqual(executed, ['export']);
+  for (const id of ids) {
+    assert.equal(publicationCommandAvailable(id, { ...context, presentation: true }), false);
+    assert.equal(publicationCommandAvailable(id, { ...context, matterToolsOpen: true }), false);
+  }
+  for (const id of ['pageStyles', 'thumbnails', 'page', 'margins', 'proofing'] as const) {
+    assert.equal(publicationCommandAvailable(id, { ...context, viewMode: 'html' }), false);
+  }
+  assert.equal(publicationCommandAvailable('export', { ...context, viewMode: 'html' }), true);
 });
