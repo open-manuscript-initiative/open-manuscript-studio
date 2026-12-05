@@ -1149,3 +1149,17 @@ test('DTP-14 presets preserve every stable tool identity and a separate custom l
   assert.doesNotThrow(() => savePublicationWorkspacePreferences(prefs, unavailable));
   assert.equal(publicationPanelAvailable('workspace', true), false);
 });
+
+
+test('DTP-15 workspace-only changes retain stable canvas props and fixed-scale measurement boundaries', () => {
+  assert.match(documentCanvas, /export const PublicationDocumentCanvas = memo\(function PublicationDocumentCanvas/);
+  assert.match(styleEditor, /const canvasDisplayOptions = useMemo/);
+  assert.match(styleEditor, /displayOptions=\{canvasDisplayOptions\}/);
+  assert.match(styleEditor, /const onDisplayOptionChange = useCallback/);
+  assert.match(styleEditor, /const changeDocumentViewMode = useCallback/);
+  assert.match(documentCanvas, /if \(!active \|\| viewMode !== 'print' \|\| zoom !== 'fit'\) return;/);
+  assert.match(documentCanvas, /content\.dataset\.publicationLayoutPasses = String\(\+\+layoutPassCount\.current\)/);
+  assert.match(documentCanvas, /content\.dataset\.publicationLayoutCommits = String\(\+\+layoutCommitCount\.current\)/);
+  assert.match(documentCanvas, /headerSectionById\.get/);
+  assert.match(documentCanvas, /insertedPageByIndex\.get\(index\)/);
+});
