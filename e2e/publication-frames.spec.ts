@@ -156,3 +156,121 @@ test('graphic frame exports retain the rendered vector chart and printable page 
   await proof.pdf({ path: testInfo.outputPath('frame-chart.pdf'), preferCSSPageSize: true });
   await proof.close();
 });
+
+
+test('object style manager duplicates and safely replaces a shared definition', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  const manager = editor.locator('.publication-object-styles');
+  await manager.getByText('Object styles', { exact: true }).click();
+  const selection = manager.getByRole('combobox', { name: 'Style to manage' });
+  const original = await selection.inputValue();
+  const count = await selection.locator('option').count();
+  await manager.getByRole('button', { name: 'Duplicate object style', exact: true }).click();
+  await expect(selection.locator('option')).toHaveCount(count + 1);
+  await expect(selection).not.toHaveValue(original);
+  await manager.getByRole('combobox', { name: 'Replacement style' }).selectOption(original);
+  await manager.getByRole('button', { name: 'Remove style and preserve appearance', exact: true }).click();
+  await expect(selection.locator('option')).toHaveCount(count);
+  await expect(selection).toHaveValue(original);
+});
+
+
+test('page object stack hides and locks only editing, leaving frame model intact', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  const row = editor.locator('[data-layer-frame-id]').first();
+  await expect(row).toBeVisible();
+  const id = await row.getAttribute('data-layer-frame-id');
+  const object = editor.locator(`[data-frame-id="${id}"]`);
+  const model = () => page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    return JSON.stringify(useStudioStore.getState().manuscript.extensions);
+  });
+  const before = await model();
+  await row.getByRole('button', { name: /^Hide in editor:/ }).click();
+  await expect(object).toHaveAttribute('data-editor-hidden', 'true');
+  await expect(object).toBeHidden();
+  await row.getByRole('button', { name: /^Show in editor:/ }).click();
+  await expect(object).toBeVisible();
+  await row.getByRole('button', { name: /^Lock direct editing:/ }).click();
+  await expect(object).toHaveAttribute('data-editor-locked', 'true');
+  await expect(editor.locator(`[data-frame-selection-id="${id}"]`)).toHaveCount(0);
+  await expect(editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true })).toBeDisabled();
+  await expect(editor.getByRole('button', { name: 'Delete frame', exact: true })).toBeDisabled();
+  await row.getByRole('button', { name: /^Unlock direct editing:/ }).click();
+  await expect(editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true })).toBeEnabled();
+  expect(await model()).toBe(before);
+});
+
+
+test('vector tools scale a selected frame and construct a polygon', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  const panel = editor.locator('.publication-frame-transforms');
+  await panel.getByText('Vector and transform tools', { exact: true }).click();
+  const width = editor.getByRole('spinbutton', { name: 'Width (mm)', exact: true });
+  const originalWidth = Number(await width.inputValue());
+  await panel.getByRole('spinbutton', { name: 'Scale (%)' }).fill('50');
+  await panel.getByRole('button', { name: 'Scale frame', exact: true }).click();
+  await expect(width).toHaveValue(String(Math.round(originalWidth * 50) / 100));
+  await panel.getByRole('button', { name: 'Rotate right 90°', exact: true }).click();
+  await expect(editor.getByRole('spinbutton', { name: 'Rotation (°)', exact: true })).toHaveValue('90');
+  await panel.getByRole('spinbutton', { name: 'Polygon sides' }).fill('5');
+  await panel.getByRole('button', { name: 'Create regular polygon', exact: true }).click();
+  await expect(editor.getByRole('combobox', { name: 'Frame shape', exact: true })).toHaveValue('polygon');
+  await expect(editor.locator('.omi-frame-point')).toHaveCount(5);
+  await panel.getByRole('button', { name: 'Mirror outline horizontally', exact: true }).click();
+  await expect(editor.locator('.omi-frame-point')).toHaveCount(5);
+});
+
+
+test('configured print ink swatch assigns the RGB selector to the shared frame style', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockStudioApi(page); await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { clonePublicationStyleTemplate, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
+    const { defaultPrintProductionSettings } = await import('/src/model/printProduction.ts');
+    const style = clonePublicationStyleTemplate();
+    style.printProduction = { ...defaultPrintProductionSettings(), inks: [
+      { name: 'Journal ink', kind: 'spot', sourceRgb: '#123abc', cmyk: [0, 100, 50, 0], overprint: true },
+    ] };
+    localStorage.setItem(PUBLICATION_STYLE_STORAGE_KEY, JSON.stringify(style));
+  });
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
+  const editor = menu.locator('.omi-frame-editor');
+  await editor.getByText('Edit shared style', { exact: true }).click();
+  await editor.getByRole('combobox', { name: 'Frame fill — Print ink swatches', exact: true }).selectOption('#123abc');
+  await expect(editor.getByLabel('Frame fill', { exact: true })).toHaveValue('#123abc');
+  await expect(editor.locator('.publication-ink-selector').filter({ hasText: 'Frame fill' }).getByText(/CMYK 0 \/ 100 \/ 50 \/ 0/)).toBeVisible();
+  const inventory = editor.locator('.publication-frame-color-inventory');
+  await inventory.getByText('Frame color inventory', { exact: true }).click();
+  await expect(inventory.getByText('#123ABC — Journal ink', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { getFrameLayout } = await import('/src/model/publicationFrames.ts');
+    return getFrameLayout(useStudioStore.getState().manuscript)?.styles[0]?.properties.fill;
+  })).toBe('#123abc');
+});

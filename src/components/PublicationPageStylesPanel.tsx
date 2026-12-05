@@ -12,6 +12,7 @@ import { capturePublicationPageStyle, publicationPageStyles, removePublicationPa
 import { publicationPageStylesCopy } from '../i18n/publicationPageStyles';
 import { usePublicationMeasurementUnit } from './PublicationMeasurementControls';
 import { MatterNumber } from './PublicationMatterControls';
+import { RunningHeaderVariablePicker } from './RunningHeaderVariablePicker';
 
 export function PublicationPageStylesPanel({ style, sections, locale, selectedSectionId, onChange, checker }: {
   style: PublicationStyle; sections: OmiSection[]; locale: string; selectedSectionId?: string | null; onChange: (style: PublicationStyle) => void; checker?: ReactNode;
@@ -65,6 +66,7 @@ export function PublicationPageStylesPanel({ style, sections, locale, selectedSe
       <label><span>{copy.ruleWidth}</span><input type="number" min={0} max={20} step={0.1} value={header.rule.width} onChange={(e) => { if (e.target.valueAsNumber >= 0 && e.target.valueAsNumber <= 20) update({ ...header, rule: { ...header.rule, width: e.target.valueAsNumber } }, showFirst); }} /></label></div>
       <label className="publication-style-toggle"><input type="checkbox" checked={header.rule.enabled} onChange={(e) => update({ ...header, rule: { ...header.rule, enabled: e.target.checked } }, showFirst)} /><span>{copy.rule}</span></label>
       <small>{copy.tokens}</small>
+      <RunningHeaderVariablePicker header={header} onChange={next => update(next, showFirst)} />
     </>;
   }
   return <div className="publication-page-styles-panel">

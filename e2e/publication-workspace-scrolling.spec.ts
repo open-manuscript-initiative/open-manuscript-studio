@@ -70,7 +70,8 @@ test('wide desktop keeps its fixed publishing shell and independent document scr
   // Desktop's general menu rule permits auto overflow; what matters is that
   // the document stage keeps its own scrolling and the docked rail stays visible.
   await expect(content).toHaveCSS('overflow-y', 'auto');
-  await expect(editor.locator('.publication-style-ribbon')).toHaveCSS('display', 'grid');
+  await expect(editor.locator('.publication-style-ribbon')).toHaveCSS('display', 'contents');
+  await expect(editor.locator('.publication-style-ribbon-row')).toBeVisible();
   const canvas = editor.locator('.publication-document-canvas');
   await expect(canvas).toBeVisible();
   await expect(canvas.locator('.publication-document-canvas-stage')).toHaveCSS('overflow-y', 'auto');

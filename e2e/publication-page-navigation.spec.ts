@@ -8,18 +8,19 @@ async function openPublication(page: Page) {
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
   return menu.locator('.publication-style-editor');
 }
-async function setup(page: Page) {
+async function setup(page: Page, facingPages?: boolean) {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.locator('.omi-continuous-tiptap-editor[contenteditable="true"]').first()).toBeVisible();
   // Retain the asynchronous fixture in a remote object until its imports
   // and store update finish. A bare evaluate promise can be collected by
   // Chromium while resolving Vite modules in a fresh browser context.
-  const fixture = await page.evaluateHandle(() => ({ ready: (async () => {
+  const fixture = await page.evaluateHandle((facingPages) => ({ ready: (async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const { clonePublicationStyleTemplate, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
     const { capturePublicationPageStyle } = await import('/src/model/publicationPageStyles.ts');
     const style = clonePublicationStyleTemplate();
+    if (facingPages !== undefined) style.page.facingPages = facingPages;
     style.page.width = 120; style.page.height = 170; style.page.margins = { top: 20, bottom: 20, inner: 20, outer: 20 };
     const plate = capturePublicationPageStyle(style, 'plate', 'Plate'); plate.page.width = 150; plate.page.height = 180;
     style.pageStyles = { version: 1, styles: [plate], sections: [{ sectionId: 'b', startNewPage: true }], pages: [] };
@@ -33,7 +34,7 @@ async function setup(page: Page) {
         { id: 'b', title: 'Study B', blocks: [{ id: 'b-body', type: 'paragraph', content: rich('LAST_BODY_PARAGRAPH') }] },
       ],
     });
-  })() }));
+  })() }), facingPages);
   try {
     await fixture.evaluate(({ ready }) => ready);
   } finally {
@@ -201,4 +202,25 @@ test('thumbnail navigation keeps distant page buttons while deferring their SVG 
   await pages.last().click();
   await expect(pages.last()).toHaveAttribute('aria-current', 'page');
   await expect(pages).toHaveCount(24);
+});
+
+
+test('facing thumbnails group recto-first sheets and apply a named style directly', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const editor = await setup(page, true);
+  await editor.getByRole('button', { name: 'Page thumbnails', exact: true }).click();
+  const navigator = editor.locator('#publication-style-ribbon-panel-thumbnails .publication-page-navigator');
+  const list = navigator.locator('.publication-page-thumbnails');
+  const pages = list.locator('[data-thumbnail-page]');
+  await expect.poll(() => pages.count()).toBeGreaterThan(2);
+  await expect(list).toHaveCSS('display', 'grid');
+  await expect(pages.nth(0)).toHaveAttribute('data-thumbnail-spread', '0');
+  await expect(pages.nth(1)).toHaveAttribute('data-thumbnail-spread', '1');
+  await expect(pages.nth(2)).toHaveAttribute('data-thumbnail-spread', '1');
+  await pages.first().click();
+  await navigator.getByRole('combobox', { name: 'Selected page style', exact: true }).selectOption('plate');
+  await navigator.getByRole('button', { name: 'Apply style to selected page', exact: true }).click();
+  await expect(pages.first()).toHaveAttribute('data-thumbnail-style', 'plate');
+  await expect(editor.locator('[data-block-id="child-body"]').first()).toContainText('CHILD_TEXT');
 });

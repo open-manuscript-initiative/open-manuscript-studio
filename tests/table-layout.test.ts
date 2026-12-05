@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mergeTableRectangle, splitTableRectangle, distributeTableColumns, setTableRangeRowSplit } from '../src/model/tableRangeGeometry.ts';
+import type { OmiTableBlockData } from '../src/types/omi.ts';
 import { pruneTableCellFormats, resizeTableColumn, tableCellFormat, tableCellTextStyle, tableColumnWidths } from '../src/model/tableLayout.ts';
 import { createTableBlock } from '../src/model/visualBlocks.ts';
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
@@ -529,4 +531,51 @@ test('range typography does not materialize character marks in empty cells or ov
   assert.equal(bold.cellContent?.['0:0'],undefined);
   const bad={...table,cellContent:{'0:1':'invalid'}};
   assert.equal(applyRangeTypography(bad,empty,full,{kind:'mark',name:'bold',enabled:true}),bad);
+});
+
+
+test('DTP-19 rectangular merge preserves metadata and cannot hide text or rich cell payloads', () => {
+  const table: OmiTableBlockData = { kind: 'table', cells: [['H', '', 'Other'], ['A', '', 'Outside'], ['', '', 'B']], headerRows: 1,
+    cellFormats: { '2:1': { backgroundColor: '#123456' } }, rowHeights: { '2': { mode: 'minimum', heightPt: 18 } } };
+  const before = structuredClone(table);
+  const a = { row: 1, column: 0 }, b = { row: 2, column: 1 };
+  const merged = mergeTableRectangle(table, b, a)!;
+  assert.ok(merged);
+  assert.deepEqual(merged.cellMerges, [{ row: 1, column: 0, rowSpan: 2, colSpan: 2 }]);
+  assert.deepEqual(merged.cells, table.cells);
+  assert.deepEqual(merged.cellFormats, table.cellFormats);
+  assert.deepEqual(merged.rowHeights, table.rowHeights);
+  assert.deepEqual(table, before);
+  assert.equal(mergeTableRectangle(table, { row: 0, column: 0 }, b), undefined);
+  assert.equal(mergeTableRectangle(table, a, { row: 2, column: 2 }), undefined);
+  assert.equal(mergeTableRectangle(table, a, { row: 2, column: 3 }), undefined);
+  assert.equal(mergeTableRectangle(table, a, { row: 1.5, column: 1 }), undefined);
+  const rich = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'omiNote', attrs: { noteId: 'n', anchorId: 'a', label: '1', noteType: 'footnote' } }] }] });
+  assert.equal(mergeTableRectangle({ ...table, cellContent: { '2:1': rich } }, a, b), undefined);
+  assert.equal(mergeTableRectangle(merged, { row: 1, column: 1 }, { row: 2, column: 2 }), undefined);
+  assert.equal(splitTableRectangle(merged, a, { row: 1, column: 1 }), undefined);
+  assert.deepEqual(splitTableRectangle(merged, a, b), { ...table, cellMerges: [] });
+  const separate = { ...table, cellMerges: [{ row: 1, column: 0, rowSpan: 1, colSpan: 2 }] };
+  assert.deepEqual(mergeTableRectangle(separate, a, b)?.cellMerges, merged.cellMerges);
+  const manuscript = createVersionedTestManuscript();
+  const block = createTableBlock(merged.cells, {}, 'dtp19-range');
+  block.visual = merged;
+  manuscript.sections[0]!.blocks.push(block);
+  const reopened = parseOmiJson(serializeOmiJson(manuscript));
+  assert.deepEqual(reopened.sections[0]!.blocks.at(-1)?.visual, merged);
+  assert.match(renderHtmlArticle(reopened).html, /<td[^>]*rowspan="2"[^>]*colspan="2"/);
+});
+
+test('DTP-19 column distribution and bulk row policies preserve unrelated data', () => {
+  const table: OmiTableBlockData = { kind: 'table', cells: [['H1', 'H2', 'H3'], ['A', 'B', 'C'], ['D', 'E', 'F']], headerRows: 1,
+    columnWidths: [10, 30, 60], rowSplitDefault: 'keep', rowSplitOverrides: { '0': 'allow', '1': 'keep' },
+    rowHeights: { '1': { mode: 'exact', heightPt: 24 } } };
+  const a = { row: 1, column: 0 }, b = { row: 2, column: 1 };
+  const before = structuredClone(table);
+  assert.deepEqual(distributeTableColumns(table, a, b)?.columnWidths, [20, 20, 60]);
+  assert.deepEqual(setTableRangeRowSplit(table, a, b, 'allow')?.rowSplitOverrides, { '0': 'allow', '1': 'allow', '2': 'allow' });
+  assert.deepEqual(setTableRangeRowSplit(table, a, b, 'inherit')?.rowSplitOverrides, { '0': 'allow' });
+  assert.equal(distributeTableColumns(table, a, a), undefined);
+  assert.equal(setTableRangeRowSplit(table, a, { row: 4, column: 1 }, 'allow'), undefined);
+  assert.deepEqual(table, before);
 });

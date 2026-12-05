@@ -374,3 +374,30 @@ test('draw a table using the insert grid and convert with a chosen separator', a
     return useStudioStore.getState().manuscript.sections.flatMap(s => s.blocks).filter(b => b.type === 'paragraph' && b.content.includes(';;;')).length;
   })).toBe(3);
 });
+
+
+test('range geometry merges empty cells, splits full selection and applies bulk pagination', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900});
+  const canvas=await openTables(page,2);
+  const table=canvas.locator('.omi-table-editor').first();
+  const second=canvas.getByRole('textbox',{name:'Cell 1, 2',exact:true});
+  await second.fill('');
+  await canvas.getByRole('textbox',{name:'Cell 1, 1',exact:true}).click();
+  await canvas.getByText('Cell formatting',{exact:true}).click();
+  await canvas.getByRole('button',{name:'Select row',exact:true}).click();
+  const panel=canvas.getByRole('region',{name:'Range geometry and pagination'});
+  await expect(panel.getByRole('button',{name:'Merge selected rectangle',exact:true})).toBeEnabled();
+  await panel.getByRole('button',{name:'Merge selected rectangle',exact:true}).click();
+  await expect(table.locator('tr').first().locator('th')).toHaveCount(1);
+  await expect(table.locator('tr').first().locator('th')).toHaveAttribute('colspan','2');
+  await panel.getByRole('button',{name:'Split selected merged cells',exact:true}).click();
+  await expect(table.locator('tr').first().locator('th')).toHaveCount(2);
+  await expect(second).toHaveValue('');
+  await panel.getByRole('button',{name:'Distribute selected columns evenly',exact:true}).click();
+  await panel.getByRole('button',{name:'Allow selected rows to split',exact:true}).click();
+  await expect(table.locator('tr').first()).toHaveAttribute('data-omi-row-split','allow');
+  await panel.getByRole('button',{name:'Keep selected rows together',exact:true}).click();
+  await expect(table.locator('tr').first()).toHaveAttribute('data-omi-row-split','keep');
+  await canvas.getByRole('button',{name:'Select whole table',exact:true}).click();
+  await expect(panel.getByRole('button',{name:'Merge selected rectangle',exact:true})).toBeDisabled();
+});

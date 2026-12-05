@@ -1,4 +1,4 @@
-import type { PublicationPageInsertion, PublicationPageStyleCollection } from './publicationPageStyles';
+import { validatePublicationPageStyles, type PublicationPageInsertion, type PublicationPageStyleCollection } from './publicationPageStyles';
 /** Spreadsheet-style letters are independent of physical page order. */
 export function publicationPageStyleLetter(index: number): string {
   if (!Number.isSafeInteger(index) || index < 0) throw new Error('Invalid page style index.');
@@ -60,4 +60,27 @@ export function fillPublicationThumbnailBoundaries(pages: PublicationBodyPageThu
     page.lastBlockId ??= page.firstBlockId;
     previous = page.lastBlockId ?? previous;
   }
+}
+
+
+/** Assign an existing master at a stable blank-page ID or at a physical
+ * printed page number. Never move or remove authored blocks. */
+export function assignPublicationThumbnailStyle(collection: PublicationPageStyleCollection,
+  page: PublicationBodyPageThumbnail, styleId: string): PublicationPageStyleCollection {
+  if (!collection.styles.some(style => style.id === styleId)) throw new Error('Unknown page style.');
+  if (page.styleId === styleId) return collection;
+  let next: PublicationPageStyleCollection;
+  if (page.insertionId) {
+    if (!collection.insertions?.some(item => item.id === page.insertionId)) throw new Error('Unknown inserted page.');
+    next = { ...collection, insertions: collection.insertions.map(item => item.id === page.insertionId ? { ...item, styleId } : item) };
+  } else {
+    next = { ...collection, pages: [...collection.pages, { from: page.number, to: page.number, styleId }] };
+  }
+  validatePublicationPageStyles(next);
+  return next;
+}
+
+/** Recto starts alone; following verso/recto sheets share a spread. */
+export function publicationThumbnailSpread(index: number, facingPages: boolean): number {
+  return facingPages ? Math.ceil(index / 2) : index;
 }

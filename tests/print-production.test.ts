@@ -265,3 +265,46 @@ test('source page gamut map browser decoder verifies bytes, digests and every ma
   const controller=new AbortController();controller.abort();
   await assert.rejects(decodeSourceGamutMap(report,payload,controller.signal),{name:'AbortError'});
 });
+
+
+test('DTP-13 press evidence separates bound validation, incomplete observations and page formats', async () => {
+  const { summarizePressEvidence, formatPressPageRanges } = await import('../src/services/printValidationReport.ts');
+  const { defaultPrintPreflightProfile } = await import('../src/model/printProduction.ts');
+  const settings = { ...defaultPrintProductionSettings(), preflightProfile: { ...defaultPrintPreflightProfile(), maxVectorCmykPercent: 300, maxSampledCmykPercent: 280, minImageAxisDpi: 300 }, inks: [
+    { name: 'Gold', kind: 'spot' as const, sourceRgb: '#bbaa00', cmyk: [0,20,90,10] as [number,number,number,number], overprint: false },
+    { name: 'Blue', kind: 'spot' as const, sourceRgb: '#123abc', cmyk: [90,60,0,10] as [number,number,number,number], overprint: false },
+  ] };
+  const report: import('../src/services/printProductionExport').PressOutputReport = {
+    protocol: 'omi-press-pdf/1', pdfSha256: 'a'.repeat(64), iccSha256: 'b'.repeat(64), standard: 'pdfx-4', settings,
+    engine: { version: '10.08.0' }, structuralChecks: 'passed', independentPdfXValidation: 'not-run',
+    pages: [{ trimMm: [148,210], bleedMm:3 }, { trimMm: [148,210], bleedMm:3 }, { trimMm: [296,210], bleedMm:3 }, { trimMm: [148,210], bleedMm:3 }],
+    embeddedFontCount: 2, spotPlates: ['Gold','Extra'],
+  };
+  const before = structuredClone(report);
+  const initial = summarizePressEvidence(report);
+  assert.equal(initial.independent, 'not-run');
+  assert.equal(initial.partialCount, null);
+  assert.equal(initial.printerWithin, 0);
+  assert.equal(initial.printerUnmeasured, 4);
+  assert.deepEqual(initial.configuredSpotsNotObserved, ['Blue']);
+  assert.deepEqual(initial.observedSpotsNotConfigured, ['Extra']);
+  assert.equal(formatPressPageRanges(initial.formats[0]!.pages), '1–2, 4');
+  assert.equal(formatPressPageRanges([]), '');
+  assert.deepEqual(report, before);
+  const validated = { ...report, independentPdfXValidation: 'passed', validator: { name: 'Validator', version: '1' } };
+  assert.equal(summarizePressEvidence(validated).independent, 'legacy');
+  assert.equal(summarizePressEvidence({ ...validated, validator: { ...validated.validator, sha256: report.pdfSha256, standard: report.standard } }).independent, 'bound');
+  assert.equal(summarizePressEvidence({ ...validated, validator: { ...validated.validator, sha256: 'c'.repeat(64), standard: report.standard } }).independent, 'legacy');
+  const partial = { ...report, partialPreflight: {
+    protocol: 'omi-partial-preflight/1' as const, scope: 'partial' as const, standard: report.standard, sha256: report.pdfSha256, engine: 'pikepdf' as const, version: '1', status: 'passed' as const, checks: { syntax: 'passed' as const },
+    productionMetrics: { scope: 'observations' as const, status: 'incomplete' as const,
+      vectorCmykOperatorCount: 1, maxExplicitVectorCmykPercent: 320, imagePlacementCount: 1, minImageAxisDpi: 300,
+      sampledCmykImageCount: 0, maxSampledCmykPercent: null, unsampledImageCount: 1, unsupportedPlacementCount: 0, overprintStateCount: 1, invalidOverprintStateCount: 0 }
+  } };
+  const observed = summarizePressEvidence(partial);
+  assert.equal(observed.observations, 'incomplete');
+  assert.equal(observed.printerWarnings, 1);
+  assert.equal(observed.printerWithin, 1);
+  assert.equal(observed.printerUnmeasured, 2);
+  assert.equal(observed.independent, 'not-run');
+});

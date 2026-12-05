@@ -3,7 +3,7 @@ import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import { HeaderNoteInsertButton } from './HeaderNoteInsertButton';
 import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { createPortal } from 'react-dom';
-import { placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumbnailBoundaries, type PublicationBodyPageThumbnail } from '../model/publicationPageNavigation';
+import { assignPublicationThumbnailStyle, placePublicationEmptyPage, publicationFlowAnchors, fillPublicationThumbnailBoundaries, type PublicationBodyPageThumbnail } from '../model/publicationPageNavigation';
 import { getStudyRootSectionId, partitionManuscriptStudies } from '../model/sectionStructure';
 import { stageMoveSectionToSibling } from '../app/sectionActions';
 import { arrangePublicationSheets, publicationFirstPageNumber, createPublicationVisiblePageIndex, groupPublicationItemsByKey, type PublicationSheetPosition } from '../model/publicationSpreads';
@@ -17,6 +17,7 @@ import type { JSONContent } from '@tiptap/core';
 import { createTextProjectionCache, editorMemoryPool } from '../model/derivedMemoryCache';
 import { FileCode2, FileText } from 'lucide-react';
 import {
+  memo,
   useEffect,
   useCallback,
   useContext,
@@ -74,6 +75,7 @@ import { BlockEditor } from './BlockEditor';
 import { TablePaginationContext } from './TablePaginationContext';
 import { PublicationHtmlSectionsEditor } from './PublicationHtmlSectionsEditor';
 import { PublicationSectionRuler } from './PublicationSectionRuler';
+import type { PublicationViewOptions } from './publicationViewOptions';
 import { canvasPageGeometry } from './publicationPageGeometry';
 import { publicationWorkerSections } from './publicationPaginationEngine';
 import { createPublicationPaginationWorkerClient } from './publicationPaginationWorkerClient';
@@ -119,6 +121,7 @@ interface NoteBodyCacheEntry {
 
 interface PublicationPaginationState {
   preparedManuscriptId?: string;
+  preparedScale?: number;
   pageCount: number;
   css: string;
   pageNotes: PublicationPageNote[][];
@@ -142,6 +145,7 @@ interface PublicationDocumentCanvasProps {
   pageNavigatorTarget?: HTMLElement | null;
   showRuler?: boolean;
   presentation?: boolean;
+  gridOptions?: Pick<PublicationViewOptions, 'showBaselineGrid' | 'showDocumentGrid' | 'showVerticalRuler' | 'baselineGridPt' | 'documentGridMm'>;
   displayOptions?: { nonPrintingMarks: boolean; showMarginBoundaries: boolean; showAlignmentGuides: boolean };
   onDisplayOptionChange?: (key: 'nonPrintingMarks' | 'showMarginBoundaries' | 'showAlignmentGuides', value: boolean) => void;
 }
@@ -168,7 +172,7 @@ interface PublicationCanvasCopy {
   empty: string;
 }
 
-export function PublicationDocumentCanvas({
+export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas({
   active = true,
   style,
   onStyleChange,
@@ -180,6 +184,7 @@ export function PublicationDocumentCanvas({
   navigationTarget,
   pageNavigatorTarget,
   showRuler = true,
+  gridOptions,
   presentation = false,
   displayOptions,
   onDisplayOptionChange,
@@ -223,6 +228,8 @@ export function PublicationDocumentCanvas({
   const noteAnchorCacheRef = useRef(new Map<string, NoteAnchorCacheEntry>());
   const noteBodyCacheRef = useRef(new Map<string, NoteBodyCacheEntry>());
   const [stageWidth, setStageWidth] = useState(0);
+  const layoutPassCount = useRef(0);
+  const layoutCommitCount = useRef(0);
   const [visiblePageRange, setVisiblePageRange] = useState({ start: 0, end: 16 });
   const [pagination, setPagination] = useState<PublicationPaginationState>({
     pageCount: 1,
@@ -273,7 +280,12 @@ export function PublicationDocumentCanvas({
   const pageGap = Math.max(28, bleed * 2 + 12);
   const pageStride = pageHeight + pageGap;
   const pageCount = viewMode === 'print' ? pagination.pageCount : 1;
-  const initialLayoutPending = viewMode === 'print' && pagination.preparedManuscriptId !== manuscriptId;
+  const projectionMatchesScale = pagination.preparedManuscriptId === manuscriptId && pagination.preparedScale === scale;
+  const initialLayoutPending = viewMode === 'print' && !projectionMatchesScale;
+  // Inline spacers and continuation offsets are pixel geometry from a
+  // completed layout. Never feed an old zoom's decorations into a new pass.
+  // Keep the scaled-point page-master widths in the CSS until replacement.
+  const activeFlowBreaks = projectionMatchesScale ? pagination.flowBreaks : EMPTY_PUBLICATION_FLOW_BREAKS;
   const usablePageHeight = Math.max(
     80,
     pageHeight - topMargin - bottomMargin,
@@ -443,26 +455,31 @@ export function PublicationDocumentCanvas({
   const visiblePageEnd = Math.min(pageCount, Math.max(firstVisiblePage + 1, visiblePageRange.end));
 
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || viewMode !== 'print' || zoom !== 'fit') return;
     const stage = stageRef.current;
     if (!stage) return;
+    // Fixed-scale print and responsive HTML do not consume stageWidth.
+    // In fit mode coalesce observer deliveries to one update per frame.
     const update = () => {
-      // A hidden workspace has no measurable width. Keep the last visible layout.
       if (stage.clientWidth > 0) setStageWidth(stage.clientWidth);
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(update);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; update(); });
+    });
     observer.observe(stage);
-    return () => observer.disconnect();
-  }, [active]);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [active, viewMode, zoom]);
 
   const tableBlockIds = useMemo(() => new Set(manuscript.sections.flatMap((section) =>
     section.blocks.filter((block) => block.visual?.kind === 'table').map((block) => block.id),
   )), [manuscript.sections]);
-  const textFlowBreaks = useMemo(() => pagination.flowBreaks.filter((item) =>
+  const textFlowBreaks = useMemo(() => activeFlowBreaks.filter((item) =>
     !tableBlockIds.has(item.targetBlockId),
-  ), [pagination.flowBreaks, tableBlockIds]);
+  ), [activeFlowBreaks, tableBlockIds]);
 
   useLayoutEffect(() => {
     if (!active || viewMode !== 'print') return;
@@ -579,13 +596,20 @@ export function PublicationDocumentCanvas({
     };
     content.ownerDocument.addEventListener('visibilitychange', visibilityChanged);
     const finish = () => {
+      if (cancelled) return;
+      delete content.dataset.publicationMeasuring;
       measuring = false;
-      if (pending && !cancelled) { pending = false; schedule(pendingReason); }
+      content.dataset.publicationLayoutPhase = 'idle';
+      if (pending) { pending = false; schedule(pendingReason); }
     };
     const update = () => {
       queued = false;
-      if (cancelled || !content.getClientRects().length) return;
+      if (cancelled) return;
+      if (!content.getClientRects().length) { finish(); return; }
       measuring = true;
+      content.dataset.publicationLayoutPhase = 'measuring';
+      const passStartedAt = performance.now();
+      content.dataset.publicationLayoutPasses = String(++layoutPassCount.current);
       const version = structureVersion;
       const flow = collectPublicationFlowElements(content);
       measuredFlowElements = flow.map(item => item.element);
@@ -634,6 +658,11 @@ export function PublicationDocumentCanvas({
       let flowIndex = 0;
       let existingFlowBreakHeight = 0;
       const hasInlineProjection = content.querySelector('.omi-publication-flow-break, .omi-publication-spread-continuation') !== null;
+      // Suppress screen-only inline geometry once per measurement pass, not
+      // once per animation-frame chunk. Toggling this ancestor repeatedly
+      // invalidates layout for every paragraph in a long projected document.
+      // finish() and effect cleanup always restore the presentation.
+      if (hasInlineProjection) content.dataset.publicationMeasuring = 'true';
 
       const measureBlocksChunk = () => {
         if (cancelled || version !== structureVersion || !content.getClientRects().length) { finish(); return; }
@@ -641,12 +670,10 @@ export function PublicationDocumentCanvas({
         // This React-owned ancestor is outside ProseMirror's observed DOM.
         // Touching a paragraph/node-view style would make ProseMirror reparse
         // and recreate it, restarting measurement and losing active controls.
-        // Inline page spacers can change wrapping and must be hidden. Top-level
-        // translations stay: offsets ignore them, and line/anchor coordinates
-        // are relative to their translated block. Avoid invalidating every block
-        // between chunks, particularly before the first projection even exists.
-        if (hasInlineProjection) content.dataset.publicationMeasuring = 'true';
-        try {
+        // Inline page spacers are hidden for this pass. Top-level translations
+        // stay: offsets ignore them, and line/anchor coordinates are relative
+        // to their translated block.
+        {
           while (flowIndex < flow.length
             && (flowIndex === 0 || performance.now() - startedAt < 8)) {
             const { element } = flow[flowIndex]!;
@@ -720,8 +747,6 @@ export function PublicationDocumentCanvas({
             existingFlowBreakHeight += ownFlowBreakHeight;
             flowIndex += 1;
           }
-        } finally {
-          if (hasInlineProjection) delete content.dataset.publicationMeasuring;
         }
 
         if (flowIndex < flow.length) {
@@ -729,6 +754,7 @@ export function PublicationDocumentCanvas({
           return;
         }
         if (cancelled) return;
+        delete content.dataset.publicationMeasuring;
         const { metrics, insertionStyles, snapshot, restore } = createPublicationPageMetricsResolver(
           (index, sectionId, insertedStyleId) => canvasPageGeometry(
             preparedPageStyles.resolve(index, sectionId, insertedStyleId), scale,
@@ -875,10 +901,15 @@ export function PublicationDocumentCanvas({
           if (!content.getClientRects().length) { finish(); return; }
           projectionRulesRef.current = projectionRules;
           updateProvisionalProjection();
+          // Local, content-free instrumentation; no telemetry or network calls.
+          content.dataset.publicationLayoutCommits = String(++layoutCommitCount.current);
+          content.dataset.publicationLayoutScale = String(scale);
+          content.dataset.publicationLayoutDurationMs = String(Math.round(performance.now() - passStartedAt));
           pageCountChange.current?.(manuscriptId, layout.pageCount);
           setPagination((current) => {
             const sameBreaks = publicationFlowBreaksEqual(current.flowBreaks, flowBreaks);
             if (current.preparedManuscriptId === manuscriptId
+              && current.preparedScale === scale
               && current.pageCount === layout.pageCount
               && JSON.stringify(current.pageNotes) === JSON.stringify(layout.pageNotes ?? [])
               && JSON.stringify(current.pageSectionIds) === JSON.stringify(layout.pageSectionIds)
@@ -888,7 +919,7 @@ export function PublicationDocumentCanvas({
               && current.css === css && sameBreaks) return current;
             // Do not dispatch a new ProseMirror decoration payload just because
             // thumbnails or page metadata changed. Reuse unchanged breaks.
-            return { preparedManuscriptId: manuscriptId, pageCount: layout.pageCount, css,
+            return { preparedManuscriptId: manuscriptId, preparedScale: scale, pageCount: layout.pageCount, css,
               flowBreaks: sameBreaks ? current.flowBreaks : flowBreaks,
               pageNotes: layout.pageNotes ?? [], pageSectionIds: layout.pageSectionIds,
               insertedPages: layout.insertedPages, sectionWarnings, thumbnails };
@@ -899,6 +930,7 @@ export function PublicationDocumentCanvas({
         // for larger publications is delegated to the persistent worker.
         if (worker?.available && measuredBlocks.length > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT) {
           paginator.clear();
+          content.dataset.publicationLayoutPhase = 'worker';
           void worker.paginate(measuredBlocks, footnotes, cacheBudget).then(result => {
             if (cancelled || version !== structureVersion || !content.getClientRects().length) { finish(); return; }
             if (result) { restore(result.metricsState); publishLayout(result.layout); }
@@ -918,6 +950,7 @@ export function PublicationDocumentCanvas({
       queued = true;
       // A bounded, content-free diagnostic for browser smoke tests and support.
       content.dataset.publicationLayoutTrigger = reason;
+      content.dataset.publicationLayoutPhase = 'queued';
       if (paginationDebounceMs > 0) {
         scheduleTimer = setTimeout(() => {
           scheduleTimer = null;
@@ -1042,7 +1075,7 @@ export function PublicationDocumentCanvas({
             // Reparenting existing top-level editor children without changing
             // their final identity or order is not a structural edit. Actual
             // insertions/deletions and all descendant mutations still count.
-            if (uniformProjectionWidth && target === measuredEditor && record.type === 'childList'
+            if (target === measuredEditor && record.type === 'childList'
               && changedNodes.length > 0 && changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))) {
               if (sameFlow === undefined) {
                 const next = collectPublicationFlowElements(content);
@@ -1105,6 +1138,8 @@ export function PublicationDocumentCanvas({
 
     return () => {
       cancelled = true;
+      delete content.dataset.publicationMeasuring;
+      content.dataset.publicationLayoutPhase = 'cancelled';
       worker?.close();
       content.ownerDocument.removeEventListener('visibilitychange', visibilityChanged);
       cancelFontPreparation();
@@ -1190,6 +1225,8 @@ export function PublicationDocumentCanvas({
     scale,
   );
   const runningStudyFields = useMemo(() => createRunningStudyFields(manuscript), [manuscript]);
+  const headerSectionById = useMemo(() => new Map(manuscript.sections.map(section => [section.id, section])), [manuscript.sections]);
+  const insertedPageByIndex = useMemo(() => new Map((pagination.insertedPages ?? []).map(item => [item.pageIndex, item.id])), [pagination.insertedPages]);
   const runningHeaderValues = {
     articleTitle: manuscript.title,
     shortArticleTitle: shorten(manuscript.title, 72),
@@ -1357,7 +1394,16 @@ export function PublicationDocumentCanvas({
   const pageNavigator = useMemo(() => viewMode === 'print' ? (
     <PublicationPageNavigator pages={navigationPages}
       styles={[{ id: 'default', name: style.name }, ...pageCollection.styles]} selected={selectedThumbnail} help="body"
-      onSelect={selectThumbnail} onMove={moveThumbnail}
+      onSelect={selectThumbnail} onMove={moveThumbnail} facingPages={facingPages}
+      onApplyStyle={!previewOnly && !presentation && onStyleChange ? (index, styleId) => {
+        const target = navigationPages[index];
+        if (!target) return false;
+        try {
+          const next = assignPublicationThumbnailStyle(pageCollection, target, styleId);
+          if (next !== pageCollection) onStyleChange({ ...style, pageStyles: next });
+          return true;
+        } catch { return false; }
+      } : undefined}
       onInsert={(index, side, styleId) => {
         const target = navigationPages[index]; if (!target) return;
         const id = crypto.randomUUID();
@@ -1372,13 +1418,14 @@ export function PublicationDocumentCanvas({
         if (id) onStyleChange?.({ ...style, pageStyles: { ...pageCollection, insertions: pageCollection.insertions?.filter((item) => item.id !== id) } });
         setSelectedThumbnailId(navigationPages[Math.max(0, index - 1)]?.id ?? '');
       }} />
-  ) : null, [viewMode, navigationPages, style, pageCollection, selectedThumbnail, selectThumbnail, moveThumbnail, onStyleChange]);
+  ) : null, [viewMode, navigationPages, style, pageCollection, selectedThumbnail, selectThumbnail, moveThumbnail, onStyleChange, facingPages, previewOnly, presentation]);
   return (
     <PublicationPreviewContext.Provider value={previewOnly || presentation}>
     <section
       id={canvasId}
       className={`publication-document-canvas publication-document-canvas--${viewMode}${previewOnly ? ' publication-document-canvas--preview' : ''}${presentation ? ' publication-document-canvas--presentation' : ''}`}
       data-publication-layout-ready={viewMode === 'print' ? String(!initialLayoutPending) : undefined}
+      data-publication-layout-scale={viewMode === 'print' ? String(scale) : undefined}
       data-layout-checker-target={navigationTarget ? 'true' : undefined}
       data-layout-checker-section={navigationTarget?.sectionId}
       aria-labelledby="publication-document-canvas-title"
@@ -1470,7 +1517,7 @@ export function PublicationDocumentCanvas({
               const resolved = geometry.resolved;
               const header = pageNumber % 2 === 0 ? resolved.runningHeaders.even : resolved.runningHeaders.odd;
               const showRunningHeader = resolved.runningHeaders.enabled && (!geometry.firstSectionPage || resolved.showFirstPage);
-              const headerSection = manuscript.sections.find((section) => section.id === (resolved.headerSectionId ?? geometry.sectionId));
+              const headerSection = headerSectionById.get(resolved.headerSectionId ?? geometry.sectionId ?? '');
               const headerValues = { ...runningHeaderValues, ...(runningStudyFields.bySection.get(geometry.sectionId ?? '') ?? runningStudyFields.fallback), sectionTitle: headerSection?.title ?? '', shortSectionTitle: shorten(headerSection?.title ?? '', 72), pageNumber: String(pageNumber) };
 
               return (
@@ -1489,13 +1536,30 @@ export function PublicationDocumentCanvas({
                     '--omi-publication-page-bottom-margin': `${geometry.bottomMargin}px`,
                   } as CSSProperties}
                   data-page-style={resolved.id}
-                  data-inserted-page={pagination.insertedPages?.find((item) => item.pageIndex === index)?.id}
+                  data-inserted-page={insertedPageByIndex.get(index)}
                   data-section-id={geometry.sectionId}
                   data-page-number={pageNumber}
                   data-page-side={geometry.side}
                   data-spread={geometry.spread}
                   data-page-label={copy.page(pageNumber)}
                 >
+                  {!previewOnly && !presentation && gridOptions?.showDocumentGrid ? (
+                    <span className="publication-document-grid-aid publication-document-grid-aid--document"
+                      style={{ backgroundSize: `${gridOptions.documentGridMm * PIXELS_PER_MM * scale}px ${gridOptions.documentGridMm * PIXELS_PER_MM * scale}px` }} />
+                  ) : null}
+                  {!previewOnly && !presentation && gridOptions?.showBaselineGrid ? (
+                    <span className="publication-document-grid-aid publication-document-grid-aid--baseline"
+                      style={{ top: geometry.topMargin, right: geometry.right, bottom: geometry.bottomMargin, left: geometry.left,
+                        backgroundSize: `100% ${gridOptions.baselineGridPt * PIXELS_PER_POINT * scale}px` }} />
+                  ) : null}
+                  {!previewOnly && !presentation && showRuler && gridOptions?.showVerticalRuler ? (
+                    <span className="publication-document-vertical-ruler"
+                      style={{ backgroundSize: `100% ${5 * PIXELS_PER_MM * scale}px` }}>
+                      {Array.from({ length: Math.min(100, Math.floor(geometry.height / (10 * PIXELS_PER_MM * scale)) + 1) }, (_, tick) => (
+                        <span key={tick} style={{ top: tick * 10 * PIXELS_PER_MM * scale }}>{tick * 10}</span>
+                      ))}
+                    </span>
+                  ) : null}
                   {displayOptions?.showMarginBoundaries && !presentation ? (
                     <span className="publication-document-margin-boundary"
                       style={{ top: geometry.topMargin, right: geometry.right, bottom: geometry.bottomMargin, left: geometry.left }} />
@@ -1615,7 +1679,7 @@ export function PublicationDocumentCanvas({
                     onProofingSelection={onProofingSelection}
                   />
                 ) : (
-                  <TablePaginationContext.Provider value={pagination.flowBreaks}>
+                  <TablePaginationContext.Provider value={activeFlowBreaks}>
                     <BlockEditor
                       blockId={`omi-publication-document-${manuscript.id}`}
                       blockType="manuscript"
@@ -1685,7 +1749,7 @@ export function PublicationDocumentCanvas({
     </section>
     </PublicationPreviewContext.Provider>
   );
-}
+});
 
 
 function AutoGrowPublicationField({

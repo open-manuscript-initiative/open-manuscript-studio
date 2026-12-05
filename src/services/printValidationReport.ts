@@ -84,3 +84,49 @@ export function buildPrintValidationPdf(report: PressOutputReport): Blob {
     + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
   return new Blob([pdf], { type: 'application/pdf' });
 }
+
+
+/** Present distinct evidence levels, never a global press-approval verdict.
+ * Input is the already validated worker report from requestPressPackage. */
+export function summarizePressEvidence(report: PressOutputReport) {
+  const partial = report.partialPreflight;
+  const validator = report.validator;
+  const independent = report.independentPdfXValidation !== 'passed' || !validator ? 'not-run'
+    : validator.sha256 === report.pdfSha256 && validator.standard === report.standard ? 'bound' : 'legacy';
+  const checks = assessPrinterProfile(report.settings.preflightProfile, partial?.productionMetrics);
+  const detectedSpots = new Set(report.spotPlates);
+  const configuredSpots = new Set(report.settings.inks.filter(ink => ink.kind === 'spot').map(ink => ink.name));
+  const formats = new Map<string, { trimMm: [number, number]; bleedMm: number; pages: number[] }>();
+  report.pages.forEach((page, index) => {
+    const key = JSON.stringify([page.trimMm, page.bleedMm]);
+    const entry = formats.get(key) ?? { trimMm: [...page.trimMm] as [number, number], bleedMm: page.bleedMm, pages: [] };
+    entry.pages.push(index + 1);
+    formats.set(key, entry);
+  });
+  return {
+    structural: report.structuralChecks === 'passed',
+    partialCount: partial ? Object.values(partial.checks).filter(status => status === 'passed').length : null,
+    independent,
+    observations: partial?.productionMetrics?.status ?? 'not-measured',
+    printerWarnings: checks.filter(check => check.status === 'warning').length,
+    printerUnmeasured: checks.filter(check => check.status === 'not-measured').length,
+    printerWithin: checks.filter(check => check.status === 'observed-within-limit').length,
+    configuredSpotsNotObserved: [...configuredSpots].filter(name => !detectedSpots.has(name)),
+    observedSpotsNotConfigured: [...detectedSpots].filter(name => !configuredSpots.has(name)),
+    formats: [...formats.values()],
+  } as const;
+}
+
+/** Compact page ranges, one-based report indices, not folio numbers. */
+export function formatPressPageRanges(pages: readonly number[]): string {
+  const ranges: string[] = [];
+  let start: number | undefined, end: number | undefined;
+  for (const page of pages) {
+    if (start === undefined) { start = end = page; continue; }
+    if (page === end! + 1) { end = page; continue; }
+    ranges.push(start === end ? String(start) : start + '–' + end);
+    start = end = page;
+  }
+  if (start !== undefined) ranges.push(start === end ? String(start) : start + '–' + end);
+  return ranges.join(', ');
+}

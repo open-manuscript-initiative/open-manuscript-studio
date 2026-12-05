@@ -2,16 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { publicationPageNavigationCopy } from '../i18n/publicationPageNavigation';
-import { publicationPageStyleLetter, type PublicationPageThumbnail } from '../model/publicationPageNavigation';
+import { publicationPageStyleLetter, publicationThumbnailSpread, type PublicationPageThumbnail } from '../model/publicationPageNavigation';
 import './PublicationPageNavigator.css';
 
-export function PublicationPageNavigator({ pages, styles, selected, help, onSelect, onInsert, onDelete, onMove }: {
+export function PublicationPageNavigator({ pages, styles, selected, help, onSelect, onInsert, onDelete, onMove, facingPages = false, onApplyStyle }: {
+  facingPages?: boolean; onApplyStyle?: (index: number, styleId: string) => boolean;
   pages: PublicationPageThumbnail[]; styles: { id: string; name: string }[]; selected: number; help: 'frame' | 'body';
   onSelect: (index: number) => void; onInsert: (index: number, side: 'before' | 'after', styleId: string) => void;
   onDelete: (index: number) => void; onMove: (from: number, to: number) => void;
 }) {
   const { locale } = useTranslation(), copy = publicationPageNavigationCopy(locale);
   const [newStyle, setNewStyle] = useState('');
+  const [applyError, setApplyError] = useState(false);
+  const [applyStyle, setApplyStyle] = useState('');
+  const styleCopy = locale.startsWith('hu') ? ['Kijelölt oldal stílusa', 'Stílus alkalmazása a kijelölt oldalra', 'Az oldalstílus nem alkalmazható.'] : locale.startsWith('de') ? ['Stil der ausgewählten Seite', 'Stil auf ausgewählte Seite anwenden', 'Seitenstil konnte nicht angewendet werden.'] : ['Selected page style', 'Apply style to selected page', 'Could not apply page style.'];
   const dragId = useRef<string | null>(null);
   const dragTargetId = useRef<string | null>(null);
   const dragCompleted = useRef(false);
@@ -49,18 +53,20 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
   }, [pageIds, supportsViewportObservation]);
   const page = pages[selected] ?? pages[0];
   const selectedStyle = styles.some((style) => style.id === newStyle) ? newStyle : page?.styleId ?? styles[0]?.id ?? '';
+  const namedStyles = styles.filter(item => item.id !== 'default');
+  const chosenStyle = namedStyles.some(item => item.id === applyStyle) ? applyStyle : namedStyles[0]?.id ?? '';
   return <details className="publication-page-navigator" open>
     <summary>{copy.title} ({pages.length})</summary>
     <p>{help === 'frame' ? copy.frameHelp : copy.bodyHelp}</p>
-    <div className="publication-page-thumbnails" role="group" aria-label={copy.title} ref={navigatorRef}>
+    <div className={`publication-page-thumbnails${facingPages ? ' publication-page-thumbnails--spreads' : ''}`} role="group" aria-label={copy.title} ref={navigatorRef}>
       {pages.map((item, index) => {
         const styleIndex = styleIndexes.get(item.styleId) ?? 0;
         const name = styles[styleIndex]?.name ?? copy.defaultStyle;
         const renderArtwork = !supportsViewportObservation || selected === index || index < 4 || visibleArtwork.has(item.id);
         return <button type="button" key={item.id} className="publication-page-thumbnail" data-thumbnail-page={index} data-thumbnail-id={item.id}
-          data-thumbnail-style={item.styleId} data-thumbnail-artwork={String(renderArtwork)} aria-current={selected === index ? 'page' : undefined}
+          data-thumbnail-style={item.styleId} data-thumbnail-spread={publicationThumbnailSpread(index, facingPages)} data-thumbnail-artwork={String(renderArtwork)} aria-current={selected === index ? 'page' : undefined}
           aria-label={`${copy.page} ${item.number}: ${name}${item.label ? ` — ${item.label}` : ''}`}
-          draggable={item.canMoveUp || item.canMoveDown} onClick={() => onSelect(index)}
+          draggable={item.canMoveUp || item.canMoveDown} onClick={() => { setApplyError(false); onSelect(index); }}
           onDragStart={(event) => {
             dragId.current = item.id;
             dragTargetId.current = null;
@@ -121,6 +127,11 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
       })}
     </div>
     <div className="publication-page-style-legend" aria-label={copy.styles}>{styles.map((style, index) => <span key={style.id}><strong>{publicationPageStyleLetter(index)}</strong> {style.name}</span>)}</div>
+    {onApplyStyle && namedStyles.length > 0 ? <div className="publication-thumbnail-style-action">
+      <label>{styleCopy[0]}<select value={chosenStyle} onChange={event => { setApplyStyle(event.target.value); setApplyError(false); }}>{namedStyles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <button type="button" disabled={!page || !chosenStyle || page.styleId === chosenStyle} onClick={() => setApplyError(!onApplyStyle(selected, chosenStyle))}>{styleCopy[1]}</button>
+      {applyError ? <small role="alert">{styleCopy[2]}</small> : null}
+    </div> : null}
     <div className="publication-page-navigation-actions">
       <label>{copy.insertStyle}<select value={selectedStyle} onChange={(event) => setNewStyle(event.target.value)}>{styles.map((style, index) => <option key={style.id} value={style.id}>{publicationPageStyleLetter(index)} — {style.name}</option>)}</select></label>
       <button type="button" aria-label={copy.before} title={copy.before} disabled={!page?.canInsert} onClick={() => onInsert(selected, 'before', selectedStyle)}><Plus size={15} aria-hidden="true" /><ArrowUp size={15} aria-hidden="true" /><span className="publication-page-action-text">{copy.before}</span></button>

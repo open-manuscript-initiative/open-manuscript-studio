@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { frameColorInventory, frameInkColorPatch, matchingFrameInk } from '../src/model/publicationFrameColors.ts';
+import { defaultPrintProductionSettings, validatePrintProductionSettings, cmykScreenPreview, type PrintInk } from '../src/model/printProduction.ts';
+import { regularFramePolygon, scalePublicationFrame, rotatePublicationFrame, mirrorFrameOutline } from '../src/model/publicationFrameTransforms.ts';
 import {
-  createFrameLayout, DEFAULT_FRAME_STYLE, FRAME_LAYOUT_EXTENSION, flowFrameStories, frameLineIntervals,
+  createFrameLayout, duplicateFrameStyle, frameStyleUsage, replaceAndRemoveFrameStyle, DEFAULT_FRAME_STYLE, FRAME_LAYOUT_EXTENSION, flowFrameStories, frameLineIntervals,
   frameStyle, frameDisplayText, getFrameLayout, linkFrames, RECTANGLE_POINTS, removeFrame, reorderFrameLayer, unlinkFrames, validateFrameLayout,
   type PublicationFrame, type PublicationFrameLayout,
 } from '../src/model/publicationFrames.ts';
@@ -285,4 +288,95 @@ test('frame image DPI follows contain geometry, nonuniform scaling and conservat
   assert.equal(collectFrameImageIssues(layout,measured,200,new Set(['source']),copy)[0]?.code,'image-unmeasured');
   assert.equal(collectFrameImageIssues(layout,new Map([['source',{status:'missing'}]]),null,new Set(),copy)[0]?.code,'image-source-missing');
   assert.equal(collectFrameImageIssues(layout,new Map([['source',{status:'vector'}]]),200,new Set(),copy).length,0);
+});
+
+
+test('object style duplication and replacement preserve frame appearance, content and identity', () => {
+  const original = linkFrames(fixture(), 'a', 'b');
+  const layout = duplicateFrameStyle(original, 'frame-style-default', 'alternate', 'Alternate');
+  layout.styles[1]!.properties.color = '#aabbcc';
+  layout.styles[1]!.properties.fontSizePt = 12;
+  layout.frames[1]!.overrides = { color: '#112233' };
+  const before = structuredClone(layout);
+  assert.deepEqual([...frameStyleUsage(layout)], [['frame-style-default', 2], ['alternate', 0]]);
+  const next = replaceAndRemoveFrameStyle(layout, 'frame-style-default', 'alternate');
+  assert.equal(next.styles.length, 1);
+  assert.deepEqual(next.frames.map(frame => frameStyle(next, frame)), before.frames.map(frame => frameStyle(before, frame)));
+  assert.deepEqual(next.stories, before.stories);
+  assert.deepEqual(next.frames.map(({ styleId: _style, overrides: _overrides, ...frame }) => frame), before.frames.map(({ styleId: _style, overrides: _overrides, ...frame }) => frame));
+  assert.deepEqual(layout, before);
+  validateFrameLayout(next);
+  const manuscript = createVersionedTestManuscript();
+  manuscript.extensions = { [FRAME_LAYOUT_EXTENSION]: next };
+  assert.deepEqual(getFrameLayout(parseOmiJson(serializeOmiJson(manuscript)))?.frames.map(frame => frame.styleId), ['alternate', 'alternate']);
+  assert.throws(() => duplicateFrameStyle(layout, 'missing', 'x', 'X'));
+  assert.throws(() => duplicateFrameStyle(layout, 'alternate', 'alternate', 'Duplicate ID'));
+  assert.throws(() => replaceAndRemoveFrameStyle(layout, 'alternate', 'alternate'));
+  layout.styles[1]!.properties.hyphenation = true;
+  assert.throws(() => replaceAndRemoveFrameStyle(layout, 'frame-style-default', 'alternate'));
+});
+
+
+test('DTP-09 scaling preserves the selected rotated anchor and frame identity', () => {
+  const layout = fixture();
+  const original = { ...layout.frames[0]!, rotation: 37 };
+  function point(f: PublicationFrame, coefficient: number) {
+    const radians = f.rotation * Math.PI / 180;
+    return [
+      f.xMm + f.widthMm / 2 + coefficient * (f.widthMm * Math.cos(radians) - f.heightMm * Math.sin(radians)),
+      f.yMm + f.heightMm / 2 + coefficient * (f.widthMm * Math.sin(radians) + f.heightMm * Math.cos(radians)),
+    ];
+  }
+  for (const [anchor, coefficient] of [['top-left', -0.5], ['center', 0], ['bottom-right', 0.5]] as const) {
+    const scaled = { ...original, ...scalePublicationFrame(original, 1.5, anchor) };
+    point(original, coefficient).forEach((value, i) => assert.ok(Math.abs(value - point(scaled, coefficient)[i]!) < 1e-9));
+    assert.equal(scaled.widthMm, original.widthMm * 1.5);
+    assert.equal(scaled.heightMm, original.heightMm * 1.5);
+    assert.equal(scaled.storyId, original.storyId);
+    assert.deepEqual(scaled.points, original.points);
+    validateFrameLayout({ ...layout, frames: [scaled, layout.frames[1]!] });
+  }
+  for (const factor of [0, -1, NaN, Infinity, 1000]) assert.throws(() => scalePublicationFrame(original, factor, 'center'));
+  assert.equal(rotatePublicationFrame({ ...original, rotation: 0 }, -90).rotation, 270);
+  assert.equal(rotatePublicationFrame({ ...original, rotation: 270 }, 90).rotation, 0);
+});
+
+test('DTP-09 regular polygon and outline mirroring use the existing export geometry', () => {
+  for (const sides of [3, 5, 6, 8, 128]) {
+    const points = regularFramePolygon(sides);
+    assert.equal(points.length, sides);
+    assert.ok(points.every(p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100));
+    const layout = fixture();
+    const original = { ...layout.frames[0]!, shape: 'polygon' as const, points };
+    const mirrored = { ...original, points: mirrorFrameOutline(original, 'horizontal') };
+    const restored = mirrorFrameOutline(mirrored, 'horizontal');
+    restored.forEach((p, i) => assert.ok(Math.abs(p.x - points[i]!.x) < 1e-9 && p.y === points[i]!.y));
+    const next = { ...layout, frames: [mirrored, layout.frames[1]!] };
+    validateFrameLayout(next);
+    assert.deepEqual(next.stories, layout.stories);
+  }
+  for (const sides of [2, 129, 3.5, NaN]) assert.throws(() => regularFramePolygon(sides));
+});
+
+
+test('DTP-10 ink swatches assign exact source RGB and inventory effective frame properties', () => {
+  const ink: PrintInk = { name: 'Journal ink', kind: 'spot', sourceRgb: '#123ABC', cmyk: [0, 100, 50, 0], overprint: true };
+  const settings = { ...defaultPrintProductionSettings(), inks: [ink] };
+  validatePrintProductionSettings(settings);
+  assert.equal(matchingFrameInk('#123abc', settings.inks), ink);
+  assert.notEqual(cmykScreenPreview(ink.cmyk), ink.sourceRgb.toLowerCase());
+  assert.equal(matchingFrameInk(cmykScreenPreview(ink.cmyk), settings.inks), undefined);
+  assert.deepEqual(frameInkColorPatch('fill', ink), { fill: '#123abc' });
+  assert.throws(() => frameInkColorPatch('stroke', { ...ink, sourceRgb: 'red' }));
+  const layout = fixture();
+  layout.styles[0]!.properties.fill = ink.sourceRgb;
+  layout.frames[1]!.overrides = { fill: '#ffffff', stroke: '#123abc' };
+  const before = structuredClone(layout);
+  const inventory = frameColorInventory(layout, settings.inks);
+  assert.deepEqual(inventory.find(entry => entry.rgb === '#123abc'), { rgb: '#123abc', color: 0, fill: 1, stroke: 1, ink });
+  assert.equal(inventory.find(entry => entry.rgb === '#ffffff')?.fill, 1);
+  assert.equal(inventory.reduce((sum, entry) => sum + entry.color + entry.fill + entry.stroke, 0), layout.frames.length * 3);
+  assert.deepEqual(layout, before);
+  validateFrameLayout(layout);
+  assert.equal(frameColorInventory(layout, []).find(entry => entry.rgb === '#123abc')?.ink, undefined);
 });

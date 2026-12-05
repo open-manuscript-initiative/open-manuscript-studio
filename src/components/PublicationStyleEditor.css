@@ -1656,8 +1656,8 @@
   line-height: 0;
 }
 
-/* Synchronous pagination reads use natural flow. This flag lives outside
-   ProseMirror's DOM and is removed before the browser can paint a frame. */
+/* Pagination reads natural flow across measurement chunks. This flag lives
+   outside ProseMirror's DOM and is removed on completion or cancellation. */
 .publication-document-content[data-publication-measuring] {
   --omi-spread-projection: 0;
 }
@@ -2495,3 +2495,399 @@
 .publication-layout-checker [data-layout-severity="error"] { border-inline-start: 3px solid #b43e3e; padding-inline-start: .35rem; }
 .publication-layout-checker [data-layout-severity="warning"] { border-inline-start: 3px solid #b27919; padding-inline-start: .35rem; }
 .publication-layout-checker [data-layout-severity="info"] { border-inline-start: 3px solid #557a9b; padding-inline-start: .35rem; }
+
+
+/* DTP-02: disclosure groups share the existing publication ribbon actions.
+   Keep the compact horizontal ribbon and the wide vertical rail responsive. */
+.publication-tool-group,
+.publication-tool-group-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .15rem;
+}
+.publication-tool-group-actions[hidden] {
+  display: none;
+}
+.publication-tool-group {
+  padding-inline-end: .3rem;
+  border-inline-end: 1px solid var(--omi-border, #cbd5e1);
+}
+.publication-tool-group-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: .1rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: .2rem;
+  border: 1px solid var(--omi-border, #cbd5e1);
+  border-radius: .35rem;
+  background: var(--omi-surface, #fff);
+  color: inherit;
+  cursor: pointer;
+}
+.publication-tool-group-toggle:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+@media (min-width: 1151px) {
+  .publication-tool-group,
+  .publication-tool-group-actions {
+    flex-direction: column;
+    width: 100%;
+  }
+  .publication-tool-group {
+    padding-inline-end: 0;
+    padding-block-end: .25rem;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--omi-border, #cbd5e1);
+  }
+  .publication-tool-group-toggle {
+    width: 2.75rem;
+  }
+}
+
+
+/* DTP-03: on wide screens the same panel subtree occupies its own right
+   grid track. On smaller screens the existing ribbon overlay is retained. */
+.publication-workspace-dock {
+  display: contents;
+}
+.publication-workspace-dock[hidden] {
+  display: none;
+}
+@media (min-width: 1151px) {
+  .publication-style-editor-shell--with-ribbon {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open {
+    grid-template-columns: 3.5rem minmax(0, 1fr) min(var(--omi-publication-panel-width, 260px), 43vw);
+  }
+  .publication-style-editor-shell--with-ribbon > .publication-style-ribbon {
+    display: contents;
+  }
+  .publication-style-editor-shell--with-ribbon .publication-style-ribbon-row {
+    grid-column: 1;
+    grid-row: 1;
+    background: var(--omi-surface, #f8fafc);
+    border-inline-end: 1px solid var(--omi-border, #cbd5e1);
+    min-width: 0;
+  }
+  .publication-style-editor-shell--with-ribbon > .publication-style-editor-main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .publication-style-editor-shell--with-ribbon .publication-workspace-dock:not([hidden]) {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+    min-height: 0;
+    padding-left: .45rem;
+    background: var(--omi-surface, #fff);
+    border-left: 1px solid var(--omi-border, #cbd5e1);
+    overflow: hidden;
+  }
+  .publication-workspace-dock > .publication-style-ribbon-panel {
+    flex: 1 1 auto;
+    border-left: 0;
+    min-height: 0;
+    box-sizing: border-box;
+  }
+  .publication-workspace-dock > .publication-style-side-resizer {
+    inset: 0 auto 0 0;
+  }
+}
+@media print {
+  .publication-style-editor-shell--with-ribbon > .publication-style-ribbon {
+    display: none;
+  }
+}
+
+
+/* DTP-04: compact selection-bound formatting above the three-region workspace. */
+.publication-context-formatting {
+  flex: 0 0 auto;
+  min-width: 0;
+  position: relative;
+  color: var(--omi-editor-text, #334155);
+  background: var(--omi-editor-surface, var(--omi-surface, #fff));
+  border-block: 1px solid var(--omi-border, #cbd5e1);
+}
+.publication-context-formatting-row,
+.publication-context-formatting-modes,
+.publication-formatting-quick,
+.publication-formatting-quick .omi-rich-text-command-grid,
+.publication-formatting-quick .omi-direct-format-fields {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+}
+.publication-context-formatting-row {
+  min-width: 0;
+  min-height: 2.4rem;
+  padding: .2rem .35rem;
+}
+.publication-context-formatting-modes {
+  flex: 0 0 auto;
+  padding-inline-end: .3rem;
+  border-inline-end: 1px solid var(--omi-border, #cbd5e1);
+}
+.publication-context-formatting-scroll {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.publication-formatting-quick {
+  width: max-content;
+  min-height: 2.1rem;
+}
+.publication-formatting-quick .omi-direct-format-fields {
+  flex: 0 0 auto;
+}
+.publication-formatting-quick .omi-direct-format-field,
+.publication-formatting-quick .omi-direct-format-field label {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: .2rem;
+  white-space: nowrap;
+}
+.publication-formatting-quick .omi-direct-format-field label span {
+  font-size: .68rem;
+}
+.publication-formatting-quick input,
+.publication-formatting-quick select {
+  max-width: 7rem;
+  min-width: 0;
+  width: 4.5rem;
+  font: inherit;
+  color: inherit;
+  background: var(--omi-editor-surface, #fff);
+  border: 1px solid var(--omi-border, #cbd5e1);
+  border-radius: .25rem;
+  min-height: 1.65rem;
+}
+.publication-formatting-quick input[type="text"],
+.publication-formatting-quick input[type="text"] + select {
+  width: 7rem;
+}
+.publication-context-formatting-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 1.85rem;
+  min-height: 1.85rem;
+  padding: .2rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--omi-border, #cbd5e1);
+  border-radius: .3rem;
+}
+.publication-context-formatting-row button[aria-pressed="true"] {
+  background: var(--omi-editor-accent-soft, #e0f0ef);
+  color: var(--omi-editor-accent, #286e68);
+}
+.publication-context-formatting-row button:focus-visible {
+  outline: 2px solid var(--omi-editor-accent, #286e68);
+  outline-offset: -2px;
+}
+.publication-context-formatting-row button:disabled {
+  opacity: .5;
+}
+.publication-context-formatting-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: .75rem;
+}
+.publication-context-formatting-details {
+  position: absolute;
+  z-index: 100;
+  inset-block-start: 100%;
+  inset-inline-end: .35rem;
+  max-width: calc(100% - .7rem);
+  border: 1px solid var(--omi-border, #cbd5e1);
+  background: var(--omi-editor-surface, #fff);
+  border-radius: .35rem;
+  box-shadow: 0 .4rem 1rem #0002;
+}
+.publication-context-formatting-details > .omi-direct-formatting {
+  width: min(30rem, calc(100vw - 3rem));
+  max-width: 100%;
+  max-height: 40dvh;
+  overflow: auto;
+}
+@media print {
+  .publication-context-formatting { display: none; }
+}
+
+
+/* DTP-05: physical editing overlays, never part of export styles or content. */
+.publication-document-grid-aid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.publication-document-grid-aid--document {
+  background-image: linear-gradient(to right, #527e9c35 1px, transparent 1px),
+    linear-gradient(to bottom, #527e9c35 1px, transparent 1px);
+}
+.publication-document-grid-aid--baseline {
+  background-image: linear-gradient(to bottom, #288d8160 1px, transparent 1px);
+}
+.publication-document-vertical-ruler {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1.65rem;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  color: #475569;
+  background-image: linear-gradient(to bottom, #64748b 1px, transparent 1px);
+  background-repeat: repeat-y;
+  border-inline-end: 1px solid #94a3b8;
+  background-color: #edf2f7e6;
+  font: 9px/1 system-ui, sans-serif;
+}
+.publication-document-vertical-ruler > span {
+  position: absolute;
+  right: 3px;
+  margin-top: 2px;
+}
+@media print {
+  .publication-document-grid-aid,
+  .publication-document-vertical-ruler { display: none !important; }
+}
+
+
+/* DTP-06: align facing-page thumbnail rows to the same recto-first
+   convention as the printed sheets. A missing first verso is empty space. */
+@media (min-width: 1151px) {
+  .publication-style-ribbon-panel--thumbnails .publication-page-thumbnails--spreads {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+  }
+  .publication-style-ribbon-panel--thumbnails .publication-page-thumbnails--spreads .publication-page-thumbnail {
+    min-width: 0;
+    width: 100%;
+  }
+  .publication-style-ribbon-panel--thumbnails .publication-page-thumbnails--spreads .publication-page-thumbnail:first-child {
+    grid-column: 2;
+  }
+}
+.publication-thumbnail-style-action {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  margin-block: .4rem;
+  min-width: 0;
+  font-size: .75rem;
+}
+.publication-thumbnail-style-action label {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  min-width: 0;
+}
+.publication-thumbnail-style-action select,
+.publication-thumbnail-style-action button {
+  max-width: 100%;
+  min-width: 0;
+}
+
+
+/* DTP-11: Unicode character selection is an editor-only popover. */
+.publication-special-characters {
+  width: min(28rem, calc(100vw - 3rem));
+  max-width: 100%;
+  max-height: 48dvh;
+  overflow: auto;
+  padding: .5rem;
+  box-sizing: border-box;
+}
+.publication-special-characters fieldset { min-width: 0; margin: .25rem 0; padding: .3rem; border: 1px solid var(--omi-border,#cbd5e1); }
+.publication-special-characters legend { font-size: .75rem; }
+.publication-character-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(3.1rem,1fr)); gap: .2rem; }
+.publication-character-grid button { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 2.8rem; font-size: 1.15rem; color: inherit; background: transparent; border: 1px solid var(--omi-border,#cbd5e1); border-radius: .25rem; }
+.publication-character-grid button small { font: .6rem system-ui; }
+.publication-character-grid button:focus-visible { outline: 2px solid var(--omi-editor-accent,#286e68); }
+.publication-character-custom { display: flex; flex-wrap: wrap; align-items: end; gap: .35rem; padding-block: .35rem; }
+.publication-character-custom label { display: flex; flex-direction: column; gap: .2rem; font-size: .75rem; }
+.publication-character-custom input { width: 8rem; color: inherit; background: transparent; border: 1px solid var(--omi-border,#cbd5e1); padding: .3rem; }
+
+
+/* DTP-12: read-only resource index, scoped to the publication dock. */
+.publication-resources-panel { display: grid; gap: .4rem; min-width: 0; }
+.publication-resource-tabs { display: flex; flex-wrap: wrap; gap: .25rem; }
+.publication-resources-panel button { border: 1px solid var(--omi-border,#cbd5e1); border-radius: .25rem; background: transparent; color: inherit; padding: .3rem; font: inherit; cursor: pointer; }
+.publication-resources-panel button[aria-pressed=true] { border-color: var(--omi-editor-accent,#286e68); background: var(--omi-editor-accent-soft,#e0f0ef); }
+.publication-resources-panel label { display: grid; gap: .2rem; }
+.publication-resources-panel input { min-width: 0; max-width: 100%; }
+.publication-resources-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.publication-resources-panel li { display: grid; gap: .25rem; overflow-wrap: anywhere; border-block-end: 1px solid var(--omi-border,#cbd5e1); padding-block: .35rem; }
+.publication-resource-location { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; padding: .2rem 0; }
+
+
+/* DTP-14: alternative dock position; keep the tool rail and document mounted. */
+@media (min-width: 1151px) {
+  .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open[data-workspace-dock-side="left"] {
+    grid-template-columns: 3.5rem min(var(--omi-publication-panel-width, 260px), 43vw) minmax(0, 1fr);
+  }
+  .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open[data-workspace-dock-side="left"] > .publication-style-editor-main {
+    grid-column: 3;
+  }
+  .publication-style-editor-shell--with-ribbon[data-workspace-dock-side="left"] .publication-workspace-dock:not([hidden]) {
+    grid-column: 2;
+    padding-left: 0;
+    padding-right: .45rem;
+    border-left: 0;
+    border-right: 1px solid var(--omi-border,#cbd5e1);
+  }
+  .publication-style-editor-shell--with-ribbon[data-workspace-dock-side="left"] .publication-workspace-dock > .publication-style-side-resizer {
+    inset: 0 0 0 auto;
+  }
+}
+.publication-workspace-settings { display: grid; gap: .45rem; min-width: 0; }
+.publication-workspace-settings h4 { margin: .3rem 0 0; }
+.publication-workspace-settings label { display: grid; gap: .2rem; }
+.publication-workspace-settings select { min-width: 0; max-width: 100%; }
+.publication-workspace-order { display: grid; gap: .2rem; list-style: none; padding: 0; margin: .25rem 0; }
+.publication-workspace-order li { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: .2rem; padding: .2rem; border: 1px solid var(--omi-border,#cbd5e1); border-radius: .25rem; overflow-wrap: anywhere; }
+.publication-workspace-grip { display: flex; cursor: grab; }
+.publication-workspace-grip:active { cursor: grabbing; }
+.publication-workspace-order button { display: inline-flex; align-items: center; justify-content: center; padding: .2rem; background: transparent; color: inherit; border: 1px solid var(--omi-border,#cbd5e1); border-radius: .2rem; }
+.publication-workspace-order button:disabled { opacity: .4; }
+
+
+/* DTP-16: disclosure menus share the toolbar command registry. */
+.publication-command-menu { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: .15rem; min-width: 0; position: relative; z-index: 95; padding: .2rem .35rem; background: var(--omi-editor-surface,var(--omi-surface,#fff)); color: var(--omi-editor-text,inherit); border-block-end: 1px solid var(--omi-border,#cbd5e1); }
+.publication-command-group { position: relative; }
+.publication-command-menu button { font: inherit; font-size: .78rem; color: inherit; background: transparent; border: 1px solid transparent; border-radius: .2rem; cursor: pointer; }
+.publication-command-category { display: inline-flex; gap: .25rem; align-items: center; padding: .3rem .4rem; }
+.publication-command-category[aria-expanded=true], .publication-command-menu button:hover:not(:disabled) { background: var(--omi-editor-accent-soft,#e0f0ef); color: var(--omi-editor-text,#233d40); }
+.publication-command-menu button:focus-visible { outline: 2px solid var(--omi-editor-accent,#286e68); outline-offset: -2px; }
+.publication-command-list { position: absolute; inset-block-start: 100%; inset-inline-start: 0; display: grid; min-width: 12rem; width: max-content; max-width: min(18rem, 80vw); max-height: 45vh; overflow-y: auto; padding: .25rem; background: var(--omi-editor-surface,var(--omi-surface,#fff)); color: var(--omi-editor-text,inherit); border: 1px solid var(--omi-border,#cbd5e1); border-radius: .3rem; box-shadow: 0 .25rem .75rem #0002; }
+.publication-command-group:nth-last-child(-n+2) .publication-command-list { inset-inline-start: auto; inset-inline-end: 0; }
+.publication-command-list button { text-align: start; white-space: normal; padding: .4rem .5rem; }
+.publication-command-list button[aria-pressed=true] { border-color: var(--omi-editor-accent,#286e68); }
+.publication-command-list button:disabled { opacity: .5; cursor: default; }
+@media print { .publication-command-menu { display: none !important; } }
+
+
+/* DTP-17: keep command shortcuts legible in the shared menu and dock. */
+.publication-command-list button { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.publication-command-list kbd { font: .67rem system-ui, sans-serif; white-space: nowrap; opacity: .8; }
+.publication-shortcut-settings { display: grid; gap: .45rem; min-width: 0; border-block-start: 1px solid var(--omi-border,#cbd5e1); margin-block-start: .65rem; padding-block-start: .65rem; }
+.publication-shortcut-settings h4, .publication-shortcut-settings p { margin: 0; }
+.publication-shortcut-settings label { display: grid; gap: .2rem; }
+.publication-shortcut-settings select { min-width: 0; max-width: 100%; }

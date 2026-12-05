@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { assignPublicationShortcut, DEFAULT_PUBLICATION_SHORTCUTS, matchPublicationShortcut, normalizePublicationShortcuts, readPublicationShortcuts, savePublicationShortcuts, publicationShortcutIds, PUBLICATION_SHORTCUTS_KEY } from '../src/components/publicationShortcuts.ts';
+import { createPublicationCommandRegistry, executePublicationCommand, publicationCommandDefinitions, publicationCommandAvailable, publicationCommandCategories } from '../src/components/publicationCommands.ts';
+import { type PublicationToolId, activePublicationArrangement, defaultPublicationWorkspacePreferences, moveWorkspaceItem, normalizePublicationArrangement, publicationToolGroups, publicationTools, publicationWorkspacePresets, readPublicationWorkspacePreferences, savePublicationWorkspacePreferences, PUBLICATION_ARRANGEMENT_KEY, PUBLICATION_DOCK_WIDTH, PUBLICATION_WORKSPACE_STORAGE_KEY, normalizePublicationDockWidth, publicationPanelIds, publicationPanelAvailable, publicationWorkspaceRegions, readPublicationDockWidth, savePublicationDockWidth } from '../src/components/publicationWorkspaceLayout.ts';
+import { collectPublicationResources } from '../src/model/publicationResources.ts';
+import { createTestManuscript } from './testManuscriptFixture.ts';
+import { createAssetMetadata } from '../src/model/assets.ts';
+import { createImageBlock } from '../src/model/visualBlocks.ts';
+import { createPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/model/publicationMatter.ts';
+import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
+import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
 
 import { coalescePublicationTextLines, paginatePublicationBlocks, createIncrementalPublicationPaginator, type PublicationFlowBlock } from '../src/components/publicationPageLayout.ts';
@@ -1000,8 +1010,223 @@ test('medium-long publications use worker pagination and retain measured plain-t
   const canvas = readFileSync(new URL('../src/components/PublicationDocumentCanvas.tsx', import.meta.url), 'utf8');
   assert.match(canvas, /const LARGE_PUBLICATION_DOCUMENT_NODE_COUNT = 256;/);
   assert.match(canvas, /worker\?\.available && measuredBlocks\.length > LARGE_PUBLICATION_DOCUMENT_NODE_COUNT/);
-  assert.ok(canvas.includes('if (uniformProjectionWidth && target === measuredEditor'));
+  // Top-level reparenting is harmless only when the exact measured DOM
+  // nodes remain in the same order, regardless of page-master widths.
+  assert.ok(canvas.includes("if (target === measuredEditor && record.type === 'childList'"));
+  assert.ok(canvas.includes('changedNodes.every(node => node instanceof HTMLElement && measuredFlowSet.has(node))'));
+  assert.ok(canvas.includes('next.length === measuredFlowElements.length && next.every((item, index) => item.element === measuredFlowElements[index])'));
+  assert.ok(canvas.includes('if (sameFlow) continue;'));
+  // Inline plain-text geometry retains the stricter uniform-width guard.
+  assert.ok(canvas.includes('pagination.preparedScale === scale'));
+  assert.ok(canvas.includes('projectionMatchesScale ? pagination.flowBreaks : EMPTY_PUBLICATION_FLOW_BREAKS'));
   assert.ok(canvas.includes('if (uniformProjectionWidth && block && content.contains(block)'));
   assert.ok(canvas.includes("span.omi-publication-flow-break, img.ProseMirror-separator"));
   assert.ok(canvas.includes('textCharacterTop(range, textNode, middle)'));
+});
+
+
+test('DTP-01 workspace preferences are bounded, versioned and independent of the manuscript', () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+  assert.equal(readPublicationDockWidth(storage), PUBLICATION_DOCK_WIDTH.default);
+  savePublicationDockWidth(412.4, storage);
+  assert.equal(readPublicationDockWidth(storage), 412);
+  assert.deepEqual(JSON.parse(values.get(PUBLICATION_WORKSPACE_STORAGE_KEY)!), { version: 1, dockWidth: 412 });
+  for (const [value, expected] of [[-1, 194], [9999, 680], [NaN, 260], [Infinity, 260], ['300', 260]] as const) {
+    assert.equal(normalizePublicationDockWidth(value), expected);
+  }
+  for (const invalid of ['broken', 'null', '[]', '{"version":2,"dockWidth":400}', '{"version":1,"dockWidth":"300"}']) {
+    values.set(PUBLICATION_WORKSPACE_STORAGE_KEY, invalid);
+    assert.equal(readPublicationDockWidth(storage), PUBLICATION_DOCK_WIDTH.default);
+  }
+  const unavailable = { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('denied'); } };
+  assert.equal(readPublicationDockWidth(unavailable), PUBLICATION_DOCK_WIDTH.default);
+  assert.doesNotThrow(() => savePublicationDockWidth(400, unavailable));
+});
+
+test('DTP-01 workspace regions and panel identities preserve the compact export boundary', () => {
+  assert.equal(new Set(publicationPanelIds).size, publicationPanelIds.length);
+  assert.equal(new Set(Object.values(publicationWorkspaceRegions)).size, 5);
+  assert.deepEqual(publicationPanelIds.filter(panel => publicationPanelAvailable(panel, true)), ['export']);
+  assert.ok(publicationPanelIds.every(panel => publicationPanelAvailable(panel, false)));
+  assert.match(styleEditor, /useState\(\(\) => readPublicationDockWidth\(\)\)/);
+  assert.match(styleEditor, /savePublicationDockWidth\(sidebarWidth\)/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.shell/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.controls/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.canvas/);
+  assert.match(styleEditor, /publicationWorkspaceRegions\.inspector/);
+});
+
+test('DTP-03 places settings in a distinct right dock while preserving compact export', () => {
+  assert.match(styleEditor, /publicationWorkspaceRegions\.dock/);
+  assert.match(styleEditor, /right - event\.clientX/);
+  assert.match(editorStyles, /\.publication-workspace-dock\[hidden\]\s*\{\s*display: none/);
+  assert.match(editorStyles, /\.publication-workspace-dock:not\(\[hidden\]\)[\s\S]*grid-column: 3/);
+  assert.match(editorStyles, /publication-style-editor-shell--compact-export \.publication-style-ribbon-panel--export/);
+});
+
+test('DTP-05 grid preferences are optional and physically bounded', () => {
+  assert.equal(DEFAULT_PUBLICATION_VIEW_OPTIONS.showBaselineGrid, false);
+  assert.equal(DEFAULT_PUBLICATION_VIEW_OPTIONS.showDocumentGrid, false);
+  assert.equal(DEFAULT_PUBLICATION_VIEW_OPTIONS.showVerticalRuler, false);
+  assert.equal(normalizeGridSpacing(NaN, 12, 4, 72), 12);
+  assert.equal(normalizeGridSpacing('8', 5, 1, 50), 5);
+  assert.equal(normalizeGridSpacing(0, 12, 4, 72), 4);
+  assert.equal(normalizeGridSpacing(100, 5, 1, 50), 50);
+  assert.equal(normalizeGridSpacing(7.5, 5, 1, 50), 7.5);
+  assert.match(documentCanvas, /gridOptions\.baselineGridPt \* PIXELS_PER_POINT \* scale/);
+  assert.match(documentCanvas, /gridOptions\.documentGridMm \* PIXELS_PER_MM \* scale/);
+  assert.match(documentCanvas, /!previewOnly && !presentation && showRuler && gridOptions\?\.showVerticalRuler/);
+  assert.match(editorStyles, /@media print \{\s*\.publication-document-grid-aid,\s*\.publication-document-vertical-ruler \{ display: none !important; \}/);
+});
+
+
+test('DTP-11 validates Unicode scalar input and curated typography characters', () => {
+  for (const [input, expected] of [['U+2014', '—'], ['202f', '\u202f'], ['1F600', '😀'], ['003C', '<'], ['03A9', 'Ω'], ['00a0', '\u00a0']]) {
+    assert.equal(publicationUnicodeCharacter(input!), expected);
+  }
+  for (const input of ['', 'U+', '110000', 'D800', 'DFFF', '0000', '000A', '202E', '200B', 'E000', 'FFFF', '2028', '<script>', '0x2014']) {
+    assert.equal(publicationUnicodeCharacter(input), undefined);
+  }
+  const codes = publicationCharacterGroups.flatMap(group => [...group.codes] as number[]);
+  assert.equal(new Set(codes).size, codes.length);
+  for (const code of codes) assert.equal(publicationUnicodeCharacter(publicationCodePointLabel(code)), String.fromCodePoint(code));
+});
+
+
+test('DTP-12 resource inventory finds nested and disabled matter assets and stored links without mutation', async () => {
+  const manuscript = createTestManuscript();
+  const asset = await createAssetMetadata(new Uint8Array([1, 2, 3]), { id: 'asset-one', fileName: 'figure.png', mediaType: 'image/png' });
+  const unused = { ...asset, id: 'unused' };
+  manuscript.assets = [asset, unused];
+  const linkedText = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'Example', marks: [{ type: 'omiLink', attrs: { href: 'https://example.org/' } }] },
+  ] }] });
+  manuscript.sections[0]!.blocks[0]!.content = linkedText;
+  manuscript.sections[0]!.children = [{ id: 'nested', title: 'Nested', blocks: [
+    createImageBlock({ assetId: asset.id, src: '', alt: 'Figure', mediaType: 'image/png' }, 'image-one'),
+    createImageBlock({ assetId: 'missing', src: '', alt: 'Missing', mediaType: 'image/png' }, 'image-missing'),
+    { id: 'linked', type: 'paragraph', content: linkedText },
+  ] }];
+  const matter = createPublicationMatter(manuscript);
+  matter.pages[0]!.image = { assetId: asset.id, alt: 'Cover', fit: 'contain' };
+  manuscript.extensions = { [PUBLICATION_MATTER_EXTENSION]: matter };
+  const before = structuredClone(manuscript);
+  const inventory = collectPublicationResources(manuscript);
+  assert.equal(inventory.assets.find(item => item.id === asset.id)?.locations.length, 2);
+  assert.equal(inventory.assets.find(item => item.id === 'unused')?.locations.length, 0);
+  assert.equal(inventory.assets.find(item => item.id === 'missing')?.asset, undefined);
+  assert.equal(inventory.visuals.length, 2);
+  assert.equal(inventory.links.length, 1);
+  assert.equal(inventory.links[0]?.locations.length, 2);
+  assert.deepEqual(manuscript, before);
+  assert.equal(publicationPanelAvailable('resources', true), false);
+});
+
+
+test('DTP-14 presets preserve every stable tool identity and a separate custom layout', () => {
+  const values = new Map<string,string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  const initial = defaultPublicationWorkspacePreferences();
+  assert.deepEqual(readPublicationWorkspacePreferences(storage), initial);
+  for (const preset of publicationWorkspacePresets) {
+    const arrangement = activePublicationArrangement({ ...initial, preset });
+    assert.deepEqual([...arrangement.groupOrder].sort(), [...publicationToolGroups].sort());
+    for (const group of publicationToolGroups) assert.deepEqual([...arrangement.toolOrder[group]].sort(), [...publicationTools[group]].sort());
+  }
+  assert.equal(activePublicationArrangement({ ...initial, preset: 'press' }).groupOrder[0], 'delivery');
+  assert.equal(activePublicationArrangement({ ...initial, preset: 'graphics' }).toolOrder.layout[0], 'frames');
+  const custom = normalizePublicationArrangement({ groupOrder: ['delivery', 'invalid', 'delivery'], toolOrder: { text: ['typography', 'invalid', 'typography'] }, dockSide: 'left' });
+  assert.equal(custom.groupOrder[0], 'delivery');
+  assert.equal(custom.toolOrder.text[0], 'typography');
+  assert.equal(custom.dockSide, 'left');
+  const prefs = { preset: 'custom' as const, custom };
+  savePublicationWorkspacePreferences(prefs, storage);
+  assert.deepEqual(readPublicationWorkspacePreferences(storage), prefs);
+  assert.equal(activePublicationArrangement({ ...prefs, preset: 'layout' }).dockSide, 'right');
+  assert.deepEqual(activePublicationArrangement(prefs), custom);
+  assert.deepEqual(moveWorkspaceItem(['a', 'b', 'c'], 'c', 'a'), ['c', 'a', 'b']);
+  assert.deepEqual(moveWorkspaceItem(['a', 'b', 'c'], 'a', 'c'), ['b', 'c', 'a']);
+  assert.deepEqual(moveWorkspaceItem(['a', 'b'], 'x', 'a'), ['a', 'b']);
+  values.set(PUBLICATION_ARRANGEMENT_KEY, '{"version":99}');
+  assert.deepEqual(readPublicationWorkspacePreferences(storage), initial);
+  const unavailable = { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('denied'); } };
+  assert.deepEqual(readPublicationWorkspacePreferences(unavailable), initial);
+  assert.doesNotThrow(() => savePublicationWorkspacePreferences(prefs, unavailable));
+  assert.equal(publicationPanelAvailable('workspace', true), false);
+});
+
+
+test('DTP-15 workspace-only changes retain stable canvas props and fixed-scale measurement boundaries', () => {
+  assert.match(documentCanvas, /export const PublicationDocumentCanvas = memo\(function PublicationDocumentCanvas/);
+  assert.match(styleEditor, /const canvasDisplayOptions = useMemo/);
+  assert.match(styleEditor, /displayOptions=\{canvasDisplayOptions\}/);
+  assert.match(styleEditor, /const onDisplayOptionChange = useCallback/);
+  assert.match(styleEditor, /const changeDocumentViewMode = useCallback/);
+  assert.match(documentCanvas, /if \(!active \|\| viewMode !== 'print' \|\| zoom !== 'fit'\) return;/);
+  assert.match(documentCanvas, /content\.dataset\.publicationLayoutPasses = String\(\+\+layoutPassCount\.current\)/);
+  assert.match(documentCanvas, /content\.dataset\.publicationLayoutCommits = String\(\+\+layoutCommitCount\.current\)/);
+  assert.match(documentCanvas, /headerSectionById\.get/);
+  assert.match(documentCanvas, /insertedPageByIndex\.get\(index\)/);
+});
+
+
+test('DTP-16 command registry covers every tool and rejects unavailable actions', () => {
+  const ids = Object.keys(publicationCommandDefinitions) as PublicationToolId[];
+  assert.deepEqual([...ids].sort(), Object.values(publicationTools).flat().sort());
+  assert.equal(new Set(Object.values(publicationCommandDefinitions).map(definition => definition.category)).size, publicationCommandCategories.length);
+  const names = Object.fromEntries(ids.map(id => [id, id])) as Record<PublicationToolId, string>;
+  const executed: PublicationToolId[] = [];
+  const handlers = Object.fromEntries(ids.map(id => [id, () => { executed.push(id); }])) as Record<PublicationToolId, () => void>;
+  const context = { viewMode: 'print' as const, previewOnly: false, presentation: false, matterToolsOpen: false };
+  const registry = createPublicationCommandRegistry(context, names, handlers, { ruler: true });
+  assert.equal(registry.ruler.active, true);
+  for (const id of ids) assert.equal(executePublicationCommand(registry, id), true);
+  assert.deepEqual(executed, ids);
+  executed.length = 0;
+  const compact = createPublicationCommandRegistry({ ...context, previewOnly: true }, names, handlers);
+  for (const id of ids) assert.equal(executePublicationCommand(compact, id), id === 'export');
+  assert.deepEqual(executed, ['export']);
+  for (const id of ids) {
+    assert.equal(publicationCommandAvailable(id, { ...context, presentation: true }), false);
+    assert.equal(publicationCommandAvailable(id, { ...context, matterToolsOpen: true }), false);
+  }
+  for (const id of ['pageStyles', 'thumbnails', 'page', 'margins', 'proofing'] as const) {
+    assert.equal(publicationCommandAvailable(id, { ...context, viewMode: 'html' }), false);
+  }
+  assert.equal(publicationCommandAvailable('export', { ...context, viewMode: 'html' }), true);
+});
+
+
+test('DTP-17 shortcut assignment rejects conflicts, invalid keys and unsafe event contexts', () => {
+  const initial = { ...DEFAULT_PUBLICATION_SHORTCUTS };
+  assert.deepEqual(assignPublicationShortcut(initial, 'resources', 'KeyP'), { ok: false, conflict: 'thumbnails' });
+  assert.deepEqual(assignPublicationShortcut(initial, 'resources', 'Enter'), { ok: false });
+  const result = assignPublicationShortcut(initial, 'resources', 'KeyR');
+  assert.equal(result.ok, true);
+  if (!result.ok) throw new Error('Expected assignment');
+  assert.equal(initial.thumbnails, 'KeyP');
+  const event = { ctrlKey: true, altKey: true, shiftKey: true, metaKey: false, code: 'KeyR',
+    repeat: false, isComposing: false, defaultPrevented: false, getModifierState: (_key: string) => false };
+  assert.equal(matchPublicationShortcut(result.bindings, event), 'resources');
+  for (const patch of [{ ctrlKey: false }, { altKey: false }, { shiftKey: false }, { metaKey: true },
+    { repeat: true }, { isComposing: true }, { defaultPrevented: true }, { code: 'Enter' }, { getModifierState: () => true }]) {
+    assert.equal(matchPublicationShortcut(result.bindings, { ...event, ...patch }), undefined);
+  }
+  assert.equal(publicationShortcutIds.some(id => ['save', 'reset', 'ojs'].includes(id)), false);
+  assert.deepEqual(normalizePublicationShortcuts({ styles: 'KeyA', resources: 'KeyA', ruler: 'Enter', unknown: 'KeyB' }), { styles: 'KeyA' });
+  const removed = assignPublicationShortcut(result.bindings, 'resources', '');
+  assert.equal(removed.ok && removed.bindings.resources, undefined);
+  const values = new Map<string,string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  assert.deepEqual(readPublicationShortcuts(storage), initial);
+  savePublicationShortcuts(result.bindings, storage);
+  assert.deepEqual(readPublicationShortcuts(storage), result.bindings);
+  savePublicationShortcuts({}, storage);
+  assert.deepEqual(readPublicationShortcuts(storage), {});
+  values.set(PUBLICATION_SHORTCUTS_KEY, '{"version":99}');
+  assert.deepEqual(readPublicationShortcuts(storage), initial);
 });
