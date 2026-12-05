@@ -76,7 +76,7 @@ for (const width of [1440, 393]) {
     await expect(page.locator('.omi-volume-front-matter-workspace').getByRole('tab', { name: 'Covers and title pages', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
     const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-    await menu.getByRole('group', { name: 'Publishing', exact: true }).getByRole('button', { name: 'Publication editor', exact: true }).click();
+    await menu.getByRole('group', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Publication editor', exact: true }).click();
     const editor = menu.locator('.publication-style-editor');
     const canvas = editor.locator('.publication-document-canvas');
     await canvas.evaluate((element) => element.setAttribute('data-workspace-identity', 'retained'));

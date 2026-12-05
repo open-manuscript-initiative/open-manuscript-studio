@@ -174,7 +174,12 @@ test('workspace presets and custom ordering update the live rail and dock', asyn
   await groups.locator('[data-workspace-item="text"] .publication-workspace-grip').dragTo(groups.locator('[data-workspace-item="delivery"]'));
   await expect(rail.locator('[data-publication-tool-group]').first()).toHaveAttribute('data-publication-tool-group', 'text');
   await expect(canvas).toHaveAttribute('data-workspace-test', 'retained');
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('omi.publication.arrangement.v1') ?? '{}').custom?.groupOrder?.[0])).toBe('text');
+  await expect.poll(() => page.evaluate(async () => {
+    const { publicationPreferenceStorage } = await import('/src/workspace/publicationPreferenceStorage.ts');
+    const { getCurrentUser, useAuthStore } = await import('/src/store/authStore.ts');
+    const user = getCurrentUser(useAuthStore.getState())!;
+    return JSON.parse(publicationPreferenceStorage(user.id).getItem('omi.publication.arrangement.v1') ?? '{}').custom?.groupOrder?.[0];
+  })).toBe('text');
   await panel.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('layout');
   await expect(editor.locator('[data-workspace-dock-side]')).toHaveAttribute('data-workspace-dock-side', 'right');
   await panel.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('custom');
