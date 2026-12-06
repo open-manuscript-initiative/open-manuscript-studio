@@ -1,3 +1,4 @@
+import { getDocumentStructureProfile } from '../model/documentProfile';
 import { createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
@@ -199,8 +200,16 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const sharedState = useSharedStudySurfaceState();
   // Choose only an owner already mounted when this canvas opens. A legacy
   // canvas must not switch owners after the user has started editing it.
-  const [sharedOwners] = useState(() => previewOnly || !sharedSurface ? null
-    : selectSharedPublicationOwners(useStudioStore.getState().manuscript, sharedSurface.store.getState().owners));
+  const [sharedOwners] = useState(() => {
+    if (previewOnly || !sharedSurface) return null;
+    // Explicit, session-scoped alternative for native cross-contribution
+    // selection and history in print. Never switch ownership mid-edit.
+    try {
+      if (window.sessionStorage.getItem('omi.experimental.singleVolumePrintEditor') === 'true'
+        && getDocumentStructureProfile(useStudioStore.getState().manuscript).kind === 'volume') return null;
+    } catch { /* Storage restrictions retain the normal shared-owner path. */ }
+    return selectSharedPublicationOwners(useStudioStore.getState().manuscript, sharedSurface.store.getState().owners);
+  });
   useLayoutEffect(() => previewOnly ? undefined : registerPublicationEditor(), [previewOnly]);
   const canvasId = `publication-canvas-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const manuscript = useStudioStore((state) => state.manuscript);

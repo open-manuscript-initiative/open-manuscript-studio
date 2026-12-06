@@ -329,3 +329,42 @@ test('experimental volume preview blocks native clipboard mutations and restores
   await expect(a).toHaveText('Paragraph 0 LOCAL');
   await expect(b).toHaveText('Paragraph 1');
 });
+
+test('opt-in single print editor formats across contributions with native undo and redo', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('omi.experimental.singleVolumePrintEditor', 'true'));
+  await prepare(page);
+  await open(page);
+  const canvas = page.locator('.publication-document-canvas');
+  await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
+  const editor = canvas.locator('.omi-continuous-tiptap-editor');
+  await expect(editor).toHaveCount(1);
+  const a = editor.locator('> p[data-block-id="volume-body-0"]');
+  const b = editor.locator('> p[data-block-id="volume-body-1"]');
+  await expect(a).toHaveText('Paragraph 0');
+  await expect(b).toHaveText('Paragraph 1');
+  // Select exact text endpoints using the actual single native editor.
+  await editor.evaluate(element => {
+    const editor = (element as HTMLElement & { editor: Editor }).editor;
+    const positions: number[] = [];
+    editor.state.doc.forEach((node, pos) => {
+      if (node.attrs.omiBlockId === 'volume-body-0') positions[0] = pos + 1;
+      if (node.attrs.omiBlockId === 'volume-body-1') positions[1] = pos + node.nodeSize - 1;
+    });
+    if (positions.length !== 2 || positions.some(pos => !Number.isInteger(pos))) throw new Error('Missing contribution endpoints');
+    editor.commands.focus();
+    editor.commands.setTextSelection({ from: positions[0]!, to: positions[1]! });
+  });
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.press(modifier + '+b');
+  await expect(a.locator('strong')).toHaveText('Paragraph 0');
+  await expect(b.locator('strong')).toHaveText('Paragraph 1');
+  await page.keyboard.press(modifier + '+z');
+  await expect(a.locator('strong')).toHaveCount(0);
+  await expect(b.locator('strong')).toHaveCount(0);
+  await page.keyboard.press(modifier + '+Shift+z');
+  await expect(a.locator('strong')).toHaveText('Paragraph 0');
+  await expect(b.locator('strong')).toHaveText('Paragraph 1');
+  await close(page);
+  await expect(page.locator('.omi-study-editor[data-study-id="volume-0"] p[data-block-id="volume-body-0"] strong')).toHaveText('Paragraph 0');
+  await expect(page.locator('.omi-study-editor[data-study-id="volume-1"] p[data-block-id="volume-body-1"] strong')).toHaveText('Paragraph 1');
+});
