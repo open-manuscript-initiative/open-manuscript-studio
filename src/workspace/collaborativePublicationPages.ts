@@ -62,7 +62,7 @@ export function createCollaborativePageOverlay(
 ) {
   const baseline = structuredClone(collection);
   const usable = () => isCurrent(binding) && validated(baseline);
-  const project = (): PublicationPageStyleCollection | null => {
+  const readCandidate = (): PublicationPageStyleCollection | null => {
     if (!usable()) return null;
     const next = structuredClone(baseline);
     if (!binding.document.share.has(rootName)) return next;
@@ -75,11 +75,32 @@ export function createCollaborativePageOverlay(
         const master = byId.get(pair[0]);
         if (!master || !apply(master, pair[1] as CollaborativePageProperty, value)) return null;
       }
-      return validated(next) ? next : null;
+      return next;
     } catch { return null; }
+  };
+  const project = (): PublicationPageStyleCollection | null => {
+    const next = readCandidate();
+    return next && validated(next) ? next : null;
   };
   return {
     project,
+    /** Repair an otherwise well-formed but geometrically invalid merge.
+     * Validate the entire candidate before committing a coordinated patch.
+     * Malformed remote entries still require separate administrative recovery. */
+    repair(masterId: string, patch: Readonly<Partial<Record<CollaborativePageProperty, Scalar>>>): boolean {
+      const next = readCandidate();
+      if (!next || validated(next)) return false;
+      const master = next.styles.find(item => item.id === masterId);
+      const entries = Object.entries(patch);
+      if (!master || !entries.length || entries.some(([key, value]) => !allowed.has(key)
+        || !apply(master, key as CollaborativePageProperty, value)) || !validated(next)
+        || !isCurrent(binding)) return false;
+      binding.document.transact(() => {
+        const map = binding.document.getMap<Scalar>(rootName);
+        for (const [key, value] of entries) map.set(JSON.stringify([masterId, key]), value);
+      }, 'omi-publication-page-overlay');
+      return true;
+    },
     set(masterId: string, key: CollaborativePageProperty, value: Scalar): boolean {
       if (!allowed.has(key)) return false;
       const next = project();
