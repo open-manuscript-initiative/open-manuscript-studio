@@ -85,6 +85,10 @@ export function createCollaborativePageOverlay(
   };
   return {
     project,
+    readConflict(): PublicationPageStyleCollection | null {
+      const candidate = readCandidate();
+      return candidate && !validated(candidate) ? candidate : null;
+    },
     /** Repair an otherwise well-formed but geometrically invalid merge.
      * Validate the entire candidate before committing a coordinated patch.
      * Malformed remote entries still require separate administrative recovery. */
