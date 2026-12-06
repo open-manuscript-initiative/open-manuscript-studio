@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blocksVolumeClipboardMutation, isVolumeLocalFormattingControl, blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
+import { invalidatesVolumePreviewTransaction, blocksVolumeClipboardMutation, isVolumeLocalFormattingControl, blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
 
 test('highlight replaces its own ranges and clears on invalid input', () => {
   const registry = new Map<string, unknown>();
@@ -67,4 +67,9 @@ test('native clipboard mutation cannot bypass read-only volume preview through a
   }
   assert.equal(blocksVolumeClipboardMutation({ type: 'copy', cancelable: true }, true, true), false);
   assert.equal(blocksVolumeClipboardMutation({ type: 'paste', cancelable: false }, true, true), false);
+});
+
+test('metadata and native selection transactions retain the logical document preview', () => {
+  assert.equal(invalidatesVolumePreviewTransaction({ docChanged: false }), false);
+  assert.equal(invalidatesVolumePreviewTransaction({ docChanged: true }), true);
 });

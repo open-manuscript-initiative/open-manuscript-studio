@@ -1,3 +1,4 @@
+import type { Transaction } from '@tiptap/pm/state';
 import { useVolumeFormattingPreview, clearVolumeFormattingPreview } from './volumeFormattingPreviewStore';
 import type { SharedStudyOwner, SharedStudySurface } from '../workspace/sharedStudySurface';
 import type { WorkspaceDocumentIdentity } from '../workspace/documentSession';
@@ -58,6 +59,10 @@ export function isVolumeLocalFormattingControl(target: EventTarget | null): bool
   const element = target as Element | null;
   return Boolean(element && typeof element.closest === 'function'
     && element.closest('[data-editor-formatting-controls], .omi-rich-text-toolbar'));
+}
+
+export function invalidatesVolumePreviewTransaction(transaction: Pick<Transaction, 'docChanged'>): boolean {
+  return transaction.docChanged;
 }
 
 /** Context-menu clipboard actions do not necessarily emit a keyboard event. */
@@ -151,7 +156,8 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     if (isVolumeCopyShortcut(event) || ['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) return;
     const currentSelection = surface.readVolumeSelection(readManuscript(), identity);
     const active = document.activeElement;
-    if (currentSelection && active && views().some(owner => owner.view.dom.contains(active))
+    if (currentSelection && views().some(owner => (active && owner.view.dom.contains(active))
+      || (event.target instanceof Node && owner.view.dom.contains(event.target as Node)))
       && blocksVolumePreviewKey(event)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -169,8 +175,9 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     const anchor = { rootSectionId: owner.rootSectionId, position: owner.view.state.selection.anchor };
     const next = extendVolumeSelectionByStudy(owners, anchor, previous, direction, select);
     if (!next) clear();
-    // Only explicit preview shortcuts inside a fully eligible editor are consumed.
+    // Prevent native ProseMirror key handlers from also moving the caret.
     event.preventDefault();
+    event.stopImmediatePropagation();
   };
   const clipboardMutation = (event: Event) => {
     const active = document.activeElement;
@@ -195,7 +202,12 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   };
   const unsubscribe = surface.store.subscribe(cancel);
   const editors = new Set<SharedStudyOwner>();
-  const onTransaction = () => cancel();
+  const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+    // Focus/selection/plugin metadata transactions may follow the shortcut.
+    // They do not invalidate exact document snapshots. User navigation is
+    // handled separately by key and pointer capture.
+    if (invalidatesVolumePreviewTransaction(transaction)) cancel();
+  };
   const sync = () => {
     const current = new Set(surface.store.getState().owners.values());
     for (const owner of editors) if (!current.has(owner)) { owner.editor.off('transaction', onTransaction); editors.delete(owner); }
