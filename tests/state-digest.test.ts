@@ -216,3 +216,37 @@ test('publication baseline bytes bind canonical state to document and revision',
   bytes.fill(0);
   assert.equal(loaded.readState().title, state.title);
 });
+
+test('publication authority response rejects mismatched identity, expiry and malformed bytes', async () => {
+  const { encodePublicationBaseline } = await import('../src/workspace/collaborativePublicationBaselineBytes.ts');
+  const { decodePublicationAuthority } = await import('../src/services/publicationAuthorityApi.ts');
+  const manuscript = createVersionedTestManuscript();
+  const bytes = encodePublicationBaseline(extractManuscriptState(manuscript), manuscript.headRevisionId);
+  const now = 100000;
+  const authority = {
+    manuscriptId: manuscript.id, accountId: 'account-a',
+    schema: 'omi:collaborative-publication:1', revisionId: manuscript.headRevisionId,
+    baselineDigest: sha256HexSync(bytes), studyRoots: ['section-one'], expiresAt: now + 60000,
+  };
+  const payload = { authority, baselineBase64: Buffer.from(bytes).toString('base64') };
+  const decode = (value: unknown) => decodePublicationAuthority(value, manuscript.id, 'account-a', now);
+  const loaded = decode(payload);
+  assert.ok(loaded);
+  assert.deepEqual(loaded.readAuthority(), authority);
+  assert.deepEqual(loaded.readBytes(), bytes);
+  loaded.readBytes().fill(0);
+  assert.deepEqual(loaded.readBytes(), bytes);
+  for (const change of [
+    { accountId: 'other' }, { manuscriptId: 'other' }, { revisionId: 'other' },
+    { expiresAt: now }, { expiresAt: Infinity }, { expiresAt: '160000' },
+    { schema: 'unknown' }, { baselineDigest: 'a'.repeat(64) },
+    { studyRoots: ['other'] }, { studyRoots: ['section-one', 'section-one'] },
+    { studyRoots: [null] },
+  ]) assert.equal(decode({ ...payload, authority: { ...authority, ...change } }), null);
+  for (const baselineBase64 of ['', '!!!', payload.baselineBase64 + '\n', 'A'.repeat(11184813)]) {
+    assert.equal(decode({ ...payload, baselineBase64 }), null);
+  }
+  assert.equal(decode(null), null);
+  assert.equal(decode({ authority: null }), null);
+  assert.equal(decodePublicationAuthority(payload, manuscript.id, 'account-a', NaN), null);
+});
