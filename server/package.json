@@ -6,7 +6,8 @@
   "description": "Backend API for Open Manuscript Studio.",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "npm run prisma:generate:all && tsc -p tsconfig.json",
+    "build": "npm run prisma:generate:all && tsc -p tsconfig.json && npm run build:publication-validator",
+    "build:publication-validator": "cd .. && npm run schemas:generate && npx --no-install vite build --config vite.publication-validator.config.ts",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "integration:add": "tsx src/cli/addIntegration.ts",
