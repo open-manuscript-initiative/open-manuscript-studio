@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { verifyDeclaredRevisionDigest } from './publicationRevisionDigest.js';
 import { readPublicationContainer } from './publicationContainerReader.js';
 
 const manifestPath = 'META-INF/manifest.json';
@@ -62,6 +63,7 @@ export function readPublicationRevisionSource(
   const ids = new Set<string>();
   const revisions = history.revisionHistory.revisions;
   let previous: string | null = null;
+  let missingDigests = 0;
   for (const revision of revisions) {
     if (!object(revision) || typeof revision.id !== 'string' || !revision.id
       || revision.id.length > 256 || revision.id.trim() !== revision.id
@@ -73,6 +75,9 @@ export function readPublicationRevisionSource(
       || !object(revision.snapshot)
       || revision.snapshot.manuscriptId !== documentId || !object(revision.snapshot.state)
       || revision.snapshot.state.id !== documentId) return fail();
+    const status = verifyDeclaredRevisionDigest(revision.snapshot.state, revision.stateDigest);
+    if (status === 'invalid') return fail();
+    if (status === 'missing') missingDigests++;
     ids.add(revision.id);
     previous = revision.id;
   }
@@ -80,5 +85,5 @@ export function readPublicationRevisionSource(
   if (!object(head) || head.id !== revisionId || !object(head.snapshot)
     || !object(head.snapshot.state)) return fail();
   return { documentId, revisionId, packageDigest: persistedDigest,
-    portableState: state, committedState: head.snapshot.state, declaredStateDigest: head.stateDigest };
+    portableState: state, committedState: head.snapshot.state, declaredStateDigest: head.stateDigest, missingDigests };
 }
