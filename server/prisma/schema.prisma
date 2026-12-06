@@ -292,6 +292,7 @@ model CollaborativeDocument {
   connectionTickets CollaborationConnectionTicket[]
   messages CollaborationMessage[]
   package CollaborativeDocumentPackage?
+  publicationBaseline CollaborativePublicationBaseline?
 
   @@index([ownerUserId, updatedAt])
   @@map("collaborative_documents")
@@ -975,4 +976,22 @@ model EditorialProductionFile {
   production   EditorialProduction @relation(fields: [productionId], references: [id], onDelete: Cascade)
   @@index([productionId, kind, createdAt])
   @@map("editorial_production_files")
+}
+
+
+/// Detached publication state; never loaded by the legacy collaboration transport.
+model CollaborativePublicationBaseline {
+  documentId String @id @map("document_id") @db.VarChar(128)
+  schemaVersion String @map("schema_version") @db.VarChar(64)
+  revisionId String @map("revision_id") @db.VarChar(256)
+  baselineBytes Bytes @map("baseline_bytes") @db.ByteA
+  baselineDigest String @map("baseline_digest") @db.VarChar(64)
+  studyRoots String[] @map("study_roots")
+  state Bytes @db.ByteA
+  stateVersion Int @default(0) @map("state_version")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  document CollaborativeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@map("collaborative_publication_baselines")
 }
