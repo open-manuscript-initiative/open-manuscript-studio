@@ -1,0 +1,25 @@
+# UWS-22/1 — Collaboration ownership audit
+
+Baseline: 32e574f73a5fe87ac212f4952927bda1eda33a79 (merged UWS-21).
+
+## Observed implementation
+
+- `src/editor/collaborationDocument.ts`: one Y.Doc seeded with one XML fragment per study root; the ProseMirror schema carries OMI rich text, structure and reference anchors.
+- `ContinuousManuscriptEditor.tsx`: Hocuspocus session, document-scoped ticket refresh, study-fragment binding, local OMI projection and separate package publishing.
+- `BlockEditor.tsx`: collaboration and caret extensions; StarterKit native history disabled for collaboration. The previous incoming-content effects could replay OMI snapshots into a bound editor.
+- `sharedStudySurface.ts` and `documentSession.ts`: local shared owners and history leases only; collaborative DTP remains explicitly blocked. AppLayout's routing and server access probe must remain intact.
+- Server collaborationServer, collaborationTicketService, collaborationPolicy and collaborationStateStore: document-level authorization, read-only transport, periodic reauthorization and PostgreSQL snapshots; single-node deployment per ADR-024.
+
+## First ownership boundary
+
+Mount a distinct BlockEditor when the Y.Doc identity changes, ensuring its extension set and refs match the selected owner. Do not replay incoming OMI snapshots into a bound collaborative editor in either resume or passive reconciliation effects. Preserve local-mode synchronization and native local history. This does not grant editing authority or activate collaborative DTP.
+
+## Remaining verification and implementation
+
+1. Bind the session to account/tab/manuscript identity, readiness and actual authorization; avoid local fallback writes during reconnect and ticket errors. Audit initial synchronization before enabling editing, and ensure viewer UI follows server permissions.
+2. Establish projection completeness for unmounted study fragments and remote changes; distinguish Yjs content from package metadata, references and revision checkpoints. Avoid stale package publication.
+3. Reuse the same verified collaborative owner for presentation transitions, not a second local DTP editor. Preserve Yjs undo and awareness; no native multi-editor grouped undo for CRDT sessions.
+4. Define and test document/study/role action authorization on the server before finer scopes. Existing document-wide membership is not study-level isolation.
+5. Exercise two-client synchronization, stale sessions, revocation, offline recovery, semantic note/table/citation integrity and print projection under actual transport.
+
+No protocol, database, or permission migration in this change. No claim that existing production collaboration passes a real two-client Studio test. Demo tests are not equivalent to that evidence.

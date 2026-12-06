@@ -204,6 +204,7 @@ function StudyEditor({
         </details>
       ) : null}
       <BlockEditor
+        key={collaboration ? `collaboration:${collaboration.document.guid}` : `local:${manuscriptId}`}
         shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration}
         sharedStudyRootSectionId={documentWide ? undefined : study.rootSectionId}
         blockId={documentBlockId}
