@@ -520,3 +520,23 @@ test('fixed pagination reuses an aligned suffix after zero-height insertion and 
   const edited = blocks.map((block, index) => index === 90 ? { ...block, lines: [{ top: 0, height: 30, textOffset: 0 }] } : block);
   assert.deepEqual(paginator.paginate(edited, 100, 20), paginatePublicationBlocks(edited, 100, 20));
 });
+
+test('reducing pagination cache budget retains snapshots that still fit', () => {
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 300 }, (_, i) => ({
+    top: i * 20, height: 20, noteIds: i === 10 ? ['n'] : [],
+  }));
+  const notes = { heights: new Map([['n', 120]]), lineHeight: 5, separatorHeight: 5 };
+  for (const footnotes of [undefined, notes]) {
+    const paginator = createIncrementalPublicationPaginator();
+    const first = paginator.paginate(blocks, 100, 20, footnotes);
+    paginator.setBudget(4 * 1024 * 1024);
+    assert.strictEqual(paginator.paginate(blocks, 100, 20, footnotes), first);
+    paginator.setBudget(1024);
+    const cold = paginator.paginate(blocks, 100, 20, footnotes);
+    assert.notStrictEqual(cold, first);
+    assert.deepEqual(cold, first);
+    paginator.setBudget(4 * 1024 * 1024);
+    const warm = paginator.paginate(blocks, 100, 20, footnotes);
+    assert.strictEqual(paginator.paginate(blocks, 100, 20, footnotes), warm);
+  }
+});

@@ -331,11 +331,12 @@ export function createIncrementalPublicationPaginator() {
   let previous: FixedLayoutSnapshot | undefined;
   let complex: ComplexLayoutSnapshot | undefined;
   let budgetBytes = 16 * 1024 * 1024;
-  const clear = () => { previous = undefined; complex = undefined; };
+  let retainedBytes = 0;
+  const clear = () => { previous = undefined; complex = undefined; retainedBytes = 0; };
   return {
     setBudget(bytes: number) {
       const next = Number.isFinite(bytes) ? Math.max(0, Math.floor(bytes)) : 0;
-      if (next < budgetBytes) clear();
+      if (next === 0 || retainedBytes > next) clear();
       budgetBytes = next;
     },
     paginate(
@@ -370,16 +371,20 @@ export function createIncrementalPublicationPaginator() {
         const metricsState = pageMetrics && canCache ? preparedMetrics?.snapshot() : undefined;
         const metricBytes = metricsState ? (metricsState.heights.length + metricsState.prefix.length + metricsState.cache.length) * 96
           + metricsState.insertionStyles.size * 128 : 0;
-        const fits = inputBytes + layoutBytes(layout) + metricBytes + (resume?.bytes ?? 0) <= budgetBytes;
+        const cost = inputBytes + layoutBytes(layout) + metricBytes + (resume?.bytes ?? 0);
+        const fits = cost <= budgetBytes;
         complex = canCache && fits ? { blocks, bodyHeight: usablePageHeight, pageOverhead,
           footnotes: footnotes ? { ...footnotes, heights: new Map(footnotes.heights) } : undefined,
           geometryKey: pageMetrics ? preparedMetrics?.key : undefined,
           metricsState, checkpoints: resume?.retain ?? [], layout } : undefined;
+        retainedBytes = complex ? cost : 0;
         return layout;
       }
-      complex = undefined;
+      if (complex) { complex = undefined; retainedBytes = 0; }
       return paginateFixedPublicationBlocks(blocks, usablePageHeight, pageOverhead, previous, (snapshot) => {
-        previous = inputBytes + layoutBytes(snapshot.layout) + snapshot.checkpoints.length * 64 <= budgetBytes ? snapshot : undefined;
+        const cost = inputBytes + layoutBytes(snapshot.layout) + snapshot.checkpoints.length * 64;
+        previous = cost <= budgetBytes ? snapshot : undefined;
+        retainedBytes = previous ? cost : 0;
       });
     },
     clear,
