@@ -1,0 +1,49 @@
+# UWS-22/1 — Collaboration ownership audit
+
+Baseline: 32e574f73a5fe87ac212f4952927bda1eda33a79 (merged UWS-21).
+
+## Observed implementation
+
+- `src/editor/collaborationDocument.ts`: one Y.Doc seeded with one XML fragment per study root; the ProseMirror schema carries OMI rich text, structure and reference anchors.
+- `ContinuousManuscriptEditor.tsx`: Hocuspocus session, document-scoped ticket refresh, study-fragment binding, local OMI projection and separate package publishing.
+- `BlockEditor.tsx`: collaboration and caret extensions; StarterKit native history disabled for collaboration. The previous incoming-content effects could replay OMI snapshots into a bound editor.
+- `sharedStudySurface.ts` and `documentSession.ts`: local shared owners and history leases only; collaborative DTP remains explicitly blocked. AppLayout's routing and server access probe must remain intact.
+- Server collaborationServer, collaborationTicketService, collaborationPolicy and collaborationStateStore: document-level authorization, read-only transport, periodic reauthorization and PostgreSQL snapshots; single-node deployment per ADR-024.
+
+## First ownership boundary
+
+Mount a distinct BlockEditor when the Y.Doc identity changes, ensuring its extension set and refs match the selected owner. Do not replay incoming OMI snapshots into a bound collaborative editor in either resume or passive reconciliation effects. Preserve local-mode synchronization and native local history. This does not grant editing authority or activate collaborative DTP.
+
+## Remaining verification and implementation
+
+1. Bind the session to account/tab/manuscript identity, readiness and actual authorization; avoid local fallback writes during reconnect and ticket errors. Audit initial synchronization before enabling editing, and ensure viewer UI follows server permissions.
+2. Establish projection completeness for unmounted study fragments and remote changes; distinguish Yjs content from package metadata, references and revision checkpoints. Avoid stale package publication.
+3. Reuse the same verified collaborative owner for presentation transitions, not a second local DTP editor. Preserve Yjs undo and awareness; no native multi-editor grouped undo for CRDT sessions.
+4. Define and test document/study/role action authorization on the server before finer scopes. Existing document-wide membership is not study-level isolation.
+5. Exercise two-client synchronization, stale sessions, revocation, offline recovery, semantic note/table/citation integrity and print projection under actual transport.
+
+No protocol, database, or permission migration in this change. No claim that existing production collaboration passes a real two-client Studio test. Demo tests are not equivalent to that evidence.
+
+## UWS-22/2d projection acceptance preflight
+
+All expected fragments must be present, with no unknown shared roots, duplicate section/block identities or invalid hierarchy. A document-wide study is an explicit profile. The prepared candidate is read-only and bound to the exact source section array and Y.Doc instance plus the full encoded update (including delete sets). It is not a permission grant or a scholarly revision. Acceptance must recheck the active account/tab, membership and pending working changes before a separately implemented commit. Full update comparison costs O(document size); benchmark before using this on each edit. No live write or automatic checkpoint is enabled by this step.
+
+## UWS-22/2e detached acceptance
+
+A candidate can be explicitly accepted once against the same account, tab, manuscript object and unchanged CRDT snapshot, with current synchronization and acceptance authority supplied by the session owner. Reject pending changes and track changes. The first adapter permits existing plain-paragraph content changes only; structural edits, rich marks, reference nodes and style changes are deferred. It returns a detached revision using existing block.content.set operations with no scholarly actor attribution; it does not dispatch a store write, checkpoint or server request. A future live adapter must verify authority and semantic reference integrity, and must publish the result atomically. No automatic acceptance or approval.
+
+## UWS-22/2f store publication boundary
+
+The explicit acceptance action reads current session evidence from the session owner, checks authenticated account and open document, rejects pending changes, and delegates to the single-use candidate inside one synchronous Zustand update. The committed manuscript replaces the old snapshot without staging another pending event or scheduling a checkpoint. Selection of the section is preserved; positional proofing selection is cleared. This action is not yet invoked by production UI: a verified session evidence provider, reference/annotation integrity and real two-client tests are prerequisites. It does not replace server authorization.
+
+## UWS-22/2g live evidence
+
+The live authoring session now exposes a readAcceptanceEvidence callback bound to its account, desktop tab, manuscript, provider authentication/sync and latest server-issued ticket role/expiry. Disconnect or authentication failure invalidates evidence; scope changes invalidate it before passive cleanup. Owner/editor-only is a conservative client prerequisite, not a new server approval permission. Mobile without desktop tab identity fails closed. The callback is not yet a production acceptance command. A fresh server authorization check at explicit acceptance and semantic annotation/reference checks remain necessary; the ticket does not prove absence of revocation between checks.
+
+## UWS-22/2h explicit command and positional integrity
+
+Reject changed blocks addressed by annotations, proofing history, print corrections, citations/clusters, cross-reference sources or targets, named anchors or source attributions. This is intentionally conservative, not a position-remapping implementation. The explicit application command prepares a candidate before a fresh access API call, requires owner/editor membership and revalidates the live session and candidate after the response. It only commits local scholarly state, not workflow approval or shared package publication. No UI trigger yet: existing collaborative onUpdate still stages local working changes and must be reconciled with explicit acceptance before enabling the command. Server membership checks are not a transactional revocation guarantee.
+
+## UWS-22/2i staged separation of revision paths
+
+An experimental sessionStorage switch `omi.experimental.explicitCollaborationAcceptance=true` selects a read-only synchronized editor path. In that path BlockEditor onUpdate bypasses both local projection callbacks and reference reconciliation; StudyEditor independently rejects legacy staging and the automatic shared-package publisher is skipped. Existing default sessions retain legacy behavior. This is a safe transitional preview, not a fully isolated document-wide read-only permission mode: independent metadata and structural controls are not yet coordinated. Do not enable for production editing until the explicit acceptance control, command guards and real transport tests are implemented. The source-contract regression checks the routing boundaries, not runtime synchronization.

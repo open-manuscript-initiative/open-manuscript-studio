@@ -137,6 +137,7 @@ interface BlockEditorProps {
   onProofingSelection?: (selection: ProofingSelection | null) => void;
   reportProofingSelectionOnlyWhenFocused?: boolean;
   collaboration?: {
+    explicitAcceptance?: boolean;
     fragment: Y.XmlFragment;
     provider: HocuspocusProvider;
     user: { name: string; color: string };
@@ -557,7 +558,7 @@ function BlockEditorComponent({
       },
     },
     onUpdate: ({ editor: currentEditor, transaction, appendedTransactions }) => {
-      if (suspendedRef.current) return;
+      if (suspendedRef.current || collaboration?.explicitAcceptance) return;
       const snapshot = continuous ? snapshotCache.current.snapshot(currentEditor.state.doc) : undefined;
       const serializedContent = snapshot?.serialized ?? JSON.stringify(currentEditor.getJSON());
       recentLocalContentRef.current.record(serializedContent);
@@ -743,7 +744,7 @@ function BlockEditorComponent({
   }, [effectiveEditable, editor, suspendExternalUpdates, publicationReaderActive]);
 
   useLayoutEffect(() => {
-    if (!editor || suspendExternalUpdates || !resumeSelectionRef.current) return;
+    if (!editor || collaboration || suspendExternalUpdates || !resumeSelectionRef.current) return;
     resumeSelectionRef.current = false;
     resumedContentRef.current = content;
     const incomingDocument = parseStoredContent(content);
@@ -751,10 +752,12 @@ function BlockEditorComponent({
     recentLocalContentRef.current.clear();
     const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
     if (transaction) editor.view.dispatch(transaction);
-  }, [content, editor, suspendExternalUpdates]);
+  }, [content, editor, suspendExternalUpdates, collaboration]);
 
   useEffect(() => {
-    if (!editor || suspendExternalUpdates) return;
+    // A bound Yjs fragment owns content. A derived OMI snapshot must never
+    // be replayed as a local CRDT transaction, even with emitUpdate disabled.
+    if (!editor || collaboration || suspendExternalUpdates) return;
     // Only resuming views need pre-paint synchronization; active updates stay passive.
     const resumedContent = resumedContentRef.current;
     resumedContentRef.current = null;
@@ -787,7 +790,7 @@ function BlockEditorComponent({
     }
 
     editor.commands.setContent(incomingDocument, { emitUpdate: false });
-  }, [content, editor, suspendExternalUpdates, reconcileLocalContinuousHistory]);
+  }, [content, editor, suspendExternalUpdates, reconcileLocalContinuousHistory, collaboration]);
 
   function closeSecondaryEditors(): void {
     setActiveNoteId(null);

@@ -1,6 +1,7 @@
 import { FileUp, Plus } from 'lucide-react';
 import {
   Fragment,
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -67,12 +68,20 @@ import {
   type ManuscriptStudy,
 } from '../model/sectionStructure';
 import { BlockEditor } from './BlockEditor';
+import { AuthoringWorkspaceContext } from '../workspace/authoringWorkspaceContext';
+import { readCollaborationAcceptanceEvidence } from '../editor/collaborationSessionEvidence';
+import type { CollaborationAcceptanceContext } from '../editor/collaborationAcceptance';
+import { isExplicitNonMembership } from '../workspace/publicationWorkspaceGate';
 import { useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { ContributorEditor } from './ContributorEditor';
 import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 
 interface CollaborationSession {
   document: Y.Doc;
+  scope: string;
+  explicitAcceptance: boolean;
+  readAcceptanceEvidence: () => Omit<CollaborationAcceptanceContext, 'manuscript' | 'pendingChangeSet'> | null;
+  editable: boolean;
   provider: HocuspocusProvider;
   user: { name: string; color: string };
 }
@@ -89,6 +98,7 @@ interface StudyEditorProps {
   contributorTitle: string;
   contributorDescription: string;
   collaboration?: CollaborationSession | null;
+  collaborationPending?: boolean;
 }
 
 interface ProgressiveStudyEditorProps extends StudyEditorProps {
@@ -109,6 +119,7 @@ function StudyEditor({
   contributorTitle,
   contributorDescription,
   collaboration,
+  collaborationPending = false,
   suspended = false,
 }: StudyEditorProps) {
   const manuscriptId = useStudioStore(state => state.manuscript.id);
@@ -139,6 +150,7 @@ function StudyEditor({
 
   const [projectionCache] = useState(() => createTextProjectionCache<JSONContent>());
   const updateDocument = useCallback((_documentId: string, content: string, snapshot?: JSONContent) => {
+    if (collaboration?.explicitAcceptance) return;
     let parsed: JSONContent;
     try {
       parsed = snapshot ?? JSON.parse(content) as JSONContent;
@@ -146,7 +158,9 @@ function StudyEditor({
       return;
     }
 
-    const currentSections = useStudioStore.getState().manuscript.sections;
+    const currentManuscript = useStudioStore.getState().manuscript;
+    if (currentManuscript.id !== manuscriptId || collaborationPending) return;
+    const currentSections = currentManuscript.sections;
     const currentStudy = documentWide
       ? { rootSectionId: study.rootSectionId, sections: currentSections }
       : partitionManuscriptStudies(currentSections).find(
@@ -159,6 +173,7 @@ function StudyEditor({
       currentStudy.sections,
       { textContentCache: snapshot ? projectionCache : undefined },
     );
+    if (sectionsShareIdentity(currentStudy.sections, projectedStudy)) return;
     // The store update below is synchronous. Remember the exact projected
     // section objects so the resulting React render can reuse Tiptap's own
     // serialized document instead of rebuilding and stringifying the complete
@@ -174,7 +189,7 @@ function StudyEditor({
           study.rootSectionId,
           projectedStudy,
         ));
-  }, [documentWide, study.rootSectionId, projectionCache]);
+  }, [documentWide, study.rootSectionId, projectionCache, manuscriptId, collaborationPending, collaboration]);
 
   const handleProofingSelection = useCallback(
     (selection: ProofingSelection | null) =>
@@ -204,13 +219,14 @@ function StudyEditor({
         </details>
       ) : null}
       <BlockEditor
-        shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration}
+        key={collaboration ? `collaboration:${collaboration.document.guid}` : `local:${manuscriptId}`}
+        shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration && !collaborationPending}
         sharedStudyRootSectionId={documentWide ? undefined : study.rootSectionId}
         blockId={documentBlockId}
         blockType="manuscript"
         content={serializedDocument}
         suspendExternalUpdates={suspendUpdates}
-        editable={projection?.editable ?? true}
+        editable={!collaborationPending && (collaboration?.editable ?? projection?.editable ?? true)}
         onUpdate={updateDocument}
         manuscriptLanguage={manuscriptLanguage}
         className="omi-continuous-document-editor"
@@ -218,6 +234,7 @@ function StudyEditor({
         proofingMode="editor"
         onProofingSelection={handleProofingSelection}
         collaboration={collaboration ? {
+          explicitAcceptance: collaboration.explicitAcceptance,
           fragment: collaboration.document.getXmlFragment(study.rootSectionId),
           provider: collaboration.provider,
           user: collaboration.user,
@@ -384,9 +401,20 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     [structure.kind, studies],
   );
   const [collaborationEnabled, setCollaborationEnabled] = useState(false);
+  const [collaborationRefresh, setCollaborationRefresh] = useState(0);
+  const collaborationTabId = useContext(AuthoringWorkspaceContext)?.documentIdentity.tabId ?? '';
+  const activeCollaborationScope = useRef('');
+  const collaborationScope = JSON.stringify([currentUser?.id ?? null, collaborationTabId, manuscript.id, collaborationRefresh]);
+  useLayoutEffect(() => {
+    activeCollaborationScope.current = collaborationScope;
+    return () => { activeCollaborationScope.current = ''; };
+  }, [collaborationScope]);
+  const [collaborationProbe, setCollaborationProbe] = useState<{ scope: string; kind: 'local' | 'shared' | 'blocked' } | null>(null);
   const [collaborationAccess, setCollaborationAccess] = useState<CollaborationAccess | null>(null);
-  const [collaborationSession, setCollaborationSession] = useState<CollaborationSession | null>(null);
-  const collaborativeOwner = Boolean(collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
+  const [sessionSnapshot, setCollaborationSession] = useState<CollaborationSession | null>(null);
+  const collaborationSession = sessionSnapshot?.scope === collaborationScope ? sessionSnapshot : null;
+  const collaborationPending = Boolean(collaborationEnabled && currentUser && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local') && !collaborationSession);
+  const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [invitationEmail, setInvitationEmail] = useState('');
@@ -394,7 +422,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [cloudDestinations, setCloudDestinations] = useState<CloudConnection[]>([]);
   const [selectedCloudDestination, setSelectedCloudDestination] = useState('');
   const [collaborationBusy, setCollaborationBusy] = useState(false);
-  const [collaborationRefresh, setCollaborationRefresh] = useState(0);
+
 
   useEffect(() => {
     const requestInvitation = (event: Event) => {
@@ -429,55 +457,84 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   }, []);
 
   useEffect(() => {
-    return () => {
-      collaborationSession?.provider.destroy();
-      collaborationSession?.document.destroy();
-    };
-  }, [collaborationSession]);
-
-  useEffect(() => {
     setCollaborationAccess(null);
     setCollaborationSession(null);
     setCollaborationStatus('');
+    setCollaborationProbe(null);
     if (!collaborationEnabled || !currentUser) return;
     let cancelled = false;
+    let owned: CollaborationSession | undefined;
+    const scope = collaborationScope;
+    const current = () => !cancelled && activeCollaborationScope.current === scope && useStudioStore.getState().manuscript.id === manuscript.id
+      && getCurrentUser(useAuthStore.getState())?.id === currentUser.id;
     void getCollaborationAccess(manuscript.id).then(async (access) => {
-      if (cancelled) return;
+      if (!current()) return;
       setCollaborationAccess(access);
-      if (!access.members.some((member) => member.userId === currentUser.id)) return;
+      const member = access.members.find(item => item.userId === currentUser.id);
+      if (!member) { setCollaborationProbe({ scope, kind: 'local' }); return; }
+      setCollaborationProbe({ scope, kind: 'shared' });
       const ticket = await getCollaborationTicket(manuscript.id);
-      if (cancelled) return;
+      if (!current()) return;
       const document = new Y.Doc();
-      const provider = new HocuspocusProvider({
-        url: collaborationWebSocketUrl(ticket.webSocketPath),
-        name: manuscript.id,
-        document,
-        // Reconnection after server-enforced ticket expiry must obtain fresh
-        // authorization, including after revocation or an account change.
-        token: async () => (await getCollaborationTicket(manuscript.id)).token,
-      });
-      const session = {
-        document,
-        provider,
-        user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) },
-      };
-      setCollaborationSession(session);
-    }).catch(() => {
-      // A missing membership is expected before an invitation is accepted.
-      if (!cancelled) setCollaborationAccess(null);
+      let latestTicket = ticket;
+      let authenticated = false;
+      try {
+        const provider = new HocuspocusProvider({
+          url: collaborationWebSocketUrl(ticket.webSocketPath),
+          name: manuscript.id,
+          document,
+          token: async () => {
+            if (!current()) throw new Error('Collaboration session expired.');
+            const fresh = await getCollaborationTicket(manuscript.id);
+            if (!current()) throw new Error('Collaboration session expired.');
+            latestTicket = fresh;
+            authenticated = false;
+            return fresh.token;
+          },
+          onAuthenticated: () => { authenticated = true; },
+          onAuthenticationFailed: () => { authenticated = false; },
+          onDisconnect: () => { authenticated = false; },
+          onSynced: ({ state }) => {
+            if (!current() || !owned) return;
+            if (state) setCollaborationSession({ ...owned });
+          },
+        });
+        // Keep the new path opt-in and read-only until its acceptance UI and
+        // semantic editing commands are coordinated. Existing sessions retain
+        // their legacy behavior; never silently strand edits in a hidden CRDT.
+        let explicitAcceptance = false;
+        try { explicitAcceptance = window.sessionStorage.getItem('omi.experimental.explicitCollaborationAcceptance') === 'true'; } catch { /* local storage unavailable */ }
+        owned = { document, provider, scope, explicitAcceptance, editable: !explicitAcceptance && member.role !== 'VIEWER',
+          readAcceptanceEvidence: () => current() && latestTicket.documentId === manuscript.id
+            ? readCollaborationAcceptanceEvidence({ accountId: currentUser.id, tabId: collaborationTabId,
+                manuscriptId: manuscript.id, document, synchronized: provider.synced, authenticated,
+                role: latestTicket.role, expiresAt: Date.parse(latestTicket.expiresAt) },
+                { accountId: currentUser.id, tabId: collaborationTabId, manuscriptId: manuscript.id }) : null,
+          user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) } };
+        if (provider.synced && current()) setCollaborationSession(owned);
+      } catch (error) {
+        document.destroy();
+        throw error;
+      }
+    }).catch(error => {
+      if (!current()) return;
+      // Only a definitive non-membership response to the access probe can
+      // permit local editing. Ticket failures must retain the shared lock.
+      setCollaborationProbe(previous => previous?.scope === scope && previous.kind === 'shared'
+        ? previous : { scope, kind: isExplicitNonMembership(error) ? 'local' : 'blocked' });
     });
-    return () => { cancelled = true; };
-  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id]);
+    return () => { cancelled = true; owned?.provider.destroy(); owned?.document.destroy(); };
+  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope, collaborationTabId]);
 
   useEffect(() => {
-    if (!currentUser || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
+    if (!currentUser || collaborationSession?.explicitAcceptance || !collaborationSession?.editable || collaborationProbe?.scope !== collaborationScope || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
           const current = useStudioStore.getState().manuscript;
           const packaged = await buildOmiContainer(current);
-          if (cancelled || !packaged.validForExport) return;
+          if (cancelled || current.id !== manuscript.id || useStudioStore.getState().manuscript !== current || !packaged.validForExport) return;
           await publishSharedManuscriptPackage({
             documentId: current.id,
             packageVersion: OMI_CONTAINER_VERSION,
@@ -492,7 +549,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [collaborationAccess, currentUser, manuscript.headRevisionId]);
+  }, [collaborationAccess, currentUser, manuscript.headRevisionId, manuscript.id, collaborationSession, collaborationProbe, collaborationScope]);
 
   const saveAndInviteCollaborator = async () => {
     const email = invitationEmail.trim();
@@ -680,7 +737,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
               }
               contributorTitle={copy.contributorTitle}
               contributorDescription={copy.contributorDescription}
-              collaboration={collaborationSession}
+              collaboration={collaborationProbe?.scope === collaborationScope ? collaborationSession : null}
+              collaborationPending={collaborationPending || (collaborationEnabled && collaborationProbe?.scope !== collaborationScope)}
             />
             {showNotes && currentStudyNoteOverview ? (
               <CurrentStudyNotesFooter

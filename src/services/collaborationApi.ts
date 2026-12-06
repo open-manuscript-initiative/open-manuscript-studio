@@ -117,8 +117,11 @@ export async function createCollaborationDocument(input: {
 export async function getCollaborationTicket(documentId: string): Promise<{
   token: string;
   webSocketPath: string;
+  documentId: string;
+  role: CollaborationAccess['members'][number]['role'];
+  expiresAt: string;
 }> {
-  const response = await requestStudioApi<{ ticket: { token: string; webSocketPath: string } }>(
+  const response = await requestStudioApi<{ ticket: { token: string; webSocketPath: string; documentId: string; role: CollaborationAccess['members'][number]['role']; expiresAt: string } }>(
     `/api/collaboration/documents/${encodeURIComponent(documentId)}/connection-ticket`,
     { method: 'POST', body: '{}' },
   );

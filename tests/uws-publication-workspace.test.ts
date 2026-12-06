@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { canOpenLocalPublicationWorkspace } from '../src/workspace/publicationWorkspaceGate';
+import { canOpenLocalPublicationWorkspace, isExplicitNonMembership } from '../src/workspace/publicationWorkspaceGate';
 
 test('local publication gate accepts explicit non-membership but not a collaborative owner or unknown failure', async () => {
   const disabled = { enabled: async () => false, access: async () => { throw Error('must not fetch'); } };
@@ -60,4 +60,27 @@ test('publication routing keeps mobile read-only and desktop editing gated', asy
   assert.match(native, /readerKey === scopeKey && !menuOpen/);
   assert.match(native, /activeTabId \?\? null, manuscript.id/);
   assert.match(native, /hidden=\{readerActive\} inert=\{readerActive \|\| undefined\}/);
+});
+
+test('authoring and publication use the same explicit non-membership evidence', () => {
+  assert.equal(isExplicitNonMembership({ status: 403, code: 'FORBIDDEN' }), true);
+  for (const error of [null, new Error('offline'), { status: 403 }, { status: 404 }, { status: 401, code: 'FORBIDDEN' }, { status: 500, code: 'FORBIDDEN' }]) {
+    assert.equal(isExplicitNonMembership(error), false);
+  }
+  const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  assert.match(authoring, /sessionSnapshot\?\.scope === collaborationScope \? sessionSnapshot : null/);
+  assert.match(authoring, /currentManuscript\.id !== manuscriptId \|\| collaborationPending/);
+  assert.match(authoring, /sectionsShareIdentity\(currentStudy\.sections, projectedStudy\)/);
+  assert.match(authoring, /shareDocumentSurface=\{\(documentWide \|\| shareStudySurface\) && !collaboration && !collaborationPending\}/);
+});
+
+test('experimental explicit collaboration mode does not stage legacy editor or package writes', () => {
+  const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  const block = readFileSync(new URL('../src/components/BlockEditor.tsx', import.meta.url), 'utf8');
+  assert.match(authoring, /omi\.experimental\.explicitCollaborationAcceptance/);
+  assert.match(authoring, /editable: !explicitAcceptance && member\.role !== 'VIEWER'/);
+  assert.match(authoring, /if \(collaboration\?\.explicitAcceptance\) return;/);
+  assert.match(authoring, /explicitAcceptance: collaboration\.explicitAcceptance/);
+  assert.match(block, /if \(suspendedRef\.current \|\| collaboration\?\.explicitAcceptance\) return;/);
+  assert.match(authoring, /if \(!currentUser \|\| collaborationSession\?\.explicitAcceptance \|\| !collaborationSession\?\.editable/);
 });
