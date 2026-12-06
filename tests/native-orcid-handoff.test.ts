@@ -94,43 +94,13 @@ test('Android ORCID fallback uses the registered custom scheme directly', () => 
   assert.doesNotMatch(fallbackPage, /intent:\/\/auth/);
 });
 
-test('production Android App Links trust direct and Google Play signed builds', () => {
-  const workflow = readFileSync(
-    new URL('../.github/workflows/ci.yml', import.meta.url),
-    'utf8',
-  );
-  const windowsWorkflow = workflow.replace(/\r?\n/g, '\r\n');
-  const directReleaseFingerprint = Array.from({ length: 32 }, () => 'AA').join(':');
-
-  assert.match(GOOGLE_PLAY_APP_SIGNING_SHA256, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
-  for (const workflowSource of [workflow, windowsWorkflow]) {
-    const assetLinksTemplate = workflowSource.match(
-      /cat > "\$assetlinks_next" <<'JSON'\r?\n([\s\S]*?)\r?\n\s+JSON/,
-    );
-
-    assert.ok(assetLinksTemplate, 'assetlinks.json deployment template is missing');
-    const assetLinks = JSON.parse(
-      assetLinksTemplate[1].replace(
-        '${{ steps.android_app_link.outputs.fingerprint }}',
-        directReleaseFingerprint,
-      ),
-    ) as Array<{
-      target?: {
-        package_name?: string;
-        sha256_cert_fingerprints?: string[];
-      };
-    }>;
-
-    assert.equal(assetLinks[0]?.target?.package_name, 'org.openmanuscript.studio');
-    assert.deepEqual(assetLinks[0]?.target?.sha256_cert_fingerprints, [
-      directReleaseFingerprint,
-      GOOGLE_PLAY_APP_SIGNING_SHA256,
-    ]);
-  }
-  assert.match(workflow, /rsync -a --delete --exclude='\/\.well-known\/assetlinks\.json'/);
-  assert.match(workflow, /if cmp -s "\$assetlinks_next" "\$APP_LINK_ROOT\/\.well-known\/assetlinks\.json"; then/);
-  assert.match(workflow, /mv -f "\$assetlinks_next" "\$APP_LINK_ROOT\/\.well-known\/assetlinks\.json"/);
-  assert.ok(workflow.includes(`grep -Fq '"${GOOGLE_PLAY_APP_SIGNING_SHA256}"'`));
+test('production deployment preserves server-managed Android App Links', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /rsync -a --delete --exclude='\/\.well-known\/' app-link-site\//);
+  assert.doesNotMatch(workflow, /assetlinks_next/);
+  assert.match(workflow, /https:\/\/app\.openmanuscript\.org\/\.well-known\/assetlinks\.json/);
+  assert.ok(workflow.includes('steps.android_app_link.outputs.fingerprint'));
+  assert.ok(workflow.includes(GOOGLE_PLAY_APP_SIGNING_SHA256));
 });
 
 test('native ORCID errors return to the local Tauri application', () => {

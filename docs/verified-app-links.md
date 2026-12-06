@@ -12,7 +12,7 @@ After ORCID authentication succeeds, the Studio API creates a short-lived, singl
 
 ## Android
 
-The Tauri application declares `https://app.openmanuscript.org/auth/orcid` as an Android App Link. Production deployment publishes `/.well-known/assetlinks.json` on `app.openmanuscript.org`. The file contains both certificates that can sign an installed production build:
+The Tauri application declares `https://app.openmanuscript.org/auth/orcid` as an Android App Link. The server administrator maintains `/.well-known/assetlinks.json` on `app.openmanuscript.org`. The file contains both certificates that can sign an installed production build:
 
 - the release certificate used for packages distributed directly by GitHub Actions;
 - the Google Play App Signing certificate used when Google Play re-signs the uploaded Android bundle.
@@ -35,13 +35,7 @@ re-registering this HTTPS domain or changing the Digital Asset Links certificate
 The `org.openmanuscript.studio` package identity, ORCID HTTPS return route and
 Play App Signing SHA-256 fingerprint stay the same across regular releases.
 
-Production CI protects `/.well-known/assetlinks.json` from the web deployment's
-`rsync --delete`. It constructs a new association file next to the destination
-and atomically replaces the public file **only when its content actually changes**.
-Unrelated server releases therefore cannot temporarily remove the verification
-file. Keep both the direct-APK release certificate and the Google Play **app
-signing** certificate in this association; the Play upload certificate alone
-does not authorize the APK users install from Google Play.
+Production CI excludes the entire `/.well-known/` directory from the fallback site synchronization, including `rsync --delete`. It never generates or replaces the administrator-managed association. Production deployment checks the public association against the direct release and Google Play app signing certificates without changing the file. Certificate rotation requires an explicit administrator update.
 
 Every Android Release workflow verifies the **built AAB**, including:
 
