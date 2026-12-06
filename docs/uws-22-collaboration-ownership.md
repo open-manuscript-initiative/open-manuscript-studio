@@ -56,3 +56,8 @@ The opt-in read-only authoring surface exposes a deliberate local text acceptanc
 ## UWS-22/2k local semantic command coordination
 
 An active experimental authoring session acquires a manuscript-scoped, reference-counted mutation lease. Selected store and application command callbacks reject local metadata, proofing, note, citation, cross-reference, visual block and section mutations while the lease is active. Navigation, document switching and existing pending-work checkpoint/discard paths are retained. The explicit acceptance command remains separate. This is a conservative local command guard, not a server permission or complete document-wide read-only mode: other action modules, async imports, UI affordances and initial connection/lifecycle transitions require further audit. Existing non-experimental sessions are unchanged. Tests cover lease identity, independent release and selected source boundaries, not live transport.
+
+
+## UWS-22/2l probing and asynchronous study import
+
+Experimental mode acquires the manuscript mutation lease during unresolved capability and membership probes, retains it across membership refresh and shared-session disconnect, and releases it on definitive disabled capability or explicit local non-membership. Study insertion/import affordances are hidden during this lock. The study import captures the original manuscript before reading the file and rechecks the open document, object identity and lease before and after asynchronous asset writes and at final state mutation. Asset payload writes already completed before cancellation are not rolled back. This is not a full command inventory or server permission mechanism; other asynchronous imports, toolbar affordances and actual transport tests remain outstanding.
