@@ -1,4 +1,3 @@
-import * as Y from 'yjs';
 import type { PublicationParagraphStyleCollection, PublicationParagraphStyleProperties } from '../model/publicationParagraphStyles';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 
@@ -80,7 +79,7 @@ export function createCollaborativeStyleOverlay(
         for (const [encoded, value] of map) {
           const pair: unknown = JSON.parse(encoded);
           if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string'
-            || typeof pair[1] !== 'string' || !allowed.has(pair[1])) return null;
+            || typeof pair[1] !== 'string' || !allowed.has(pair[1]) || encoded !== JSON.stringify(pair)) return null;
           const style = byId.get(pair[0]);
           const key = pair[1] as CollaborativeStyleProperty;
           if (!style || (value !== null && !valid(key, value))) return null;
