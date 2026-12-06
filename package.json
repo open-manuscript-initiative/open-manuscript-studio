@@ -6,7 +6,8 @@
   "description": "Reference implementation of the Open Manuscript Initiative Studio.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && npm run build:publication-validator",
+    "build:publication-validator": "vite build --config vite.publication-validator.config.ts",
     "test:continuous": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/continuous-manuscript-document.test.ts tests/deferred-editor-selection.test.ts tests/deferred-editor-history.test.ts tests/changed-workspace-references.test.ts tests/empty-heading-deletion.test.ts tests/continuous-deletion.test.ts tests/nonprinting-mark-changes.test.ts tests/recent-local-editor-content-history.test.ts",
     "test:current-study-notes": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/current-study-notes.test.ts",
     "test:studio-feedback": "npm --prefix server run test:studio-feedback",
