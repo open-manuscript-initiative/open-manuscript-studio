@@ -81,3 +81,8 @@ Shared editor history adapters recheck the manuscript lease before execution, an
 ## Production evidence, 2026-12-06
 
 Operator-reported production shared editing succeeded after provisioning the missing /collaboration/ws proxy to port 3022. The REST chat had already worked. See ADR-024 for the deployment runbook and handshake gate. This does not certify the experimental explicit-acceptance path, concurrent editing, reconnect, revocation, or crash recovery; retain those as separate acceptance checks.
+
+
+## UWS-22/3a production transport integration harness
+
+The new collaboration-two-client test starts the actual production Hocuspocus server on an OS-assigned loopback port and uses two independent Yjs documents and providers. The test injects isolated synthetic ticket and in-memory persistence adapters; no production users, secrets, database or external host are involved. It waits for both authentication and initial synchronization, checks bidirectional sequential text updates, and checks that the saved snapshot includes both contributions. The existing test:collaboration-invitations command runs this test in the standard main-target CI gate. This is a protocol-level test, not yet a real PostgreSQL, invitation API, browser UI, concurrent-conflict, restart or revocation test. Those remain separate acceptance stages. CI execution must succeed before treating this evidence as validated.
