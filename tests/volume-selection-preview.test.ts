@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isVolumeLocalFormattingControl, blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
+import { blocksVolumeClipboardMutation, isVolumeLocalFormattingControl, blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
 
 test('highlight replaces its own ranges and clears on invalid input', () => {
   const registry = new Map<string, unknown>();
@@ -57,4 +57,14 @@ test('local formatting control detection covers header, publication and floating
   assert.equal(isVolumeLocalFormattingControl(target(false)), false);
   assert.equal(isVolumeLocalFormattingControl(new EventTarget()), false);
   assert.equal(isVolumeLocalFormattingControl(null), false);
+});
+
+test('native clipboard mutation cannot bypass read-only volume preview through a context menu', () => {
+  for (const type of ['cut', 'paste', 'drop']) {
+    assert.equal(blocksVolumeClipboardMutation({ type, cancelable: true }, true, true), true);
+    assert.equal(blocksVolumeClipboardMutation({ type, cancelable: true }, false, true), false);
+    assert.equal(blocksVolumeClipboardMutation({ type, cancelable: true }, true, false), false);
+  }
+  assert.equal(blocksVolumeClipboardMutation({ type: 'copy', cancelable: true }, true, true), false);
+  assert.equal(blocksVolumeClipboardMutation({ type: 'paste', cancelable: false }, true, true), false);
 });
