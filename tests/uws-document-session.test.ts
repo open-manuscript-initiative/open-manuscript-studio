@@ -16,6 +16,7 @@ import { partitionManuscriptStudies } from '../src/model/sectionStructure';
 import { createInitialCollaborationDocument, projectCollaborationStudy, prepareCollaborationProjection } from '../src/editor/collaborationDocument';
 import * as Y from 'yjs';
 import { prepareCollaborationAcceptance } from '../src/editor/collaborationAcceptance';
+import { readCollaborationAcceptanceEvidence } from '../src/editor/collaborationSessionEvidence';
 import { publishConfirmedCollaborationAcceptance } from '../src/app/collaborationAcceptanceActions';
 import { useStudioStore } from '../src/app/useStudioStore';
 import { useAuthStore } from '../src/store/authStore';
@@ -593,4 +594,19 @@ test('confirmed collaboration publication updates the actual store once without 
       assert.equal(writes, 1);
     } finally { unsubscribe(); }
   } finally { doc.destroy(); useStudioStore.setState(prior); useAuthStore.setState(priorAuth); }
+});
+
+test('live acceptance evidence rejects stale identities, expired tickets and unverified transport', () => {
+  const doc = new Y.Doc();
+  try {
+    const identity = { accountId: 'account-a', tabId: 'tab-a', manuscriptId: 'doc-a' };
+    const session = { ...identity, document: doc, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+    assert.equal(readCollaborationAcceptanceEvidence(session, identity, 1000)?.document, doc);
+    for (const patch of [{ authenticated: false }, { synchronized: false }, { expiresAt: 1000 }, { expiresAt: NaN }, { role: 'VIEWER' as const }, { role: 'AUTHOR' as const }]) {
+      assert.equal(readCollaborationAcceptanceEvidence({ ...session, ...patch }, identity, 1000), null);
+    }
+    for (const patch of [{ accountId: 'other' }, { tabId: 'other' }, { manuscriptId: 'other' }]) {
+      assert.equal(readCollaborationAcceptanceEvidence(session, { ...identity, ...patch }, 1000), null);
+    }
+  } finally { doc.destroy(); }
 });

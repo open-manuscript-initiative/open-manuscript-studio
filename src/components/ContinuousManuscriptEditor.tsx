@@ -1,6 +1,7 @@
 import { FileUp, Plus } from 'lucide-react';
 import {
   Fragment,
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -67,6 +68,9 @@ import {
   type ManuscriptStudy,
 } from '../model/sectionStructure';
 import { BlockEditor } from './BlockEditor';
+import { AuthoringWorkspaceContext } from '../workspace/authoringWorkspaceContext';
+import { readCollaborationAcceptanceEvidence } from '../editor/collaborationSessionEvidence';
+import type { CollaborationAcceptanceContext } from '../editor/collaborationAcceptance';
 import { isExplicitNonMembership } from '../workspace/publicationWorkspaceGate';
 import { useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { ContributorEditor } from './ContributorEditor';
@@ -75,6 +79,7 @@ import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 interface CollaborationSession {
   document: Y.Doc;
   scope: string;
+  readAcceptanceEvidence: () => Omit<CollaborationAcceptanceContext, 'manuscript' | 'pendingChangeSet'> | null;
   editable: boolean;
   provider: HocuspocusProvider;
   user: { name: string; color: string };
@@ -394,7 +399,13 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   );
   const [collaborationEnabled, setCollaborationEnabled] = useState(false);
   const [collaborationRefresh, setCollaborationRefresh] = useState(0);
-  const collaborationScope = JSON.stringify([currentUser?.id ?? null, manuscript.id, collaborationRefresh]);
+  const collaborationTabId = useContext(AuthoringWorkspaceContext)?.documentIdentity.tabId ?? '';
+  const activeCollaborationScope = useRef('');
+  const collaborationScope = JSON.stringify([currentUser?.id ?? null, collaborationTabId, manuscript.id, collaborationRefresh]);
+  useLayoutEffect(() => {
+    activeCollaborationScope.current = collaborationScope;
+    return () => { activeCollaborationScope.current = ''; };
+  }, [collaborationScope]);
   const [collaborationProbe, setCollaborationProbe] = useState<{ scope: string; kind: 'local' | 'shared' | 'blocked' } | null>(null);
   const [collaborationAccess, setCollaborationAccess] = useState<CollaborationAccess | null>(null);
   const [sessionSnapshot, setCollaborationSession] = useState<CollaborationSession | null>(null);
@@ -451,7 +462,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     let cancelled = false;
     let owned: CollaborationSession | undefined;
     const scope = collaborationScope;
-    const current = () => !cancelled && useStudioStore.getState().manuscript.id === manuscript.id
+    const current = () => !cancelled && activeCollaborationScope.current === scope && useStudioStore.getState().manuscript.id === manuscript.id
       && getCurrentUser(useAuthStore.getState())?.id === currentUser.id;
     void getCollaborationAccess(manuscript.id).then(async (access) => {
       if (!current()) return;
@@ -462,6 +473,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       const ticket = await getCollaborationTicket(manuscript.id);
       if (!current()) return;
       const document = new Y.Doc();
+      let latestTicket = ticket;
+      let authenticated = false;
       try {
         const provider = new HocuspocusProvider({
           url: collaborationWebSocketUrl(ticket.webSocketPath),
@@ -471,14 +484,24 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
             if (!current()) throw new Error('Collaboration session expired.');
             const fresh = await getCollaborationTicket(manuscript.id);
             if (!current()) throw new Error('Collaboration session expired.');
+            latestTicket = fresh;
+            authenticated = false;
             return fresh.token;
           },
+          onAuthenticated: () => { authenticated = true; },
+          onAuthenticationFailed: () => { authenticated = false; },
+          onDisconnect: () => { authenticated = false; },
           onSynced: ({ state }) => {
             if (!current() || !owned) return;
             if (state) setCollaborationSession({ ...owned });
           },
         });
         owned = { document, provider, scope, editable: member.role !== 'VIEWER',
+          readAcceptanceEvidence: () => current() && latestTicket.documentId === manuscript.id
+            ? readCollaborationAcceptanceEvidence({ accountId: currentUser.id, tabId: collaborationTabId,
+                manuscriptId: manuscript.id, document, synchronized: provider.synced, authenticated,
+                role: latestTicket.role, expiresAt: Date.parse(latestTicket.expiresAt) },
+                { accountId: currentUser.id, tabId: collaborationTabId, manuscriptId: manuscript.id }) : null,
           user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) } };
         if (provider.synced && current()) setCollaborationSession(owned);
       } catch (error) {
@@ -493,7 +516,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         ? previous : { scope, kind: isExplicitNonMembership(error) ? 'local' : 'blocked' });
     });
     return () => { cancelled = true; owned?.provider.destroy(); owned?.document.destroy(); };
-  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope]);
+  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope, collaborationTabId]);
 
   useEffect(() => {
     if (!currentUser || !collaborationSession?.editable || collaborationProbe?.scope !== collaborationScope || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;

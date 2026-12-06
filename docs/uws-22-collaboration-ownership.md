@@ -35,3 +35,7 @@ A candidate can be explicitly accepted once against the same account, tab, manus
 ## UWS-22/2f store publication boundary
 
 The explicit acceptance action reads current session evidence from the session owner, checks authenticated account and open document, rejects pending changes, and delegates to the single-use candidate inside one synchronous Zustand update. The committed manuscript replaces the old snapshot without staging another pending event or scheduling a checkpoint. Selection of the section is preserved; positional proofing selection is cleared. This action is not yet invoked by production UI: a verified session evidence provider, reference/annotation integrity and real two-client tests are prerequisites. It does not replace server authorization.
+
+## UWS-22/2g live evidence
+
+The live authoring session now exposes a readAcceptanceEvidence callback bound to its account, desktop tab, manuscript, provider authentication/sync and latest server-issued ticket role/expiry. Disconnect or authentication failure invalidates evidence; scope changes invalidate it before passive cleanup. Owner/editor-only is a conservative client prerequisite, not a new server approval permission. Mobile without desktop tab identity fails closed. The callback is not yet a production acceptance command. A fresh server authorization check at explicit acceptance and semantic annotation/reference checks remain necessary; the ticket does not prove absence of revocation between checks.
