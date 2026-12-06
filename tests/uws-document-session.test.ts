@@ -13,6 +13,8 @@ import { selectSharedPublicationOwners } from '../src/workspace/sharedPublicatio
 import { createDocumentStructureProfile } from '../src/model/documentProfile';
 import { shouldProgressivelyMountStudyEditors } from '../src/editor/progressiveStudyMounting';
 import { partitionManuscriptStudies } from '../src/model/sectionStructure';
+import { createInitialCollaborationDocument, projectCollaborationStudy } from '../src/editor/collaborationDocument';
+import * as Y from 'yjs';
 
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' }, text: { group: 'inline' },
@@ -457,4 +459,33 @@ test('live formatting preflight rejects locked owners and never dispatches', () 
   assert.equal(surface.prepareVolumeFormatting(manuscript, identity, command), null);
   assert.equal(a.read(), before[0]);
   assert.equal(b.read(), before[1]);
+});
+
+test('unmounted collaboration study projects remote text without writing to Yjs or changing another study', () => {
+  const studies = partitionManuscriptStudies(fixture.concat([{ id: 'section-b', title: '', blocks: [
+    { id: 'block-c', type: 'paragraph', content: 'Remote text' },
+  ] }]));
+  const source = createInitialCollaborationDocument(studies, new Map());
+  const replica = new Y.Doc();
+  try {
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(source));
+    const paragraph = source.getXmlFragment('section-b').get(0) as Y.XmlElement;
+    const text = paragraph.get(0) as Y.XmlText;
+    text.insert(text.length, ' updated');
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(source));
+    const before = Y.encodeStateAsUpdate(replica);
+    const projected = projectCollaborationStudy(replica, studies[1]!);
+    assert.ok(projected);
+    assert.equal(projected[0]!.id, 'section-b');
+    assert.equal(projected[0]!.blocks[0]!.id, 'block-c');
+    assert.match(projected[0]!.blocks[0]!.content, /Remote text updated/);
+    assert.deepEqual(Y.encodeStateAsUpdate(replica), before);
+    assert.equal(studies[0]!.sections[0], fixture[0]);
+    assert.equal(studies[1]!.sections[0]!.blocks[0]!.content, 'Remote text');
+    assert.equal(projectCollaborationStudy(replica, { rootSectionId: 'missing', sections: [] }), null);
+    assert.equal(replica.share.has('missing'), false);
+    paragraph.removeAttribute('omiBlockId');
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(source));
+    assert.equal(projectCollaborationStudy(replica, studies[1]!), null);
+  } finally { replica.destroy(); source.destroy(); }
 });
