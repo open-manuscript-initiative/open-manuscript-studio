@@ -93,6 +93,31 @@ test('production collaboration transports edits between two authenticated client
     right.insert(right.length, 'Editor contribution.');
     await until(() => left.toString() === right.toString(), 'editor update reaches owner');
     assert.equal(left.toString(), 'Owner contribution. Editor contribution.');
+    // Both operations are issued in the same JavaScript turn, before either
+    // remote update can be processed. Both clients start at the same offset.
+    const common = left.toString();
+    const offset = 6;
+    left.insert(offset, '[owner]');
+    right.insert(offset, '[editor]');
+    assert.equal(left.toString(), common.slice(0, offset) + '[owner]' + common.slice(offset));
+    assert.equal(right.toString(), common.slice(0, offset) + '[editor]' + common.slice(offset));
+    const valid = [
+      common.slice(0, offset) + '[owner][editor]' + common.slice(offset),
+      common.slice(0, offset) + '[editor][owner]' + common.slice(offset),
+    ];
+    await until(() => left.toString() === right.toString() && valid.includes(left.toString()),
+      'same-position concurrent inserts converge without losing either contribution');
+    // Concurrent deletion of the same original range is idempotent.
+    const beforeDelete = left.toString();
+    left.delete(0, 5);
+    right.delete(0, 5);
+    await until(() => left.toString() === beforeDelete.slice(5) && right.toString() === left.toString(),
+      'overlapping deletions remove the original range exactly once');
+    await until(() => {
+      const leftVector = Y.encodeStateVector(left.doc);
+      const rightVector = Y.encodeStateVector(right.doc);
+      return Buffer.from(leftVector).equals(Buffer.from(rightVector));
+    }, 'client state vectors converge');
     await until(() => snapshots.has(room), 'server stores document snapshot');
     await until(() => {
       const state = snapshots.get(room);
