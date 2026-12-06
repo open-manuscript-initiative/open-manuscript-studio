@@ -73,6 +73,7 @@ import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 
 interface CollaborationSession {
   document: Y.Doc;
+  editable: boolean;
   provider: HocuspocusProvider;
   user: { name: string; color: string };
 }
@@ -89,6 +90,7 @@ interface StudyEditorProps {
   contributorTitle: string;
   contributorDescription: string;
   collaboration?: CollaborationSession | null;
+  collaborationPending?: boolean;
 }
 
 interface ProgressiveStudyEditorProps extends StudyEditorProps {
@@ -109,6 +111,7 @@ function StudyEditor({
   contributorTitle,
   contributorDescription,
   collaboration,
+  collaborationPending = false,
   suspended = false,
 }: StudyEditorProps) {
   const manuscriptId = useStudioStore(state => state.manuscript.id);
@@ -211,7 +214,7 @@ function StudyEditor({
         blockType="manuscript"
         content={serializedDocument}
         suspendExternalUpdates={suspendUpdates}
-        editable={projection?.editable ?? true}
+        editable={!collaborationPending && (collaboration?.editable ?? projection?.editable ?? true)}
         onUpdate={updateDocument}
         manuscriptLanguage={manuscriptLanguage}
         className="omi-continuous-document-editor"
@@ -385,9 +388,13 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     [structure.kind, studies],
   );
   const [collaborationEnabled, setCollaborationEnabled] = useState(false);
+  const [collaborationRefresh, setCollaborationRefresh] = useState(0);
+  const collaborationScope = JSON.stringify([currentUser?.id ?? null, manuscript.id, collaborationRefresh]);
+  const [collaborationProbe, setCollaborationProbe] = useState<{ scope: string; kind: 'local' | 'shared' | 'blocked' } | null>(null);
   const [collaborationAccess, setCollaborationAccess] = useState<CollaborationAccess | null>(null);
   const [collaborationSession, setCollaborationSession] = useState<CollaborationSession | null>(null);
-  const collaborativeOwner = Boolean(collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
+  const collaborationPending = Boolean(collaborationEnabled && currentUser && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local') && !collaborationSession);
+  const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [invitationEmail, setInvitationEmail] = useState('');
@@ -395,7 +402,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [cloudDestinations, setCloudDestinations] = useState<CloudConnection[]>([]);
   const [selectedCloudDestination, setSelectedCloudDestination] = useState('');
   const [collaborationBusy, setCollaborationBusy] = useState(false);
-  const [collaborationRefresh, setCollaborationRefresh] = useState(0);
+
 
   useEffect(() => {
     const requestInvitation = (event: Event) => {
@@ -430,55 +437,67 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   }, []);
 
   useEffect(() => {
-    return () => {
-      collaborationSession?.provider.destroy();
-      collaborationSession?.document.destroy();
-    };
-  }, [collaborationSession]);
-
-  useEffect(() => {
     setCollaborationAccess(null);
     setCollaborationSession(null);
     setCollaborationStatus('');
+    setCollaborationProbe(null);
     if (!collaborationEnabled || !currentUser) return;
     let cancelled = false;
+    let owned: CollaborationSession | undefined;
+    const scope = collaborationScope;
+    const current = () => !cancelled && useStudioStore.getState().manuscript.id === manuscript.id
+      && getCurrentUser(useAuthStore.getState())?.id === currentUser.id;
     void getCollaborationAccess(manuscript.id).then(async (access) => {
-      if (cancelled) return;
+      if (!current()) return;
       setCollaborationAccess(access);
-      if (!access.members.some((member) => member.userId === currentUser.id)) return;
+      const member = access.members.find(item => item.userId === currentUser.id);
+      if (!member) { setCollaborationProbe({ scope, kind: 'local' }); return; }
+      setCollaborationProbe({ scope, kind: 'shared' });
       const ticket = await getCollaborationTicket(manuscript.id);
-      if (cancelled) return;
+      if (!current()) return;
       const document = new Y.Doc();
-      const provider = new HocuspocusProvider({
-        url: collaborationWebSocketUrl(ticket.webSocketPath),
-        name: manuscript.id,
-        document,
-        // Reconnection after server-enforced ticket expiry must obtain fresh
-        // authorization, including after revocation or an account change.
-        token: async () => (await getCollaborationTicket(manuscript.id)).token,
-      });
-      const session = {
-        document,
-        provider,
-        user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) },
-      };
-      setCollaborationSession(session);
-    }).catch(() => {
-      // A missing membership is expected before an invitation is accepted.
-      if (!cancelled) setCollaborationAccess(null);
+      try {
+        const provider = new HocuspocusProvider({
+          url: collaborationWebSocketUrl(ticket.webSocketPath),
+          name: manuscript.id,
+          document,
+          token: async () => {
+            if (!current()) throw new Error('Collaboration session expired.');
+            const fresh = await getCollaborationTicket(manuscript.id);
+            if (!current()) throw new Error('Collaboration session expired.');
+            return fresh.token;
+          },
+          onSynced: ({ state }) => {
+            if (!current() || !owned) return;
+            if (state) setCollaborationSession({ ...owned });
+          },
+        });
+        owned = { document, provider, editable: member.role !== 'VIEWER',
+          user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) } };
+        if (provider.synced && current()) setCollaborationSession(owned);
+      } catch (error) {
+        document.destroy();
+        throw error;
+      }
+    }).catch(error => {
+      if (!current()) return;
+      // Only a definitive non-membership response to the access probe can
+      // permit local editing. Ticket failures must retain the shared lock.
+      setCollaborationProbe(previous => previous?.scope === scope && previous.kind === 'shared'
+        ? previous : { scope, kind: isExplicitNonMembership(error) ? 'local' : 'blocked' });
     });
-    return () => { cancelled = true; };
-  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id]);
+    return () => { cancelled = true; owned?.provider.destroy(); owned?.document.destroy(); };
+  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope]);
 
   useEffect(() => {
-    if (!currentUser || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
+    if (!currentUser || !collaborationSession?.editable || collaborationProbe?.scope !== collaborationScope || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
           const current = useStudioStore.getState().manuscript;
           const packaged = await buildOmiContainer(current);
-          if (cancelled || !packaged.validForExport) return;
+          if (cancelled || current.id !== manuscript.id || useStudioStore.getState().manuscript !== current || !packaged.validForExport) return;
           await publishSharedManuscriptPackage({
             documentId: current.id,
             packageVersion: OMI_CONTAINER_VERSION,
@@ -493,7 +512,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [collaborationAccess, currentUser, manuscript.headRevisionId]);
+  }, [collaborationAccess, currentUser, manuscript.headRevisionId, manuscript.id, collaborationSession, collaborationProbe, collaborationScope]);
 
   const saveAndInviteCollaborator = async () => {
     const email = invitationEmail.trim();
@@ -681,7 +700,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
               }
               contributorTitle={copy.contributorTitle}
               contributorDescription={copy.contributorDescription}
-              collaboration={collaborationSession}
+              collaboration={collaborationProbe?.scope === collaborationScope ? collaborationSession : null}
+              collaborationPending={collaborationPending || (collaborationEnabled && collaborationProbe?.scope !== collaborationScope)}
             />
             {showNotes && currentStudyNoteOverview ? (
               <CurrentStudyNotesFooter
@@ -724,6 +744,11 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       ) : null}
     </>
   );
+}
+
+function isExplicitNonMembership(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 403 || status === 404;
 }
 
 function collaborationColor(identity: string): string {
