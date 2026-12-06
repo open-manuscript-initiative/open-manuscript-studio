@@ -152,3 +152,14 @@ export function readVolumeFormattingState(selection: VolumeSelection, identity: 
   })) as Record<typeof paragraphKeys[number], VolumeFormatValue<DirectValue>>;
   return { marks: markState, paragraphs, editable: selected.every(({ owner }) => owner!.editable) };
 }
+
+/** A mixed selection is explicitly enabled, never toggled independently in
+ * each study. A uniform enabled selection is explicitly disabled. */
+export function resolveVolumeMarkCommand(
+  state: NonNullable<ReturnType<typeof readVolumeFormattingState>>,
+  name: keyof typeof state.marks,
+): Extract<VolumeFormattingCommand, { kind: 'mark' }> | null {
+  const value = state.marks[name];
+  if (!state.editable || !value || value.kind === 'unavailable') return null;
+  return { kind: 'mark', name, enabled: value.kind === 'mixed' || (value.kind === 'uniform' && !value.value) };
+}

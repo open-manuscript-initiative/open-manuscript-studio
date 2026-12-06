@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { selectSharedPublicationOwners } from './sharedPublicationOwners';
 import { createVolumeSelection, volumeSelectionIsCurrent, type VolumeSelection, type VolumeSelectionPoint } from '../editor/volumeSelection';
-import { readVolumeFormattingState, planVolumeFormatting, volumeFormattingPlanIsCurrent, type VolumeFormattingCommand, type VolumeFormattingOwner } from '../editor/volumeSelectionFormatting';
+import { resolveVolumeMarkCommand, readVolumeFormattingState, planVolumeFormatting, volumeFormattingPlanIsCurrent, type VolumeFormattingCommand, type VolumeFormattingOwner } from '../editor/volumeSelectionFormatting';
 import { projectVolumeFormattingSections, type VolumeCanonicalProjectionOptions } from '../editor/volumeCanonicalFormatting';
 import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
@@ -71,6 +71,20 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
       });
     } catch { return null; }
   }
+  function prepareFormatting(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
+    command: VolumeFormattingCommand, options: VolumeCanonicalProjectionOptions = {}) {
+    if (!volumeSelection) return null;
+    const owners = formattingOwners(manuscript, currentIdentity);
+    if (!owners || !volumeSelectionIsCurrent(volumeSelection, identity, owners)) return null;
+    const plan = planVolumeFormatting(volumeSelection, identity, owners, command);
+    if (!plan) return null;
+    const sections = plan.steps.length ? projectVolumeFormattingSections(manuscript.sections,
+      plan.steps.map(step => ({ rootSectionId: step.rootSectionId, before: step.before.doc, after: step.transaction.doc })), options) : manuscript.sections;
+    if (!sections) return null;
+    const latest = formattingOwners(manuscript, currentIdentity);
+    if (!latest || !volumeFormattingPlanIsCurrent(plan, identity, latest)) return null;
+    return { plan, beforeSections: manuscript.sections, sections };
+  }
   return {
     store,
     historyObservation,
@@ -81,19 +95,16 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
     },
     /** Read-only bridge to the live owners and canonical document. Never dispatch
      * or apply live plugins during preflight. The result is not a commit token. */
-    prepareVolumeFormatting(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
-      command: VolumeFormattingCommand, options: VolumeCanonicalProjectionOptions = {}) {
-      if (!volumeSelection) return null;
+    prepareVolumeFormatting: prepareFormatting,
+    /** Explicit toolbar intent, recalculated from the current logical
+     * selection rather than a cached UI state or native local caret. */
+    prepareVolumeMarkToggle(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
+      name: Extract<VolumeFormattingCommand, { kind: 'mark' }>['name'], options: VolumeCanonicalProjectionOptions = {}) {
       const owners = formattingOwners(manuscript, currentIdentity);
-      if (!owners || !volumeSelectionIsCurrent(volumeSelection, identity, owners)) return null;
-      const plan = planVolumeFormatting(volumeSelection, identity, owners, command);
-      if (!plan) return null;
-      const sections = plan.steps.length ? projectVolumeFormattingSections(manuscript.sections,
-        plan.steps.map(step => ({ rootSectionId: step.rootSectionId, before: step.before.doc, after: step.transaction.doc })), options) : manuscript.sections;
-      if (!sections) return null;
-      const latest = formattingOwners(manuscript, currentIdentity);
-      if (!latest || !volumeFormattingPlanIsCurrent(plan, identity, latest)) return null;
-      return { plan, beforeSections: manuscript.sections, sections };
+      if (!volumeSelection || !owners) return null;
+      const state = readVolumeFormattingState(volumeSelection, identity, owners);
+      const command = state && resolveVolumeMarkCommand(state, name);
+      return command ? prepareFormatting(manuscript, currentIdentity, command, options) : null;
     },
     setVolumeSelection(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
       anchor: VolumeSelectionPoint, head: VolumeSelectionPoint): VolumeSelection | null {

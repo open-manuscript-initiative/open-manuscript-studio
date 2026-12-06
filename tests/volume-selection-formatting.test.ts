@@ -4,7 +4,7 @@ import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { history, undoDepth } from '@tiptap/pm/history';
 import { createVolumeSelection } from '../src/editor/volumeSelection';
-import { planVolumeFormatting, volumeFormattingPlanIsCurrent, readVolumeFormattingState } from '../src/editor/volumeSelectionFormatting';
+import { planVolumeFormatting, volumeFormattingPlanIsCurrent, readVolumeFormattingState, resolveVolumeMarkCommand } from '../src/editor/volumeSelectionFormatting';
 
 const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', attrs: { omiAlign: { default: null }, omiSpaceAfter: { default: null }, omiParagraphStyleId: { default: null }, omiNextParagraphStyleId: { default: null }, omiBlockId: { default: 'stable' } } }, text: {} }, marks: { bold: {}, italic: {} } });
 const identity = { tabId: 'tab', manuscriptId: 'volume' };
@@ -90,4 +90,16 @@ test('volume formatting state distinguishes uniform, mixed, inherited and unavai
   assert.deepEqual(result.paragraphs.omiAlign, { kind: 'mixed' });
   assert.equal(readVolumeFormattingState(current, identity, next.map(o => ({ ...o, editable: false })))?.editable, false);
   assert.equal(next[0]!.state, state);
+});
+
+test('toggle intent is uniform across studies and never uses a local caret', () => {
+  const { owners, selection } = fixture();
+  const state = readVolumeFormattingState(selection, identity, owners)!;
+  assert.deepEqual(resolveVolumeMarkCommand(state, 'bold'), { kind: 'mark', name: 'bold', enabled: true });
+  assert.equal(resolveVolumeMarkCommand(state, 'underline'), null);
+  assert.equal(resolveVolumeMarkCommand({ ...state, editable: false }, 'bold'), null);
+  assert.deepEqual(resolveVolumeMarkCommand({ ...state, marks: { ...state.marks, bold: { kind: 'mixed' } } }, 'bold'),
+    { kind: 'mark', name: 'bold', enabled: true });
+  assert.deepEqual(resolveVolumeMarkCommand({ ...state, marks: { ...state.marks, bold: { kind: 'uniform', value: true } } }, 'bold'),
+    { kind: 'mark', name: 'bold', enabled: false });
 });
