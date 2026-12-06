@@ -1490,3 +1490,80 @@ test('UWS-22/5b requires agreement between authority, loaded baseline and shared
     assert.equal(latest.isCurrent(binding), false);
   } finally { document.destroy(); }
 });
+
+
+test('UWS-22/5e publication session routes all supported DTP edits through one revision guard', async () => {
+  const { createCollaborativePublicationSession } = await import('../src/workspace/collaborativePublicationSession');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { initializePublicationMetadata, PUBLICATION_METADATA_SCHEMA } = await import('../src/workspace/collaborativePublicationSchema');
+  const { createFrameLayout, RECTANGLE_POINTS } = await import('../src/model/publicationFrames');
+  const { clonePublicationStyleTemplate } = await import('../src/services/publicationStyleExport');
+  const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles');
+  const studies = partitionManuscriptStudies(fixture);
+  const studyRoots = studies.map(study => study.rootSectionId);
+  const document = createInitialCollaborationDocument(studies, new Map());
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  let live: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = {
+    ...liveIdentity, document, role: 'OWNER', synchronized: true, authenticated: true, expiresAt: 3000,
+  };
+  const registry = createCollaborativePublicationRegistry(() => liveIdentity, () => live, () => 1000);
+  const binding = registry.attach()!;
+  const loaded = { manuscriptId: identity.manuscriptId, schema: PUBLICATION_METADATA_SCHEMA,
+    revisionId: 'revision-a', baselineDigest: 'a'.repeat(64), studyRoots };
+  const authority = { ...loaded, accountId: liveIdentity.accountId, expiresAt: 2000 };
+  const frames = createFrameLayout();
+  frames.stories.push({ id: 'story', name: 'Story', text: 'Frame text.' });
+  frames.frames.push({ id: 'frame', name: 'Frame', kind: 'text', storyId: 'story', page: 0,
+    xMm: 10, yMm: 10, widthMm: 70, heightMm: 80, rotation: 0, shape: 'rectangle',
+    points: structuredClone(RECTANGLE_POINTS), styleId: 'frame-style-default' });
+  const master = capturePublicationPageStyle(clonePublicationStyleTemplate(), 'master', 'Master');
+  const layoutBaseline: import('../src/workspace/collaborativePublicationLayout').CollaborativeLayoutBaseline = {
+    revisionId: loaded.revisionId, frames,
+    paragraphStyles: { defaultStyleId: 'body', items: [{ id: 'body', name: 'Body', basedOnId: null,
+      nextStyleId: 'body', properties: { fontSize: 10 } }] },
+    tables: [{ blockId: 'table', table: { kind: 'table', cells: [['A']] } }],
+    pageStyles: { version: 1, styles: [master], sections: [], pages: [] },
+  };
+  const options = { binding, isCurrent: registry.isCurrent, readAuthority: () => authority,
+    readBaseline: () => loaded, layoutBaseline, now: () => 1000,
+    readEnvironment: () => ({ revisionId: loaded.revisionId, renderingEnvironment: 'test-metrics' }) };
+  let session: ReturnType<typeof createCollaborativePublicationSession> = null;
+  try {
+    assert.equal(createCollaborativePublicationSession(options), null);
+    assert.equal(initializePublicationMetadata(document, studyRoots, loaded.revisionId), true);
+    assert.equal(createCollaborativePublicationSession({ ...options, layoutBaseline: { ...layoutBaseline, revisionId: 'wrong' } }), null);
+    session = createCollaborativePublicationSession(options);
+    assert.ok(session);
+    assert.equal(session.status(), 'ready');
+    const old = session.prepareLayout()!;
+    assert.equal(session.setStyle('body', 'fontSize', 12), true);
+    assert.equal(session.setCell('table', 0, 0, 'B'), true);
+    assert.equal(session.setPage('master', 'headerOddRight', 'Heading'), true);
+    assert.equal(session.setFrame('frame', 'widthMm', 85), true);
+    assert.equal(old.isCurrent(), false);
+    const projected = session.prepareLayout()!.readInputs()!;
+    assert.equal(projected.paragraphStyles.items[0]!.properties.fontSize, 12);
+    assert.equal(projected.tables[0]!.table.cells[0]![0], 'B');
+    assert.equal(projected.pageStyles.styles[0]!.runningHeaders.odd.right, 'Heading');
+    assert.equal(projected.frames.frames[0]!.widthMm, 85);
+    assert.equal(session.undo(), true);
+    assert.equal(session.prepareLayout()!.readInputs()!.frames.frames[0]!.widthMm, 70);
+    assert.equal(session.redo(), true);
+    live = { ...live, role: 'VIEWER' };
+    const before = Y.encodeStateAsUpdate(document);
+    assert.equal(session.status(), 'stale');
+    assert.equal(session.setStyle('body', 'fontSize', 14), false);
+    assert.equal(session.setCell('table', 0, 0, 'Denied'), false);
+    assert.equal(session.setPage('master', 'headerOddRight', 'Denied'), false);
+    assert.equal(session.setFrame('frame', 'widthMm', 90), false);
+    assert.equal(session.repairPage('master', { marginTop: 20 }), false);
+    assert.equal(session.undo(), false);
+    assert.equal(session.prepareLayout(), null);
+    assert.deepEqual(Y.encodeStateAsUpdate(document), before);
+    live = { ...live, role: 'OWNER' };
+    assert.equal(session.status(), 'stale');
+    session.dispose();
+    assert.equal(session.status(), 'closed');
+    assert.equal(session.redo(), false);
+  } finally { session?.dispose(); document.destroy(); }
+});
