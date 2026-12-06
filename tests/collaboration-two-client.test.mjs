@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { mock, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { HocuspocusProvider } from '@hocuspocus/provider';
+import * as Y from 'yjs';
+
+// Real production server and protocol, isolated in-memory persistence and
+// authorization fixtures. Port 0 lets the operating system allocate a port.
+const room = 'synthetic-uws-22';
+const origin = 'https://studio.example';
+const members = new Map([
+  ['owner-ticket', { userId: 'owner', role: 'OWNER' }],
+  ['editor-ticket', { userId: 'editor', role: 'EDITOR' }],
+]);
+const snapshots = new Map();
+mock.module(new URL('../server/dist/config/env.js', import.meta.url).href, {
+  namedExports: { env: {
+    MANUSCRIPT_COLLABORATION_ENABLED: true,
+    FRONTEND_ORIGIN: origin,
+    COLLABORATION_WS_HOST: '127.0.0.1',
+    COLLABORATION_WS_PORT: 0,
+  } },
+});
+mock.module(new URL('../server/dist/services/collaborationTicketService.js', import.meta.url).href, {
+  namedExports: {
+    authorizeCollaborationConnectionTicket: async (token, documentId) => {
+      const member = members.get(token);
+      return member && documentId === room
+        ? { ...member, documentId, readOnly: false, expiresAt: Date.now() + 60_000 }
+        : null;
+    },
+    reauthorizeCollaborationSession: async (context, documentId) =>
+      documentId === room && context.documentId === room && context.expiresAt > Date.now()
+        && [...members.values()].some(member => member.userId === context.userId)
+        ? { readOnly: false } : null,
+  },
+});
+mock.module(new URL('../server/dist/collaboration/collaborationStateStore.js', import.meta.url).href, {
+  namedExports: { postgresCollaborationStateStore: {
+    load: async documentId => snapshots.get(documentId) ?? null,
+    save: async (documentId, state) => { snapshots.set(documentId, Uint8Array.from(state)); },
+  } },
+});
+const service = await import('../server/dist/collaboration/collaborationServer.js');
+
+// Node's WebSocket supports an options object with headers in Node 24.
+class OriginWebSocket extends WebSocket {
+  constructor(url, protocols) {
+    super(url, { protocols, headers: { Origin: origin } });
+  }
+}
+
+async function until(predicate, description, timeout = 8000) {
+  const end = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() >= end) throw new Error('Timed out: ' + description);
+    await delay(20);
+  }
+}
+
+function openClient(url, token) {
+  const document = new Y.Doc();
+  let authenticated = false;
+  const provider = new HocuspocusProvider({
+    url, name: room, document, token,
+    WebSocketPolyfill: OriginWebSocket,
+    onAuthenticated: () => { authenticated = true; },
+    onDisconnect: () => { authenticated = false; },
+  });
+  return {
+    document, provider,
+    ready: () => authenticated && provider.synced,
+    close() { provider.destroy(); document.destroy(); },
+  };
+}
+
+test('production collaboration transports edits between two authenticated clients', { timeout: 30000 }, async () => {
+  const server = await service.startCollaborationServer();
+  const clients = [];
+  try {
+    const address = server.httpServer.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'ws://127.0.0.1:' + address.port + '/collaboration/ws';
+    const owner = openClient(url, 'owner-ticket');
+    clients.push(owner);
+    const editor = openClient(url, 'editor-ticket');
+    clients.push(editor);
+    await until(() => owner.ready() && editor.ready(), 'both clients authenticated and synchronized');
+    const left = owner.document.getText('synthetic-content');
+    const right = editor.document.getText('synthetic-content');
+    left.insert(0, 'Owner contribution. ');
+    await until(() => right.toString() === left.toString(), 'owner update reaches editor');
+    right.insert(right.length, 'Editor contribution.');
+    await until(() => left.toString() === right.toString(), 'editor update reaches owner');
+    assert.equal(left.toString(), 'Owner contribution. Editor contribution.');
+    await until(() => snapshots.has(room), 'server stores document snapshot');
+    await until(() => {
+      const state = snapshots.get(room);
+      const restored = new Y.Doc();
+      try {
+        Y.applyUpdate(restored, state);
+        return restored.getText('synthetic-content').toString() === left.toString();
+      } finally { restored.destroy(); }
+    }, 'snapshot contains both contributions');
+  } finally {
+    for (const client of clients) client.close();
+    await service.stopCollaborationServer(server);
+  }
+});
