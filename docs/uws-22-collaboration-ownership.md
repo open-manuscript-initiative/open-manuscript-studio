@@ -157,3 +157,91 @@ Integration candidate: PRs #1320–#1328, cumulative branch, targeting main. As 
 Use a non-production environment with a real PostgreSQL database and two isolated accounts. Exercise parallel edits, unexpected disconnect/reconnect, graceful process restart, controlled crash recovery with documented durability limits, live role downgrade/revocation through the API, and browser workspace transitions. Confirm authoritative content and permissions from fresh clients rather than relying on local display. Capture load metrics and repeat on representative documents. Document unsupported semantic operations, particularly whole-table attribute conflicts, and keep editable DTP gated until its shared ownership design is verified.
 
 This integration closes the planned implementation sequence, not production certification. Evidence remains pending until the relevant checks actually execute successfully. No version bump or deployment is implied.
+
+
+## UWS-22/4a collaborative publication ownership contract
+
+The collaborative publication registry is a runtime-only foundation for binding future DTP operations to the existing authenticated Y.Doc. It requires current account, tab, manuscript, authenticated and synchronized owner/editor evidence and an unexpired ticket. Only one binding may exist per registry; stale bindings, replacement documents and mismatched identities are rejected when rechecked. Release is generation-specific. The registry neither creates a Y.Doc nor writes to it. This is not a server permission grant, and it is not yet wired to mounted DTP.
+
+Architecture decisions:
+
+- Text remains under the existing Yjs/ProseMirror collaboration owner; no second text store or competing undo history.
+- Table cells, style properties and frame properties need granular shared identities and typed operations. Existing whole-table attributes are not treated as safe concurrent cell storage.
+- Page topology, master-page assignments and linked-frame graph changes require coordinated validation of invariants and conflict handling.
+- Pagination, line breaking, running heads and other layout results are derived from shared inputs and a compatible rendering environment; do not synchronize generated pages as independent editable state.
+- Output is bound to an explicitly accepted revision, assets, fonts, renderer version and print settings; transport synchronization alone is not release approval.
+- The current strict projection rejects unknown Yjs roots. Future typed shared metadata must have explicit versioned migration, validation and compatibility handling before such roots are introduced.
+- Keep desktop collaborative editable DTP blocked until the adapter, server authorization, undo and integration gates are implemented and tested. Read-only presentation and existing local DTP behavior remain unchanged.
+
+Next: define a transaction boundary that checks live evidence and stale state, delegates to the existing owner, and rejects unsupported mutation domains. Browser lifecycle, server integration and cross-client DTP tests remain future work. CI evidence for this contract is pending.
+
+
+## UWS-22/4b collaborative publication transaction boundary
+
+The prototype command router prepares a single-use token against the existing collaboration text owner and its exact EditorState. Dispatch requires current registry evidence, the same owner object, matching tab/manuscript/Y.Doc identity and unchanged editor state. Only the text domain is delegated; granular style, cell, frame and coordinated page topology operations require separate typed adapters. Derived layout and revision-bound output are not mutation targets. Unsupported domain attempts do not consume the text token; an attempted text dispatch consumes it even when rejected. The router introduces no independent store, history or Yjs owner. Tests use an existing editor-port fixture and exercise stale state, owner replacement, revocation, release and replay. This is not a semantic validator of arbitrary ProseMirror transactions, a server authorization grant or a mounted DTP adapter. Editable collaborative DTP remains disabled. CI evidence is pending.
+
+
+## UWS-22/4c experimental publication style property overlay
+
+A detached experimental adapter uses a versioned flat Y.Map keyed by existing style ID and scalar property. Independent property changes converge without replacing the complete style definition; concurrent writes to the same property use Yjs deterministic conflict resolution. Explicit null removes the local property override and leaves the existing inheritance chain intact. The adapter validates supported scalar values, rejects unknown IDs and malformed remote entries, validates the fixed baseline inheritance topology, and rechecks the verified binding. It never mutates the baseline collection. The initial subset covers font family/size/weight/style, line height, alignment, spacing, tracking and hyphenation in the existing paragraph-style model, including its character formatting properties. Standalone named character-style definitions, nested properties, creation/deletion, concurrent inheritance topology changes, baseline revision negotiation and granular undo are not implemented. Both clients must start with the same accepted baseline. The new shared root is deliberately not mounted in production because the existing strict projection rejects unknown roots; schema migration and server validation are required before activation. Tests exchange real Yjs updates without network/browser integration. CI evidence pending.
+
+
+## UWS-22/4d experimental cell-level table overlay
+
+A detached versioned Y.Map stores independent plain-text cell replacements keyed by existing block ID and immutable baseline row/column coordinates. Peers must start with the same accepted table baseline and topology. Different cells and tables converge independently; concurrent replacement of the same cell uses deterministic Yjs conflict resolution, not character-level merging. Projection preserves baseline formatting, styles, widths, headers, merges and rich cell documents. Rich cells and covered merge positions cannot be overwritten by this adapter. Invalid coordinates, nonrectangular baselines, overlapping/out-of-bounds merges, unknown IDs, oversized replacement strings and malformed remote entries fail closed. Local mutations require a current verified binding. The adapter does not edit row/column topology, rich cell text, per-cell formatting or create/delete tables. Coordinate identities are only stable within the fixed baseline; revision negotiation and stable row/column identity migration are prerequisites for structural editing. The new shared root remains detached from production until explicit schema migration, validation and server integration are available. Tests exchange two Yjs replicas without mounted editors or network. CI evidence pending.
+
+
+## UWS-22/4e experimental page master overlay
+
+The detached named-master adapter overlays twenty scalar page geometry, margin, spread, bleed, crop mark and running-header properties on a fixed accepted page-style collection. It reuses the existing publication page-style validator for both local proposals and complete merged projections. Separate edits may each be valid while their combined geometry leaves insufficient printable area; the merged projection then fails closed on every replica. Invalid remote values, unknown master IDs and noncanonical keys are rejected. The adapter does not change section assignments, printed-page ranges, inserted-page anchors or master creation/deletion, and never modifies its baseline. Shared root migration, matching baseline revision evidence, coordinated topology changes and explicit conflict recovery are required before production integration. In particular an invalid merged projection blocks subsequent local writes through this prototype; a recovery protocol must be added before activation. Tests cover two Yjs replicas, preservation of topology, and incompatible concurrent margins. No mounted DTP or server permission changes; CI evidence pending.
+
+
+## UWS-22/4f experimental frame property overlay
+
+The detached versioned frame overlay stores independent geometry properties (position, dimensions, rotation), names and rectangle/ellipse shape changes keyed by existing frame identity. It reuses validateFrameLayout for local proposals and complete remote projections. Text story contents, links, source block references, object styles, page assignments and stacking order remain fixed to the accepted baseline. Automatically generated continuation frames are not editable through the overlay; polygon outline changes require coordinated geometry. Invalid values, unknown frames and unsupported remote keys fail closed. Concurrent writes to different properties or frames converge; same-property conflicts use deterministic Yjs resolution. Multi-property transforms such as proportional scaling and anchor-preserving resize are not atomic in this prototype and require a coordinated transaction protocol. The shared root remains detached from production pending versioned baseline negotiation, server validation, conflict recovery and mounted integration. Tests cover two Yjs replicas, preserved linked stories and graphic sources, invalid geometry and prohibited topology updates. CI evidence pending.
+
+
+## UWS-22/4g experimental derived layout snapshots
+
+A detached coordinator prepares all four validated overlays (paragraph style properties, table cells, page masters and frame properties) against a fixed accepted baseline revision and caller-supplied rendering environment identifier. An invalid domain rejects the whole snapshot. Consumers receive detached copies, and the snapshot checks complete Yjs update bytes including deletion sets, current session evidence, baseline revision and rendering environment before reading inputs and before and after deriving frame flow with the existing flowFrameStories engine. Derived layout is not written to Yjs. Two-replica tests exercise combined inputs, same-measurement frame-flow convergence, read isolation and invalidation during a remote update. The renderer identifier is supplied, not independently verified; full-document pagination, actual font metrics, hyphenation parity, text-fragment projection, baseline negotiation, asynchronous worker integration and mounted DTP remain pending. The prototype is not a guarantee of pixel-identical rendering across devices and does not activate collaborative DTP. CI evidence pending.
+
+
+## UWS-22/4h experimental conflict recovery and local undo
+
+The page overlay separates structurally well-formed candidate reads from validated projections. A geometry conflict caused by concurrent scalar edits can be explicitly repaired with a multi-property patch to one existing master. The complete candidate must pass the existing validator before any shared write, and the binding must still be current. Normal writes remain blocked while the merged projection is invalid. The repair preserves unrelated values and uses a single Yjs transaction. This is not a distributed lock: another concurrent repair can introduce a further conflict. Malformed remote entries and conflicts spanning multiple masters are not recoverable through this narrow adapter.
+
+The detached publication undo manager scopes its history to the four experimental overlay maps and their local transaction origins, with one capture per transaction. Remote provider updates and existing authoring text history are excluded. Undo/redo recheck the current verified binding and are disabled after disposal. The history must be created once before edits, disposed on owner replacement, and not treated as durable history. Yjs undo may reintroduce incompatible geometry, so the existing complete projection validation remains mandatory. Tests cover two-replica repair convergence, unrelated property preservation, local undo/redo, remote/text isolation and role downgrade. Production server authorization, repair coordination, user-facing conflict UI, schema migration and mounted lifecycle are still pending. No editable DTP activation; CI evidence pending.
+
+
+## UWS-22/4i multi-replica DTP regression
+
+The combined regression uses three independently editing Yjs replicas with distinct account/tab identities and a fourth late-joining replica restored from a complete shared update. It exercises concurrent edits across all four publication overlays, out-of-order delivery and duplicate replay, identical projected inputs and synthetic frame flow, and state vector agreement. A local cell undo must preserve other clients' edits and invalidate an older layout snapshot even when the state vector is unchanged by the deletion. A fresh replica restores the complete update, and simulated viewer downgrade blocks further writes, layout snapshots and undo. Noncanonical style property keys are rejected consistently with other overlays. This test is in-process and uses synthetic session evidence and font measurement; it does not exercise production transport, real account authorization, PostgreSQL, actual fonts, mounted DTP or full publication pagination. CI execution remains to be verified on a cumulative main-target candidate. No production activation.
+
+
+## UWS-22/4j cumulative integration and activation gates
+
+The cumulative candidate includes PRs #1330–#1338. On 2026-12-06 the final stacked head d4474d0c789d218a45a1fbeacc2bc4043b13fa5d was 29 commits ahead of main and zero behind, with all 13 reported workflows successful. Those workflows do not establish that the normal main-target CI/CD, CodeQL, readiness or the complete workspace test suite has executed on this integration candidate.
+
+| Area | Candidate implementation | Required before production activation |
+| --- | --- | --- |
+| Ownership and text commands | Verified binding and single-use dispatch prototype | Mounted owner lifecycle, semantic transaction validation, actual permissions |
+| Styles | Scalar property convergence on fixed catalog | Baseline negotiation, named character styles, nested properties and topology |
+| Tables | Independent plain-text cell replacement | Stable row/column IDs, rich cell editing, structural operations |
+| Page masters | Validated scalar changes and explicit geometry repair | Coordinated assignments/topology and concurrent repair handling |
+| Frames | Validated geometry changes on fixed story graph | Coordinated transforms, linked story editing and source asset lifecycle |
+| Layout | Combined snapshots and synthetic frame flow | Full manuscript projection/pagination, measured rendering parity and worker integration |
+| Undo and access | Local overlay history and runtime role checks | Mounted lifecycle, server-side authorization and conflict UI |
+| Convergence | Four in-process replicas with late join, replay and deletion | Real multi-account browser, network interruption, database durability and process recovery |
+
+### Merge gate
+
+- Run full main-target CI/CD and all required security, readiness and integration workflows on the final candidate SHA.
+- Verify actual execution and successful completion of the normal npm test suite, including tests/uws-document-session.test.ts, and existing collaboration transport tests. Do not equate unrelated green stacked workflows with this evidence.
+- Keep production collaborative editable DTP disabled. Preserve existing local DTP and shared authoring behavior; do not introduce experimental roots into a production document.
+- Verify the cumulative branch includes each original PR before merge. Close superseded PRs only after verifying their commits or equivalent content in main.
+
+### Separate activation gate
+
+Define a versioned shared metadata schema and authoritative baseline revision negotiation; reject mismatched or unsupported clients. Integrate server-side authorization, limits, validated writes, durable snapshots and migrations without weakening the existing strict manuscript projection. Bind the mounted DTP surface to the existing collaborative owner and verify undo routing, reconnect, role changes, read-only presentation and stale work cancellation. Use real accounts and a staging PostgreSQL deployment for end-to-end testing, including conflict repair and representative long manuscripts. Verify font/asset/renderer identity and full pagination before claiming cross-device layout consistency. Final output must be tied to an explicitly accepted revision and independently validated.
+
+This candidate completes the planned detached prototype sequence, not production readiness or activation. No version bump, production enablement or deployment is included.
