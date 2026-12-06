@@ -1135,7 +1135,11 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
             if (target?.matches('.omi-continuous-tiptap-editor') || record.attributeName === 'data-block-id') structureChanged = true;
             if (block && content.contains(block)) dirtyBlocks.add(block);
           }
-          if (structureChanged) { structureVersion += 1; updateProvisionalProjection(); }
+          if (structureChanged) {
+            structureVersion += 1;
+            worker?.cancelPending();
+            updateProvisionalProjection();
+          }
           if (changed) {
             // Newly inserted or removed visual resources can resize after the
             // mutation itself; register their independent geometry sources.

@@ -25,24 +25,33 @@ export function createPublicationPaginationWorkerClient(
     clearTimeout(current.timer);
     current.resolve(result);
   };
+  const release = () => {
+    const port = worker;
+    worker = undefined;
+    if (port) {
+      port.onmessage = null;
+      port.onerror = null;
+      port.onmessageerror = null;
+      port.terminate();
+    }
+    settle(null);
+  };
   const stop = () => {
     disabled = true;
-    worker?.terminate();
-    worker = undefined;
-    settle(null);
+    release();
   };
   const ensure = () => {
     if (disabled) return undefined;
     if (worker) return worker;
     try {
-      worker = factory();
-      worker.onmessage = ({ data }) => {
-        if (!pending || data.id !== pending.id) return;
+      const port = factory();
+      worker = port;
+      port.onmessage = ({ data }) => {
+        if (worker !== port || !pending || data.id !== pending.id) return;
         if ('failed' in data) stop();
         else settle(data.result);
       };
-      worker.onerror = stop;
-      worker.onmessageerror = stop;
+      port.onerror = port.onmessageerror = () => { if (worker === port) stop(); };
       worker.postMessage({ kind: 'configure', configuration });
     } catch {
       stop();
@@ -61,6 +70,8 @@ export function createPublicationPaginationWorkerClient(
         catch { stop(); }
       });
     },
+    // Structural invalidation is not a worker failure. Restart lazily on the next pass.
+    cancelPending() { if (pending) release(); },
     clearCache() { try { worker?.postMessage({ kind: 'clear' }); } catch { stop(); } },
     close: stop,
   };

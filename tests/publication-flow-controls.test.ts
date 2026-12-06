@@ -465,3 +465,39 @@ test('adaptive pagination budget releases optional snapshots without changing ou
     assert.deepEqual(warm, expected);
   }
 });
+
+test('structural cancellation releases a busy pagination worker and restarts without disabling it', async () => {
+  const config = { style: clonePublicationStyleTemplate(), sections: [], scale: 1, pageGap: 20, topMargin: 20, usablePageHeight: 100, pageOverhead: 40 };
+  const engine = createPublicationPaginationEngine(config);
+  const ports: PublicationWorkerPort[] = [];
+  let terminated = 0;
+  let request: Extract<PublicationWorkerRequest, { kind: 'paginate' }> | undefined;
+  const client = createPublicationPaginationWorkerClient(config, () => {
+    const port: PublicationWorkerPort = {
+      onmessage: null, onerror: null, onmessageerror: null,
+      postMessage(message) { if (message.kind === 'paginate') request = message; },
+      terminate() { terminated++; },
+    };
+    ports.push(port);
+    return port;
+  });
+  const blocks = [{ top: 0, height: 30 }];
+  const notes = { heights: new Map<string, number>(), lineHeight: 5, separatorHeight: 5 };
+  const first = client.paginate(blocks, notes);
+  const staleError = ports[0]!.onerror!;
+  client.cancelPending();
+  assert.equal(await first, null);
+  assert.equal(terminated, 1);
+  assert.equal(client.available, true);
+  const second = client.paginate(blocks, notes);
+  assert.equal(ports.length, 2);
+  staleError(new Event('error'));
+  assert.equal(client.available, true);
+  const current = request!;
+  ports[1]!.onmessage!({ data: { id: current.id, result: engine(current.blocks, current.footnotes) } } as MessageEvent<PublicationWorkerResponse>);
+  assert.deepEqual(await second, engine(blocks, notes));
+  client.cancelPending();
+  assert.equal(terminated, 1);
+  client.close();
+  assert.equal(terminated, 2);
+});
