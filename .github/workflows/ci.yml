@@ -456,6 +456,85 @@ jobs:
         env:
           CI: true
 
+  container-build:
+    name: Container build (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report, pagination-performance]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, web]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native image
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
+          IMAGE_KIND: ${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) echo 'Runner architecture mismatch' >&2; exit 1 ;;
+          esac
+          echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+          docker buildx create --use
+          docker buildx inspect --bootstrap
+          image="ghcr.io/open-manuscript-initiative/open-manuscript-studio-$IMAGE_KIND"
+          docker buildx build \
+            --platform "linux/$ARCH" \
+            --file "deployment/Dockerfile.$IMAGE_KIND" \
+            --tag "$image:sha-$GITHUB_SHA-$ARCH" \
+            --label org.opencontainers.image.source=https://github.com/open-manuscript-initiative/open-manuscript-studio \
+            --cache-from "type=registry,ref=$image:buildcache-$ARCH" \
+            --cache-to "type=registry,ref=$image:buildcache-$ARCH,mode=max" \
+            --push .
+          docker logout ghcr.io
+
+  container-publish:
+    name: Publish multi-platform Studio manifests
+    needs: [container-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Assemble and verify manifests
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+          for kind in api web; do
+            image="ghcr.io/open-manuscript-initiative/open-manuscript-studio-$kind"
+            docker buildx imagetools create --tag "$image:sha-$GITHUB_SHA" \
+              "$image:sha-$GITHUB_SHA-amd64" "$image:sha-$GITHUB_SHA-arm64"
+            docker buildx imagetools inspect --raw "$image:sha-$GITHUB_SHA" | \
+              jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | unique | sort) == ["amd64","arm64"]'
+          done
+          # Promote only after both immutable manifests have been verified.
+          for kind in api web; do
+            image="ghcr.io/open-manuscript-initiative/open-manuscript-studio-$kind"
+            docker buildx imagetools create --tag "$image:beta" "$image:sha-$GITHUB_SHA"
+          done
+          docker logout ghcr.io
+
   deploy:
     name: Deploy to Production
     needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report, pagination-performance]
@@ -464,7 +543,6 @@ jobs:
     permissions:
       contents: read
       deployments: write
-      packages: write
 
     environment:
       name: production
@@ -513,44 +591,6 @@ jobs:
           fi
 
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
-
-      - name: Check out repository for container images
-        uses: actions/checkout@v4
-
-      - name: Build and publish multi-platform Studio images
-        shell: bash
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_USERNAME: ${{ github.actor }}
-        run: |
-          set -euo pipefail
-          echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
-          docker run --privileged --rm tonistiigi/binfmt:latest --install arm64
-          docker buildx create --name omi-studio-builder --use
-          docker buildx inspect --bootstrap
-
-          api_image=ghcr.io/open-manuscript-initiative/open-manuscript-studio-api
-          web_image=ghcr.io/open-manuscript-initiative/open-manuscript-studio-web
-          source_label=org.opencontainers.image.source=https://github.com/open-manuscript-initiative/open-manuscript-studio
-          commit_tag="sha-${GITHUB_SHA}"
-
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --file deployment/Dockerfile.api \
-            --tag "$api_image:beta" \
-            --tag "$api_image:$commit_tag" \
-            --label "$source_label" \
-            --push .
-
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --file deployment/Dockerfile.web \
-            --tag "$web_image:beta" \
-            --tag "$web_image:$commit_tag" \
-            --label "$source_label" \
-            --push .
-
-          docker logout ghcr.io
 
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.2

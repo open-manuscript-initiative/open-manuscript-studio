@@ -67,3 +67,20 @@ test('actual promotion shell preserves RC prerelease while beta and stable remai
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('native container builds and Plesk deployment are independent after the same quality gates', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const build = workflow.split('  container-build:\n')[1].split('  container-publish:\n')[0];
+  const publish = workflow.split('  container-publish:\n')[1].split('  deploy:\n')[0];
+  const deploy = workflow.split('  deploy:\n')[1].split('  integration-state-postgres:\n')[0];
+  assert.equal(build.match(/needs: \[[^\n]+\]/)?.[0], deploy.match(/needs: \[[^\n]+\]/)?.[0]);
+  assert.match(build, /ubuntu-24\.04-arm/);
+  assert.match(build, /arch: \[amd64, arm64\]/);
+  assert.match(build, /--cache-from/);
+  assert.match(build, /--cache-to/);
+  assert.match(publish, /needs: \[container-build\]/);
+  assert.match(publish, /imagetools inspect --raw/);
+  assert.match(deploy, /Deploy over SSH/);
+  assert.doesNotMatch(deploy, /docker buildx|container-build|container-publish/);
+  assert.doesNotMatch(workflow, /tonistiigi\/binfmt/);
+});
