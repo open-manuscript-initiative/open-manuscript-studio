@@ -61,3 +61,8 @@ An active experimental authoring session acquires a manuscript-scoped, reference
 ## UWS-22/2l probing and asynchronous study import
 
 Experimental mode acquires the manuscript mutation lease during unresolved capability and membership probes, retains it across membership refresh and shared-session disconnect, and releases it on definitive disabled capability or explicit local non-membership. Study insertion/import affordances are hidden during this lock. The study import captures the original manuscript before reading the file and rechecks the open document, object identity and lease before and after asynchronous asset writes and at final state mutation. Asset payload writes already completed before cancellation are not rolled back. This is not a full command inventory or server permission mechanism; other asynchronous imports, toolbar affordances and actual transport tests remain outstanding.
+
+
+## UWS-22/2m reactive formatting and additional local commands
+
+The manuscript lease now exposes a reactive boolean for formatting controls. Header and floating formatting surfaces suppress editing when locked. Additional clipboard, bibliography, localized metadata, document profile, publication frames/matter/template/profile and language mutation callbacks reject changes at the store boundary. Cross-block deletion and custom paste prevent default handling on the guarded routes; cross-block cut does not remove content when blocked. Copy remains available. This is not a complete shortcut/menu or asynchronous asset audit; native editor behavior and two-client transport still require runtime tests. The feature remains experimental.
