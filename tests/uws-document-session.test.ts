@@ -768,3 +768,52 @@ test('collaborative presentation transitions retain remote state, history owners
     assert.equal(session.release(lease), true);
   } finally { local.destroy(); remote.destroy(); }
 });
+
+
+test('collaborative DTP ownership contract keeps layout derived and refuses stale or unauthorized bindings', async () => {
+  const { collaborativePublicationAuthority, createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  assert.equal(collaborativePublicationAuthority('text'), 'existing-text-owner');
+  for (const domain of ['table-cell', 'style-property', 'frame-property'] as const) {
+    assert.equal(collaborativePublicationAuthority(domain), 'future-granular-owner');
+  }
+  assert.equal(collaborativePublicationAuthority('page-topology'), 'future-coordinated-owner');
+  assert.equal(collaborativePublicationAuthority('layout'), 'derived-read-only');
+  assert.equal(collaborativePublicationAuthority('output'), 'revision-bound-output');
+  const doc = new Y.Doc(), other = new Y.Doc();
+  const identity = { accountId: 'owner', tabId: 'tab', manuscriptId: 'manuscript' };
+  const initial = { ...identity, document: doc, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  let session: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = initial;
+  let current = identity;
+  let now = 1000;
+  const registry = createCollaborativePublicationRegistry(() => current, () => session, () => now);
+  try {
+    const before = Y.encodeStateAsUpdate(doc);
+    session = { ...initial, role: 'VIEWER' };
+    assert.equal(registry.attach(), null);
+    session = initial;
+    const binding = registry.attach();
+    assert.ok(binding);
+    assert.equal(binding.document, doc);
+    assert.equal(registry.attach(), null);
+    assert.equal(registry.isCurrent(binding), true);
+    for (const patch of [{ document: other }, { synchronized: false }, { authenticated: false }, { role: 'VIEWER' as const }]) {
+      session = { ...initial, ...patch };
+      assert.equal(registry.isCurrent(binding), false);
+    }
+    session = initial;
+    now = 2000;
+    assert.equal(registry.isCurrent(binding), false);
+    now = 1000;
+    current = { ...identity, tabId: 'other-tab' };
+    assert.equal(registry.isCurrent(binding), false);
+    current = identity;
+    assert.equal(registry.release(binding), true);
+    const next = registry.attach();
+    assert.ok(next);
+    assert.ok(next.generation > binding.generation);
+    assert.equal(registry.release(binding), false);
+    assert.equal(registry.isCurrent(next), true);
+    assert.deepEqual(Y.encodeStateAsUpdate(doc), before);
+    assert.equal(registry.release(next), true);
+  } finally { doc.destroy(); other.destroy(); }
+});
