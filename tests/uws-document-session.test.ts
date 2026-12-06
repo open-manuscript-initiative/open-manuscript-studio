@@ -1043,7 +1043,16 @@ test('experimental page master overlay converges independent properties and reje
     assert.equal(oa.project(), null);
     assert.equal(ob.project(), null);
     assert.equal(oa.set('master-a', 'headerEnabled', true), false);
+    assert.equal(oa.repair('master-a', { marginInner: 65 }), false);
+    assert.equal(oa.repair('master-a', { marginInner: 25, marginOuter: 30 }), true);
+    sync();
+    assert.deepEqual(oa.project(), ob.project());
+    assert.equal(oa.project()!.styles[0]!.page.margins.inner, 25);
+    assert.equal(oa.project()!.styles[0]!.page.margins.outer, 30);
+    assert.equal(oa.project()!.styles[0]!.runningHeaders.odd.right, '{{sectionTitle}}');
+    assert.equal(oa.repair('master-a', { marginInner: 20 }), false);
     assert.equal(ra.release(ba), true);
+    assert.equal(oa.repair('master-a', { marginInner: 20 }), false);
     assert.equal(oa.project(), null);
   } finally { a.destroy(); b.destroy(); }
 });
@@ -1201,4 +1210,55 @@ test('collaborative layout snapshots combine overlays and reject stale rendering
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
     assert.equal(ca.prepare(), null);
   } finally { a.destroy(); b.destroy(); }
+});
+
+
+test('publication overlay undo tracks local edits without undoing remote or text changes', async () => {
+  const { createCollaborativePublicationUndo } = await import('../src/workspace/collaborativePublicationUndo');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { createCollaborativeStyleOverlay } = await import('../src/workspace/collaborativePublicationStyles');
+  const baseline: import('../src/model/publicationParagraphStyles').PublicationParagraphStyleCollection = {
+    defaultStyleId: 'body', items: [{ id: 'body', name: 'Body', basedOnId: null, nextStyleId: 'body',
+      properties: { fontSize: 10, alignment: 'left' } }],
+  };
+  const a = new Y.Doc(), b = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  const session = { ...liveIdentity, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  let live: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = { ...session, document: a };
+  const ra = createCollaborativePublicationRegistry(() => liveIdentity, () => live, () => 1000);
+  const rb = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: b }), () => 1000);
+  const ba = ra.attach()!, bb = rb.attach()!;
+  const oa = createCollaborativeStyleOverlay(ba, ra.isCurrent, baseline);
+  const ob = createCollaborativeStyleOverlay(bb, rb.isCurrent, baseline);
+  const history = createCollaborativePublicationUndo(ba, ra.isCurrent);
+  assert.ok(history);
+  const sync = () => {
+    const ua = Y.encodeStateAsUpdate(a), ub = Y.encodeStateAsUpdate(b);
+    Y.applyUpdate(a, ub); Y.applyUpdate(b, ua);
+  };
+  try {
+    assert.equal(history.canUndo(), false);
+    assert.equal(oa.set('body', 'fontSize', 12), true);
+    a.getText('untracked-authoring').insert(0, 'Text');
+    assert.equal(ob.set('body', 'alignment', 'justify'), true);
+    sync();
+    assert.equal(history.canUndo(), true);
+    assert.equal(history.undo(), true);
+    sync();
+    assert.deepEqual(oa.project(), ob.project());
+    assert.deepEqual(oa.project()!.items[0]!.properties, { fontSize: 10, alignment: 'justify' });
+    assert.equal(a.getText('untracked-authoring').toString(), 'Text');
+    assert.equal(history.canUndo(), false);
+    assert.equal(history.canRedo(), true);
+    live = { ...live, role: 'VIEWER' };
+    assert.equal(history.canRedo(), false);
+    assert.equal(history.redo(), false);
+    live = { ...live, role: 'OWNER' };
+    assert.equal(history.redo(), true);
+    sync();
+    assert.equal(ob.project()!.items[0]!.properties.fontSize, 12);
+    history.dispose();
+    assert.equal(history.undo(), false);
+    assert.equal(history.canUndo(), false);
+  } finally { history.dispose(); a.destroy(); b.destroy(); }
 });
