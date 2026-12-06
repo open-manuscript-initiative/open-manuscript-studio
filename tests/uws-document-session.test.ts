@@ -986,3 +986,64 @@ test('experimental cell overlay merges distinct cell edits and protects rich and
     assert.equal(oa.set('table-a', 0, 0, 'Denied'), false);
   } finally { a.destroy(); b.destroy(); }
 });
+
+
+test('experimental page master overlay converges independent properties and rejects invalid combined geometry', async () => {
+  const { createCollaborativePageOverlay } = await import('../src/workspace/collaborativePublicationPages');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { clonePublicationStyleTemplate } = await import('../src/services/publicationStyleExport');
+  const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles');
+  const style = clonePublicationStyleTemplate();
+  const master = capturePublicationPageStyle(style, 'master-a', 'Master A');
+  master.page.width = 120;
+  master.page.height = 180;
+  master.page.gutter = 0;
+  master.page.margins = { top: 20, bottom: 20, inner: 20, outer: 20 };
+  const baseline: import('../src/model/publicationPageStyles').PublicationPageStyleCollection = {
+    version: 1, styles: [master], sections: [{ sectionId: 'section-a', styleId: 'master-a', startNewPage: true }],
+    pages: [{ from: 1, to: 5, styleId: 'master-a' }],
+    insertions: [{ id: 'blank-a', beforeBlockId: 'block-a', styleId: 'master-a' }],
+  };
+  const a = new Y.Doc(), b = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  const session = { ...liveIdentity, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  const ra = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: a }), () => 1000);
+  const rb = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: b }), () => 1000);
+  const ba = ra.attach()!, bb = rb.attach()!;
+  const oa = createCollaborativePageOverlay(ba, ra.isCurrent, baseline);
+  const ob = createCollaborativePageOverlay(bb, rb.isCurrent, baseline);
+  const sync = () => {
+    const ua = Y.encodeStateAsUpdate(a), ub = Y.encodeStateAsUpdate(b);
+    Y.applyUpdate(a, ub); Y.applyUpdate(b, ua);
+  };
+  try {
+    assert.deepEqual(oa.project(), baseline);
+    assert.equal(a.share.size, 0);
+    assert.equal(oa.set('master-a', 'marginTop', 24), true);
+    assert.equal(ob.set('master-a', 'headerOddRight', '{{sectionTitle}}'), true);
+    assert.equal(oa.set('missing', 'marginTop', 10), false);
+    assert.equal(oa.set('master-a', 'marginInner', 100), false);
+    sync();
+    const merged = oa.project();
+    assert.ok(merged);
+    assert.deepEqual(merged, ob.project());
+    assert.equal(merged.styles[0]!.page.margins.top, 24);
+    assert.equal(merged.styles[0]!.runningHeaders.odd.right, '{{sectionTitle}}');
+    assert.deepEqual(merged.sections, baseline.sections);
+    assert.deepEqual(merged.pages, baseline.pages);
+    assert.deepEqual(merged.insertions, baseline.insertions);
+    assert.equal(baseline.styles[0]!.page.margins.top, 20);
+    const before = Y.encodeStateAsUpdate(a);
+    oa.project();
+    assert.deepEqual(Y.encodeStateAsUpdate(a), before);
+    // Each change fits separately; the concurrent combination does not.
+    assert.equal(oa.set('master-a', 'marginInner', 70), true);
+    assert.equal(ob.set('master-a', 'marginOuter', 70), true);
+    sync();
+    assert.equal(oa.project(), null);
+    assert.equal(ob.project(), null);
+    assert.equal(oa.set('master-a', 'headerEnabled', true), false);
+    assert.equal(ra.release(ba), true);
+    assert.equal(oa.project(), null);
+  } finally { a.destroy(); b.destroy(); }
+});
