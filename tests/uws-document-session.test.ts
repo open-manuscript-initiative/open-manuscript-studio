@@ -16,6 +16,9 @@ import { partitionManuscriptStudies } from '../src/model/sectionStructure';
 import { createInitialCollaborationDocument, projectCollaborationStudy, prepareCollaborationProjection } from '../src/editor/collaborationDocument';
 import * as Y from 'yjs';
 import { prepareCollaborationAcceptance } from '../src/editor/collaborationAcceptance';
+import { publishConfirmedCollaborationAcceptance } from '../src/app/collaborationAcceptanceActions';
+import { useStudioStore } from '../src/app/useStudioStore';
+import { useAuthStore } from '../src/store/authStore';
 import { createVersionedTestManuscript } from './testManuscriptFixture';
 import { createInitialVersioningEnvelope, extractManuscriptState } from '../src/model/versioning';
 
@@ -552,4 +555,42 @@ test('explicit collaborative acceptance creates one unattributed revision and re
     text.delete(0, 1);
     assert.equal(stale.accept(context, true), null);
   } finally { doc.destroy(); }
+});
+
+test('confirmed collaboration publication updates the actual store once without pending changes', () => {
+  const prior = useStudioStore.getState(), priorAuth = useAuthStore.getState();
+  const base = createVersionedTestManuscript();
+  const state = { ...extractManuscriptState(base), sections: structuredClone(fixture) };
+  const manuscript = { ...state, ...createInitialVersioningEnvelope(state, { summary: 'Fixture' }) };
+  const doc = createInitialCollaborationDocument(partitionManuscriptStudies(manuscript.sections), new Map());
+  try {
+    const paragraph = doc.getXmlFragment('section-a').get(0) as Y.XmlElement;
+    const text = paragraph.get(0) as Y.XmlText;
+    text.insert(text.length, ' accepted');
+    const evidence = { accountId: 'account-a', tabId: 'tab-a', document: doc, synchronized: true, mayAccept: true };
+    const candidate = prepareCollaborationAcceptance({ ...evidence, manuscript, pendingChangeSet: null });
+    assert.ok(candidate);
+    useStudioStore.setState({ hasOpenDocument: true, manuscript, pendingChangeSet: null, selectedSectionId: 'section-a' });
+    assert.equal(publishConfirmedCollaborationAcceptance(candidate, () => evidence, true), false);
+    useAuthStore.setState({ users: [{ id: 'account-a' } as ReturnType<typeof useAuthStore.getState>['users'][number]],
+      session: { userId: 'account-a', createdAt: '', lastActivityAt: '' } });
+    assert.equal(publishConfirmedCollaborationAcceptance(candidate, () => evidence, false), false);
+    assert.equal(publishConfirmedCollaborationAcceptance(candidate, () => ({ ...evidence, tabId: 'wrong' }), true), false);
+    assert.equal(publishConfirmedCollaborationAcceptance(candidate, () => ({ ...evidence, mayAccept: false }), true), false);
+    assert.equal(useStudioStore.getState().manuscript, manuscript);
+    let writes = 0;
+    const unsubscribe = useStudioStore.subscribe(() => { writes++; });
+    try {
+      assert.equal(publishConfirmedCollaborationAcceptance(candidate, () => evidence, true), true);
+      assert.equal(writes, 1);
+      const accepted = useStudioStore.getState().manuscript;
+      assert.equal(accepted.revisionHistory.revisions.length, 2);
+      assert.equal(accepted.revisionHistory.revisions.at(-1)!.actorAgentId, undefined);
+      assert.match(accepted.sections[0]!.blocks[0]!.content, /Alpha beta accepted/);
+      assert.equal(useStudioStore.getState().pendingChangeSet, null);
+      assert.equal(useStudioStore.getState().selectedSectionId, 'section-a');
+      assert.equal(publishConfirmedCollaborationAcceptance(candidate, () => evidence, true), false);
+      assert.equal(writes, 1);
+    } finally { unsubscribe(); }
+  } finally { doc.destroy(); useStudioStore.setState(prior); useAuthStore.setState(priorAuth); }
 });

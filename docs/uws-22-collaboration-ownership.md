@@ -31,3 +31,7 @@ All expected fragments must be present, with no unknown shared roots, duplicate 
 ## UWS-22/2e detached acceptance
 
 A candidate can be explicitly accepted once against the same account, tab, manuscript object and unchanged CRDT snapshot, with current synchronization and acceptance authority supplied by the session owner. Reject pending changes and track changes. The first adapter permits existing plain-paragraph content changes only; structural edits, rich marks, reference nodes and style changes are deferred. It returns a detached revision using existing block.content.set operations with no scholarly actor attribution; it does not dispatch a store write, checkpoint or server request. A future live adapter must verify authority and semantic reference integrity, and must publish the result atomically. No automatic acceptance or approval.
+
+## UWS-22/2f store publication boundary
+
+The explicit acceptance action reads current session evidence from the session owner, checks authenticated account and open document, rejects pending changes, and delegates to the single-use candidate inside one synchronous Zustand update. The committed manuscript replaces the old snapshot without staging another pending event or scheduling a checkpoint. Selection of the section is preserved; positional proofing selection is cleared. This action is not yet invoked by production UI: a verified session evidence provider, reference/annotation integrity and real two-client tests are prerequisites. It does not replace server authorization.
