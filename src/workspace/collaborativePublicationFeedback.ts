@@ -40,8 +40,10 @@ export function createPublicationFeedback(
     const connection = readConnection();
     const clock = now();
     const stop = (state: Exclude<PublicationFeedbackState, 'editable'>) => {
-      invalidated = true;
-      session.dispose();
+      if (!invalidated) {
+        invalidated = true;
+        session.dispose();
+      }
       return blocked(state);
     };
     if (!connection.connected) return stop('connecting');
