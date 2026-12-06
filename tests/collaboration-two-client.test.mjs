@@ -237,3 +237,85 @@ test('production collaboration transports edits between two authenticated client
     await service.stopCollaborationServer(server);
   }
 });
+
+
+test('production collaboration converges under bounded multi-client document load', { timeout: 90000 }, async (t) => {
+  // Independent room state and synthetic membership; never use live accounts.
+  snapshots.clear();
+  members.clear();
+  const clientCount = 6;
+  const rounds = 12;
+  const seed = 'Synthetic manuscript paragraph. '.repeat(8192);
+  const clients = [];
+  for (let i = 0; i < clientCount; i++) {
+    members.set('load-ticket-' + i, { userId: 'load-user-' + i, role: 'EDITOR' });
+  }
+  const server = await service.startCollaborationServer();
+  const memoryStart = process.memoryUsage();
+  const timings = [];
+  try {
+    const address = server.httpServer.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'ws://127.0.0.1:' + address.port + '/collaboration/ws';
+    const start = performance.now();
+    const owner = openClient(url, 'load-ticket-0');
+    clients.push(owner);
+    await until(() => owner.ready(), 'load seed client connects');
+    owner.document.getText('synthetic-content').insert(0, seed);
+    // Join with empty documents after seeding, exercising initial catch-up.
+    for (let i = 1; i < clientCount; i++) clients.push(openClient(url, 'load-ticket-' + i));
+    const texts = clients.map(client => client.document.getText('synthetic-content'));
+    await until(() => clients.every(client => client.ready())
+      && texts.every(value => value.toString() === seed), 'all clients receive long manuscript', 15000);
+    const initialSyncMs = performance.now() - start;
+    const tokens = [];
+    let expectedLength = seed.length;
+    for (let round = 0; round < rounds; round++) {
+      const roundStart = performance.now();
+      for (let i = 0; i < clientCount; i++) {
+        const marker = '[load-' + round + '-' + i + ']';
+        tokens.push(marker);
+        expectedLength += marker.length;
+        texts[i].insert(seed.length, marker);
+      }
+      await until(() => {
+        const expected = texts[0].toString();
+        return expected.length === expectedLength && texts.every(value => value.toString() === expected);
+      }, 'concurrent load round ' + round, 10000);
+      timings.push(performance.now() - roundStart);
+    }
+    const finalText = texts[0].toString();
+    assert.equal(finalText.slice(0, seed.length), seed);
+    assert.equal(finalText.length, expectedLength);
+    for (const token of tokens) assert.equal(finalText.split(token).length - 1, 1, token);
+    const vector = Y.encodeStateVector(owner.document);
+    await until(() => clients.every(client => Buffer.from(Y.encodeStateVector(client.document)).equals(Buffer.from(vector))),
+      'all load clients agree on state vectors');
+    await until(() => {
+      const state = snapshots.get(room);
+      if (!state) return false;
+      const restored = new Y.Doc();
+      try {
+        Y.applyUpdate(restored, state);
+        return restored.getText('synthetic-content').toString() === finalText;
+      } finally { restored.destroy(); }
+    }, 'load snapshot contains every contribution', 15000);
+    const sorted = [...timings].sort((a, b) => a - b);
+    const memoryEnd = process.memoryUsage();
+    t.diagnostic(JSON.stringify({
+      clients: clientCount, rounds, operations: tokens.length, seedBytes: Buffer.byteLength(seed),
+      initialSyncMs: Math.round(initialSyncMs),
+      medianRoundMs: Math.round((sorted[5] + sorted[6]) / 2),
+      p95RoundMs: Math.round(sorted[Math.ceil(sorted.length * 0.95) - 1]),
+      maxRoundMs: Math.round(sorted.at(-1)),
+      snapshotBytes: snapshots.get(room).byteLength,
+      rssDeltaBytes: memoryEnd.rss - memoryStart.rss,
+      heapDeltaBytes: memoryEnd.heapUsed - memoryStart.heapUsed,
+    }));
+  } finally {
+    for (const client of clients) client.close();
+    await service.stopCollaborationServer(server);
+    members.clear();
+    snapshots.clear();
+  }
+});
