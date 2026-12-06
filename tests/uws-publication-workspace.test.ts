@@ -130,3 +130,15 @@ test('experimental lock covers unresolved access and async study import boundari
   assert.match(importing, /assertCurrent\(\);\s*await putAssetPayload[\s\S]*?;\s*assertCurrent\(\);/);
   assert.match(importing, /if \(!state\.hasOpenDocument \|\| state\.manuscript !== baseManuscript\s*\|\| isExplicitAcceptanceMutationBlocked\(baseManuscript\.id\)\) return state;/);
 });
+
+test('explicit acceptance protects additional local mutation paths and formatting surfaces', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  for (const name of ['clipboardActions', 'citationActions', 'localizedMetadataActions', 'documentProfileActions', 'publicationFrameActions', 'publicationMatterActions', 'scholarlyMetadataActions', 'manuscriptFrontMatterActions', 'publicationTemplateActions', 'manuscriptLanguageActions', 'publicationProfileActions']) {
+    const callbacks = source('src/app/' + name + '.ts').split(/useStudioStore\.setState\((?:\(state\)|state) => \{/).slice(1);
+    assert.ok(callbacks.length > 0, name);
+    for (const callback of callbacks) assert.match(callback, /^\s*if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/, name);
+  }
+  assert.match(source('src/components/HeaderFormattingPanel.tsx'), /!mutationBlocked && target &&/);
+  assert.match(source('src/components/RichTextToolbar.tsx'), /if \(mutationBlocked \|\|/);
+  assert.match(source('src/components/CrossSectionClipboardController.tsx'), /if \(!cut \|\| isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return;/);
+});
