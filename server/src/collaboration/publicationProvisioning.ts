@@ -36,3 +36,48 @@ export async function preparePublicationProvisioning(userId: string, documentId:
     readStudyRoots: () => [...prepared.studyRoots],
   };
 }
+
+/** Internal provisioning boundary, not an HTTP endpoint. The initializer must
+ * construct the Yjs state from the validated baseline, not request bytes.
+ * Serializable isolation rejects conflicting database transactions; no retry
+ * is performed with stale validation evidence. */
+export async function provisionPublicationBaseline(
+  userId: string,
+  documentId: string,
+  buildInitialState: (bytes: Uint8Array, revisionId: string, roots: readonly string[]) => Promise<Uint8Array>,
+): Promise<boolean> {
+  const prepared = await preparePublicationProvisioning(userId, documentId);
+  const bytes = prepared.readBytes();
+  const roots = prepared.readStudyRoots();
+  const state = new Uint8Array(await buildInitialState(prepared.readBytes(), prepared.revisionId, prepared.readStudyRoots()));
+  if (!state.length || state.length > 8 * 1024 * 1024) throw new Error('Invalid initial publication state.');
+  return prisma.$transaction(async tx => {
+    // Lock the source and membership rows so concurrent replacement/revocation
+    // cannot occur between revalidation and the insert. Lock user status too.
+    const sources = await tx.$queryRaw<Array<{ checksum: string }>>`
+      SELECT checksum FROM collaborative_document_packages
+      WHERE document_id = ${documentId} FOR UPDATE
+    `;
+    if (sources.length !== 1 || sources[0]?.checksum !== prepared.packageDigest) {
+      throw new Error('Publication source changed during validation.');
+    }
+    const members = await tx.$queryRaw<Array<{ role: string; revoked_at: Date | null; status: string }>>`
+      SELECT m.role::text AS role, m.revoked_at, u.status::text AS status
+      FROM collaboration_members m JOIN users u ON u.id = m.user_id
+      WHERE m.document_id = ${documentId} AND m.user_id = ${userId}::uuid
+      FOR UPDATE OF m, u
+    `;
+    const member = members[0];
+    if (members.length !== 1 || !member || member.role !== 'OWNER' || member.revoked_at || member.status !== 'ACTIVE') {
+      throw new CollaborationTicketError('Publication provisioning requires active ownership.', 'FORBIDDEN');
+    }
+    const created = await tx.collaborativePublicationBaseline.createMany({
+      data: [{ documentId, schemaVersion: 'omi:collaborative-publication:1',
+        revisionId: prepared.revisionId, baselineBytes: Buffer.from(bytes),
+        baselineDigest: prepared.baselineDigest, studyRoots: roots,
+        state: Buffer.from(state), stateVersion: 0 }],
+      skipDuplicates: true,
+    });
+    return created.count === 1;
+  }, { isolationLevel: 'Serializable' });
+}
