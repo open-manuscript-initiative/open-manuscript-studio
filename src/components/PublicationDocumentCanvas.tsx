@@ -521,8 +521,11 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
 
     let frame = 0;
     const updateVisiblePages = () => {
-      cancelAnimationFrame(frame);
+      // Keep the first queued frame rather than postponing it on every
+      // scroll delivery. The callback reads the latest scroll position.
+      if (frame) return;
       frame = requestAnimationFrame(() => {
+        frame = 0;
         const stageRect = stage.getBoundingClientRect();
         const paperRect = paper.getBoundingClientRect();
         const paperTop = paperRect.top - stageRect.top + stage.scrollTop;
@@ -540,8 +543,14 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     };
 
     stage.addEventListener('scroll', updateVisiblePages, { passive: true });
+    // The viewport can grow without scrolling (fixed zoom, dock resize,
+    // orientation change). Update only the presentation range.
+    const viewportObserver = typeof ResizeObserver === 'undefined' ? undefined
+      : new ResizeObserver(updateVisiblePages);
+    viewportObserver?.observe(stage);
     updateVisiblePages();
     return () => {
+      viewportObserver?.disconnect();
       stage.removeEventListener('scroll', updateVisiblePages);
       cancelAnimationFrame(frame);
     };

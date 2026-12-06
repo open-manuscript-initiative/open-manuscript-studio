@@ -72,7 +72,12 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   await rail.getByRole('separator', { name: 'Sidebar width' }).press('ArrowRight');
   await workspace.click();
   const stage = canvas.locator('.publication-document-canvas-stage');
-  await stage.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+  const initialGuide = await canvas.locator('.publication-document-page-guide').first().getAttribute('data-page-number');
+  await stage.evaluate(el => {
+    el.scrollTop = el.scrollHeight / 2;
+    for (let i = 0; i < 50; i++) el.dispatchEvent(new Event('scroll'));
+  });
+  await expect.poll(() => canvas.locator('.publication-document-page-guide').first().getAttribute('data-page-number')).not.toBe(initialGuide);
   // Observe across the debounce window; count passes, not wall-clock speed.
   await page.waitForTimeout(1000);
   const after = await read();
