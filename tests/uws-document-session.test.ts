@@ -1414,3 +1414,79 @@ test('UWS-22/5a publication schema distinguishes legacy, versioned and unsupport
     assert.deepEqual(inspectPublicationRoots(b, roots), { kind: 'invalid' });
   } finally { a.destroy(); b.destroy(); invalid.destroy(); orphan.destroy(); wrongType.destroy(); }
 });
+
+
+test('UWS-22/5b requires agreement between authority, loaded baseline and shared manifest', async () => {
+  const { createPublicationRevisionGuard, checkPublicationRevision } = await import('../src/workspace/collaborativePublicationRevision');
+  const { initializePublicationMetadata, PUBLICATION_METADATA_SCHEMA, PUBLICATION_METADATA_ROOT } = await import('../src/workspace/collaborativePublicationSchema');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { createCollaborativeStyleOverlay } = await import('../src/workspace/collaborativePublicationStyles');
+  const studies = partitionManuscriptStudies(fixture);
+  const studyRoots = studies.map(study => study.rootSectionId);
+  const document = createInitialCollaborationDocument(studies, new Map());
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  let session: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = {
+    ...liveIdentity, document, role: 'OWNER', synchronized: true, authenticated: true, expiresAt: 3000,
+  };
+  let now = 1000;
+  const registry = createCollaborativePublicationRegistry(() => liveIdentity, () => session, () => now);
+  const binding = registry.attach()!;
+  const baseline = { manuscriptId: identity.manuscriptId, schema: PUBLICATION_METADATA_SCHEMA,
+    revisionId: 'revision-a', baselineDigest: 'a'.repeat(64), studyRoots };
+  let loaded = { ...baseline };
+  const expected = { ...baseline, accountId: liveIdentity.accountId, expiresAt: 2000 };
+  let authority: import('../src/workspace/collaborativePublicationRevision').PublicationRevisionAuthority | null = expected;
+  const check = () => checkPublicationRevision(binding, registry.isCurrent, authority, loaded, now);
+  const guard = () => createPublicationRevisionGuard(binding, registry.isCurrent, () => authority, () => loaded, () => now);
+  try {
+    assert.equal(check(), 'invalid-document');
+    assert.equal(initializePublicationMetadata(document, studyRoots, baseline.revisionId), true);
+    assert.equal(check(), 'ready');
+    authority = null;
+    assert.equal(check(), 'missing-authority');
+    assert.equal(guard(), null);
+    authority = { ...expected, accountId: 'other' };
+    assert.equal(check(), 'wrong-identity');
+    authority = { ...expected, manuscriptId: 'other' };
+    assert.equal(check(), 'wrong-identity');
+    authority = { ...expected, schema: 'unsupported' };
+    assert.equal(check(), 'unsupported-schema');
+    authority = expected;
+    loaded = { ...baseline, baselineDigest: 'b'.repeat(64) };
+    assert.equal(check(), 'baseline-mismatch');
+    loaded = { ...baseline, revisionId: 'other' };
+    assert.equal(check(), 'baseline-mismatch');
+    loaded = { ...baseline, studyRoots: [...studyRoots, ...studyRoots] };
+    assert.equal(check(), 'baseline-mismatch');
+    loaded = baseline;
+    document.getMap(PUBLICATION_METADATA_ROOT).set('baselineRevisionId', 'other');
+    assert.equal(check(), 'manifest-mismatch');
+    document.getMap(PUBLICATION_METADATA_ROOT).set('baselineRevisionId', baseline.revisionId);
+    const agreement = guard();
+    assert.ok(agreement);
+    const overlay = createCollaborativeStyleOverlay(binding, agreement.isCurrent, {
+      defaultStyleId: 'body', items: [{ id: 'body', name: 'Body', basedOnId: null, nextStyleId: 'body',
+        properties: { fontSize: 10 } }],
+    });
+    assert.equal(overlay.set('body', 'fontSize', 12), true);
+    now = 2000;
+    assert.equal(check(), 'expired-authority');
+    const before = Y.encodeStateAsUpdate(document);
+    assert.equal(overlay.set('body', 'fontSize', 15), false);
+    assert.deepEqual(Y.encodeStateAsUpdate(document), before);
+    authority = { ...expected, expiresAt: 2500 };
+    assert.equal(check(), 'ready');
+    assert.equal(agreement.isCurrent(binding), false);
+    const renewed = guard();
+    assert.ok(renewed);
+    session = { ...session, role: 'VIEWER' };
+    assert.equal(check(), 'stale-session');
+    assert.equal(renewed.isCurrent(binding), false);
+    session = { ...session, role: 'OWNER' };
+    assert.equal(renewed.isCurrent(binding), false);
+    const latest = guard();
+    assert.ok(latest);
+    latest.invalidate();
+    assert.equal(latest.isCurrent(binding), false);
+  } finally { document.destroy(); }
+});
