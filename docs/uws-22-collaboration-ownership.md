@@ -216,3 +216,32 @@ The detached publication undo manager scopes its history to the four experimenta
 ## UWS-22/4i multi-replica DTP regression
 
 The combined regression uses three independently editing Yjs replicas with distinct account/tab identities and a fourth late-joining replica restored from a complete shared update. It exercises concurrent edits across all four publication overlays, out-of-order delivery and duplicate replay, identical projected inputs and synthetic frame flow, and state vector agreement. A local cell undo must preserve other clients' edits and invalidate an older layout snapshot even when the state vector is unchanged by the deletion. A fresh replica restores the complete update, and simulated viewer downgrade blocks further writes, layout snapshots and undo. Noncanonical style property keys are rejected consistently with other overlays. This test is in-process and uses synthetic session evidence and font measurement; it does not exercise production transport, real account authorization, PostgreSQL, actual fonts, mounted DTP or full publication pagination. CI execution remains to be verified on a cumulative main-target candidate. No production activation.
+
+
+## UWS-22/4j cumulative integration and activation gates
+
+The cumulative candidate includes PRs #1330–#1338. On 2026-12-06 the final stacked head d4474d0c789d218a45a1fbeacc2bc4043b13fa5d was 29 commits ahead of main and zero behind, with all 13 reported workflows successful. Those workflows do not establish that the normal main-target CI/CD, CodeQL, readiness or the complete workspace test suite has executed on this integration candidate.
+
+| Area | Candidate implementation | Required before production activation |
+| --- | --- | --- |
+| Ownership and text commands | Verified binding and single-use dispatch prototype | Mounted owner lifecycle, semantic transaction validation, actual permissions |
+| Styles | Scalar property convergence on fixed catalog | Baseline negotiation, named character styles, nested properties and topology |
+| Tables | Independent plain-text cell replacement | Stable row/column IDs, rich cell editing, structural operations |
+| Page masters | Validated scalar changes and explicit geometry repair | Coordinated assignments/topology and concurrent repair handling |
+| Frames | Validated geometry changes on fixed story graph | Coordinated transforms, linked story editing and source asset lifecycle |
+| Layout | Combined snapshots and synthetic frame flow | Full manuscript projection/pagination, measured rendering parity and worker integration |
+| Undo and access | Local overlay history and runtime role checks | Mounted lifecycle, server-side authorization and conflict UI |
+| Convergence | Four in-process replicas with late join, replay and deletion | Real multi-account browser, network interruption, database durability and process recovery |
+
+### Merge gate
+
+- Run full main-target CI/CD and all required security, readiness and integration workflows on the final candidate SHA.
+- Verify actual execution and successful completion of the normal npm test suite, including tests/uws-document-session.test.ts, and existing collaboration transport tests. Do not equate unrelated green stacked workflows with this evidence.
+- Keep production collaborative editable DTP disabled. Preserve existing local DTP and shared authoring behavior; do not introduce experimental roots into a production document.
+- Verify the cumulative branch includes each original PR before merge. Close superseded PRs only after verifying their commits or equivalent content in main.
+
+### Separate activation gate
+
+Define a versioned shared metadata schema and authoritative baseline revision negotiation; reject mismatched or unsupported clients. Integrate server-side authorization, limits, validated writes, durable snapshots and migrations without weakening the existing strict manuscript projection. Bind the mounted DTP surface to the existing collaborative owner and verify undo routing, reconnect, role changes, read-only presentation and stale work cancellation. Use real accounts and a staging PostgreSQL deployment for end-to-end testing, including conflict repair and representative long manuscripts. Verify font/asset/renderer identity and full pagination before claiming cross-device layout consistency. Final output must be tied to an explicitly accepted revision and independently validated.
+
+This candidate completes the planned detached prototype sequence, not production readiness or activation. No version bump, production enablement or deployment is included.
