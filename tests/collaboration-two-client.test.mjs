@@ -26,13 +26,13 @@ mock.module(new URL('../server/dist/services/collaborationTicketService.js', imp
     authorizeCollaborationConnectionTicket: async (token, documentId) => {
       const member = members.get(token);
       return member && documentId === room
-        ? { ...member, documentId, readOnly: false, expiresAt: Date.now() + 60_000 }
+        ? { ...member, documentId, readOnly: member.role === 'VIEWER', expiresAt: Date.now() + 60_000 }
         : null;
     },
     reauthorizeCollaborationSession: async (context, documentId) =>
       documentId === room && context.documentId === room && context.expiresAt > Date.now()
         && [...members.values()].some(member => member.userId === context.userId)
-        ? { readOnly: false } : null,
+        ? { readOnly: [...members.values()].find(member => member.userId === context.userId).role === 'VIEWER' } : null,
   },
 });
 mock.module(new URL('../server/dist/collaboration/collaborationStateStore.js', import.meta.url).href, {
@@ -76,7 +76,7 @@ function openClient(url, token) {
   };
 }
 
-test('production collaboration transports edits between two authenticated clients', { timeout: 90000 }, async () => {
+test('production collaboration transports edits between two authenticated clients', { timeout: 120000 }, async () => {
   let server = await service.startCollaborationServer();
   const clients = [];
   try {
@@ -192,6 +192,46 @@ test('production collaboration transports edits between two authenticated client
         return restored.getText('synthetic-content').toString() === freshLeft.toString();
       } finally { restored.destroy(); }
     }, 'restored room persists subsequent edits');
+    // Downgrade the existing editor while its transport remains active.
+    const editorMember = members.get('editor-ticket');
+    const beforeDowngrade = freshLeft.toString();
+    members.set('editor-ticket', { ...editorMember, role: 'VIEWER' });
+    freshRight.insert(freshRight.length, ' [denied-viewer]');
+    // A trusted owner update is a positive control for the running room.
+    freshLeft.insert(0, '[owner-control] ');
+    const authorized = '[owner-control] ' + beforeDowngrade;
+    await until(() => {
+      const restored = new Y.Doc();
+      try {
+        Y.applyUpdate(restored, snapshots.get(room));
+        return restored.getText('synthetic-content').toString() === authorized;
+      } finally { restored.destroy(); }
+    }, 'only the authorized owner edit reaches the snapshot');
+    assert.equal(freshLeft.toString(), authorized);
+    // A fresh viewer can still read, without retaining its rejected local edit.
+    freshEditor.close();
+    clients.splice(clients.indexOf(freshEditor), 1);
+    const viewer = openClient(restartedUrl, 'editor-ticket');
+    clients.push(viewer);
+    await until(() => viewer.ready() && viewer.document.getText('synthetic-content').toString() === authorized,
+      'downgraded member can still read authoritative content');
+    // Revoke membership and exercise the existing connection's message check.
+    members.delete('editor-ticket');
+    const revokedText = viewer.document.getText('synthetic-content');
+    revokedText.insert(revokedText.length, ' [denied-revoked]');
+    await until(() => !viewer.ready(), 'revoked active session loses authenticated readiness');
+    viewer.close();
+    clients.splice(clients.indexOf(viewer), 1);
+    freshLeft.insert(freshLeft.length, ' [owner-after-revocation]');
+    const finalAuthorized = authorized + ' [owner-after-revocation]';
+    await until(() => {
+      const restored = new Y.Doc();
+      try {
+        Y.applyUpdate(restored, snapshots.get(room));
+        return restored.getText('synthetic-content').toString() === finalAuthorized;
+      } finally { restored.destroy(); }
+    }, 'owner remains writable and neither denied contribution is persisted');
+    assert.equal(freshLeft.toString(), finalAuthorized);
   } finally {
     for (const client of clients) client.close();
     await service.stopCollaborationServer(server);
