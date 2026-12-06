@@ -2,7 +2,7 @@ import { canonicalizeManuscriptState, sha256HexSync } from '../model/stateDigest
 import { partitionManuscriptStudies, validateSectionHierarchy } from '../model/sectionStructure';
 import { PUBLICATION_METADATA_SCHEMA } from './collaborativePublicationSchema';
 import type { PublicationLoadedBaseline } from './collaborativePublicationRevision';
-import { createOmiFileFormatEnvelope, parsePortableOmiState } from '../services/omiPortableFormat';
+import { toPortableOmiState, parsePortableOmiState } from '../services/omiPortableFormat';
 import type { OmiManuscriptState } from '../types/omi';
 
 const maxBytes = 8 * 1024 * 1024;
@@ -23,7 +23,7 @@ export function encodePublicationBaseline(state: OmiManuscriptState, revisionId:
     || roots.some(root => !validId(root, 256) || root.startsWith('omi:publication-'))) throw new Error('Invalid baseline roots.');
   const bytes = new TextEncoder().encode(JSON.stringify({
     format, manuscriptId: state.id, revisionId, studyRoots: roots,
-    state: JSON.parse(canonicalizeManuscriptState(state)),
+    state: JSON.parse(canonicalizeManuscriptState(toPortableOmiState(state))),
   }));
   if (bytes.length > maxBytes) throw new Error('Publication baseline too large.');
   return bytes;
@@ -42,7 +42,7 @@ export function verifyPublicationBaselineBytes(
     const envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (envelope.format !== format || envelope.manuscriptId !== expected.manuscriptId
       || envelope.revisionId !== expected.revisionId) return null;
-    const state = parsePortableOmiState({ ...envelope.state, omi: createOmiFileFormatEnvelope(false) });
+    const state = parsePortableOmiState(envelope.state);
     if (state.id !== expected.manuscriptId) return null;
     const canonical = encodePublicationBaseline(state, expected.revisionId);
     if (canonical.length !== bytes.length || !canonical.every((byte, i) => byte === bytes[i])) return null;
