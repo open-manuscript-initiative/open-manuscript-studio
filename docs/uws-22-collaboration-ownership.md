@@ -126,3 +126,34 @@ Shared authoring now reports connection, authentication/synchronization progress
 ## UWS-22/3i bounded multi-client load regression
 
 The production transport test suite includes an isolated six-client load scenario using a 262,144-byte ASCII synthetic manuscript (8,192 repeated 32-byte paragraphs) and 12 rounds of concurrent same-position insertions (72 contributions). Every participant must synchronize the initial document, converge after every round, preserve the original text and each contribution exactly once, agree on state vectors, and restore the final content from the snapshot adapter. The test emits machine-readable diagnostics for initial catch-up time, median/p95/maximum round convergence time, snapshot size, and process RSS/heap deltas. Timings include polling and are observations, not production SLAs; memory deltas describe the combined test process and may reflect garbage collection. Generous bounded deadlines detect stalled regressions without imposing hardware-specific performance targets. The test uses loopback transport, mock membership and an in-memory snapshot adapter. It does not measure browser rendering, PostgreSQL I/O, WAN latency, sustained production concurrency or memory leaks. CI execution and baseline measurement are pending.
+
+
+## UWS-22/3j integration and release acceptance
+
+Integration candidate: PRs #1320–#1328, cumulative branch, targeting main. As observed on 2026-12-06, #1320 passed all 19 reported workflows; #1321–#1324 passed their three reported stacked-branch workflows. Later stacked-branch checks were still running. These results do not prove that the cumulative collaboration test suite passes. The main-target integration candidate requires its own full CI run.
+
+| Acceptance area | Automated evidence in this candidate | Remaining release evidence |
+| --- | --- | --- |
+| Transport | Actual production server with two loopback providers | Full cumulative CI and mounted two-account browser test |
+| Concurrent edits | Same-offset insertions, overlapping deletions, state agreement | Real editor transactions and long manuscript browser convergence |
+| Reconnect | Controlled disconnect with retained Y.Doc | Unexpected network interruption, automatic retry, ticket renewal |
+| Persistence | Snapshot restoration after server-instance restart | Real PostgreSQL, separate process restart and crash recovery |
+| Authorization | Synthetic live downgrade and revocation | Real API membership changes, revoked ticket reconnect denial |
+| Structured content | OMI schema projection, stable identities and anchors | Browser editing, note bodies, bibliography, cell-level merging |
+| Workspaces | Session ownership and simulated remote dispatch | Mounted view transitions; collaborative editable DTP remains blocked |
+| Feedback | Localized messages and scoped source contracts | Browser event ordering, interruption and recovery states |
+| Load | Six clients, 256 KiB seed, 72 insertions, diagnostics | Measured CI baseline, representative staging workloads and database I/O |
+
+### Integration merge gate
+
+- Run the full main-target CI/CD, CodeQL, readiness and other required checks on the final candidate SHA. Inspect the actual collaboration test output, not merely unrelated green workflows.
+- Require successful execution of `npm run test:collaboration-invitations` and the normal `npm test` suite, including both new transport scenarios and structured/session/feedback regressions. Record load diagnostics without treating them as production SLAs.
+- Keep existing permission boundaries and experimental explicit acceptance defaults unchanged. Do not enable collaborative editable DTP or claim durable offline editing.
+- Merge only after required checks pass and conflicts are resolved. Close superseded stacked PRs only after verifying that their changes are included in main.
+- After deployment, verify the production WebSocket handshake gate and perform a two-account smoke test on a synthetic manuscript, without private or real editorial content.
+
+### Separate production release gate
+
+Use a non-production environment with a real PostgreSQL database and two isolated accounts. Exercise parallel edits, unexpected disconnect/reconnect, graceful process restart, controlled crash recovery with documented durability limits, live role downgrade/revocation through the API, and browser workspace transitions. Confirm authoritative content and permissions from fresh clients rather than relying on local display. Capture load metrics and repeat on representative documents. Document unsupported semantic operations, particularly whole-table attribute conflicts, and keep editable DTP gated until its shared ownership design is verified.
+
+This integration closes the planned implementation sequence, not production certification. Evidence remains pending until the relevant checks actually execute successfully. No version bump or deployment is implied.
