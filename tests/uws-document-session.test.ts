@@ -1830,7 +1830,7 @@ test('UWS-22/5i independent publication sessions converge, recover conflicts and
     assert.equal(read(c)!.tables[0]!.table.cells[0]![1], 'Edited');
     const pending: { signal: AbortSignal; resolve: (value: number) => void }[] = [];
     const jobs = a.session.createLayoutJobs((_inputs, signal) =>
-      new Promise<number>(resolve => pending.push({ signal, resolve })))!;
+      new Promise<number>(resolve => { pending.push({ signal, resolve }); }))!;
     const result = jobs.run();
     assert.equal(b.session.setFrame('frame', 'widthMm', 85), true);
     sync([a, b, c]);
