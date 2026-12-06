@@ -15,6 +15,7 @@ import { createTextProjectionCache } from '../model/derivedMemoryCache';
 import * as Y from 'yjs';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 
+import { acceptCurrentCollaborationContent } from '../app/collaborationAcceptanceActions';
 import { stageContinuousDocumentChange } from '../app/continuousDocumentActions';
 import { stageInsertTopLevelSection } from '../app/sectionActions';
 import { importOmiDocumentAsStudy } from '../app/studyImportActions';
@@ -417,6 +418,35 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
+  const acceptanceInFlight = useRef(false);
+  const [acceptanceBusy, setAcceptanceBusy] = useState(false);
+  const [acceptanceResult, setAcceptanceResult] = useState<{ scope: string; success: boolean } | null>(null);
+  const pendingAcceptanceChanges = useStudioStore(state => Boolean(state.pendingChangeSet));
+  const acceptanceCopy = locale === 'hu'
+    ? { action: 'Szinkronizált szöveg elfogadása', success: 'A szinkronizált szöveg helyben elfogadva.', failure: 'Az elfogadás nem lehetséges. Ellenőrizze a kapcsolatot, a jogosultságot és a függő módosításokat.', hint: 'Kísérleti mód: csak a támogatott szövegváltozások helyi elfogadása; nem közzététel.' }
+    : locale === 'de'
+      ? { action: 'Synchronisierten Text übernehmen', success: 'Synchronisierter Text lokal übernommen.', failure: 'Übernahme nicht möglich. Verbindung, Berechtigung und ausstehende Änderungen prüfen.', hint: 'Experimentell: nur lokale Übernahme unterstützter Textänderungen; keine Veröffentlichung.' }
+      : { action: 'Accept synchronized text', success: 'Synchronized text accepted locally.', failure: 'Acceptance unavailable. Check connection, permissions and pending changes.', hint: 'Experimental: local acceptance of supported text changes only; not publication.' };
+  const acceptSynchronizedText = async () => {
+    const session = collaborationSession;
+    if (!session?.explicitAcceptance || acceptanceInFlight.current || suspended) return;
+    if (useStudioStore.getState().pendingChangeSet || !session.readAcceptanceEvidence()) {
+      setAcceptanceResult({ scope: session.scope, success: false });
+      return;
+    }
+    acceptanceInFlight.current = true;
+    setAcceptanceBusy(true);
+    setAcceptanceResult(null);
+    try {
+      const success = await acceptCurrentCollaborationContent(session.readAcceptanceEvidence, true, structure.kind === 'study');
+      if (activeCollaborationScope.current === session.scope) setAcceptanceResult({ scope: session.scope, success });
+    } catch {
+      if (activeCollaborationScope.current === session.scope) setAcceptanceResult({ scope: session.scope, success: false });
+    } finally {
+      acceptanceInFlight.current = false;
+      setAcceptanceBusy(false);
+    }
+  };
   const [invitationEmail, setInvitationEmail] = useState('');
   const [invitationAgentId, setInvitationAgentId] = useState('');
   const [cloudDestinations, setCloudDestinations] = useState<CloudConnection[]>([]);
@@ -619,6 +649,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   };
 
   const insertStudy = () => {
+    if (collaborationSession?.explicitAcceptance) return;
     const sectionId = stageInsertTopLevelSection();
     if (!sectionId) return;
 
@@ -638,7 +669,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
 
   const importStudy = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file) return;
+    if (!file || collaborationSession?.explicitAcceptance) return;
     setImportBusy(true);
     setImportStatus('');
     try {
@@ -670,6 +701,16 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
           <summary>{tCatalog("/uncataloguedUi/components-collaborationchat/document-chat-88aa5ac")}</summary>
           <CollaborationChat documentId={manuscript.id} locale={locale} />
         </details>
+      ) : null}
+      {collaborationSession?.explicitAcceptance && !suspended ? (
+        <div className="omi-collaboration-status" aria-busy={acceptanceBusy}>
+          <p>{acceptanceCopy.hint}</p>
+          <button type="button" disabled={acceptanceBusy || pendingAcceptanceChanges}
+            onClick={() => void acceptSynchronizedText()}>{acceptanceCopy.action}</button>
+          {acceptanceResult?.scope === collaborationScope ? (
+            <p role="status" aria-live="polite">{acceptanceResult.success ? acceptanceCopy.success : acceptanceCopy.failure}</p>
+          ) : null}
+        </div>
       ) : null}
       {invitationEmail ? (
         <div className="omi-collaboration-save-dialog" role="dialog" aria-modal="true" aria-labelledby="omi-collaboration-save-title">
@@ -751,7 +792,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         );
       })}
 
-      {structure.kind === 'volume' ? (
+      {structure.kind === 'volume' && !collaborationSession?.explicitAcceptance ? (
         <div className="omi-add-study-row">
           <div className="omi-add-study-actions">
             <button type="button" className="omi-add-study" onClick={insertStudy}>
