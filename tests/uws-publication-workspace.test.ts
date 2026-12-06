@@ -84,3 +84,15 @@ test('experimental explicit collaboration mode does not stage legacy editor or p
   assert.match(block, /if \(suspendedRef\.current \|\| collaboration\?\.explicitAcceptance\) return;/);
   assert.match(authoring, /if \(!currentUser \|\| collaborationSession\?\.explicitAcceptance \|\| !collaborationSession\?\.editable/);
 });
+
+test('experimental acceptance control is explicitly invoked and guarded against repeat and pending edits', () => {
+  const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  assert.match(authoring, /!session\?\.explicitAcceptance \|\| acceptanceInFlight\.current \|\| suspended/);
+  assert.match(authoring, /pendingChangeSet \|\| !session\.readAcceptanceEvidence\(\)/);
+  assert.match(authoring, /acceptanceInFlight\.current = true;[\s\S]*await acceptCurrentCollaborationContent\(session\.readAcceptanceEvidence, true, structure\.kind === 'study'\)/);
+  assert.match(authoring, /finally \{\s*acceptanceInFlight\.current = false/);
+  assert.match(authoring, /activeCollaborationScope\.current === session\.scope/);
+  assert.match(authoring, /disabled=\{acceptanceBusy \|\| pendingAcceptanceChanges\}/);
+  assert.match(authoring, /onClick=\{\(\) => void acceptSynchronizedText\(\)\}/);
+  assert.match(authoring, /structure\.kind === 'volume' && !collaborationSession\?\.explicitAcceptance/);
+});
