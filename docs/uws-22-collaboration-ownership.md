@@ -308,3 +308,29 @@ This is scheduling and stale-result protection, not a complete document paginati
 The integrated regression starts independent Yjs replicas from one versioned seed and uses the actual detached session, revision guard, overlays, feedback, conflict review and asynchronous layout coordinator. It exchanges encoded updates, verifies concurrent geometry conflict detection on two peers, rejects ordinary editing during the conflict, confirms a repair, and checks convergence and late joining. Remote frame edits invalidate a pending render, and disconnect disposes the session and aborts another render. Reconnect requires a fresh session; revocation blocks further editing/history/layout while another authorized peer remains usable. A fresh replica restores the current shared state.
 
 The test is registered through the existing workspace test suite. It runs in process with synthetic account authority, connection notifications, baseline digest and renderer. It is not a Playwright browser test, production WebSocket DTP test or real PostgreSQL integration test. Mounted DTP UI and authenticated publication transport do not yet exist; a browser acceptance test of those paths must follow their implementation. CI pending. No production activation.
+
+
+## UWS-22/5j cumulative integration and activation gates
+
+This main-target candidate combines PRs #1340–#1348. The stacked head 07a82cf13eac83504356bf84c8c616b43d7fd8e2 was 40 commits ahead and zero behind main on 2026-12-06. At inspection the OMI-SPEC-320 workflow was successful and the iOS simulator and press PDF workflows were still running. This is not evidence that the full main-target CI/CD or collaboration regressions have passed.
+
+### Merge acceptance
+
+- Verify full main-target CI/CD, security and readiness checks on the final candidate SHA, including Prisma generation, server TypeScript compilation, normal workspace tests and the collaboration invitation suite (including publication update and baseline-store regressions).
+- Verify the additive migration on a disposable PostgreSQL database containing existing collaboration records; confirm existing package and state bytes remain unchanged and test the compare-and-swap behavior under real concurrent writes.
+- Keep production collaborative DTP disabled. Do not initialize publication manifests in legacy documents or route legacy clients into the detached publication state store.
+- Verify all original changes are included in main before closing superseded stacked PRs.
+
+### Outstanding production implementation (not satisfied by this candidate)
+
+| Area | Remaining work |
+| --- | --- |
+| Canonical baseline | Define and implement immutable serialization and actual digest verification on both client and server; bind the DTP model to the verified bytes. |
+| Server authority | Authenticated revision and update endpoints, fresh membership checks, complete semantic and adversarial CRDT validation, resource limits, serialized application and durable acknowledgement. |
+| Persistence | Real PostgreSQL migration and concurrency testing, document-specific initialization, revision rollover, backup and recovery; coordinate legacy and publication state without data loss. |
+| Mounted workspace | Integrate the guarded session with the existing DTP surface, enforce one owner, prevent local fallback, and synchronously dispose on lifecycle changes. |
+| Feedback and conflict UI | Bind actual provider events, localize messages, expose presence and distinguish local edits from server acknowledgement; mount explicit conflict review and recovery. |
+| Full pagination | Project complete text and layout inputs, verify assets/fonts/rendering environment, connect the actual worker and preview; test long manuscripts and accepted-revision output. |
+| End-to-end | Two real browser accounts and authenticated transport, reconnect, role revocation, conflict repair, concurrent writes, process restart, and verified output. |
+
+The detached regression suite is necessary but insufficient for release acceptance. Do not enable production collaborative DTP based on this integration candidate or green CI alone. Existing local DTP and shared manuscript authoring must remain unchanged. No version bump, production enablement, server deployment or data migration is included.
