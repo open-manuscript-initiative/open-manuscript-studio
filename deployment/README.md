@@ -57,3 +57,7 @@ Store backups and the .env file separately from the host. Test restores before r
 The API accepts the optional identity, ORCID, cloud-storage and catalogue-provider settings documented in server/.env.example. Add only credentials that the deployment administrator has registered for the installation's own public origin. They belong in deployment/.env and must not be committed.
 
 Native desktop and mobile clients can select a custom Studio server from the sign-in screen or Account settings. Enter the server origin only (for example, https://studio.example.org), and use HTTPS. Switching servers signs the client out of the previous server and clears its local native session token; data stored on either server is unchanged. The client continues to offer the official Studio server as its default.
+
+### CI image publication
+
+After the existing quality gates, Plesk SSH deployment and GHCR container builds run independently. API and web images build on native AMD64 and ARM64 GitHub-hosted runners, with separate registry caches per image and architecture. The manifest job verifies both architectures for each immutable commit tag before promoting the existing `beta` tags. A container failure no longer blocks Plesk deployment. Promotion of two distinct registry tags is not a cross-image atomic operation; use matching commit tags for reproducible deployments.
