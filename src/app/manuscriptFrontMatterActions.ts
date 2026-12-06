@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { getExternalIdentifierValue } from '../model/identity';
 import {
@@ -40,6 +41,7 @@ export function stageTitleMatterChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousValue = state.manuscript.titleMatter?.[field];
     const nextValue = normalizeOptionalFrontMatterValue(value);
     if ((previousValue ?? '') === (nextValue ?? '')) return state;
@@ -91,6 +93,7 @@ function stageOptionalFrontMatterChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousValue = state.manuscript[field];
     const nextValue = normalizeOptionalFrontMatterValue(value);
 
