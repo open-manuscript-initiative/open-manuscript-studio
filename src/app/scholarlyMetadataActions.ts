@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { extractManuscriptState } from '../model/versioning';
 import { stagePendingChanges } from '../model/workingState';
 import type {
@@ -88,6 +89,7 @@ export function setOjsOpenScienceField(
   value: string,
 ): void {
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.extensions?.['https://pkp.sfu.ca/ojs/']?.openScience?.[key]?.[locale] ?? '';
     if (previous === value) return state;
     const timestamp = new Date().toISOString();
@@ -130,6 +132,7 @@ function updateMetadata(
   updater: (metadata: OmiScholarlyMetadata) => OmiScholarlyMetadata,
 ): void {
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousMetadata = state.manuscript.metadata ?? {};
     const nextMetadata = updater(previousMetadata);
     if (JSON.stringify(previousMetadata) === JSON.stringify(nextMetadata)) return state;
