@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 
 const root = process.argv[2] ? resolve(process.argv[2]) : '';
 const approvedStudio = new Set([
+  '20261206180000_collaborative_publication_baseline',
   '20261109060000_android_closed_test_signups',
   '20261116110000_audit_retention_created_at_indexes',
   '20261116010000_add_editorial_production',
