@@ -3,6 +3,7 @@ import { selectSharedPublicationOwners } from './sharedPublicationOwners';
 import { createVolumeSelection, volumeSelectionIsCurrent, type VolumeSelection, type VolumeSelectionPoint } from '../editor/volumeSelection';
 import { resolveVolumeMarkCommand, readVolumeFormattingState, planVolumeFormatting, volumeFormattingPlanIsCurrent, type VolumeFormattingCommand, type VolumeFormattingOwner } from '../editor/volumeSelectionFormatting';
 import { projectVolumeFormattingSections, type VolumeCanonicalProjectionOptions } from '../editor/volumeCanonicalFormatting';
+import { buildSectionNumberMap } from '../model/sectionNumbering';
 import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
 import type { OmiManuscriptState, OmiPublicationCorrection } from '../types/omi';
@@ -42,7 +43,7 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
     scope: WorkspaceEditorScope; releaseProjection: (() => void) | null }>();
   const historyObservation = createVolumeHistorySession();
   let volumeSelection: VolumeSelection | null = null;
-  type SelectionManuscript = Pick<OmiManuscriptState, 'id' | 'documentStructure' | 'sections'>;
+  type SelectionManuscript = Pick<OmiManuscriptState, 'id' | 'documentStructure' | 'sections'> & Partial<Pick<OmiManuscriptState, 'sectionNumberingStyle'>>;
   function selectionOwners(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity) {
     if (identity.tabId !== currentIdentity.tabId || identity.manuscriptId !== currentIdentity.manuscriptId
       || manuscript.id !== identity.manuscriptId) return null;
@@ -78,8 +79,10 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
     if (!owners || !volumeSelectionIsCurrent(volumeSelection, identity, owners)) return null;
     const plan = planVolumeFormatting(volumeSelection, identity, owners, command);
     if (!plan) return null;
+    const projectionOptions = { ...options, sectionNumbers: options.sectionNumbers
+      ?? (manuscript.sectionNumberingStyle ? buildSectionNumberMap(manuscript.sections, manuscript.sectionNumberingStyle) : undefined) };
     const sections = plan.steps.length ? projectVolumeFormattingSections(manuscript.sections,
-      plan.steps.map(step => ({ rootSectionId: step.rootSectionId, before: step.before.doc, after: step.transaction.doc })), options) : manuscript.sections;
+      plan.steps.map(step => ({ rootSectionId: step.rootSectionId, before: step.before.doc, after: step.transaction.doc })), projectionOptions) : manuscript.sections;
     if (!sections) return null;
     const latest = formattingOwners(manuscript, currentIdentity);
     if (!latest || !volumeFormattingPlanIsCurrent(plan, identity, latest)) return null;

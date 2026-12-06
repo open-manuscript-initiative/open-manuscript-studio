@@ -1,5 +1,6 @@
 import { synchronizeCrossReferenceLabels } from '../model/crossReferences';
 import { recordSectionTextChanges } from '../model/proofing';
+import { reduceVolumeWorkingPublication, type prepareVolumeWorkingPublication } from '../editor/volumeWorkingFormatting';
 import { stagePendingChanges } from '../model/workingState';
 import type { OmiSection } from '../types/omi';
 import {
@@ -88,14 +89,37 @@ export function stageContinuousDocumentChange(
     };
   });
 
-  if (changed) scheduleCheckpoint();
+  if (changed) scheduleCheckpoint(useStudioStore.getState().manuscript.id);
   return changed;
 }
 
-function scheduleCheckpoint(): void {
+/** Canonical-only compare-and-swap boundary for a coordinated adapter.
+ * Never call this as a substitute for grouped editor/history publication.
+ * The caller must complete the native history confirmation before arming
+ * the existing continuous-document checkpoint. */
+export function publishConfirmedVolumeWorkingState(
+  publication: NonNullable<ReturnType<typeof prepareVolumeWorkingPublication>>,
+): boolean {
+  const current = useStudioStore.getState();
+  const patch = reduceVolumeWorkingPublication(current, publication);
+  if (!patch || !publication.events.length) return false;
+  let applied = false;
+  useStudioStore.setState(state => {
+    if (!reduceVolumeWorkingPublication(state, publication)) return state;
+    applied = true;
+    return patch;
+  });
+  const after = useStudioStore.getState();
+  if (!applied || after.manuscript !== patch.manuscript || after.pendingChangeSet !== patch.pendingChangeSet) return false;
+  scheduleCheckpoint(after.manuscript.id);
+  return true;
+}
+
+function scheduleCheckpoint(manuscriptId: string): void {
   if (checkpointTimer !== null) clearTimeout(checkpointTimer);
   checkpointTimer = setTimeout(() => {
     checkpointTimer = null;
-    useStudioStore.getState().checkpoint('idle');
+    const current = useStudioStore.getState();
+    if (current.hasOpenDocument && current.manuscript.id === manuscriptId) current.checkpoint('idle');
   }, CONTINUOUS_DOCUMENT_CHECKPOINT_DELAY_MS);
 }
