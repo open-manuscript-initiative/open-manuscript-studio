@@ -157,3 +157,20 @@ Integration candidate: PRs #1320–#1328, cumulative branch, targeting main. As 
 Use a non-production environment with a real PostgreSQL database and two isolated accounts. Exercise parallel edits, unexpected disconnect/reconnect, graceful process restart, controlled crash recovery with documented durability limits, live role downgrade/revocation through the API, and browser workspace transitions. Confirm authoritative content and permissions from fresh clients rather than relying on local display. Capture load metrics and repeat on representative documents. Document unsupported semantic operations, particularly whole-table attribute conflicts, and keep editable DTP gated until its shared ownership design is verified.
 
 This integration closes the planned implementation sequence, not production certification. Evidence remains pending until the relevant checks actually execute successfully. No version bump or deployment is implied.
+
+
+## UWS-22/4a collaborative publication ownership contract
+
+The collaborative publication registry is a runtime-only foundation for binding future DTP operations to the existing authenticated Y.Doc. It requires current account, tab, manuscript, authenticated and synchronized owner/editor evidence and an unexpired ticket. Only one binding may exist per registry; stale bindings, replacement documents and mismatched identities are rejected when rechecked. Release is generation-specific. The registry neither creates a Y.Doc nor writes to it. This is not a server permission grant, and it is not yet wired to mounted DTP.
+
+Architecture decisions:
+
+- Text remains under the existing Yjs/ProseMirror collaboration owner; no second text store or competing undo history.
+- Table cells, style properties and frame properties need granular shared identities and typed operations. Existing whole-table attributes are not treated as safe concurrent cell storage.
+- Page topology, master-page assignments and linked-frame graph changes require coordinated validation of invariants and conflict handling.
+- Pagination, line breaking, running heads and other layout results are derived from shared inputs and a compatible rendering environment; do not synchronize generated pages as independent editable state.
+- Output is bound to an explicitly accepted revision, assets, fonts, renderer version and print settings; transport synchronization alone is not release approval.
+- The current strict projection rejects unknown Yjs roots. Future typed shared metadata must have explicit versioned migration, validation and compatibility handling before such roots are introduced.
+- Keep desktop collaborative editable DTP blocked until the adapter, server authorization, undo and integration gates are implemented and tested. Read-only presentation and existing local DTP behavior remain unchanged.
+
+Next: define a transaction boundary that checks live evidence and stale state, delegates to the existing owner, and rejects unsupported mutation domains. Browser lifecycle, server integration and cross-client DTP tests remain future work. CI evidence for this contract is pending.
