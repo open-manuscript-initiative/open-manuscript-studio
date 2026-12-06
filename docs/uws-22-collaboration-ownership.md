@@ -76,3 +76,8 @@ Visual import and image conversion revalidate the original open manuscript objec
 ## UWS-22/2o history, insertion and replacement commands
 
 Shared editor history adapters recheck the manuscript lease before execution, and the header insertion trigger is disabled while locked. Ctrl/Cmd+H opens read-only Find instead of Replace; both replacement handlers independently check the live lease. Paragraph split/merge and the Studio translation adapter reject local mutations. Native editor shortcuts, remaining menu actions and real multi-client transport still require runtime audit. These guards do not change server authority or enable collaborative DTP.
+
+
+## Production evidence, 2026-12-06
+
+Operator-reported production shared editing succeeded after provisioning the missing /collaboration/ws proxy to port 3022. The REST chat had already worked. See ADR-024 for the deployment runbook and handshake gate. This does not certify the experimental explicit-acceptance path, concurrent editing, reconnect, revocation, or crash recovery; retain those as separate acceptance checks.
