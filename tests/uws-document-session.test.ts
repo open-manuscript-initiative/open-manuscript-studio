@@ -13,7 +13,7 @@ import { selectSharedPublicationOwners } from '../src/workspace/sharedPublicatio
 import { createDocumentStructureProfile } from '../src/model/documentProfile';
 import { shouldProgressivelyMountStudyEditors } from '../src/editor/progressiveStudyMounting';
 import { partitionManuscriptStudies } from '../src/model/sectionStructure';
-import { createInitialCollaborationDocument, projectCollaborationStudy } from '../src/editor/collaborationDocument';
+import { createInitialCollaborationDocument, projectCollaborationStudy, prepareCollaborationProjection } from '../src/editor/collaborationDocument';
 import * as Y from 'yjs';
 
 const schema = new Schema({ nodes: {
@@ -488,4 +488,33 @@ test('unmounted collaboration study projects remote text without writing to Yjs 
     Y.applyUpdate(replica, Y.encodeStateAsUpdate(source));
     assert.equal(projectCollaborationStudy(replica, studies[1]!), null);
   } finally { replica.destroy(); source.destroy(); }
+});
+
+test('collaboration projection is all-or-nothing and rejects stale delete-only updates', () => {
+  const sections: OmiSection[] = [...fixture, { id: 'section-b', title: '', blocks: [
+    { id: 'block-c', type: 'paragraph', content: 'Remote text' },
+  ] }];
+  const doc = createInitialCollaborationDocument(partitionManuscriptStudies(sections), new Map());
+  try {
+    const paragraph = doc.getXmlFragment('section-b').get(0) as Y.XmlElement;
+    const text = paragraph.get(0) as Y.XmlText;
+    text.insert(text.length, ' updated');
+    const candidate = prepareCollaborationProjection(doc, sections);
+    assert.ok(candidate);
+    assert.equal(candidate.sections[1]!.id, 'section-b');
+    assert.match(candidate.sections[1]!.blocks[0]!.content, /Remote text updated/);
+    assert.ok(candidate.changedRoots.includes('section-b'));
+    assert.equal(candidate.isCurrent(doc, sections), true);
+    assert.equal(candidate.isCurrent(doc, [...sections]), false);
+    const vector = Y.encodeStateVector(doc);
+    text.delete(0, 1);
+    assert.deepEqual(Y.encodeStateVector(doc), vector);
+    assert.equal(candidate.isCurrent(doc, sections), false);
+    paragraph.setAttribute('omiBlockId', 'block-a');
+    assert.equal(prepareCollaborationProjection(doc, sections), null);
+    paragraph.setAttribute('omiBlockId', 'block-c');
+    doc.getXmlFragment('unknown-study');
+    assert.equal(prepareCollaborationProjection(doc, sections), null);
+    assert.equal(sections[1]!.blocks[0]!.content, 'Remote text');
+  } finally { doc.destroy(); }
 });

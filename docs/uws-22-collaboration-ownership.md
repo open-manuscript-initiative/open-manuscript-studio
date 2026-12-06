@@ -23,3 +23,7 @@ Mount a distinct BlockEditor when the Y.Doc identity changes, ensuring its exten
 5. Exercise two-client synchronization, stale sessions, revocation, offline recovery, semantic note/table/citation integrity and print projection under actual transport.
 
 No protocol, database, or permission migration in this change. No claim that existing production collaboration passes a real two-client Studio test. Demo tests are not equivalent to that evidence.
+
+## UWS-22/2d projection acceptance preflight
+
+All expected fragments must be present, with no unknown shared roots, duplicate section/block identities or invalid hierarchy. A document-wide study is an explicit profile. The prepared candidate is read-only and bound to the exact source section array and Y.Doc instance plus the full encoded update (including delete sets). It is not a permission grant or a scholarly revision. Acceptance must recheck the active account/tab, membership and pending working changes before a separately implemented commit. Full update comparison costs O(document size); benchmark before using this on each edit. No live write or automatic checkpoint is enabled by this step.

@@ -14,7 +14,8 @@ import {
   OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS,
 } from './extensions/OmiRichTextExtensions';
 import { OmiVisualBlockExtension } from './extensions/OmiVisualBlockExtension';
-import type { ManuscriptStudy } from '../model/sectionStructure';
+import { partitionManuscriptStudies, validateSectionHierarchy, type ManuscriptStudy } from '../model/sectionStructure';
+import type { OmiSection } from '../types/omi';
 
 const COLLABORATION_SCHEMA = getSchema([
   StarterKit.configure({ undoRedo: false, horizontalRule: false }),
@@ -86,4 +87,52 @@ export function projectCollaborationStudy(document: Y.Doc, study: ManuscriptStud
   } catch {
     return null;
   }
+}
+
+/** Prepare an all-or-nothing projection of the known manuscript fragments.
+ * The caller supplies the document-wide study profile when applicable.
+ * No pending change set, author attribution, revision or store is mutated. */
+export function prepareCollaborationProjection(document: Y.Doc, sections: readonly OmiSection[],
+  documentWide = false) {
+  const studies = documentWide && sections.length
+    ? [{ rootSectionId: sections[0]!.id, sections: [...sections] }]
+    : partitionManuscriptStudies(sections);
+  const knownRoots = new Set(studies.map(study => study.rootSectionId));
+  if (!studies.length || document.share.size !== knownRoots.size
+    || [...document.share.keys()].some(key => !knownRoots.has(key))) return null;
+  const projected: OmiSection[] = [];
+  const changedRoots: string[] = [];
+  const sectionIds = new Set<string>(), blockIds = new Set<string>();
+  for (const study of studies) {
+    const next = projectCollaborationStudy(document, study);
+    if (!next) return null;
+    if (!documentWide) {
+      const partition = partitionManuscriptStudies(next);
+      if (partition.length !== 1 || partition[0]!.rootSectionId !== study.rootSectionId) return null;
+    }
+    for (const section of next) {
+      if (sectionIds.has(section.id)) return null;
+      sectionIds.add(section.id);
+      for (const block of section.blocks) {
+        if (blockIds.has(block.id)) return null;
+        blockIds.add(block.id);
+      }
+    }
+    if (!sectionsShareIdentity(study.sections, next)) changedRoots.push(study.rootSectionId);
+    projected.push(...next);
+  }
+  if (validateSectionHierarchy(projected).length) return null;
+  // State vectors alone omit delete-set changes. Compare the full update
+  // (including deletions) at the eventual explicit acceptance boundary.
+  const snapshot = Y.encodeStateAsUpdate(document);
+  const next = sectionsShareIdentity(sections, projected) ? sections : projected;
+  return {
+    sections: next,
+    changedRoots,
+    isCurrent(currentDocument: Y.Doc, currentSections: readonly OmiSection[]): boolean {
+      if (currentDocument !== document || currentSections !== sections) return false;
+      const current = Y.encodeStateAsUpdate(currentDocument);
+      return current.length === snapshot.length && current.every((byte, index) => byte === snapshot[index]);
+    },
+  };
 }
