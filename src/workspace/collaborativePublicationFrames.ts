@@ -1,7 +1,8 @@
+import { PUBLICATION_OVERLAY_ROOTS } from './collaborativePublicationSchema';
 import { validateFrameLayout, type PublicationFrame, type PublicationFrameLayout } from '../model/publicationFrames';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 
-const rootName = 'omi:publication-frame-properties:v1';
+const rootName = PUBLICATION_OVERLAY_ROOTS.frames;
 const keys = ['xMm', 'yMm', 'widthMm', 'heightMm', 'rotation', 'shape', 'name'] as const;
 export type CollaborativeFrameProperty = typeof keys[number];
 const allowed = new Set<string>(keys);
