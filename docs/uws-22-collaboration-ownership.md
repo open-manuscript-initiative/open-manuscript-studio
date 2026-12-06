@@ -91,3 +91,8 @@ The new collaboration-two-client test starts the actual production Hocuspocus se
 ## UWS-22/3b concurrent transport convergence
 
 The two-client production transport harness now issues same-position inserts from independent clients in a single event-loop turn, verifies both local pre-delivery states and accepts either deterministic CRDT ordering only if both contributions survive and both clients agree. Concurrent deletion of the same original range must remove that range exactly once. The test then compares Yjs state vectors and verifies the stored snapshot against the final converged text. This is synthetic plain-text protocol coverage; structured editor content, actual PostgreSQL durability, disconnect/reconnect and browser behavior remain separate test stages. The test is not considered validated until its CI execution passes.
+
+
+## UWS-22/3c retained-document reconnection
+
+The production transport test deliberately disconnects the editor provider while retaining its Y.Doc. The connected owner edits and the isolated editor creates a separate local contribution. The test checks that the online contribution reaches the snapshot store without reaching the disconnected client, then explicitly reconnects the editor, awaits authentication and synchronization, verifies both contributions and state-vector agreement, and checks delivery of a new post-reconnect edit. This tests controlled transport reconnection and retained in-memory document recovery, not automatic retry after an unexpected network outage, application restart, permission to edit offline in the production UI, durable offline queues, or expired/revoked ticket recovery. Those boundaries remain open. No editor or authorization behavior is changed. Runtime CI evidence is required.
