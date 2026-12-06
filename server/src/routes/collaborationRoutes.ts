@@ -24,6 +24,8 @@ import {
   issueCollaborationConnectionTicket,
 } from '../services/collaborationTicketService.js';
 
+import { readPublicationAuthority } from '../services/publicationAuthorityService.js';
+
 export const collaborationRouter = Router();
 
 const documentSchema = z.object({
@@ -93,6 +95,18 @@ collaborationRouter.get('/documents/:documentId/package', requireSession, async 
     ) });
   } catch (error) {
     sendError(response, error, 'COLLABORATION_PACKAGE_LOAD_FAILED');
+  }
+});
+
+collaborationRouter.get('/documents/:documentId/publication-authority', requireSession, async (request: AuthenticatedRequest, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('Pragma', 'no-cache');
+  try {
+    const documentId = z.string().min(1).max(128).parse(parseId(request.params.documentId, 'document'));
+    const result = await readPublicationAuthority(requireUserId(request), documentId);
+    response.status(200).json(result);
+  } catch (error) {
+    sendError(response, error, 'COLLABORATION_PUBLICATION_AUTHORITY_LOAD_FAILED');
   }
 });
 
