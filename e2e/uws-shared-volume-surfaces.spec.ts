@@ -291,3 +291,41 @@ test('experimental volume commands undo across owners and preserve canonical tex
   await expect(a).toHaveText('Paragraph 0 FIRST');
   await expect(b).toHaveText('Paragraph 1 SECOND');
 });
+
+test('experimental volume preview blocks native clipboard mutations and restores editing on Escape', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('omi.experimental.volumeSelection', 'true'));
+  await prepare(page);
+  const a = page.locator('.omi-study-editor[data-study-id="volume-0"] .omi-continuous-tiptap-editor > p[data-block-id="volume-body-0"]');
+  const b = page.locator('.omi-study-editor[data-study-id="volume-1"] .omi-continuous-tiptap-editor > p[data-block-id="volume-body-1"]');
+  await expect(a).toBeVisible();
+  await expect(b).toBeVisible();
+  await a.click();
+  await page.keyboard.press('Home');
+  const highlighted = () => page.evaluate(() => CSS.highlights.has('omi-volume-selection'));
+  await page.keyboard.press('Alt+Shift+PageDown');
+  await expect.poll(highlighted).toBe(true);
+  await page.keyboard.press('Backspace');
+  await expect(a).toHaveText('Paragraph 0');
+  await expect(b).toHaveText('Paragraph 1');
+  for (const type of ['cut', 'paste', 'drop']) {
+    const prevented = await a.evaluate((element, type) => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', 'Unexpected edit');
+      const event = type === 'drop'
+        ? new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer })
+        : new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData: transfer });
+      return !element.dispatchEvent(event) && event.defaultPrevented;
+    }, type);
+    expect(prevented).toBe(true);
+    await expect.poll(highlighted).toBe(true);
+  }
+  await expect(a).toHaveText('Paragraph 0');
+  await expect(b).toHaveText('Paragraph 1');
+  await page.keyboard.press('Escape');
+  await expect.poll(highlighted).toBe(false);
+  await a.click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' LOCAL');
+  await expect(a).toHaveText('Paragraph 0 LOCAL');
+  await expect(b).toHaveText('Paragraph 1');
+});

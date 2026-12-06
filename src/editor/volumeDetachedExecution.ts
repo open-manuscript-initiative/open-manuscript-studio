@@ -1,6 +1,6 @@
 import type { EditorState } from '@tiptap/pm/state';
 import type { WorkspaceDocumentIdentity } from '../workspace/documentSession';
-import { createVolumeHistorySession, type VolumeHistoryGroupCommit, type VolumeHistoryOwner } from './volumeHistorySession';
+import { volumeGroupHistoryTransitionIsValid, createVolumeHistorySession, type VolumeHistoryGroupCommit, type VolumeHistoryOwner } from './volumeHistorySession';
 import { projectVolumeFormattingSections, type VolumeCanonicalProjectionOptions } from './volumeCanonicalFormatting';
 import { prepareVolumeWorkingPublication, reduceVolumeWorkingPublication, type VolumeWorkingStoreSnapshot } from './volumeWorkingFormatting';
 import { planVolumeFormatting, type VolumeFormattingCommand } from './volumeSelectionFormatting';
@@ -33,7 +33,7 @@ export function createDetachedVolumeExecution(identity: WorkspaceDocumentIdentit
     rootSectionId: study.rootSectionId, identity: owners[index]!.identity!, state: snapshot.states[index]!,
     doc: snapshot.states[index]!.doc, editable: snapshot.working.hasOpenDocument,
   }));
-  const commit: VolumeHistoryGroupCommit = (members, validate) => {
+  const commit: VolumeHistoryGroupCommit = (members, validate, kind) => {
     const before = snapshot;
     if (!validate()) return 'blocked';
     const states = [...before.states];
@@ -43,7 +43,8 @@ export function createDetachedVolumeExecution(identity: WorkspaceDocumentIdentit
       if (index < 0 || states[index] !== member.before) return 'blocked';
       const applied = member.before.applyTransaction(member.transaction);
       if (applied.transactions.length !== 1 || applied.transactions[0] !== member.transaction
-        || !applied.state.doc.eq(member.transaction.doc)) return 'blocked';
+        || !applied.state.doc.eq(member.transaction.doc)
+        || !volumeGroupHistoryTransitionIsValid(kind, member.before, applied.state)) return 'blocked';
       states[index] = applied.state;
       observations.push({ member, applied, index });
     }

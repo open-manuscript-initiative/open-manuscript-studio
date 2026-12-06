@@ -60,6 +60,11 @@ export function isVolumeLocalFormattingControl(target: EventTarget | null): bool
     && element.closest('[data-editor-formatting-controls], .omi-rich-text-toolbar'));
 }
 
+/** Context-menu clipboard actions do not necessarily emit a keyboard event. */
+export function blocksVolumeClipboardMutation(event: Pick<Event, 'type' | 'cancelable'>, selectionCurrent: boolean, insideOwner: boolean): boolean {
+  return selectionCurrent && insideOwner && event.cancelable && ['cut', 'paste', 'drop'].includes(event.type);
+}
+
 /** Experimental read-only preview. Until mutation routing is
  * implemented, use an explicit Alt-drag gesture rather than replacing native
  * selection. Unsupported browsers retain all existing behavior. */
@@ -112,6 +117,8 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   };
   const start = (event: PointerEvent) => {
     if (blockLocalFormatting(event)) return;
+    if (event.button === 2 && surface.readVolumeSelection(readManuscript(), identity)
+      && event.target instanceof Node && views().some(owner => owner.view.dom.contains(event.target as Node))) return;
     cancel();
     if (!event.altKey || !views().length || !controller.start(normalized(event))) return;
     pointer = event.pointerId;
@@ -165,6 +172,15 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     // Only explicit preview shortcuts inside a fully eligible editor are consumed.
     event.preventDefault();
   };
+  const clipboardMutation = (event: Event) => {
+    const active = document.activeElement;
+    const target = event.target;
+    const insideOwner = views().some(owner => (active && owner.view.dom.contains(active))
+      || (target instanceof Node && owner.view.dom.contains(target)));
+    if (!blocksVolumeClipboardMutation(event, Boolean(surface.readVolumeSelection(readManuscript(), identity)), insideOwner)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
   const beforeInput = (event: InputEvent) => {
     const active = document.activeElement;
     if (!active || !views().some(owner => owner.view.dom.contains(active))
@@ -198,6 +214,9 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
   document.addEventListener('pointercancel', cancel, true);
   document.addEventListener('keydown', key, true);
   document.addEventListener('copy', copy, true);
+  document.addEventListener('cut', clipboardMutation, true);
+  document.addEventListener('paste', clipboardMutation, true);
+  document.addEventListener('drop', clipboardMutation, true);
   document.addEventListener('beforeinput', beforeInput, true);
   win.addEventListener('blur', cancel);
   return () => {
@@ -213,6 +232,9 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
     document.removeEventListener('pointercancel', cancel, true);
     document.removeEventListener('keydown', key, true);
     document.removeEventListener('copy', copy, true);
+    document.removeEventListener('cut', clipboardMutation, true);
+    document.removeEventListener('paste', clipboardMutation, true);
+    document.removeEventListener('drop', clipboardMutation, true);
     document.removeEventListener('beforeinput', beforeInput, true);
     win.removeEventListener('blur', cancel);
   };
