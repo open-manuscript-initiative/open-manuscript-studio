@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { PUBLICATION_MATTER_EXTENSION, validatePublicationMatter, type PublicationMatter } from '../model/publicationMatter';
 import { createAssetMetadata } from '../model/assets';
@@ -9,6 +10,7 @@ let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
 export function stagePublicationMatter(model: PublicationMatter, addedAsset?: OmiAsset, manuscriptId?: string): void {
   validatePublicationMatter(model);
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     if (manuscriptId && state.manuscript.id !== manuscriptId) return state;
     const previous = state.manuscript.extensions?.[PUBLICATION_MATTER_EXTENSION];
     if (!addedAsset && JSON.stringify(previous) === JSON.stringify(model)) return state;

@@ -61,3 +61,23 @@ An active experimental authoring session acquires a manuscript-scoped, reference
 ## UWS-22/2l probing and asynchronous study import
 
 Experimental mode acquires the manuscript mutation lease during unresolved capability and membership probes, retains it across membership refresh and shared-session disconnect, and releases it on definitive disabled capability or explicit local non-membership. Study insertion/import affordances are hidden during this lock. The study import captures the original manuscript before reading the file and rechecks the open document, object identity and lease before and after asynchronous asset writes and at final state mutation. Asset payload writes already completed before cancellation are not rolled back. This is not a full command inventory or server permission mechanism; other asynchronous imports, toolbar affordances and actual transport tests remain outstanding.
+
+
+## UWS-22/2m reactive formatting and additional local commands
+
+The manuscript lease now exposes a reactive boolean for formatting controls. Header and floating formatting surfaces suppress editing when locked. Additional clipboard, bibliography, localized metadata, document profile, publication frames/matter/template/profile and language mutation callbacks reject changes at the store boundary. Cross-block deletion and custom paste prevent default handling on the guarded routes; cross-block cut does not remove content when blocked. Copy remains available. This is not a complete shortcut/menu or asynchronous asset audit; native editor behavior and two-client transport still require runtime tests. The feature remains experimental.
+
+
+## UWS-22/2n asynchronous visual asset and canonical projection guards
+
+Visual import and image conversion revalidate the original open manuscript object and experimental lease after asynchronous boundaries. The visual insertion surface displays a lock message and guards generated-list writes. Canonical continuous projection and coordinated volume publication reject writes while the lease is active. Already-written asset payloads are not rolled back; pending import previews and other global menu/shortcut paths require additional lifecycle and integration tests. The experimental flag is sampled at authoring mount to avoid the exhaustive-deps lint error in 2l; changing the sessionStorage flag requires remounting. No server policy changes or default activation.
+
+
+## UWS-22/2o history, insertion and replacement commands
+
+Shared editor history adapters recheck the manuscript lease before execution, and the header insertion trigger is disabled while locked. Ctrl/Cmd+H opens read-only Find instead of Replace; both replacement handlers independently check the live lease. Paragraph split/merge and the Studio translation adapter reject local mutations. Native editor shortcuts, remaining menu actions and real multi-client transport still require runtime audit. These guards do not change server authority or enable collaborative DTP.
+
+
+## Production evidence, 2026-12-06
+
+Operator-reported production shared editing succeeded after provisioning the missing /collaboration/ws proxy to port 3022. The REST chat had already worked. See ADR-024 for the deployment runbook and handshake gate. This does not certify the experimental explicit-acceptance path, concurrent editing, reconnect, revocation, or crash recovery; retain those as separate acceptance checks.

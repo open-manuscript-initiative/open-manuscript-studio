@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from './publicationEditorActivity';
 import { useEffect, useState } from 'react';
 import { useFormattingStore } from './useFormattingEditor';
 import { editorHistoryAvailable, runEditorHistoryCommand, type EditorHistoryActions, type EditorHistoryKind } from './editorHistoryCommands';
@@ -7,6 +8,7 @@ import { getVolumeHistoryCopy, getEditorHistoryCopy } from '../i18n/editorHistor
 
 /** Shared presentation adapter for the header and publication Edit menu. */
 export function useEditorHistoryActions(locale: string, enabled = true): EditorHistoryActions {
+  const blocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
   const editor = useFormattingStore(state => state.target?.editor ?? null);
   const [, update] = useState(0);
   const copy = getEditorHistoryCopy(locale);
@@ -20,14 +22,15 @@ export function useEditorHistoryActions(locale: string, enabled = true): EditorH
   const readCurrent = () => useFormattingStore.getState().target?.editor ?? null;
   const action = (kind: EditorHistoryKind) => ({
     label: copy[kind],
-    enabled: enabled && editorHistoryAvailable(editor, readCurrent(), kind),
-    execute: () => enabled && runEditorHistoryCommand(editor, readCurrent, kind),
+    enabled: enabled && !blocked && editorHistoryAvailable(editor, readCurrent(), kind),
+    execute: () => enabled && !isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id) && runEditorHistoryCommand(editor, readCurrent, kind),
   });
   return { undo: action('undo'), redo: action('redo') };
 }
 
 /** Experimental commands are distinct from the existing local history actions. */
 export function useVolumeHistoryActions(locale: string, enabled = true): EditorHistoryActions | null {
+  const blocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
   const target = useFormattingStore(state => state.target);
   const surface = target?.volumeSurface?.() ?? null;
   const [, refresh] = useState(0);
@@ -53,12 +56,12 @@ export function useVolumeHistoryActions(locale: string, enabled = true): EditorH
     () => current() === target && current()?.volumeSurface?.() === surface ? surface.historyObservation : null,
     () => {
       const manuscript = useStudioStore.getState().manuscript;
-      return enabled && isExperimentalVolumeHistoryEnabled() && surface.matchesManuscript(manuscript.id)
+      return enabled && !isExplicitAcceptanceMutationBlocked(manuscript.id) && isExperimentalVolumeHistoryEnabled() && surface.matchesManuscript(manuscript.id)
         && surface.canUseVolumeHistory(manuscript, target.editor);
     });
   const copy = getVolumeHistoryCopy(locale);
   const action = (kind: EditorHistoryKind) => ({
-    label: copy[kind], enabled: actions.available(kind),
+    label: copy[kind], enabled: !blocked && actions.available(kind),
     execute: () => { const result = actions.execute(kind); refresh(value => value + 1); return result === 'applied'; },
   });
   return { undo: action('undo'), redo: action('redo') };

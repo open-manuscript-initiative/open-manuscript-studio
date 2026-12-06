@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { synchronizeCrossReferenceLabels } from '../model/crossReferences';
 import { getExternalIdentifierValue } from '../model/identity';
@@ -25,6 +26,7 @@ export function stagePublicationProfileChange(profileOrId: string | OmiPublicati
 
   let changed = false;
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousReference = getPublicationProfileReference(state.manuscript);
     const nextReference = createPublicationProfileReference(profile);
     const previousPortableState = extractManuscriptState(state.manuscript);

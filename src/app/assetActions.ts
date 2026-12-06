@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { externalizeImageBlock } from '../model/assets';
 import { extractManuscriptState } from '../model/versioning';
@@ -19,17 +20,26 @@ export async function externalizeBlocksForManuscript(
   manuscriptId: string,
   blocks: readonly OmiBlock[],
 ): Promise<ExternalizedBlockBatch> {
+  const source = useStudioStore.getState().manuscript;
+  const assertCurrent = () => {
+    const state = useStudioStore.getState();
+    if (!state.hasOpenDocument || state.manuscript !== source || source.id !== manuscriptId
+      || isExplicitAcceptanceMutationBlocked(manuscriptId)) throw new Error('The active manuscript changed or is locked.');
+  };
+  assertCurrent();
   const assets: OmiAsset[] = [];
   const nextBlocks: OmiBlock[] = [];
 
   for (const block of blocks) {
     const externalized = await externalizeImageBlock(block);
+    assertCurrent();
     if (!externalized) {
       nextBlocks.push(block);
       continue;
     }
 
     await putAssetPayload(manuscriptId, externalized.asset.id, externalized.bytes);
+    assertCurrent();
     assets.push(externalized.asset);
     nextBlocks.push(externalized.block);
   }
@@ -42,6 +52,7 @@ export function stageAssetAttachments(assets: readonly OmiAsset[]): void {
   if (assets.length === 0) return;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const existing = new Map((state.manuscript.assets ?? []).map((asset) => [asset.id, asset]));
     const attached = assets.filter((asset) => !existing.has(asset.id));
     if (attached.length === 0) return state;
@@ -82,6 +93,11 @@ export function stageAssetAttachments(assets: readonly OmiAsset[]): void {
  */
 export async function externalizeActiveManuscriptAssets(): Promise<number> {
   const current = useStudioStore.getState().manuscript;
+  const stillCurrent = () => {
+    const state = useStudioStore.getState();
+    return state.hasOpenDocument && state.manuscript === current && !isExplicitAcceptanceMutationBlocked(current.id);
+  };
+  if (!stillCurrent()) return 0;
   const changes: Array<{ previous: OmiBlock; next: OmiBlock; sectionId: string }> = [];
   const assets: OmiAsset[] = [];
   const nextSections: OmiSection[] = [];
@@ -90,12 +106,14 @@ export async function externalizeActiveManuscriptAssets(): Promise<number> {
     const nextBlocks: OmiBlock[] = [];
     for (const block of section.blocks) {
       const externalized = await externalizeImageBlock(block);
+      if (!stillCurrent()) return 0;
       if (!externalized) {
         nextBlocks.push(block);
         continue;
       }
 
       await putAssetPayload(current.id, externalized.asset.id, externalized.bytes);
+      if (!stillCurrent()) return 0;
       assets.push(externalized.asset);
       changes.push({ previous: block, next: externalized.block, sectionId: section.id });
       nextBlocks.push(externalized.block);
@@ -103,10 +121,12 @@ export async function externalizeActiveManuscriptAssets(): Promise<number> {
     nextSections.push({ ...section, blocks: nextBlocks });
   }
 
-  if (changes.length === 0) return 0;
+  if (changes.length === 0 || !stillCurrent()) return 0;
+  let applied = false;
 
   useStudioStore.setState((state) => {
-    if (state.manuscript.id !== current.id) return state;
+    if (!state.hasOpenDocument || state.manuscript !== current || isExplicitAcceptanceMutationBlocked(current.id)) return state;
+    applied = true;
 
     const existing = new Map((state.manuscript.assets ?? []).map((asset) => [asset.id, asset]));
     for (const asset of assets) existing.set(asset.id, asset);
@@ -150,5 +170,5 @@ export async function externalizeActiveManuscriptAssets(): Promise<number> {
     };
   });
 
-  return changes.length;
+  return applied ? changes.length : 0;
 }

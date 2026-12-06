@@ -1,3 +1,5 @@
+import { useStudioStore } from '../app/useStudioStore';
+import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { VolumeFormattingStatus } from './VolumeFormattingStatus';
 import { BookOpen, CaseSensitive, Pin, PinOff } from 'lucide-react';
 import { useEffect } from 'react';
@@ -35,6 +37,8 @@ export function HeaderFormattingButton({ className = 'focus-menu-button' }: { cl
 export function HeaderFormattingPanel({ manuscriptLanguage }: { manuscriptLanguage: string }) {
   const { locale } = useTranslation();
   const target = useFormattingStore((state) => state.target);
+  const mutationBlocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
+  const lockedHint = locale === 'hu' ? 'A közös szöveg elfogadásáig a formázás zárolva van.' : locale === 'de' ? 'Die Formatierung ist im Übernahmemodus gesperrt.' : 'Formatting is locked in explicit acceptance mode.';
   const pinned = useFormattingStore((state) => state.pinned);
   const copy = getNoteCitationCopy(locale);
   const richCopy = getRichTextCopy(locale);
@@ -57,7 +61,7 @@ export function HeaderFormattingPanel({ manuscriptLanguage }: { manuscriptLangua
         </button>
       </div>
       <VolumeFormattingStatus locale={locale} />
-      {target && !target.editor.isDestroyed && target.editor.isEditable ? (
+      {!mutationBlocked && target && !target.editor.isDestroyed && target.editor.isEditable ? (
         <RichTextToolbar key={`${target.editor.instanceId}:${target.noteId ?? ''}`}
           editor={target.editor} locale={locale} manuscriptLanguage={manuscriptLanguage}
           placement="header" renderActions={target.renderActions}>
@@ -69,7 +73,7 @@ export function HeaderFormattingPanel({ manuscriptLanguage }: { manuscriptLangua
             </button>
           ) : null}
         </RichTextToolbar>
-      ) : <p className="focus-header-formatting__hint">{hint}</p>}
+      ) : <p className="focus-header-formatting__hint">{mutationBlocked ? lockedHint : hint}</p>}
     </div>
   );
   const dialogHost = target && !target.editor.isDestroyed

@@ -204,6 +204,9 @@ jobs:
       - name: Test direct publishing submissions
         run: npm run test:direct-submission
 
+      - name: Test production WebSocket transport probe
+        run: node --test tests/collaboration-websocket-smoke.test.mjs
+
       - name: Test invitation-backed collaboration access
         run: npm run test:collaboration-invitations
 
@@ -846,6 +849,10 @@ jobs:
               echo 'Check MANUSCRIPT_COLLABORATION_ENABLED and provision /collaboration/ws before retrying the deploy.' >&2
               exit 1
             fi
+
+            # Verify the actual WebSocket upgrade, not merely the REST capability.
+            node scripts/check-collaboration-websocket.mjs http://127.0.0.1:3022/collaboration/ws https://studio.openmanuscript.org
+            node scripts/check-collaboration-websocket.mjs https://studio.openmanuscript.org/collaboration/ws https://studio.openmanuscript.org
 
             assetlinks_body="$(curl --fail --silent --show-error https://app.openmanuscript.org/.well-known/assetlinks.json)"
             printf '%s' "$assetlinks_body" | grep -Fq '"package_name": "org.openmanuscript.studio"'

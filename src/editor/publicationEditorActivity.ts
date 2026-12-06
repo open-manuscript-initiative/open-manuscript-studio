@@ -56,19 +56,29 @@ export function useCollaborativeAuthoringActive(): boolean {
 
 // Local command coordination only; server authorization remains independent.
 const explicitAcceptanceOwners = new Map<string, Set<symbol>>();
+const useExplicitAcceptanceActivity = create<{ revision: number }>(() => ({ revision: 0 }));
+function notifyExplicitAcceptanceActivity(): void {
+  useExplicitAcceptanceActivity.setState(state => ({ revision: state.revision + 1 }));
+}
 
 export function registerExplicitAcceptanceOwner(manuscriptId: string): () => void {
   const owner = Symbol('explicit-acceptance');
   const owners = explicitAcceptanceOwners.get(manuscriptId) ?? new Set<symbol>();
   owners.add(owner);
   explicitAcceptanceOwners.set(manuscriptId, owners);
+  notifyExplicitAcceptanceActivity();
   return () => {
     const current = explicitAcceptanceOwners.get(manuscriptId);
     if (!current?.delete(owner)) return;
     if (!current.size) explicitAcceptanceOwners.delete(manuscriptId);
+    notifyExplicitAcceptanceActivity();
   };
 }
 
 export function isExplicitAcceptanceMutationBlocked(manuscriptId: string): boolean {
   return Boolean(explicitAcceptanceOwners.get(manuscriptId)?.size);
+}
+
+export function useExplicitAcceptanceMutationBlocked(manuscriptId: string): boolean {
+  return useExplicitAcceptanceActivity(() => isExplicitAcceptanceMutationBlocked(manuscriptId));
 }

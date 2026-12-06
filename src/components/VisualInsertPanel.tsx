@@ -23,6 +23,7 @@ import {
   externalizeBlocksForManuscript,
   stageAssetAttachments,
 } from '../app/assetActions';
+import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from '../app/useStudioStore';
 import { stageInsertBlocks } from '../app/visualBlockActions';
 import { useTranslation } from '../i18n';
@@ -59,6 +60,7 @@ export function VisualInsertPanel({
   const copy = getVisualElementsCopy(locale);
   const listCopy = getListInsertCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
+  const mutationBlocked = useExplicitAcceptanceMutationBlocked(manuscript.id);
   const selectedSectionId = useStudioStore((state) => state.selectedSectionId);
   const [busy, setBusy] = useState(false);
   const [drawTableOpen, setDrawTableOpen] = useState(false);
@@ -80,9 +82,16 @@ export function VisualInsertPanel({
     return <p className="omi-empty-section">{t('studio.noSection')}</p>;
   }
 
+  if (mutationBlocked) return <p role="status">{locale === 'hu' ? 'A beszúrás a közös szöveg elfogadási módjában zárolva van.' : locale === 'de' ? 'Einfügen ist im Übernahmemodus gesperrt.' : 'Insertion is locked in explicit acceptance mode.'}</p>;
+
+  const stillCurrent = () => {
+    const state = useStudioStore.getState();
+    return state.hasOpenDocument && state.manuscript === manuscript && !isExplicitAcceptanceMutationBlocked(manuscript.id);
+  };
   const gapIndex = selectedSection.blocks.length;
 
   function insert(blocks: Parameters<typeof stageInsertBlocks>[2], originAnnotations: readonly OmiAnnotation[] = [], sourceAttributions: readonly OmiSourceAttribution[] = [], bibliographicRecords: readonly OmiBibliographicRecord[] = []): boolean {
+    if (!stillCurrent()) return false;
     const inserted = stageInsertBlocks(selectedSection.id, gapIndex, blocks, 'Inserted manuscript elements', originAnnotations, sourceAttributions, bibliographicRecords);
     if (inserted) {
       setError(null);
@@ -92,7 +101,10 @@ export function VisualInsertPanel({
   }
 
   function persistGeneratedList(kind: OmiGeneratedListKind, title: string): void {
+    const active = useStudioStore.getState();
+    if (!active.hasOpenDocument || active.manuscript.id !== manuscript.id || isExplicitAcceptanceMutationBlocked(manuscript.id)) return;
     useStudioStore.setState((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const current = state.manuscript.generatedListDefinitions ?? [];
       const exists = kind === 'custom'
         ? current.some((item) => item.kind === kind && item.title === title)
@@ -111,8 +123,10 @@ export function VisualInsertPanel({
   }
 
   function insertGeneratedList(kind: 'toc' | 'figures' | 'tables' | 'index'): void {
+    if (!stillCurrent()) return;
     if (kind === 'toc') {
       useStudioStore.setState((state) => {
+        if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
         if (state.manuscript.tableOfContents) return state;
         const toc: OmiTableOfContents = {
           id: crypto.randomUUID(),
@@ -149,7 +163,7 @@ export function VisualInsertPanel({
   }
 
   async function confirmImported(): Promise<void> {
-    if (pendingImports.length === 0) return;
+    if (!stillCurrent() || pendingImports.length === 0) return;
     if (pendingImports.some((item) => !item.selfAuthoredExternal && !item.source.trim())) {
       setError(sourceCopy.required);
       return;
@@ -159,6 +173,7 @@ export function VisualInsertPanel({
     try {
       const { blocks, annotations, bibliographicRecords, sourceAttributions } = buildAttributedVisualImport(pendingImports, sourceCopy.source, new Date().toISOString(), () => crypto.randomUUID(), manuscript.bibliographicRecords ?? []);
       const externalized = await externalizeBlocksForManuscript(manuscript.id, blocks);
+      if (!stillCurrent()) return;
       if (insert(externalized.blocks, annotations, sourceAttributions, bibliographicRecords)) {
         stageAssetAttachments(externalized.assets);
         setPendingImports([]);
@@ -173,7 +188,7 @@ export function VisualInsertPanel({
   async function importFiles(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (files.length === 0) return;
+    if (!stillCurrent() || files.length === 0) return;
 
     setBusy(true);
     setError(null);
@@ -184,6 +199,7 @@ export function VisualInsertPanel({
         const result=idml?await importIdmlTables(file):{blocks:await importVisualBlocksFromFile(file),warnings:[]};
         return {file,idml,...result};
       }));
+      if (!stillCurrent()) return;
       setIdmlImported(groups.some(group=>group.idml));
       setIdmlPartial(groups.some(group=>group.warnings.length>0));
       const imported = groups.flatMap(({ file, blocks }) =>
@@ -206,11 +222,13 @@ export function VisualInsertPanel({
 
   async function paste(event: ClipboardEvent<HTMLDivElement>): Promise<void> {
     event.preventDefault();
+    if (!stillCurrent()) return;
     setIdmlImported(false);setIdmlPartial(false);
     setBusy(true);
     setError(null);
     try {
       const imported = await importVisualBlocksFromClipboardData(event.clipboardData);
+      if (!stillCurrent()) return;
       if (imported.length === 0) {
         setError(copy.noImportableElements);
         return;

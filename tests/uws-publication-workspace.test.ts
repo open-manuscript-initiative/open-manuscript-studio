@@ -130,3 +130,42 @@ test('experimental lock covers unresolved access and async study import boundari
   assert.match(importing, /assertCurrent\(\);\s*await putAssetPayload[\s\S]*?;\s*assertCurrent\(\);/);
   assert.match(importing, /if \(!state\.hasOpenDocument \|\| state\.manuscript !== baseManuscript\s*\|\| isExplicitAcceptanceMutationBlocked\(baseManuscript\.id\)\) return state;/);
 });
+
+test('explicit acceptance protects additional local mutation paths and formatting surfaces', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  for (const name of ['clipboardActions', 'citationActions', 'localizedMetadataActions', 'documentProfileActions', 'publicationFrameActions', 'publicationMatterActions', 'scholarlyMetadataActions', 'manuscriptFrontMatterActions', 'publicationTemplateActions', 'manuscriptLanguageActions', 'publicationProfileActions']) {
+    const callbacks = source('src/app/' + name + '.ts').split(/useStudioStore\.setState\((?:\(state\)|state) => \{/).slice(1);
+    assert.ok(callbacks.length > 0, name);
+    for (const callback of callbacks) assert.match(callback, /^\s*if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/, name);
+  }
+  assert.match(source('src/components/HeaderFormattingPanel.tsx'), /!mutationBlocked && target &&/);
+  assert.match(source('src/components/RichTextToolbar.tsx'), /if \(mutationBlocked \|\|/);
+  assert.match(source('src/components/CrossSectionClipboardController.tsx'), /if \(!cut \|\| isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return;/);
+});
+
+
+test('experimental mode guards asynchronous asset conversion and visual insertion', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const assets = source('src/app/assetActions.ts');
+  assert.match(assets, /state\.manuscript !== source \|\| source\.id !== manuscriptId/);
+  assert.match(assets, /await putAssetPayload\(manuscriptId,[^;]+;\s*assertCurrent\(\);/);
+  assert.match(assets, /state\.manuscript !== current \|\| isExplicitAcceptanceMutationBlocked\(current\.id\)/);
+  assert.match(assets, /return applied \? changes\.length : 0/);
+  const panel = source('src/components/VisualInsertPanel.tsx');
+  assert.match(panel, /if \(mutationBlocked\) return/);
+  assert.match(panel, /await externalizeBlocksForManuscript\(manuscript\.id, blocks\);\s*if \(!stillCurrent\(\)\) return;/);
+  assert.match(source('src/app/continuousDocumentActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/);
+});
+
+
+test('explicit acceptance protects history, paragraph operations, translation and replacement', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  assert.match(source('src/app/paragraphBlockActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/);
+  assert.match(source('src/app/translationActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) throw/);
+  assert.match(source('src/editor/useEditorHistoryActions.ts'), /enabled: enabled && !blocked && editorHistoryAvailable/);
+  assert.match(source('src/components/HeaderInsertMenu.tsx'), /disabled=\{blocked\}/);
+  const search = source('src/components/SearchReplaceOverlayBase.tsx');
+  assert.match(search, /key === 'h' && !isExplicitAcceptanceMutationBlocked/);
+  assert.match(search, /mode === 'replace' && !objectMode && !blocked/);
+  assert.match(source('src/components/SearchReplaceOverlay.tsx'), /disabled=\{blocked\}/);
+});

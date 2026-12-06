@@ -1,3 +1,5 @@
+import { useStudioStore } from '../app/useStudioStore';
+import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import type { Editor } from '@tiptap/core';
 import { Bold, Italic, Underline, Superscript, Subscript, Link, Ellipsis, SlidersHorizontal, Pilcrow, Code, CodeXml, CornerDownLeft, Eraser, Grip, List, ListOrdered, MoveDiagonal2, Pin, PinOff, Quote, RotateCcw, Strikethrough } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -79,6 +81,7 @@ export function RichTextToolbar({
   placement = 'floating',
   renderActions,
 }: RichTextToolbarProps) {
+  const mutationBlocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
   const headerOpen = useFormattingStore((state) => state.open);
   const inHeader = placement === 'header';
   const copy = getRichTextCopy(locale);
@@ -101,6 +104,7 @@ export function RichTextToolbar({
   const { interactionRef } = floating;
 
   useEffect(() => {
+    if (mutationBlocked) { setPosition(null); return; }
     if (inHeader) {
       const update = () => setRevision((value) => value + 1);
       editor.on('transaction', update);
@@ -313,7 +317,7 @@ export function RichTextToolbar({
         editorDom.style.removeProperty('-webkit-touch-callout');
       }
     };
-  }, [editor, interactionRef, inHeader, headerOpen]);
+  }, [editor, interactionRef, inHeader, headerOpen, mutationBlocked]);
 
   const currentLanguage = useMemo(() => {
     void revision;
@@ -336,7 +340,7 @@ export function RichTextToolbar({
     }));
   }, [currentLanguage, locale, defaultLanguage, manuscriptLanguages]);
 
-  if ((!inHeader && (!position || headerOpen)) || editor.isDestroyed) {
+  if (mutationBlocked || (!inHeader && (!position || headerOpen)) || editor.isDestroyed) {
     return null;
   }
 

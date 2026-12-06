@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { getExternalIdentifierValue } from '../model/identity';
 import { normalizeKeywords } from '../model/keywords';
 import { extractManuscriptState } from '../model/versioning';
@@ -19,6 +20,7 @@ export function setLocalizedAbstract(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const current = state.manuscript.abstracts?.[locale] ??
       (locale === state.manuscript.locale ? state.manuscript.abstract ?? '' : '');
     if (current === abstractText) return state;
@@ -74,6 +76,7 @@ export function setLocalizedKeywords(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const current = state.manuscript.keywordsByLocale?.[locale] ??
       (locale === state.manuscript.locale ? state.manuscript.keywords : []);
     if (JSON.stringify(current) === JSON.stringify(normalized)) return state;
