@@ -1262,3 +1262,115 @@ test('publication overlay undo tracks local edits without undoing remote or text
     assert.equal(history.canUndo(), false);
   } finally { history.dispose(); a.destroy(); b.destroy(); }
 });
+
+
+test('UWS-22/4i four replica DTP convergence, late join, replay and deletion recovery', async () => {
+  const { createCollaborativeLayoutCoordinator } = await import('../src/workspace/collaborativePublicationLayout');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { createCollaborativeStyleOverlay } = await import('../src/workspace/collaborativePublicationStyles');
+  const { createCollaborativeTableOverlay } = await import('../src/workspace/collaborativePublicationTables');
+  const { createCollaborativePageOverlay } = await import('../src/workspace/collaborativePublicationPages');
+  const { createCollaborativeFrameOverlay } = await import('../src/workspace/collaborativePublicationFrames');
+  const { createCollaborativePublicationUndo } = await import('../src/workspace/collaborativePublicationUndo');
+  const { createFrameLayout, RECTANGLE_POINTS } = await import('../src/model/publicationFrames');
+  const { clonePublicationStyleTemplate } = await import('../src/services/publicationStyleExport');
+  const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles');
+  const frames = createFrameLayout();
+  frames.stories.push({ id: 'story', name: 'Story', text: 'Shared frame text.' });
+  frames.frames.push({ id: 'frame', name: 'Frame', kind: 'text', storyId: 'story', page: 0,
+    xMm: 10, yMm: 10, widthMm: 70, heightMm: 80, rotation: 0, shape: 'rectangle',
+    points: structuredClone(RECTANGLE_POINTS), styleId: 'frame-style-default' });
+  const master = capturePublicationPageStyle(clonePublicationStyleTemplate(), 'master', 'Master');
+  master.page.width = 120; master.page.height = 180; master.page.gutter = 0;
+  master.page.margins = { top: 20, bottom: 20, inner: 20, outer: 20 };
+  const baseline: import('../src/workspace/collaborativePublicationLayout').CollaborativeLayoutBaseline = {
+    revisionId: 'integration-revision', frames,
+    paragraphStyles: { defaultStyleId: 'body', items: [{ id: 'body', name: 'Body', basedOnId: null,
+      nextStyleId: 'body', properties: { fontSize: 10 } }] },
+    tables: [{ blockId: 'table', table: { kind: 'table', cells: [['A', 'B', 'C']] } }],
+    pageStyles: { version: 1, styles: [master], sections: [], pages: [] },
+  };
+  const docs: Y.Doc[] = [];
+  const histories: ReturnType<typeof createCollaborativePublicationUndo>[] = [];
+  const environment = { revisionId: baseline.revisionId, renderingEnvironment: 'fixed-test-measure-v1' };
+  const makePeer = (accountId: string, snapshot?: Uint8Array) => {
+    const document = new Y.Doc();
+    docs.push(document);
+    if (snapshot) Y.applyUpdate(document, snapshot);
+    const liveIdentity = { ...identity, accountId, tabId: 'tab-' + accountId };
+    let session: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = {
+      ...liveIdentity, document, role: 'EDITOR', synchronized: true, authenticated: true, expiresAt: 2000,
+    };
+    const registry = createCollaborativePublicationRegistry(() => liveIdentity, () => session, () => 1000);
+    const binding = registry.attach()!;
+    const undoManager = createCollaborativePublicationUndo(binding, registry.isCurrent);
+    assert.ok(undoManager);
+    histories.push(undoManager);
+    return {
+      document, undoManager, revoke: () => { session = { ...session, role: 'VIEWER' }; },
+      styles: createCollaborativeStyleOverlay(binding, registry.isCurrent, baseline.paragraphStyles),
+      tables: createCollaborativeTableOverlay(binding, registry.isCurrent, baseline.tables),
+      pages: createCollaborativePageOverlay(binding, registry.isCurrent, baseline.pageStyles),
+      frames: createCollaborativeFrameOverlay(binding, registry.isCurrent, baseline.frames),
+      layout: createCollaborativeLayoutCoordinator(binding, registry.isCurrent, baseline, () => environment),
+    };
+  };
+  try {
+    const a = makePeer('a'), b = makePeer('b'), c = makePeer('c');
+    const original = a.layout.prepare()!;
+    assert.equal(a.styles.set('body', 'fontSize', 12), true);
+    assert.equal(a.tables.set('table', 0, 0, 'A1'), true);
+    assert.equal(b.tables.set('table', 0, 1, 'B1'), true);
+    assert.equal(b.pages.set('master', 'marginTop', 24), true);
+    assert.equal(c.tables.set('table', 0, 2, 'C1'), true);
+    assert.equal(c.frames.set('frame', 'widthMm', 85), true);
+    const updates = [a, b, c].map(peer => Y.encodeStateAsUpdate(peer.document));
+    // Deliver complete updates in different orders, including duplicate replay.
+    for (const [peer, order] of [[a, [2, 1, 0, 2]], [b, [0, 2, 1, 0]], [c, [1, 0, 2, 1]]] as const) {
+      for (const index of order) Y.applyUpdate(peer.document, updates[index]!);
+    }
+    const late = makePeer('late', Y.encodeStateAsUpdate(b.document));
+    const peers = [a, b, c, late];
+    const verify = () => {
+      const expected = a.layout.prepare()?.readInputs();
+      assert.ok(expected);
+      const flow = a.layout.prepare()?.deriveFrameFlow(text => text.length * 2);
+      assert.ok(flow);
+      for (const peer of peers) {
+        assert.deepEqual(peer.layout.prepare()?.readInputs(), expected);
+        assert.deepEqual(peer.layout.prepare()?.deriveFrameFlow(text => text.length * 2), flow);
+        assert.deepEqual(Y.encodeStateVector(peer.document), Y.encodeStateVector(a.document));
+      }
+      return expected;
+    };
+    const merged = verify();
+    assert.equal(original.isCurrent(), false);
+    assert.deepEqual(merged.tables[0]!.table.cells, [['A1', 'B1', 'C1']]);
+    assert.equal(merged.paragraphStyles.items[0]!.properties.fontSize, 12);
+    assert.equal(merged.pageStyles.styles[0]!.page.margins.top, 24);
+    assert.equal(merged.frames.frames[0]!.widthMm, 85);
+    assert.equal(late.undoManager.canUndo(), false);
+    const old = late.layout.prepare()!;
+    const vectorBefore = Y.encodeStateVector(a.document);
+    assert.equal(a.undoManager.undo(), true);
+    // Undo of an insertion is a deletion, which a state vector alone may miss.
+    assert.deepEqual(Y.encodeStateVector(a.document), vectorBefore);
+    const deletion = Y.encodeStateAsUpdate(a.document);
+    for (const peer of peers.slice(1)) Y.applyUpdate(peer.document, deletion);
+    assert.equal(old.isCurrent(), false);
+    assert.deepEqual(verify().tables[0]!.table.cells, [['A', 'B1', 'C1']]);
+    const fresh = new Y.Doc();
+    docs.push(fresh);
+    Y.applyUpdate(fresh, Y.encodeStateAsUpdate(late.document));
+    assert.deepEqual(Y.encodeStateAsUpdate(fresh), Y.encodeStateAsUpdate(late.document));
+    const stale = late.layout.prepare()!;
+    late.revoke();
+    assert.equal(stale.readInputs(), null);
+    assert.equal(late.tables.set('table', 0, 0, 'Denied'), false);
+    assert.equal(late.undoManager.undo(), false);
+    assert.equal(late.layout.prepare(), null);
+  } finally {
+    for (const history of histories) history?.dispose();
+    for (const document of docs) document.destroy();
+  }
+});
