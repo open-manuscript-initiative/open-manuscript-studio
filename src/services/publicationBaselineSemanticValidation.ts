@@ -13,3 +13,5 @@ export function validatePublicationPortableState(value: unknown): boolean {
     return false;
   }
 }
+
+export { buildPublicationInitialState } from './publicationInitialState';
