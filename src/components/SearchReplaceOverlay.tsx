@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { Replace, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -22,6 +23,7 @@ type HighlightConstructor = new (...ranges: Range[]) => unknown;
  */
 export function SearchReplaceOverlay() {
   const { locale } = useTranslation();
+  const blocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
   const selectedSectionId = useStudioStore((state) => state.selectedSectionId);
   const rootRef = useRef<HTMLDivElement>(null);
   const replayingEnter = useRef(false);
@@ -111,6 +113,7 @@ export function SearchReplaceOverlay() {
   };
 
   const switchMode = (nextMode: SearchMode) => {
+    if (nextMode === 'replace' && isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id)) return;
     const key = nextMode === 'replace' ? 'h' : 'f';
     window.dispatchEvent(new KeyboardEvent('keydown', {
       key,
@@ -204,7 +207,7 @@ export function SearchReplaceOverlay() {
           <button type="button" className={mode === 'find' ? 'is-active' : ''} aria-pressed={mode === 'find'} onClick={() => switchMode('find')}>
             <Search size={15} aria-hidden="true" />{copy.find}
           </button>
-          <button type="button" className={mode === 'replace' ? 'is-active' : ''} aria-pressed={mode === 'replace'} onClick={() => switchMode('replace')}>
+          <button type="button" className={mode === 'replace' ? 'is-active' : ''} aria-pressed={mode === 'replace' && !blocked} disabled={blocked} onClick={() => switchMode('replace')}>
             <Replace size={15} aria-hidden="true" />{copy.replace}
           </button>
         </div>,

@@ -156,3 +156,16 @@ test('experimental mode guards asynchronous asset conversion and visual insertio
   assert.match(panel, /await externalizeBlocksForManuscript\(manuscript\.id, blocks\);\s*if \(!stillCurrent\(\)\) return;/);
   assert.match(source('src/app/continuousDocumentActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/);
 });
+
+
+test('explicit acceptance protects history, paragraph operations, translation and replacement', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  assert.match(source('src/app/paragraphBlockActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/);
+  assert.match(source('src/app/translationActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) throw/);
+  assert.match(source('src/editor/useEditorHistoryActions.ts'), /enabled: enabled && !blocked && editorHistoryAvailable/);
+  assert.match(source('src/components/HeaderInsertMenu.tsx'), /disabled=\{blocked\}/);
+  const search = source('src/components/SearchReplaceOverlayBase.tsx');
+  assert.match(search, /key === 'h' && !isExplicitAcceptanceMutationBlocked/);
+  assert.match(search, /mode === 'replace' && !objectMode && !blocked/);
+  assert.match(source('src/components/SearchReplaceOverlay.tsx'), /disabled=\{blocked\}/);
+});

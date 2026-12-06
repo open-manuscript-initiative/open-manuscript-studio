@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import {
   findAdjacentManuscriptBlock,
   findManuscriptBlock,
@@ -23,6 +24,7 @@ export function splitParagraphBlock(
   let createdBlockId: string | null = null;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const location = findParagraphBlock(state.manuscript.sections, blockId);
     if (!location) return state;
 
@@ -101,6 +103,7 @@ function mergeAdjacentParagraph(
   let result: ParagraphMergeResult | null = null;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const location = findParagraphBlock(state.manuscript.sections, blockId);
     if (!location) return state;
 

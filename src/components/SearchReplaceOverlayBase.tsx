@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { visualTextBoxText } from '../model/textBoxes';
 import { ChevronDown, ChevronUp, Replace, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -56,6 +57,7 @@ const OBJECT_SCOPES = new Set<SearchScope>(['visuals', 'images', 'tables', 'char
 export function SearchReplaceOverlay() {
   const { locale } = useTranslation();
   const manuscript = useStudioStore((state) => state.manuscript);
+  const blocked = useExplicitAcceptanceMutationBlocked(manuscript.id);
   const selectedSectionId = useStudioStore((state) => state.selectedSectionId);
   const setTitle = useStudioStore((state) => state.setTitle);
   const setAbstract = useStudioStore((state) => state.setAbstract);
@@ -82,7 +84,7 @@ export function SearchReplaceOverlay() {
       const key = event.key.toLowerCase();
       if (key !== 'f' && key !== 'h') return;
       event.preventDefault();
-      setMode(key === 'h' ? 'replace' : 'find');
+      setMode(key === 'h' && !isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id) ? 'replace' : 'find');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -178,7 +180,7 @@ export function SearchReplaceOverlay() {
         </div>
       </div>
 
-      {mode === 'replace' && !objectMode ? (
+      {mode === 'replace' && !objectMode && !blocked ? (
         <div className="omi-search-replace__row omi-search-replace__row--replace">
           <span aria-hidden="true" className="omi-search-replace__indent" />
           <input value={replacement} onChange={(event) => setReplacement(event.target.value)} placeholder={copy.replacePlaceholder} aria-label={copy.replacePlaceholder} />
@@ -284,6 +286,7 @@ function pushTextResults(results: SearchResult[], target: SearchTarget, text: st
 function findBlock(manuscript: Manuscript, id: string) { return manuscript.sections.flatMap((section) => flattenBlocks(section.blocks)).find((block) => block.id === id); }
 
 function replaceResult(result: SearchResult, manuscript: Manuscript, query: string, replacement: string, options: ManuscriptSearchOptions, mutators: Mutators): void {
+  if (isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id)) return;
   if (result.target === 'object') return;
   if (result.target === 'title') mutators.setTitle(replaceMatchInText(manuscript.title, query, replacement, result.occurrenceIndex, options).text);
   else if (result.target === 'subtitle') stageSubtitleChange(replaceMatchInText(manuscript.subtitle ?? '', query, replacement, result.occurrenceIndex, options).text);
@@ -302,6 +305,7 @@ function replaceResult(result: SearchResult, manuscript: Manuscript, query: stri
 }
 
 function replaceAllInScope(manuscript: Manuscript, selectedSectionId: string | null, scope: SearchScope, query: string, replacement: string, options: ManuscriptSearchOptions, mutators: Mutators): void {
+  if (isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id)) return;
   if (OBJECT_SCOPES.has(scope)) return;
   const unique = new Map<string, SearchResult>();
   for (const result of collectResults(manuscript, selectedSectionId, scope, query, options)) {
