@@ -15,6 +15,9 @@ import { shouldProgressivelyMountStudyEditors } from '../src/editor/progressiveS
 import { partitionManuscriptStudies } from '../src/model/sectionStructure';
 import { createInitialCollaborationDocument, projectCollaborationStudy, prepareCollaborationProjection } from '../src/editor/collaborationDocument';
 import * as Y from 'yjs';
+import { prepareCollaborationAcceptance } from '../src/editor/collaborationAcceptance';
+import { createVersionedTestManuscript } from './testManuscriptFixture';
+import { createInitialVersioningEnvelope, extractManuscriptState } from '../src/model/versioning';
 
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' }, text: { group: 'inline' },
@@ -516,5 +519,37 @@ test('collaboration projection is all-or-nothing and rejects stale delete-only u
     doc.getXmlFragment('unknown-study');
     assert.equal(prepareCollaborationProjection(doc, sections), null);
     assert.equal(sections[1]!.blocks[0]!.content, 'Remote text');
+  } finally { doc.destroy(); }
+});
+
+test('explicit collaborative acceptance creates one unattributed revision and rejects stale or unauthorized sessions', () => {
+  const base = createVersionedTestManuscript();
+  const state = { ...extractManuscriptState(base), sections: structuredClone(fixture) };
+  const manuscript = { ...state, ...createInitialVersioningEnvelope(state, { summary: 'Fixture' }) };
+  const doc = createInitialCollaborationDocument(partitionManuscriptStudies(manuscript.sections), new Map());
+  try {
+    const paragraph = doc.getXmlFragment('section-a').get(0) as Y.XmlElement;
+    const text = paragraph.get(0) as Y.XmlText;
+    text.insert(text.length, ' updated');
+    const context = { accountId: 'account-a', tabId: 'tab-a', manuscript, pendingChangeSet: null,
+      document: doc, synchronized: true, mayAccept: true };
+    const candidate = prepareCollaborationAcceptance(context);
+    assert.ok(candidate);
+    assert.equal(candidate.accept(context, false), null);
+    assert.equal(candidate.accept({ ...context, mayAccept: false }, true), null);
+    assert.equal(candidate.accept({ ...context, tabId: 'tab-b' }, true), null);
+    assert.equal(candidate.accept({ ...context, manuscript: { ...manuscript } }, true), null);
+    const accepted = candidate.accept(context, true);
+    assert.ok(accepted);
+    assert.equal(accepted.revisionHistory.revisions.length, 2);
+    assert.equal(accepted.revisionHistory.revisions.at(-1)!.actorAgentId, undefined);
+    assert.equal(accepted.revisionHistory.revisions.at(-1)!.changeSet.actorAgentId, undefined);
+    assert.match(accepted.sections[0]!.blocks[0]!.content, /Alpha beta updated/);
+    assert.equal(manuscript.revisionHistory.revisions.length, 1);
+    assert.equal(candidate.accept(context, true), null);
+    const stale = prepareCollaborationAcceptance(context);
+    assert.ok(stale);
+    text.delete(0, 1);
+    assert.equal(stale.accept(context, true), null);
   } finally { doc.destroy(); }
 });

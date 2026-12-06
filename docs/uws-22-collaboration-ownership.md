@@ -27,3 +27,7 @@ No protocol, database, or permission migration in this change. No claim that exi
 ## UWS-22/2d projection acceptance preflight
 
 All expected fragments must be present, with no unknown shared roots, duplicate section/block identities or invalid hierarchy. A document-wide study is an explicit profile. The prepared candidate is read-only and bound to the exact source section array and Y.Doc instance plus the full encoded update (including delete sets). It is not a permission grant or a scholarly revision. Acceptance must recheck the active account/tab, membership and pending working changes before a separately implemented commit. Full update comparison costs O(document size); benchmark before using this on each edit. No live write or automatic checkpoint is enabled by this step.
+
+## UWS-22/2e detached acceptance
+
+A candidate can be explicitly accepted once against the same account, tab, manuscript object and unchanged CRDT snapshot, with current synchronization and acceptance authority supplied by the session owner. Reject pending changes and track changes. The first adapter permits existing plain-paragraph content changes only; structural edits, rich marks, reference nodes and style changes are deferred. It returns a detached revision using existing block.content.set operations with no scholarly actor attribution; it does not dispatch a store write, checkpoint or server request. A future live adapter must verify authority and semantic reference integrity, and must publish the result atomically. No automatic acceptance or approval.
