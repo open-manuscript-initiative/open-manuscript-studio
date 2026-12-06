@@ -76,8 +76,8 @@ function openClient(url, token) {
   };
 }
 
-test('production collaboration transports edits between two authenticated clients', { timeout: 60000 }, async () => {
-  const server = await service.startCollaborationServer();
+test('production collaboration transports edits between two authenticated clients', { timeout: 90000 }, async () => {
+  let server = await service.startCollaborationServer();
   const clients = [];
   try {
     const address = server.httpServer.address();
@@ -161,6 +161,37 @@ test('production collaboration transports edits between two authenticated client
         return restored.getText('synthetic-content').toString() === left.toString();
       } finally { restored.destroy(); }
     }, 'snapshot contains both contributions');
+    const expected = left.toString();
+    const expectedVector = Y.encodeStateVector(owner.document);
+    // Destroy both original clients so neither can reseed the restarted server.
+    for (const client of clients.splice(0)) client.close();
+    await service.stopCollaborationServer(server);
+    server = null;
+    server = await service.startCollaborationServer();
+    const restartedAddress = server.httpServer.address();
+    assert.ok(restartedAddress && typeof restartedAddress !== 'string');
+    const restartedUrl = 'ws://127.0.0.1:' + restartedAddress.port + '/collaboration/ws';
+    const freshOwner = openClient(restartedUrl, 'owner-ticket');
+    clients.push(freshOwner);
+    const freshEditor = openClient(restartedUrl, 'editor-ticket');
+    clients.push(freshEditor);
+    await until(() => freshOwner.ready() && freshEditor.ready(), 'fresh clients synchronize after server restart');
+    const freshLeft = freshOwner.document.getText('synthetic-content');
+    const freshRight = freshEditor.document.getText('synthetic-content');
+    await until(() => freshLeft.toString() === expected && freshRight.toString() === expected,
+      'restarted server restores the previously saved snapshot');
+    assert.deepEqual(Y.encodeStateVector(freshOwner.document), expectedVector);
+    assert.deepEqual(Y.encodeStateVector(freshEditor.document), expectedVector);
+    freshRight.insert(freshRight.length, ' [after-server-restart]');
+    await until(() => freshLeft.toString() === expected + ' [after-server-restart]'
+      && freshRight.toString() === freshLeft.toString(), 'restored room accepts new edits');
+    await until(() => {
+      const restored = new Y.Doc();
+      try {
+        Y.applyUpdate(restored, snapshots.get(room));
+        return restored.getText('synthetic-content').toString() === freshLeft.toString();
+      } finally { restored.destroy(); }
+    }, 'restored room persists subsequent edits');
   } finally {
     for (const client of clients) client.close();
     await service.stopCollaborationServer(server);
