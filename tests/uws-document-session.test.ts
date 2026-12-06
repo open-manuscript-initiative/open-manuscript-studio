@@ -650,3 +650,69 @@ test('explicit collaboration command rechecks membership and rejects edits durin
     assert.match(useStudioStore.getState().manuscript.sections[0]!.blocks[0]!.content, /accepted later/);
   } finally { doc.destroy(); useStudioStore.setState(prior); useAuthStore.setState(priorAuth); }
 });
+
+
+test('structured collaboration replicas preserve known block identities, marks, anchors and table payloads', () => {
+  const anchors = [
+    { type: 'omiNote', attrs: { noteId: 'foot', anchorId: 'anchor-foot', label: '1', noteType: 'footnote' } },
+    { type: 'omiNote', attrs: { noteId: 'end', anchorId: 'anchor-end', label: '2', noteType: 'endnote' } },
+    { type: 'omiCitation', attrs: { citationId: 'citation', anchorId: 'anchor-citation', label: '[1]' } },
+    { type: 'omiCrossReference', attrs: { crossReferenceId: 'xref', anchorId: 'anchor-xref', label: 'Section 1' } },
+  ];
+  const table = { kind: 'table' as const, cells: [['A', 'B'], ['1', '2']], headerRows: 1 };
+  const sections: OmiSection[] = [{ id: 'structured-root', title: 'Structured study', blocks: [
+    { id: 'structured-heading', type: 'heading', content: JSON.stringify({ type: 'doc', content: [
+      { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Structured study' }] },
+    ] }) },
+    { id: 'structured-text', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Claim', marks: [{ type: 'bold' }] }, ...anchors] },
+    ] }) },
+    { id: 'structured-table', type: 'table', content: '', visual: table },
+  ] }];
+  const a = createInitialCollaborationDocument(partitionManuscriptStudies(sections), new Map());
+  const b = new Y.Doc();
+  const baseline = structuredClone(sections);
+  try {
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const aHeading = a.getXmlFragment('structured-root').get(0) as Y.XmlElement;
+    const bTable = b.getXmlFragment('structured-root').get(2) as Y.XmlElement;
+    const headingText = aHeading.get(0) as Y.XmlText;
+    headingText.insert(headingText.length, ' revised');
+    const changedTable = { ...table, cells: [['A', 'B'], ['1', 'updated']] };
+    // OMI stores the visual table as one node attribute, not a per-cell CRDT.
+    bTable.setAttribute('omiVisual', changedTable as unknown as string);
+    const fromA = Y.encodeStateAsUpdate(a);
+    const fromB = Y.encodeStateAsUpdate(b);
+    Y.applyUpdate(a, fromB);
+    Y.applyUpdate(b, fromA);
+    const beforeA = Y.encodeStateAsUpdate(a);
+    const beforeB = Y.encodeStateAsUpdate(b);
+    const left = prepareCollaborationProjection(a, sections);
+    const right = prepareCollaborationProjection(b, sections);
+    assert.ok(left);
+    assert.ok(right);
+    assert.deepEqual(left.sections, right.sections);
+    assert.deepEqual(left.changedRoots, ['structured-root']);
+    assert.equal(left.sections[0]!.id, 'structured-root');
+    assert.deepEqual(left.sections[0]!.blocks.map(block => block.id), [
+      'structured-heading', 'structured-text', 'structured-table',
+    ]);
+    assert.match(left.sections[0]!.blocks[0]!.content, /Structured study revised/);
+    const paragraph = JSON.parse(left.sections[0]!.blocks[1]!.content).content[0];
+    assert.deepEqual(paragraph.content[0].marks, [{ type: 'bold' }]);
+    for (const anchor of anchors) {
+      const actual = paragraph.content.find((node: { type: string; attrs?: { anchorId?: string } }) =>
+        node.type === anchor.type && node.attrs?.anchorId === anchor.attrs.anchorId);
+      assert.ok(actual, anchor.attrs.anchorId);
+      for (const [key, value] of Object.entries(anchor.attrs)) assert.equal(actual.attrs[key], value);
+    }
+    assert.deepEqual(left.sections[0]!.blocks[2]!.visual, changedTable);
+    assert.deepEqual(sections, baseline);
+    assert.deepEqual(Y.encodeStateAsUpdate(a), beforeA);
+    assert.deepEqual(Y.encodeStateAsUpdate(b), beforeB);
+    // Duplicate structural identities must fail closed instead of silently merging blocks.
+    bTable.setAttribute('omiBlockId', 'structured-text');
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    assert.equal(prepareCollaborationProjection(a, sections), null);
+  } finally { a.destroy(); b.destroy(); }
+});
