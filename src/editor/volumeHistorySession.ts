@@ -21,8 +21,17 @@ export interface VolumeHistoryGroupMember {
 /** Must publish the complete group atomically, including canonical state,
  * and report each root batch through the session observer. Sequential live
  * dispatch is not a valid implementation. */
+export type VolumeHistoryGroupKind = 'event' | 'undo' | 'redo';
+
 export type VolumeHistoryGroupCommit = (members: readonly VolumeHistoryGroupMember[],
-  validate: () => boolean) => VolumeHistoryCommandResult;
+  validate: () => boolean, kind: VolumeHistoryGroupKind) => VolumeHistoryCommandResult;
+
+/** Validate staged native history before publishing, not only after observation. */
+export function volumeGroupHistoryTransitionIsValid(kind: VolumeHistoryGroupKind, before: EditorState, after: EditorState): boolean {
+  const delta = kind === 'undo' ? -1 : 1;
+  return undoDepth(after) === undoDepth(before) + delta
+    && (kind === 'event' ? redoDepth(after) === 0 : redoDepth(after) === redoDepth(before) - delta);
+}
 
 /** One instance per document session. Native history remains authoritative.
  * Only explicitly observed, unambiguous events are eligible for routing. */
@@ -88,7 +97,7 @@ export function createVolumeHistorySession() {
       if (!validate()) return 'blocked';
       expectedGroup = new Map(members.map(member => [member.owner, { member, observed: null }]));
       attempted = true;
-      const result = commit(members, validate);
+      const result = commit(members, validate, kind);
       if (result === 'blocked' && valid && [...expectedGroup.values()].every(item => !item.observed) && validate()) return 'blocked';
       if (result !== 'applied' || !valid) {
         invalidate('group-dispatch-not-confirmed'); return 'uncertain';
@@ -97,10 +106,8 @@ export function createVolumeHistorySession() {
       for (const member of members) {
         const after = member.owner.readState();
         const observation = expectedGroup.get(member.owner);
-        const delta = kind === 'undo' ? -1 : 1;
         if (!owners.has(member.owner) || !member.owner.usable() || observation?.observed !== after
-          || undoDepth(after) !== undoDepth(member.before) + delta
-          || (kind === 'event' ? redoDepth(after) !== 0 : redoDepth(after) !== redoDepth(member.before) - delta)) {
+          || !volumeGroupHistoryTransitionIsValid(kind, member.before, after)) {
           invalidate('group-native-depth-or-state-mismatch'); return 'uncertain';
         }
         confirmations.push({ owner: member.owner, depth: undoDepth(after) });
