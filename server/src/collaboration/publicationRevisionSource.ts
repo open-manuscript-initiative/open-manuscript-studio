@@ -53,17 +53,28 @@ export function readPublicationRevisionSource(
   const history = json(historyPath, 64 * 1024 * 1024);
   const revisionId = manifest.headRevisionId;
   if (!object(state) || state.id !== documentId || !object(history)
+    || history.versioningModelVersion !== 'OMI-SPEC-160@0.1.0'
     || history.headRevisionId !== revisionId || !object(history.revisionHistory)
+    || history.revisionHistory.profile !== 'core-revision-history'
+    || !['complete', 'shallow'].includes(String(history.revisionHistory.completeness))
     || history.revisionHistory.headRevisionId !== revisionId
     || !Array.isArray(history.revisionHistory.revisions)) return fail();
   const ids = new Set<string>();
   const revisions = history.revisionHistory.revisions;
+  let previous: string | null = null;
   for (const revision of revisions) {
     if (!object(revision) || typeof revision.id !== 'string' || !revision.id
-      || ids.has(revision.id) || !object(revision.snapshot)
+      || revision.id.length > 256 || revision.id.trim() !== revision.id
+      || ids.has(revision.id) || !Array.isArray(revision.parentRevisionIds)
+      || (previous === null
+        ? revision.id !== history.revisionHistory.rootRevisionId || revision.parentRevisionIds.length !== 0
+        : revision.parentRevisionIds.length !== 1 || revision.parentRevisionIds[0] !== previous)
+      || (revision.revertsRevisionId !== undefined && (typeof revision.revertsRevisionId !== 'string' || !ids.has(revision.revertsRevisionId)))
+      || !object(revision.snapshot)
       || revision.snapshot.manuscriptId !== documentId || !object(revision.snapshot.state)
       || revision.snapshot.state.id !== documentId) return fail();
     ids.add(revision.id);
+    previous = revision.id;
   }
   const head = revisions.at(-1);
   if (!object(head) || head.id !== revisionId || !object(head.snapshot)
