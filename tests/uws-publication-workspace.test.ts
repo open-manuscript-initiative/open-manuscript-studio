@@ -94,7 +94,7 @@ test('experimental acceptance control is explicitly invoked and guarded against 
   assert.match(authoring, /activeCollaborationScope\.current === session\.scope/);
   assert.match(authoring, /disabled=\{acceptanceBusy \|\| pendingAcceptanceChanges\}/);
   assert.match(authoring, /onClick=\{\(\) => void acceptSynchronizedText\(\)\}/);
-  assert.match(authoring, /structure\.kind === 'volume' && !collaborationSession\?\.explicitAcceptance/);
+  assert.match(authoring, /structure\.kind === 'volume' && !explicitMutationLock/);
 });
 
 test('explicit acceptance mutation leases isolate manuscript identities and release independently', async () => {
@@ -118,4 +118,15 @@ test('semantic action callbacks check the explicit acceptance lease before mutat
     assert.ok(callbacks.length > 0, name);
     for (const callback of callbacks) assert.match(callback, /^\s*if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/, name);
   }
+});
+
+test('experimental lock covers unresolved access and async study import boundaries', () => {
+  const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  const importing = readFileSync(new URL('../src/app/studyImportActions.ts', import.meta.url), 'utf8');
+  assert.match(authoring, /explicitAcceptanceRequested && collaborationCapability !== 'disabled'/);
+  assert.match(authoring, /collaborationProbe\?\.scope !== collaborationScope \|\| collaborationProbe\.kind !== 'local'/);
+  assert.match(authoring, /explicitMutationLock\s*\? registerExplicitAcceptanceOwner\(manuscript\.id\)/);
+  assert.match(importing, /const baseManuscript = initial\.manuscript;[\s\S]*assertCurrent\(\);\s*const source = await readOmiStudyImportSource\(file\);\s*assertCurrent\(\);/);
+  assert.match(importing, /assertCurrent\(\);\s*await putAssetPayload[\s\S]*?;\s*assertCurrent\(\);/);
+  assert.match(importing, /if \(!state\.hasOpenDocument \|\| state\.manuscript !== baseManuscript\s*\|\| isExplicitAcceptanceMutationBlocked\(baseManuscript\.id\)\) return state;/);
 });
