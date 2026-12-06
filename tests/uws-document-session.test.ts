@@ -716,3 +716,55 @@ test('structured collaboration replicas preserve known block identities, marks, 
     assert.equal(prepareCollaborationProjection(a, sections), null);
   } finally { a.destroy(); b.destroy(); }
 });
+
+
+test('collaborative presentation transitions retain remote state, history ownership and tab isolation', () => {
+  const local = createInitialCollaborationDocument(partitionManuscriptStudies(fixture), new Map());
+  const remote = new Y.Doc();
+  let activeIdentity = identity;
+  const editor = editorHarness({ historyOwner: 'collaboration' });
+  const session = createWorkspaceDocumentSession(() => activeIdentity);
+  const lease = session.attach(editor.port);
+  assert.ok(lease);
+  try {
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(local));
+    const initial = session.read(lease)!.state;
+    assert.equal(session.switchWorkspace(lease, 'proofreading'), 'changed');
+    assert.equal(session.read(lease)!.state, initial);
+    assert.equal(editor.writes(), 0);
+
+    // The existing owner receives a remote update while proofreading is active.
+    const remoteText = (remote.getXmlFragment('section-a').get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    remoteText.insert(remoteText.length, ' remote');
+    Y.applyUpdate(local, Y.encodeStateAsUpdate(remote));
+    const projected = prepareCollaborationProjection(local, fixture);
+    assert.ok(projected);
+    assert.match(projected.sections[0]!.blocks[0]!.content, /Alpha beta remote/);
+    const before = Y.encodeStateAsUpdate(local);
+    // Model the owner applying the projected remote state, not a local command.
+    editor.port.dispatch(initial.tr.insertText(' remote', 11));
+    const updated = editor.port.readState();
+    const writes = editor.writes();
+    assert.notEqual(updated, initial);
+    assert.equal(session.read(lease)!.state, updated);
+    assert.equal(session.dispatch(lease, initial, initial.tr.insertText('stale', 1)), false);
+
+    for (const mode of ['manuscript', 'proofreading', 'manuscript'] as const) {
+      assert.equal(session.switchWorkspace(lease, mode), 'changed');
+      assert.equal(session.read(lease)!.state, updated);
+      assert.equal(session.read(lease)!.historyOwner, 'collaboration');
+      assert.equal(session.switchWorkspace(lease, 'publication'), 'collaboration-publication-unverified');
+      assert.equal(session.read(lease)!.mode, mode);
+      assert.equal(session.read(lease)!.state, updated);
+    }
+    assert.equal(editor.writes(), writes);
+    assert.deepEqual(Y.encodeStateAsUpdate(local), before);
+    assert.equal(session.attach(editor.port, 'publication'), null);
+    activeIdentity = { ...identity, tabId: 'other-tab' };
+    assert.equal(session.switchWorkspace(lease, 'proofreading'), 'stale-session');
+    assert.equal(session.read(lease), null);
+    assert.equal(session.dispatch(lease, updated, updated.tr.insertText('wrong tab', 1)), false);
+    assert.equal(editor.writes(), writes);
+    assert.equal(session.release(lease), true);
+  } finally { local.destroy(); remote.destroy(); }
+});
