@@ -40,7 +40,9 @@ export function createCollaborativePublicationRegistry(
   const evidence = () => {
     const identity = readIdentity();
     const session = readSession();
-    return identity && session ? readCollaborationAcceptanceEvidence(session, identity, now()) : null;
+    if (!identity || !session) return null;
+    const verified = readCollaborationAcceptanceEvidence(session, identity, now());
+    return verified ? { ...verified, manuscriptId: identity.manuscriptId } : null;
   };
   return {
     attach(): CollaborativePublicationBinding | null {
@@ -49,7 +51,7 @@ export function createCollaborativePublicationRegistry(
       if (!verified) return null;
       active = Object.freeze({
         identity: Object.freeze({ accountId: verified.accountId, tabId: verified.tabId,
-          manuscriptId: readIdentity()!.manuscriptId }),
+          manuscriptId: verified.manuscriptId }),
         document: verified.document, generation: ++generation,
       });
       return active;
@@ -57,10 +59,9 @@ export function createCollaborativePublicationRegistry(
     isCurrent(binding: CollaborativePublicationBinding): boolean {
       if (active !== binding) return false;
       const verified = evidence();
-      const identity = readIdentity();
-      return Boolean(verified && identity && verified.document === binding.document
+      return Boolean(verified && verified.document === binding.document
         && verified.accountId === binding.identity.accountId && verified.tabId === binding.identity.tabId
-        && identity.manuscriptId === binding.identity.manuscriptId);
+        && verified.manuscriptId === binding.identity.manuscriptId);
     },
     release(binding: CollaborativePublicationBinding): boolean {
       if (active !== binding) return false;
