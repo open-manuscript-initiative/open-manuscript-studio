@@ -67,12 +67,14 @@ import {
   type ManuscriptStudy,
 } from '../model/sectionStructure';
 import { BlockEditor } from './BlockEditor';
+import { isExplicitNonMembership } from '../workspace/publicationWorkspaceGate';
 import { useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { ContributorEditor } from './ContributorEditor';
 import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 
 interface CollaborationSession {
   document: Y.Doc;
+  scope: string;
   editable: boolean;
   provider: HocuspocusProvider;
   user: { name: string; color: string };
@@ -149,7 +151,9 @@ function StudyEditor({
       return;
     }
 
-    const currentSections = useStudioStore.getState().manuscript.sections;
+    const currentManuscript = useStudioStore.getState().manuscript;
+    if (currentManuscript.id !== manuscriptId || collaborationPending) return;
+    const currentSections = currentManuscript.sections;
     const currentStudy = documentWide
       ? { rootSectionId: study.rootSectionId, sections: currentSections }
       : partitionManuscriptStudies(currentSections).find(
@@ -162,6 +166,7 @@ function StudyEditor({
       currentStudy.sections,
       { textContentCache: snapshot ? projectionCache : undefined },
     );
+    if (sectionsShareIdentity(currentStudy.sections, projectedStudy)) return;
     // The store update below is synchronous. Remember the exact projected
     // section objects so the resulting React render can reuse Tiptap's own
     // serialized document instead of rebuilding and stringifying the complete
@@ -177,7 +182,7 @@ function StudyEditor({
           study.rootSectionId,
           projectedStudy,
         ));
-  }, [documentWide, study.rootSectionId, projectionCache]);
+  }, [documentWide, study.rootSectionId, projectionCache, manuscriptId, collaborationPending]);
 
   const handleProofingSelection = useCallback(
     (selection: ProofingSelection | null) =>
@@ -208,7 +213,7 @@ function StudyEditor({
       ) : null}
       <BlockEditor
         key={collaboration ? `collaboration:${collaboration.document.guid}` : `local:${manuscriptId}`}
-        shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration}
+        shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration && !collaborationPending}
         sharedStudyRootSectionId={documentWide ? undefined : study.rootSectionId}
         blockId={documentBlockId}
         blockType="manuscript"
@@ -392,7 +397,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const collaborationScope = JSON.stringify([currentUser?.id ?? null, manuscript.id, collaborationRefresh]);
   const [collaborationProbe, setCollaborationProbe] = useState<{ scope: string; kind: 'local' | 'shared' | 'blocked' } | null>(null);
   const [collaborationAccess, setCollaborationAccess] = useState<CollaborationAccess | null>(null);
-  const [collaborationSession, setCollaborationSession] = useState<CollaborationSession | null>(null);
+  const [sessionSnapshot, setCollaborationSession] = useState<CollaborationSession | null>(null);
+  const collaborationSession = sessionSnapshot?.scope === collaborationScope ? sessionSnapshot : null;
   const collaborationPending = Boolean(collaborationEnabled && currentUser && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local') && !collaborationSession);
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
@@ -472,7 +478,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
             if (state) setCollaborationSession({ ...owned });
           },
         });
-        owned = { document, provider, editable: member.role !== 'VIEWER',
+        owned = { document, provider, scope, editable: member.role !== 'VIEWER',
           user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) } };
         if (provider.synced && current()) setCollaborationSession(owned);
       } catch (error) {
@@ -744,11 +750,6 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       ) : null}
     </>
   );
-}
-
-function isExplicitNonMembership(error: unknown): boolean {
-  const status = (error as { status?: number } | null)?.status;
-  return status === 403 || status === 404;
 }
 
 function collaborationColor(identity: string): string {
