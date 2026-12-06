@@ -1629,3 +1629,55 @@ test('UWS-22/5f reactive publication feedback caches snapshots and requires a ne
     assert.equal(notifications, count);
   } finally { unsubscribe(); feedback.dispose(); document.destroy(); }
 });
+
+
+test('UWS-22/5g geometry conflict review rejects stale or reused confirmations', async () => {
+  const { createPublicationConflictReview } = await import('../src/workspace/collaborativePublicationConflict');
+  const { createCollaborativePageOverlay } = await import('../src/workspace/collaborativePublicationPages');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { PUBLICATION_OVERLAY_ROOTS } = await import('../src/workspace/collaborativePublicationSchema');
+  const { clonePublicationStyleTemplate } = await import('../src/services/publicationStyleExport');
+  const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles');
+  const document = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  let live: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = {
+    ...liveIdentity, document, role: 'OWNER', synchronized: true, authenticated: true, expiresAt: 3000,
+  };
+  const registry = createCollaborativePublicationRegistry(() => liveIdentity, () => live, () => 1000);
+  const binding = registry.attach()!;
+  const master = capturePublicationPageStyle(clonePublicationStyleTemplate(), 'master', 'Master');
+  master.page.width = 120; master.page.height = 180; master.page.gutter = 0;
+  master.page.margins = { top: 20, bottom: 20, inner: 20, outer: 20 };
+  const pages = createCollaborativePageOverlay(binding, registry.isCurrent, {
+    version: 1, styles: [master], sections: [], pages: [],
+  });
+  const review = createPublicationConflictReview(binding, registry.isCurrent, pages);
+  try {
+    assert.equal(review.prepare(), null);
+    const map = document.getMap(PUBLICATION_OVERLAY_ROOTS.pages);
+    map.set(JSON.stringify(['master', 'marginInner']), 70);
+    map.set(JSON.stringify(['master', 'marginOuter']), 70);
+    const first = review.prepare()!;
+    assert.deepEqual(first.readConflicts(), [{ masterId: 'master', masterName: 'Master',
+      availableWidth: -20, availableHeight: 140, minimum: 10 }]);
+    const before = Y.encodeStateAsUpdate(document);
+    const rejected = review.prepare()!;
+    assert.equal(rejected.confirm('master', { marginInner: 65 }), 'invalid-repair');
+    assert.equal(rejected.confirm('master', { marginInner: 20 }), 'stale');
+    assert.deepEqual(Y.encodeStateAsUpdate(document), before);
+    map.set(JSON.stringify(['master', 'headerOddRight']), 'Concurrent heading');
+    assert.equal(first.confirm('master', { marginInner: 20 }), 'stale');
+    const canceled = review.prepare()!;
+    canceled.cancel();
+    assert.equal(canceled.confirm('master', { marginInner: 20 }), 'stale');
+    const revoked = review.prepare()!;
+    live = { ...live, role: 'VIEWER' };
+    assert.equal(revoked.confirm('master', { marginInner: 20 }), 'stale');
+    live = { ...live, role: 'OWNER' };
+    const accepted = review.prepare()!;
+    assert.equal(accepted.confirm('master', { marginInner: 20 }), 'repaired');
+    assert.equal(accepted.confirm('master', { marginInner: 21 }), 'stale');
+    assert.equal(pages.project()!.styles[0]!.runningHeaders.odd.right, 'Concurrent heading');
+    assert.equal(review.prepare(), null);
+  } finally { document.destroy(); }
+});
