@@ -1,9 +1,8 @@
 import { createPublicationLayoutJobs } from './collaborativePublicationLayoutJobs';
-import type { CollaborativeLayoutInputs } from './collaborativePublicationLayout';
 import { createPublicationConflictReview } from './collaborativePublicationConflict';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 import { createPublicationRevisionGuard, type PublicationLoadedBaseline, type PublicationRevisionAuthority } from './collaborativePublicationRevision';
-import { createCollaborativeLayoutCoordinator, type CollaborativeLayoutBaseline } from './collaborativePublicationLayout';
+import { createCollaborativeLayoutCoordinator, type CollaborativeLayoutBaseline, type CollaborativeLayoutInputs } from './collaborativePublicationLayout';
 import { createCollaborativeStyleOverlay } from './collaborativePublicationStyles';
 import { createCollaborativeTableOverlay } from './collaborativePublicationTables';
 import { createCollaborativePageOverlay } from './collaborativePublicationPages';
