@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { mergeOmiDocumentAsStudy } from '../model/studyImport';
 import { getDocumentStructureProfile } from '../model/documentProfile';
@@ -17,9 +18,18 @@ export interface ImportedOmiStudy {
 export async function importOmiDocumentAsStudy(
   file: File,
 ): Promise<ImportedOmiStudy> {
-  const source = await readOmiStudyImportSource(file);
   const initial = useStudioStore.getState();
   const baseManuscript = initial.manuscript;
+  const assertCurrent = () => {
+    const current = useStudioStore.getState();
+    if (!current.hasOpenDocument || current.manuscript !== baseManuscript
+      || isExplicitAcceptanceMutationBlocked(baseManuscript.id)) {
+      throw new Error('The volume is no longer available for local study import.');
+    }
+  };
+  assertCurrent();
+  const source = await readOmiStudyImportSource(file);
+  assertCurrent();
   if (getDocumentStructureProfile(baseManuscript).kind !== 'volume') {
     throw new Error('An OMI document can be inserted as a study only inside an OMI volume.');
   }
@@ -32,17 +42,18 @@ export async function importOmiDocumentAsStudy(
   for (const packagedAsset of source.packagedAssets) {
     const importedAssetId = merged.assetIdMap.get(packagedAsset.metadata.id);
     if (!importedAssetId) continue;
+    assertCurrent();
     await putAssetPayload(baseManuscript.id, importedAssetId, packagedAsset.bytes);
+    assertCurrent();
   }
 
-  if (useStudioStore.getState().manuscript !== baseManuscript) {
-    throw new Error('The volume changed while the OMI study was being prepared. Please import it again.');
-  }
+  assertCurrent();
 
   const timestamp = new Date().toISOString();
   let applied = false;
   useStudioStore.setState((state) => {
-    if (state.manuscript !== baseManuscript) return state;
+    if (!state.hasOpenDocument || state.manuscript !== baseManuscript
+      || isExplicitAcceptanceMutationBlocked(baseManuscript.id)) return state;
 
     const firstSectionIndex = state.manuscript.sections.length;
     const events = [
