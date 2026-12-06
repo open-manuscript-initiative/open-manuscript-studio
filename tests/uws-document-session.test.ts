@@ -923,3 +923,66 @@ test('experimental style overlay merges independent properties and retains inher
     assert.equal(oa.set('body', 'fontSize', 15), false);
   } finally { a.destroy(); b.destroy(); }
 });
+
+
+test('experimental cell overlay merges distinct cell edits and protects rich and merged cells', async () => {
+  const { createCollaborativeTableOverlay } = await import('../src/workspace/collaborativePublicationTables');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const baseline: import('../src/workspace/collaborativePublicationTables').CollaborativeTableBaseline[] = [
+    { blockId: 'table-a', table: { kind: 'table', cells: [['A', 'B', 'C'], ['Merged', '', 'Rich']],
+      headerRows: 1, columnWidths: [1, 2, 1], cellMerges: [{ row: 1, column: 0, rowSpan: 1, colSpan: 2 }],
+      cellContent: { '1:2': '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Rich"}]}]}' },
+      cellFormats: { '0:0': { horizontalAlign: 'right' } } } },
+    { blockId: 'table-b', table: { kind: 'table', cells: [['Other']] } },
+  ];
+  const a = new Y.Doc(), b = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  const session = { ...liveIdentity, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  const ra = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: a }), () => 1000);
+  const rb = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: b }), () => 1000);
+  const ba = ra.attach()!, bb = rb.attach()!;
+  const oa = createCollaborativeTableOverlay(ba, ra.isCurrent, baseline);
+  const ob = createCollaborativeTableOverlay(bb, rb.isCurrent, baseline);
+  const sync = () => {
+    const ua = Y.encodeStateAsUpdate(a), ub = Y.encodeStateAsUpdate(b);
+    Y.applyUpdate(a, ub); Y.applyUpdate(b, ua);
+  };
+  try {
+    assert.deepEqual(oa.project(), baseline);
+    assert.equal(a.share.size, 0);
+    assert.equal(oa.set('table-a', 0, 0, 'First'), true);
+    assert.equal(ob.set('table-a', 0, 1, 'Second'), true);
+    assert.equal(ob.set('table-b', 0, 0, 'Other changed'), true);
+    assert.equal(oa.set('table-a', 1, 1, 'Covered'), false);
+    assert.equal(oa.set('table-a', 1, 2, 'Overwrite rich'), false);
+    assert.equal(oa.set('table-a', -1, 0, 'Invalid'), false);
+    assert.equal(oa.set('table-a', 0, 1.5, 'Invalid'), false);
+    assert.equal(oa.set('missing', 0, 0, 'Invalid'), false);
+    sync();
+    const merged = oa.project();
+    assert.ok(merged);
+    assert.deepEqual(merged, ob.project());
+    assert.deepEqual(merged[0]!.table, { ...baseline[0]!.table, cells: [['First', 'Second', 'C'], ['Merged', '', 'Rich']] });
+    assert.equal(merged[1]!.table.cells[0]![0], 'Other changed');
+    assert.equal(baseline[0]!.table.cells[0]![0], 'A');
+    assert.equal(oa.set('table-a', 0, 2, 'Concurrent A'), true);
+    assert.equal(ob.set('table-a', 0, 2, 'Concurrent B'), true);
+    sync();
+    assert.deepEqual(oa.project(), ob.project());
+    assert.ok(['Concurrent A', 'Concurrent B'].includes(oa.project()![0]!.table.cells[0]![2]!));
+    assert.equal(oa.set('table-a', 0, 1, ''), true);
+    sync();
+    assert.equal(ob.project()![0]!.table.cells[0]![1], '');
+    const before = Y.encodeStateAsUpdate(a);
+    oa.project();
+    assert.deepEqual(Y.encodeStateAsUpdate(a), before);
+    const invalid = structuredClone(baseline);
+    invalid[0]!.table.cells[1]!.pop();
+    assert.equal(createCollaborativeTableOverlay(ba, ra.isCurrent, invalid).project(), null);
+    b.getMap('omi:publication-table-cells:v1').set(JSON.stringify(['table-a', 1, 1]), 'Invalid covered cell');
+    sync();
+    assert.equal(oa.project(), null);
+    assert.equal(ra.release(ba), true);
+    assert.equal(oa.set('table-a', 0, 0, 'Denied'), false);
+  } finally { a.destroy(); b.destroy(); }
+});
