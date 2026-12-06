@@ -736,11 +736,11 @@ function BlockEditorComponent({
       resumeSelectionRef.current = true;
     }
     if (suspendExternalUpdates || publicationReaderActive) {
-      if (useFormattingStore.getState().target?.editor === editor)
+      if (editor && useFormattingStore.getState().target?.editor === editor)
         useFormattingStore.setState({ target: null });
     }
     // Changing editability must not emit an update containing the stale view.
-    editor?.setEditable(effectiveEditable, false);
+    if (editor && editor.isEditable !== effectiveEditable) editor.setEditable(effectiveEditable, false);
   }, [effectiveEditable, editor, suspendExternalUpdates, publicationReaderActive]);
 
   useLayoutEffect(() => {
