@@ -1,0 +1,3 @@
+# Experimental single-owner volume print editing
+
+Opt in before opening the print workspace with sessionStorage `omi.experimental.singleVolumePrintEditor=true`. Uses the existing whole-document compatibility BlockEditor and canonical projection instead of projecting separate study owners. Native selection and native history can span contributions in this editor; history is local to the print editor and is not shared with the independent authoring owners. No default change, no multi-view atomic transaction claim, no collaboration guarantees. This is an alternative architecture experiment; browser validation required before broader activation.
