@@ -182,3 +182,37 @@ test('declared digest mismatches are reported and never overwritten', () => {
     /integrity verification failed/i,
   );
 });
+
+test('publication baseline bytes bind canonical state to document and revision', async () => {
+  const { encodePublicationBaseline, verifyPublicationBaselineBytes } = await import('../src/workspace/collaborativePublicationBaselineBytes.ts');
+  const { createHash } = await import('node:crypto');
+  const manuscript = createVersionedTestManuscript();
+  const state = extractManuscriptState(manuscript);
+  const bytes = encodePublicationBaseline(state, manuscript.headRevisionId);
+  const expected = {
+    manuscriptId: state.id, revisionId: manuscript.headRevisionId,
+    schema: 'omi:collaborative-publication:1', studyRoots: ['section-one'],
+    baselineDigest: createHash('sha256').update(bytes).digest('hex'),
+  };
+  assert.equal(sha256HexSync(bytes), expected.baselineDigest);
+  const loaded = verifyPublicationBaselineBytes(bytes, expected);
+  assert.ok(loaded);
+  assert.equal(loaded.readState().title, state.title);
+  const copy = loaded.readState();
+  copy.title = 'Tampered';
+  assert.equal(loaded.readState().title, state.title);
+  const reversed = Object.fromEntries(Object.entries(state).reverse()) as unknown as OmiManuscriptState;
+  assert.deepEqual(encodePublicationBaseline(reversed, manuscript.headRevisionId), bytes);
+  assert.equal(verifyPublicationBaselineBytes(bytes, { ...expected, revisionId: 'other' }), null);
+  assert.equal(verifyPublicationBaselineBytes(bytes, { ...expected, manuscriptId: 'other' }), null);
+  assert.equal(verifyPublicationBaselineBytes(bytes, { ...expected, studyRoots: ['other'] }), null);
+  assert.equal(verifyPublicationBaselineBytes(bytes, { ...expected, schema: 'unsupported' }), null);
+  const modified = encodePublicationBaseline({ ...state, title: 'Changed title' }, manuscript.headRevisionId);
+  assert.equal(verifyPublicationBaselineBytes(modified, expected), null);
+  const noncanonical = new TextEncoder().encode(new TextDecoder().decode(bytes) + ' ');
+  assert.equal(verifyPublicationBaselineBytes(noncanonical, {
+    ...expected, baselineDigest: createHash('sha256').update(noncanonical).digest('hex'),
+  }), null);
+  bytes.fill(0);
+  assert.equal(loaded.readState().title, state.title);
+});
