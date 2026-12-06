@@ -1,3 +1,4 @@
+import { PUBLICATION_OVERLAY_ROOTS } from './collaborativePublicationSchema';
 import type { PublicationParagraphStyleCollection, PublicationParagraphStyleProperties } from '../model/publicationParagraphStyles';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 
@@ -8,7 +9,7 @@ const keys = ['fontFamily', 'fontSize', 'lineHeight', 'fontWeight', 'fontStyle',
 export type CollaborativeStyleProperty = typeof keys[number];
 type Scalar = string | number | boolean;
 const allowed = new Set<string>(keys);
-const rootName = 'omi:publication-style-properties:v1';
+const rootName = PUBLICATION_OVERLAY_ROOTS.styles;
 
 function valid(key: CollaborativeStyleProperty, value: unknown): value is Scalar {
   switch (key) {

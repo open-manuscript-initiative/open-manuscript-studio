@@ -245,3 +245,92 @@ The cumulative candidate includes PRs #1330–#1338. On 2026-12-06 the final sta
 Define a versioned shared metadata schema and authoritative baseline revision negotiation; reject mismatched or unsupported clients. Integrate server-side authorization, limits, validated writes, durable snapshots and migrations without weakening the existing strict manuscript projection. Bind the mounted DTP surface to the existing collaborative owner and verify undo routing, reconnect, role changes, read-only presentation and stale work cancellation. Use real accounts and a staging PostgreSQL deployment for end-to-end testing, including conflict repair and representative long manuscripts. Verify font/asset/renderer identity and full pagination before claiming cross-device layout consistency. Final output must be tied to an explicitly accepted revision and independently validated.
 
 This candidate completes the planned detached prototype sequence, not production readiness or activation. No version bump, production enablement or deployment is included.
+
+
+## UWS-22/5a versioned publication metadata root contract
+
+The shared client schema centralizes the four existing overlay root names and introduces a manifest root, omi:publication-metadata:v1, with exactly two fields: schema (omi:collaborative-publication:1) and baselineRevisionId (nonempty bounded string). Structural inspection distinguishes legacy study-only documents, supported manifest-bearing documents, and invalid or unsupported root sets. All expected study roots must exist; duplicate or reserved study names, unknown roots, orphan overlays and unsupported manifest versions are refused. Overlay roots are optional until written; their payloads require separate validation. Explicit manifest initialization is limited to detached legacy documents under caller-controlled migration coordination; it is not an authoritative migration or concurrency protocol. Resolving known Yjs constructors may materialize received generic shared types but does not intentionally write CRDT content.
+
+The existing production manuscript projection is unchanged and continues to reject extra roots. The manifest is not proof of baseline equivalence or permission, and a mutable Y.Map cannot establish trusted server metadata. Server-controlled baseline negotiation, payload/type validation (including adversarial serialized root content), authenticated migration and persistence remain activation prerequisites. Tests cover legacy acceptance, initialization, round-trip inspection, unknown versions and roots, orphan overlays and wrong local manifest type. CI evidence pending. No production activation.
+
+
+## UWS-22/5b baseline revision agreement
+
+The client agreement contract compares separately supplied server authority, loaded baseline identity and shared manifest. It requires a current collaboration binding, matching account and manuscript identifiers, supported schema, unexpired authority, identical revision ID, lowercase SHA-256 digest and study-root set, and a valid manifest-bearing document with the same revision. Legacy, unsupported, missing and mismatched evidence fails closed with explicit status codes. The binding-scoped guard captures the loaded baseline and rechecks the supplied evidence at every use; observed invalidation or explicit disposal is terminal for that guard. Fresh agreement is required after an observed interruption. This guard can be passed as the existing overlay/undo/layout current-binding predicate; the regression demonstrates guarded style mutation and denial without CRDT changes.
+
+This is a client-side contract, not an implemented authenticated server endpoint. The caller must compute the digest over the actual immutable baseline bytes and obtain authority from the authenticated server; a supplied digest alone does not establish equivalence. No canonical serialization or digest-generation protocol, server persistence, mounted lifecycle, server-side enforcement or production activation is introduced here. Continuous invalidation between checks requires mounted lifecycle integration. CI evidence pending.
+
+
+## UWS-22/5c detached server update policy
+
+Server-side authority derives SHA-256 from supplied immutable baseline bytes and requires current OWNER/EDITOR membership evidence with both edit-content and edit-metadata actions, matching principal/document and a bounded expiry. The detached update preflight checks input and encoded state size, clones the current CRDT, applies the proposed update only to the clone, checks expected roots and manifest, and requires a caller-supplied complete semantic projection validator. Manifest changes observable by the map observer or changed manifest values are rejected. A full encoded-state comparison identifies stale preflight results, including deletions. The existing transport and persistence paths are unchanged.
+
+This is not yet a production enforcement boundary. The caller must obtain fresh authoritative membership and baseline bytes, verify actual baseline serialization, implement complete adversarial payload/type validation (including hidden or pending CRDT structures), and serialize validation and commit with all concurrent writes. The returned state check is not an authorization renewal or atomic commit token. The preflight size checks are not a complete resource-exhaustion defense. The semantic validator used in regression tests is synthetic; it does not certify the full OMI model. The manifest observer does not prove that every possible historical or pending CRDT mutation was absent. The v1 identifiers are mirrored in the server build; shared schema parity needs explicit contract testing. No new endpoint, WebSocket hook, migration or production activation is enabled. The regression is registered in the existing collaboration invitation test suite; CI evidence pending.
+
+
+## UWS-22/5d detached publication persistence
+
+An additive PostgreSQL migration introduces collaborative_publication_baselines, one record per existing collaborative document. It stores a schema identifier, immutable baseline revision and bytes, SHA-256 digest, expected study roots, a binary publication snapshot and monotonic state version. The foreign key cascades on document deletion. The migration does not copy, modify or replace existing document packages or legacy Yjs snapshots. Initialization uses createMany with skipDuplicates; an existing baseline is never implicitly replaced. Loads verify the stored baseline digest, supported schema and bounded fields, and return detached byte copies. State saves use a single conditional updateMany matching document, schema, revision, digest and version and atomically increment the version; a stale writer must reload and revalidate instead of overwriting newer state.
+
+The storage adapter does not authorize users or validate the semantic validity of initial or subsequent CRDT bytes. Only a future trusted service may invoke it after complete validation and authorization. Initial publication state creation, canonical baseline serialization, migration of individual existing documents, revision rollover, live transport routing and cross-store acceptance coordination remain pending. The database migration is additive, not an automatic migration of user content. The registered tests exercise a mocked Prisma adapter, not real PostgreSQL locking, migration deployment or process restart. Real database integration tests and backup/rollback procedures are required before activation. CI pending. No production transport changes.
+
+
+## UWS-22/5e detached DTP session controller
+
+The controller composes the existing four overlays, revision guard, derived layout coordinator and local publication undo manager under a single disposable session. It checks revision identity before initialization and requires current agreement and a valid combined layout before ordinary commands. Page conflict repair and history remain available while the agreement is current, even if the combined layout is invalid; their results require subsequent projection validation. Status distinguishes ready, invalid-layout, stale and closed. Disposal permanently invalidates the guard and releases the undo manager. Text remains under its existing owner. The regression exercises all four supported command domains, stale snapshot invalidation, undo/redo and terminal revocation.
+
+This is a detached controller, not a mounted React DTP surface. The caller must supply a layout baseline decoded from verified immutable bytes, obtain authenticated authority, and ensure a single controller per owner with disposal on every disconnect, owner replacement and unmount. The current controller checks agreement at operation boundaries, not continuously. It does not submit updates through a validated server endpoint, guarantee atomic multi-domain commands, verify baseline digest against actual layout contents or introduce a production enablement path. Ordinary commands do not fallback to local manuscript mutation. Complete projection validation and lifecycle integration remain required. CI pending.
+
+
+## UWS-22/5f reactive publication feedback
+
+The detached feedback store exposes stable snapshots for a future React useSyncExternalStore consumer. It distinguishes connecting, synchronizing, unauthorized, expired, revision-required, layout-blocked, editable and closed states. Yjs update events and caller-provided connection notifications refresh the snapshot; an expiry timer covers the supplied connection deadline even without document edits. Equivalent snapshots preserve object identity. Normal editing is disabled outside editable status, while scoped history availability remains visible during invalid-layout recovery. An observed disconnect, loss of synchronization, authorization failure, expiry or stale revision disposes the command session; reconnect cannot reactivate it. A fresh verified session is required. Disposal removes the document listener, connection subscription and timer.
+
+This store is not mounted in the production interface. Connection evidence must be supplied by the actual owner, including authority expiry and permission changes; the timer is not an authoritative server clock. Feedback does not certify server receipt or durable persistence. No presence indicators, translation strings or actual transport bindings are introduced. Regression tests exercise event-driven transitions, stable snapshot identity, undo availability, conflict status, reconnect and cleanup with simulated connection evidence. CI pending.
+
+
+## UWS-22/5g geometry conflict review contract
+
+The page overlay exposes a detached invalid candidate only when it is structurally readable but fails complete page-style validation. The session exposes prepareConflictReview, which reports affected named masters, available width and height in millimetres and the existing 10 mm minimum. It captures the complete Yjs update including deletion sets and requires current revision authority. Confirmation is single-use, checks that the reviewed state is unchanged, and delegates to the existing validated single-master repair. Cancellation consumes the review without writing. Concurrent edits invalidate outstanding reviews. A new review is required after rejected or stale confirmation. Tests cover insufficient page area, invalid proposals, preservation of unrelated remote changes, cancellation, revocation and repeat confirmation.
+
+This is a review/controller contract for a future user-facing dialog, not a mounted React interface. The direct repair method remains a detached prototype. Malformed payloads, conflicts in other domains and repairs spanning several masters remain outside this narrow recovery mechanism. No automatic adjustment, distributed transaction lock or server-side repair enforcement is introduced. CI pending.
+
+
+## UWS-22/5h revision-bound asynchronous layout jobs
+
+A detached latest-request-wins job coordinator consumes the existing validated layout snapshot and passes detached inputs plus an AbortSignal to an asynchronous renderer. Every Yjs update invalidates outstanding and previously completed results; a newer request supersedes the older request even when its renderer ignores cancellation. Completion and subsequent reads recheck snapshot currency, including the binding, revision, full CRDT state and rendering environment. Returned results are detached copies. Outcomes distinguish ready, blocked, stale, failed and closed. The session owns job disposal, and disposing the session removes update listeners and aborts active tasks. Tests exercise out-of-order completion, remote invalidation, environment changes, errors, result isolation and disposal.
+
+This is scheduling and stale-result protection, not a complete document pagination implementation. The existing snapshot still lacks full projected text, asset and font identity verification, and the renderer is caller supplied. No actual pagination worker, mounted preview, debounce, production transport or output acceptance is introduced. Cancellation is cooperative; a renderer that ignores its signal may continue consuming resources but cannot return a current result through this interface. The UI must refresh on invalidation and recheck before publishing results. CI pending.
+
+
+## UWS-22/5i integrated multi-client session regression
+
+The integrated regression starts independent Yjs replicas from one versioned seed and uses the actual detached session, revision guard, overlays, feedback, conflict review and asynchronous layout coordinator. It exchanges encoded updates, verifies concurrent geometry conflict detection on two peers, rejects ordinary editing during the conflict, confirms a repair, and checks convergence and late joining. Remote frame edits invalidate a pending render, and disconnect disposes the session and aborts another render. Reconnect requires a fresh session; revocation blocks further editing/history/layout while another authorized peer remains usable. A fresh replica restores the current shared state.
+
+The test is registered through the existing workspace test suite. It runs in process with synthetic account authority, connection notifications, baseline digest and renderer. It is not a Playwright browser test, production WebSocket DTP test or real PostgreSQL integration test. Mounted DTP UI and authenticated publication transport do not yet exist; a browser acceptance test of those paths must follow their implementation. CI pending. No production activation.
+
+
+## UWS-22/5j cumulative integration and activation gates
+
+This main-target candidate combines PRs #1340–#1348. The stacked head 07a82cf13eac83504356bf84c8c616b43d7fd8e2 was 40 commits ahead and zero behind main on 2026-12-06. At inspection the OMI-SPEC-320 workflow was successful and the iOS simulator and press PDF workflows were still running. This is not evidence that the full main-target CI/CD or collaboration regressions have passed.
+
+### Merge acceptance
+
+- Verify full main-target CI/CD, security and readiness checks on the final candidate SHA, including Prisma generation, server TypeScript compilation, normal workspace tests and the collaboration invitation suite (including publication update and baseline-store regressions).
+- Verify the additive migration on a disposable PostgreSQL database containing existing collaboration records; confirm existing package and state bytes remain unchanged and test the compare-and-swap behavior under real concurrent writes.
+- Keep production collaborative DTP disabled. Do not initialize publication manifests in legacy documents or route legacy clients into the detached publication state store.
+- Verify all original changes are included in main before closing superseded stacked PRs.
+
+### Outstanding production implementation (not satisfied by this candidate)
+
+| Area | Remaining work |
+| --- | --- |
+| Canonical baseline | Define and implement immutable serialization and actual digest verification on both client and server; bind the DTP model to the verified bytes. |
+| Server authority | Authenticated revision and update endpoints, fresh membership checks, complete semantic and adversarial CRDT validation, resource limits, serialized application and durable acknowledgement. |
+| Persistence | Real PostgreSQL migration and concurrency testing, document-specific initialization, revision rollover, backup and recovery; coordinate legacy and publication state without data loss. |
+| Mounted workspace | Integrate the guarded session with the existing DTP surface, enforce one owner, prevent local fallback, and synchronously dispose on lifecycle changes. |
+| Feedback and conflict UI | Bind actual provider events, localize messages, expose presence and distinguish local edits from server acknowledgement; mount explicit conflict review and recovery. |
+| Full pagination | Project complete text and layout inputs, verify assets/fonts/rendering environment, connect the actual worker and preview; test long manuscripts and accepted-revision output. |
+| End-to-end | Two real browser accounts and authenticated transport, reconnect, role revocation, conflict repair, concurrent writes, process restart, and verified output. |
+
+The detached regression suite is necessary but insufficient for release acceptance. Do not enable production collaborative DTP based on this integration candidate or green CI alone. Existing local DTP and shared manuscript authoring must remain unchanged. No version bump, production enablement, server deployment or data migration is included.

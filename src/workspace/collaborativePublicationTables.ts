@@ -1,7 +1,8 @@
+import { PUBLICATION_OVERLAY_ROOTS } from './collaborativePublicationSchema';
 import type { OmiTableBlockData } from '../types/omi';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 
-const rootName = 'omi:publication-table-cells:v1';
+const rootName = PUBLICATION_OVERLAY_ROOTS.tables;
 export interface CollaborativeTableBaseline {
   readonly blockId: string;
   readonly table: OmiTableBlockData;

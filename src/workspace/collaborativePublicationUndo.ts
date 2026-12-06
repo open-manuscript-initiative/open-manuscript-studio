@@ -1,11 +1,12 @@
+import { PUBLICATION_OVERLAY_ROOTS } from './collaborativePublicationSchema';
 import * as Y from 'yjs';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 
 const domains = [
-  ['omi:publication-style-properties:v1', 'omi-publication-style-overlay'],
-  ['omi:publication-table-cells:v1', 'omi-publication-table-overlay'],
-  ['omi:publication-page-properties:v1', 'omi-publication-page-overlay'],
-  ['omi:publication-frame-properties:v1', 'omi-publication-frame-overlay'],
+  [PUBLICATION_OVERLAY_ROOTS.styles, 'omi-publication-style-overlay'],
+  [PUBLICATION_OVERLAY_ROOTS.tables, 'omi-publication-table-overlay'],
+  [PUBLICATION_OVERLAY_ROOTS.pages, 'omi-publication-page-overlay'],
+  [PUBLICATION_OVERLAY_ROOTS.frames, 'omi-publication-frame-overlay'],
 ] as const;
 
 /** Detached local history for publication overlays only. Text remains under
