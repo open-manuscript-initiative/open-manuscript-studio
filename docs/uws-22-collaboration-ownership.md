@@ -81,3 +81,79 @@ Shared editor history adapters recheck the manuscript lease before execution, an
 ## Production evidence, 2026-12-06
 
 Operator-reported production shared editing succeeded after provisioning the missing /collaboration/ws proxy to port 3022. The REST chat had already worked. See ADR-024 for the deployment runbook and handshake gate. This does not certify the experimental explicit-acceptance path, concurrent editing, reconnect, revocation, or crash recovery; retain those as separate acceptance checks.
+
+
+## UWS-22/3a production transport integration harness
+
+The new collaboration-two-client test starts the actual production Hocuspocus server on an OS-assigned loopback port and uses two independent Yjs documents and providers. The test injects isolated synthetic ticket and in-memory persistence adapters; no production users, secrets, database or external host are involved. It waits for both authentication and initial synchronization, checks bidirectional sequential text updates, and checks that the saved snapshot includes both contributions. The existing test:collaboration-invitations command runs this test in the standard main-target CI gate. This is a protocol-level test, not yet a real PostgreSQL, invitation API, browser UI, concurrent-conflict, restart or revocation test. Those remain separate acceptance stages. CI execution must succeed before treating this evidence as validated.
+
+
+## UWS-22/3b concurrent transport convergence
+
+The two-client production transport harness now issues same-position inserts from independent clients in a single event-loop turn, verifies both local pre-delivery states and accepts either deterministic CRDT ordering only if both contributions survive and both clients agree. Concurrent deletion of the same original range must remove that range exactly once. The test then compares Yjs state vectors and verifies the stored snapshot against the final converged text. This is synthetic plain-text protocol coverage; structured editor content, actual PostgreSQL durability, disconnect/reconnect and browser behavior remain separate test stages. The test is not considered validated until its CI execution passes.
+
+
+## UWS-22/3c retained-document reconnection
+
+The production transport test deliberately disconnects the editor provider while retaining its Y.Doc. The connected owner edits and the isolated editor creates a separate local contribution. The test checks that the online contribution reaches the snapshot store without reaching the disconnected client, then explicitly reconnects the editor, awaits authentication and synchronization, verifies both contributions and state-vector agreement, and checks delivery of a new post-reconnect edit. This tests controlled transport reconnection and retained in-memory document recovery, not automatic retry after an unexpected network outage, application restart, permission to edit offline in the production UI, durable offline queues, or expired/revoked ticket recovery. Those boundaries remain open. No editor or authorization behavior is changed. Runtime CI evidence is required.
+
+
+## UWS-22/3d server lifecycle and snapshot restoration
+
+The production transport harness now destroys both original providers and Y.Docs, stops the production server, starts a new server instance on a dynamically assigned port, and connects two fresh empty clients. Both must recover the previously saved text and Yjs state vectors from the isolated snapshot adapter, without any surviving client reseeding the room. A subsequent edit must propagate and reach the snapshot store again. This verifies the server lifecycle and snapshot restoration contract using an in-memory adapter retained by the test process. It does not establish real PostgreSQL durability, independent OS process restart, abrupt crash recovery, or recovery of unflushed updates. These require additional database-backed and process-level acceptance tests. Runtime CI evidence is pending.
+
+
+## UWS-22/3e live authorization boundaries
+
+The production transport harness changes the active editor's synthetic authoritative membership to VIEWER, attempts a local update on the still-connected client, and requires that only an authorized owner update reaches the authoritative snapshot. A fresh viewer must receive the authorized text without the rejected update. Removing that viewer's membership then exercises live message reauthorization: the connection must lose authenticated readiness and a subsequent owner update must still persist without either rejected contribution. The fixture emulates membership changes at the ticket-service boundary; it does not exercise the real invitation API, PostgreSQL membership writes, UI affordances, or expired-ticket renewal. No production authorization logic is weakened or changed. Runtime CI evidence is required.
+
+
+## UWS-22/3f structured projection convergence
+
+The document-session suite now exercises two Yjs replicas initialized through the actual OMI collaboration schema. Independent heading-text and visual-table payload changes converge through exchanged CRDT updates; projection must preserve existing block and section identities, bold formatting, footnote/endnote anchors, citation and cross-reference anchors, and the changed table payload. Projection must not mutate source sections or either replica. Duplicate structural block identities must be rejected. This is a schema/projection test without a browser or network connection; it does not establish live collaborative editing of annotation bodies, bibliography records, simultaneous per-cell table changes, or creation/deletion of structural identities. Visual tables are represented by a single attribute, not a cell-level CRDT. Runtime CI evidence is pending.
+
+
+## UWS-22/3g collaborative workspace transition boundaries
+
+The document-session suite now exercises manuscript/proofreading transitions with a collaboration-owned editor port, a genuine Yjs remote update and OMI projection, and a simulated owner dispatch of the corresponding ProseMirror change. The same editor state and history owner must survive presentation changes without additional transactions or CRDT mutations. Stale state and stale tab leases must reject dispatch, and editable publication transitions must remain blocked for the collaborative owner. This test covers the workspace ownership contract, not mounted React/Tiptap provider lifecycle or live browser view switching; it does not enable collaborative DTP. CI execution is pending.
+
+
+## UWS-22/3h transport feedback
+
+Shared authoring now reports connection, authentication/synchronization progress, synchronized state, a 15-second slow synchronization warning, interruption, authentication failure and unavailable access. Feedback is scoped to the current account/tab/manuscript/refresh identity; stale callbacks are ignored and the deadline is cleared on teardown. Local nonmembers do not receive a shared transport banner. Messages are available in English, Hungarian and German with English fallback. The status is accessible via a polite live region and does not display raw ticket errors. It reports transport synchronization rather than durable storage or confirmation of every pending update. The change deliberately does not recreate the Y.Doc on failure, grant offline writes, alter authorization or force reconnection. Unit and source contracts cover messages and lifecycle boundaries; mounted browser event-order and network fault testing remain outstanding. CI evidence is pending.
+
+
+## UWS-22/3i bounded multi-client load regression
+
+The production transport test suite includes an isolated six-client load scenario using a 262,144-byte ASCII synthetic manuscript (8,192 repeated 32-byte paragraphs) and 12 rounds of concurrent same-position insertions (72 contributions). Every participant must synchronize the initial document, converge after every round, preserve the original text and each contribution exactly once, agree on state vectors, and restore the final content from the snapshot adapter. The test emits machine-readable diagnostics for initial catch-up time, median/p95/maximum round convergence time, snapshot size, and process RSS/heap deltas. Timings include polling and are observations, not production SLAs; memory deltas describe the combined test process and may reflect garbage collection. Generous bounded deadlines detect stalled regressions without imposing hardware-specific performance targets. The test uses loopback transport, mock membership and an in-memory snapshot adapter. It does not measure browser rendering, PostgreSQL I/O, WAN latency, sustained production concurrency or memory leaks. CI execution and baseline measurement are pending.
+
+
+## UWS-22/3j integration and release acceptance
+
+Integration candidate: PRs #1320–#1328, cumulative branch, targeting main. As observed on 2026-12-06, #1320 passed all 19 reported workflows; #1321–#1324 passed their three reported stacked-branch workflows. Later stacked-branch checks were still running. These results do not prove that the cumulative collaboration test suite passes. The main-target integration candidate requires its own full CI run.
+
+| Acceptance area | Automated evidence in this candidate | Remaining release evidence |
+| --- | --- | --- |
+| Transport | Actual production server with two loopback providers | Full cumulative CI and mounted two-account browser test |
+| Concurrent edits | Same-offset insertions, overlapping deletions, state agreement | Real editor transactions and long manuscript browser convergence |
+| Reconnect | Controlled disconnect with retained Y.Doc | Unexpected network interruption, automatic retry, ticket renewal |
+| Persistence | Snapshot restoration after server-instance restart | Real PostgreSQL, separate process restart and crash recovery |
+| Authorization | Synthetic live downgrade and revocation | Real API membership changes, revoked ticket reconnect denial |
+| Structured content | OMI schema projection, stable identities and anchors | Browser editing, note bodies, bibliography, cell-level merging |
+| Workspaces | Session ownership and simulated remote dispatch | Mounted view transitions; collaborative editable DTP remains blocked |
+| Feedback | Localized messages and scoped source contracts | Browser event ordering, interruption and recovery states |
+| Load | Six clients, 256 KiB seed, 72 insertions, diagnostics | Measured CI baseline, representative staging workloads and database I/O |
+
+### Integration merge gate
+
+- Run the full main-target CI/CD, CodeQL, readiness and other required checks on the final candidate SHA. Inspect the actual collaboration test output, not merely unrelated green workflows.
+- Require successful execution of `npm run test:collaboration-invitations` and the normal `npm test` suite, including both new transport scenarios and structured/session/feedback regressions. Record load diagnostics without treating them as production SLAs.
+- Keep existing permission boundaries and experimental explicit acceptance defaults unchanged. Do not enable collaborative editable DTP or claim durable offline editing.
+- Merge only after required checks pass and conflicts are resolved. Close superseded stacked PRs only after verifying that their changes are included in main.
+- After deployment, verify the production WebSocket handshake gate and perform a two-account smoke test on a synthetic manuscript, without private or real editorial content.
+
+### Separate production release gate
+
+Use a non-production environment with a real PostgreSQL database and two isolated accounts. Exercise parallel edits, unexpected disconnect/reconnect, graceful process restart, controlled crash recovery with documented durability limits, live role downgrade/revocation through the API, and browser workspace transitions. Confirm authoritative content and permissions from fresh clients rather than relying on local display. Capture load metrics and repeat on representative documents. Document unsupported semantic operations, particularly whole-table attribute conflicts, and keep editable DTP gated until its shared ownership design is verified.
+
+This integration closes the planned implementation sequence, not production certification. Evidence remains pending until the relevant checks actually execute successfully. No version bump or deployment is implied.

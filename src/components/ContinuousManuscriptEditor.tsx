@@ -49,6 +49,7 @@ import {
 import { buildSectionNumberMap } from '../model/sectionNumbering';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { createInitialCollaborationDocument } from '../editor/collaborationDocument';
+import { collaborationTransportMessage, type CollaborationTransportPhase } from '../editor/collaborationTransportFeedback';
 import { registerCollaborativeAuthoring, registerExplicitAcceptanceOwner } from '../editor/publicationEditorActivity';
 import { CollaborationChat } from './CollaborationChat';
 import {
@@ -428,6 +429,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
+  const [transportFeedback, setTransportFeedback] = useState<{ scope: string; phase: CollaborationTransportPhase } | null>(null);
+  const transportPhase = transportFeedback?.scope === collaborationScope ? transportFeedback.phase : null;
   const acceptanceInFlight = useRef(false);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [acceptanceResult, setAcceptanceResult] = useState<{ scope: string; success: boolean } | null>(null);
@@ -504,15 +507,26 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     if (!collaborationEnabled || !currentUser) return;
     let cancelled = false;
     let owned: CollaborationSession | undefined;
+    let connectionDeadline: ReturnType<typeof setTimeout> | undefined;
     const scope = collaborationScope;
     const current = () => !cancelled && activeCollaborationScope.current === scope && useStudioStore.getState().manuscript.id === manuscript.id
       && getCurrentUser(useAuthStore.getState())?.id === currentUser.id;
+    const reportTransport = (phase: CollaborationTransportPhase) => {
+      if (current()) setTransportFeedback({ scope, phase });
+    };
+    const stopDeadline = () => { clearTimeout(connectionDeadline); };
+    const startDeadline = () => {
+      stopDeadline();
+      connectionDeadline = setTimeout(() => reportTransport('slow'), 15000);
+    };
     void getCollaborationAccess(manuscript.id).then(async (access) => {
       if (!current()) return;
       setCollaborationAccess(access);
       const member = access.members.find(item => item.userId === currentUser.id);
       if (!member) { setCollaborationProbe({ scope, kind: 'local' }); return; }
       setCollaborationProbe({ scope, kind: 'shared' });
+      reportTransport('connecting');
+      startDeadline();
       const ticket = await getCollaborationTicket(manuscript.id);
       if (!current()) return;
       const document = new Y.Doc();
@@ -529,14 +543,34 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
             if (!current()) throw new Error('Collaboration session expired.');
             latestTicket = fresh;
             authenticated = false;
+            reportTransport('connecting');
+            startDeadline();
             return fresh.token;
           },
-          onAuthenticated: () => { authenticated = true; },
-          onAuthenticationFailed: () => { authenticated = false; },
-          onDisconnect: () => { authenticated = false; },
+          onAuthenticated: () => {
+            authenticated = true;
+            reportTransport('synchronizing');
+            startDeadline();
+          },
+          onAuthenticationFailed: () => {
+            authenticated = false;
+            stopDeadline();
+            reportTransport('denied');
+          },
+          onDisconnect: () => {
+            authenticated = false;
+            stopDeadline();
+            reportTransport('disconnected');
+          },
           onSynced: ({ state }) => {
             if (!current() || !owned) return;
-            if (state) setCollaborationSession({ ...owned });
+            if (state) {
+              setCollaborationSession({ ...owned });
+              if (authenticated) {
+                stopDeadline();
+                reportTransport('synchronized');
+              }
+            }
           },
         });
         // Keep the new path opt-in and read-only until its acceptance UI and
@@ -550,19 +584,27 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                 role: latestTicket.role, expiresAt: Date.parse(latestTicket.expiresAt) },
                 { accountId: currentUser.id, tabId: collaborationTabId, manuscriptId: manuscript.id }) : null,
           user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) } };
-        if (provider.synced && current()) setCollaborationSession(owned);
+        if (provider.synced && current()) {
+          setCollaborationSession(owned);
+          if (authenticated) {
+            stopDeadline();
+            reportTransport('synchronized');
+          }
+        }
       } catch (error) {
         document.destroy();
         throw error;
       }
     }).catch(error => {
       if (!current()) return;
+      stopDeadline();
+      reportTransport('unavailable');
       // Only a definitive non-membership response to the access probe can
       // permit local editing. Ticket failures must retain the shared lock.
       setCollaborationProbe(previous => previous?.scope === scope && previous.kind === 'shared'
         ? previous : { scope, kind: isExplicitNonMembership(error) ? 'local' : 'blocked' });
     });
-    return () => { cancelled = true; owned?.provider.destroy(); owned?.document.destroy(); };
+    return () => { cancelled = true; stopDeadline(); owned?.provider.destroy(); owned?.document.destroy(); };
   }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope, collaborationTabId, explicitAcceptanceRequested]);
 
   useEffect(() => {
@@ -710,6 +752,11 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
           <summary>{tCatalog("/uncataloguedUi/components-collaborationchat/document-chat-88aa5ac")}</summary>
           <CollaborationChat documentId={manuscript.id} locale={locale} />
         </details>
+      ) : null}
+      {transportPhase && collaborationProbe?.scope === collaborationScope && collaborationProbe.kind !== 'local' && !suspended ? (
+        <p className="omi-collaboration-status" role="status" aria-live="polite">
+          {collaborationTransportMessage(transportPhase, locale)}
+        </p>
       ) : null}
       {collaborationSession?.explicitAcceptance && !suspended ? (
         <div className="omi-collaboration-status" aria-busy={acceptanceBusy}>
