@@ -460,7 +460,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
     setLibrary((current) => upsertStyle(current, next.id, next));
     setActiveParagraphStyleId((current) => next.paragraphStyles.items.some((item) => item.id === current) ? current : next.paragraphStyles.defaultStyleId);
     setProofingSelection(null);
-  }, [appliedStyle]);
+  }, [appliedStyle, setProofingSelection]);
 
   useEffect(() => {
     if (!openPanel) return;
@@ -488,7 +488,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
     setDocumentViewMode(mode);
     setOpenPanel(null);
     setProofingSelection(null);
-  }, []);
+  }, [setProofingSelection]);
 
   function setPage<K extends keyof PublicationStyle['page']>(
     key: K,
