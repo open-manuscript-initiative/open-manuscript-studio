@@ -1741,3 +1741,121 @@ test('UWS-22/5h asynchronous layout jobs reject superseded, changed and closed r
     assert.equal((await jobs.run()).kind, 'closed');
   } finally { jobs.dispose(); document.destroy(); }
 });
+
+
+test('UWS-22/5i independent publication sessions converge, recover conflicts and invalidate disconnected work', async () => {
+  const { createCollaborativePublicationSession } = await import('../src/workspace/collaborativePublicationSession');
+  const { createPublicationFeedback } = await import('../src/workspace/collaborativePublicationFeedback');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { initializePublicationMetadata, PUBLICATION_METADATA_SCHEMA } = await import('../src/workspace/collaborativePublicationSchema');
+  const { createFrameLayout, RECTANGLE_POINTS } = await import('../src/model/publicationFrames');
+  const { clonePublicationStyleTemplate } = await import('../src/services/publicationStyleExport');
+  const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles');
+  const studies = partitionManuscriptStudies(fixture);
+  const studyRoots = studies.map(study => study.rootSectionId);
+  const seed = createInitialCollaborationDocument(studies, new Map());
+  assert.equal(initializePublicationMetadata(seed, studyRoots, 'revision-a'), true);
+  const seedUpdate = Y.encodeStateAsUpdate(seed);
+  const frames = createFrameLayout();
+  frames.stories.push({ id: 'story', name: 'Story', text: 'Frame text.' });
+  frames.frames.push({ id: 'frame', name: 'Frame', kind: 'text', storyId: 'story', page: 0,
+    xMm: 10, yMm: 10, widthMm: 70, heightMm: 80, rotation: 0, shape: 'rectangle',
+    points: structuredClone(RECTANGLE_POINTS), styleId: 'frame-style-default' });
+  const master = capturePublicationPageStyle(clonePublicationStyleTemplate(), 'master', 'Master');
+  master.page.width = 120; master.page.height = 180; master.page.gutter = 0;
+  master.page.margins = { top: 20, bottom: 20, inner: 20, outer: 20 };
+  const layoutBaseline: import('../src/workspace/collaborativePublicationLayout').CollaborativeLayoutBaseline = {
+    revisionId: 'revision-a', frames,
+    paragraphStyles: { defaultStyleId: 'body', items: [{ id: 'body', name: 'Body', basedOnId: null,
+      nextStyleId: 'body', properties: { fontSize: 10 } }] },
+    tables: [{ blockId: 'table', table: { kind: 'table', cells: [['A', 'B']] } }],
+    pageStyles: { version: 1, styles: [master], sections: [], pages: [] },
+  };
+  const cleanup: (() => void)[] = [];
+  const peer = (name: string, update: Uint8Array) => {
+    const document = new Y.Doc();
+    cleanup.push(() => document.destroy());
+    Y.applyUpdate(document, update);
+    const liveIdentity = { ...identity, accountId: name, tabId: 'tab-' + name };
+    let live: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = {
+      ...liveIdentity, document, role: 'EDITOR', synchronized: true, authenticated: true, expiresAt: 3000,
+    };
+    const registry = createCollaborativePublicationRegistry(() => liveIdentity, () => live, () => 1000);
+    const binding = registry.attach()!;
+    const loaded = { manuscriptId: identity.manuscriptId, schema: PUBLICATION_METADATA_SCHEMA,
+      revisionId: 'revision-a', baselineDigest: 'a'.repeat(64), studyRoots };
+    const session = createCollaborativePublicationSession({ binding, isCurrent: registry.isCurrent,
+      readAuthority: () => ({ ...loaded, accountId: name, expiresAt: 2000 }),
+      readBaseline: () => loaded, layoutBaseline, now: () => 1000,
+      readEnvironment: () => ({ revisionId: 'revision-a', renderingEnvironment: 'synthetic-renderer' }) });
+    assert.ok(session);
+    cleanup.push(() => session.dispose());
+    let connected = true;
+    let notify = () => {};
+    const feedback = createPublicationFeedback(document, session, () => ({
+      connected, synchronized: live.synchronized, mayEdit: live.role === 'EDITOR', expiresAt: 2000,
+    }), listener => { notify = listener; return () => { notify = () => {}; }; }, () => 1000);
+    cleanup.push(() => feedback.dispose());
+    return { document, session, feedback, disconnect() {
+      connected = false; live = { ...live, synchronized: false }; notify();
+    }, reconnect() {
+      connected = true; live = { ...live, synchronized: true }; notify();
+    }, revoke() { live = { ...live, role: 'VIEWER' }; notify(); } };
+  };
+  const sync = (peers: ReturnType<typeof peer>[]) => {
+    const updates = peers.map(p => Y.encodeStateAsUpdate(p.document));
+    for (const p of peers) for (const update of updates) Y.applyUpdate(p.document, update);
+  };
+  try {
+    const a = peer('a', seedUpdate), b = peer('b', seedUpdate);
+    assert.equal(a.feedback.getSnapshot().state, 'editable');
+    assert.equal(a.session.setStyle('body', 'fontSize', 12), true);
+    assert.equal(b.session.setCell('table', 0, 1, 'Edited'), true);
+    assert.equal(a.session.setPage('master', 'marginInner', 70), true);
+    assert.equal(b.session.setPage('master', 'marginOuter', 70), true);
+    sync([a, b]);
+    assert.equal(a.feedback.getSnapshot().state, 'layout-blocked');
+    assert.equal(b.feedback.getSnapshot().state, 'layout-blocked');
+    assert.equal(a.session.setFrame('frame', 'widthMm', 85), false);
+    const review = a.session.prepareConflictReview()!;
+    assert.equal(review.readConflicts()![0]!.availableWidth, -20);
+    assert.equal(review.confirm('master', { marginInner: 20 }), 'repaired');
+    sync([a, b]);
+    const c = peer('c', Y.encodeStateAsUpdate(b.document));
+    const read = (p: ReturnType<typeof peer>) => p.session.prepareLayout()!.readInputs();
+    assert.deepEqual(read(a), read(b));
+    assert.deepEqual(read(a), read(c));
+    assert.equal(c.feedback.getSnapshot().state, 'editable');
+    assert.equal(read(c)!.paragraphStyles.items[0]!.properties.fontSize, 12);
+    assert.equal(read(c)!.tables[0]!.table.cells[0]![1], 'Edited');
+    const pending: { signal: AbortSignal; resolve: (value: number) => void }[] = [];
+    const jobs = a.session.createLayoutJobs((_inputs, signal) =>
+      new Promise<number>(resolve => pending.push({ signal, resolve })))!;
+    const result = jobs.run();
+    assert.equal(b.session.setFrame('frame', 'widthMm', 85), true);
+    sync([a, b, c]);
+    assert.equal(pending[0]!.signal.aborted, true);
+    pending[0]!.resolve(1);
+    assert.equal((await result).kind, 'stale');
+    assert.deepEqual(read(a), read(c));
+    const disconnected = jobs.run();
+    a.disconnect();
+    assert.equal(pending[1]!.signal.aborted, true);
+    pending[1]!.resolve(2);
+    assert.equal((await disconnected).kind, 'stale');
+    a.reconnect();
+    assert.equal(a.feedback.getSnapshot().state, 'revision-required');
+    assert.equal(a.session.setCell('table', 0, 0, 'Denied'), false);
+    c.revoke();
+    assert.equal(c.feedback.getSnapshot().state, 'unauthorized');
+    assert.equal(c.session.undo(), false);
+    assert.equal(c.session.prepareLayout(), null);
+    assert.equal(b.feedback.getSnapshot().state, 'editable');
+    const renewed = peer('a', Y.encodeStateAsUpdate(b.document));
+    assert.equal(renewed.feedback.getSnapshot().state, 'editable');
+    assert.deepEqual(read(renewed), read(b));
+  } finally {
+    for (const dispose of cleanup.reverse()) dispose();
+    seed.destroy();
+  }
+});
