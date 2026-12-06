@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useEffect } from 'react';
 
 import { stageClipboardSectionChange } from '../app/clipboardActions';
@@ -189,6 +190,11 @@ function handleCrossBlockDeletion(event: globalThis.KeyboardEvent): void {
     state.manuscript.sections,
   );
   if (!range || range.start.blockId === range.end.blockId) return;
+  if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   if (!renderedRange) {
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
     if (!anchorRoot || !focusRoot || anchorRoot === focusRoot) return;
@@ -298,6 +304,7 @@ function handleCrossBlockCopyOrCut(event: ClipboardEvent, cut: boolean): void {
 
   if (!cut) return;
 
+  if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return;
   const nextSections = cutManuscriptRange(
     state.manuscript.sections,
     startBlockId,
@@ -342,7 +349,7 @@ function handleRenderedCopyOrCut(
   event.clipboardData.setData('text/plain', selectionText);
   event.clipboardData.setData('text/html', selectionMarkup);
 
-  if (!cut) return;
+  if (!cut || isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return;
   const nextSections = cutManuscriptRange(
     state.manuscript.sections,
     range.start.blockId,
@@ -386,6 +393,11 @@ function handleManuscriptPaste(event: ClipboardEvent): void {
   }
 
   const state = useStudioStore.getState();
+  if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   const storedLength = storedLengthForBlock(
     state.manuscript.sections,
     targetBlockId,
