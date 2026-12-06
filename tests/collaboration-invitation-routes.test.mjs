@@ -51,6 +51,17 @@ const ticketService = {
 };
 mock.module(new URL('../server/dist/services/collaborationInvitationService.js', import.meta.url).href, { namedExports: service });
 mock.module(new URL('../server/dist/services/collaborationTicketService.js', import.meta.url).href, { namedExports: ticketService });
+mock.module(new URL('../server/dist/services/publicationAuthorityService.js', import.meta.url).href, { namedExports: {
+  readPublicationAuthority: async (userId, documentId) => {
+    calls.push({ action: 'publication-authority', userId, documentId });
+    if (userId !== owner || documentId !== 'ms-1') {
+      const error = new ticketService.CollaborationTicketError('Forbidden');
+      error.code = 'FORBIDDEN';
+      throw error;
+    }
+    return { authority: { accountId: userId, manuscriptId: documentId }, baselineBase64: 'YWJj' };
+  },
+} });
 mock.module(new URL('../server/dist/middleware/requireSession.js', import.meta.url).href, { namedExports: {
   requireSession: (request, response, next) => {
     const userId = request.headers['x-test-user'];
@@ -131,4 +142,26 @@ test('connection tickets require login, have a no-store response, and are docume
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal((await response.json()).ticket.webSocketPath, '/collaboration/ws');
   assert.deepEqual(calls.at(-1), { action: 'ticket', userId: owner, documentId: 'ms-1' });
+});
+
+test('publication authority requires authentication, is document-scoped and never cached', async () => {
+  const count = () => calls.filter(call => call.action === 'publication-authority').length;
+  const before = count();
+  assert.equal((await fetchLocal('/documents/ms-1/publication-authority')).status, 401);
+  assert.equal(count(), before);
+  const invalid = await fetchLocal('/documents/' + 'a'.repeat(129) + '/publication-authority', { userId: owner });
+  assert.equal(invalid.status, 400);
+  assert.equal(count(), before);
+  const denied = await fetchLocal('/documents/ms-1/publication-authority', { userId: 'other-user' });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get('cache-control'), 'no-store');
+  assert.equal((await fetchLocal('/documents/other-document/publication-authority', { userId: owner })).status, 403);
+  const response = await fetchLocal('/documents/ms-1/publication-authority', { userId: owner });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('pragma'), 'no-cache');
+  assert.deepEqual(await response.json(), {
+    authority: { accountId: owner, manuscriptId: 'ms-1' }, baselineBase64: 'YWJj',
+  });
+  assert.deepEqual(calls.at(-1), { action: 'publication-authority', userId: owner, documentId: 'ms-1' });
 });
