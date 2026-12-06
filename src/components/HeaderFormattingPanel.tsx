@@ -1,3 +1,4 @@
+import { VolumeFormattingStatus } from './VolumeFormattingStatus';
 import { BookOpen, CaseSensitive, Pin, PinOff } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -55,6 +56,7 @@ export function HeaderFormattingPanel({ manuscriptLanguage }: { manuscriptLangua
           {richCopy.pinToolbar}
         </button>
       </div>
+      <VolumeFormattingStatus locale={locale} />
       {target && !target.editor.isDestroyed && target.editor.isEditable ? (
         <RichTextToolbar key={`${target.editor.instanceId}:${target.noteId ?? ''}`}
           editor={target.editor} locale={locale} manuscriptLanguage={manuscriptLanguage}

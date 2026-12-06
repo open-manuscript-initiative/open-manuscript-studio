@@ -35,7 +35,7 @@ export function planVolumeFormatting(selection: VolumeSelection, identity: Works
       if (!owner || !owner.editable || owner.state.doc !== range.doc) return null;
       const tr = owner.state.tr;
       if (command.kind === 'mark') {
-        const mark = owner.state.schema.marks[command.name];
+        const mark = owner.state.schema.marks[command.name === 'underline' && owner.state.schema.marks.omiUnderline ? 'omiUnderline' : command.name];
         if (!mark) return null;
         if (range.from === range.to) continue;
         let eligibleText = false;
@@ -121,7 +121,7 @@ export function readVolumeFormattingState(selection: VolumeSelection, identity: 
     let unsupported = false;
     for (const { range, owner } of selected) {
       if (range.from === range.to) continue;
-      const mark = owner!.state.schema.marks[name];
+      const mark = owner!.state.schema.marks[name === 'underline' && owner!.state.schema.marks.omiUnderline ? 'omiUnderline' : name];
       if (!mark) { unsupported = true; continue; }
       range.doc.nodesBetween(range.from, range.to, (node, _pos, parent) => {
         if (!node.isText) return;

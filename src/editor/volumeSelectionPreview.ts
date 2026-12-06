@@ -1,3 +1,4 @@
+import { useVolumeFormattingPreview, clearVolumeFormattingPreview } from './volumeFormattingPreviewStore';
 import type { SharedStudyOwner, SharedStudySurface } from '../workspace/sharedStudySurface';
 import type { WorkspaceDocumentIdentity } from '../workspace/documentSession';
 import type { OmiManuscriptState } from '../types/omi';
@@ -78,10 +79,15 @@ export function attachVolumeSelectionPreview(surface: SharedStudySurface, identi
       return eligibleVolumePreviewViews(owners, mounted);
     } catch { return []; }
   };
-  const clear = () => { surface.clearVolumeSelection(); highlight.clear(); };
+  const clear = () => { surface.clearVolumeSelection(); highlight.clear(); clearVolumeFormattingPreview(surface); };
   function select(anchor: VolumeSelectionPoint, head: VolumeSelectionPoint) {
     const selection = surface.setVolumeSelection(readManuscript(), identity, anchor, head);
-    if (selection && highlight.render(buildVolumeDOMRanges(selection, views()))) return selection;
+    if (selection && highlight.render(buildVolumeDOMRanges(selection, views()))) {
+      const state = surface.readVolumeFormattingState(readManuscript(), identity);
+      if (state) useVolumeFormattingPreview.setState({ preview: { surface, state, count: selection.ranges.length } });
+      else clearVolumeFormattingPreview(surface);
+      return selection;
+    }
     clear(); return null;
   }
   const controller = createVolumePointerSelection({
