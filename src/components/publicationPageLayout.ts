@@ -753,11 +753,28 @@ export function measurePublicationSpacers(elements: Iterable<{ getBoundingClient
     return { top, height };
   });
   const totalHeight = rects.reduce((sum, rect) => sum + rect.height, 0);
+  // Typical table rows and text spacers are in vertical DOM order. Use
+  // prefix sums only in that case, preserving the original summation order
+  // and floating-point results. Non-monotonic layouts retain the scan.
+  const ordered = rects.every((rect, index) => Number.isFinite(rect.top)
+    && Number.isFinite(rect.height) && (index === 0 || rect.top >= rects[index - 1]!.top));
+  const prefix = ordered && rects.length >= 8 ? [0] : undefined;
+  if (prefix) for (const rect of rects) prefix.push(prefix.at(-1)! + rect.height);
   return {
     totalHeight,
     heightBefore(top: number): number {
+      const threshold = top - 0.5;
+      if (prefix) {
+        let low = 0, high = rects.length;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (rects[middle]!.top < threshold) low = middle + 1;
+          else high = middle;
+        }
+        return prefix[low]!;
+      }
       let height = 0;
-      for (const rect of rects) if (rect.top < top - 0.5) height += rect.height;
+      for (const rect of rects) if (rect.top < threshold) height += rect.height;
       return height;
     },
   };
