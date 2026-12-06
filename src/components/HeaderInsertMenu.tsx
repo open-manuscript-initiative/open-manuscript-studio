@@ -1,3 +1,5 @@
+import { useStudioStore } from '../app/useStudioStore';
+import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,6 +14,7 @@ import '../styles/header-insert-menu.css';
 export function HeaderInsertMenu() {
   const { locale } = useTranslation();
   const copy = getVisualElementsCopy(locale);
+  const blocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -58,17 +61,18 @@ export function HeaderInsertMenu() {
         type="button"
         className="focus-insert-menu-trigger"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={open && !blocked}
+        disabled={blocked}
         aria-label={copy.insertMenu}
         title={copy.insertMenu}
-        onClick={() => { updatePosition(); setOpen((current) => !current); }}
+        onClick={() => { if (isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id)) return; updatePosition(); setOpen((current) => !current); }}
       >
         <Plus size={16} aria-hidden="true" />
         <span>{copy.insertMenu}</span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>
 
-      {open ? createPortal(
+      {open && !blocked ? createPortal(
         <div
           ref={popoverRef}
           className="focus-insert-menu-popover focus-insert-menu-popover--portal"

@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import {
   getDocumentStructureProfile,
@@ -15,6 +16,7 @@ export function stageDocumentStructureChange(
 ): void {
   let changed = false;
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = getDocumentStructureProfile(state.manuscript);
     if (previous.kind !== 'volume') return state;
     const next: OmiDocumentStructureProfile = { ...previous, ...patch };

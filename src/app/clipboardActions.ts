@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { synchronizeCrossReferenceLabels } from '../model/crossReferences';
 import { extractManuscriptState } from '../model/versioning';
 import { stagePendingChanges } from '../model/workingState';
@@ -15,6 +16,7 @@ export function stageClipboardSectionChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const synchronizedSections = synchronizeCrossReferenceLabels(
       nextSections,
       state.manuscript.crossReferences ?? [],

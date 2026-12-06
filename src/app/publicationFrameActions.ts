@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { FRAME_LAYOUT_EXTENSION, validateFrameLayout, type PublicationFrameLayout } from '../model/publicationFrames';
 import { stagePendingChanges } from '../model/workingState';
@@ -7,6 +8,7 @@ let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
 export function stageFrameLayout(layout: PublicationFrameLayout): void {
   validateFrameLayout(layout);
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.extensions?.[FRAME_LAYOUT_EXTENSION];
     if (JSON.stringify(previous) === JSON.stringify(layout)) return state;
     const timestamp = new Date().toISOString();

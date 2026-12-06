@@ -402,6 +402,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     [structure.kind, studies],
   );
   const [collaborationEnabled, setCollaborationEnabled] = useState(false);
+  const [collaborationCapability, setCollaborationCapability] = useState<'pending' | 'enabled' | 'disabled' | 'unknown'>('pending');
   const [collaborationRefresh, setCollaborationRefresh] = useState(0);
   const collaborationTabId = useContext(AuthoringWorkspaceContext)?.documentIdentity.tabId ?? '';
   const activeCollaborationScope = useRef('');
@@ -415,9 +416,15 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [sessionSnapshot, setCollaborationSession] = useState<CollaborationSession | null>(null);
   const collaborationSession = sessionSnapshot?.scope === collaborationScope ? sessionSnapshot : null;
   const collaborationPending = Boolean(collaborationEnabled && currentUser && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local') && !collaborationSession);
-  useLayoutEffect(() => collaborationSession?.explicitAcceptance
+  const [explicitAcceptanceRequested] = useState(() => {
+    try { return window.sessionStorage.getItem('omi.experimental.explicitCollaborationAcceptance') === 'true'; }
+    catch { return false; }
+  });
+  const explicitMutationLock = explicitAcceptanceRequested && collaborationCapability !== 'disabled' && Boolean(currentUser)
+    && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local');
+  useLayoutEffect(() => explicitMutationLock
     ? registerExplicitAcceptanceOwner(manuscript.id) : undefined,
-    [collaborationSession?.explicitAcceptance, manuscript.id]);
+    [explicitMutationLock, manuscript.id]);
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
@@ -478,8 +485,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   useEffect(() => {
     let cancelled = false;
     void isCollaborationEnabled()
-      .then((enabled) => { if (!cancelled) setCollaborationEnabled(enabled); })
-      .catch(() => { if (!cancelled) setCollaborationEnabled(false); });
+      .then((enabled) => { if (!cancelled) { setCollaborationEnabled(enabled); setCollaborationCapability(enabled ? 'enabled' : 'disabled'); } })
+      .catch(() => { if (!cancelled) { setCollaborationEnabled(false); setCollaborationCapability('unknown'); } });
     return () => { cancelled = true; };
   }, []);
 
@@ -535,8 +542,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         // Keep the new path opt-in and read-only until its acceptance UI and
         // semantic editing commands are coordinated. Existing sessions retain
         // their legacy behavior; never silently strand edits in a hidden CRDT.
-        let explicitAcceptance = false;
-        try { explicitAcceptance = window.sessionStorage.getItem('omi.experimental.explicitCollaborationAcceptance') === 'true'; } catch { /* local storage unavailable */ }
+        const explicitAcceptance = explicitAcceptanceRequested;
         owned = { document, provider, scope, explicitAcceptance, editable: !explicitAcceptance && member.role !== 'VIEWER',
           readAcceptanceEvidence: () => current() && latestTicket.documentId === manuscript.id
             ? readCollaborationAcceptanceEvidence({ accountId: currentUser.id, tabId: collaborationTabId,
@@ -557,7 +563,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         ? previous : { scope, kind: isExplicitNonMembership(error) ? 'local' : 'blocked' });
     });
     return () => { cancelled = true; owned?.provider.destroy(); owned?.document.destroy(); };
-  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope, collaborationTabId]);
+  }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope, collaborationTabId, explicitAcceptanceRequested]);
 
   useEffect(() => {
     if (!currentUser || collaborationSession?.explicitAcceptance || !collaborationSession?.editable || collaborationProbe?.scope !== collaborationScope || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
@@ -652,7 +658,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   };
 
   const insertStudy = () => {
-    if (collaborationSession?.explicitAcceptance) return;
+    if (explicitMutationLock) return;
     const sectionId = stageInsertTopLevelSection();
     if (!sectionId) return;
 
@@ -672,7 +678,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
 
   const importStudy = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file || collaborationSession?.explicitAcceptance) return;
+    if (!file || explicitMutationLock) return;
     setImportBusy(true);
     setImportStatus('');
     try {
@@ -782,7 +788,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
               contributorTitle={copy.contributorTitle}
               contributorDescription={copy.contributorDescription}
               collaboration={collaborationProbe?.scope === collaborationScope ? collaborationSession : null}
-              collaborationPending={collaborationPending || (collaborationEnabled && collaborationProbe?.scope !== collaborationScope)}
+              collaborationPending={collaborationPending || (explicitMutationLock && !collaborationSession) || (collaborationEnabled && collaborationProbe?.scope !== collaborationScope)}
             />
             {showNotes && currentStudyNoteOverview ? (
               <CurrentStudyNotesFooter
@@ -795,7 +801,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         );
       })}
 
-      {structure.kind === 'volume' && !collaborationSession?.explicitAcceptance ? (
+      {structure.kind === 'volume' && !explicitMutationLock ? (
         <div className="omi-add-study-row">
           <div className="omi-add-study-actions">
             <button type="button" className="omi-add-study" onClick={insertStudy}>

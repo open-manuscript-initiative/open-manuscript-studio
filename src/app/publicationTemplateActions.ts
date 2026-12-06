@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { refreshPublicationTables, renamePublicationTablePreset, renamePublicationTableBindings, normalizePublicationTableStyles } from '../model/tableAppearancePresets';
 import { useStudioStore } from './useStudioStore';
 import { getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION, type PublicationTemplate } from '../model/publicationTemplates';
@@ -52,6 +53,7 @@ export function stageAppliedPublicationStyle(style: PublicationStyle,rename?:{fr
 
 function stageTemplateState(next: OmiManuscriptState, summary: string): void {
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = extractManuscriptState(state.manuscript);
     const timestamp = new Date().toISOString();
     const keys = ['publicationProfile', 'embeddedPublicationProfile', 'sectionNumberingStyle', 'citationStyle', 'crossReferenceNumbering', 'sections', 'title', 'subtitle', 'motto', 'titleMatter', 'documentStructure', 'assets', 'extensions'] as const;
