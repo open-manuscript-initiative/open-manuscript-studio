@@ -1112,3 +1112,93 @@ test('experimental frame overlay converges independent geometry without changing
     assert.equal(oa.set('text-a', 'xMm', 40), false);
   } finally { a.destroy(); b.destroy(); }
 });
+
+
+test('collaborative layout snapshots combine overlays and reject stale rendering results', async () => {
+  const { createCollaborativeLayoutCoordinator } = await import('../src/workspace/collaborativePublicationLayout');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { createCollaborativeStyleOverlay } = await import('../src/workspace/collaborativePublicationStyles');
+  const { createCollaborativeTableOverlay } = await import('../src/workspace/collaborativePublicationTables');
+  const { createCollaborativePageOverlay } = await import('../src/workspace/collaborativePublicationPages');
+  const { createCollaborativeFrameOverlay } = await import('../src/workspace/collaborativePublicationFrames');
+  const { createFrameLayout, RECTANGLE_POINTS } = await import('../src/model/publicationFrames');
+  const { clonePublicationStyleTemplate } = await import('../src/services/publicationStyleExport');
+  const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles');
+  const style = clonePublicationStyleTemplate();
+  const frames = createFrameLayout();
+  frames.stories.push({ id: 'story', name: 'Story', text: 'Deterministic frame text.' });
+  frames.frames.push({ id: 'frame', name: 'Frame', kind: 'text', storyId: 'story', page: 0,
+    xMm: 10, yMm: 10, widthMm: 70, heightMm: 80, rotation: 0, shape: 'rectangle',
+    points: structuredClone(RECTANGLE_POINTS), styleId: 'frame-style-default' });
+  const baseline: import('../src/workspace/collaborativePublicationLayout').CollaborativeLayoutBaseline = {
+    revisionId: 'revision-a', frames, paragraphStyles: { defaultStyleId: 'body', items: [
+      { id: 'body', name: 'Body', basedOnId: null, nextStyleId: 'body', properties: { fontSize: 10 } },
+    ] },
+    tables: [{ blockId: 'table', table: { kind: 'table', cells: [['Original']] } }],
+    pageStyles: { version: 1, styles: [capturePublicationPageStyle(style, 'master', 'Master')], sections: [], pages: [] },
+  };
+  const a = new Y.Doc(), b = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  const session = { ...liveIdentity, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  const ra = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: a }), () => 1000);
+  const rb = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: b }), () => 1000);
+  const ba = ra.attach()!, bb = rb.attach()!;
+  let environment = { revisionId: 'revision-a', renderingEnvironment: 'synthetic-metrics-v1' };
+  const ca = createCollaborativeLayoutCoordinator(ba, ra.isCurrent, baseline, () => environment);
+  const cb = createCollaborativeLayoutCoordinator(bb, rb.isCurrent, baseline, () => environment);
+  const measure = (value: string) => value.length * 2;
+  const sync = () => {
+    const ua = Y.encodeStateAsUpdate(a), ub = Y.encodeStateAsUpdate(b);
+    Y.applyUpdate(a, ub); Y.applyUpdate(b, ua);
+  };
+  try {
+    const original = ca.prepare();
+    assert.ok(original);
+    assert.equal(a.share.size, 0);
+    assert.equal(createCollaborativeStyleOverlay(ba, ra.isCurrent, baseline.paragraphStyles).set('body', 'fontSize', 12), true);
+    assert.equal(createCollaborativeTableOverlay(bb, rb.isCurrent, baseline.tables).set('table', 0, 0, 'Updated'), true);
+    assert.equal(createCollaborativePageOverlay(bb, rb.isCurrent, baseline.pageStyles).set('master', 'headerOddRight', 'Heading'), true);
+    const frameOverlay = createCollaborativeFrameOverlay(ba, ra.isCurrent, frames);
+    assert.equal(frameOverlay.set('frame', 'widthMm', 85), true);
+    sync();
+    assert.equal(original.isCurrent(), false);
+    assert.equal(original.readInputs(), null);
+    const left = ca.prepare(), right = cb.prepare();
+    assert.ok(left && right);
+    const before = Y.encodeStateAsUpdate(a);
+    const inputs = left.readInputs()!;
+    assert.deepEqual(inputs, right.readInputs());
+    assert.equal(inputs.paragraphStyles.items[0]!.properties.fontSize, 12);
+    assert.equal(inputs.tables[0]!.table.cells[0]![0], 'Updated');
+    assert.equal(inputs.pageStyles.styles[0]!.runningHeaders.odd.right, 'Heading');
+    assert.equal(inputs.frames.frames[0]!.widthMm, 85);
+    inputs.frames.frames[0]!.widthMm = 1;
+    assert.equal(left.readInputs()!.frames.frames[0]!.widthMm, 85);
+    const flow = left.deriveFrameFlow(measure);
+    assert.ok(flow);
+    assert.deepEqual(flow, right.deriveFrameFlow(measure));
+    assert.deepEqual(Y.encodeStateAsUpdate(a), before);
+    // A remote update arriving during measurement invalidates the result.
+    let changed = false;
+    assert.equal(left.deriveFrameFlow(value => {
+      if (!changed) {
+        changed = true;
+        assert.equal(createCollaborativeFrameOverlay(bb, rb.isCurrent, frames).set('frame', 'heightMm', 90), true);
+        Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+      }
+      return measure(value);
+    }), null);
+    assert.equal(changed, true);
+    assert.equal(left.isCurrent(), false);
+    const next = ca.prepare();
+    assert.ok(next);
+    environment = { ...environment, renderingEnvironment: 'other-metrics' };
+    assert.equal(next.isCurrent(), false);
+    environment = { ...environment, revisionId: 'other-revision' };
+    assert.equal(ca.prepare(), null);
+    environment = { revisionId: 'revision-a', renderingEnvironment: 'synthetic-metrics-v1' };
+    b.getMap('omi:publication-frame-properties:v1').set(JSON.stringify(['frame', 'widthMm']), -1);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    assert.equal(ca.prepare(), null);
+  } finally { a.destroy(); b.destroy(); }
+});
