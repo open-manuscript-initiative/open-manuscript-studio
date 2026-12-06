@@ -1,3 +1,4 @@
+import { createPublicationConflictReview } from './collaborativePublicationConflict';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 import { createPublicationRevisionGuard, type PublicationLoadedBaseline, type PublicationRevisionAuthority } from './collaborativePublicationRevision';
 import { createCollaborativeLayoutCoordinator, type CollaborativeLayoutBaseline } from './collaborativePublicationLayout';
@@ -44,6 +45,7 @@ export function createCollaborativePublicationSession(options: PublicationSessio
       return layout.prepare() ? 'ready' : 'invalid-layout';
     },
     prepareLayout: layout.prepare,
+    prepareConflictReview: createPublicationConflictReview(binding, current, pages).prepare,
     setStyle(...args: Parameters<typeof styles.set>): boolean { return mutate(() => styles.set(...args)); },
     setCell(...args: Parameters<typeof tables.set>): boolean { return mutate(() => tables.set(...args)); },
     setPage(...args: Parameters<typeof pages.set>): boolean { return mutate(() => pages.set(...args)); },
