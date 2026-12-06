@@ -416,10 +416,10 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [sessionSnapshot, setCollaborationSession] = useState<CollaborationSession | null>(null);
   const collaborationSession = sessionSnapshot?.scope === collaborationScope ? sessionSnapshot : null;
   const collaborationPending = Boolean(collaborationEnabled && currentUser && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local') && !collaborationSession);
-  const explicitAcceptanceRequested = useMemo(() => {
+  const [explicitAcceptanceRequested] = useState(() => {
     try { return window.sessionStorage.getItem('omi.experimental.explicitCollaborationAcceptance') === 'true'; }
     catch { return false; }
-  }, [collaborationScope]);
+  });
   const explicitMutationLock = explicitAcceptanceRequested && collaborationCapability !== 'disabled' && Boolean(currentUser)
     && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local');
   useLayoutEffect(() => explicitMutationLock
