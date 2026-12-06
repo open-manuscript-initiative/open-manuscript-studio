@@ -1859,3 +1859,30 @@ test('UWS-22/5i independent publication sessions converge, recover conflicts and
     seed.destroy();
   }
 });
+
+
+test('equivalent publication configuration does not notify shared surface subscribers again', () => {
+  const f = surfaceFixture();
+  const unregister = f.surface.register(f.owner)!;
+  const lease = f.surface.project(f.owner, f.destination, f.configuration)!;
+  let notifications = 0;
+  const unsubscribe = f.surface.store.subscribe(() => { notifications++; });
+  const state = f.surface.store.getState();
+  try {
+    for (let i = 0; i < 100; i++) lease.update({ ...f.configuration,
+      corrections: [...f.configuration.corrections], flowBreaks: [...f.configuration.flowBreaks],
+      textFlowBreaks: [...f.configuration.textFlowBreaks], nextStyles: new Map(f.configuration.nextStyles) });
+    assert.equal(notifications, 0);
+    assert.equal(f.surface.store.getState(), state);
+    lease.update({ ...f.configuration, editable: false });
+    assert.equal(notifications, 1);
+    assert.equal(f.surface.store.getState().projection?.configuration.editable, false);
+    lease.update({ ...f.configuration, editable: false });
+    assert.equal(notifications, 1);
+    lease.update({ ...f.configuration, editable: false, onProofingSelection: () => {} });
+    assert.equal(notifications, 2);
+    lease.update({ ...f.configuration, editable: true });
+    assert.equal(notifications, 3);
+    assert.equal(f.surface.store.getState().projection?.configuration.editable, true);
+  } finally { unsubscribe(); lease.release(); unregister(); }
+});

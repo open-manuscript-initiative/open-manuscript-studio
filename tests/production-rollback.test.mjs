@@ -610,3 +610,31 @@ test('subscription migration backup failure keeps runtime unchanged',{skip:!onLi
   assert.equal(existsSync(join(f.snapshot,'snapshot-complete')),false);
   assert.equal(readFileSync(join(f.repo,'server/dist/server.js'),'utf8'),'previous compiled API');
 });
+
+const publicationMigration = '20261206180000_collaborative_publication_baseline';
+for (const mode of ['normal', 'manual', 'tampered', 'backup-failure']) {
+  test('publication baseline reviewed rollout: ' + mode, { skip: !onLinux }, t => {
+    const f = fixture(t);
+    const dir = 'server/prisma/migrations/' + publicationMigration;
+    mkdirSync(join(f.repo, dir), { recursive: true });
+    const sql = readFileSync(new URL('../' + dir + '/migration.sql', import.meta.url), 'utf8');
+    writeFileSync(join(f.repo, dir, 'migration.sql'), sql + (mode === 'tampered' ? '\\n-- changed bytes\\n' : ''));
+    git(f.repo, 'add', '.');
+    git(f.repo, '-c', 'user.email=ci@example.invalid', '-c', 'user.name=CI', 'commit', '-qm', 'publication migration');
+    const target = git(f.repo, 'rev-parse', 'HEAD');
+    fakePrismaStatus(f, { pendingNames: [publicationMigration] });
+    const result = spawnSync('bash', [script, 'snapshot', f.snapshot], {
+      env: { ...fakePostgres(f, mode === 'backup-failure'), STUDIO_TARGET_SHA: target,
+        ...(mode === 'manual' ? { STUDIO_PREVIOUS_SHA: target } : {}) }, encoding: 'utf8',
+    });
+    if (mode === 'tampered' || mode === 'backup-failure') {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, mode === 'tampered' ? /pinned reviewed blob/ : /backup blocked/i);
+      assert.equal(existsSync(join(f.snapshot, 'snapshot-complete')), false);
+    } else {
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.ok(existsSync(join(f.snapshot, 'snapshot-complete')));
+      for (const db of ['studio', 'identity']) assert.ok(existsSync(join(f.snapshot, 'database', db + '.dump')));
+    }
+  });
+}

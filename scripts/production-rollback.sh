@@ -38,6 +38,7 @@ if [[ "$action" == snapshot ]]; then
   # Explicitly reviewed SQL: additive schema and bounded data backfills. Git blob hashes pin the full SQL bytes.
   # Each deployment also requires verified Studio + Identity DB backups.
   approved_paths=(
+    'server/prisma/migrations/20261206180000_collaborative_publication_baseline/migration.sql'
     'server/prisma/migrations/20261109060000_android_closed_test_signups/migration.sql'
     'server/prisma/migrations/20261116110000_audit_retention_created_at_indexes/migration.sql'
     'server/prisma/migrations/20261116010000_add_editorial_production/migration.sql'
@@ -55,6 +56,7 @@ if [[ "$action" == snapshot ]]; then
     'server/prisma/identity/migrations/20261203140000_institution_expiry_notices/migration.sql'
   )
   approved_blobs=(
+    'f742ef879e90d14e8e9a8f6a321384d9f66aa649'
     'dfc5ee96dc2cbc9bf2d1622ce494bd5b133e0bba'
     '34d086111c77bab71b3725ae99f1a531b703ed66'
     '421438c437b4000c083614b795567fde5813515d'
