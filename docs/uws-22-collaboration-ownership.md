@@ -66,3 +66,8 @@ Experimental mode acquires the manuscript mutation lease during unresolved capab
 ## UWS-22/2m reactive formatting and additional local commands
 
 The manuscript lease now exposes a reactive boolean for formatting controls. Header and floating formatting surfaces suppress editing when locked. Additional clipboard, bibliography, localized metadata, document profile, publication frames/matter/template/profile and language mutation callbacks reject changes at the store boundary. Cross-block deletion and custom paste prevent default handling on the guarded routes; cross-block cut does not remove content when blocked. Copy remains available. This is not a complete shortcut/menu or asynchronous asset audit; native editor behavior and two-client transport still require runtime tests. The feature remains experimental.
+
+
+## UWS-22/2n asynchronous visual asset and canonical projection guards
+
+Visual import and image conversion revalidate the original open manuscript object and experimental lease after asynchronous boundaries. The visual insertion surface displays a lock message and guards generated-list writes. Canonical continuous projection and coordinated volume publication reject writes while the lease is active. Already-written asset payloads are not rolled back; pending import previews and other global menu/shortcut paths require additional lifecycle and integration tests. The experimental flag is sampled at authoring mount to avoid the exhaustive-deps lint error in 2l; changing the sessionStorage flag requires remounting. No server policy changes or default activation.
