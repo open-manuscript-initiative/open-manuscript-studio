@@ -187,6 +187,17 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
       };
       registration.releaseProjection = release;
       const publish = (next: SharedStudyConfiguration) => store.setState(state => {
+        const previous = state.projections.get(owner.blockId)?.configuration;
+        // Recreated but equivalent layout inputs must not trigger another
+        // synchronous external-store render of the publishing canvas.
+        if (previous && previous.editable === next.editable
+          && previous.onProofingSelection === next.onProofingSelection
+          && previous.defaultStyle === next.defaultStyle
+          && previous.nextStyles.size === next.nextStyles.size
+          && [...previous.nextStyles].every(([id, value]) => next.nextStyles.get(id) === value)
+          && (previous.corrections === next.corrections || JSON.stringify(previous.corrections) === JSON.stringify(next.corrections))
+          && (previous.flowBreaks === next.flowBreaks || JSON.stringify(previous.flowBreaks) === JSON.stringify(next.flowBreaks))
+          && (previous.textFlowBreaks === next.textFlowBreaks || JSON.stringify(previous.textFlowBreaks) === JSON.stringify(next.textFlowBreaks))) return state;
         const projection = { owner, configuration: next };
         return { projections: new Map(state.projections).set(owner.blockId, projection),
           projection: registration.scope.kind === 'document' ? projection : state.projection };
