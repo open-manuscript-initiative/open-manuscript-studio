@@ -540,3 +540,27 @@ test('reducing pagination cache budget retains snapshots that still fit', () => 
     assert.strictEqual(paginator.paginate(blocks, 100, 20, footnotes), warm);
   }
 });
+
+test('unreferenced note changes retain layout but table-row note changes invalidate it', () => {
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 120 }, (_, i) => ({
+    top: i * 30, height: 30, splittable: true,
+    lines: [{ top: 0, height: 15, textOffset: 0, noteIds: i === 75 ? ['row-note'] : [] },
+      { top: 15, height: 15, textOffset: 1 }],
+  }));
+  const notes = { heights: new Map([['row-note', 20], ['unused', 30]]), lineHeight: 5, separatorHeight: 5 };
+  const paginator = createIncrementalPublicationPaginator();
+  const first = paginator.paginate(blocks, 100, 20, notes);
+  notes.heights.set('unused', 900);
+  notes.heights.set('another-unused', 500);
+  assert.strictEqual(paginator.paginate(blocks, 100, 20, notes), first);
+  notes.heights.set('row-note', 160);
+  const updated = paginator.paginate(blocks, 100, 20, notes);
+  assert.notStrictEqual(updated, first);
+  assert.deepEqual(updated, paginatePublicationBlocks(blocks, 100, 20, notes));
+  notes.heights.delete('row-note');
+  const removed = paginator.paginate(blocks, 100, 20, notes);
+  assert.notStrictEqual(removed, updated);
+  assert.deepEqual(removed, paginatePublicationBlocks(blocks, 100, 20, notes));
+  notes.heights.set('row-note', 20);
+  assert.deepEqual(paginator.paginate(blocks, 100, 20, notes), first);
+});

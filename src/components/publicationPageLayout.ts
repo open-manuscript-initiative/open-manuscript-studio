@@ -176,11 +176,20 @@ function sameComplexBlock(left: PublicationFlowBlock, right: PublicationFlowBloc
     && sameOrdered(left.insertedPagesAfter, right.insertedPagesAfter, (a, b) => a.id === b.id && a.styleId === b.styleId);
 }
 
-function sameFootnoteGeometry(left: PublicationFootnotes | undefined, right: PublicationFootnotes | undefined): boolean {
+/** Only referenced notes participate in page reservation. Unreferenced
+ * annotations may change independently without invalidating the layout. */
+function sameReferencedFootnoteGeometry(left: PublicationFootnotes | undefined, right: PublicationFootnotes | undefined,
+  blocks: readonly PublicationFlowBlock[]): boolean {
+  if (!sameNotePolicy(left, right)) return false;
   if (!left || !right) return left === right;
-  return left.lineHeight === right.lineHeight && left.separatorHeight === right.separatorHeight
-    && left.allowPageContinuation === right.allowPageContinuation && left.heights.size === right.heights.size
-    && [...left.heights].every(([id, height]) => right.heights.get(id) === height);
+  const checked = new Set<string>();
+  const equal = (id: string) => {
+    if (checked.has(id)) return true;
+    checked.add(id);
+    return left.heights.has(id) === right.heights.has(id) && left.heights.get(id) === right.heights.get(id);
+  };
+  return blocks.every(block => (block.noteIds ?? []).every(equal)
+    && (block.lines ?? []).every(line => (line.noteIds ?? []).every(equal)));
 }
 
 interface ComplexPaginationCheckpoint {
@@ -357,8 +366,8 @@ export function createIncrementalPublicationPaginator() {
         const canCache = !pageMetrics || !!preparedMetrics;
         if (canCache && complex && complex.geometryKey === (pageMetrics ? preparedMetrics?.key : undefined)
           && complex.bodyHeight === usablePageHeight && complex.pageOverhead === pageOverhead
-          && sameFootnoteGeometry(complex.footnotes, footnotes)
-          && sameOrdered(complex.blocks, blocks, sameComplexBlock)) {
+          && sameOrdered(complex.blocks, blocks, sameComplexBlock)
+          && sameReferencedFootnoteGeometry(complex.footnotes, footnotes, blocks)) {
           if (complex.metricsState) preparedMetrics?.restore(complex.metricsState);
           return complex.layout;
         }
