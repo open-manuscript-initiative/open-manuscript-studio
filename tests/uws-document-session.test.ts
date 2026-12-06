@@ -1681,3 +1681,63 @@ test('UWS-22/5g geometry conflict review rejects stale or reused confirmations',
     assert.equal(review.prepare(), null);
   } finally { document.destroy(); }
 });
+
+
+test('UWS-22/5h asynchronous layout jobs reject superseded, changed and closed results', async () => {
+  const { createPublicationLayoutJobs } = await import('../src/workspace/collaborativePublicationLayoutJobs');
+  const { createFrameLayout } = await import('../src/model/publicationFrames');
+  const document = new Y.Doc();
+  let permitted = true, environment = 'renderer-a';
+  const inputs: import('../src/workspace/collaborativePublicationLayout').CollaborativeLayoutInputs = {
+    revisionId: 'revision-a', renderingEnvironment: environment, frames: createFrameLayout(),
+    paragraphStyles: { defaultStyleId: 'body', items: [{ id: 'body', name: 'Body', basedOnId: null,
+      nextStyleId: 'body', properties: {} }] },
+    tables: [], pageStyles: { version: 1, styles: [], sections: [], pages: [] },
+  };
+  const prepare = () => {
+    if (!permitted) return null;
+    const captured = environment;
+    return {
+      isCurrent: () => permitted && captured === environment,
+      readInputs: () => structuredClone({ ...inputs, renderingEnvironment: captured }),
+      deriveFrameFlow: () => null,
+    };
+  };
+  const pending: { signal: AbortSignal; resolve: (value: { pages: number[] }) => void; reject: (error: Error) => void }[] = [];
+  const jobs = createPublicationLayoutJobs(document, prepare, (_inputs, signal) =>
+    new Promise<{ pages: number[] }>((resolve, reject) => { pending.push({ signal, resolve, reject }); }));
+  try {
+    const first = jobs.run(), second = jobs.run();
+    assert.equal(pending[0]!.signal.aborted, true);
+    pending[1]!.resolve({ pages: [1, 2] });
+    const latest = await second;
+    assert.equal(latest.kind, 'ready');
+    if (latest.kind !== 'ready') throw new Error('Expected layout');
+    latest.read()!.pages.push(3);
+    assert.deepEqual(latest.read(), { pages: [1, 2] });
+    pending[0]!.resolve({ pages: [9] });
+    assert.equal((await first).kind, 'stale');
+    const third = jobs.run();
+    assert.equal(latest.read(), null);
+    document.getMap('test').set('remote', true);
+    assert.equal(pending[2]!.signal.aborted, true);
+    pending[2]!.resolve({ pages: [3] });
+    assert.equal((await third).kind, 'stale');
+    const fourth = jobs.run();
+    environment = 'renderer-b';
+    pending[3]!.resolve({ pages: [4] });
+    assert.equal((await fourth).kind, 'stale');
+    const fifth = jobs.run();
+    pending[4]!.reject(new Error('renderer failed'));
+    assert.equal((await fifth).kind, 'failed');
+    permitted = false;
+    assert.equal((await jobs.run()).kind, 'blocked');
+    permitted = true;
+    const sixth = jobs.run();
+    jobs.dispose();
+    assert.equal(pending[5]!.signal.aborted, true);
+    pending[5]!.resolve({ pages: [6] });
+    assert.equal((await sixth).kind, 'stale');
+    assert.equal((await jobs.run()).kind, 'closed');
+  } finally { jobs.dispose(); document.destroy(); }
+});
