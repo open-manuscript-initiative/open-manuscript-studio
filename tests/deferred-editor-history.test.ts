@@ -171,3 +171,29 @@ test('a 2000-block document reconciles two distant edits without replacing inter
   assert.equal(text(state, '0'), 'Paragraph 0 PRINT');
   assert.equal(text(state, '1999'), 'Paragraph 1999 PRINT');
 });
+
+test('DTP formatting over author-inserted text preserves local native undo positions', () => {
+  let state = fixture();
+  state = state.apply(state.tr.insertText(' AUTHOR', pos(state, 'b') + 4));
+  const formatted = schema.node('paragraph', { omiBlockId: 'b' }, schema.text('Beta AUTHOR', [schema.mark('strong')]));
+  const incoming = doc(p('a', 'Alpha'), formatted, p('c', 'Gamma'));
+  const tr = reconcileDeferredEditorHistory(state, incoming)!;
+  assert.ok(tr.steps.every(step => step.getMap().map(1) === 1 && step.getMap().map(5) === 5 && step.toJSON().stepType !== 'replace'));
+  state = state.apply(tr);
+  assert.ok(state.doc.eq(incoming));
+  assert.equal(undoDepth(state), 1);
+  assert.equal(undo(state, tr => { state = state.apply(tr); }), true);
+  assert.equal(text(state, 'b'), 'Beta');
+  assert.ok(schema.mark('strong').isInSet(state.doc.nodeAt(pos(state, 'b') - 1)!.firstChild!.marks));
+  assert.equal(redo(state, tr => { state = state.apply(tr); }), true);
+  assert.equal(text(state, 'b'), 'Beta AUTHOR');
+});
+test('mark reconciliation splits runs and removes old marks without text replacement', () => {
+  const strong = schema.mark('strong'), em = schema.mark('em');
+  const before = doc(schema.node('paragraph', { omiBlockId: 'a' }, [schema.text('ab', [strong]), schema.text('cd')]));
+  const after = doc(schema.node('paragraph', { omiBlockId: 'a' }, [schema.text('a'), schema.text('bc', [em]), schema.text('d', [strong])]));
+  const state = EditorState.create({ schema, doc: before, plugins: [history()] });
+  const tr = reconcileDeferredEditorHistory(state, after)!;
+  assert.ok(state.apply(tr).doc.eq(after));
+  assert.ok(tr.steps.every(step => step.getMap().map(1) === 1 && step.getMap().map(5) === 5 && step.toJSON().stepType !== 'replace'));
+});

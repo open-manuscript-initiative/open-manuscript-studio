@@ -41,7 +41,32 @@ function anchors(before: Block[], after: Block[]): { before: number; after: numb
   return result.reverse();
 }
 
+/** Map formatting-only changes without replacing text positions. Native
+ * history can then preserve earlier text edits inside the formatted span. */
+function reconcileInlineMarks(tr: Transaction, before: Node, after: Node, contentStart: number): boolean {
+  if (!before.isTextblock || !after.isTextblock || before.content.size !== after.content.size) return false;
+  const oldRuns: { node: Node; offset: number }[] = [], newRuns: { node: Node; offset: number }[] = [];
+  before.forEach((node, offset) => oldRuns.push({ node, offset }));
+  after.forEach((node, offset) => newRuns.push({ node, offset }));
+  // Avoid treating atoms, note anchors or other structural edits as marks.
+  if (oldRuns.some(run => !run.node.isText) || newRuns.some(run => !run.node.isText)
+    || before.textContent !== after.textContent) return false;
+  let i = 0, j = 0, offset = 0;
+  while (i < oldRuns.length && j < newRuns.length) {
+    const a = oldRuns[i]!, b = newRuns[j]!;
+    const end = Math.min(a.offset + a.node.nodeSize, b.offset + b.node.nodeSize);
+    const from = contentStart + offset, to = contentStart + end;
+    for (const mark of a.node.marks) if (!mark.isInSet(b.node.marks)) tr.removeMark(from, to, mark);
+    for (const mark of b.node.marks) if (!mark.isInSet(a.node.marks)) tr.addMark(from, to, mark);
+    offset = end;
+    if (end === a.offset + a.node.nodeSize) i++;
+    if (end === b.offset + b.node.nodeSize) j++;
+  }
+  return true;
+}
+
 function replaceContentDifference(tr: Transaction, before: Node, after: Node, contentStart: number): void {
+  if (reconcileInlineMarks(tr, before, after, contentStart)) return;
   const start = before.content.findDiffStart(after.content);
   const end = start === null ? null : before.content.findDiffEnd(after.content);
   if (start === null || !end) return;
