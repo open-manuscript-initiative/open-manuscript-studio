@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
+import { isVolumeLocalFormattingControl, blocksVolumePreviewKey, createVolumeHighlight, eligibleVolumePreviewViews, VOLUME_HIGHLIGHT_NAME } from '../src/editor/volumeSelectionPreview';
 
 test('highlight replaces its own ranges and clears on invalid input', () => {
   const registry = new Map<string, unknown>();
@@ -46,4 +46,15 @@ test('read-only volume preview blocks native mutation keys but preserves navigat
   for (const value of ['Escape', 'ArrowLeft', 'PageDown', 'Shift']) assert.equal(blocksVolumePreviewKey(key(value)), false);
   assert.equal(blocksVolumePreviewKey(key('c', true)), false);
   assert.equal(blocksVolumePreviewKey({ ...key('Process'), isComposing: true }), true);
+});
+
+test('local formatting control detection covers header, publication and floating toolbars', () => {
+  const target = (matches: boolean) => ({ closest(selector: string) {
+    assert.equal(selector, '[data-editor-formatting-controls], .omi-rich-text-toolbar');
+    return matches ? {} : null;
+  } }) as unknown as EventTarget;
+  assert.equal(isVolumeLocalFormattingControl(target(true)), true);
+  assert.equal(isVolumeLocalFormattingControl(target(false)), false);
+  assert.equal(isVolumeLocalFormattingControl(new EventTarget()), false);
+  assert.equal(isVolumeLocalFormattingControl(null), false);
 });
