@@ -23,7 +23,7 @@ async function withServer(configure, run) {
     await run('http://127.0.0.1:' + server.address().port + '/collaboration/ws');
   } finally {
     for (const socket of sockets) socket.destroy();
-    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => { server.close(resolve); });
   }
 }
 
