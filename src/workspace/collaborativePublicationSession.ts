@@ -1,3 +1,5 @@
+import { createPublicationLayoutJobs } from './collaborativePublicationLayoutJobs';
+import type { CollaborativeLayoutInputs } from './collaborativePublicationLayout';
 import { createPublicationConflictReview } from './collaborativePublicationConflict';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 import { createPublicationRevisionGuard, type PublicationLoadedBaseline, type PublicationRevisionAuthority } from './collaborativePublicationRevision';
@@ -36,6 +38,7 @@ export function createCollaborativePublicationSession(options: PublicationSessio
   const layout = createCollaborativeLayoutCoordinator(binding, current, baseline, readEnvironment);
   const history = createCollaborativePublicationUndo(binding, current);
   if (!history) { guard.invalidate(); return null; }
+  const jobDisposers = new Set<() => void>();
   const ready = () => current(binding) && layout.prepare() !== null;
   const mutate = (operation: () => boolean): boolean => ready() && operation();
   return {
@@ -45,6 +48,13 @@ export function createCollaborativePublicationSession(options: PublicationSessio
       return layout.prepare() ? 'ready' : 'invalid-layout';
     },
     prepareLayout: layout.prepare,
+    createLayoutJobs<T>(render: (inputs: CollaborativeLayoutInputs, signal: AbortSignal) => Promise<T>) {
+      if (!current(binding)) return null;
+      const jobs = createPublicationLayoutJobs(binding.document, layout.prepare, render);
+      const dispose = () => { jobs.dispose(); jobDisposers.delete(dispose); };
+      jobDisposers.add(dispose);
+      return { ...jobs, dispose };
+    },
     prepareConflictReview: createPublicationConflictReview(binding, current, pages).prepare,
     setStyle(...args: Parameters<typeof styles.set>): boolean { return mutate(() => styles.set(...args)); },
     setCell(...args: Parameters<typeof tables.set>): boolean { return mutate(() => tables.set(...args)); },
@@ -60,6 +70,7 @@ export function createCollaborativePublicationSession(options: PublicationSessio
       if (disposed) return;
       disposed = true;
       guard.invalidate();
+      for (const dispose of jobDisposers) dispose();
       history.dispose();
     },
   };
