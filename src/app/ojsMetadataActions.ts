@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import type { OmpMetadataSnapshot } from '../../server/src/contracts/ompMetadataContract';
 import { importOjsMetadata } from '../model/ojsMetadataReconciliation';
 import { extractManuscriptState } from '../model/versioning';
@@ -17,6 +18,7 @@ export function applyOjsMetadataImport(
 ): void {
   let changed = false;
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     if (state.manuscript !== expected)
       throw new Error(
         'The OMI manuscript changed. Compare the metadata again.',

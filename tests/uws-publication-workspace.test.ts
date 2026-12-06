@@ -96,3 +96,26 @@ test('experimental acceptance control is explicitly invoked and guarded against 
   assert.match(authoring, /onClick=\{\(\) => void acceptSynchronizedText\(\)\}/);
   assert.match(authoring, /structure\.kind === 'volume' && !collaborationSession\?\.explicitAcceptance/);
 });
+
+test('explicit acceptance mutation leases isolate manuscript identities and release independently', async () => {
+  const { registerExplicitAcceptanceOwner, isExplicitAcceptanceMutationBlocked } = await import('../src/editor/publicationEditorActivity');
+  const first = registerExplicitAcceptanceOwner('lease-test-a');
+  const second = registerExplicitAcceptanceOwner('lease-test-a');
+  try {
+    assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-a'), true);
+    assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-b'), false);
+    first();
+    first();
+    assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-a'), true);
+  } finally { first(); second(); }
+  assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-a'), false);
+});
+
+test('semantic action callbacks check the explicit acceptance lease before mutation', () => {
+  for (const name of ['noteActions', 'noteRichTextActions', 'noteCitationActions', 'crossReferenceActions', 'visualBlockActions', 'keywordActions', 'ojsMetadataActions', 'sectionActions']) {
+    const source = readFileSync(new URL('../src/app/' + name + '.ts', import.meta.url), 'utf8');
+    const callbacks = source.split('useStudioStore.setState((state) => {').slice(1);
+    assert.ok(callbacks.length > 0, name);
+    for (const callback of callbacks) assert.match(callback, /^\s*if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/, name);
+  }
+});

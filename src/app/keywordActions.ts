@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { getExternalIdentifierValue } from '../model/identity';
 import { normalizeKeywords } from '../model/keywords';
@@ -17,6 +18,7 @@ export function stageKeywordChange(keywords: string[]): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     if (
       JSON.stringify(state.manuscript.keywords) ===
       JSON.stringify(normalizedKeywords)
