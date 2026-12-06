@@ -1,7 +1,8 @@
+import { PUBLICATION_OVERLAY_ROOTS } from './collaborativePublicationSchema';
 import { validatePublicationPageStyles, type PublicationPageStyle, type PublicationPageStyleCollection } from '../model/publicationPageStyles';
 import type { CollaborativePublicationBinding } from './collaborativePublicationContract';
 
-const rootName = 'omi:publication-page-properties:v1';
+const rootName = PUBLICATION_OVERLAY_ROOTS.pages;
 type Scalar = string | number | boolean;
 const properties = ['width', 'height', 'gutter', 'bleed', 'marginTop', 'marginBottom',
   'marginInner', 'marginOuter', 'mirroredMargins', 'facingPages', 'cropMarks',
