@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { getExternalIdentifierValue } from '../model/identity';
 import {
@@ -46,6 +47,7 @@ export function stageCreateNote(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     if (state.manuscript.annotations.some((item) => item.id === input.id)) {
       return state;
     }
@@ -111,6 +113,7 @@ export function stageUpdateNote(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.annotations.find(
       (annotation) =>
         annotation.id === noteId && isNoteAnnotation(annotation),
@@ -193,6 +196,7 @@ export function stageRemoveNote(noteId: string): boolean {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.annotations.find(
       (annotation) =>
         annotation.id === noteId && isNoteAnnotation(annotation),
@@ -254,6 +258,7 @@ export function reconcileNotesAfterBlockEdit(): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     // The store already holds immutable sections from the editor projection.
     // Reusing them avoids cloning the complete manuscript before checking
     // whether a note anchor actually changed.
