@@ -174,3 +174,8 @@ Architecture decisions:
 - Keep desktop collaborative editable DTP blocked until the adapter, server authorization, undo and integration gates are implemented and tested. Read-only presentation and existing local DTP behavior remain unchanged.
 
 Next: define a transaction boundary that checks live evidence and stale state, delegates to the existing owner, and rejects unsupported mutation domains. Browser lifecycle, server integration and cross-client DTP tests remain future work. CI evidence for this contract is pending.
+
+
+## UWS-22/4b collaborative publication transaction boundary
+
+The prototype command router prepares a single-use token against the existing collaboration text owner and its exact EditorState. Dispatch requires current registry evidence, the same owner object, matching tab/manuscript/Y.Doc identity and unchanged editor state. Only the text domain is delegated; granular style, cell, frame and coordinated page topology operations require separate typed adapters. Derived layout and revision-bound output are not mutation targets. Unsupported domain attempts do not consume the text token; an attempted text dispatch consumes it even when rejected. The router introduces no independent store, history or Yjs owner. Tests use an existing editor-port fixture and exercise stale state, owner replacement, revocation, release and replay. This is not a semantic validator of arbitrary ProseMirror transactions, a server authorization grant or a mounted DTP adapter. Editable collaborative DTP remains disabled. CI evidence is pending.
