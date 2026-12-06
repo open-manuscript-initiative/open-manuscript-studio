@@ -52,3 +52,23 @@ export function registerCollaborativeAuthoring(): () => void {
 export function useCollaborativeAuthoringActive(): boolean {
   return useCollaborativeActivity(state => state.owners.size > 0);
 }
+
+
+// Local command coordination only; server authorization remains independent.
+const explicitAcceptanceOwners = new Map<string, Set<symbol>>();
+
+export function registerExplicitAcceptanceOwner(manuscriptId: string): () => void {
+  const owner = Symbol('explicit-acceptance');
+  const owners = explicitAcceptanceOwners.get(manuscriptId) ?? new Set<symbol>();
+  owners.add(owner);
+  explicitAcceptanceOwners.set(manuscriptId, owners);
+  return () => {
+    const current = explicitAcceptanceOwners.get(manuscriptId);
+    if (!current?.delete(owner)) return;
+    if (!current.size) explicitAcceptanceOwners.delete(manuscriptId);
+  };
+}
+
+export function isExplicitAcceptanceMutationBlocked(manuscriptId: string): boolean {
+  return Boolean(explicitAcceptanceOwners.get(manuscriptId)?.size);
+}

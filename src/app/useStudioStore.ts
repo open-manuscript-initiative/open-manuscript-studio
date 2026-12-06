@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { applyContributorDraft, type ContributorDraft } from '../model/contributorDraft';
 import { workingSession, type DocumentWorkingSession } from '../services/documentSessionManager';
 import { clearDocumentClosedState } from './documentCloseState';
@@ -146,6 +147,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   setTitle: (title) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       if (state.manuscript.title === title) {
         return state;
       }
@@ -170,6 +172,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   setAbstract: (abstractText) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       if ((state.manuscript.abstract ?? '') === abstractText) {
         return state;
       }
@@ -214,6 +217,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   setTrackChanges: (enabled) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const current = normalizeProofingState(state.manuscript.proofing);
       if (current.trackChanges === enabled) return state;
       const proofing = setProofingTracking(state.manuscript.proofing, enabled);
@@ -232,19 +236,20 @@ export const useStudioStore = create<StudioState>((set) => ({
     }),
 
   acceptProofingChange: (changeId) =>
-    set((state) => decideTrackedChange(state, changeId, 'accepted')),
+    set((state) => isExplicitAcceptanceMutationBlocked(state.manuscript.id) ? state : decideTrackedChange(state, changeId, 'accepted')),
 
   rejectProofingChange: (changeId) =>
-    set((state) => decideTrackedChange(state, changeId, 'rejected')),
+    set((state) => isExplicitAcceptanceMutationBlocked(state.manuscript.id) ? state : decideTrackedChange(state, changeId, 'rejected')),
 
   acceptAllProofingChanges: () =>
-    set((state) => decideAllTrackedChanges(state, 'accepted')),
+    set((state) => isExplicitAcceptanceMutationBlocked(state.manuscript.id) ? state : decideAllTrackedChanges(state, 'accepted')),
 
   rejectAllProofingChanges: () =>
-    set((state) => decideAllTrackedChanges(state, 'rejected')),
+    set((state) => isExplicitAcceptanceMutationBlocked(state.manuscript.id) ? state : decideAllTrackedChanges(state, 'rejected')),
 
   addProofingComment: (body, visibility) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const selection = state.proofingSelection;
       if (!selection || !selection.text.trim() || !body.trim()) return state;
       const timestamp = new Date().toISOString();
@@ -277,6 +282,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   setProofingCommentResolved: (commentId, resolved) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const existing = state.manuscript.annotations.find(
         (annotation) => annotation.id === commentId && annotation.type === 'comment',
       );
@@ -305,6 +311,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   addPublicationCorrection: (kind, selection) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const blockLevel = kind === 'page-break-before'
         || kind === 'keep-together'
         || kind === 'keep-with-next';
@@ -348,6 +355,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   removePublicationCorrection: (correctionId) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const existing = (state.manuscript.publicationCorrections ?? []).find(
         (correction) => correction.id === correctionId,
       );
@@ -371,6 +379,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   setBlockParagraphStyle: (blockId, styleId) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const previousBlock = findBlock(
         state.manuscript.sections.flatMap((section) => section.blocks),
         blockId,
@@ -405,6 +414,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   clearParagraphStyleAssignments: (styleId) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const assignedBlocks = collectBlocks(
         state.manuscript.sections.flatMap((section) => section.blocks),
       ).filter((block) => block.paragraphStyleId === styleId);
@@ -430,6 +440,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   updateBlock: (blockId, content) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const previousBlock = findManuscriptBlock(state.manuscript.sections, blockId)?.block;
 
       if (!previousBlock || previousBlock.content === content) {
@@ -482,6 +493,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   addSection: () =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const section = {
         id: crypto.randomUUID(),
         title: `Section ${state.manuscript.sections.length + 1}`,
@@ -517,8 +529,10 @@ export const useStudioStore = create<StudioState>((set) => ({
     }),
 
   addContributor: (targetId) => {
+    if (isExplicitAcceptanceMutationBlocked(useStudioStore.getState().manuscript.id)) return '';
     const agentId = crypto.randomUUID();
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const timestamp = new Date().toISOString();
       const agent = createPersonAgent(
         {
@@ -574,6 +588,7 @@ export const useStudioStore = create<StudioState>((set) => ({
   },
 
   saveContributorDraft: (draft) => set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const { agents, contributions, events } = applyContributorDraft(state.manuscript, draft);
     if (!events.length) return state;
     return stageWorkingChange(state, { agents, contributions }, 'Saved contributor metadata', events);
@@ -581,6 +596,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   updateContributor: (agentId, input) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const previousAgent = state.manuscript.agents.find(
         (agent) => agent.id === agentId,
       );
@@ -618,6 +634,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   updateContribution: (contributionId, input) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const previousContribution = state.manuscript.contributions.find(
         (contribution) => contribution.id === contributionId,
       );
@@ -700,6 +717,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   removeContributor: (contributionId) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const removedContribution = state.manuscript.contributions.find(
         (contribution) => contribution.id === contributionId,
       );
@@ -757,6 +775,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   moveContributor: (contributionId, direction) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       const selected = state.manuscript.contributions.find(
         (contribution) => contribution.id === contributionId,
       );
@@ -876,6 +895,7 @@ export const useStudioStore = create<StudioState>((set) => ({
 
   revertRevision: (revisionId) =>
     set((state) => {
+      if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
       if (state.pendingChangeSet) {
         return state;
       }

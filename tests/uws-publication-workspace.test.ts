@@ -84,3 +84,38 @@ test('experimental explicit collaboration mode does not stage legacy editor or p
   assert.match(block, /if \(suspendedRef\.current \|\| collaboration\?\.explicitAcceptance\) return;/);
   assert.match(authoring, /if \(!currentUser \|\| collaborationSession\?\.explicitAcceptance \|\| !collaborationSession\?\.editable/);
 });
+
+test('experimental acceptance control is explicitly invoked and guarded against repeat and pending edits', () => {
+  const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  assert.match(authoring, /!session\?\.explicitAcceptance \|\| acceptanceInFlight\.current \|\| suspended/);
+  assert.match(authoring, /pendingChangeSet \|\| !session\.readAcceptanceEvidence\(\)/);
+  assert.match(authoring, /acceptanceInFlight\.current = true;[\s\S]*await acceptCurrentCollaborationContent\(session\.readAcceptanceEvidence, true, structure\.kind === 'study'\)/);
+  assert.match(authoring, /finally \{\s*acceptanceInFlight\.current = false/);
+  assert.match(authoring, /activeCollaborationScope\.current === session\.scope/);
+  assert.match(authoring, /disabled=\{acceptanceBusy \|\| pendingAcceptanceChanges\}/);
+  assert.match(authoring, /onClick=\{\(\) => void acceptSynchronizedText\(\)\}/);
+  assert.match(authoring, /structure\.kind === 'volume' && !collaborationSession\?\.explicitAcceptance/);
+});
+
+test('explicit acceptance mutation leases isolate manuscript identities and release independently', async () => {
+  const { registerExplicitAcceptanceOwner, isExplicitAcceptanceMutationBlocked } = await import('../src/editor/publicationEditorActivity');
+  const first = registerExplicitAcceptanceOwner('lease-test-a');
+  const second = registerExplicitAcceptanceOwner('lease-test-a');
+  try {
+    assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-a'), true);
+    assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-b'), false);
+    first();
+    first();
+    assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-a'), true);
+  } finally { first(); second(); }
+  assert.equal(isExplicitAcceptanceMutationBlocked('lease-test-a'), false);
+});
+
+test('semantic action callbacks check the explicit acceptance lease before mutation', () => {
+  for (const name of ['noteActions', 'noteRichTextActions', 'noteCitationActions', 'crossReferenceActions', 'visualBlockActions', 'keywordActions', 'ojsMetadataActions', 'sectionActions']) {
+    const source = readFileSync(new URL('../src/app/' + name + '.ts', import.meta.url), 'utf8');
+    const callbacks = source.split('useStudioStore.setState((state) => {').slice(1);
+    assert.ok(callbacks.length > 0, name);
+    for (const callback of callbacks) assert.match(callback, /^\s*if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/, name);
+  }
+});

@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import {
   collectCrossReferenceAnchors,
@@ -35,6 +36,7 @@ export function stageCreateCrossReference(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const existing = state.manuscript.crossReferences ?? [];
     if (existing.some((item) => item.id === crossReference.id)) {
       return state;
@@ -107,6 +109,7 @@ export function stageUpdateCrossReference(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const references = state.manuscript.crossReferences ?? [];
     const previous = references.find(
       (reference) => reference.id === crossReferenceId,
@@ -191,6 +194,7 @@ export function stageRemoveCrossReference(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const references = state.manuscript.crossReferences ?? [];
     const previous = references.find(
       (reference) => reference.id === crossReferenceId,
@@ -257,6 +261,7 @@ export function stageSetCrossReferenceNumbering(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous =
       state.manuscript.crossReferenceNumbering ?? 'document';
     if (previous === numbering) return state;
@@ -317,6 +322,7 @@ export function reconcileCrossReferencesAfterBlockEdit(): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const references = state.manuscript.crossReferences ?? [];
     if (references.length === 0) return state;
 

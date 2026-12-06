@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { isNoteAnnotation } from '../model/notes';
 import { extractManuscriptState } from '../model/versioning';
@@ -15,6 +16,7 @@ export function stageUpdateNoteRichText(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.annotations.find(
       (annotation) => annotation.id === noteId && isNoteAnnotation(annotation),
     );

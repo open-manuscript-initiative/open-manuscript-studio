@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { extractManuscriptState } from '../model/versioning';
 import { stagePendingChanges } from '../model/workingState';
@@ -15,6 +16,7 @@ export function stageAddNoteCitations(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.annotations.find(
       (annotation) => annotation.id === noteId && isNoteAnnotation(annotation),
     );
@@ -75,6 +77,7 @@ export function stageRemoveNoteCitation(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.annotations.find(
       (annotation) => annotation.id === noteId && isNoteAnnotation(annotation),
     );
