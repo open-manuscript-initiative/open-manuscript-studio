@@ -1567,3 +1567,65 @@ test('UWS-22/5e publication session routes all supported DTP edits through one r
     assert.equal(session.redo(), false);
   } finally { session?.dispose(); document.destroy(); }
 });
+
+
+test('UWS-22/5f reactive publication feedback caches snapshots and requires a new session after disconnect', async () => {
+  const { createPublicationFeedback } = await import('../src/workspace/collaborativePublicationFeedback');
+  const document = new Y.Doc();
+  let connection = { connected: true, synchronized: true, mayEdit: true, expiresAt: 2000 };
+  let clock = 1000;
+  let status: 'ready' | 'invalid-layout' | 'stale' | 'closed' = 'ready';
+  let undo = false, disposed = 0, unsubscribed = 0, notifications = 0;
+  let notify = () => {};
+  const feedback = createPublicationFeedback(document, {
+    status: () => status,
+    canUndo: () => undo,
+    canRedo: () => false,
+    dispose: () => { disposed++; status = 'closed'; },
+  }, () => connection, listener => {
+    notify = listener;
+    return () => { unsubscribed++; };
+  }, () => clock);
+  const unsubscribe = feedback.subscribe(() => { notifications++; });
+  try {
+    const initial = feedback.getSnapshot();
+    assert.deepEqual(initial, { state: 'editable', canEdit: true, canUndo: false, canRedo: false });
+    notify();
+    assert.equal(feedback.getSnapshot(), initial);
+    assert.equal(notifications, 0);
+    undo = true;
+    document.getMap('test').set('edit', 1);
+    assert.equal(feedback.getSnapshot().canUndo, true);
+    assert.equal(notifications, 1);
+    status = 'invalid-layout';
+    document.getMap('test').set('conflict', 1);
+    assert.deepEqual(feedback.getSnapshot(), { state: 'layout-blocked', canEdit: false, canUndo: true, canRedo: false });
+    status = 'ready';
+    notify();
+    connection = { ...connection, connected: false };
+    notify();
+    assert.equal(feedback.getSnapshot().state, 'connecting');
+    assert.equal(feedback.getSnapshot().canEdit, false);
+    assert.equal(disposed, 1);
+    connection = { ...connection, connected: true, synchronized: false };
+    notify();
+    assert.equal(feedback.getSnapshot().state, 'synchronizing');
+    connection = { ...connection, synchronized: true };
+    notify();
+    assert.equal(feedback.getSnapshot().state, 'revision-required');
+    connection = { ...connection, mayEdit: false };
+    notify();
+    assert.equal(feedback.getSnapshot().state, 'unauthorized');
+    connection = { ...connection, mayEdit: true };
+    clock = 2000;
+    notify();
+    assert.equal(feedback.getSnapshot().state, 'expired');
+    feedback.dispose();
+    assert.equal(feedback.getSnapshot().state, 'closed');
+    assert.equal(unsubscribed, 1);
+    const count = notifications;
+    document.getMap('test').set('late', 1);
+    notify();
+    assert.equal(notifications, count);
+  } finally { unsubscribe(); feedback.dispose(); document.destroy(); }
+});
