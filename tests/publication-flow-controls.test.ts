@@ -564,3 +564,48 @@ test('unreferenced note changes retain layout but table-row note changes invalid
   notes.heights.set('row-note', 20);
   assert.deepEqual(paginator.paginate(blocks, 100, 20, notes), first);
 });
+
+test('background pagination releases idle workers and lets active results finish before release', async () => {
+  const config = { style: clonePublicationStyleTemplate(), sections: [], scale: 1, pageGap: 20, topMargin: 20, usablePageHeight: 100, pageOverhead: 40 };
+  const engine = createPublicationPaginationEngine(config);
+  const ports: PublicationWorkerPort[] = [];
+  let terminated = 0;
+  let request: Extract<PublicationWorkerRequest, { kind: 'paginate' }> | undefined;
+  const client = createPublicationPaginationWorkerClient(config, () => {
+    const port: PublicationWorkerPort = {
+      onmessage: null, onerror: null, onmessageerror: null,
+      postMessage(message) { if (message.kind === 'paginate') request = message; },
+      terminate() { terminated++; },
+    };
+    ports.push(port);
+    return port;
+  });
+  const blocks = [{ top: 0, height: 30 }];
+  const notes = { heights: new Map<string, number>(), lineHeight: 5, separatorHeight: 5 };
+  const complete = () => {
+    const current = request!;
+    const result = engine(current.blocks, current.footnotes);
+    ports.at(-1)!.onmessage!({ data: { id: current.id, result } } as MessageEvent<PublicationWorkerResponse>);
+    return result;
+  };
+  const first = client.paginate(blocks, notes);
+  client.setBackgrounded(true);
+  assert.equal(terminated, 0);
+  assert.deepEqual(await Promise.all([first, complete()]), [engine(blocks, notes), engine(blocks, notes)]);
+  assert.equal(terminated, 1);
+  assert.equal(client.available, true);
+  const second = client.paginate(blocks, notes, 0);
+  client.setBackgrounded(false);
+  const expected = complete();
+  assert.deepEqual(await second, expected);
+  assert.equal(terminated, 1);
+  client.setBackgrounded(true);
+  assert.equal(terminated, 2);
+  client.setBackgrounded(false);
+  const third = client.paginate(blocks, notes);
+  const latest = complete();
+  assert.deepEqual(await third, latest);
+  assert.equal(ports.length, 3);
+  client.close();
+  assert.equal(terminated, 3);
+});

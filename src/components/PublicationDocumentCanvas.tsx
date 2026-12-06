@@ -629,11 +629,12 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     let measuredEditors = new Set<HTMLElement>();
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
-      if (content.ownerDocument.visibilityState !== 'hidden') return;
-      paginator.setBudget(0);
-      worker?.clearCache();
+      const hidden = content.ownerDocument.visibilityState === 'hidden';
+      worker?.setBackgrounded(hidden);
+      if (hidden) paginator.setBudget(0);
     };
     content.ownerDocument.addEventListener('visibilitychange', visibilityChanged);
+    visibilityChanged();
     const finish = () => {
       if (cancelled) return;
       delete content.dataset.publicationMeasuring;
