@@ -120,32 +120,6 @@ jobs:
         # not the hosted image's independently updated system Chrome.
         run: npx playwright install chromium
 
-      - name: Verify Office recovery transactions and process termination without retries
-        run: npm run test:office-recovery:e2e
-
-      - name: Verify contributor draft saving and compact form layout
-        run: npx playwright test e2e/contributor-draft.spec.ts e2e/desktop-form-layout.spec.ts --project=desktop-chromium --workers=1 --retries=0
-
-      - name: Verify publication and selection regressions without retries
-        run: npx playwright test e2e/menu-selection.spec.ts e2e/inactive-author-editor.spec.ts e2e/publication-front-matter-layout.spec.ts e2e/publication-cover-workspace.spec.ts e2e/print-production.spec.ts e2e/publication-editor.spec.ts e2e/publication-spreads.spec.ts e2e/publication-templates.spec.ts e2e/publication-flow-controls.spec.ts e2e/publication-frames.spec.ts e2e/publication-page-styles.spec.ts e2e/publication-page-navigation.spec.ts e2e/selection-toolbar-layout.spec.ts e2e/formatting-import-edit.spec.ts --project=desktop-chromium --workers=1 --retries=0
-
-      - name: Verify paragraph style and hyphenation regressions without retries
-        run: npx playwright test e2e/publication-paragraph-formatting.spec.ts --project=desktop-chromium --workers=1 --retries=0
-
-      - name: Run browser smoke tests
-        run: npm run test:e2e -- --grep-invert 'large volume cover transitions suspend the body editor and preserve its instance and edits$'
-
-      - name: Upload Playwright diagnostics
-        if: ${{ failure() && !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-diagnostics-${{ github.run_attempt }}
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
-          retention-days: 14
-
       - name: Install server dependencies
         working-directory: server
         run: npm ci
@@ -292,6 +266,124 @@ jobs:
           docker build --file deployment/Dockerfile.api --tag omi-studio-api:ci .
           docker build --file deployment/Dockerfile.web --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
 
+  browser-regressions:
+    name: Browser regressions (no retries)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run i18n:po:compile
+      - run: npx playwright install chromium
+
+      - name: Verify Office recovery transactions and process termination without retries
+        run: npm run test:office-recovery:e2e
+
+      - name: Verify contributor draft saving and compact form layout
+        run: npx playwright test e2e/contributor-draft.spec.ts e2e/desktop-form-layout.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Verify publication and selection regressions without retries
+        run: npx playwright test e2e/menu-selection.spec.ts e2e/inactive-author-editor.spec.ts e2e/publication-front-matter-layout.spec.ts e2e/publication-cover-workspace.spec.ts e2e/print-production.spec.ts e2e/publication-editor.spec.ts e2e/publication-spreads.spec.ts e2e/publication-templates.spec.ts e2e/publication-flow-controls.spec.ts e2e/publication-frames.spec.ts e2e/publication-page-styles.spec.ts e2e/publication-page-navigation.spec.ts e2e/selection-toolbar-layout.spec.ts e2e/formatting-import-edit.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Verify paragraph style and hyphenation regressions without retries
+        run: npx playwright test e2e/publication-paragraph-formatting.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Upload strict browser diagnostics
+        if: ${{ failure() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-diagnostics-strict-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-smoke:
+    name: Browser smoke (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run i18n:po:compile
+      - run: npx playwright install chromium
+
+      - name: Run browser smoke shard
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4 --workers=2 --reporter=list,blob --grep-invert 'large volume cover transitions suspend the body editor and preserve its instance and edits$'
+
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-blob-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: blob-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload shard diagnostics
+        if: ${{ failure() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-diagnostics-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  browser-report:
+    name: Browser smoke report
+    needs: [browser-smoke]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: playwright-blob-*
+          path: all-blob-reports
+          merge-multiple: false
+      - name: Collect latest available report per shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p merged-blobs
+          for shard in 1 2 3 4; do
+            directory="$(find all-blob-reports -mindepth 1 -maxdepth 1 -type d -name "playwright-blob-*-$shard" | sort -V | tail -n 1)"
+            test -n "$directory"
+            find "$directory" -type f -name '*.zip' -exec cp {} merged-blobs/ \;
+          done
+          test "$(find merged-blobs -maxdepth 1 -name '*.zip' | wc -l)" -eq 4
+      - name: Merge Playwright reports
+        run: npx playwright merge-reports --reporter html merged-blobs
+      - name: Upload merged HTML report
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ github.run_attempt }}
+          path: playwright-report/
+          retention-days: 14
+
   collaboration-demo:
     name: Collaboration demo checks
     runs-on: ubuntu-latest
@@ -327,7 +419,7 @@ jobs:
 
   deploy:
     name: Deploy to Production
-    needs: [build, collaboration-demo, integration-state-postgres]
+    needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
