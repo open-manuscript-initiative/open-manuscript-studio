@@ -49,7 +49,7 @@ import {
 import { buildSectionNumberMap } from '../model/sectionNumbering';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { createInitialCollaborationDocument } from '../editor/collaborationDocument';
-import { registerCollaborativeAuthoring } from '../editor/publicationEditorActivity';
+import { registerCollaborativeAuthoring, registerExplicitAcceptanceOwner } from '../editor/publicationEditorActivity';
 import { CollaborationChat } from './CollaborationChat';
 import {
   createCollaborationDocument,
@@ -415,6 +415,9 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [sessionSnapshot, setCollaborationSession] = useState<CollaborationSession | null>(null);
   const collaborationSession = sessionSnapshot?.scope === collaborationScope ? sessionSnapshot : null;
   const collaborationPending = Boolean(collaborationEnabled && currentUser && (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'local') && !collaborationSession);
+  useLayoutEffect(() => collaborationSession?.explicitAcceptance
+    ? registerExplicitAcceptanceOwner(manuscript.id) : undefined,
+    [collaborationSession?.explicitAcceptance, manuscript.id]);
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
   const [collaborationStatus, setCollaborationStatus] = useState('');
