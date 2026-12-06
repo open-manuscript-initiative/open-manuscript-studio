@@ -79,6 +79,7 @@ import { CurrentStudyNotesFooter } from './CurrentStudyNotesFooter';
 interface CollaborationSession {
   document: Y.Doc;
   scope: string;
+  explicitAcceptance: boolean;
   readAcceptanceEvidence: () => Omit<CollaborationAcceptanceContext, 'manuscript' | 'pendingChangeSet'> | null;
   editable: boolean;
   provider: HocuspocusProvider;
@@ -149,6 +150,7 @@ function StudyEditor({
 
   const [projectionCache] = useState(() => createTextProjectionCache<JSONContent>());
   const updateDocument = useCallback((_documentId: string, content: string, snapshot?: JSONContent) => {
+    if (collaboration?.explicitAcceptance) return;
     let parsed: JSONContent;
     try {
       parsed = snapshot ?? JSON.parse(content) as JSONContent;
@@ -187,7 +189,7 @@ function StudyEditor({
           study.rootSectionId,
           projectedStudy,
         ));
-  }, [documentWide, study.rootSectionId, projectionCache, manuscriptId, collaborationPending]);
+  }, [documentWide, study.rootSectionId, projectionCache, manuscriptId, collaborationPending, collaboration]);
 
   const handleProofingSelection = useCallback(
     (selection: ProofingSelection | null) =>
@@ -232,6 +234,7 @@ function StudyEditor({
         proofingMode="editor"
         onProofingSelection={handleProofingSelection}
         collaboration={collaboration ? {
+          explicitAcceptance: collaboration.explicitAcceptance,
           fragment: collaboration.document.getXmlFragment(study.rootSectionId),
           provider: collaboration.provider,
           user: collaboration.user,
@@ -496,7 +499,12 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
             if (state) setCollaborationSession({ ...owned });
           },
         });
-        owned = { document, provider, scope, editable: member.role !== 'VIEWER',
+        // Keep the new path opt-in and read-only until its acceptance UI and
+        // semantic editing commands are coordinated. Existing sessions retain
+        // their legacy behavior; never silently strand edits in a hidden CRDT.
+        let explicitAcceptance = false;
+        try { explicitAcceptance = window.sessionStorage.getItem('omi.experimental.explicitCollaborationAcceptance') === 'true'; } catch { /* local storage unavailable */ }
+        owned = { document, provider, scope, explicitAcceptance, editable: !explicitAcceptance && member.role !== 'VIEWER',
           readAcceptanceEvidence: () => current() && latestTicket.documentId === manuscript.id
             ? readCollaborationAcceptanceEvidence({ accountId: currentUser.id, tabId: collaborationTabId,
                 manuscriptId: manuscript.id, document, synchronized: provider.synced, authenticated,
@@ -519,7 +527,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   }, [collaborationEnabled, collaborationRefresh, currentUser, manuscript.id, collaborationScope, collaborationTabId]);
 
   useEffect(() => {
-    if (!currentUser || !collaborationSession?.editable || collaborationProbe?.scope !== collaborationScope || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
+    if (!currentUser || collaborationSession?.explicitAcceptance || !collaborationSession?.editable || collaborationProbe?.scope !== collaborationScope || !collaborationAccess?.members.some((member) => member.userId === currentUser.id)) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {

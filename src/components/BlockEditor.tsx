@@ -137,6 +137,7 @@ interface BlockEditorProps {
   onProofingSelection?: (selection: ProofingSelection | null) => void;
   reportProofingSelectionOnlyWhenFocused?: boolean;
   collaboration?: {
+    explicitAcceptance?: boolean;
     fragment: Y.XmlFragment;
     provider: HocuspocusProvider;
     user: { name: string; color: string };
@@ -557,7 +558,7 @@ function BlockEditorComponent({
       },
     },
     onUpdate: ({ editor: currentEditor, transaction, appendedTransactions }) => {
-      if (suspendedRef.current) return;
+      if (suspendedRef.current || collaboration?.explicitAcceptance) return;
       const snapshot = continuous ? snapshotCache.current.snapshot(currentEditor.state.doc) : undefined;
       const serializedContent = snapshot?.serialized ?? JSON.stringify(currentEditor.getJSON());
       recentLocalContentRef.current.record(serializedContent);

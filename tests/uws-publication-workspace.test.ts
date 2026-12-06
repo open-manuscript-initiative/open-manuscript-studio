@@ -73,3 +73,14 @@ test('authoring and publication use the same explicit non-membership evidence', 
   assert.match(authoring, /sectionsShareIdentity\(currentStudy\.sections, projectedStudy\)/);
   assert.match(authoring, /shareDocumentSurface=\{\(documentWide \|\| shareStudySurface\) && !collaboration && !collaborationPending\}/);
 });
+
+test('experimental explicit collaboration mode does not stage legacy editor or package writes', () => {
+  const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  const block = readFileSync(new URL('../src/components/BlockEditor.tsx', import.meta.url), 'utf8');
+  assert.match(authoring, /omi\.experimental\.explicitCollaborationAcceptance/);
+  assert.match(authoring, /editable: !explicitAcceptance && member\.role !== 'VIEWER'/);
+  assert.match(authoring, /if \(collaboration\?\.explicitAcceptance\) return;/);
+  assert.match(authoring, /explicitAcceptance: collaboration\.explicitAcceptance/);
+  assert.match(block, /if \(suspendedRef\.current \|\| collaboration\?\.explicitAcceptance\) return;/);
+  assert.match(authoring, /if \(!currentUser \|\| collaborationSession\?\.explicitAcceptance \|\| !collaborationSession\?\.editable/);
+});
