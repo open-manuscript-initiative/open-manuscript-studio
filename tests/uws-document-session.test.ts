@@ -817,3 +817,52 @@ test('collaborative DTP ownership contract keeps layout derived and refuses stal
     assert.equal(registry.release(next), true);
   } finally { doc.destroy(); other.destroy(); }
 });
+
+
+test('collaborative publication commands delegate once to the existing owner and reject stale state', async () => {
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const { createCollaborativePublicationTransactions } = await import('../src/workspace/collaborativePublicationTransactions');
+  const doc = new Y.Doc(), other = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  const initial = { ...liveIdentity, document: doc, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  let live: import('../src/editor/collaborationSessionEvidence').CollaborationLiveSession = initial;
+  const registry = createCollaborativePublicationRegistry(() => liveIdentity, () => live, () => 1000);
+  const binding = registry.attach();
+  assert.ok(binding);
+  const harness = editorHarness({ historyOwner: 'collaboration' });
+  const owner = { ...harness.port, historyOwner: 'collaboration' as const, document: doc };
+  let currentOwner: typeof owner | null = owner;
+  const commands = createCollaborativePublicationTransactions(registry.isCurrent, () => currentOwner);
+  try {
+    const prepared = commands.prepare(binding);
+    assert.ok(prepared);
+    const transaction = prepared.state.tr.insertText('New ', 1);
+    for (const domain of ['table-cell', 'style-property', 'frame-property', 'page-topology', 'layout', 'output'] as const) {
+      assert.equal(commands.dispatch(prepared, domain, transaction), 'unsupported-domain');
+    }
+    assert.equal(harness.writes(), 0);
+    assert.equal(commands.dispatch(prepared, 'text', transaction), 'dispatched');
+    assert.equal(harness.writes(), 1);
+    assert.equal(commands.dispatch(prepared, 'text', transaction), 'stale-binding');
+    assert.equal(harness.writes(), 1);
+
+    const stale = commands.prepare(binding)!;
+    owner.dispatch(stale.state.tr.insertText('Remote ', 1));
+    assert.equal(commands.dispatch(stale, 'text', stale.state.tr.insertText('Old ', 1)), 'stale-state');
+    const replaced = commands.prepare(binding)!;
+    currentOwner = { ...owner };
+    assert.equal(commands.dispatch(replaced, 'text', replaced.state.tr.insertText('Wrong ', 1)), 'wrong-owner');
+    currentOwner = { ...owner, document: other };
+    assert.equal(commands.prepare(binding), null);
+    currentOwner = owner;
+    const revoked = commands.prepare(binding)!;
+    live = { ...initial, role: 'VIEWER' };
+    assert.equal(commands.dispatch(revoked, 'text', revoked.state.tr.insertText('Denied ', 1)), 'stale-binding');
+    assert.equal(commands.prepare(binding), null);
+    live = initial;
+    const released = commands.prepare(binding)!;
+    assert.equal(registry.release(binding), true);
+    assert.equal(commands.dispatch(released, 'text', released.state.tr.insertText('Released ', 1)), 'stale-binding');
+    assert.equal(harness.writes(), 2);
+  } finally { registry.release(binding); doc.destroy(); other.destroy(); }
+});
