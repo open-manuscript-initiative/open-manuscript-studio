@@ -369,3 +369,24 @@ test('opening a continuous document warms bounded projections without synthetic 
   assert.equal(cache.warmSlice(doc), undefined);
   assert.equal(pool.size, 0);
 });
+
+test('derived cache accounting stays exact across replacement, eviction and reset', () => {
+  const pool = new DerivedMemoryPool();
+  const cache = createDerivedCache<object, string>(value => value.length * 256, pool);
+  const a = {}, b = {};
+  pool.setBudget(1024);
+  cache.set(a, 'aa');
+  cache.set(a, 'a');
+  cache.set(b, 'bb');
+  assert.equal(pool.estimatedBytes, 768);
+  assert.equal(pool.size, 2);
+  pool.setBudget(512);
+  assert.equal(cache.get(a), undefined);
+  assert.equal(cache.get(b), 'bb');
+  assert.equal(pool.estimatedBytes, 512);
+  pool.clear();
+  cache.set(a, 'a');
+  assert.equal(pool.estimatedBytes, 256);
+  assert.equal(pool.size, 1);
+  assert.equal(cache.get(a), 'a');
+});

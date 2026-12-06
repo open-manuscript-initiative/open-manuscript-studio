@@ -176,11 +176,20 @@ function sameComplexBlock(left: PublicationFlowBlock, right: PublicationFlowBloc
     && sameOrdered(left.insertedPagesAfter, right.insertedPagesAfter, (a, b) => a.id === b.id && a.styleId === b.styleId);
 }
 
-function sameFootnoteGeometry(left: PublicationFootnotes | undefined, right: PublicationFootnotes | undefined): boolean {
+/** Only referenced notes participate in page reservation. Unreferenced
+ * annotations may change independently without invalidating the layout. */
+function sameReferencedFootnoteGeometry(left: PublicationFootnotes | undefined, right: PublicationFootnotes | undefined,
+  blocks: readonly PublicationFlowBlock[]): boolean {
+  if (!sameNotePolicy(left, right)) return false;
   if (!left || !right) return left === right;
-  return left.lineHeight === right.lineHeight && left.separatorHeight === right.separatorHeight
-    && left.allowPageContinuation === right.allowPageContinuation && left.heights.size === right.heights.size
-    && [...left.heights].every(([id, height]) => right.heights.get(id) === height);
+  const checked = new Set<string>();
+  const equal = (id: string) => {
+    if (checked.has(id)) return true;
+    checked.add(id);
+    return left.heights.has(id) === right.heights.has(id) && left.heights.get(id) === right.heights.get(id);
+  };
+  return blocks.every(block => (block.noteIds ?? []).every(equal)
+    && (block.lines ?? []).every(line => (line.noteIds ?? []).every(equal)));
 }
 
 interface ComplexPaginationCheckpoint {
@@ -331,11 +340,12 @@ export function createIncrementalPublicationPaginator() {
   let previous: FixedLayoutSnapshot | undefined;
   let complex: ComplexLayoutSnapshot | undefined;
   let budgetBytes = 16 * 1024 * 1024;
-  const clear = () => { previous = undefined; complex = undefined; };
+  let retainedBytes = 0;
+  const clear = () => { previous = undefined; complex = undefined; retainedBytes = 0; };
   return {
     setBudget(bytes: number) {
       const next = Number.isFinite(bytes) ? Math.max(0, Math.floor(bytes)) : 0;
-      if (next < budgetBytes) clear();
+      if (next === 0 || retainedBytes > next) clear();
       budgetBytes = next;
     },
     paginate(
@@ -356,8 +366,8 @@ export function createIncrementalPublicationPaginator() {
         const canCache = !pageMetrics || !!preparedMetrics;
         if (canCache && complex && complex.geometryKey === (pageMetrics ? preparedMetrics?.key : undefined)
           && complex.bodyHeight === usablePageHeight && complex.pageOverhead === pageOverhead
-          && sameFootnoteGeometry(complex.footnotes, footnotes)
-          && sameOrdered(complex.blocks, blocks, sameComplexBlock)) {
+          && sameOrdered(complex.blocks, blocks, sameComplexBlock)
+          && sameReferencedFootnoteGeometry(complex.footnotes, footnotes, blocks)) {
           if (complex.metricsState) preparedMetrics?.restore(complex.metricsState);
           return complex.layout;
         }
@@ -370,16 +380,20 @@ export function createIncrementalPublicationPaginator() {
         const metricsState = pageMetrics && canCache ? preparedMetrics?.snapshot() : undefined;
         const metricBytes = metricsState ? (metricsState.heights.length + metricsState.prefix.length + metricsState.cache.length) * 96
           + metricsState.insertionStyles.size * 128 : 0;
-        const fits = inputBytes + layoutBytes(layout) + metricBytes + (resume?.bytes ?? 0) <= budgetBytes;
+        const cost = inputBytes + layoutBytes(layout) + metricBytes + (resume?.bytes ?? 0);
+        const fits = cost <= budgetBytes;
         complex = canCache && fits ? { blocks, bodyHeight: usablePageHeight, pageOverhead,
           footnotes: footnotes ? { ...footnotes, heights: new Map(footnotes.heights) } : undefined,
           geometryKey: pageMetrics ? preparedMetrics?.key : undefined,
           metricsState, checkpoints: resume?.retain ?? [], layout } : undefined;
+        retainedBytes = complex ? cost : 0;
         return layout;
       }
-      complex = undefined;
+      if (complex) { complex = undefined; retainedBytes = 0; }
       return paginateFixedPublicationBlocks(blocks, usablePageHeight, pageOverhead, previous, (snapshot) => {
-        previous = inputBytes + layoutBytes(snapshot.layout) + snapshot.checkpoints.length * 64 <= budgetBytes ? snapshot : undefined;
+        const cost = inputBytes + layoutBytes(snapshot.layout) + snapshot.checkpoints.length * 64;
+        previous = cost <= budgetBytes ? snapshot : undefined;
+        retainedBytes = previous ? cost : 0;
       });
     },
     clear,
@@ -397,12 +411,17 @@ function paginateFixedPublicationBlocks(
   const chromeHeight = nonNegative(pageOverhead);
   let resume = 0;
   let suffixStart = blocks.length;
+  let previousSuffixStart = previous?.blocks.length ?? 0;
   if (previous && previous.bodyHeight === bodyHeight && previous.chromeHeight === chromeHeight) {
     while (resume < blocks.length && resume < previous.blocks.length
       && sameFixedBlock(blocks[resume]!, previous.blocks[resume]!)) resume += 1;
     if (resume === blocks.length && resume === previous.blocks.length) return previous.layout;
-    if (blocks.length === previous.blocks.length) {
-      while (suffixStart > resume && sameFixedBlock(blocks[suffixStart - 1]!, previous.blocks[suffixStart - 1]!)) suffixStart -= 1;
+    // Align unchanged tails independently of their block indexes. Insertion
+    // and deletion may preserve the measured geometry of later blocks.
+    while (suffixStart > resume && previousSuffixStart > resume
+      && sameFixedBlock(blocks[suffixStart - 1]!, previous.blocks[previousSuffixStart - 1]!)) {
+      suffixStart -= 1;
+      previousSuffixStart -= 1;
     }
     // The preceding block may keep with the changed block, even when its own
     // geometry is identical. Recompute it too, including append/delete cases.
@@ -419,12 +438,22 @@ function paginateFixedPublicationBlocks(
   for (let index = resume; index < blocks.length; index += 1) {
     // At an unchanged suffix, all the future inputs (including keep-with-next
     // lookahead) and the carried geometry must match exactly before reuse.
-    const stable = previous && index >= suffixStart && index > 0 ? previous.checkpoints[index - 1] : undefined;
+    const previousIndex = previousSuffixStart + index - suffixStart;
+    const stable = previous && index >= suffixStart && index > 0 && previousIndex > 0
+      ? previous.checkpoints[previousIndex - 1] : undefined;
     if (stable && stable.insertedSpace === insertedSpace && stable.insertedInlineHeight === insertedInlineHeight
-      && stable.lastOccupiedPage === lastOccupiedPage && stable.flowBreakCount === flowBreaks.length) {
-      for (let i = index; i < previous!.layout.placements.length; i++) placements.push(previous!.layout.placements[i]!);
-      for (let i = stable.flowBreakCount; i < previous!.layout.flowBreaks.length; i++) flowBreaks.push(previous!.layout.flowBreaks[i]!);
-      for (let i = index; i < previous!.checkpoints.length; i++) checkpoints.push(previous!.checkpoints[i]!);
+      && stable.lastOccupiedPage === lastOccupiedPage) {
+      const indexShift = index - previousIndex;
+      const breakCountShift = flowBreaks.length - stable.flowBreakCount;
+      for (let i = previousIndex; i < previous!.layout.placements.length; i++) placements.push(previous!.layout.placements[i]!);
+      for (let i = stable.flowBreakCount; i < previous!.layout.flowBreaks.length; i++) {
+        const point = previous!.layout.flowBreaks[i]!;
+        flowBreaks.push(indexShift ? { ...point, blockIndex: point.blockIndex + indexShift } : point);
+      }
+      for (let i = previousIndex; i < previous!.checkpoints.length; i++) {
+        const saved = previous!.checkpoints[i]!;
+        checkpoints.push(breakCountShift ? { ...saved, flowBreakCount: saved.flowBreakCount + breakCountShift } : saved);
+      }
       lastOccupiedPage = previous!.checkpoints.at(-1)!.lastOccupiedPage;
       break;
     }
@@ -724,11 +753,28 @@ export function measurePublicationSpacers(elements: Iterable<{ getBoundingClient
     return { top, height };
   });
   const totalHeight = rects.reduce((sum, rect) => sum + rect.height, 0);
+  // Typical table rows and text spacers are in vertical DOM order. Use
+  // prefix sums only in that case, preserving the original summation order
+  // and floating-point results. Non-monotonic layouts retain the scan.
+  const ordered = rects.every((rect, index) => Number.isFinite(rect.top)
+    && Number.isFinite(rect.height) && (index === 0 || rect.top >= rects[index - 1]!.top));
+  const prefix = ordered && rects.length >= 8 ? [0] : undefined;
+  if (prefix) for (const rect of rects) prefix.push(prefix.at(-1)! + rect.height);
   return {
     totalHeight,
     heightBefore(top: number): number {
+      const threshold = top - 0.5;
+      if (prefix) {
+        let low = 0, high = rects.length;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (rects[middle]!.top < threshold) low = middle + 1;
+          else high = middle;
+        }
+        return prefix[low]!;
+      }
       let height = 0;
-      for (const rect of rects) if (rect.top < top - 0.5) height += rect.height;
+      for (const rect of rects) if (rect.top < threshold) height += rect.height;
       return height;
     },
   };

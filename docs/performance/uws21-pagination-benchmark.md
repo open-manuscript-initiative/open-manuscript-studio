@@ -1,0 +1,11 @@
+# UWS-21 numeric pagination benchmark
+
+Run `npm run benchmark:pagination` (default 300, 2000 and 10000 blocks) or `npm run benchmark:pagination -- 300 2000`. Use Node 24 and the same machine for comparisons. Each size runs fixed and footnote layouts, seven repetitions, cold cache, identical input, late line-offset edit and full recomputation. Every result must equal the independent cold layout. Cache hits are actual object identity matches; large fixtures may exceed the default cache budget. Report median and nearest-rank p95, sampled heap/RSS deltas, page count and runtime environment. GC is requested before each sample, not timed. These are not peak memory or end-to-end browser latency measurements. Do not treat hardware-dependent durations as CI thresholds. Compare against a separately measured baseline on the same host. Browser performance validation remains separate.
+
+## Browser evidence
+
+Run `npx playwright test e2e/publication-workspace-performance.spec.ts --project=desktop-chromium --workers=1`. The existing 300-block real editor regression attaches `workspace-browser-performance.json` to the Playwright report. Samples at initial ready, fixed-scale quiet baseline, scroll completion and final state include mounted editor/guide counts, DOM size, optional Chromium heap estimates and cumulative long-task count/total/maximum. Unsupported APIs report null. Elapsed time includes Playwright automation and polling; heap samples are not peak memory, and long tasks do not measure keypress-to-paint latency. Existing correctness and no-repagination assertions remain mandatory. Compare the same browser, viewport, build and host; no hardware-dependent threshold.
+
+## CI evidence
+
+The parallel `Pagination performance evidence` job runs the default six numeric scenarios, requires their equivalence assertions to pass, writes the median table to the Actions job summary, and retains the complete JSON for 30 days. It does not impose a speed or heap threshold. Production deployment requires this job in addition to the existing gates. Browser evidence is already attached to the existing smoke blob report and merged HTML report, so no additional browser run is required. Compare artifacts from equivalent hosts and builds. CI evidence is not a measured improvement against the pre-UWS baseline until that baseline has been collected.

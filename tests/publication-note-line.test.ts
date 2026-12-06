@@ -75,3 +75,23 @@ test('one synchronous spacer snapshot shares exact geometry across line, table a
     }
   }
 });
+
+test('ordered spacer prefix lookup preserves exact row geometry and strict fractional boundaries', () => {
+  const rects = Array.from({ length: 2048 }, (_, i) => ({
+    top: Math.floor(i / 2) * 17.125,
+    height: (i % 7) * 0.1,
+  }));
+  let reads = 0;
+  const snapshot = measurePublicationSpacers(rects.map(rect => ({
+    getBoundingClientRect() { reads++; return rect; },
+  })));
+  const scan = (top: number) => rects.filter(rect => rect.top < top - 0.5).reduce((sum, rect) => sum + rect.height, 0);
+  for (const rect of rects) {
+    for (const delta of [0, 0.5, 0.50001]) {
+      assert.equal(snapshot.heightBefore(rect.top + delta), scan(rect.top + delta));
+    }
+  }
+  for (const top of [NaN, -Infinity, Infinity]) assert.equal(snapshot.heightBefore(top), scan(top));
+  assert.equal(reads, rects.length);
+  assert.equal(snapshot.totalHeight, scan(Infinity));
+});

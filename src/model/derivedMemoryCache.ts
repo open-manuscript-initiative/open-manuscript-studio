@@ -13,10 +13,13 @@ export function cacheBudgetMiB(ramGiB: number | undefined, mobile: boolean, mode
   return Math.min(preferred, Math.floor(availableMiB / 16));
 }
 type Entry = { id: number; value: unknown };
-type Ticket = { key: WeakRef<object>; slot: symbol; bytes: number };
+type Ticket = { key: WeakRef<object>; slot: symbol; bytes: number; token: object };
 export class DerivedMemoryPool {
   private entries = new WeakMap<object, Map<symbol, Entry>>();
   private tickets = new Map<number, Ticket>();
+  // Finalization is opportunistic; budget enforcement remains synchronous.
+  private readonly finalized = typeof FinalizationRegistry === 'undefined' ? undefined
+    : new FinalizationRegistry<number>(id => this.evict(id));
   private nextId = 0;
   private used = 0;
   private limit = 64 * MIB;
@@ -33,6 +36,7 @@ export class DerivedMemoryPool {
   }
   clear(): void {
     this.entries = new WeakMap();
+    for (const ticket of this.tickets.values()) this.finalized?.unregister(ticket.token);
     this.tickets.clear();
     this.used = 0;
     this.hitCount = 0;
@@ -47,6 +51,7 @@ export class DerivedMemoryPool {
       if (slots?.get(ticket.slot)?.id === id) slots.delete(ticket.slot);
       if (slots?.size === 0) this.entries.delete(key);
     }
+    this.finalized?.unregister(ticket.token);
     this.tickets.delete(id);
     this.used -= ticket.bytes;
   }
@@ -80,7 +85,9 @@ export class DerivedMemoryPool {
     const slots = this.entries.get(key) ?? new Map<symbol, Entry>();
     slots.set(slot, { id, value });
     this.entries.set(key, slots);
-    this.tickets.set(id, { key: new WeakRef(key), slot, bytes });
+    const token = {};
+    this.tickets.set(id, { key: new WeakRef(key), slot, bytes, token });
+    this.finalized?.register(key, id, token);
     this.used += bytes;
   }
 }

@@ -192,8 +192,12 @@ test('thumbnail navigation keeps distant page buttons while deferring their SVG 
   const placeholder = await pages.last().locator('.publication-page-thumbnail-artwork').boundingBox();
   expect(placeholder).not.toBeNull();
   const buttonSize = await pages.last().boundingBox();
+  const firstArtwork = await pages.first().locator('svg').elementHandle();
   await pages.last().scrollIntoViewIfNeeded();
   await expect(pages.last()).toHaveAttribute('data-thumbnail-artwork', 'true');
+  // The first page remains in the priority set while distant artwork mounts.
+  expect(await firstArtwork!.evaluate(element => element.isConnected)).toBe(true);
+  await firstArtwork!.dispose();
   await expect(pages.last().locator('svg')).toHaveCount(1);
   const artwork = await pages.last().locator('.publication-page-thumbnail-artwork').boundingBox();
   const renderedButton = await pages.last().boundingBox();

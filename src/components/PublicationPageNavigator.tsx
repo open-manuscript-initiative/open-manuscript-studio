@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { publicationPageNavigationCopy } from '../i18n/publicationPageNavigation';
@@ -116,12 +116,7 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
             dragId.current = null;
             dragTargetId.current = null;
           }}>
-          {renderArtwork ? <svg className="publication-page-thumbnail-artwork" viewBox={`0 0 ${item.width} ${item.height}`} aria-hidden="true" focusable="false">
-            <rect width={item.width} height={item.height} fill={item.background ?? '#fff'} />
-            {item.marks.map((mark, n) => <rect key={n} x={mark.x} y={mark.y} width={mark.width} height={mark.height}
-              fill={mark.graphic ? '#b8cad2' : '#64748b'} opacity={mark.graphic ? 0.75 : 0.6}
-              transform={mark.rotation ? `rotate(${mark.rotation} ${mark.x + mark.width / 2} ${mark.y + mark.height / 2})` : undefined} />)}
-          </svg> : <span className="publication-page-thumbnail-artwork" aria-hidden="true" />}
+          {renderArtwork ? <ThumbnailArtwork item={item} /> : <span className="publication-page-thumbnail-artwork" aria-hidden="true" />}
           <span className="publication-page-thumbnail-caption"><span>{item.number}</span><strong title={name} data-style-letter>{publicationPageStyleLetter(styleIndex)}</strong></span>
         </button>;
       })}
@@ -142,3 +137,22 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
     </div>
   </details>;
 }
+
+/** Keep already-visible page artwork stable as the observer updates other
+ * pages or the selected page changes. Offscreen artwork still unmounts. */
+const ThumbnailArtwork = memo(function ThumbnailArtwork({ item }: { item: PublicationPageThumbnail }) {
+  return <svg className="publication-page-thumbnail-artwork" viewBox={`0 0 ${item.width} ${item.height}`} aria-hidden="true" focusable="false">
+            <rect width={item.width} height={item.height} fill={item.background ?? '#fff'} />
+            {item.marks.map((mark, n) => <rect key={n} x={mark.x} y={mark.y} width={mark.width} height={mark.height}
+              fill={mark.graphic ? '#b8cad2' : '#64748b'} opacity={mark.graphic ? 0.75 : 0.6}
+              transform={mark.rotation ? `rotate(${mark.rotation} ${mark.x + mark.width / 2} ${mark.y + mark.height / 2})` : undefined} />)}
+          </svg>;
+}, (before, after) => {
+  const a = before.item, b = after.item;
+  return a.width === b.width && a.height === b.height && a.background === b.background
+    && (a.marks === b.marks || (a.marks.length === b.marks.length && a.marks.every((mark, index) => {
+      const next = b.marks[index]!;
+      return mark.x === next.x && mark.y === next.y && mark.width === next.width
+        && mark.height === next.height && mark.graphic === next.graphic && mark.rotation === next.rotation;
+    })));
+});

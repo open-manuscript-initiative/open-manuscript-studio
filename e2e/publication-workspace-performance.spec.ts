@@ -23,6 +23,20 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   });
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  // Collect content-free browser diagnostics from the actual layout surface.
+  await page.evaluate(() => {
+    const samples = { count: 0, totalMs: 0, maxMs: 0 };
+    const observer = PerformanceObserver.supportedEntryTypes.includes('longtask')
+      ? new PerformanceObserver(list => {
+          for (const entry of list.getEntries()) {
+            samples.count++;
+            samples.totalMs += entry.duration;
+            samples.maxMs = Math.max(samples.maxMs, entry.duration);
+          }
+        }) : undefined;
+    observer?.observe({ entryTypes: ['longtask'] });
+    Object.assign(window, { omiPublicationBenchmark: { samples, observer, startedAt: performance.now() } });
+  });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
   const canvas = menu.locator('.publication-document-canvas');
   const content = canvas.locator('.publication-document-content');
@@ -31,6 +45,23 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
     const data = (el as HTMLElement).dataset;
     return { passes: Number(data.publicationLayoutPasses ?? 0), commits: Number(data.publicationLayoutCommits ?? 0), durationMs: Number(data.publicationLayoutDurationMs ?? 0), scale: Number(data.publicationLayoutScale ?? 0), phase: data.publicationLayoutPhase ?? 'unknown', trigger: data.publicationLayoutTrigger ?? 'unknown' };
   });
+  const captureBrowser = () => canvas.evaluate(el => {
+    const benchmark = (window as Window & { omiPublicationBenchmark?: {
+      samples: { count: number; totalMs: number; maxMs: number };
+      observer?: PerformanceObserver; startedAt: number;
+    } }).omiPublicationBenchmark;
+    const memory = (performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }).memory;
+    return {
+      elapsedMs: benchmark ? performance.now() - benchmark.startedAt : null,
+      longTasks: benchmark?.observer ? { ...benchmark.samples } : null,
+      heapUsedBytes: memory?.usedJSHeapSize ?? null,
+      heapAllocatedBytes: memory?.totalJSHeapSize ?? null,
+      domElements: el.querySelectorAll('*').length,
+      mountedEditors: el.querySelectorAll('.omi-continuous-tiptap-editor').length,
+      mountedPageGuides: el.querySelectorAll('.publication-document-page-guide').length,
+    };
+  });
+  const initialBrowser = await captureBrowser();
   // Wait for completed work and a quiet period rather than imposing a
   // hardware-dependent absolute millisecond benchmark.
   // Fit may already resolve to 75% (or another fixed scale). Select a
@@ -62,6 +93,7 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
     return now.commits > 0 && now.phase === 'idle' && Date.now() - quietSince > 700;
   }, { timeout: 60_000 }).toBe(true);
   const baseline = await read();
+  const baselineBrowser = await captureBrowser();
   await canvas.evaluate(el => el.setAttribute('data-workspace-performance-identity', 'retained'));
   const rail = menu.locator('.publication-style-ribbon');
   const workspace = rail.getByRole('button', { name: 'Workspace', exact: true });
@@ -72,11 +104,28 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
   await rail.getByRole('separator', { name: 'Sidebar width' }).press('ArrowRight');
   await workspace.click();
   const stage = canvas.locator('.publication-document-canvas-stage');
-  await stage.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+  const initialGuide = await canvas.locator('.publication-document-page-guide').first().getAttribute('data-page-number');
+  await stage.evaluate(el => {
+    el.scrollTop = el.scrollHeight / 2;
+    for (let i = 0; i < 50; i++) el.dispatchEvent(new Event('scroll'));
+  });
+  await expect.poll(() => canvas.locator('.publication-document-page-guide').first().getAttribute('data-page-number')).not.toBe(initialGuide);
+  const scrollBrowser = await captureBrowser();
   // Observe across the debounce window; count passes, not wall-clock speed.
   await page.waitForTimeout(1000);
   const after = await read();
   await testInfo.attach('workspace-layout-counters.json', { body: JSON.stringify({ fixtureBlocks: 300, baseline, after }), contentType: 'application/json' });
+  await testInfo.attach('workspace-browser-performance.json', {
+    body: JSON.stringify({ fixtureBlocks: 300, browser: testInfo.project.name,
+      viewport: page.viewportSize(), initialBrowser, baselineBrowser, scrollBrowser,
+      finalBrowser: await captureBrowser(), baseline, after,
+      scope: 'Cumulative long tasks and sampled heap; elapsed time includes automation and polling; not peak memory or input-to-paint latency' }, null, 2),
+    contentType: 'application/json',
+  });
+  await page.evaluate(() => {
+    const benchmark = (window as Window & { omiPublicationBenchmark?: { observer?: PerformanceObserver } }).omiPublicationBenchmark;
+    benchmark?.observer?.disconnect();
+  });
   expect(after.passes).toBe(baseline.passes);
   expect(after.commits).toBe(baseline.commits);
   expect(after.scale).toBe(baseline.scale);

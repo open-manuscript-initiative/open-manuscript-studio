@@ -266,6 +266,45 @@ jobs:
           docker build --file deployment/Dockerfile.api --tag omi-studio-api:ci .
           docker build --file deployment/Dockerfile.web --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
 
+  pagination-performance:
+    name: Pagination performance evidence
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Measure synthetic pagination and verify equivalence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pagination-evidence
+          npm run --silent benchmark:pagination > pagination-evidence/numeric.json
+          node -e 'const fs = require("node:fs"); const data = JSON.parse(fs.readFileSync("pagination-evidence/numeric.json", "utf8")); if (data.results.length !== 6) throw Error("Incomplete pagination benchmark");'
+      - name: Publish numeric timing summary
+        run: |
+          node --input-type=module <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          import fs from 'node:fs';
+          const data = JSON.parse(fs.readFileSync('pagination-evidence/numeric.json', 'utf8'));
+          console.log('### Synthetic pagination (median milliseconds)');
+          console.log('| Blocks | Notes | Pages | Cold | Warm | Edit | Full edit | Hits |');
+          console.log('|---:|:---:|---:|---:|---:|---:|---:|---:|');
+          for (const r of data.results) console.log([r.blocks, r.withNotes ? 'yes' : 'no', r.pages, r.cold.medianMs.toFixed(2), r.warm.medianMs.toFixed(2), r.incremental.medianMs.toFixed(2), r.changedCold.medianMs.toFixed(2), r.cacheHits + '/' + data.repeats].join(' | ').replace(/^/, '| ').concat(' |'));
+          console.log('\nSynthetic numeric workload only; no absolute timing thresholds.');
+          JS
+      - name: Upload numeric performance evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: pagination-performance-${{ github.run_attempt }}
+          path: pagination-evidence/numeric.json
+          if-no-files-found: error
+          retention-days: 30
+
   browser-regressions:
     name: Browser regressions (no retries)
     runs-on: ubuntu-latest
@@ -419,7 +458,7 @@ jobs:
 
   deploy:
     name: Deploy to Production
-    needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report]
+    needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report, pagination-performance]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

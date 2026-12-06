@@ -521,8 +521,11 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
 
     let frame = 0;
     const updateVisiblePages = () => {
-      cancelAnimationFrame(frame);
+      // Keep the first queued frame rather than postponing it on every
+      // scroll delivery. The callback reads the latest scroll position.
+      if (frame) return;
       frame = requestAnimationFrame(() => {
+        frame = 0;
         const stageRect = stage.getBoundingClientRect();
         const paperRect = paper.getBoundingClientRect();
         const paperTop = paperRect.top - stageRect.top + stage.scrollTop;
@@ -540,8 +543,14 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     };
 
     stage.addEventListener('scroll', updateVisiblePages, { passive: true });
+    // The viewport can grow without scrolling (fixed zoom, dock resize,
+    // orientation change). Update only the presentation range.
+    const viewportObserver = typeof ResizeObserver === 'undefined' ? undefined
+      : new ResizeObserver(updateVisiblePages);
+    viewportObserver?.observe(stage);
     updateVisiblePages();
     return () => {
+      viewportObserver?.disconnect();
       stage.removeEventListener('scroll', updateVisiblePages);
       cancelAnimationFrame(frame);
     };
@@ -620,11 +629,12 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     let measuredEditors = new Set<HTMLElement>();
     let measuredNotes = new WeakMap<HTMLElement, number>();
     const visibilityChanged = () => {
-      if (content.ownerDocument.visibilityState !== 'hidden') return;
-      paginator.setBudget(0);
-      worker?.clearCache();
+      const hidden = content.ownerDocument.visibilityState === 'hidden';
+      worker?.setBackgrounded(hidden);
+      if (hidden) paginator.setBudget(0);
     };
     content.ownerDocument.addEventListener('visibilitychange', visibilityChanged);
+    visibilityChanged();
     const finish = () => {
       if (cancelled) return;
       delete content.dataset.publicationMeasuring;
@@ -1135,7 +1145,11 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
             if (target?.matches('.omi-continuous-tiptap-editor') || record.attributeName === 'data-block-id') structureChanged = true;
             if (block && content.contains(block)) dirtyBlocks.add(block);
           }
-          if (structureChanged) { structureVersion += 1; updateProvisionalProjection(); }
+          if (structureChanged) {
+            structureVersion += 1;
+            worker?.cancelPending();
+            updateProvisionalProjection();
+          }
           if (changed) {
             // Newly inserted or removed visual resources can resize after the
             // mutation itself; register their independent geometry sources.

@@ -924,7 +924,7 @@ test('live facing-page pagination retains stable block projections and coalesces
   assert.ok(documentCanvas.includes('element.dataset.blockId'));
   assert.ok(documentCanvas.includes('if (measuring) { pending = true; pendingReason = reason; return; }'));
   assert.ok(documentCanvas.includes('if (queued) return;'));
-  assert.ok(documentCanvas.includes('if (structureChanged) { structureVersion += 1; updateProvisionalProjection(); }'));
+  assert.match(documentCanvas, /if \(structureChanged\) \{\s*structureVersion \+= 1;\s*worker\?\.cancelPending\(\);\s*updateProvisionalProjection\(\);\s*\}/);
   assert.ok(documentCanvas.includes('const paginationDebounceMs = document.nodeCount'));
   assert.ok(documentCanvas.includes('measuredNotes.delete(measuredNote)'));
   assert.ok(documentCanvas.includes('!(facingPages && uniformProjectionWidth) && !projected && !contentHadProjection'));

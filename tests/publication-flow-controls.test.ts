@@ -465,3 +465,147 @@ test('adaptive pagination budget releases optional snapshots without changing ou
     assert.deepEqual(warm, expected);
   }
 });
+
+test('structural cancellation releases a busy pagination worker and restarts without disabling it', async () => {
+  const config = { style: clonePublicationStyleTemplate(), sections: [], scale: 1, pageGap: 20, topMargin: 20, usablePageHeight: 100, pageOverhead: 40 };
+  const engine = createPublicationPaginationEngine(config);
+  const ports: PublicationWorkerPort[] = [];
+  let terminated = 0;
+  let request: Extract<PublicationWorkerRequest, { kind: 'paginate' }> | undefined;
+  const client = createPublicationPaginationWorkerClient(config, () => {
+    const port: PublicationWorkerPort = {
+      onmessage: null, onerror: null, onmessageerror: null,
+      postMessage(message) { if (message.kind === 'paginate') request = message; },
+      terminate() { terminated++; },
+    };
+    ports.push(port);
+    return port;
+  });
+  const blocks = [{ top: 0, height: 30 }];
+  const notes = { heights: new Map<string, number>(), lineHeight: 5, separatorHeight: 5 };
+  const first = client.paginate(blocks, notes);
+  const staleError = ports[0]!.onerror!;
+  client.cancelPending();
+  assert.equal(await first, null);
+  assert.equal(terminated, 1);
+  assert.equal(client.available, true);
+  const second = client.paginate(blocks, notes);
+  assert.equal(ports.length, 2);
+  staleError(new Event('error'));
+  assert.equal(client.available, true);
+  const current = request!;
+  ports[1]!.onmessage!({ data: { id: current.id, result: engine(current.blocks, current.footnotes) } } as MessageEvent<PublicationWorkerResponse>);
+  assert.deepEqual(await second, engine(blocks, notes));
+  client.cancelPending();
+  assert.equal(terminated, 1);
+  client.close();
+  assert.equal(terminated, 2);
+});
+
+test('fixed pagination reuses an aligned suffix after zero-height insertion and deletion', () => {
+  const paginator = createIncrementalPublicationPaginator();
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 120 }, (_, index) => ({
+    top: index * 30, height: 30, splittable: true,
+    lines: [{ top: 0, height: 15, textOffset: 0 }, { top: 15, height: 15, textOffset: 5 }],
+  }));
+  const first = paginator.paginate(blocks, 100, 20);
+  const inserted = [...blocks.slice(0, 40), { top: blocks[40]!.top, height: 0 }, ...blocks.slice(40)];
+  const second = paginator.paginate(inserted, 100, 20);
+  assert.deepEqual(second, paginatePublicationBlocks(inserted, 100, 20));
+  assert.strictEqual(second.placements[100], first.placements[99]);
+  assert.ok(second.flowBreaks.some(point => point.blockIndex > 40));
+  const third = paginator.paginate(blocks, 100, 20);
+  assert.deepEqual(third, paginatePublicationBlocks(blocks, 100, 20));
+  assert.strictEqual(third.placements[99], second.placements[100]);
+  const edited = blocks.map((block, index) => index === 90 ? { ...block, lines: [{ top: 0, height: 30, textOffset: 0 }] } : block);
+  assert.deepEqual(paginator.paginate(edited, 100, 20), paginatePublicationBlocks(edited, 100, 20));
+});
+
+test('reducing pagination cache budget retains snapshots that still fit', () => {
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 300 }, (_, i) => ({
+    top: i * 20, height: 20, noteIds: i === 10 ? ['n'] : [],
+  }));
+  const notes = { heights: new Map([['n', 120]]), lineHeight: 5, separatorHeight: 5 };
+  for (const footnotes of [undefined, notes]) {
+    const paginator = createIncrementalPublicationPaginator();
+    const first = paginator.paginate(blocks, 100, 20, footnotes);
+    paginator.setBudget(4 * 1024 * 1024);
+    assert.strictEqual(paginator.paginate(blocks, 100, 20, footnotes), first);
+    paginator.setBudget(1024);
+    const cold = paginator.paginate(blocks, 100, 20, footnotes);
+    assert.notStrictEqual(cold, first);
+    assert.deepEqual(cold, first);
+    paginator.setBudget(4 * 1024 * 1024);
+    const warm = paginator.paginate(blocks, 100, 20, footnotes);
+    assert.strictEqual(paginator.paginate(blocks, 100, 20, footnotes), warm);
+  }
+});
+
+test('unreferenced note changes retain layout but table-row note changes invalidate it', () => {
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 120 }, (_, i) => ({
+    top: i * 30, height: 30, splittable: true,
+    lines: [{ top: 0, height: 15, textOffset: 0, noteIds: i === 75 ? ['row-note'] : [] },
+      { top: 15, height: 15, textOffset: 1 }],
+  }));
+  const notes = { heights: new Map([['row-note', 20], ['unused', 30]]), lineHeight: 5, separatorHeight: 5 };
+  const paginator = createIncrementalPublicationPaginator();
+  const first = paginator.paginate(blocks, 100, 20, notes);
+  notes.heights.set('unused', 900);
+  notes.heights.set('another-unused', 500);
+  assert.strictEqual(paginator.paginate(blocks, 100, 20, notes), first);
+  notes.heights.set('row-note', 160);
+  const updated = paginator.paginate(blocks, 100, 20, notes);
+  assert.notStrictEqual(updated, first);
+  assert.deepEqual(updated, paginatePublicationBlocks(blocks, 100, 20, notes));
+  notes.heights.delete('row-note');
+  const removed = paginator.paginate(blocks, 100, 20, notes);
+  assert.notStrictEqual(removed, updated);
+  assert.deepEqual(removed, paginatePublicationBlocks(blocks, 100, 20, notes));
+  notes.heights.set('row-note', 20);
+  assert.deepEqual(paginator.paginate(blocks, 100, 20, notes), first);
+});
+
+test('background pagination releases idle workers and lets active results finish before release', async () => {
+  const config = { style: clonePublicationStyleTemplate(), sections: [], scale: 1, pageGap: 20, topMargin: 20, usablePageHeight: 100, pageOverhead: 40 };
+  const engine = createPublicationPaginationEngine(config);
+  const ports: PublicationWorkerPort[] = [];
+  let terminated = 0;
+  let request: Extract<PublicationWorkerRequest, { kind: 'paginate' }> | undefined;
+  const client = createPublicationPaginationWorkerClient(config, () => {
+    const port: PublicationWorkerPort = {
+      onmessage: null, onerror: null, onmessageerror: null,
+      postMessage(message) { if (message.kind === 'paginate') request = message; },
+      terminate() { terminated++; },
+    };
+    ports.push(port);
+    return port;
+  });
+  const blocks = [{ top: 0, height: 30 }];
+  const notes = { heights: new Map<string, number>(), lineHeight: 5, separatorHeight: 5 };
+  const complete = () => {
+    const current = request!;
+    const result = engine(current.blocks, current.footnotes);
+    ports.at(-1)!.onmessage!({ data: { id: current.id, result } } as MessageEvent<PublicationWorkerResponse>);
+    return result;
+  };
+  const first = client.paginate(blocks, notes);
+  client.setBackgrounded(true);
+  assert.equal(terminated, 0);
+  assert.deepEqual(await Promise.all([first, complete()]), [engine(blocks, notes), engine(blocks, notes)]);
+  assert.equal(terminated, 1);
+  assert.equal(client.available, true);
+  const second = client.paginate(blocks, notes, 0);
+  client.setBackgrounded(false);
+  const expected = complete();
+  assert.deepEqual(await second, expected);
+  assert.equal(terminated, 1);
+  client.setBackgrounded(true);
+  assert.equal(terminated, 2);
+  client.setBackgrounded(false);
+  const third = client.paginate(blocks, notes);
+  const latest = complete();
+  assert.deepEqual(await third, latest);
+  assert.equal(ports.length, 3);
+  client.close();
+  assert.equal(terminated, 3);
+});

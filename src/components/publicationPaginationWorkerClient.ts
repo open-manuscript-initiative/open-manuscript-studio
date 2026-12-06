@@ -16,6 +16,7 @@ export function createPublicationPaginationWorkerClient(
 ) {
   let worker: PublicationWorkerPort | undefined;
   let disabled = false;
+  let backgrounded = false;
   let nextId = 0;
   let pending: { id: number; resolve: (result: PublicationPaginationResult | null) => void; timer: ReturnType<typeof setTimeout> } | undefined;
   const settle = (result: PublicationPaginationResult | null) => {
@@ -24,25 +25,35 @@ export function createPublicationPaginationWorkerClient(
     pending = undefined;
     clearTimeout(current.timer);
     current.resolve(result);
+    if (backgrounded) release();
+  };
+  const release = () => {
+    const port = worker;
+    worker = undefined;
+    if (port) {
+      port.onmessage = null;
+      port.onerror = null;
+      port.onmessageerror = null;
+      port.terminate();
+    }
+    settle(null);
   };
   const stop = () => {
     disabled = true;
-    worker?.terminate();
-    worker = undefined;
-    settle(null);
+    release();
   };
   const ensure = () => {
     if (disabled) return undefined;
     if (worker) return worker;
     try {
-      worker = factory();
-      worker.onmessage = ({ data }) => {
-        if (!pending || data.id !== pending.id) return;
+      const port = factory();
+      worker = port;
+      port.onmessage = ({ data }) => {
+        if (worker !== port || !pending || data.id !== pending.id) return;
         if ('failed' in data) stop();
         else settle(data.result);
       };
-      worker.onerror = stop;
-      worker.onmessageerror = stop;
+      port.onerror = port.onmessageerror = () => { if (worker === port) stop(); };
       worker.postMessage({ kind: 'configure', configuration });
     } catch {
       stop();
@@ -60,6 +71,14 @@ export function createPublicationPaginationWorkerClient(
         try { port.postMessage({ kind: 'paginate', id, blocks, footnotes, budgetBytes }); }
         catch { stop(); }
       });
+    },
+    // Structural invalidation is not a worker failure. Restart lazily on the next pass.
+    cancelPending() { if (pending) release(); },
+    setBackgrounded(value: boolean) {
+      backgrounded = value;
+      // Let an active computation finish: discarding it would force the
+      // canvas to repeat the same calculation on the main thread.
+      if (value && !pending) release();
     },
     clearCache() { try { worker?.postMessage({ kind: 'clear' }); } catch { stop(); } },
     close: stop,
