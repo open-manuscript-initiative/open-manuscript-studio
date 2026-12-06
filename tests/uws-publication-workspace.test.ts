@@ -142,3 +142,17 @@ test('explicit acceptance protects additional local mutation paths and formattin
   assert.match(source('src/components/RichTextToolbar.tsx'), /if \(mutationBlocked \|\|/);
   assert.match(source('src/components/CrossSectionClipboardController.tsx'), /if \(!cut \|\| isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return;/);
 });
+
+
+test('experimental mode guards asynchronous asset conversion and visual insertion', () => {
+  const source = (path: string) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const assets = source('src/app/assetActions.ts');
+  assert.match(assets, /state\.manuscript !== source \|\| source\.id !== manuscriptId/);
+  assert.match(assets, /await putAssetPayload\(manuscriptId,[^;]+;\s*assertCurrent\(\);/);
+  assert.match(assets, /state\.manuscript !== current \|\| isExplicitAcceptanceMutationBlocked\(current\.id\)/);
+  assert.match(assets, /return applied \? changes\.length : 0/);
+  const panel = source('src/components/VisualInsertPanel.tsx');
+  assert.match(panel, /if \(mutationBlocked\) return/);
+  assert.match(panel, /await externalizeBlocksForManuscript\(manuscript\.id, blocks\);\s*if \(!stillCurrent\(\)\) return;/);
+  assert.match(source('src/app/continuousDocumentActions.ts'), /if \(isExplicitAcceptanceMutationBlocked\(state\.manuscript\.id\)\) return state;/);
+});

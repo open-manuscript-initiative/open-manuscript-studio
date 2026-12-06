@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { synchronizeCrossReferenceLabels } from '../model/crossReferences';
 import { recordSectionTextChanges } from '../model/proofing';
 import { reduceVolumeWorkingPublication, type prepareVolumeWorkingPublication } from '../editor/volumeWorkingFormatting';
@@ -18,6 +19,7 @@ export function stageContinuousDocumentChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const crossReferences = state.manuscript.crossReferences ?? [];
     const synchronizedSections = crossReferences.length > 0
       ? synchronizeCrossReferenceLabels(
@@ -105,6 +107,7 @@ export function publishConfirmedVolumeWorkingState(
   if (!patch || !publication.events.length) return false;
   let applied = false;
   useStudioStore.setState(state => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     if (!reduceVolumeWorkingPublication(state, publication)) return state;
     applied = true;
     return patch;
