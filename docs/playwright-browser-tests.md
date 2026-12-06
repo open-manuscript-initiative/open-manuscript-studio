@@ -35,7 +35,7 @@ Playwright starts Vite automatically on `127.0.0.1:5173`. To target an already r
 
 ## CI diagnostics
 
-The main CI job installs only Chromium's headless shell and runs the browser suite before server typechecking and the production build. A failed run retains the HTML report, screenshots, video and trace data for 14 days in the `playwright-diagnostics-*` artifact.
+The main Build job runs unit, server and production build checks once. Four independent browser smoke matrix jobs each run one Playwright shard with two workers (eight workers total); the matrix does not cancel other shards on failure. Existing explicit no-retry browser regression commands run in a separate mandatory job, unchanged. All browser jobs install pinned Chromium and start their own Vite development server; no production API or deployment secrets are used. A report job merges blob reports into one HTML artifact, including failed test results, and selects the newest available report per shard on partial reruns. Failed shards retain uniquely named diagnostic artifacts for 14 days. Production deployment requires Build, all smoke shards, the report job, strict regressions, collaboration and PostgreSQL gates to succeed.
 
 GitHub-hosted runners supply the browser's runtime libraries. The workflows install the browser version matching the lockfile without `--with-deps`, so an Ubuntu mirror or DNS outage while downloading additional system fonts cannot block browser setup. Browser startup and all test gates remain mandatory. For a minimal local Linux system that lacks the runtime libraries, use `npx playwright install --with-deps --only-shell chromium`.
 

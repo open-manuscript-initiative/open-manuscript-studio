@@ -97,7 +97,7 @@ import {
   createTableBlock,
   parseDelimitedTable,
 } from '../model/visualBlocks';
-import type { ProofingSelection } from '../model/proofing';
+import { proofingSelectionsEqual, type ProofingSelection } from '../model/proofing';
 import type {
   OmiCrossReferenceDisplayStyle,
   OmiCrossReferenceTargetKind,
@@ -658,11 +658,7 @@ function BlockEditorComponent({
       }
       if (!reportSelectionOnlyWhenFocused || editor.isFocused) {
         const next = resolveProofingSelection(editor, active.blockId);
-        if (reportedSelection === undefined || (next === null
-          ? reportedSelection !== null
-          : !reportedSelection || next.blockId !== reportedSelection.blockId
-            || next.from !== reportedSelection.from || next.to !== reportedSelection.to
-            || next.text !== reportedSelection.text)) {
+        if (!proofingSelectionsEqual(reportedSelection, next)) {
           reportedSelection = next;
           onProofingSelectionRef.current?.(next);
         }

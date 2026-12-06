@@ -11,6 +11,7 @@ import {
   createPublicationCorrection,
   decideProofingChange,
   normalizeProofingState,
+  proofingSelectionsEqual,
   recordBlockTextChange,
   recordSectionTextChanges,
   restoreProofingChange,
@@ -236,4 +237,16 @@ test('unchanged tracking metadata keeps its identity during a no-op document pro
   assert.equal(recordSectionTextChanges(sections, sections, proofing), proofing);
   const disabled = { trackChanges: false, changes: [] };
   assert.equal(recordSectionTextChanges(sections, sections, disabled), disabled);
+});
+
+test('proofing selection feedback treats equal snapshots as unchanged but preserves real changes', () => {
+  const selection = { blockId: 'source-90', from: 0, to: 9, text: 'Paragraph' };
+  assert.equal(proofingSelectionsEqual(selection, { ...selection }), true);
+  assert.equal(proofingSelectionsEqual(selection, { ...selection, blockId: 'other' }), false);
+  assert.equal(proofingSelectionsEqual(selection, { ...selection, from: 1 }), false);
+  assert.equal(proofingSelectionsEqual(selection, { ...selection, to: 8 }), false);
+  assert.equal(proofingSelectionsEqual(selection, { ...selection, text: 'Different' }), false);
+  assert.equal(proofingSelectionsEqual(selection, null), false);
+  assert.equal(proofingSelectionsEqual(undefined, null), false);
+  assert.equal(proofingSelectionsEqual(null, null), true);
 });

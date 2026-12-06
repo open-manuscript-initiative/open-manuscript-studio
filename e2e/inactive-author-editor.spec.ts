@@ -36,7 +36,7 @@ test('inactive author view coalesces publication edits, preserves selection/hist
   page.on('pageerror', error => runtimeErrors.push(error.message));
   page.on('console', message => {
     if (message.type() === 'error' && /Maximum update depth|Cannot update a component/.test(message.text()))
-      runtimeErrors.push(message.text());
+      runtimeErrors.push(message.text() + '\n' + message.location().url + ':' + message.location().lineNumber);
   });
   const author = await prepare(page);
   await expect(author).toBeVisible();

@@ -72,7 +72,7 @@ import { PublicationPointInput } from './PublicationPointInput';
 import templateJson from '../document/publicationStyles/egyhaztorteneti-szemle.json';
 import { useTranslation } from '../i18n';
 import { getManuscriptLanguageDisplayName } from '../model/manuscriptLanguage';
-import type { ProofingSelection } from '../model/proofing';
+import { proofingSelectionsEqual, type ProofingSelection } from '../model/proofing';
 import {
   type PublicationParagraphStyleDefinition,
   type PublicationParagraphStyleProperties,
@@ -380,7 +380,10 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   const [documentViewMode, setDocumentViewMode] = useState<PublicationDocumentViewMode>(
     'print',
   );
-  const [proofingSelection, setProofingSelection] = useState<ProofingSelection | null>(null);
+  const [proofingSelection, updateProofingSelection] = useState<ProofingSelection | null>(null);
+  const setProofingSelection = useCallback((next: ProofingSelection | null) => {
+    updateProofingSelection(previous => proofingSelectionsEqual(previous, next) ? previous : next);
+  }, []);
   const [activeParagraphStyleId, setActiveParagraphStyleId] = useState(
     initial.style.paragraphStyles.defaultStyleId,
   );
@@ -457,7 +460,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
     setLibrary((current) => upsertStyle(current, next.id, next));
     setActiveParagraphStyleId((current) => next.paragraphStyles.items.some((item) => item.id === current) ? current : next.paragraphStyles.defaultStyleId);
     setProofingSelection(null);
-  }, [appliedStyle]);
+  }, [appliedStyle, setProofingSelection]);
 
   useEffect(() => {
     if (!openPanel) return;
@@ -485,7 +488,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
     setDocumentViewMode(mode);
     setOpenPanel(null);
     setProofingSelection(null);
-  }, []);
+  }, [setProofingSelection]);
 
   function setPage<K extends keyof PublicationStyle['page']>(
     key: K,

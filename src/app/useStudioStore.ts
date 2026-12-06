@@ -39,6 +39,7 @@ import {
   restoreProofingChange,
   setProofingCommentResolved,
   setProofingTracking,
+  proofingSelectionsEqual,
   type ProofingSelection,
 } from '../model/proofing';
 import {
@@ -208,7 +209,8 @@ export const useStudioStore = create<StudioState>((set) => ({
     ...(changeId ? { proofingPanelOpen: true } : {}),
   }),
 
-  setProofingSelection: (selection) => set({ proofingSelection: selection }),
+  setProofingSelection: (selection) => set(state => proofingSelectionsEqual(state.proofingSelection, selection)
+    ? state : { proofingSelection: selection }),
 
   setTrackChanges: (enabled) =>
     set((state) => {

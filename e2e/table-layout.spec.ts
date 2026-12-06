@@ -5,18 +5,37 @@ async function openTables(page: Page, rows: number) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async (rows) => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createTableBlock } = await import('/src/model/visualBlocks.ts');
-    const manuscript = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({
-      ...manuscript, title: 'Responsive tables', abstract: '',
-      sections: [{ id: 'tables', title: '', blocks: [
-        createTableBlock([['Name', 'Description'], ...Array.from({ length: rows }, (_, i) => [`Row ${i}`, 'Cell text wraps at the available width. '.repeat(3)])], {}, 'layout-table'),
-        { id: 'after-table', type: 'paragraph', content: 'Paragraph after the table.' },
-      ] }],
+  // Retain the import promise in the browser realm and poll its synchronous
+  // result rather than awaiting an asynchronous page.evaluate RPC.
+  const fixture = await page.evaluateHandle((rows) => {
+    const state: { pending?: Promise<void>; status: 'pending' | 'done' | 'failed'; error?: string } = { status: 'pending' };
+    state.pending = (async () => {
+          const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+          const { createTableBlock } = await import('/src/model/visualBlocks.ts');
+          const manuscript = useStudioStore.getState().manuscript;
+          useStudioStore.getState().loadManuscript({
+            ...manuscript, title: 'Responsive tables', abstract: '',
+            sections: [{ id: 'tables', title: '', blocks: [
+              createTableBlock([['Name', 'Description'], ...Array.from({ length: rows }, (_, i) => [`Row ${i}`, 'Cell text wraps at the available width. '.repeat(3)])], {}, 'layout-table'),
+              { id: 'after-table', type: 'paragraph', content: 'Paragraph after the table.' },
+            ] }],
+          });
+
+      state.status = 'done';
+    })().catch(error => {
+      state.error = String(error);
+      state.status = 'failed';
     });
+    return state;
   }, rows);
+  try {
+    await expect.poll(() => fixture.evaluate(state => {
+      if (state.status === 'failed') throw new Error(state.error);
+      return state.status;
+    }), { timeout: 20_000, message: 'Table fixture initialization must complete' }).toBe('done');
+  } finally {
+    await fixture.dispose();
+  }
   await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
   const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
