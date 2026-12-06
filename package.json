@@ -95,6 +95,7 @@
     "test:release-accessibility": "playwright test e2e/release-accessibility.spec.ts e2e/release-accessibility.mobile.spec.ts e2e/menu-responsive.mobile.spec.ts",
     "build:native-recovery-fixture": "vite build --config vite.native-recovery.config.ts",
     "test:native-recovery": "node scripts/test-native-recovery.mjs",
+    "benchmark:pagination": "node --expose-gc --experimental-strip-types --import ./scripts/register-source-loader.mjs scripts/benchmark-publication-pagination.ts",
     "benchmark:native-save": "node --expose-gc --experimental-strip-types --import ./scripts/register-source-loader.mjs scripts/benchmark-native-save.ts",
     "benchmark:session-recovery": "node --expose-gc --experimental-strip-types --import ./scripts/register-source-loader.mjs scripts/benchmark-session-recovery.ts",
     "test:office-recovery:e2e": "playwright test e2e/office-import-recovery.spec.ts --project=desktop-chromium --workers=1 --retries=0",
