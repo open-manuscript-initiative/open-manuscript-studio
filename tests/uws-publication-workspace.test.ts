@@ -169,3 +169,22 @@ test('explicit acceptance protects history, paragraph operations, translation an
   assert.match(search, /mode === 'replace' && !objectMode && !blocked/);
   assert.match(source('src/components/SearchReplaceOverlay.tsx'), /disabled=\{blocked\}/);
 });
+
+
+test('collaboration transport feedback distinguishes synchronization, interruption and authorization failure', async () => {
+  const { collaborationTransportMessage } = await import('../src/editor/collaborationTransportFeedback');
+  const phases = ['connecting', 'synchronizing', 'synchronized', 'slow', 'disconnected', 'denied', 'unavailable'] as const;
+  for (const locale of ['en', 'hu-HU', 'de-DE']) {
+    const messages = phases.map(phase => collaborationTransportMessage(phase, locale));
+    assert.equal(new Set(messages).size, phases.length);
+    assert.ok(messages.every(message => message.length > 10));
+  }
+  assert.equal(collaborationTransportMessage('disconnected', 'unknown'), collaborationTransportMessage('disconnected', 'en'));
+  assert.match(collaborationTransportMessage('disconnected', 'hu'), /nem feltétlenül szinkronizálódtak/);
+  const source = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
+  assert.match(source, /if \(current\(\)\) setTransportFeedback\(\{ scope, phase \}\)/);
+  assert.match(source, /transportFeedback\?\.scope === collaborationScope/);
+  assert.match(source, /reportTransport\('slow'\), 15000/);
+  assert.match(source, /cancelled = true; stopDeadline\(\); owned\?\.provider\.destroy\(\)/);
+  assert.match(source, /collaborationProbe\.kind !== 'local' && !suspended/);
+});
