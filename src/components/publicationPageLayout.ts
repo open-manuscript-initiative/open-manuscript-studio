@@ -397,12 +397,17 @@ function paginateFixedPublicationBlocks(
   const chromeHeight = nonNegative(pageOverhead);
   let resume = 0;
   let suffixStart = blocks.length;
+  let previousSuffixStart = previous?.blocks.length ?? 0;
   if (previous && previous.bodyHeight === bodyHeight && previous.chromeHeight === chromeHeight) {
     while (resume < blocks.length && resume < previous.blocks.length
       && sameFixedBlock(blocks[resume]!, previous.blocks[resume]!)) resume += 1;
     if (resume === blocks.length && resume === previous.blocks.length) return previous.layout;
-    if (blocks.length === previous.blocks.length) {
-      while (suffixStart > resume && sameFixedBlock(blocks[suffixStart - 1]!, previous.blocks[suffixStart - 1]!)) suffixStart -= 1;
+    // Align unchanged tails independently of their block indexes. Insertion
+    // and deletion may preserve the measured geometry of later blocks.
+    while (suffixStart > resume && previousSuffixStart > resume
+      && sameFixedBlock(blocks[suffixStart - 1]!, previous.blocks[previousSuffixStart - 1]!)) {
+      suffixStart -= 1;
+      previousSuffixStart -= 1;
     }
     // The preceding block may keep with the changed block, even when its own
     // geometry is identical. Recompute it too, including append/delete cases.
@@ -419,12 +424,22 @@ function paginateFixedPublicationBlocks(
   for (let index = resume; index < blocks.length; index += 1) {
     // At an unchanged suffix, all the future inputs (including keep-with-next
     // lookahead) and the carried geometry must match exactly before reuse.
-    const stable = previous && index >= suffixStart && index > 0 ? previous.checkpoints[index - 1] : undefined;
+    const previousIndex = previousSuffixStart + index - suffixStart;
+    const stable = previous && index >= suffixStart && index > 0 && previousIndex > 0
+      ? previous.checkpoints[previousIndex - 1] : undefined;
     if (stable && stable.insertedSpace === insertedSpace && stable.insertedInlineHeight === insertedInlineHeight
-      && stable.lastOccupiedPage === lastOccupiedPage && stable.flowBreakCount === flowBreaks.length) {
-      for (let i = index; i < previous!.layout.placements.length; i++) placements.push(previous!.layout.placements[i]!);
-      for (let i = stable.flowBreakCount; i < previous!.layout.flowBreaks.length; i++) flowBreaks.push(previous!.layout.flowBreaks[i]!);
-      for (let i = index; i < previous!.checkpoints.length; i++) checkpoints.push(previous!.checkpoints[i]!);
+      && stable.lastOccupiedPage === lastOccupiedPage) {
+      const indexShift = index - previousIndex;
+      const breakCountShift = flowBreaks.length - stable.flowBreakCount;
+      for (let i = previousIndex; i < previous!.layout.placements.length; i++) placements.push(previous!.layout.placements[i]!);
+      for (let i = stable.flowBreakCount; i < previous!.layout.flowBreaks.length; i++) {
+        const point = previous!.layout.flowBreaks[i]!;
+        flowBreaks.push(indexShift ? { ...point, blockIndex: point.blockIndex + indexShift } : point);
+      }
+      for (let i = previousIndex; i < previous!.checkpoints.length; i++) {
+        const saved = previous!.checkpoints[i]!;
+        checkpoints.push(breakCountShift ? { ...saved, flowBreakCount: saved.flowBreakCount + breakCountShift } : saved);
+      }
       lastOccupiedPage = previous!.checkpoints.at(-1)!.lastOccupiedPage;
       break;
     }

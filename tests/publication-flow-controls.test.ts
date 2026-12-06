@@ -501,3 +501,22 @@ test('structural cancellation releases a busy pagination worker and restarts wit
   client.close();
   assert.equal(terminated, 2);
 });
+
+test('fixed pagination reuses an aligned suffix after zero-height insertion and deletion', () => {
+  const paginator = createIncrementalPublicationPaginator();
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 120 }, (_, index) => ({
+    top: index * 30, height: 30, splittable: true,
+    lines: [{ top: 0, height: 15, textOffset: 0 }, { top: 15, height: 15, textOffset: 5 }],
+  }));
+  const first = paginator.paginate(blocks, 100, 20);
+  const inserted = [...blocks.slice(0, 40), { top: blocks[40]!.top, height: 0 }, ...blocks.slice(40)];
+  const second = paginator.paginate(inserted, 100, 20);
+  assert.deepEqual(second, paginatePublicationBlocks(inserted, 100, 20));
+  assert.strictEqual(second.placements[100], first.placements[99]);
+  assert.ok(second.flowBreaks.some(point => point.blockIndex > 40));
+  const third = paginator.paginate(blocks, 100, 20);
+  assert.deepEqual(third, paginatePublicationBlocks(blocks, 100, 20));
+  assert.strictEqual(third.placements[99], second.placements[100]);
+  const edited = blocks.map((block, index) => index === 90 ? { ...block, lines: [{ top: 0, height: 30, textOffset: 0 }] } : block);
+  assert.deepEqual(paginator.paginate(edited, 100, 20), paginatePublicationBlocks(edited, 100, 20));
+});
