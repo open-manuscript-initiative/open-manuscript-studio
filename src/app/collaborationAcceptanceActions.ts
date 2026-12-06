@@ -1,5 +1,6 @@
+import { getCollaborationAccess } from '../services/collaborationApi';
 import { useStudioStore } from './useStudioStore';
-import type { CollaborationAcceptanceContext, prepareCollaborationAcceptance } from '../editor/collaborationAcceptance';
+import { prepareCollaborationAcceptance, type CollaborationAcceptanceContext } from '../editor/collaborationAcceptance';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
 
 type Candidate = NonNullable<ReturnType<typeof prepareCollaborationAcceptance>>;
@@ -32,4 +33,28 @@ export function publishConfirmedCollaborationAcceptance(candidate: Candidate,
   });
   const after = useStudioStore.getState();
   return applied && after.manuscript === accepted && after.pendingChangeSet === null;
+}
+
+/** User-confirmed command, not a workflow approval or remote package write.
+ * Fetch fresh membership after preparing the candidate; recheck the same
+ * live session and exact document state after the asynchronous boundary. */
+export async function acceptCurrentCollaborationContent(
+  readSession: () => SessionEvidence | null,
+  confirmed: boolean,
+  documentWide = false,
+  readAccess = getCollaborationAccess,
+): Promise<boolean> {
+  if (!confirmed) return false;
+  const state = useStudioStore.getState();
+  const session = readSession();
+  if (!state.hasOpenDocument || !session || getCurrentUser(useAuthStore.getState())?.id !== session.accountId) return false;
+  const candidate = prepareCollaborationAcceptance({ ...session, manuscript: state.manuscript,
+    pendingChangeSet: state.pendingChangeSet }, documentWide);
+  if (!candidate) return false;
+  try {
+    const access = await readAccess(state.manuscript.id);
+    const role = access.members.find(member => member.userId === session.accountId)?.role;
+    if (role !== 'OWNER' && role !== 'EDITOR') return false;
+    return publishConfirmedCollaborationAcceptance(candidate, readSession, true);
+  } catch { return false; }
 }

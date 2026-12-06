@@ -46,6 +46,19 @@ export function prepareCollaborationAcceptance(context: CollaborationAcceptanceC
   if (prepared.events.some(event => event.operation !== 'block.content.set'
     || typeof event.previousValue !== 'string' || typeof event.nextValue !== 'string'
     || !plain(event.previousValue) || !plain(event.nextValue))) return null;
+  // Plain text can still carry external positional annotations. Until a
+  // shared position-mapping protocol exists, reject edits to those blocks.
+  const protectedBlocks = new Set([
+    ...manuscript.annotations.map(item => item.targetBlockId),
+    ...(manuscript.proofing?.changes ?? []).map(item => item.targetBlockId),
+    ...(manuscript.publicationCorrections ?? []).map(item => item.targetBlockId),
+    ...manuscript.citations.map(item => item.targetBlockId),
+    ...(manuscript.citationClusters ?? []).map(item => item.targetBlockId),
+    ...(manuscript.crossReferences ?? []).flatMap(item => [item.sourceBlockId, item.targetId]),
+    ...(manuscript.namedAnchors ?? []).map(item => item.targetId),
+    ...(manuscript.sourceAttributions ?? []).map(item => item.sourceObjectId),
+  ]);
+  if (prepared.events.some(event => protectedBlocks.has(event.targetId))) return null;
   let consumed = false;
   return {
     changedRoots: projection.changedRoots,
