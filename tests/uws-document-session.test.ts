@@ -866,3 +866,60 @@ test('collaborative publication commands delegate once to the existing owner and
     assert.equal(harness.writes(), 2);
   } finally { registry.release(binding); doc.destroy(); other.destroy(); }
 });
+
+
+test('experimental style overlay merges independent properties and retains inheritance topology', async () => {
+  const { createCollaborativeStyleOverlay } = await import('../src/workspace/collaborativePublicationStyles');
+  const { createCollaborativePublicationRegistry } = await import('../src/workspace/collaborativePublicationContract');
+  const baseline: import('../src/model/publicationParagraphStyles').PublicationParagraphStyleCollection = {
+    defaultStyleId: 'body', items: [
+      { id: 'body', name: 'Body', basedOnId: null, nextStyleId: 'body', properties: { fontSize: 10, fontFamily: 'Serif' } },
+      { id: 'quote', name: 'Quote', basedOnId: 'body', nextStyleId: 'body', properties: { fontSize: 11 } },
+    ],
+  };
+  const a = new Y.Doc(), b = new Y.Doc();
+  const liveIdentity = { ...identity, accountId: 'owner' };
+  const session = { ...liveIdentity, synchronized: true, authenticated: true, role: 'OWNER' as const, expiresAt: 2000 };
+  const ra = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: a }), () => 1000);
+  const rb = createCollaborativePublicationRegistry(() => liveIdentity, () => ({ ...session, document: b }), () => 1000);
+  const ba = ra.attach()!, bb = rb.attach()!;
+  const oa = createCollaborativeStyleOverlay(ba, ra.isCurrent, baseline);
+  const ob = createCollaborativeStyleOverlay(bb, rb.isCurrent, baseline);
+  const sync = () => {
+    const ua = Y.encodeStateAsUpdate(a), ub = Y.encodeStateAsUpdate(b);
+    Y.applyUpdate(a, ub); Y.applyUpdate(b, ua);
+  };
+  try {
+    assert.deepEqual(oa.project(), baseline);
+    assert.equal(a.share.size, 0);
+    assert.equal(oa.set('body', 'fontSize', 12), true);
+    assert.equal(ob.set('body', 'alignment', 'justify'), true);
+    assert.equal(ob.set('quote', 'fontSize', null), true);
+    assert.equal(oa.set('unknown', 'fontSize', 12), false);
+    assert.equal(oa.set('body', 'fontSize', NaN), false);
+    sync();
+    const merged = oa.project();
+    assert.ok(merged);
+    assert.deepEqual(merged, ob.project());
+    assert.deepEqual(merged.items[0]!.properties, { fontSize: 12, fontFamily: 'Serif', alignment: 'justify' });
+    assert.equal(merged.items[1]!.properties.fontSize, undefined);
+    assert.equal(merged.items[1]!.basedOnId, 'body');
+    assert.equal(baseline.items[0]!.properties.fontSize, 10);
+    assert.equal(oa.set('body', 'fontSize', 13), true);
+    assert.equal(ob.set('body', 'fontSize', 14), true);
+    sync();
+    assert.deepEqual(oa.project(), ob.project());
+    assert.ok([13, 14].includes(oa.project()!.items[0]!.properties.fontSize!));
+    const before = Y.encodeStateAsUpdate(a);
+    oa.project();
+    assert.deepEqual(Y.encodeStateAsUpdate(a), before);
+    const invalid = structuredClone(baseline);
+    invalid.items[0]!.basedOnId = 'quote';
+    assert.equal(createCollaborativeStyleOverlay(ba, ra.isCurrent, invalid).project(), null);
+    b.getMap('omi:publication-style-properties:v1').set(JSON.stringify(['body', 'fontSize']), 'invalid');
+    sync();
+    assert.equal(oa.project(), null);
+    assert.equal(ra.release(ba), true);
+    assert.equal(oa.set('body', 'fontSize', 15), false);
+  } finally { a.destroy(); b.destroy(); }
+});
