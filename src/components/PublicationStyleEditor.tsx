@@ -72,7 +72,7 @@ import { PublicationPointInput } from './PublicationPointInput';
 import templateJson from '../document/publicationStyles/egyhaztorteneti-szemle.json';
 import { useTranslation } from '../i18n';
 import { getManuscriptLanguageDisplayName } from '../model/manuscriptLanguage';
-import type { ProofingSelection } from '../model/proofing';
+import { proofingSelectionsEqual, type ProofingSelection } from '../model/proofing';
 import {
   type PublicationParagraphStyleDefinition,
   type PublicationParagraphStyleProperties,
@@ -380,7 +380,10 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   const [documentViewMode, setDocumentViewMode] = useState<PublicationDocumentViewMode>(
     'print',
   );
-  const [proofingSelection, setProofingSelection] = useState<ProofingSelection | null>(null);
+  const [proofingSelection, updateProofingSelection] = useState<ProofingSelection | null>(null);
+  const setProofingSelection = useCallback((next: ProofingSelection | null) => {
+    updateProofingSelection(previous => proofingSelectionsEqual(previous, next) ? previous : next);
+  }, []);
   const [activeParagraphStyleId, setActiveParagraphStyleId] = useState(
     initial.style.paragraphStyles.defaultStyleId,
   );

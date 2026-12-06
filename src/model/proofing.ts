@@ -29,6 +29,12 @@ export interface ProofingSelection {
   text: string;
 }
 
+/** Preserve state identity when an editor reports the same logical selection. */
+export function proofingSelectionsEqual(a: ProofingSelection | null | undefined, b: ProofingSelection | null | undefined): boolean {
+  return a === b || Boolean(a && b && a.blockId === b.blockId && a.from === b.from
+    && a.to === b.to && a.text === b.text);
+}
+
 export function normalizeProofingState(
   value: OmiProofingState | undefined,
 ): OmiProofingState {
