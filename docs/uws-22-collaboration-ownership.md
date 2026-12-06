@@ -86,3 +86,8 @@ Operator-reported production shared editing succeeded after provisioning the mis
 ## UWS-22/3a production transport integration harness
 
 The new collaboration-two-client test starts the actual production Hocuspocus server on an OS-assigned loopback port and uses two independent Yjs documents and providers. The test injects isolated synthetic ticket and in-memory persistence adapters; no production users, secrets, database or external host are involved. It waits for both authentication and initial synchronization, checks bidirectional sequential text updates, and checks that the saved snapshot includes both contributions. The existing test:collaboration-invitations command runs this test in the standard main-target CI gate. This is a protocol-level test, not yet a real PostgreSQL, invitation API, browser UI, concurrent-conflict, restart or revocation test. Those remain separate acceptance stages. CI execution must succeed before treating this evidence as validated.
+
+
+## UWS-22/3b concurrent transport convergence
+
+The two-client production transport harness now issues same-position inserts from independent clients in a single event-loop turn, verifies both local pre-delivery states and accepts either deterministic CRDT ordering only if both contributions survive and both clients agree. Concurrent deletion of the same original range must remove that range exactly once. The test then compares Yjs state vectors and verifies the stored snapshot against the final converged text. This is synthetic plain-text protocol coverage; structured editor content, actual PostgreSQL durability, disconnect/reconnect and browser behavior remain separate test stages. The test is not considered validated until its CI execution passes.
