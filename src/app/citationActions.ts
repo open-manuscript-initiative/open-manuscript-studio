@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { findManuscriptBlock, mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import { collectNoteAnchorsInBlock } from '../model/notes';
 import { useStudioStore } from './useStudioStore';
@@ -45,6 +46,7 @@ export function stageAddBibliographicRecord(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const records = state.manuscript.bibliographicRecords ?? [];
 
     if (records.some((candidate) => candidate.id === record.id)) {
@@ -106,6 +108,7 @@ export function stageAddBibliographicRecords(
   let result: BibliographicBulkImportResult = { added: 0, skipped: incoming.length };
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     if (!incoming.length) return state;
 
     const existing = state.manuscript.bibliographicRecords ?? [];
@@ -184,6 +187,7 @@ export function stageUpdateBibliographicRecord(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const records = state.manuscript.bibliographicRecords ?? [];
     const previous = records.find((record) => record.id === recordId);
 
@@ -263,6 +267,7 @@ export function stageCreateCitationCluster(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const existingClusters = state.manuscript.citationClusters ?? [];
     const records = state.manuscript.bibliographicRecords ?? [];
 
@@ -390,6 +395,7 @@ export function stageSetBibliographyRecordIncluded(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const records = state.manuscript.bibliographicRecords ?? [];
     if (!records.some((record) => record.id === recordId)) return state;
 
@@ -441,6 +447,7 @@ export function stageSetCitationStyle(style: OmiCitationStyleId): boolean {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.citationStyle ?? DEFAULT_CITATION_STYLE;
     if (previous === style) return state;
 
@@ -502,6 +509,7 @@ export function stageUpdateCitation(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.citations.find(
       (citation) => citation.id === citationId,
     );
@@ -576,6 +584,7 @@ export function stageReorderCitationCluster(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const clusters = state.manuscript.citationClusters ?? [];
     const previous = clusters.find((cluster) => cluster.id === clusterId);
     if (!previous) return state;
@@ -650,6 +659,7 @@ export function stageRemoveCitation(citationId: string): boolean {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = state.manuscript.citations.find(
       (citation) => citation.id === citationId,
     );
@@ -755,6 +765,7 @@ export function stageRemoveCitationCluster(clusterId: string): boolean {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const clusters = state.manuscript.citationClusters ?? [];
     const cluster = clusters.find((candidate) => candidate.id === clusterId);
     if (!cluster) return state;
@@ -835,6 +846,7 @@ export function reconcileCitationsAfterBlockEdit(): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const timestamp = new Date().toISOString();
     const anchors = collectCitationAnchors(state.manuscript.sections);
     const anchorMap = new Map(anchors.map((anchor) => [anchor.citationId, anchor]));
