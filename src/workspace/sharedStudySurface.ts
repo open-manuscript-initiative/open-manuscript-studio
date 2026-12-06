@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { selectSharedPublicationOwners } from './sharedPublicationOwners';
 import { createVolumeSelection, volumeSelectionIsCurrent, type VolumeSelection, type VolumeSelectionPoint } from '../editor/volumeSelection';
-import { planVolumeFormatting, volumeFormattingPlanIsCurrent, type VolumeFormattingCommand, type VolumeFormattingOwner } from '../editor/volumeSelectionFormatting';
+import { readVolumeFormattingState, planVolumeFormatting, volumeFormattingPlanIsCurrent, type VolumeFormattingCommand, type VolumeFormattingOwner } from '../editor/volumeSelectionFormatting';
 import { projectVolumeFormattingSections, type VolumeCanonicalProjectionOptions } from '../editor/volumeCanonicalFormatting';
 import { createVolumeHistorySession } from '../editor/volumeHistorySession';
 import { createStore } from 'zustand/vanilla';
@@ -75,6 +75,10 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
     store,
     historyObservation,
     readVolumeSelectionOwners: selectionOwners,
+    readVolumeFormattingState(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity) {
+      const owners = formattingOwners(manuscript, currentIdentity);
+      return volumeSelection && owners ? readVolumeFormattingState(volumeSelection, identity, owners) : null;
+    },
     /** Read-only bridge to the live owners and canonical document. Never dispatch
      * or apply live plugins during preflight. The result is not a commit token. */
     prepareVolumeFormatting(manuscript: SelectionManuscript, currentIdentity: WorkspaceDocumentIdentity,
