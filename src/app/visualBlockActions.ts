@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { sameTableCitationAnchors, tableCitationAnchors } from '../model/citationClusters';
 import { collectNoteAnchorsInBlock } from '../model/notes';
 import {
@@ -41,6 +42,7 @@ export function stageInsertBlocks(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const sectionIndex = state.manuscript.sections.findIndex(
       (section) => section.id === sectionId,
     );
@@ -154,6 +156,7 @@ export function stageUpdateVisualBlock(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const located = findBlock(state.manuscript, blockId);
     if (!located || !located.block.visual) return state;
     if(located.block.visual.kind==='table'&&visual.kind==='table'&&!sameTableCitationAnchors(located.block.visual,visual))return state;
@@ -230,6 +233,7 @@ export function stageConvertTableToText(blockId: string, delimiter = '\t'): bool
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const located = findBlock(state.manuscript, blockId);
     if (!located || located.block.visual?.kind !== 'table') return state;
     if (tableCitationAnchors(located.block.visual).length || collectNoteAnchorsInBlock('', located.sectionId, blockId, located.block.visual).length) return state;
@@ -311,6 +315,7 @@ export function stageRemoveBlock(blockId: string): boolean {
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const entry = findManuscriptBlock(state.manuscript.sections, blockId);
     if (!entry) return state;
     const located = { block: entry.block, sectionId: entry.section.id,
