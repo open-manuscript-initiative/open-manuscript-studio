@@ -1,3 +1,4 @@
+import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { synchronizeCrossReferenceLabels } from '../model/crossReferences.ts';
 import { getExternalIdentifierValue } from '../model/identity';
@@ -41,6 +42,7 @@ export function stageSectionTitleChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const section = state.manuscript.sections.find(
       (candidate) => candidate.id === sectionId,
     );
@@ -183,6 +185,7 @@ export function stageSectionLayoutChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousSection = state.manuscript.sections.find(
       (section) => section.id === sectionId,
     );
@@ -240,6 +243,7 @@ export function stageSectionNumberingStyleChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousStyle = state.manuscript.sectionNumberingStyle ?? 'none';
     if (previousStyle === style) return state;
 
@@ -289,6 +293,7 @@ function stageCreateSection(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const section = kind === 'study'
       ? createEmptyStudy(
           crypto.randomUUID(),
@@ -359,6 +364,7 @@ function stageSectionStructureChange(
   let changed = false;
 
   useStudioStore.setState((state) => {
+    if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previousSections = state.manuscript.sections;
     const previousSection = previousSections.find(
       (section) => section.id === sectionId,
