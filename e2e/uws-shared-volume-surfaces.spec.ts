@@ -333,6 +333,12 @@ test('experimental volume preview blocks native clipboard mutations and restores
 test('opt-in single print editor formats across contributions with native undo and redo', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('omi.experimental.singleVolumePrintEditor', 'true'));
   await prepare(page);
+  const authorA = page.locator('.omi-study-editor[data-study-id="volume-0"] p[data-block-id="volume-body-0"]');
+  const authorB = page.locator('.omi-study-editor[data-study-id="volume-1"] p[data-block-id="volume-body-1"]');
+  await authorA.click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' AUTHOR');
+  await expect(authorA).toHaveText('Paragraph 0 AUTHOR');
   await open(page);
   const canvas = page.locator('.publication-document-canvas');
   await expect(canvas.locator('[data-shared-study-projection]')).toHaveCount(0);
@@ -340,7 +346,7 @@ test('opt-in single print editor formats across contributions with native undo a
   await expect(editor).toHaveCount(1);
   const a = editor.locator('> p[data-block-id="volume-body-0"]');
   const b = editor.locator('> p[data-block-id="volume-body-1"]');
-  await expect(a).toHaveText('Paragraph 0');
+  await expect(a).toHaveText('Paragraph 0 AUTHOR');
   await expect(b).toHaveText('Paragraph 1');
   // Select exact text endpoints using the actual single native editor.
   await editor.evaluate(element => {
@@ -356,15 +362,29 @@ test('opt-in single print editor formats across contributions with native undo a
   });
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   await page.keyboard.press(modifier + '+b');
-  await expect(a.locator('strong')).toHaveText('Paragraph 0');
+  await expect(a.locator('strong')).toHaveText('Paragraph 0 AUTHOR');
   await expect(b.locator('strong')).toHaveText('Paragraph 1');
   await page.keyboard.press(modifier + '+z');
   await expect(a.locator('strong')).toHaveCount(0);
   await expect(b.locator('strong')).toHaveCount(0);
   await page.keyboard.press(modifier + '+Shift+z');
-  await expect(a.locator('strong')).toHaveText('Paragraph 0');
+  await expect(a.locator('strong')).toHaveText('Paragraph 0 AUTHOR');
   await expect(b.locator('strong')).toHaveText('Paragraph 1');
   await close(page);
-  await expect(page.locator('.omi-study-editor[data-study-id="volume-0"] p[data-block-id="volume-body-0"] strong')).toHaveText('Paragraph 0');
-  await expect(page.locator('.omi-study-editor[data-study-id="volume-1"] p[data-block-id="volume-body-1"] strong')).toHaveText('Paragraph 1');
+  await expect(page.locator('.omi-study-editor[data-study-id="volume-0"] p[data-block-id="volume-body-0"] strong')).toHaveText('Paragraph 0 AUTHOR');
+  await expect(authorB.locator('strong')).toHaveText('Paragraph 1');
+  await authorA.click();
+  const controls = page.locator('.focus-history-controls:visible');
+  await controls.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(authorA).toHaveText('Paragraph 0');
+  await expect(authorA.locator('strong')).toHaveText('Paragraph 0');
+  await expect(authorB.locator('strong')).toHaveText('Paragraph 1');
+  await controls.getByRole('button', { name: 'Redo (Ctrl+Y / Ctrl+Shift+Z)', exact: true }).click();
+  await expect(authorA).toHaveText('Paragraph 0 AUTHOR');
+  await expect(authorB.locator('strong')).toHaveText('Paragraph 1');
+  // Reopen the publication workspace: the canonical state must agree with
+  // both author editors after the local history operations.
+  await open(page);
+  await expect(canvas.locator('p[data-block-id="volume-body-0"]')).toHaveText('Paragraph 0 AUTHOR');
+  await expect(canvas.locator('p[data-block-id="volume-body-1"] strong')).toHaveText('Paragraph 1');
 });
