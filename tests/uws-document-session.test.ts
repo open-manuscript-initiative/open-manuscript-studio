@@ -1374,3 +1374,43 @@ test('UWS-22/4i four replica DTP convergence, late join, replay and deletion rec
     for (const document of docs) document.destroy();
   }
 });
+
+
+test('UWS-22/5a publication schema distinguishes legacy, versioned and unsupported roots', async () => {
+  const { inspectPublicationRoots, initializePublicationMetadata, PUBLICATION_METADATA_ROOT,
+    PUBLICATION_METADATA_SCHEMA, PUBLICATION_OVERLAY_ROOTS } = await import('../src/workspace/collaborativePublicationSchema');
+  const studies = partitionManuscriptStudies(fixture);
+  const roots = studies.map(study => study.rootSectionId);
+  const a = createInitialCollaborationDocument(studies, new Map());
+  const b = new Y.Doc(), invalid = new Y.Doc(), orphan = new Y.Doc(), wrongType = new Y.Doc();
+  try {
+    assert.deepEqual(inspectPublicationRoots(a, roots), { kind: 'legacy' });
+    assert.ok(prepareCollaborationProjection(a, fixture));
+    const before = Y.encodeStateAsUpdate(a);
+    assert.equal(initializePublicationMetadata(a, roots, ' '), false);
+    assert.deepEqual(Y.encodeStateAsUpdate(a), before);
+    assert.equal(initializePublicationMetadata(a, roots, 'revision-a'), true);
+    assert.equal(initializePublicationMetadata(a, roots, 'revision-b'), false);
+    const expected = { kind: 'publication', manifest: { schema: PUBLICATION_METADATA_SCHEMA, baselineRevisionId: 'revision-a' } };
+    assert.deepEqual(inspectPublicationRoots(a, roots), expected);
+    a.getMap(PUBLICATION_OVERLAY_ROOTS.styles).set(JSON.stringify(['body', 'fontSize']), 12);
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const snapshot = Y.encodeStateAsUpdate(b);
+    assert.deepEqual(inspectPublicationRoots(b, roots), expected);
+    assert.deepEqual(Y.encodeStateAsUpdate(b), snapshot);
+    // The existing production text-only acceptance path must stay strict.
+    assert.equal(prepareCollaborationProjection(a, fixture), null);
+    assert.deepEqual(inspectPublicationRoots(b, [...roots, ...roots]), { kind: 'invalid' });
+    Y.applyUpdate(invalid, Y.encodeStateAsUpdate(a));
+    invalid.getMap(PUBLICATION_METADATA_ROOT).set('schema', 'omi:collaborative-publication:99');
+    assert.deepEqual(inspectPublicationRoots(invalid, roots), { kind: 'invalid' });
+    Y.applyUpdate(orphan, before);
+    orphan.getMap(PUBLICATION_OVERLAY_ROOTS.tables).set('orphan', 'value');
+    assert.deepEqual(inspectPublicationRoots(orphan, roots), { kind: 'invalid' });
+    Y.applyUpdate(wrongType, before);
+    wrongType.getText(PUBLICATION_METADATA_ROOT).insert(0, 'not a manifest');
+    assert.deepEqual(inspectPublicationRoots(wrongType, roots), { kind: 'invalid' });
+    b.getMap('omi:publication-style-properties:v2').set('unknown', true);
+    assert.deepEqual(inspectPublicationRoots(b, roots), { kind: 'invalid' });
+  } finally { a.destroy(); b.destroy(); invalid.destroy(); orphan.destroy(); wrongType.destroy(); }
+});
