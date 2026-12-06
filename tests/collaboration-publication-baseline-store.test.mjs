@@ -24,13 +24,17 @@ mock.module(new URL('../server/dist/lib/prisma.js', import.meta.url).href, {
 });
 const { publicationBaselineStore: store } = await import('../server/dist/collaboration/publicationBaselineStore.js');
 const baseline = { documentId: 'document-a', revisionId: 'revision-a', studyRoots: ['study-a'],
-  bytes: Buffer.from('immutable accepted baseline') };
+  bytes: Buffer.from(JSON.stringify({ format: 'omi:publication-baseline-bytes:1', manuscriptId: 'document-a', revisionId: 'revision-a', studyRoots: ['study-a'], state: { id: 'document-a', sections: [{ id: 'study-a' }] } })) };
 
 test('publication persistence initializes once and compare-and-swap prevents stale overwrites', async () => {
   stored = null;
   assert.equal(await store.load(baseline.documentId), null);
   assert.equal(await store.initialize({ ...baseline, studyRoots: ['study-a', 'study-a'] }, Uint8Array.of(1)), false);
   assert.equal(await store.initialize(baseline, new Uint8Array()), false);
+  assert.equal(await store.initialize({ ...baseline, bytes: Buffer.from('not JSON') }, Uint8Array.of(1)), false);
+  assert.equal(await store.initialize({ ...baseline, documentId: 'other' }, Uint8Array.of(1)), false);
+  assert.equal(await store.initialize({ ...baseline, revisionId: 'other' }, Uint8Array.of(1)), false);
+  assert.equal(await store.initialize({ ...baseline, studyRoots: ['other'] }, Uint8Array.of(1)), false);
   assert.equal(await store.initialize(baseline, Uint8Array.of(1)), true);
   assert.equal(await store.initialize({ ...baseline, revisionId: 'replacement' }, Uint8Array.of(2)), false);
   const a = await store.load(baseline.documentId);
@@ -50,6 +54,12 @@ test('publication persistence initializes once and compare-and-swap prevents sta
   assert.deepEqual(restored.bytes, new Uint8Array(baseline.bytes));
   restored.bytes[0] = 0;
   assert.deepEqual((await store.load(baseline.documentId)).bytes, new Uint8Array(baseline.bytes));
+  stored.stateVersion = 2147483646;
+  const last = await store.load(baseline.documentId);
+  assert.equal(await store.saveState(last, Uint8Array.of(5)), true);
+  const exhausted = await store.load(baseline.documentId);
+  assert.equal(exhausted.stateVersion, 2147483647);
+  assert.equal(await store.saveState(exhausted, Uint8Array.of(6)), false);
   stored.baselineDigest = 'b'.repeat(64);
   await assert.rejects(store.load(baseline.documentId), /Invalid stored publication baseline/);
 });
