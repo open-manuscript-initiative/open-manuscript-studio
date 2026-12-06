@@ -69,12 +69,14 @@ function openClient(url, token) {
   });
   return {
     document, provider,
+    disconnect() { provider.disconnect(); },
+    reconnect() { return provider.connect(); },
     ready: () => authenticated && provider.synced,
     close() { provider.destroy(); document.destroy(); },
   };
 }
 
-test('production collaboration transports edits between two authenticated clients', { timeout: 30000 }, async () => {
+test('production collaboration transports edits between two authenticated clients', { timeout: 60000 }, async () => {
   const server = await service.startCollaborationServer();
   const clients = [];
   try {
@@ -118,6 +120,38 @@ test('production collaboration transports edits between two authenticated client
       const rightVector = Y.encodeStateVector(right.doc);
       return Buffer.from(leftVector).equals(Buffer.from(rightVector));
     }, 'client state vectors converge');
+    // Deliberately suspend one transport while retaining its Y.Doc.
+    // Wait for observed disconnect rather than assuming a synchronous close.
+    editor.disconnect();
+    await until(() => !editor.ready(), 'editor transport disconnects');
+    assert.ok(owner.ready(), 'owner remains connected');
+    const beforeOffline = left.toString();
+    right.insert(right.length, ' [offline-editor]');
+    left.insert(0, '[online-owner] ');
+    assert.equal(right.toString(), beforeOffline + ' [offline-editor]');
+    assert.equal(left.toString(), '[online-owner] ' + beforeOffline);
+    await until(() => {
+      const state = snapshots.get(room);
+      if (!state) return false;
+      const restored = new Y.Doc();
+      try {
+        Y.applyUpdate(restored, state);
+        return restored.getText('synthetic-content').toString() === left.toString();
+      } finally { restored.destroy(); }
+    }, 'online edit reaches the server while peer is disconnected');
+    assert.equal(right.toString(), beforeOffline + ' [offline-editor]',
+      'disconnected peer has not received the online contribution');
+    await editor.reconnect();
+    await until(() => editor.ready(), 'editor reauthenticates and resynchronizes');
+    const recovered = '[online-owner] ' + beforeOffline + ' [offline-editor]';
+    await until(() => left.toString() === recovered && right.toString() === recovered,
+      'both offline and online contributions survive reconnect');
+    await until(() => Buffer.from(Y.encodeStateVector(owner.document))
+      .equals(Buffer.from(Y.encodeStateVector(editor.document))), 'reconnected state vectors converge');
+    // Prove the reconnected transport is usable, not just initially synchronized.
+    right.insert(right.length, ' [after-reconnect]');
+    await until(() => left.toString() === recovered + ' [after-reconnect]'
+      && right.toString() === left.toString(), 'reconnected editor can send new updates');
     await until(() => snapshots.has(room), 'server stores document snapshot');
     await until(() => {
       const state = snapshots.get(room);
