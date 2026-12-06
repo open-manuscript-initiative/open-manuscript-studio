@@ -1,7 +1,7 @@
 import type * as Y from 'yjs';
 import type { createCollaborativePublicationSession } from './collaborativePublicationSession';
 
-type Session = NonNullable<ReturnType<typeof createCollaborativePublicationSession>>;
+type Session = Pick<NonNullable<ReturnType<typeof createCollaborativePublicationSession>>, 'status' | 'canUndo' | 'canRedo' | 'dispose'>;
 export type PublicationFeedbackState = 'connecting' | 'synchronizing' | 'unauthorized' | 'expired'
   | 'revision-required' | 'layout-blocked' | 'editable' | 'closed';
 
@@ -53,7 +53,7 @@ export function createPublicationFeedback(
     const status = session.status();
     if (status === 'closed') return blocked('closed');
     if (status === 'stale') return stop('revision-required');
-    if (status === 'invalid-layout') return blocked('layout-blocked');
+    if (status === 'invalid-layout') return Object.freeze({ state: 'layout-blocked', canEdit: false, canUndo: session.canUndo(), canRedo: session.canRedo() });
     return Object.freeze({ state: 'editable', canEdit: true, canUndo: session.canUndo(), canRedo: session.canRedo() });
   };
   let snapshot = compute();
