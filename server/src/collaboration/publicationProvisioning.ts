@@ -1,5 +1,5 @@
 import { prisma } from '../lib/prisma.js';
-import { deriveVerifiedPublicationBaseline } from './publicationSemanticRuntime.js';
+import { deriveVerifiedPublicationBaseline, initializeVerifiedPublicationState } from './publicationSemanticRuntime.js';
 import { CollaborationTicketError } from '../services/collaborationTicketService.js';
 
 /** Preparation only. No database mutation or transport activation. The
@@ -44,12 +44,11 @@ export async function preparePublicationProvisioning(userId: string, documentId:
 export async function provisionPublicationBaseline(
   userId: string,
   documentId: string,
-  buildInitialState: (bytes: Uint8Array, revisionId: string, roots: readonly string[]) => Promise<Uint8Array>,
 ): Promise<boolean> {
   const prepared = await preparePublicationProvisioning(userId, documentId);
   const bytes = prepared.readBytes();
   const roots = prepared.readStudyRoots();
-  const state = new Uint8Array(await buildInitialState(prepared.readBytes(), prepared.revisionId, prepared.readStudyRoots()));
+  const state = await initializeVerifiedPublicationState(prepared.readBytes(), documentId, prepared.revisionId, prepared.readStudyRoots(), prepared.baselineDigest);
   if (!state.length || state.length > 8 * 1024 * 1024) throw new Error('Invalid initial publication state.');
   return prisma.$transaction(async tx => {
     // Lock the source and membership rows so concurrent replacement/revocation
