@@ -56,3 +56,8 @@ The opt-in read-only authoring surface exposes a deliberate local text acceptanc
 ## UWS-22/2k local semantic command coordination
 
 An active experimental authoring session acquires a manuscript-scoped, reference-counted mutation lease. Selected store and application command callbacks reject local metadata, proofing, note, citation, cross-reference, visual block and section mutations while the lease is active. Navigation, document switching and existing pending-work checkpoint/discard paths are retained. The explicit acceptance command remains separate. This is a conservative local command guard, not a server permission or complete document-wide read-only mode: other action modules, async imports, UI affordances and initial connection/lifecycle transitions require further audit. Existing non-experimental sessions are unchanged. Tests cover lease identity, independent release and selected source boundaries, not live transport.
+
+
+## Production evidence, 2026-12-06
+
+Operator-reported production shared editing succeeded after provisioning the missing /collaboration/ws proxy to port 3022. The REST chat had already worked. See ADR-024 for the deployment runbook and handshake gate. This does not certify the experimental explicit-acceptance path, concurrent editing, reconnect, revocation, or crash recovery; retain those as separate acceptance checks.
