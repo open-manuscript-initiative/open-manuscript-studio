@@ -1,3 +1,4 @@
+import { VolumeFormattingStatus } from './VolumeFormattingStatus';
 import { CaseSensitive, Pilcrow, SlidersHorizontal, Omega } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useFormattingStore } from '../editor/useFormattingEditor';
@@ -40,6 +41,7 @@ export function PublicationContextFormatting({ locale, hint }: { locale: Support
   const changeMode = (next: FormattingMode) => { setMode(next); setExpanded(false); setCharactersOpen(false); };
 
   return <div ref={setHost} className="publication-context-formatting" data-editor-formatting-controls="true">
+    <VolumeFormattingStatus locale={locale} />
     <div className="publication-context-formatting-row">
       <div className="publication-context-formatting-modes" role="group" aria-label={richCopy.toolbar}>
         <button type="button" aria-label={characterLabel} title={characterLabel} aria-pressed={mode === 'character'}

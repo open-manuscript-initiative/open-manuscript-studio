@@ -16,7 +16,7 @@ export interface VolumeCanonicalProjectionOptions {
 }
 
 const mutableParagraphAttrs = new Set<string>([...PARAGRAPH_FORMAT_NAMES, 'omiParagraphStyleId', 'omiNextParagraphStyleId']);
-const mutableMarks = new Set(['bold', 'italic', 'underline', 'strike']);
+const mutableMarks = new Set(['bold', 'italic', 'underline', 'omiUnderline', 'strike']);
 
 /** Compare the semantic tree after removing only the supported formatting.
  * Adjacent text runs may merge or split when marks change, so normalize them

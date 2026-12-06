@@ -4,7 +4,7 @@ import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { history, undoDepth } from '@tiptap/pm/history';
 import { createVolumeSelection } from '../src/editor/volumeSelection';
-import { planVolumeFormatting, volumeFormattingPlanIsCurrent } from '../src/editor/volumeSelectionFormatting';
+import { planVolumeFormatting, volumeFormattingPlanIsCurrent, readVolumeFormattingState, resolveVolumeMarkCommand } from '../src/editor/volumeSelectionFormatting';
 
 const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', attrs: { omiAlign: { default: null }, omiSpaceAfter: { default: null }, omiParagraphStyleId: { default: null }, omiNextParagraphStyleId: { default: null }, omiBlockId: { default: 'stable' } } }, text: {} }, marks: { bold: {}, italic: {} } });
 const identity = { tabId: 'tab', manuscriptId: 'volume' };
@@ -70,4 +70,36 @@ test('named style requires an explicit current style mapping and preserves next 
   }
   assert.equal(planVolumeFormatting(selection, identity, owners, { kind: 'paragraph-style', styleId: 'missing', availableStyles }), null);
   assert.equal(planVolumeFormatting(selection, identity, owners, { kind: 'paragraph-style', styleId: null, availableStyles })?.steps.length, 0);
+});
+
+test('volume formatting state distinguishes uniform, mixed, inherited and unavailable values', () => {
+  const { owners, selection } = fixture();
+  const initial = readVolumeFormattingState(selection, identity, owners)!;
+  assert.deepEqual(initial.marks.bold, { kind: 'uniform', value: false });
+  assert.deepEqual(initial.marks.underline, { kind: 'unavailable' });
+  assert.deepEqual(initial.paragraphs.omiAlign, { kind: 'uniform', value: null });
+  assert.deepEqual(initial.paragraphs.omiKeepNext, { kind: 'unavailable' });
+  const a = owners[0]!;
+  const state = a.state.apply(a.state.tr.addMark(3, 5, schema.marks.bold!.create())
+    .setNodeMarkup(0, undefined, { ...a.doc.child(0).attrs, omiAlign: 'center' }));
+  const next = [{ ...a, state, doc: state.doc }, ...owners.slice(1)];
+  assert.equal(readVolumeFormattingState(selection, identity, next), null);
+  const current = createVolumeSelection(identity, next, selection.anchor, selection.head)!;
+  const result = readVolumeFormattingState(current, identity, next)!;
+  assert.deepEqual(result.marks.bold, { kind: 'mixed' });
+  assert.deepEqual(result.paragraphs.omiAlign, { kind: 'mixed' });
+  assert.equal(readVolumeFormattingState(current, identity, next.map(o => ({ ...o, editable: false })))?.editable, false);
+  assert.equal(next[0]!.state, state);
+});
+
+test('toggle intent is uniform across studies and never uses a local caret', () => {
+  const { owners, selection } = fixture();
+  const state = readVolumeFormattingState(selection, identity, owners)!;
+  assert.deepEqual(resolveVolumeMarkCommand(state, 'bold'), { kind: 'mark', name: 'bold', enabled: true });
+  assert.equal(resolveVolumeMarkCommand(state, 'underline'), null);
+  assert.equal(resolveVolumeMarkCommand({ ...state, editable: false }, 'bold'), null);
+  assert.deepEqual(resolveVolumeMarkCommand({ ...state, marks: { ...state.marks, bold: { kind: 'mixed' } } }, 'bold'),
+    { kind: 'mark', name: 'bold', enabled: true });
+  assert.deepEqual(resolveVolumeMarkCommand({ ...state, marks: { ...state.marks, bold: { kind: 'uniform', value: true } } }, 'bold'),
+    { kind: 'mark', name: 'bold', enabled: false });
 });

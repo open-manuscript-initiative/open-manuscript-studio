@@ -35,7 +35,7 @@ export function planVolumeFormatting(selection: VolumeSelection, identity: Works
       if (!owner || !owner.editable || owner.state.doc !== range.doc) return null;
       const tr = owner.state.tr;
       if (command.kind === 'mark') {
-        const mark = owner.state.schema.marks[command.name];
+        const mark = owner.state.schema.marks[command.name === 'underline' && owner.state.schema.marks.omiUnderline ? 'omiUnderline' : command.name];
         if (!mark) return null;
         if (range.from === range.to) continue;
         let eligibleText = false;
@@ -96,4 +96,70 @@ export function volumeFormattingPlanIsCurrent(plan: VolumeFormattingPlan, identi
     })
     && plan.steps.every(step => owners.some(owner => owner.rootSectionId === step.rootSectionId
       && owner.identity === step.identity && owner.state === step.before && step.transaction.before === owner.state.doc));
+}
+
+export type VolumeFormatValue<T> = { readonly kind: 'uniform'; readonly value: T }
+  | { readonly kind: 'mixed' | 'unavailable' };
+type DirectValue = string | number | boolean | null;
+
+function aggregate<T>(values: readonly T[], unsupported: boolean): VolumeFormatValue<T> {
+  if (unsupported || !values.length) return { kind: 'unavailable' };
+  return values.every(value => Object.is(value, values[0]))
+    ? { kind: 'uniform', value: values[0]! } : { kind: 'mixed' };
+}
+
+/** Read-only direct formatting state; null means inherited rather than an
+ * inferred effective style. No native selection or transaction is changed. */
+export function readVolumeFormattingState(selection: VolumeSelection, identity: WorkspaceDocumentIdentity,
+  owners: readonly VolumeFormattingOwner[]) {
+  if (!volumeSelectionIsCurrent(selection, identity, owners)) return null;
+  const selected = selection.ranges.map(range => ({ range, owner: owners.find(owner => owner.rootSectionId === range.rootSectionId) }));
+  if (selected.some(({ range, owner }) => !owner || owner.state.doc !== range.doc)) return null;
+  const marks = ['bold', 'italic', 'underline', 'strike'] as const;
+  const markState = Object.fromEntries(marks.map(name => {
+    const values: boolean[] = [];
+    let unsupported = false;
+    for (const { range, owner } of selected) {
+      if (range.from === range.to) continue;
+      const mark = owner!.state.schema.marks[name === 'underline' && owner!.state.schema.marks.omiUnderline ? 'omiUnderline' : name];
+      if (!mark) { unsupported = true; continue; }
+      range.doc.nodesBetween(range.from, range.to, (node, _pos, parent) => {
+        if (!node.isText) return;
+        if (!parent?.type.allowsMarkType(mark)) { unsupported = true; return; }
+        values.push(Boolean(mark.isInSet(node.marks)));
+      });
+    }
+    return [name, aggregate(values, unsupported)];
+  })) as Record<typeof marks[number], VolumeFormatValue<boolean>>;
+  const paragraphKeys = [...PARAGRAPH_FORMAT_NAMES, 'omiParagraphStyleId' as const];
+  const paragraphs = Object.fromEntries(paragraphKeys.map(key => {
+    const values: DirectValue[] = [];
+    let unsupported = false;
+    for (const { range } of selected) {
+      if (range.from === range.to) continue;
+      range.doc.forEach((node, pos) => {
+        if (pos >= range.to || pos + node.nodeSize <= range.from) return;
+        if (node.type.name !== 'paragraph' || !Object.hasOwn(node.attrs, key)) { unsupported = true; return; }
+        const raw: unknown = node.attrs[key];
+        if (raw === null || raw === undefined) { values.push(null); return; }
+        const value = key === 'omiParagraphStyleId' ? (typeof raw === 'string' && raw ? raw : undefined)
+          : normalizeParagraphValue(key, raw);
+        if (value === undefined) unsupported = true;
+        else values.push(value);
+      });
+    }
+    return [key, aggregate(values, unsupported)];
+  })) as Record<typeof paragraphKeys[number], VolumeFormatValue<DirectValue>>;
+  return { marks: markState, paragraphs, editable: selected.every(({ owner }) => owner!.editable) };
+}
+
+/** A mixed selection is explicitly enabled, never toggled independently in
+ * each study. A uniform enabled selection is explicitly disabled. */
+export function resolveVolumeMarkCommand(
+  state: NonNullable<ReturnType<typeof readVolumeFormattingState>>,
+  name: keyof typeof state.marks,
+): Extract<VolumeFormattingCommand, { kind: 'mark' }> | null {
+  const value = state.marks[name];
+  if (!state.editable || !value || value.kind === 'unavailable') return null;
+  return { kind: 'mark', name, enabled: value.kind === 'mixed' || (value.kind === 'uniform' && !value.value) };
 }
