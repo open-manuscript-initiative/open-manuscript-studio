@@ -5,3 +5,7 @@ Run `npm run benchmark:pagination` (default 300, 2000 and 10000 blocks) or `npm 
 ## Browser evidence
 
 Run `npx playwright test e2e/publication-workspace-performance.spec.ts --project=desktop-chromium --workers=1`. The existing 300-block real editor regression attaches `workspace-browser-performance.json` to the Playwright report. Samples at initial ready, fixed-scale quiet baseline, scroll completion and final state include mounted editor/guide counts, DOM size, optional Chromium heap estimates and cumulative long-task count/total/maximum. Unsupported APIs report null. Elapsed time includes Playwright automation and polling; heap samples are not peak memory, and long tasks do not measure keypress-to-paint latency. Existing correctness and no-repagination assertions remain mandatory. Compare the same browser, viewport, build and host; no hardware-dependent threshold.
+
+## CI evidence
+
+The parallel `Pagination performance evidence` job runs the default six numeric scenarios, requires their equivalence assertions to pass, writes the median table to the Actions job summary, and retains the complete JSON for 30 days. It does not impose a speed or heap threshold. Production deployment requires this job in addition to the existing gates. Browser evidence is already attached to the existing smoke blob report and merged HTML report, so no additional browser run is required. Compare artifacts from equivalent hosts and builds. CI evidence is not a measured improvement against the pre-UWS baseline until that baseline has been collected.
