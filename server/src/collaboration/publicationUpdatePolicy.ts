@@ -38,6 +38,12 @@ export function publicationRevisionAuthority(
 
 type Decision = 'allowed' | 'forbidden' | 'oversized' | 'invalid-update' | 'invalid-roots'
   | 'manifest-changed' | 'invalid-projection' | 'stale-state';
+/** Incomplete causal updates can hide mutations from projection checks.
+ * Publication writes require a fully integrated update and delete set. */
+export function hasPendingPublicationOperations(document: Y.Doc): boolean {
+  return document.store.pendingStructs !== null || document.store.pendingDs !== null;
+}
+
 function equal(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
@@ -59,9 +65,11 @@ export function preparePublicationUpdate(
   if (!update.length || update.length > maxBytes) return { decision: 'oversized' };
   const detached = new Y.Doc();
   try {
+    if (hasPendingPublicationOperations(current)) return { decision: 'invalid-update' };
     const before = Y.encodeStateAsUpdate(current);
     if (before.length > maxBytes) return { decision: 'oversized' };
     Y.applyUpdate(detached, before);
+    if (hasPendingPublicationOperations(detached)) return { decision: 'invalid-update' };
     const allowedRoots = new Set([...authority.studyRoots, manifestRoot, ...overlays]);
     const inspect = (): boolean => {
       if ([...detached.share.keys()].some(root => !allowedRoots.has(root))
@@ -79,11 +87,12 @@ export function preparePublicationUpdate(
     let manifestTouched = false;
     manifest.observe(() => { manifestTouched = true; });
     Y.applyUpdate(detached, update);
+    if (hasPendingPublicationOperations(detached)) return { decision: 'invalid-update' };
     if (manifestTouched || !matches()) return { decision: 'manifest-changed' };
     if (!inspect()) return { decision: 'invalid-roots' };
     if (Y.encodeStateAsUpdate(detached).length > maxBytes) return { decision: 'oversized' };
     const candidateBytes = Y.encodeStateAsUpdate(detached);
-    if (!validateProjection(detached, baseline) || !equal(candidateBytes, Y.encodeStateAsUpdate(detached))) return { decision: 'invalid-projection' };
+    if (!validateProjection(detached, baseline) || hasPendingPublicationOperations(detached) || !equal(candidateBytes, Y.encodeStateAsUpdate(detached))) return { decision: 'invalid-projection' };
     const isCurrent = () => equal(before, Y.encodeStateAsUpdate(current));
     return isCurrent() ? { decision: 'allowed', isCurrent } : { decision: 'stale-state' };
   } catch { return { decision: 'invalid-update' }; }
