@@ -111,3 +111,8 @@ The production transport harness changes the active editor's synthetic authorita
 ## UWS-22/3f structured projection convergence
 
 The document-session suite now exercises two Yjs replicas initialized through the actual OMI collaboration schema. Independent heading-text and visual-table payload changes converge through exchanged CRDT updates; projection must preserve existing block and section identities, bold formatting, footnote/endnote anchors, citation and cross-reference anchors, and the changed table payload. Projection must not mutate source sections or either replica. Duplicate structural block identities must be rejected. This is a schema/projection test without a browser or network connection; it does not establish live collaborative editing of annotation bodies, bibliography records, simultaneous per-cell table changes, or creation/deletion of structural identities. Visual tables are represented by a single attribute, not a cell-level CRDT. Runtime CI evidence is pending.
+
+
+## UWS-22/3g collaborative workspace transition boundaries
+
+The document-session suite now exercises manuscript/proofreading transitions with a collaboration-owned editor port, a genuine Yjs remote update and OMI projection, and a simulated owner dispatch of the corresponding ProseMirror change. The same editor state and history owner must survive presentation changes without additional transactions or CRDT mutations. Stale state and stale tab leases must reject dispatch, and editable publication transitions must remain blocked for the collaborative owner. This test covers the workspace ownership contract, not mounted React/Tiptap provider lifecycle or live browser view switching; it does not enable collaborative DTP. CI execution is pending.
