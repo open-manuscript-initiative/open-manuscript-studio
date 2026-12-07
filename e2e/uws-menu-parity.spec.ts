@@ -84,7 +84,7 @@ for (const workflowRole of ['general', 'prepress', 'publisher'] as const) {
     const drawer = page.getByRole('dialog', { name: 'Manuscript menu', exact: true });
     const legacy = await drawer.locator('[data-workspace-legacy-route]').evaluateAll(nodes =>
       nodes.filter(node => node.querySelector('button')).map(node => node.getAttribute('data-workspace-legacy-route')!));
-    expect(legacy).toContain('publication-editor');
+    expect(legacy).not.toContain('publication-editor');
     await closeDrawer(drawer);
     const menu = await openPublication(page);
     const direct: string[] = [];
@@ -93,8 +93,7 @@ for (const workflowRole of ['general', 'prepress', 'publisher'] as const) {
       direct.push(...await menu.locator('[data-workspace-command^="route:"]').evaluateAll(nodes =>
         nodes.map(node => node.getAttribute('data-workspace-command')!.slice('route:'.length))));
     }
-    // A user already in publication uses the mode selector to return.
-    expect(direct.sort()).toEqual(legacy.filter(route => route !== 'publication-editor').sort());
+    expect(direct.sort()).toEqual(legacy.sort());
     expect(new Set(direct).size).toBe(direct.length);
   });
 }

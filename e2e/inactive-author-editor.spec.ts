@@ -163,18 +163,21 @@ test('document switches while author view is suspended cannot restore stale manu
         sections: [{ id: 'other-section', title: '', blocks: [{ id: 'other-block', type: 'paragraph', content: 'Other document text' }] }],
       });
     });
-    await expect(page.locator('.publication-document-canvas .omi-continuous-tiptap-editor > p[data-block-id="other-block"]')).toContainText('Other document text');
-    await returnToAuthor(page);
+    await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
+    await expect(author).toBeVisible();
     await expect(page.locator('[data-authoring-suspended="false"]')).toHaveCount(1);
     await expect(author.locator('[data-block-id="other-block"]')).toContainText('Other document text');
     await expect(author.locator('[data-block-id="source-0"]')).toHaveCount(0);
+    await openPublication(page);
+    await expect(page.locator('.publication-document-canvas .omi-continuous-tiptap-editor > p[data-block-id="other-block"]')).toContainText('Other document text');
+    await returnToAuthor(page);
     expect(await store.evaluate(({ value }) => value!.useStudioStore.getState().manuscript.id)).toBe('other-manuscript');
   } finally {
     await store.dispose();
   }
 });
 
-test('publication activity releases the author view on close and when resizing into preview mode', async ({ page }) => {
+test('publication keeps the author view suspended through a responsive preview and releases it on close', async ({ page }) => {
   const author = await prepare(page);
   await expect(author).toBeVisible();
   for (let cycle = 0; cycle < 2; cycle++) {
@@ -182,7 +185,9 @@ test('publication activity releases the author view on close and when resizing i
     await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(1);
     if (cycle === 0) {
       await page.setViewportSize({ width: 393, height: 851 });
-      await expect(page.locator('[data-authoring-suspended="false"]')).toHaveCount(1);
+      await expect(page.locator('.publication-style-editor--preview')).toBeVisible();
+      await expect(author).toBeHidden();
+      await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(1);
       await page.setViewportSize({ width: 1440, height: 900 });
       await expect(page.locator('[data-authoring-suspended="true"]')).toHaveCount(1);
     }
