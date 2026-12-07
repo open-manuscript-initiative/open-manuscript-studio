@@ -224,6 +224,7 @@ export function RegisterPage({
                 id="register-email"
                 name="email"
                 type="email"
+                dir="ltr"
                 value={email}
                 autoComplete="email"
                 required
@@ -307,9 +308,9 @@ export function RegisterPage({
 
             {(localErrorKey || error || invitationError) && (
               <div className="auth-error auth-register-full" role="alert">
-                {invitationError || (localErrorKey
+                {(invitationError && translateRegisterError(t, invitationError, locale)) || (localErrorKey
                   ? t(localErrorKey)
-                  : translateRegisterError(t, error ?? ''))}
+                  : translateRegisterError(t, error ?? '', locale))}
               </div>
             )}
 
@@ -378,7 +379,11 @@ type TranslateFunction = (key: AuthTranslationKey) => string;
 function translateRegisterError(
   t: TranslateFunction,
   message: string,
+  locale: string,
 ): string {
+  if (locale === 'he' && message === 'The invitation is invalid or has expired.') {
+    return 'ההזמנה אינה תקינה או שפג תוקפה.';
+  }
   const errorKeyMap: Record<string, AuthTranslationKey> = {
     'Invalid e-mail address.': 'auth.errors.invalidEmail',
     'An account already exists with this e-mail address.': 'auth.errors.emailAlreadyExists',

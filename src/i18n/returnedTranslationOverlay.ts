@@ -95,14 +95,15 @@ export function applyReturnedCanonicalOverlay<T>(
   locale: string,
   currentDictionary: T,
   englishDictionary: T,
+  baseTranslations?: Record<string, string>,
 ): T {
   const localeKey = normalizedLocale(locale);
   const translations = data.canonical?.[localeKey];
-  if (!translations || localeKey === 'en') return currentDictionary;
+  if ((!translations && !baseTranslations) || localeKey === 'en') return currentDictionary;
 
   const result = cloneValue(currentDictionary);
 
-  for (const [pointer, translation] of Object.entries(translations)) {
+  for (const [pointer, translation] of Object.entries({ ...translations, ...baseTranslations })) {
     const parts = parseJsonPointer(pointer);
     if (!parts.length) continue;
 
