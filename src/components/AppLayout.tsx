@@ -42,9 +42,12 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const surface = publicationSurface({ hasUser: Boolean(user), hasOpenDocument,
     taskVisible: true, presentationDevice: mobilePresentation,
     viewportPreview: previewOnly, collaborativeOwner: collaborativeOwnerActive });
-  const gate = usePublicationWorkspaceGate(surface === 'editor' ? scopeKey : null, manuscriptId);
-  const localPublicationAvailable = surface === 'reader' || (surface === 'editor' && gate);
-  const publicationAvailable = localPublicationAvailable && isWorkflowTaskVisible(role.role, 'publication-editor');
+  // The legacy drawer also offers the desktop layout preview at narrow widths.
+  // Its document eligibility is independent of the full-screen selector.
+  const probeLocalDocument = Boolean(user && hasOpenDocument && !mobilePresentation && !collaborativeOwnerActive);
+  const gate = usePublicationWorkspaceGate(probeLocalDocument ? scopeKey : null, manuscriptId);
+  const localPublicationAvailable = surface === 'reader' || (probeLocalDocument && gate);
+  const publicationAvailable = surface !== null && localPublicationAvailable && isWorkflowTaskVisible(role.role, 'publication-editor');
   const [publicationKey, setPublicationKey] = useState<string | null>(null);
   const publicationActive = publicationAvailable && publicationKey === scopeKey && !menuOpen;
   // A mode request is scoped to the current account/tab/document and cannot
