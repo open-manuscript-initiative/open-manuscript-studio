@@ -282,7 +282,6 @@ pub(super) fn copy_security(original: &File, stage: &File) -> io::Result<()> {
         SetKernelObjectSecurity(
             stage.as_raw_handle(),
             flags | PROTECTED_DACL_SECURITY_INFORMATION,
-            UNPROTECTED_DACL_SECURITY_INFORMATION,
             storage.as_mut_ptr().cast(),
         )
     } == 0
