@@ -94,7 +94,7 @@ test('legacy menu survives a local replacement, while external assignment panels
   assert.match(source('src/App.tsx'), /const menuScopeKey = JSON\.stringify\(\[menuUserId\]\)/);
   assert.match(source('src/App.tsx'), /menuRoute\?\.route === 'document' && menuRoute.userId === menuUserId/);
   assert.match(source('src/components/StudioMenu.tsx'), /<OjsAssignmentPanel key=\{JSON\.stringify\(\[manuscriptId, ojsAssignment.actorMode, ojsAssignment.context.grant\]\)\}/);
-  assert.match(source('src/components/StudioMenuWithHelp.tsx'), /<OmpRevisionAction key=\{JSON\.stringify\(\[manuscript.id, ompAuthorContext.id\]\)\}/);
+  assert.match(source('src/components/StudioMenuWithHelp.tsx'), /<OmpRevisionAction key=\{JSON\.stringify\(\[manuscriptId, ompAuthorContext.id\]\)\}/);
   assert.match(source('src/components/StudioMenuWithHelp.tsx'), /manuscript.id !== manuscriptId/);
 });
 
