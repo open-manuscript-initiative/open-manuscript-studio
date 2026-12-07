@@ -50,6 +50,18 @@ export function createInitialCollaborationDocument(
   }
 }
 
+export function encodeInitialCollaborationState(studies: readonly ManuscriptStudy[], sectionNumbers: ReadonlyMap<string, string>): string {
+  const document = createInitialCollaborationDocument(studies, sectionNumbers);
+  try {
+    const update = Y.encodeStateAsUpdate(document);
+    let binary = '';
+    for (let offset = 0; offset < update.length; offset += 0x8000) {
+      binary += String.fromCharCode(...update.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+  } finally { document.destroy(); }
+}
+
 /** Read a synchronized study without mounting a view or writing to the CRDT.
  * Missing fragments and unresolved identities must not erase package content.
  * Structural creation/deletion needs a separate identity protocol. */
