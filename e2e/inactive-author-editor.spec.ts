@@ -106,6 +106,15 @@ test('inactive author view coalesces publication edits, preserves selection/hist
   await expect(target).not.toContainText('EDITED');
   await page.keyboard.press('Control+Shift+z');
   await expect(target).toContainText('EDITED');
+  if (process.env.OMI_STRESS_PUBLICATION_TYPING === '1') {
+    test.setTimeout(150_000);
+    const session = await page.context().newCDPSession(page);
+    await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    const tail = ' sustained editing'.repeat(8);
+    await page.keyboard.type(tail, { delay: 10 });
+    await expect(target).toContainText(tail);
+    await session.detach();
+  }
   const persisted = await saved.evaluate(({ useStudioStore, serializeOmiJson, parseOmiJson }) => {
     useStudioStore.getState().checkpoint('manual');
     return parseOmiJson(serializeOmiJson(useStudioStore.getState().manuscript)).sections[0].blocks[0].content;

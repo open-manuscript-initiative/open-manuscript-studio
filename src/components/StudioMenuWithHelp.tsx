@@ -2,9 +2,6 @@ import { Bot, Boxes, CircleHelp, CircleX, ExternalLink, FolderOpen, ListTree, Me
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import {
-  clearDocumentClosedState,
-} from '../app/documentCloseState';
 import { closeCurrentDocument } from '../app/documentLifecycle';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
@@ -90,15 +87,14 @@ export function StudioMenuWithHelp({
   const platform = getStudioPlatform();
   const localFileLabels = getLocalFileLabels(locale, platform);
   const native = isNativeStudio();
-  const manuscript = useStudioStore((state) => state.manuscript);
+  const manuscriptId = useStudioStore((state) => state.manuscript.id);
   const user = useAuthStore(getCurrentUser);
-  const role = resolveWorkflowRole(user?.preferences.workflowRole, workflowContext, manuscript.id);
+  const role = resolveWorkflowRole(user?.preferences.workflowRole, workflowContext, manuscriptId);
   const directRoute = initialRoute && availableDirectWorkspaceRoutes({ role: role.role, hasUser: Boolean(user), hasAssignment: Boolean(ojsAssignment) }).includes(initialRoute)
     ? initialRoute : undefined;
   const loadManuscript = useStudioStore((state) => state.loadManuscript);
-  const previousManuscriptRef = useRef(manuscript);
   const browserFileInputRef = useRef<HTMLInputElement>(null);
-  const [documentAlreadyClosed, setDocumentAlreadyClosed] = useState(() => !useStudioStore.getState().hasOpenDocument);
+  const hasOpenDocument = useStudioStore(state => state.hasOpenDocument);
   const [browserOpenMessage, setBrowserOpenMessage] = useState('');
   const [helpOpen, setHelpOpen] = useState(directRoute === 'help');
   const [feedbackOpen, setFeedbackOpen] = useState(directRoute === 'feedback');
@@ -110,13 +106,6 @@ export function StudioMenuWithHelp({
   const [navigationHost, setNavigationHost] = useState<HTMLElement | null>(null);
   const [contentHost, setContentHost] = useState<HTMLElement | null>(null);
   const externalContentActive = helpOpen || feedbackOpen || integrationsOpen || agentsOpen || listsOpen || modulesOpen;
-
-  useEffect(() => {
-    if (previousManuscriptRef.current === manuscript) return;
-    previousManuscriptRef.current = manuscript;
-    clearDocumentClosedState();
-    setDocumentAlreadyClosed(false);
-  }, [manuscript]);
 
   useEffect(() => {
     if (!open) {
@@ -156,8 +145,6 @@ export function StudioMenuWithHelp({
     try {
       const { manuscript } = await readLocalManuscriptBytes(new Uint8Array(await file.arrayBuffer()));
       loadManuscript(manuscript);
-      clearDocumentClosedState();
-      setDocumentAlreadyClosed(false);
       setBrowserOpenMessage(localFileLabels.opened);
       onClose();
     } catch (error) {
@@ -221,9 +208,9 @@ export function StudioMenuWithHelp({
           {browserOpenMessage ? <span role="status" aria-live="polite">{browserOpenMessage}</span> : null}
         </>
       ) : null}
-      {ompAuthorContext ? <OmpRevisionAction key={JSON.stringify([manuscript.id, ompAuthorContext.id])}
-        context={ompAuthorContext} locale={locale} manuscriptId={manuscript.id} userId={user?.id} /> : null}
-      {!documentAlreadyClosed ? (
+      {ompAuthorContext ? <OmpRevisionAction key={JSON.stringify([manuscriptId, ompAuthorContext.id])}
+        context={ompAuthorContext} locale={locale} manuscriptId={manuscriptId} userId={user?.id} /> : null}
+      {hasOpenDocument ? (
         <button type="button" data-document-close="true" className="studio-menu-secondary-action studio-menu-danger-action" onClick={requestDocumentClose}><CircleX size={16} aria-hidden="true" /><span>{closeDocumentCopy.label}</span></button>
       ) : null}
     </>
