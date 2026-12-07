@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface HtmlExportCopy {
   title: string;
@@ -110,6 +111,9 @@ const COPY: Record<'en' | 'hu' | 'de', HtmlExportCopy> = {
 };
 
 export function getHtmlExportCopy(locale: string): HtmlExportCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'htmlExport');
+  if (localized) return localized;
+
   const language = locale.trim().toLowerCase().split('-')[0];
   const current =
     language === 'hu' || language === 'de' ? COPY[language] : COPY.en;

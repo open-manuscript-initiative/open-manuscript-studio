@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { useId, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { TextSelection } from '@tiptap/pm/state';
 import type { OmiSection } from '../types/omi';
@@ -71,13 +72,9 @@ export function SharedHtmlSectionProjection({
     }
     setSelected(id);
   }
-  const label = locale === 'hu' ? 'HTML-szakasz' : locale === 'de' ? 'HTML-Abschnitt' : 'HTML section';
+  const label = translateCatalog(locale, "/interface/uiLabels/sharedHtmlSectionProjection.html-section-4f203fb");
   const all =
-    locale === 'hu'
-      ? 'Összes szakasz egy hasábban'
-      : locale === 'de'
-        ? 'Alle Abschnitte einspaltig'
-        : 'All sections in one column';
+    translateCatalog(locale, "/interface/uiLabels/sharedHtmlSectionProjection.all-sections-in-one-column-8e45b39");
   return (
     <section
       id={hostId}

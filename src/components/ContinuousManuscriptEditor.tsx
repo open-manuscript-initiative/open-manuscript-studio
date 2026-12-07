@@ -1,3 +1,6 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
+import { translateCatalog } from '../i18n/translate';
 import { FileUp, Plus } from 'lucide-react';
 import {
   Fragment,
@@ -441,8 +444,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   }, [allowWholeVolume, collaborationScope, volumeEditing?.scope]);
   const volumeOpened = allowWholeVolume && volumeEditing?.scope === collaborationScope;
   const wholeVolume = Boolean(volumeOpened && volumeEditing?.active);
-  const volumeLabel = locale === 'hu' ? 'Tanulmányokon átívelő szerkesztés'
-    : locale === 'de' ? 'Beitragsübergreifend bearbeiten' : 'Edit across contributions';
+  const volumeLabel = translateCatalog(locale, "/interface/uiLabels/continuousManuscriptEditor.edit-across-contributions-2b07593");
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [transportFeedback, setTransportFeedback] = useState<{ scope: string; phase: CollaborationTransportPhase } | null>(null);
   const transportPhase = transportFeedback?.scope === collaborationScope ? transportFeedback.phase : null;
@@ -450,11 +452,11 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [acceptanceResult, setAcceptanceResult] = useState<{ scope: string; success: boolean } | null>(null);
   const pendingAcceptanceChanges = useStudioStore(state => Boolean(state.pendingChangeSet));
-  const acceptanceCopy = locale === 'hu'
+  const acceptanceCopy = getCatalogSurface(locale, 'interface', 'continuousManuscriptEditorAcceptanceCopy') ?? (locale === 'hu'
     ? { action: 'Szinkronizált szöveg elfogadása', success: 'A szinkronizált szöveg helyben elfogadva.', failure: 'Az elfogadás nem lehetséges. Ellenőrizze a kapcsolatot, a jogosultságot és a függő módosításokat.', hint: 'Kísérleti mód: csak a támogatott szövegváltozások helyi elfogadása; nem közzététel.' }
     : locale === 'de'
       ? { action: 'Synchronisierten Text übernehmen', success: 'Synchronisierter Text lokal übernommen.', failure: 'Übernahme nicht möglich. Verbindung, Berechtigung und ausstehende Änderungen prüfen.', hint: 'Experimentell: nur lokale Übernahme unterstützter Textänderungen; keine Veröffentlichung.' }
-      : { action: 'Accept synchronized text', success: 'Synchronized text accepted locally.', failure: 'Acceptance unavailable. Check connection, permissions and pending changes.', hint: 'Experimental: local acceptance of supported text changes only; not publication.' };
+      : { action: 'Accept synchronized text', success: 'Synchronized text accepted locally.', failure: 'Acceptance unavailable. Check connection, permissions and pending changes.', hint: 'Experimental: local acceptance of supported text changes only; not publication.' });
   const acceptSynchronizedText = async () => {
     const session = collaborationSession;
     if (!session?.explicitAcceptance || acceptanceInFlight.current || suspended) return;
@@ -810,11 +812,11 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
             <div className="omi-collaboration-invite__actions">
               <button type="button" onClick={() => void saveAndInviteCollaborator()} disabled={collaborationBusy || !selectedCloudDestination}>
                 {collaborationBusy
-                  ? (locale === 'hu' ? 'Mentés…' : locale === 'de' ? 'Wird gespeichert…' : 'Saving…')
+                  ? (translateCatalog(locale, "/interface/uiLabels/continuousManuscriptEditor.saving-56a2285"))
                   : (tCatalog("/uncataloguedUi/components-continuousmanuscripteditor/save-and-continue-3b033f4"))}
               </button>
               <button type="button" className="secondary" onClick={() => { setInvitationEmail(''); setInvitationAgentId(''); setCloudDestinations([]); }} disabled={collaborationBusy}>
-                {locale === 'hu' ? 'Mégsem' : locale === 'de' ? 'Abbrechen' : 'Cancel'}
+                {translateCatalog(locale, "/interface/uiLabels/continuousManuscriptEditor.cancel-77dfd21")}
               </button>
             </div>
             {collaborationStatus ? <p role="status" aria-live="polite">{collaborationStatus}</p> : null}
@@ -946,6 +948,15 @@ function getStudyEditorCopy(locale: string): {
   contributorDescription: string;
   deferredStudy: (sections: number, blocks: number) => string;
 } {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'studyEditor');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      imported: (title: string) => interpolateCatalogTranslation(catalogCopy.imported, { title }),
+      deferredStudy: (sections: number, blocks: number) => interpolateCatalogTranslation(catalogCopy.deferredStudy, { sections, blocks }),
+    };
+  }
+
   if (locale === 'hu') {
     return {
       study: 'Tanulmány szerkesztője',

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import type { WorkflowRole } from '../model/workflowRole';
 
 interface WorkflowRoleCopy {
@@ -7,6 +8,9 @@ interface WorkflowRoleCopy {
 }
 
 export function getWorkflowRoleCopy(locale: string): WorkflowRoleCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'workflowRole');
+  if (localized) return localized;
+
   if (locale === 'hu') return {
     preference: 'Alapértelmezett munkaszerep',
     hint: 'A munkaszerep az eszközök megjelenítését egyszerűsíti. OJS/OMP-megnyitáskor az adott kézirathoz kapott szerep az irányadó. A jogosultságokat a megbízás határozza meg.',

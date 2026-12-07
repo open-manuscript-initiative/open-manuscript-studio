@@ -1,3 +1,4 @@
+import ukrainianHelp from './locales/uk/help.json' with { type: 'json' };
 import {
   getDetailedHelpLabels as getBuiltInDetailedHelpLabels,
   getDetailedHelpTopic as getBuiltInDetailedHelpTopic,
@@ -11,6 +12,7 @@ import {
 import { applyReturnedSupplementalPathOverlay } from './returnedTranslationOverlay';
 
 export function getDetailedHelpLabels(locale: string): DetailedHelpLabels {
+  if (locale === 'uk') return ukrainianHelp.labels;
   const current =
     generatedDetailedHelpLabels[locale] ?? getBuiltInDetailedHelpLabels(locale);
   const english =
@@ -29,6 +31,10 @@ export function getDetailedHelpTopic(locale: string, title: string): DetailedHel
   if (match) {
     const index = Number(match[1]);
     if (Number.isFinite(index)) {
+      if (locale === 'uk') {
+        const topics: Record<number, DetailedHelpTopic> = ukrainianHelp.topics;
+        return topics[index] ?? null;
+      }
       const current =
         generatedDetailedHelpByLocale[locale]?.[index]
         ?? getBuiltInDetailedHelpTopic(locale, title);

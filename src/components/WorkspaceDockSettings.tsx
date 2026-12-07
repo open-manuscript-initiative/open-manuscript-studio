@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import type { ReactNode } from 'react';
 import { useTranslation } from '../i18n';
 import { normalizePublicationDockWidth, PUBLICATION_DOCK_WIDTH } from './publicationWorkspaceLayout';
@@ -7,9 +8,9 @@ export function WorkspaceDockSettings({ width, side, onWidth, onSide, onReset, c
   onSide: (value: 'left' | 'right') => void; onReset: () => void; children?: ReactNode;
 }) {
   const { locale } = useTranslation();
-  const c = locale === 'hu' ? ['Dokk beállításai', 'Dokk szélessége', 'Dokk helye', 'Bal', 'Jobb', 'Munkaterület visszaállítása']
+  const c = getCatalogSurface(locale, 'interface', 'workspaceDockSettingsC') ?? (locale === 'hu' ? ['Dokk beállításai', 'Dokk szélessége', 'Dokk helye', 'Bal', 'Jobb', 'Munkaterület visszaállítása']
     : locale === 'de' ? ['Dock-Einstellungen', 'Dockbreite', 'Dockposition', 'Links', 'Rechts', 'Arbeitsbereich zurücksetzen']
-    : ['Dock settings', 'Dock width', 'Dock position', 'Left', 'Right', 'Reset workspace'];
+    : ['Dock settings', 'Dock width', 'Dock position', 'Left', 'Right', 'Reset workspace']);
   return <details className="omi-workspace-dock-settings">
     <summary>{c[0]}</summary>
     <label data-wide-dock-setting>{c[1]} ({width} px)

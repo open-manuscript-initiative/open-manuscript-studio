@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { downloadCloudBackup, listProfileSavedDocuments, type ProfileSavedDocument } from '../services/cloudStorageApi';
 import { MAX_OMI_IMPORT_BYTES } from '../services/omiContainerImport';
@@ -20,7 +21,7 @@ export function OmpSavedVolumeChoice({ locale, onRestore, onNew, onCancel }: {
   onCancel: () => void;
 }) {
   const language = locale.toLowerCase().split(/[-_]/)[0] as keyof typeof copies;
-  const c = copies[language] ?? copies.en;
+  const c = getCatalogSurface(language, 'interface', 'ompSavedVolumeChoiceCopies') ?? copies[language] ?? copies.en;
   const [documents, setDocuments] = useState<ProfileSavedDocument[] | null>(null);
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);

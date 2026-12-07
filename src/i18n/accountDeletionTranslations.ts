@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface AccountDeletionCopy {
   title: string;
@@ -144,6 +145,9 @@ const copy: Record<string, AccountDeletionCopy> = {
 };
 
 export function getAccountDeletionCopy(locale: string): AccountDeletionCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'accountDeletion');
+  if (localized) return localized;
+
   const current = copy[locale] ?? copy.en;
   const translated = applyReturnedSupplementalOverlay(locale, 'accountDeletion', current, copy.en);
   // Historical returned translations predate the retention/legal correction.

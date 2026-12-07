@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { BookA, MapPin, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -76,7 +77,7 @@ interface IndexPanelProps {
 
 export function IndexPanel({ onNavigate }: IndexPanelProps) {
   const { locale } = useTranslation();
-  const copy = labels[locale] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'indexPanelLabels') ?? labels[locale] ?? labels.en;
   const manuscript = useStudioStore((state) => state.manuscript);
   const selectSection = useStudioStore((state) => state.selectSection);
   const entries = useMemo(

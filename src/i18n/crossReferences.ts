@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -144,6 +145,9 @@ const COPY: Record<CoreLocale, CrossReferenceCopy> = {
 export function getCrossReferenceCopy(
   locale: string,
 ): CrossReferenceCopy {
+  const localized = getCatalogSurface(locale, 'modules', 'crossReferences');
+  if (localized) return localized;
+
   const language = locale.toLowerCase().split('-')[0] as SupportedLocale;
   const current = COPY[language as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(

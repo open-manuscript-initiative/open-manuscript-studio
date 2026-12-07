@@ -1,3 +1,5 @@
+import { translateCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
 import { useStudioStore } from '../app/useStudioStore';
@@ -28,7 +30,7 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
     en: { title: 'Independent OMP chapter PDFs', help: 'Check each complete chapter physical page range in the final volume PDF, including notes and references. Do not select pages containing another chapter. If chapters share a page, change the layout and render again. Printed page labels remain unchanged. This is local export, not OMP upload.', prepare: 'Render and inspect volume', review: 'I checked the entire chapter and verified that no other chapter shares these pages', extract: 'Build approved chapter PDFs', invalid: 'Approve every chapter range in order without overlaps.', ready: 'Independent chapter PDFs are ready.' },
     de: { title: 'Eigenständige OMP-Kapitel-PDFs', help: 'Prüfen Sie im endgültigen Band-PDF den vollständigen physischen Seitenbereich jedes Kapitels einschließlich Anmerkungen und Literatur. Wählen Sie keine Seiten mit anderen Kapiteln. Bei gemeinsamen Seiten Layout ändern und erneut rendern. Gedruckte Seitenzahlen bleiben unverändert. Nur lokaler Export, keine OMP-Übertragung.', prepare: 'Band rendern und prüfen', review: 'Gesamtes Kapitel geprüft; keine anderen Kapitel auf diesen Seiten', extract: 'Bestätigte Kapitel-PDFs erstellen', invalid: 'Alle Kapitelbereiche geordnet und überschneidungsfrei bestätigen.', ready: 'Eigenständige Kapitel-PDFs sind bereit.' },
   };
-  const copy = scope === 'omp-chapters' ? { ...base, ...(chapterCopy[locale as keyof typeof chapterCopy] ?? chapterCopy.en) } : base;
+  const copy = scope === 'omp-chapters' ? { ...base, ...(getCatalogSurface(locale, 'interface', 'issuePdfRangeReviewPanelChapterCopy') ?? chapterCopy[locale as keyof typeof chapterCopy] ?? chapterCopy.en) } : base;
   const manuscript = useStudioStore(state => state.manuscript);
   const latest = useRef({ style, active });
   latest.current = { style, active };
@@ -96,8 +98,8 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
   function saveJson(value: string, name: string) {
     save(new Blob([value], { type: 'application/json' }), name);
   }
-  const auditLabel = locale === 'hu' ? 'Eredetigazolás' : locale === 'de' ? 'Herkunftsnachweis' : 'Build provenance';
-  const derivationLabel = locale === 'hu' ? 'Oldalkivágási adatok' : locale === 'de' ? 'Seitenauszug-Nachweis' : 'Page extraction evidence';
+  const auditLabel = translateCatalog(locale, "/interface/uiLabels/issuePdfRangeReviewPanel.build-provenance-c8b118c");
+  const derivationLabel = translateCatalog(locale, "/interface/uiLabels/issuePdfRangeReviewPanel.page-extraction-evidence-f451c62");
   const edit = (id: string, field: 'first' | 'last', value: string) => {
     setRows(previous => editIssuePdfReviewRow(previous, id, field, value)); setOutputs([]); onApproved?.(null);
   };

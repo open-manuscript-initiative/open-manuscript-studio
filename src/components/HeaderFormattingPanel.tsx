@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { useStudioStore } from '../app/useStudioStore';
 import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { VolumeFormattingStatus } from './VolumeFormattingStatus';
@@ -38,15 +39,11 @@ export function HeaderFormattingPanel({ manuscriptLanguage }: { manuscriptLangua
   const { locale } = useTranslation();
   const target = useFormattingStore((state) => state.target);
   const mutationBlocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
-  const lockedHint = locale === 'hu' ? 'A közös szöveg elfogadásáig a formázás zárolva van.' : locale === 'de' ? 'Die Formatierung ist im Übernahmemodus gesperrt.' : 'Formatting is locked in explicit acceptance mode.';
+  const lockedHint = translateCatalog(locale, "/interface/uiLabels/headerFormattingPanel.formatting-is-locked-in-explicit-accepta-b2f54ec");
   const pinned = useFormattingStore((state) => state.pinned);
   const copy = getNoteCitationCopy(locale);
   const richCopy = getRichTextCopy(locale);
-  const hint = locale === 'hu'
-    ? 'Kattintson a főszövegbe vagy egy jegyzetbe a formázáshoz.'
-    : locale === 'de'
-      ? 'Zum Formatieren in den Haupttext oder eine Anmerkung klicken.'
-      : 'Click in the main text or a note to format it.';
+  const hint = translateCatalog(locale, "/interface/uiLabels/headerFormattingPanel.click-in-the-main-text-or-a-note-to-form-b7603f7");
 
   const panel = (
     <div id="omi-header-formatting" className="focus-header-formatting" data-editor-formatting-controls="true" data-pinned={pinned}>

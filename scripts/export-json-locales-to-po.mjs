@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES } from '../src/i18n/catalogLocales.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,7 @@ const root = path.resolve(__dirname, '..');
 const jsonRoot = path.join(root, 'src', 'i18n', 'locales');
 const poRoot = path.join(root, 'locale');
 const referenceLocale = 'en';
-const canonicalPoLocales = new Set(['en', 'de', 'hu', 'fr', 'it', 'es', 'nl', 'pl', 'cs', 'da', 'el']);
+const canonicalPoLocales = new Set(CATALOG_LOCALES);
 
 async function readJson(locale) {
   const file = path.join(jsonRoot, locale, 'studio.json');
@@ -31,8 +32,9 @@ for (const locale of dirs.filter((candidate) => !canonicalPoLocales.has(candidat
   const dictionary = await readJson(locale);
   const localizedEntries = new Map(flattenStrings(dictionary));
 
-  const missing = [...englishEntries.keys()].filter((key) => !localizedEntries.has(key));
-  const extra = [...localizedEntries.keys()].filter((key) => !englishEntries.has(key));
+  const legacyEntries = new Map([...englishEntries].filter(([key]) => !/^\/(researchModules|uncataloguedUi|translationModel|interface)\//.test(key)));
+  const missing = [...legacyEntries.keys()].filter((key) => !localizedEntries.has(key));
+  const extra = [...localizedEntries.keys()].filter((key) => !legacyEntries.has(key));
 
   if (missing.length || extra.length) {
     throw new Error(
@@ -40,7 +42,7 @@ for (const locale of dirs.filter((candidate) => !canonicalPoLocales.has(candidat
     );
   }
 
-  const entries = [...englishEntries.entries()].map(([pointer, source]) => ({
+  const entries = [...legacyEntries.entries()].map(([pointer, source]) => ({
     pointer,
     source,
     translation: localizedEntries.get(pointer),

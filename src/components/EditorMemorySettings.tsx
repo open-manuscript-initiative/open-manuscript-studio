@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { useTranslation } from '../i18n';
 import { editorMemoryPool, type CacheMode } from '../model/derivedMemoryCache';
@@ -28,8 +29,8 @@ const modes: CacheMode[] = ['economy', 'balanced', 'performance'];
 export function EditorMemorySettings() {
   const { locale } = useTranslation();
   const language = locale.toLowerCase().split(/[-_]/)[0] as keyof typeof labels;
-  const copy = labels[language] ?? labels.en;
-  const metrics = metricLabels[language] ?? metricLabels.en;
+  const copy = getCatalogSurface(language, 'interface', 'editorMemorySettingsLabels') ?? labels[language] ?? labels.en;
+  const metrics = getCatalogSurface(language, 'interface', 'editorMemorySettingsMetricLabels') ?? metricLabels[language] ?? metricLabels.en;
   const [mode, setMode] = useState(getEditorCacheMode);
   const [diagnostics, setDiagnostics] = useState(getEditorCacheDiagnostics);
   const formatter = new Intl.NumberFormat(locale.replace('_', '-'), { maximumFractionDigits: 1 });

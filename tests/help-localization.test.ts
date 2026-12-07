@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES as locales } from '../src/i18n/catalogLocales.ts';
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 
@@ -9,10 +10,7 @@ before(async () => {
   await loadPrimaryLocaleDictionariesForTest();
 });
 
-const locales = [
-  'bg','cs','da','de','el','en','es','et','fi','fr','ga','hr',
-  'hu','it','lt','lv','mt','nl','pl','pt','ro','sk','sl','sv',
-] as const;
+
 
 const protectedTechnicalTerms = [
   'OMI','OJS','ORCID','ROR','CSL','JATS','DOCX','WebAuthn','PDF','CSS',
@@ -29,7 +27,7 @@ const flatten = (locale: string) => {
   ];
 };
 
-test('help exists and is substantial for all 24 supported interface locales', () => {
+test('help exists and is substantial for all maintained interface locales', () => {
   for (const locale of locales) {
     const copy = getLocalizedHelpCopy(locale);
     assert.ok(copy.navigation.trim(), `${locale}: missing help navigation label`);

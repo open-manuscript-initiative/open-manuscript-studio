@@ -1,3 +1,5 @@
+import { translateCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import type { OjsIssueReview } from '../integrations/ojs/reimportOjsIssue';
 
 const copy = {
@@ -9,7 +11,7 @@ const copy = {
 export function OjsIssueReimportReview({ review, locale, onAdd, onKeep, onRefreshMatter }: {
   review: OjsIssueReview; locale: string; onAdd: () => void; onKeep: () => void; onRefreshMatter?: () => void;
 }) {
-  const labels = copy[locale as keyof typeof copy] ?? copy.en;
+  const labels = getCatalogSurface(locale, 'interface', 'ojsIssueReimportReviewCopy') ?? copy[locale as keyof typeof copy] ?? copy.en;
   const additions = review.items.filter(item => item.status === 'new').length;
   return <main className="auth-page">
     <section className="auth-card" style={{ maxWidth: '42rem', width: '100%', maxHeight: '90dvh', overflowY: 'auto' }}>
@@ -18,7 +20,7 @@ export function OjsIssueReimportReview({ review, locale, onAdd, onKeep, onRefres
       {review.issueMetadataChanged ? <p role="status">{labels.metadata}</p> : null}
       <ul>{review.items.map(item => <li key={item.id}><strong>{labels[item.status]}</strong>: {item.title}</li>)}</ul>
       <button type="button" disabled={!additions} onClick={onAdd}>{labels.add} ({additions})</button>
-      {onRefreshMatter ? <button type="button" onClick={onRefreshMatter}>{locale === 'hu' ? 'Impresszum és szerkesztőbizottság frissítése' : locale === 'de' ? 'Impressum und Redaktion aktualisieren' : 'Refresh imprint and editorial board'}</button> : null}
+      {onRefreshMatter ? <button type="button" onClick={onRefreshMatter}>{translateCatalog(locale, "/interface/uiLabels/ojsIssueReimportReview.refresh-imprint-and-editorial-board-bfe7f30")}</button> : null}
       <button type="button" onClick={onKeep}>{labels.keep}</button>
     </section>
   </main>;

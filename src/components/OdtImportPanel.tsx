@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { defaultDocumentImportMode, documentImportSourcePolicy, type DocumentImportMode } from '../model/documentImportMode';
 import type { WorkflowRole } from '../model/workflowRole';
 import { AlertTriangle, FileUp, LoaderCircle } from 'lucide-react';
@@ -11,19 +12,22 @@ import { ExternalDocumentSourceReview } from './ExternalDocumentSourceReview';
 import { ExchangeReportView } from './ExchangeReportView';
 import { OfficeImportPreparationError, cancelOfficeImportReview, type OfficeImportReceipt } from '../services/exchangeSession';
 import { exchangeCopy } from '../i18n/exchange';
+import { getDocxImportCopy } from '../i18n/docxImport';
+
+const summaryFields = ['sections', 'paragraphs', 'lists', 'tables', 'images', 'notes'] as const;
 
 export function OdtImportPanel({ onImported, workflowRole = 'general' }: { onImported?: () => void; workflowRole?: WorkflowRole }) {
   const { locale } = useTranslation();
   const hu = locale.toLowerCase().startsWith('hu');
   const de = locale.toLowerCase().startsWith('de');
-  const copy = {
+  const copy = getCatalogSurface(locale, 'interface', 'odtImportPanelCopy') ?? ({
     title: hu ? 'ODT-kézirat importálása' : de ? 'ODT-Manuskript importieren' : 'Import ODT manuscript',
     description: hu ? 'OpenDocument Text-fájl megnyitása új, szerkeszthető OMI-kéziratként. A címsorok, bekezdések, alapvető szövegformázás, táblázatok és jegyzetek kerülnek át.' : de ? 'Eine OpenDocument-Textdatei als neues, bearbeitbares OMI-Manuskript öffnen. Überschriften, Absätze, grundlegende Formatierung, Tabellen und Notizen werden übernommen.' : 'Open an OpenDocument Text file as a new editable OMI manuscript. Headings, paragraphs, basic text formatting, tables and notes are imported.',
     choose: hu ? 'ODT-fájl kiválasztása' : de ? 'ODT-Datei auswählen' : 'Choose ODT file',
     parsing: hu ? 'ODT beolvasása…' : de ? 'ODT wird gelesen…' : 'Reading ODT…',
     failure: hu ? 'Az ODT import nem sikerült.' : de ? 'Der ODT-Import ist fehlgeschlagen.' : 'ODT import failed.',
     warnings: hu ? 'Import közben észlelt figyelmeztetések' : de ? 'Hinweise zum Import' : 'Import warnings',
-  };
+  });
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -35,11 +39,9 @@ export function OdtImportPanel({ onImported, workflowRole = 'general' }: { onImp
   const base = useRef(currentOfficeWorkspace());
   const confirmation = useReviewedOfficeConfirmation();
   const [failedReceipt, setFailedReceipt] = useState<OfficeImportPreparationError | null>(null);
-  const outline = plan ? hu
-    ? `${plan.stats.sections} szakasz · ${plan.stats.paragraphs} bekezdés · ${plan.stats.lists} lista · ${plan.stats.tables} táblázat · ${plan.stats.images} kép · ${plan.stats.notes} jegyzet`
-    : de
-      ? `${plan.stats.sections} Abschnitte · ${plan.stats.paragraphs} Absätze · ${plan.stats.lists} Listen · ${plan.stats.tables} Tabellen · ${plan.stats.images} Bilder · ${plan.stats.notes} Anmerkungen`
-      : `${plan.stats.sections} sections · ${plan.stats.paragraphs} paragraphs · ${plan.stats.lists} lists · ${plan.stats.tables} tables · ${plan.stats.images} images · ${plan.stats.notes} notes`
+  const statLabels = getDocxImportCopy(locale).stats;
+  const outline = plan
+    ? summaryFields.map((field) => `${statLabels[field]}: ${plan.stats[field].toLocaleString(locale)}`).join(' · ')
     : '';
 
   async function selectFile(file?: File): Promise<void> {

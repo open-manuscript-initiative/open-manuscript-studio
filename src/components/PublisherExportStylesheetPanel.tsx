@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { FileCode2, Save, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
 
@@ -140,6 +141,9 @@ export function PublisherExportStylesheetPanel({
 }
 
 function copy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'copy');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Export CSS-stílus',
     description: 'Kapcsoljon CSS-fájlt a kiadói profilhoz. A stílus csak a publikációs exportot módosítja, a Studio szerkesztőfelületét nem.',

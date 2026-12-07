@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Calculator, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -145,6 +146,9 @@ function issueLabel(type: string, copy: ReturnType<typeof getCopy>): string {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'computedFieldsPanel');
+  if (catalogCopy) return catalogCopy;
+
   const language = locale.toLowerCase().split('-')[0];
   if (language === 'hu') return {
     title: 'Számított mezők', description: 'Dinamikus értékek, amelyek a dokumentum szemantikus állapotából számolódnak újra. Az OMI nem Word-mezőkódot, hanem hordozható definíciót tárol.',

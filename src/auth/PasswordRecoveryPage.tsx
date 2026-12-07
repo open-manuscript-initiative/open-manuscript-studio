@@ -1,3 +1,5 @@
+import { tCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { type FormEvent, useState } from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 
@@ -92,7 +94,7 @@ export function PasswordRecoveryPage({
               />
               <div className="auth-login-product-name">{productName}</div>
             </div>
-            <p className="auth-login-tagline">Write naturally. Structure once. Publish everywhere.</p>
+            <p className="auth-login-tagline">{tCatalog("/interface/uiLabels/passwordRecoveryPage.write-naturally-structure-once-publish-e-d2b9a80")}</p>
             <p className="auth-login-intro">{copy.securityIntro}</p>
             <div className="auth-recovery-security-note">
               <ShieldCheck aria-hidden="true" />
@@ -206,6 +208,9 @@ function localizeApiError(message: string, locale: string): string {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'passwordRecoveryPage');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       forgotTitle: 'Elfelejtette a jelszavát?',

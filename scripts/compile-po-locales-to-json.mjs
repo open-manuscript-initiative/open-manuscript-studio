@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES } from '../src/i18n/catalogLocales.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,7 @@ const root = path.resolve(__dirname, '..');
 const jsonRoot = path.join(root, 'src', 'i18n', 'locales');
 const poRoot = path.join(root, 'locale');
 const referenceLocale = 'en';
-const primaryLocales = ['en', 'de', 'hu', 'fr', 'it', 'es', 'sk', 'nl', 'pl', 'cs', 'da', 'el'];
+const primaryLocales = CATALOG_LOCALES;
 
 function parseOptions(args) {
   const options = { all: false, locales: null };
@@ -114,8 +115,11 @@ for (const locale of locales) {
     throw new Error(`${locale}: duplicate msgctxt translation keys found.`);
   }
 
-  const missing = [...englishByPointer.keys()].filter((key) => !byPointer.has(key));
-  const extra = [...byPointer.keys()].filter((key) => !englishByPointer.has(key));
+  const expectedEntries = primaryLocales.includes(locale)
+    ? englishByPointer
+    : new Map([...englishByPointer].filter(([key]) => !/^\/(researchModules|uncataloguedUi|translationModel|interface)\//.test(key)));
+  const missing = [...expectedEntries.keys()].filter((key) => !byPointer.has(key));
+  const extra = [...byPointer.keys()].filter((key) => !expectedEntries.has(key));
   if (missing.length || extra.length) {
     throw new Error(`${locale}: PO key parity failed. Missing: ${missing.length}; extra: ${extra.length}.`);
   }
@@ -123,7 +127,7 @@ for (const locale of locales) {
   const output = {};
   let overlayApplied = 0;
 
-  for (const [pointer, englishEntry] of englishByPointer) {
+  for (const [pointer, englishEntry] of expectedEntries) {
     const entry = byPointer.get(pointer);
     if (entry.source !== englishEntry.source) {
       throw new Error(`${locale}: stale msgid at ${pointer}. Expected ${JSON.stringify(englishEntry.source)}, got ${JSON.stringify(entry.source)}.`);

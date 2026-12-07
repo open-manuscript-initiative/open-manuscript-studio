@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
@@ -116,7 +117,7 @@ export function DirectSubmissionPanel() {
 }
 function SubmissionForm({ manuscript }: { manuscript: OmiManuscript }) {
   const { locale } = useTranslation();
-  const copy = locale === 'hu' ? text.hu : locale === 'de' ? text.de : text.en;
+  const copy = getCatalogSurface(locale, 'interface', 'directSubmissionPanelCopy') ?? (locale === 'hu' ? text.hu : locale === 'de' ? text.de : text.en);
   const [connections, setConnections] = useState<IntegrationConnection[]>([]);
   const [connectionId, setConnectionId] = useState('');
   const [apiKey, setApiKey] = useState('');

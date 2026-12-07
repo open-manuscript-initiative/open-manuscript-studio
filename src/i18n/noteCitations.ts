@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -34,6 +35,9 @@ const COPY: Record<CoreLocale, NoteCitationCopy> = {
 };
 
 export function getNoteCitationCopy(locale: SupportedLocale): NoteCitationCopy {
+  const localized = getCatalogSurface(locale, 'modules', 'noteCitations');
+  if (localized) return localized;
+
   const current = COPY[locale as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(locale, 'noteCitations', current, COPY.en);
 }

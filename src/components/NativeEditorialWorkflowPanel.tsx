@@ -1,3 +1,5 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
+import { translateCatalog } from '../i18n/translate';
 import { EditorialProductionPanel } from './EditorialProductionPanel';
 import { getProductionTasks } from '../services/editorialProductionApi';
 import { CheckCircle2, FileCheck2, Inbox, RefreshCw, RotateCcw, Send, UserPlus, XCircle } from 'lucide-react';
@@ -327,7 +329,7 @@ export function NativeEditorialWorkflowPanel() {
 
       {detail?.actorMode === 'editor' && ['accepted', 'published'].includes(detail.submission.status) ? <EditorialProductionPanel key={detail.submission.id} submissionId={detail.submission.id} /> : null}
       {productionTasks.length ? <section className="studio-settings-card">
-        <label>{locale === 'hu' ? 'Kiadvány-előkészítési megbízásaim' : locale === 'de' ? 'Meine Produktionsaufträge' : 'My production assignments'}
+        <label>{translateCatalog(locale, "/interface/uiLabels/nativeEditorialWorkflowPanel.my-production-assignments-07ca402")}
           <select value={productionTaskId} onChange={(event) => setProductionTaskId(event.target.value)}>
             <option value="">—</option>{productionTasks.map((task) => <option key={task.submissionId} value={task.submissionId}>{task.venueName} · {task.title}</option>)}
           </select>
@@ -478,6 +480,9 @@ function errorMessage(reason: unknown): string {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'nativeEditorialWorkflow');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return huCopy;
   if (locale === 'de') return deCopy;
   return enCopy;

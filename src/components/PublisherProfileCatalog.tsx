@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { readPublisherProfileBytes } from '../model/publisherProfileImport';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { Download, Globe, Upload } from 'lucide-react';
@@ -177,6 +178,9 @@ function isCatalogEntry(value: unknown): value is CatalogEntry {
 }
 
 function copy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'publisherProfileCatalogCopy');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Kiadói profilkönyvtár',
     importFile: 'Profil betöltése fájlból',

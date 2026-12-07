@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   title: 'Color separations and ICC proof', importHelp: 'Select all PNG files and proof-report.json from one locally generated operator proof folder. No files are uploaded. Only one proof page is retained.',
   generate: "Generate proof for this page",
@@ -431,4 +432,8 @@ const de: Copy = {
   monitorForget: "Gespeichertes Monitorprofil löschen",
   monitorRemember: "Monitorprofil auf diesem Gerät merken",
 };
-export function pressProofCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
+export function pressProofCopy(locale: string): Copy {
+  return getCatalogSurface(locale, 'interface', 'pressProof') ?? (
+    locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en
+  );
+}

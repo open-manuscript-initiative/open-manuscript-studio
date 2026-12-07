@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { visualTextBoxText } from '../model/textBoxes';
 import { ChevronDown, ChevronUp, Replace, Search } from 'lucide-react';
@@ -390,7 +392,7 @@ function labelForResult(result: SearchResult, manuscript: Manuscript, locale: st
     const kind = OBJECT_LABELS[locale]?.[result.objectKind ?? ''] ?? OBJECT_LABELS.en[result.objectKind ?? ''] ?? result.objectKind ?? 'object';
     return section ? `${kind} — ${section}` : kind;
   }
-  const labels = locale === 'hu' ? {title:'kézirat címe',subtitle:'alcím',motto:'mottó',abstract:'absztrakt',body:'törzsszöveg',note:'jegyzet'} : locale === 'de' ? {title:'Manuskripttitel',subtitle:'Untertitel',motto:'Motto',abstract:'Zusammenfassung',body:'Fließtext',note:'Anmerkung'} : {title:'manuscript title',subtitle:'subtitle',motto:'motto',abstract:'abstract',body:'body text',note:'note'};
+  const labels = getCatalogSurface(locale, 'interface', 'searchReplaceOverlayBaseLabels') ?? (locale === 'hu' ? {title:'kézirat címe',subtitle:'alcím',motto:'mottó',abstract:'absztrakt',body:'törzsszöveg',note:'jegyzet'} : locale === 'de' ? {title:'Manuskripttitel',subtitle:'Untertitel',motto:'Motto',abstract:'Zusammenfassung',body:'Fließtext',note:'Anmerkung'} : {title:'manuscript title',subtitle:'subtitle',motto:'motto',abstract:'abstract',body:'body text',note:'note'});
   if (result.target === 'section-title' && result.sectionId) return manuscript.sections.find((section) => section.id === result.sectionId)?.title || labels.title;
   return labels[result.target as keyof typeof labels] ?? labels.body;
 }
@@ -401,7 +403,16 @@ const SCOPE_TRANSLATIONS: Record<string, ScopeCopy> = {
 };
 
 function getCopy(locale: string) {
-  const extra = SCOPE_TRANSLATIONS[locale] ?? SCOPE_TRANSLATIONS.en;
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'searchReplace');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      position: (c: number, t: number) => interpolateCatalogTranslation(catalogCopy.position, { c, t }),
+      location: (v: string) => interpolateCatalogTranslation(catalogCopy.location, { v }),
+    };
+  }
+
+  const extra = getCatalogSurface(locale, 'interface', 'searchReplaceOverlayBaseSCOPE_TRANSLATIONS') ?? SCOPE_TRANSLATIONS[locale] ?? SCOPE_TRANSLATIONS.en;
   if (locale === 'hu') return { findTitle:'Keresés',replaceTitle:'Keresés és csere',findPlaceholder:'Keresés a kéziratban…',objectPlaceholder:'Szűrés felirat, fájlnév vagy tartalom szerint…',replacePlaceholder:'Csere erre…',replace:'Csere',replaceAll:'Összes cseréje',caseSensitive:'Kis-/nagybetű érzékeny',wholeWord:'Teljes szó',close:'Bezárás',previous:'Előző találat',next:'Következő találat',scope:'Hatókör',position:(c:number,t:number)=>`${c}/${t}`,location:(v:string)=>`Találat helye: ${v}`,scopes:{all:'Teljes kézirat',currentSection:'Aktuális fejezet',headings:'Címek',body:'Törzsszöveg',notes:'Jegyzetek',metadata:'Metaadatok',...extra} };
   if (locale === 'de') return { findTitle:'Suchen',replaceTitle:'Suchen und Ersetzen',findPlaceholder:'Im Manuskript suchen…',objectPlaceholder:'Nach Beschriftung, Dateiname oder Inhalt filtern…',replacePlaceholder:'Ersetzen durch…',replace:'Ersetzen',replaceAll:'Alle ersetzen',caseSensitive:'Groß-/Kleinschreibung',wholeWord:'Ganzes Wort',close:'Schließen',previous:'Vorheriger Treffer',next:'Nächster Treffer',scope:'Bereich',position:(c:number,t:number)=>`${c}/${t}`,location:(v:string)=>`Fundstelle: ${v}`,scopes:{all:'Gesamtes Manuskript',currentSection:'Aktueller Abschnitt',headings:'Überschriften',body:'Fließtext',notes:'Anmerkungen',metadata:'Metadaten',...extra} };
   return { findTitle:'Find',replaceTitle:'Find and replace',findPlaceholder:'Find in manuscript…',objectPlaceholder:'Filter by caption, filename, or content…',replacePlaceholder:'Replace with…',replace:'Replace',replaceAll:'Replace all',caseSensitive:'Match case',wholeWord:'Whole word',close:'Close',previous:'Previous match',next:'Next match',scope:'Scope',position:(c:number,t:number)=>`${c}/${t}`,location:(v:string)=>`Match location: ${v}`,scopes:{all:'Whole manuscript',currentSection:'Current section',headings:'Headings',body:'Body text',notes:'Notes',metadata:'Metadata',...extra} };

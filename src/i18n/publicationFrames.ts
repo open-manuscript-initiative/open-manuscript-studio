@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   pageStyles: 'Page styles', selectedPage: 'Selected page', pageStyle: 'Page style', pageStyleName: 'Page style name', editPageStyle: 'Edit page style', newPageStyle: 'New page style', addPage: 'Add page', deletePage: 'Delete selected page', addPageStyle: 'Style for new page', background: 'Page background', marginTop: 'Top margin (mm)', marginRight: 'Right margin (mm)', marginBottom: 'Bottom margin (mm)', marginLeft: 'Left margin (mm)', runningHeaders: 'Running headers', headersEnabled: 'Show running headers', showFirstPage: 'Show on first page', differentEvenPages: 'Different even-page headers', headerLeft: 'Header left', headerCenter: 'Header center', headerRight: 'Header right', evenHeaderLeft: 'Even header left', evenHeaderCenter: 'Even header center', evenHeaderRight: 'Even header right', headerFont: 'Header font family', headerSize: 'Header font size (pt)', headerColor: 'Header color', headerTop: 'Header top (mm)', headerHeight: 'Header height (mm)', headerTokens: 'Fields: {title}, {page}, {pages}, {style}', pageNumberStart: 'First page number', graphicSettings: 'Graphic content', graphicX: 'Graphic X (mm)', graphicY: 'Graphic Y (mm)', graphicWidth: 'Graphic width (mm)', graphicHeight: 'Graphic height (mm)', graphicRotation: 'Graphic rotation (°)', keepAspectRatio: 'Keep graphic proportions', resetGraphic: 'Fit graphic to frame', fillFrame: 'Fill frame proportionally', moveGraphic: 'Move graphic inside frame', resizeGraphic: 'Resize graphic inside frame',
   tools: 'Frames and page styles', closeTools: 'Close frame tools', toolsHelp: 'Frame geometry and graphics can be edited here. Frame story text is still separate plain text: edit the original structured manuscript, rich formatting and footnotes in the main publication canvas. Use the main export workflow for complete manuscripts.',
@@ -47,4 +48,8 @@ const de: FrameCopy = {
   print: 'Rahmen drucken / PDF speichern', exportHtml: 'Rahmen-HTML herunterladen', overflow: 'Textüberlauf. Weitere oder größere verknüpfte Rahmen hinzufügen.', autoOverflow: 'Der automatische Seitenfluss ist erschöpft oder der Text passt nicht in den Rahmen. Rahmen oder Typografie anpassen.',
   exportError: 'Textüberlauf und fehlende Grafikquellen vor dem Export beheben.',
 };
-export function getPublicationFramesCopy(locale: string): FrameCopy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
+export function getPublicationFramesCopy(locale: string): FrameCopy {
+  return getCatalogSurface(locale, 'interface', 'publicationFrames') ?? (
+    locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en
+  );
+}

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -81,11 +82,11 @@ export function ExportFormatsPanel() {
   const [exchangeReport, setExchangeReport] = useState<ExchangeReport | null>(null);
   const [webDownload, setWebDownload] = useState<WebPublicationDownload | null>(null);
   const exportGeneration = useRef(0);
-  const customCopy = locale === 'hu'
+  const customCopy = getCatalogSurface(locale, 'interface', 'exportFormatsPanelCustomCopy') ?? (locale === 'hu'
     ? { label: 'Sablonalapú export', description: 'Egyéni blokksorrenddel, tipográfiával és saját fej-/lábléccel készített DOCX, PDF vagy HTML. Nem azonos a teljes kézirat DOCX-szel, a szemantikus HTML5-csomaggal vagy az alap PDF-exporttal.' }
     : locale === 'de'
       ? { label: 'Vorlagenbasierter Export', description: 'DOCX, PDF oder HTML mit eigener Blockreihenfolge, Typografie sowie Kopf- und Fußzeilen. Getrennt vom vollständigen DOCX, semantischen HTML5-Paket und Standard-PDF.' }
-      : { label: 'Template-based export', description: 'DOCX, PDF or HTML with a custom block order, typography, headers and footers. Distinct from the full-manuscript DOCX, semantic HTML5 package and standard PDF.' };
+      : { label: 'Template-based export', description: 'DOCX, PDF or HTML with a custom block order, typography, headers and footers. Distinct from the full-manuscript DOCX, semantic HTML5 package and standard PDF.' });
   const formats: ExportFormatOption[] = [
     { id: 'omi', group: 'portable', label: copy.omi, description: copy.omiDescription, extension: '.omi' },
     { id: 'omi-json', group: 'portable', label: copy.omiJson, description: copy.omiJsonDescription, extension: '.omi.json' },

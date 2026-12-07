@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { BadgeCheck, CheckCircle2, Fingerprint, KeyRound, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -21,7 +22,7 @@ export function AuthorSignaturePanel() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  const copy = locale === 'hu'
+  const copy = getCatalogSurface(locale, 'interface', 'authorSignaturePanelCopy') ?? (locale === 'hu'
     ? {
         title: 'Szerzői kriptográfiai aláírás',
         description: 'A kézirat aktuális, változtathatatlan revízióját WebAuthn/passkey kulccsal írhatja alá. Az identitást a Studio ORCID-on keresztül ellenőrzi.',
@@ -73,7 +74,7 @@ export function AuthorSignaturePanel() {
           historical: 'older revision',
           signatures: 'Signatures',
           none: 'No signature is stored for this manuscript yet.',
-        };
+        });
 
   useEffect(() => {
     setSignatures(getPublicationSignatures(manuscript.id));

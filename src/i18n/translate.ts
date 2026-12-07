@@ -1,3 +1,5 @@
+import { resolveStudioUiLocale } from './platformLocales';
+import { getCatalogSurface } from './catalogSurface';
 import { authSupplementalTranslations } from './authSupplementalTranslations';
 import { authTranslations, type AuthTranslationKey } from './authTranslations';
 import { DEFAULT_LOCALE, translations } from './config';
@@ -66,6 +68,7 @@ export function translate(
       : localizedAuth;
 
   const value =
+    getCatalogSurface(locale, 'interface', 'authFields')?.[key as AuthTranslationKey] ??
     authValue ??
     resolveTranslation(translations[locale], key as TranslationKey) ??
     englishAuth ??
@@ -76,16 +79,17 @@ export function translate(
 }
 
 export function translateCatalog(
-  locale: SupportedLocale,
+  locale: string,
   key: string,
   values: Record<string, string | number> = {},
 ): string {
+  const language = resolveStudioUiLocale(locale) ?? DEFAULT_LOCALE;
   const value =
-    resolveCatalogTranslation(translations[locale], key) ??
+    resolveCatalogTranslation(translations[language], key) ??
     resolveCatalogTranslation(translations[DEFAULT_LOCALE], key) ??
     key;
   const interpolated = interpolateCatalogTranslation(value, values);
-  return localizeStudioName(locale, interpolated);
+  return localizeStudioName(language, interpolated);
 }
 
 export function tCatalog(

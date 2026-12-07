@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   Check,
   CheckCheck,
@@ -52,7 +54,7 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
   const showComments = availableTabs.includes('comments') && (currentTab === 'overview' || currentTab === 'comments');
   const tabLabels: Record<ProofreadingTab, string> = {
     overview: copy.title, changes: copy.changes, comments: copy.comments,
-    language: locale === 'hu' ? 'Nyelvi ellenőrzés' : locale === 'de' ? 'Sprachprüfung' : 'Language checking',
+    language: translateCatalog(locale, "/interface/uiLabels/proofingPanel.language-checking-472488a"),
     history: t('studio.navigation.history'),
     validation: translateCatalog(locale, '/uncataloguedUi/validationModel/title'),
   };
@@ -129,9 +131,7 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
 
       <div className="proofing-panel__body">
         {currentTab === 'overview' && !showChanges && !showComments ? <p className="proofing-panel__empty">
-          {locale === 'hu' ? 'Válasszon egy eszközt, vagy állítsa vissza a paneleket a dokk beállításainál.'
-            : locale === 'de' ? 'Werkzeug wählen oder die Panels in den Dock-Einstellungen wiederherstellen.'
-            : 'Select a tool or restore panels in Dock settings.'}
+          {translateCatalog(locale, "/interface/uiLabels/proofingPanel.select-a-tool-or-restore-panels-in-dock--f06fa0f")}
         </p> : null}
         {showChanges ? <>
         <label className="proofing-panel__tracking">
@@ -268,6 +268,15 @@ function scrollToBlock(blockId: string): void {
 }
 
 function proofingCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'proofingPanel');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      pending: (count: number) => interpolateCatalogTranslation(catalogCopy.pending, { count }),
+      changeNumber: (number: number) => interpolateCatalogTranslation(catalogCopy.changeNumber, { number }),
+    };
+  }
+
   if (locale === 'hu') return {
     review: 'Korrektúra', title: 'Áttekintés', close: 'Korrektúra bezárása', trackChanges: 'Változások követése', trackChangesHelp: 'A további szövegjavítások elfogadható vagy visszautasítható javaslatként maradnak meg.', changes: 'Változások', pending: (count: number) => `${count} függőben`, previous: 'Előző változás', next: 'Következő változás', accept: 'Elfogadás', reject: 'Elutasítás', acceptAll: 'Összes elfogadása', rejectAll: 'Összes elutasítása', noChanges: 'Nincs függőben lévő változás.', changeNumber: (number: number) => `${number}. változás`, emptyText: 'Üres szöveg', formattingChanged: 'A szöveg formázása módosult.', comments: 'Megjegyzések', selectText: 'Jelöljön ki egy szövegrészt a dokumentumban.', commentPlaceholder: 'Korrektori vagy lektori megjegyzés…', visibility: 'Megjegyzés láthatósága', authorAndEditor: 'Szerzőnek és szerkesztőnek', editorOnly: 'Csak a szerkesztőnek', addComment: 'Megjegyzés', comment: 'Megjegyzés', resolve: 'Lezárás', reopen: 'Újranyitás', noComments: 'Még nincs korrektori megjegyzés.',
   };

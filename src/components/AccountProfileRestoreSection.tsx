@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useState, type ChangeEvent } from 'react';
 
 import { profileFromAccountBackup } from '../account/profileBackup';
@@ -48,7 +49,7 @@ const MAX_BACKUP_BYTES = 1024 * 1024;
 
 export function AccountProfileRestoreSection() {
   const { locale } = useTranslation();
-  const labels = locale === 'hu' ? copy.hu : locale === 'de' ? copy.de : copy.en;
+  const labels = getCatalogSurface(locale, 'interface', 'accountProfileRestoreSectionLabels') ?? (locale === 'hu' ? copy.hu : locale === 'de' ? copy.de : copy.en);
   const updateCurrentUser = useAuthStore((state) => state.updateCurrentUser);
   const [profile, setProfile] = useState<UpdateUserProfileInput | null>(null);
   const [fileRevision, setFileRevision] = useState(0);

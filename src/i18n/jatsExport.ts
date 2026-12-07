@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface JatsExportCopy {
   title: string;
@@ -154,6 +155,9 @@ const COPY: Record<'en' | 'hu' | 'de', JatsExportCopy> = {
 };
 
 export function getJatsExportCopy(locale: string): JatsExportCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'jatsExport');
+  if (localized) return localized;
+
   const language = locale.trim().toLowerCase().split('-')[0];
   const current =
     language === 'hu' || language === 'de' ? COPY[language] : COPY.en;

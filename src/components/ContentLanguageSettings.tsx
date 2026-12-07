@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -65,6 +66,9 @@ const COPY: Record<'en' | 'hu' | 'de', Copy> = {
 };
 
 function getCopy(locale: string): Copy {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'contentLanguageSettings');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu' || locale === 'de') return COPY[locale];
   return COPY.en;
 }

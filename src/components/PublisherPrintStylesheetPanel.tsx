@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { FileDown, Save, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
 
@@ -141,6 +142,9 @@ export function PublisherPrintStylesheetPanel({
 }
 
 function copy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'publisherPrintStylesheetPanelCopy');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Nyomtatási / PDF CSS',
     description: 'Adjon a kiadói profilhoz külön nyomtatási stílust. Az általános export CSS után töltődik be, ezért felülírhatja azt a PDF- és nyomtatási kimenetben.',

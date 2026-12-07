@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { ListTree } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -42,7 +43,7 @@ interface TableOfContentsPanelProps {
 
 export function TableOfContentsPanel({ onNavigate }: TableOfContentsPanelProps) {
   const { locale } = useTranslation();
-  const copy = labels[locale] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'tableOfContentsPanelLabels') ?? labels[locale] ?? labels.en;
   const manuscript = useStudioStore((state) => state.manuscript);
   const selectSection = useStudioStore((state) => state.selectSection);
   const toc = manuscript.tableOfContents;

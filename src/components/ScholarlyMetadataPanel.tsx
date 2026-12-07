@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useMemo, useState } from 'react';
 
 import {
@@ -87,7 +88,7 @@ export function ScholarlyMetadataPanel() {
   const { locale: interfaceLocale } = useTranslation();
   const manuscript = useStudioStore((state) => state.manuscript);
   const [metadataLocale, setMetadataLocale] = useState(manuscript.locale);
-  const copy = LABELS[interfaceLocale as keyof typeof LABELS] ?? LABELS.en;
+  const copy = getCatalogSurface(interfaceLocale, 'interface', 'scholarlyMetadataPanelLABELS') ?? LABELS[interfaceLocale as keyof typeof LABELS] ?? LABELS.en;
   const metadata = useMemo(
     () => manuscript.metadata ?? {},
     [manuscript.metadata],

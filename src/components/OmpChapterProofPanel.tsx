@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
@@ -24,7 +25,7 @@ export function OmpChapterProofPanel({ pdfSet, structuredSet, connections, disab
 }) {
   const source = useStudioStore(state => state.manuscript);
   const { locale } = useTranslation();
-  const copy = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'ompChapterProofPanelLabels') ?? labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const layoutKey = () => publicationLayoutKey({ style: loadPublicationStyle(useStudioStore.getState().manuscript), identity: loadPublicationPublisherIdentity() });
   const server = getStudioApiBaseUrl();
   const [selected, setSelected] = useState(''), [connection, setConnection] = useState('');

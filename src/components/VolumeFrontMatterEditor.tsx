@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   useLayoutEffect,
   useEffect,
@@ -409,6 +410,16 @@ function VolumeStructureEditor({
 }
 
 function getVolumeFrontMatterCopy(locale: string, kind: 'study' | 'volume') {
+  const localized = getCatalogSurface(locale, 'interface', kind === 'study' ? 'studyFrontMatter' : 'volumeFrontMatter');
+  const units = getCatalogSurface(locale, 'interface', 'volumeStructureUnits');
+  if (localized && units) {
+    return {
+      ...localized,
+      perUnit: (unit: string) => unit === localized.chapter ? units.restartChapter : units.restartStudy,
+      atUnitEnd: (unit: string) => unit === localized.chapter ? units.endChapter : units.endStudy,
+    };
+  }
+
   if (locale === 'hu' && kind === 'study') return {
     eyebrow: 'Tanulmányszintű adatok', title: 'A tanulmány előrésze',
     description: 'A címadatok és a szerzői adatok a tanulmány törzsszövegétől elkülönítve szerkeszthetők.',

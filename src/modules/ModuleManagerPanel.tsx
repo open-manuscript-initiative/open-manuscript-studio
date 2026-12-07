@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { genealogyModule, relationshipNetworkModule } from './genealogy/index';
 import { sortModulesForLocale } from './moduleOrdering';
 import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
@@ -169,7 +170,7 @@ function ModuleManagerContent({
       </div> : null}
       {dock && !policyLoaded ? <p role="status">{t('common.loading')}</p> : null}
       {dock && onHiddenModuleIdsChange && eligibleDockModules.length > 0 ? <details className="omi-workspace-dock-settings">
-        <summary>{locale === 'hu' ? 'Látható kutatási modulok' : locale === 'de' ? 'Sichtbare Forschungsmodule' : 'Visible research modules'}</summary>
+        <summary>{translateCatalog(locale, "/interface/uiLabels/moduleManagerPanel.visible-research-modules-21b2580")}</summary>
         {eligibleDockModules.map(module => <label key={module.id} className="omi-workspace-panel-toggle">
           <input type="checkbox" checked={!hiddenModuleIds?.includes(module.id)}
             onChange={event => {
@@ -195,7 +196,7 @@ function ModuleManagerContent({
 
       {visibleModules.length === 0 ? (
         !dock || (policyLoaded && !policyError) ? <div className="studio-module-empty">{dock && eligibleDockModules.length > 0
-          ? (locale === 'hu' ? 'Minden aktív modul el van rejtve.' : locale === 'de' ? 'Alle aktiven Module sind ausgeblendet.' : 'All active modules are hidden.') : copy.noActiveModules}</div> : null
+          ? (translateCatalog(locale, "/interface/uiLabels/moduleManagerPanel.all-active-modules-are-hidden-fffac56")) : copy.noActiveModules}</div> : null
       ) : visibleModules.flatMap((module) => {
         const details = copy.modules[module.id];
         return module.contributions

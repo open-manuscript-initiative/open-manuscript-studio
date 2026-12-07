@@ -137,3 +137,10 @@ test('research module panels read their copy from the shared PO catalog', async 
     assert.match(source, /getResearchModuleCopyByLocale/, `${path} should use the PO-backed catalog`);
   }
 });
+
+test('Ukrainian regional selection uses the Ukrainian interface and research catalog', () => {
+  assert.equal(normalizeModuleLocale('uk-UA'), 'uk');
+  assert.equal(translate('uk', 'common.save'), 'Зберегти');
+  assert.equal(getModuleShellCopy('uk-UA').navigation, 'Дослідницькі модулі');
+  assert.equal(getTranskribusCopy('uk-UA').model, 'Модель розпізнавання');
+});

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface CloudCopy {
   title: string;
@@ -172,6 +173,9 @@ export const cloudStorageTranslations: Record<string, CloudCopy> = {
 };
 
 export function getCloudStorageCopy(locale: string): CloudCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'cloudStorage');
+  if (localized) return localized;
+
   const current = cloudStorageTranslations[locale] ?? cloudStorageTranslations.en;
   return applyReturnedSupplementalOverlay(
     locale,

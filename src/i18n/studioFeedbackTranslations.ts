@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import type { FeedbackArea, FeedbackCategory, FeedbackTestOutcome } from '../services/studioFeedbackApi';
 
 export type FeedbackUiLocale = 'hu' | 'de' | 'en' | 'fr' | 'it' | 'es' | 'nl' | 'pl';
@@ -273,5 +274,7 @@ export function resolveStudioFeedbackLocale(locale: string): FeedbackUiLocale {
   return base in copyByLanguage ? base as FeedbackUiLocale : 'en';
 }
 export function getStudioFeedbackCopy(locale: string): StudioFeedbackCopy {
-  return copyByLanguage[resolveStudioFeedbackLocale(locale)];
+  return getCatalogSurface(locale, 'interface', 'studioFeedback') ?? (
+    copyByLanguage[resolveStudioFeedbackLocale(locale)]
+  );
 }

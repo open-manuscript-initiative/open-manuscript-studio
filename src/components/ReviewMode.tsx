@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { AssignmentTranslationEditor } from './AssignmentTranslationEditor';
 import { TranslationProfileDialog } from './TranslationProfileDialog';
 import { translationTaskCopy, translationPairKey } from '../model/translationAssignmentProfile';
@@ -678,6 +680,14 @@ function reviewBlocksEqual(
 }
 
 function reviewProofingCopy(locale: ReviewLocale) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'reviewProofing');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      tracked: (count: number) => interpolateCatalogTranslation(catalogCopy.tracked, { count }),
+    };
+  }
+
   if (locale === 'hu') return {
     proofing: 'Korrektúra és változáskövetés', tracked: (count: number) => `${count} követett változás`, previous: 'Előző változás', next: 'Következő változás', restoreChange: 'Javítás visszavonása', restoreAll: 'Összes visszavonása', selectText: 'Jelöljön ki szöveget a cikkben célzott lektori megjegyzéshez.', commentPlaceholder: 'Megjegyzés a kijelölt részhez…', visibility: 'Megjegyzés láthatósága', authorAndEditor: 'Szerzőnek és szerkesztőnek', editorOnly: 'Csak a szerkesztőnek', addComment: 'Megjegyzés', selectedExcerpt: 'Kijelölt rész', exactChange: 'Pontos szövegváltozás', formattingChanged: 'A szöveg formázása módosult.',
   };
@@ -710,6 +720,9 @@ function normalizeReviewLocale(value?: string): ReviewLocale {
 }
 
 function workflowCopy(locale: ReviewLocale) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'workflow');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return { closed: 'A megbízás lezárult. A dokumentumhoz már nem fér hozzá.', unresolvedAnchor: 'Az eredeti szöveghely nem azonosítható pontosan. A megjegyzés megmaradt.', openIdentity: 'Nyílt közreműködés: a fordító és a nyelvi lektor személyazonossága látható.', synced: 'A javított kézirat és a megjegyzések visszaérkeztek az OJS-be.', unsynced: 'A feladat a Stúdióban be van küldve, de az OJS-visszaküldés még nem sikerült.', retry: 'OJS-visszaküldés újrapróbálása', resolve: 'Megoldva', reopen: 'Újranyitás' };
   if (locale === 'de') return { closed: 'Der Auftrag ist abgeschlossen. Der Dokumentzugriff wurde beendet.', unresolvedAnchor: 'Die ursprüngliche Textstelle konnte nicht genau zugeordnet werden. Der Kommentar bleibt erhalten.', openIdentity: 'Offene Mitarbeit: Übersetzer und Sprachlektoren sind namentlich sichtbar.', synced: 'Überarbeitung und Kommentare wurden in OJS gespeichert.', unsynced: 'Der Auftrag wurde in Studio eingereicht; die Übertragung an OJS steht noch aus.', retry: 'OJS-Übertragung erneut versuchen', resolve: 'Erledigt', reopen: 'Erneut öffnen' };
   return { closed: 'This task is closed. Document access has ended.', unresolvedAnchor: 'The original text range could not be resolved exactly. The comment has been preserved.', openIdentity: 'Open collaboration: translator and language reviewer identities are visible.', synced: 'The revised manuscript and comments have been saved in OJS.', unsynced: 'Submitted in Studio; the OJS transfer has not succeeded yet.', retry: 'Retry OJS transfer', resolve: 'Resolve', reopen: 'Reopen' };

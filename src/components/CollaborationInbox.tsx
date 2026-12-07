@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -16,7 +17,7 @@ export function CollaborationInbox({ children }: { children: ReactNode }) {
   const { locale } = useTranslation();
   const hu = locale.toLowerCase().startsWith('hu');
   const de = locale.toLowerCase().startsWith('de');
-  const copy = {
+  const copy = getCatalogSurface(locale, 'interface', 'collaborationInboxCopy') ?? ({
     invitations: hu ? 'Kézirat-meghívók' : de ? 'Einladungen zu Manuskripten' : 'Manuscript invitations',
     accept: hu ? 'Elfogadás' : de ? 'Annehmen' : 'Accept',
     decline: hu ? 'Elutasítás' : de ? 'Ablehnen' : 'Decline',
@@ -28,7 +29,7 @@ export function CollaborationInbox({ children }: { children: ReactNode }) {
         ? 'Nur angenommene Einladungen gewähren Manuskriptzugriff.'
         : 'Only accepted invitations grant manuscript access.',
     aria: hu ? 'Kézirat-meghívók' : de ? 'Einladungen zu Manuskripten' : 'Manuscript invitations',
-  };
+  });
   const [invitations, setInvitations] = useState<PendingCollaborationInvitation[]>([]);
   const [busyInvitationId, setBusyInvitationId] = useState<string | null>(null);
   const [message, setMessage] = useState('');

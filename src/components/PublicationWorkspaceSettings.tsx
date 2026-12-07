@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -49,7 +50,7 @@ export function PublicationWorkspaceSettings({ preferences, onChange, groupNames
 }) {
   const { locale } = useTranslation();
   const c = labels[locale] ?? labels.en!;
-  const copy = locale === 'hu' ? namedCopy.hu : locale === 'de' ? namedCopy.de : namedCopy.en;
+  const copy = getCatalogSurface(locale, 'interface', 'publicationWorkspaceSettingsCopy') ?? (locale === 'hu' ? namedCopy.hu : locale === 'de' ? namedCopy.de : namedCopy.en);
   const [name, setName] = useState('');
   const [selected, setSelected] = useState('');
   const [status, setStatus] = useState('');

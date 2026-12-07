@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface CurrentStudyNotesCopy {
   show: string;
@@ -38,6 +39,9 @@ const currentStudyNotesTranslations: Record<StudioUiLocale, CurrentStudyNotesCop
 };
 
 export function getCurrentStudyNotesCopy(locale: string): CurrentStudyNotesCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'currentStudyNotes');
+  if (localized) return localized;
+
   const current =
     currentStudyNotesTranslations[locale as StudioUiLocale]
     ?? currentStudyNotesTranslations.en;

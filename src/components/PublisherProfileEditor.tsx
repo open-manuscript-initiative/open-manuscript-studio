@@ -1,3 +1,5 @@
+import { translateCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { CopyPlus, Download, FileUp, ImagePlus, LockKeyhole, Save, Trash2, UnlockKeyhole } from 'lucide-react';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 
@@ -369,11 +371,7 @@ export function PublisherProfileEditor({
           <label><span>{labels.firstNoteStyle}</span><select value={draft.rules.citations.noteFirstStyle ?? draft.rules.citations.style} onChange={(e) => updateCitationRule('noteFirstStyle', e.target.value)}>{CITATION_STYLE_CATALOG.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}</select></label>
           <label><span>{labels.subsequentNoteStyle}</span><select value={draft.rules.citations.noteSubsequentStyle ?? draft.rules.citations.style} onChange={(e) => updateCitationRule('noteSubsequentStyle', e.target.value)}>{CITATION_STYLE_CATALOG.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}</select></label>
           <label className="publisher-profile-wide">
-            <span>{locale.startsWith('hu')
-              ? 'Finanszírozási nyilatkozat csillagos kezdőjegyzetként'
-              : locale.startsWith('de')
-                ? 'Finanzierung als Sternchen-Anmerkung am Anfang'
-                : 'Show funding as a starred opening note'}</span>
+            <span>{translateCatalog(locale, "/interface/uiLabels/publisherProfileEditor.show-funding-as-a-starred-opening-note-f6b3535")}</span>
             <input
               type="checkbox"
               checked={draft.rules.notes.fundingStarNote === true}
@@ -381,14 +379,14 @@ export function PublisherProfileEditor({
             />
           </label>
           <label>
-            <span>{locale === 'hu' ? 'Szövegközi jegyzet tördelése' : 'Local note layout'}</span>
+            <span>{translateCatalog(locale, "/interface/uiLabels/publisherProfileEditor.local-note-layout-7eb44e1")}</span>
             <select
               value={draft.rules.notes.localNotePlacement ?? 'inline'}
               onChange={(e) => updateLocalNotePlacement(e.target.value as NonNullable<OmiPublicationProfile['rules']['notes']['localNotePlacement']>)}
             >
-              <option value="margin">{locale === 'hu' ? 'Lapszélen (számozatlan)' : 'Margin (unnumbered)'}</option>
-              <option value="inline">{locale === 'hu' ? 'Zárójelben (számozatlan)' : 'Inline parentheses (unnumbered)'}</option>
-              <option value="with-notes">{locale === 'hu' ? 'Láb-/végjegyzetek között (számozott)' : 'With footnotes/endnotes (numbered)'}</option>
+              <option value="margin">{translateCatalog(locale, "/interface/uiLabels/publisherProfileEditor.margin-unnumbered-5d3ef89")}</option>
+              <option value="inline">{translateCatalog(locale, "/interface/uiLabels/publisherProfileEditor.inline-parentheses-unnumbered-05d80be")}</option>
+              <option value="with-notes">{translateCatalog(locale, "/interface/uiLabels/publisherProfileEditor.with-footnotes-endnotes-numbered-92f0190")}</option>
             </select>
           </label>
           <label><span>{labels.website}</span><input type="url" value={draft.branding?.website ?? ''} onChange={(e) => updateBranding('website', e.target.value)} /></label>
@@ -549,6 +547,9 @@ function identityCopy(method: string | undefined, locale: string): string {
 }
 
 function copy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'publisherProfileEditorCopy');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Saját kiadói profil', description: 'A kiadó vagy folyóirat identitásának, arculatának és tulajdonosi védelmének beállítása.',
     styleNotice: 'A bibliográfia és a jegyzetek stílusa külön állítható; az első és az ismételt jegyzetelőfordulás eltérhet. A Hivatkozások panelen mentett egyéni hivatkozási stílusok is kiválaszthatók. InDesign-beállításokat itt lehet importálni a profilhoz. A tipográfia, lapméret, margók és stílusok az alábbi Kiadványstílus szerkesztőben tovább szerkeszthetők.',

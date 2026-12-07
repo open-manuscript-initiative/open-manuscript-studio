@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { translateCatalog, type AppTranslationKey } from './translate';
 import type { SupportedLocale } from './types';
 import { getStudioMenuSupplementalCopy } from './studioMenuSupplementalTranslations';
@@ -16,12 +17,21 @@ const menuLabels = {
 } satisfies Record<string, { title: string; categories: Record<WorkspaceMenuCategory, string> }>;
 
 export function getWorkspaceMenuLabels(locale: string) {
-  return menuLabels[locale as keyof typeof menuLabels] ?? menuLabels.en;
+  return getCatalogSurface(locale, 'interface', 'workspaceMenuLabels') ?? (
+    menuLabels[locale as keyof typeof menuLabels] ?? menuLabels.en
+  );
 }
 
 export function getAgentsLabel(locale: string): string { return ({ de: 'OMI Agents', en: 'OMI Agents', hu: 'OMI Agents' } as Record<string, string>)[locale] ?? 'OMI Agents'; }
-export function getListsLabel(locale: string): string { return ({ de: 'Verzeichnisse', en: 'Lists', hu: 'Jegyzékek' } as Record<string, string>)[locale] ?? 'Lists'; }
+export function getListsLabel(locale: string): string {
+  return getCatalogSurface(locale, 'interface', 'listsLabel') ?? (
+    ({ de: 'Verzeichnisse', en: 'Lists', hu: 'Jegyzékek' } as Record<string, string>)[locale] ?? 'Lists'
+  );
+}
 export function getIntegrationsLabel(locale: string): string {
+  const localized = getCatalogSurface(locale, 'interface', 'integrationsLabel');
+  if (localized) return localized;
+
   const labels: Record<string, string> = { bg: 'Интеграции', cs: 'Integrace', da: 'Integrationer', de: 'Integrationen', el: 'Ενσωματώσεις', en: 'Integrations', es: 'Integraciones', et: 'Integratsioonid', fi: 'Integraatiot', fr: 'Intégrations', ga: 'Comhtháthuithe', hr: 'Integracije', hu: 'Integrációk', it: 'Integrazioni', lt: 'Integracijos', lv: 'Integrācijas', mt: 'Integrazzjonijiet', nl: 'Integraties', pl: 'Integracje', pt: 'Integrações', ro: 'Integrări', sk: 'Integrácie', sl: 'Integracije', sv: 'Integrationer' };
   return labels[locale] ?? labels.en;
 }

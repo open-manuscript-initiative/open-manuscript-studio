@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bot, Cloud, Languages, Link2, ShieldCheck, Sparkles } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
@@ -416,6 +418,15 @@ const authenticationModeHelp: Record<IntegrationAuthenticationMode, string> = {
 };
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'integrationsPanel');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      deleteConfirmation: (name: string) => interpolateCatalogTranslation(catalogCopy.deleteConfirmation, { name }),
+      connectedCount: (total: number, connected: number) => interpolateCatalogTranslation(catalogCopy.connectedCount, { total, connected }),
+    };
+  }
+
   const common = { authenticationMode: authenticationModeLabels, authenticationHelp: authenticationModeHelp };
   if (locale === 'hu') return {
     ...common,

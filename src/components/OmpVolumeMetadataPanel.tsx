@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { applyOjsMetadataImport } from '../app/ojsMetadataActions';
@@ -18,7 +19,7 @@ const labels = {
 type Direction = 'keep' | 'pull' | 'push';
 export function OmpVolumeMetadataPanel({ connections, disabled }: { connections: readonly IntegrationConnection[]; disabled: boolean }) {
   const { locale } = useTranslation();
-  const copy = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'ompVolumeMetadataPanelLabels') ?? labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const source = useStudioStore(state => state.manuscript);
   const target = ompVolumeMetadataTarget(source);
   const [connection, setConnection] = useState('');

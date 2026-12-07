@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useState } from 'react';
 import type { OmpChapterPreview, OmpVolumeReview } from '../integrations/omp/reimportOmpVolume';
 
@@ -48,10 +49,10 @@ export function OmpVolumeReimportReview({ review, locale, onKeep, onRefresh, onA
   onPreview: (id: string) => OmpChapterPreview; onKeepChapter: (id: string) => void; onAcceptChapter: (id: string) => void;
 }) {
   const language = locale.split(/[-_]/)[0] as keyof typeof copy;
-  const labels = copy[language] ?? copy.en;
+  const labels = getCatalogSurface(language, 'interface', 'ompVolumeReimportReviewCopy') ?? copy[language] ?? copy.en;
   const additions = review.items.filter(item => item.status === 'new').length;
-  const p = previewLabels[language] ?? previewLabels.en;
-  const accept = acceptLabels[language] ?? acceptLabels.en;
+  const p = getCatalogSurface(language, 'interface', 'ompVolumeReimportReviewPreviewLabels') ?? previewLabels[language] ?? previewLabels.en;
+  const accept = getCatalogSurface(language, 'interface', 'ompVolumeReimportReviewAcceptLabels') ?? acceptLabels[language] ?? acceptLabels.en;
   const [selected, setSelected] = useState<{ id: string; preview: OmpChapterPreview } | null>(null);
   const [previewError, setPreviewError] = useState(false);
   const openPreview = (id: string) => {
@@ -82,8 +83,8 @@ export function OmpVolumeReimportReview({ review, locale, onKeep, onRefresh, onA
         {!selected.preview.canAcceptIncoming ? <p role="status">{accept[1]}</p> : null}
         <button type="button" onClick={() => setSelected(null)}>{p[9]}</button>
       </section> : null}
-      {additions > 0 ? <><button type="button" disabled={!review.canAppend} onClick={onAdd}>{addLabels[language] ?? addLabels.en} ({additions})</button>
-        {!review.canAppend ? <p role="status">{blockedLabels[language] ?? blockedLabels.en}</p> : null}</> : null}
+      {additions > 0 ? <><button type="button" disabled={!review.canAppend} onClick={onAdd}>{getCatalogSurface(language, 'interface', 'ompVolumeReimportReviewAddLabels') ?? addLabels[language] ?? addLabels.en} ({additions})</button>
+        {!review.canAppend ? <p role="status">{getCatalogSurface(language, 'interface', 'ompVolumeReimportReviewBlockedLabels') ?? blockedLabels[language] ?? blockedLabels.en}</p> : null}</> : null}
       {review.matterChanged ? <button type="button" disabled={review.publicationChanged || review.representationChanged || !!review.matterConflicts.length} onClick={onRefresh}>{labels[6]}</button> : null}
       <button type="button" onClick={onKeep}>{labels[7]}</button>
     </section>

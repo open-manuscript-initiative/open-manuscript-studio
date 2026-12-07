@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface CloudOAuthCopy {
   oauthTitle: string;
@@ -123,6 +124,9 @@ const translations: Record<string, CloudOAuthCopy> = {
 };
 
 export function getCloudOAuthCopy(locale: string): CloudOAuthCopy {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'cloudOAuth');
+  if (catalogCopy) return catalogCopy;
+
   const current = translations[locale] ?? en;
   const localized = applyReturnedSupplementalOverlay(
     locale,

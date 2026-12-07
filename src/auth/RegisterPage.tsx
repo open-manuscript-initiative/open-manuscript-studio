@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { PrivacyNotice } from '../components/PrivacyNotice';
 import {
   type FormEvent,
@@ -138,9 +139,7 @@ export function RegisterPage({
               <div className="auth-login-product-name">OMI Studio</div>
             </div>
 
-            <p className="auth-login-tagline">
-              Write naturally. Structure once. Publish everywhere.
-            </p>
+            <p className="auth-login-tagline">{tCatalog("/interface/uiLabels/registerPage.write-naturally-structure-once-publish-e-d2b9a80")}</p>
 
             <p className="auth-login-intro">
               {heroCopy.intro}
@@ -342,6 +341,9 @@ export function RegisterPage({
 }
 
 function getRegisterHeroCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'registerHero');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       intro: 'Hozzon létre egy Stúdió-fiókot, és készítse elő kéziratait szerkesztésre, együttműködésre és publikálásra.',

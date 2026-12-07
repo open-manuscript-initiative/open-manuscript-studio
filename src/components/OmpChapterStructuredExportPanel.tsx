@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -18,7 +19,7 @@ const labels = {
 export interface PreparedOmpChapterStructuredSet { source: OmiManuscript; server: string; rootSectionId: string; artifacts: PreparedPublicationArtifact[] }
 export function OmpChapterStructuredExportPanel({ disabled, onBusy, onPrepared }: { disabled: boolean; onBusy: (busy: boolean) => void; onPrepared?: (set: PreparedOmpChapterStructuredSet | undefined) => void }) {
   const { locale } = useTranslation();
-  const copy = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'ompChapterStructuredExportPanelLabels') ?? labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const source = useStudioStore(state => state.manuscript);
   const [chapter, setChapter] = useState('');
   const [html, setHtml] = useState(true), [xml, setXml] = useState(false);

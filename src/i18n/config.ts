@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES } from './catalogLocales';
 import englishDictionaryJson from './locales/en/studio.json' with { type: 'json' };
 import {
   localeLabels,
@@ -20,6 +21,7 @@ export function registerTranslationDictionaryLoaders(
 }
 
 const englishDictionary = englishDictionaryJson as TranslationDictionary;
+const canonicalLocales = new Set<string>(CATALOG_LOCALES);
 
 export const translations: Partial<
   Record<string, TranslationDictionary>
@@ -64,11 +66,9 @@ export async function loadTranslationDictionary(
     const dictionary = loader
       ? await loader()
       : englishDictionary;
-    const localized = applyReturnedCanonicalOverlay(
-      locale,
-      dictionary,
-      englishDictionary,
-    );
+    const localized = canonicalLocales.has(locale)
+      ? dictionary
+      : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary);
     translations[locale] = localized;
     return localized;
   })().finally(() => {

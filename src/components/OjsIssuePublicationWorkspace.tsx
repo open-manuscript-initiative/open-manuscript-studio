@@ -1,3 +1,5 @@
+import { tCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { journalEpubLabels } from '../i18n/journalEpub';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -32,7 +34,7 @@ interface Prepared { source: OmiManuscript; key: string; origin: string; connect
 
 export function OjsIssuePublicationWorkspace({ style, active, connections }: { style: PublicationStyle; active: boolean; connections: readonly IntegrationConnection[] }) {
   const { locale } = useTranslation();
-  const copy = translations[locale as keyof typeof translations] ?? translations.en;
+  const copy = getCatalogSurface(locale, 'interface', 'ojsIssuePublicationWorkspaceTranslations') ?? translations[locale as keyof typeof translations] ?? translations.en;
   const manuscript = useStudioStore(state => state.manuscript);
   const [connection, setConnection] = useState('');
   const [inspected, setInspected] = useState<Inspected>();
@@ -181,7 +183,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
         setDownload({ source: manuscript, warnings: result.warnings });
       } catch (cause) { fail(cause); }
       finally { lock.current = false; setBusy(false); }
-    }}>{journalEpubLabels(locale).downloadIssue} · EPUB 3 (Preview)</button>
+    }}>{journalEpubLabels(locale).downloadIssue} {tCatalog("/interface/uiLabels/ojsIssuePublicationWorkspace.epub-3-preview-8e3481d")}</button>
     {download?.source === manuscript && download.warnings.length > 0 && <ul role="status">{download.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     <fieldset disabled={busy || pageBusy || needsReview}>
       <IssuePdfRangeReviewPanel style={style} active={active && !busy && !pageBusy && !needsReview} onApproved={approvePdf} onBusyChange={value => { pdfLock.current = value; setPdfBusy(value); }} />

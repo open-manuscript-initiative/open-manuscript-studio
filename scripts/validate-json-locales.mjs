@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES } from '../src/i18n/catalogLocales.ts';
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -44,7 +45,7 @@ if (!locales.includes(referenceLocale)) {
 const reference = await loadLocale(referenceLocale);
 const referenceEntries = flatten(reference);
 const referenceKeys = new Set(referenceEntries.map(([key]) => key));
-const primaryLocales = new Set(['en', 'de', 'hu', 'fr', 'it', 'es', 'sk', 'nl', 'pl', 'cs', 'da', 'el']);
+const primaryLocales = new Set(CATALOG_LOCALES);
 
 for (const locale of locales) {
   const dictionary = await loadLocale(locale);
@@ -61,6 +62,7 @@ for (const locale of locales) {
           (key) =>
             !key.startsWith('researchModules.') &&
             !key.startsWith('uncataloguedUi.') &&
+            !key.startsWith('interface.') &&
             !key.startsWith('translationModel.'),
         ),
       );

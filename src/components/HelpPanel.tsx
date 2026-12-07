@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { CheckCircle2, CircleHelp, Lightbulb, MapPin, Route, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -158,6 +160,14 @@ function normalizeHelpSearch(value: string): string {
 }
 
 function getHelpSearchCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'helpSearch');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      results: (count: number) => interpolateCatalogTranslation(catalogCopy.results, { count }),
+    };
+  }
+
   if (locale === 'hu') return {
     label: 'Keresés a Súgóban',
     placeholder: 'Keresés a Súgóban…',

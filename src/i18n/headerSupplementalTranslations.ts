@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface HeaderSupplementalCopy {
   search: string;
@@ -40,6 +41,9 @@ const headerSupplementalTranslations: Record<StudioUiLocale, HeaderSupplementalC
 };
 
 export function getHeaderSupplementalCopy(locale: string): HeaderSupplementalCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'headerSupplemental');
+  if (localized) return localized;
+
   const current =
     headerSupplementalTranslations[locale as StudioUiLocale]
     ?? headerSupplementalTranslations.en;

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -226,6 +227,9 @@ const copy: Record<CoreLocale, ExportFormatCopy> = {
 };
 
 export function getExportFormatCopy(locale: SupportedLocale): ExportFormatCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'exportFormats');
+  if (localized) return localized;
+
   const current = copy[locale as CoreLocale] ?? copy.en;
   return applyReturnedSupplementalOverlay(locale, 'exportFormats', current, copy.en);
 }

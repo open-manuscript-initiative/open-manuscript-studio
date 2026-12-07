@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { createIssuePdfReviewRows, type IssuePdfReviewRow } from '../model/issuePdfReview';
 import type { IssuePdfRangeProposal } from '../model/issuePdfPageRanges';
 import './IssuePdfRangeReviewPanel.css';
@@ -43,7 +44,7 @@ export function IssuePdfReviewFields(props:ReviewFieldsProps) {
 
 export function IssuePublishingWorkspacePreview({locale}:{locale:string}) {
   const lang=locale.toLowerCase().split('-')[0];
-  const copy=labels[lang as keyof typeof labels]??labels.en;
+  const copy=getCatalogSurface(lang, 'interface', 'issuePdfReviewFieldsLabels') ?? labels[lang as keyof typeof labels]??labels.en;
   const titles=lang==='hu'?['Mintatanulmány A','Mintatanulmány B']:lang==='de'?['Beispielbeitrag A','Beispielbeitrag B']:['Sample study A','Sample study B'];
   const proposals:IssuePdfRangeProposal[]=[
     {rootSectionId:'sample-a',title:titles[0]!,firstPage:3,lastPage:12,requiresReview:true},

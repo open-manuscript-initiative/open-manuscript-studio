@@ -693,11 +693,10 @@ function PublicationArtifactForm({
         <div role="status">
           <p>{receipt.unchanged ? platform.unchanged : platform.success}</p>
           {provider === 'ojs' && receipt.galleyId ? (
-            <p>OJS galley: {receipt.galleyId}</p>
+            <p>{tCatalog("/interface/uiLabels/publicationArtifactPanel.ojs-galley-ffee6e3")} {receipt.galleyId}</p>
           ) : null}
           {provider === 'omp' && receipt.publicationFormatId ? (
-            <p>
-              OMP Publication Format: {receipt.publicationFormatId} · proof:{' '}
+            <p>{tCatalog("/interface/uiLabels/publicationArtifactPanel.omp-publication-format-a4bd230")} {receipt.publicationFormatId} {tCatalog("/interface/uiLabels/publicationArtifactPanel.proof-d1572d6")}{' '}
               {receipt.submissionFileId}
             </p>
           ) : null}

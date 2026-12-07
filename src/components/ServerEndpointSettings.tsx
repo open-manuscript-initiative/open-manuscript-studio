@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 
 import { useTranslation } from '../i18n';
@@ -16,6 +17,9 @@ import {
 import './ServerEndpointSettings.css';
 
 function copy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'serverEndpointSettingsCopy');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       title: 'Studio-szerver', summary: 'Studio-szerver kiválasztása', current: 'Jelenlegi szerver',

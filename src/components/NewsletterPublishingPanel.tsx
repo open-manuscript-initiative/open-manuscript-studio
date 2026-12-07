@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Globe2, Send } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -530,6 +531,9 @@ function failMissingEditorialDecision(): never {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'newsletterPublishingPanel');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       title: 'Hírlevél / webes közzététel',

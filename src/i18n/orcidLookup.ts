@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -54,6 +55,9 @@ const COPY: Record<CoreLocale, OrcidLookupCopy> = {
 };
 
 export function getOrcidLookupCopy(locale: SupportedLocale): OrcidLookupCopy {
+  const localized = getCatalogSurface(locale, 'modules', 'orcidLookup');
+  if (localized) return localized;
+
   const current = COPY[locale as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(locale, 'orcidLookup', current, COPY.en);
 }

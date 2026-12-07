@@ -18,7 +18,7 @@ import {
   saveUiLocale,
 } from './storage';
 import { getStudioLocaleDirection } from './platformLocales';
-import { translate, type AppTranslationKey } from './translate';
+import { translate, translateCatalog, type AppTranslationKey } from './translate';
 import type { SupportedLocale } from './types';
 
 export interface I18nContextValue {
@@ -42,7 +42,7 @@ export function I18nProvider({ children }: PropsWithChildren) {
   const [locale, setLocaleState] = useState<SupportedLocale>(
     () => resolveInitialUiLocale(),
   );
-  const [, setTranslationRevision] = useState(0);
+  const [translationRevision, setTranslationRevision] = useState(0);
   const localeRequestId = useRef(0);
 
   const setLocale = useCallback((nextLocale: SupportedLocale) => {
@@ -106,9 +106,10 @@ export function I18nProvider({ children }: PropsWithChildren) {
   );
 
   useEffect(() => {
+    document.title = translateCatalog(locale, '/interface/pageTitle');
     document.documentElement.lang = locale;
     document.documentElement.dir = getStudioLocaleDirection(locale);
-  }, [locale]);
+  }, [locale, translationRevision]);
 
   useEffect(() => {
     if (isTranslationDictionaryLoaded(locale)) {

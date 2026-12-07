@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { PublicationPointInput } from './PublicationPointInput';
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { getPublicationCoverSheet, isPublicationCoverSheet } from '../model/publicationCoverSheet';
@@ -206,7 +207,7 @@ export function PublicationMatterFrameEditor({ page, widthMm, heightMm, imageUrl
           <option value="fit">{pageCopy.fitPage}</option>
           {[50, 75, 100, 125, 150, 200].map(value => <option key={value} value={value}>{value}%</option>)}
         </select></label>
-        <label className="omi-matter-preview-toggle"><input type="checkbox" checked={showResolved} onChange={event => setShowResolved(event.target.checked)} />{locale === 'hu' ? 'Adatmezők előnézete' : locale === 'de' ? 'Datenfeldvorschau' : 'Preview metadata fields'}</label>
+        <label className="omi-matter-preview-toggle"><input type="checkbox" checked={showResolved} onChange={event => setShowResolved(event.target.checked)} />{translateCatalog(locale, "/interface/uiLabels/publicationMatterFrameEditor.preview-metadata-fields-f0d0276")}</label>
       </div>
       <div ref={setToolbarHost} className="omi-matter-format-toolbar" />
       <div ref={stage} className="omi-matter-canvas-stage" tabIndex={0} role="region" aria-label={labels.title}>

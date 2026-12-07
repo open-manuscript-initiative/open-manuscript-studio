@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES as primaryLocales } from '../src/i18n/catalogLocales.ts';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { flattenStrings, parsePo } from '../scripts/po-utils.mjs';
 import { loadTranslationOverlay, resolveReviewedTranslation } from '../scripts/translation-overlays.mjs';
 
 const repositoryRoot = process.cwd();
-const primaryLocales = ['en', 'de', 'hu', 'nl', 'pl', 'cs', 'da', 'el'];
+
 
 async function readCatalog(locale) {
   const source = await readFile(
@@ -15,6 +16,11 @@ async function readCatalog(locale) {
     'utf8',
   );
   return parsePo(source);
+}
+
+// Keep template fields and publication shortcodes executable in every language.
+function translationTokens(text) {
+  return (text.match(/\{\{?\w+\}?\}|\[omi:[\w:-]+\]/g) ?? []).sort();
 }
 
 function readPointerValue(dictionary, pointer) {
@@ -71,6 +77,11 @@ test('primary PO catalogs are complete and drive the runtime dictionaries', asyn
         current: entry.translation,
         overlay,
       });
+      assert.deepEqual(
+        translationTokens(resolved.value),
+        translationTokens(sourceEntry.source),
+        `${locale} must preserve placeholders at ${pointer}`,
+      );
       assert.equal(
         readPointerValue(runtime, pointer),
         resolved.value,

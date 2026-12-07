@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   AlignJustify,
   CornerDownLeft,
@@ -65,6 +66,9 @@ export function ProofingColorLegend({
 }
 
 function legendCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'legend');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Színjelölések',
     insertion: 'Beszúrás',

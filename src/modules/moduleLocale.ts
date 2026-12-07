@@ -1,4 +1,6 @@
-export const MODULE_LOCALES = ['en', 'hu', 'de', 'fr', 'it', 'es', 'nl', 'pl', 'cs', 'da', 'el'] as const;
+import { CATALOG_LOCALES } from '../i18n/catalogLocales';
+
+export const MODULE_LOCALES = CATALOG_LOCALES;
 
 export type ModuleLocale = (typeof MODULE_LOCALES)[number];
 
