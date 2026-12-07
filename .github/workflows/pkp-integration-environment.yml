@@ -156,7 +156,7 @@ jobs:
         with:
           repository: ${{ matrix.target.platform == 'ojs' && 'open-manuscript-initiative/omi-ojs-plugin' || 'open-manuscript-initiative/omi-omp-plugin' }}
           # Companion OMP #33: immutable merged source with assignment-result.
-          ref: ${{ matrix.target.platform == 'omp' && 'd86c4895e430ffe6c592c97511b82b10b5e2bd4e' || 'd6edd5d6d15ce607d2ef0768d2ddf3fe5a57e049' }}
+          ref: ${{ matrix.target.platform == 'omp' && 'd86c4895e430ffe6c592c97511b82b10b5e2bd4e' || '12de7657c856da37e0808b1bf93becd8a0cc07be' }}
           path: tests/pkp-integration/runtime/plugin
           persist-credentials: false
 
