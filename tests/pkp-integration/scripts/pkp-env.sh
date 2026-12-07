@@ -413,6 +413,11 @@ case "$ACTION" in
   test)
     require_command node
     cd "$REPOSITORY_DIR"
+    if [[ "$PLATFORM" == "ojs" && ! -s "$RUNTIME_DIR/journal-epub.json" ]]; then
+      EPUBCHECK_JAR="${EPUBCHECK_JAR:-/opt/epubcheck/epubcheck.jar}" PKP_EPUB_FIXTURE="$RUNTIME_DIR/journal-epub.json" \
+        node --test --test-name-pattern='journal EPUB keeps' --experimental-strip-types \
+          --import ./tests/register-ts-extension-loader.mjs tests/ojs-issue-project.test.ts
+    fi
     PKP_BASE_URL="$PKP_PUBLIC_BASE_URL" \
       STUDIO_API_BASE_URL="http://127.0.0.1:$STUDIO_API_HTTP_PORT" \
       PKP_FIXTURE_FILE="$FIXTURE_FILE" \

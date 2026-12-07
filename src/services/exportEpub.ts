@@ -1,4 +1,5 @@
-import { getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata, journalTitles } from '../model/issueStudyCitationMetadata';
+import { journalEpubLabels } from '../i18n/journalEpub';
+import { OJS_ARTICLE_METADATA, getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata, journalTitles } from '../model/issueStudyCitationMetadata';
 import { OJS_ISSUE_ORIGIN, ojsIssueSectionLabels } from '../model/ojsIssuePublication';
 import { listOjsIssueTransferTargets } from '../model/ojsIssueTransferTargets';
 import { validatePrintedIssueRanges, type PrintedPageRange } from '../model/ojsIssuePrintedPages';
@@ -62,13 +63,15 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   let semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'EPUB');
   const profile = resolvePublicationProfile(manuscript);
   const context = buildPublicationRenderingContext(manuscript, profile);
-  const modified = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const revisionDate = new Date(manuscript.updatedAt);
+  const timestamp = Number.isFinite(revisionDate.getTime()) ? revisionDate : new Date();
+  const modified = timestamp.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const language = normalizeLanguage(context.locale);
   const issue = !!manuscript.extensions?.[OJS_ISSUE_ORIGIN];
   const targets = issue ? listOjsIssueTransferTargets(manuscript) : [];
   if (options.reviewedRanges) validatePrintedIssueRanges(targets, options.reviewedRanges);
   const study = getIssueStudyCitationMetadata(manuscript);
-  const imported = manuscript.extensions?.['org.openmanuscript.ojs.article-metadata'] as { titles?: unknown; doi?: string } | undefined;
+  const imported = manuscript.extensions?.[OJS_ARTICLE_METADATA] as { titles?: unknown; doi?: string } | undefined;
   const titles = journalTitles(study?.titles ?? imported?.titles);
   const printPages: { id: string; label: string }[] = [];
   const identifier = `urn:uuid:${manuscript.id}`;
@@ -127,7 +130,10 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
           element.removeAttribute(attribute.name);
       }
       if (element.localName === 'a' && element.getAttribute('role') === 'doc-noteref') element.setAttribute('epub:type', 'noteref');
-      if (element.localName === 'li' && element.getAttribute('role') === 'doc-endnote') element.setAttribute('epub:type', 'endnote');
+      if (element.localName === 'li' && element.getAttribute('role') === 'doc-endnote') {
+        element.setAttribute('epub:type', 'endnote');
+        element.removeAttribute('role'); // Retain list-item semantics inside the doc-endnotes section.
+      }
       if (element.localName === 'img') {
         const data = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(element.getAttribute('src') ?? '');
         if (!data || data[2]!.length > 16 * 1024 * 1024) {
@@ -252,19 +258,15 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     front.xhtml = front.xhtml.replace(/<body(?:\s[^>]*)?>/, tag => tag + '<figure class="epub-cover"><img src="' + href + '" alt="' + escapeXml(cover.alt) + '"/></figure>');
     if (!front.xhtml.includes('src="' + href + '"')) throw new Error('Cannot insert EPUB cover into front matter.');
   }
-  const groups = issue ? ojsIssueSectionLabels(manuscript, language) : new Map();
+  const groups = ojsIssueSectionLabels(manuscript, language);
   const toc = (sections: typeof context.sections): string => '<ol>' + sections.map(section => {
     const id = sharedProjection ? htmlIdentifier(section.id) : section.id;
+    const group = groups.get(section.id);
     if (options.splitVolume && targetDocuments.size && !targetDocuments.has('sec-' + id)) throw new Error('Missing EPUB navigation target.');
     return '<li><a href="' + escapeXml(targetDocuments.get('sec-' + id) ?? 'article.xhtml') + '#sec-' + escapeXml(id) + '">' +
-      escapeXml((groups.get(section.id)?.label ? groups.get(section.id).label + ' — ' : '') + (section.title || 'Section')) + '</a>' + (section.children.length ? toc(section.children) : '') + '</li>';
+      escapeXml((group ? group.label + ' — ' : '') + (section.title || 'Section')) + '</a>' + (section.children.length ? toc(section.children) : '') + '</li>';
   }).join('') + '</ol>';
-  const navigationLabels: Record<string, [string, string]> = {
-    hu: ['Tartalom', 'Nyomtatott oldalak'], en: ['Contents', 'Print pages'], de: ['Inhalt', 'Druckseiten'],
-    fr: ['Sommaire', 'Pages imprimées'], es: ['Contenido', 'Páginas impresas'], it: ['Indice', 'Pagine stampate'],
-    nl: ['Inhoud', 'Gedrukte pagina’s'], pl: ['Spis treści', 'Strony drukowane'],
-  };
-  const [navTitle, pageTitle] = navigationLabels[language.split('-')[0]!] ?? navigationLabels.en!;
+  const { contents: navTitle, printPages: pageTitle } = journalEpubLabels(language);
   const pageList = printPages.length ? '<nav epub:type="page-list"><h2>' + pageTitle + '</h2><ol>' +
     printPages.map(page => '<li><a href="' + (targetDocuments.get(page.id) ?? 'article.xhtml') +
       '#' + page.id + '">' + page.label + '</a></li>').join('') + '</ol></nav>' : '';
@@ -312,7 +314,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   if (options.splitVolume && (extraEntries.length > 100 || entries.some(entry => entry.bytes.byteLength > 16 * 1024 * 1024) || entries.reduce((size, entry) => size + entry.bytes.byteLength, 0) > 32 * 1024 * 1024)) {
     throw new Error('Volume EPUB exceeds the bounded publication package limits.');
   }
-  const bytes = createStoreZip(entries);
+  const bytes = createStoreZip(entries, timestamp);
   const copy = bytes.slice();
   return {
     semanticLosses,

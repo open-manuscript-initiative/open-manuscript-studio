@@ -1,3 +1,4 @@
+import { journalEpubLabels } from '../i18n/journalEpub';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -177,7 +178,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
         await saveExportBlob(result.blob, result.fileName);
       } catch (cause) { fail(cause); }
       finally { lock.current = false; setBusy(false); }
-    }}>{locale === 'hu' ? 'Teljes lapszám letöltése' : locale === 'de' ? 'Gesamte Ausgabe herunterladen' : 'Download complete issue'} · EPUB 3 (Preview)</button>
+    }}>{journalEpubLabels(locale).downloadIssue} · EPUB 3 (Preview)</button>
     <fieldset disabled={busy || pageBusy || needsReview}>
       <IssuePdfRangeReviewPanel style={style} active={active && !busy && !pageBusy && !needsReview} onApproved={approvePdf} onBusyChange={value => { pdfLock.current = value; setPdfBusy(value); }} />
     </fieldset>

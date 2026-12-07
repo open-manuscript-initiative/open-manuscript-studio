@@ -123,3 +123,11 @@ payload and the JATS package-local-media boundary.
 
 A real OJS 3.5 Production-stage acceptance run is still required for release
 evidence; mocked route tests do not replace PKP installation testing.
+
+## Optional journal EPUB 3 (Preview)
+
+For a single study, inspect its unpublished OJS Production publication and choose **EPUB 3 (Preview)**. For a planned issue, inspect the issue workspace and select EPUB for each intended article. Review the files, language and file component before confirming. The plugin needs PHP ZipArchive and native publication edit permission. The API checks the exact build digest, validates the bytes through the isolated EPUBCheck worker, then inspects the journal, issue (when assigned), publication version, EPUB capability and workflow token again. A successful transfer leaves the galley unpublished. The other formats can be prepared and transferred independently.
+
+Choose **Download complete issue · EPUB 3** for a single reflowable reading copy, including the cover when configured, title matter, imprint, public editorial board, and articles in manuscript order. The EPUB includes the available journal identifiers and language variants. Each article retains its own DOI and reader links. Approving the current printed ranges adds a page-list entry at each verified article start. Intermediate print pages require a finer-grained verified mapping and are omitted. Missing images, unresolved note projections and unsupported objects block proof preparation with a diagnostic.
+
+OJS 3.5 has an issue galley entity and an editorial issue-galley grid. The Studio Integration publication-artifact endpoint targets a submission and publication version. The complete issue is delivered as a download. An editor can manage an issue galley through the native OJS interface.

@@ -1,3 +1,4 @@
+import { matchesImportedJournalArticle } from '../model/issueStudyCitationMetadata';
 import { readOmpVolumeOrigin, OMP_VOLUME_ORIGIN, LEGACY_OMP_VOLUME_ORIGIN } from '../model/ompVolumeOrigin';
 import { ompVolumeMetadataTarget } from '../model/ompVolumeMetadataTarget';
 import { assertOmpPublicationTarget, assertOmpPublicationReceipt } from '../model/ompPublicationTarget';
@@ -240,9 +241,13 @@ function PublicationArtifactForm({
   const selectedCapability = target?.formats.find(
     (item) => item.id === format,
   );
+  function supportsEpub(destination?: PublicationArtifactTarget | null) {
+    return provider === 'omp' || (documentKind === 'study' && !!destination?.installationId &&
+      !!destination.contextId && matchesImportedJournalArticle(manuscript, destination) && /^[a-f0-9]{64}$/.test(destination.workflowToken ?? ''));
+  }
   const formatAllowed =
     selectedCapability?.available === true &&
-    (format !== 'epub' || provider === 'omp' || (documentKind === 'study' && !!target?.installationId && !!target.contextId && !!target.workflowToken)) &&
+    (format !== 'epub' || supportsEpub(target)) &&
     publicationArtifactFormatAvailableForDocument(manuscript, format);
 
   function invalidatePrepared(): void {
@@ -311,7 +316,7 @@ function PublicationArtifactForm({
       const available = result.target.formats.filter(
         (item) =>
           item.available &&
-          (item.id !== 'epub' || provider === 'omp' || (documentKind === 'study' && !!result.target?.installationId && !!result.target.contextId && !!result.target.workflowToken)) &&
+          (item.id !== 'epub' || supportsEpub(result.target)) &&
           publicationArtifactFormatAvailableForDocument(
             manuscript,
             item.id,
@@ -528,7 +533,7 @@ function PublicationArtifactForm({
                 {target.formats.map((item) => {
                   const allowed =
                     item.available &&
-                    (item.id !== 'epub' || provider === 'omp' || (documentKind === 'study' && !!target.installationId && !!target.contextId && !!target.workflowToken)) &&
+                    (item.id !== 'epub' || supportsEpub(target)) &&
                     publicationArtifactFormatAvailableForDocument(
                       manuscript,
                       item.id,

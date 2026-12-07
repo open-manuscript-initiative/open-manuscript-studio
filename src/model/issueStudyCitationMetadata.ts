@@ -2,6 +2,7 @@ import type { OmiManuscriptState } from '../types/omi';
 import { listOjsIssueTransferTargets } from './ojsIssueTransferTargets';
 import { printedPageLabel, type PrintedPageRange } from './ojsIssuePrintedPages';
 
+export const OJS_ARTICLE_METADATA = 'https://openmanuscript.org/extensions/ojs-article-metadata/1';
 export const ISSUE_STUDY_CITATION = 'https://openmanuscript.org/extensions/issue-study-citation/1';
 export interface IssueStudyCitationMetadata {
   version: 1;
@@ -23,6 +24,13 @@ export interface IssueStudyCitationMetadata {
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+export function matchesImportedJournalArticle(source: OmiManuscriptState, target: {
+  installationId?: string; contextId?: number; submissionId: number; publicationId: number;
+}): boolean {
+  const origin = record(source.extensions?.[OJS_ARTICLE_METADATA]);
+  return !origin || (['installationId', 'contextId', 'submissionId', 'publicationId'] as const)
+    .every(key => origin[key] === undefined || String(target[key]) === origin[key]);
 }
 function scalar(value: unknown): string | undefined {
   const text = typeof value === 'string' ? value.trim() : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';

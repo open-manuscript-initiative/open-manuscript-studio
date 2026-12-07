@@ -1,4 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   expect,
@@ -108,37 +112,55 @@ test('Studio API and the installed PKP context are healthy', async ({ page, requ
   });
 });
 
+test('journal reader follows printed-page and reciprocal scholarly note links', async ({ page }) => {
+  test.skip(platform !== 'ojs', 'Journal reader fixture');
+  const dir = mkdtempSync(join(tmpdir(), 'omi-journal-reader-'));
+  try {
+    execFileSync('unzip', ['-q', fileURLToPath(new URL('../runtime/journal-epub.json.epub', import.meta.url)), '-d', dir]);
+    await page.goto(pathToFileURL(join(dir, 'EPUB/nav.xhtml')).href);
+    await expect(page.getByRole('heading', { name: 'Tartalom' })).toBeVisible();
+    await page.getByRole('link', { name: '21', exact: true }).click();
+    await expect(page.locator('[role="doc-pagebreak"]')).toHaveAttribute('aria-label', '21');
+    await expect(page.getByText('Deutsche Zusammenfassung')).toHaveAttribute('xml:lang', 'de');
+    const reference = page.locator('[role="doc-noteref"]').first();
+    await reference.click();
+    await expect(page.locator(':target')).toContainText('Scholarly reader note');
+    await page.locator(':target a[href*="#noteref-"]').click();
+    await expect(page.locator(':target')).toHaveAttribute('role', 'doc-noteref');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('OJS accepts a checked EPUB article in its planned issue, rejects changed targets and reuses the galley on retry', async ({ page }) => {
   test.skip(platform !== 'ojs', 'Journal article acceptance');
   const artifact = JSON.parse(readFileSync(new URL('../runtime/journal-epub.json', import.meta.url), 'utf8'));
   expect(fixture.epubTarget).toBeTruthy();
   await loginToPkp(page, fixture.users.editor);
   await page.goto(contextBaseUrl + '/submissions');
-  const csrf = await page.evaluate(() => (window as unknown as { pkp: { currentUser: { csrfToken: string } } }).pkp.currentUser.csrfToken);
-  const post = (data: Record<string, unknown>) => page.request.post(contextBaseUrl + '/api/v1/omi-integration/publication-artifact', {
-    headers: { 'X-Csrf-Token': csrf }, data,
-  });
+  const post = (body: Record<string, unknown>, expectedStatus = 200) =>
+    page.evaluate(async ({ url, body }) => {
+      const csrf = (window as unknown as { pkp: { currentUser: { csrfToken: string } } }).pkp.currentUser.csrfToken;
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json',
+        Accept: 'application/json', 'X-Csrf-Token': csrf }, body: JSON.stringify(body) });
+      return { status: response.status, text: await response.text() };
+    }, { url: contextBaseUrl + '/api/v1/omi-integration/publication-artifact', body }).then(result => {
+      expect(result.status, result.text).toBe(expectedStatus);
+      return JSON.parse(result.text);
+    });
   const bound = { ...fixture.epubTarget!, manuscriptId: artifact.manuscriptId, expectedInstallationId: fixture.installationId };
-  const inspect = await post({ ...bound, action: 'inspect' });
-  await expectApiStatus(inspect, 200);
-  const target = await inspect.json();
+  const target = await post({ ...bound, action: 'inspect' });
   expect(target).toMatchObject({ contextId: Number(fixture.context.id), issueId: bound.expectedIssueId, published: false });
   expect(target.formats).toContainEqual(expect.objectContaining({ id: 'epub', available: true, mediaType: 'application/epub+zip' }));
   const proof = { ...artifact, ...bound, action: 'transfer', expectedWorkflowToken: target.workflowToken,
     confirmed: true, genreId: target.genres[0].id, locale: target.locales[0] };
-  await expectApiStatus(await post({ ...proof, expectedInstallationId: 'other-journal' }), 422);
-  await expectApiStatus(await post({ ...proof, expectedWorkflowToken: '0'.repeat(64) }), 409);
-  await expectApiStatus(await post({ ...proof, publicationId: bound.publicationId + 1000 }), 409);
-  const transferred = await post(proof);
-  await expectApiStatus(transferred, 200);
-  const receipt = await transferred.json();
+  await post({ ...proof, expectedInstallationId: 'other-journal' }, 422);
+  await post({ ...proof, expectedWorkflowToken: '0'.repeat(64) }, 409);
+  await post({ ...proof, publicationId: bound.publicationId + 1000 }, 409);
+  const receipt = await post(proof);
   expect(receipt).toMatchObject({ published: false, provenanceVerified: true, unchanged: false, format: 'epub',
     publicationId: bound.publicationId, issueId: bound.expectedIssueId, sha256: artifact.build.output.digest.value });
   const fresh = await post({ ...bound, action: 'inspect' });
-  await expectApiStatus(fresh, 200);
-  const retry = await post({ ...proof, expectedWorkflowToken: (await fresh.json()).workflowToken });
-  await expectApiStatus(retry, 200);
-  expect(await retry.json()).toMatchObject({ unchanged: true, published: false, galleyId: receipt.galleyId, submissionFileId: receipt.submissionFileId });
+  const retry = await post({ ...proof, expectedWorkflowToken: fresh.workflowToken });
+  expect(retry).toMatchObject({ unchanged: true, published: false, galleyId: receipt.galleyId, submissionFileId: receipt.submissionFileId });
 });
 
 test('editor and author launches enforce their signed role boundaries', async ({ page, request }) => {

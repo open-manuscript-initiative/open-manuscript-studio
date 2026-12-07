@@ -308,12 +308,14 @@ test('large planned issue preserves article ordering, separate identities and on
 test('journal EPUB keeps article identities, language variants and verified print starts in the reader spine', async () => {
   const { buildEpubPublicationExport } = await import('../src/services/exportEpub.ts');
   const { preparePublicationArtifact } = await import('../src/services/publicationArtifact.ts');
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { writeFileSync } = await import('node:fs');
+  const { OdtZip } = await import('../src/services/odtZip.ts');
+  const { checkScholarlyEpub } = await import('./checkScholarlyEpub.ts');
   const input = fixture();
   const first = input.sections[0]!.articles[0]!;
+  first.sourceDocument = { kind: 'docx', fileExternalId: '7',
+    paragraphs: [{ text: 'Article with a footnote', inline: [{ kind: 'text', text: 'Article with a footnote' }, { kind: 'footnoteReference', footnoteId: '1' }] }],
+    footnotes: [{ id: '1', text: 'Scholarly reader note' }] };
   first.submission = { ...first.submission, publicationExternalId: first.publicationExternalId,
     citationMetadata: { doi: '10.1234/first' }, title: { hu: 'Első tanulmány', en: 'First study' },
     abstract: { hu: 'Összefoglaló', de: 'Deutsche Zusammenfassung' } };
@@ -324,41 +326,28 @@ test('journal EPUB keeps article identities, language variants and verified prin
   const whole = await buildEpubPublicationExport(issue, issue.id, ranges);
   const study = projectIssueStudyForExport(issue, roots[0]!.id, { reviewedPrintedPages: ranges[0] });
   const article = await preparePublicationArtifact(study, 'epub');
-  const dir = mkdtempSync(join(tmpdir(), 'omi-journal-epub-'));
-  try {
-    const file = (name: string, bytes: Uint8Array) => {
-      const path = join(dir, name + '.epub');
-      writeFileSync(path, bytes);
-      return path;
-    };
-    const issueFile = file('issue', whole.bytes);
-    const articleFile = file('article', article.bytes);
-    const xml = (path: string, entry: string) => execFileSync('unzip', ['-p', path, 'EPUB/' + entry], { encoding: 'utf8' });
-    const issueOpf = xml(issueFile, 'package.opf'), articleOpf = xml(articleFile, 'package.opf');
-    assert.doesNotMatch(issueOpf, /10\.1234\/first/);
-    assert.match(issueOpf, /ISSN \(print\) 1234-5679/);
-    assert.match(issueOpf, /ISSN \(online\) 2049-3630/);
-    assert.match(articleOpf, /https:\/\/doi.org\/10.1234\/first/);
-    assert.match(articleOpf, /xml:lang="en">First study/);
-    assert.match(articleOpf, /xml:lang="de">Deutsche Zusammenfassung/);
-    assert.match(xml(issueFile, 'article.xhtml'), /Editorial Person/);
-    assert.match(xml(issueFile, 'chapter-1.xhtml'), /10\.1234\/first/);
-    assert.doesNotMatch(xml(issueFile, 'chapter-2.xhtml'), /10\.1234\/first/);
-    assert.match(xml(issueFile, 'nav.xhtml'), /chapter-1.xhtml#printed-page-21/);
-    assert.match(xml(articleFile, 'article.xhtml'), /role="doc-pagebreak"/);
-    const withoutPages = await buildEpubPublicationExport(issue);
-    assert.doesNotMatch(xml(file('unpaginated', withoutPages.bytes), 'nav.xhtml'), /page-list/);
-    if (process.env.EPUBCHECK_JAR) {
-      for (const path of [issueFile, articleFile]) execFileSync('java', ['-jar', process.env.EPUBCHECK_JAR, '--failonwarnings', path]);
-      const invalid = Uint8Array.from(article.bytes);
-      const offset = Buffer.from(invalid).indexOf('application/epub+zip');
-      invalid[offset] = 0x7a;
-      const rejected = spawnSync('java', ['-jar', process.env.EPUBCHECK_JAR, '--failonwarnings', file('invalid', invalid)]);
-      assert.equal(rejected.status, 1);
-    }
-    if (process.env.PKP_EPUB_FIXTURE) writeFileSync(process.env.PKP_EPUB_FIXTURE, JSON.stringify({
+  const xml = (book: Uint8Array, name: string) => new OdtZip(new Uint8Array(book).buffer).text('EPUB/' + name);
+  const issueOpf = await xml(whole.bytes, 'package.opf'), articleOpf = await xml(article.bytes, 'package.opf');
+  assert.doesNotMatch(issueOpf, /10\.1234\/first/);
+  assert.match(issueOpf, /ISSN \(print\) 1234-5679/);
+  assert.match(issueOpf, /ISSN \(online\) 2049-3630/);
+  assert.match(articleOpf, /https:\/\/doi.org\/10.1234\/first/);
+  assert.match(articleOpf, /xml:lang="en">First study/);
+  assert.match(articleOpf, /xml:lang="de">Deutsche Zusammenfassung/);
+  assert.match(await xml(whole.bytes, 'article.xhtml'), /Editorial Person/);
+  assert.match(await xml(whole.bytes, 'chapter-1.xhtml'), /10\.1234\/first/);
+  assert.doesNotMatch(await xml(whole.bytes, 'chapter-2.xhtml'), /10\.1234\/first/);
+  assert.match(await xml(whole.bytes, 'nav.xhtml'), /chapter-1.xhtml#printed-page-21/);
+  assert.match(await xml(article.bytes, 'article.xhtml'), /role="doc-pagebreak"/);
+  const withoutPages = await buildEpubPublicationExport(issue);
+  assert.doesNotMatch(await xml(withoutPages.bytes, 'nav.xhtml'), /page-list/);
+  checkScholarlyEpub(article.bytes);
+  checkScholarlyEpub(whole.bytes);
+  if (process.env.PKP_EPUB_FIXTURE) {
+    writeFileSync(process.env.PKP_EPUB_FIXTURE + '.epub', whole.bytes);
+    writeFileSync(process.env.PKP_EPUB_FIXTURE, JSON.stringify({
       manuscriptId: study.id, format: article.format, mediaType: article.mediaType, fileName: article.fileName,
       build: article.build, artifactBase64: article.artifactBase64,
     }));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });
