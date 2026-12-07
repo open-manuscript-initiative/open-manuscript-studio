@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
-import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 
 import {
   classifyProofingTextChange,
@@ -40,6 +40,29 @@ const emptyPayload = (): OmiProofingMarksPayload => ({
 });
 
 const key = new PluginKey<OmiProofingMarksPayload>('omiProofingMarks');
+
+/** Layout and checkpoint projections can recreate equal arrays. Do not emit a
+ * transaction for unchanged decorations: transaction listeners also update
+ * React history/formatting controls during the effect that publishes them. */
+export function updateProofingMarks(
+  view: Pick<EditorView, 'state' | 'dispatch'>,
+  payload: OmiProofingMarksPayload,
+): boolean {
+  const previous = key.getState(view.state);
+  if (!previous || (
+    equalItems(previous.changes, payload.changes)
+    && equalItems(previous.comments, payload.comments)
+    && equalItems(previous.corrections, payload.corrections)
+    && equalItems(previous.pageFlowBreaks, payload.pageFlowBreaks)
+  )) return false;
+  view.dispatch(view.state.tr.setMeta(PROOFING_MARKS_META, payload));
+  return true;
+}
+
+function equalItems<T>(previous: readonly T[], next: readonly T[]): boolean {
+  return previous === next || (previous.length === next.length
+    && (previous.length === 0 || JSON.stringify(previous) === JSON.stringify(next)));
+}
 
 /** Visualizes portable review metadata without inserting it into editor text. */
 export const OmiProofingMarksExtension = Extension.create({

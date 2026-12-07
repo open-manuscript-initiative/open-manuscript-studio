@@ -63,8 +63,15 @@ test('inactive author view coalesces publication edits, preserves selection/hist
     let start = 0;
     editor.state.doc.forEach((node, offset) => { if (node.attrs.omiBlockId === 'source-90') start = offset + 1; });
     editor.commands.setTextSelection({ from: start, to: start + 9 });
-    const state = { editor, element, changed: 0, replacements: 0, useStudioStore, serializeOmiJson, parseOmiJson };
+    const state = { editor, element, changed: 0, replacements: 0, duplicateProofingUpdates: 0,
+      lastProofingPayload: undefined as string | undefined, useStudioStore, serializeOmiJson, parseOmiJson };
     editor.on('transaction', ({ transaction }) => {
+      const payload = transaction.getMeta('omiProofingMarks:set');
+      if (payload) {
+        const serialized = JSON.stringify(payload);
+        if (serialized === state.lastProofingPayload) state.duplicateProofingUpdates++;
+        state.lastProofingPayload = serialized;
+      }
       if (!transaction.docChanged) return;
       state.changed++;
       if (transaction.steps.some(step => 'from' in step && step.from === 0 && 'to' in step && typeof step.to === 'number' && step.to > 1000)) state.replacements++;
@@ -77,9 +84,23 @@ test('inactive author view coalesces publication edits, preserves selection/hist
   expect(await saved.evaluate(value => value.editor.isEditable)).toBe(false);
   const target = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="source-0"]');
   await target.click();
+  const publication = await target.evaluateHandle(element => {
+    const editor = (element.parentElement as HTMLElement & { editor: Editor }).editor;
+    const state = { duplicateProofingUpdates: 0, lastPayload: undefined as string | undefined };
+    editor.on('transaction', ({ transaction }) => {
+      const payload = transaction.getMeta('omiProofingMarks:set');
+      if (!payload) return;
+      const serialized = JSON.stringify(payload);
+      if (serialized === state.lastPayload) state.duplicateProofingUpdates++;
+      state.lastPayload = serialized;
+    });
+    return state;
+  });
   await page.keyboard.press('End');
   await page.keyboard.type(' EDITED' + 'x'.repeat(30), { delay: 20 });
   await expect(target).toContainText('EDITED');
+  expect(await publication.evaluate(state => state.duplicateProofingUpdates)).toBe(0);
+  await publication.dispose();
   expect(await saved.evaluate(value => ({ changed: value.changed, replacements: value.replacements }))).toEqual({ changed: 0, replacements: 0 });
   await page.keyboard.press('Control+z');
   await expect(target).not.toContainText('EDITED');
@@ -105,6 +126,7 @@ test('inactive author view coalesces publication edits, preserves selection/hist
   await saved.evaluate(value => { value.editor.commands.undo(); });
   await expect(author.locator('[data-block-id="source-90"]')).toContainText('Paragraph 90');
   await expect(author.locator('[data-block-id="source-0"]')).toContainText('EDITED');
+  expect(await saved.evaluate(state => state.duplicateProofingUpdates)).toBe(0);
   expect(runtimeErrors).toEqual([]);
   await saved.dispose();
 });

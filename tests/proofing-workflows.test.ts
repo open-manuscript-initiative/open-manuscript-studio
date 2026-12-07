@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { Schema } from '@tiptap/pm/model';
+import { EditorState } from '@tiptap/pm/state';
+import { history, undoDepth } from '@tiptap/pm/history';
+import {
+  OmiProofingMarksExtension,
+  updateProofingMarks,
+  type OmiProofingMarksPayload,
+} from '../src/editor/extensions/OmiProofingMarksExtension';
 
 import { paginatePublicationBlocks } from '../src/components/publicationPageLayout.ts';
 import {
@@ -17,6 +25,41 @@ import {
   restoreProofingChange,
   storedContentText,
 } from '../src/model/proofing.ts';
+
+test('proofing projections publish changed marks once and preserve content, selection and history', () => {
+  const schema = new Schema({ nodes: {
+    doc: { content: 'paragraph+' }, paragraph: { content: 'text*' }, text: {},
+  } });
+  // This extension's plugin factory is independent of the Tiptap editor/DOM.
+  const plugins = OmiProofingMarksExtension.config.addProseMirrorPlugins!.call({} as never);
+  let state = EditorState.create({ schema, plugins: [history(), ...plugins] });
+  state = state.apply(state.tr.insertText('Original text', 1));
+  const original = state;
+  let transactions = 0;
+  const view = { get state() { return state; }, dispatch(transaction: typeof state.tr) {
+    transactions++;
+    state = state.apply(transaction);
+  } };
+  const empty: OmiProofingMarksPayload = { changes: [], comments: [], corrections: [], pageFlowBreaks: [] };
+  assert.equal(updateProofingMarks(view, empty), false);
+  const projected = { ...empty, pageFlowBreaks: [{ targetBlockId: 'body', textOffset: 4, height: 24 }] };
+  assert.equal(updateProofingMarks(view, projected), true);
+  for (let render = 0; render < 100; render++) {
+    assert.equal(updateProofingMarks(view, structuredClone(projected)), false);
+  }
+  assert.equal(transactions, 1);
+  assert.deepEqual(plugins[0]!.getState(state), projected);
+  const moved = { ...projected, pageFlowBreaks: [{ ...projected.pageFlowBreaks[0]!, textOffset: 6 }] };
+  assert.equal(updateProofingMarks(view, moved), true);
+  assert.deepEqual(plugins[0]!.getState(state), moved);
+  assert.equal(updateProofingMarks(view, empty), true);
+  assert.equal(updateProofingMarks(view, structuredClone(empty)), false);
+  assert.equal(transactions, 3);
+  assert.deepEqual(plugins[0]!.getState(state), empty);
+  assert.equal(state.doc, original.doc);
+  assert.equal(state.selection, original.selection);
+  assert.equal(undoDepth(state), undoDepth(original));
+});
 
 const blockEditorSource = readFileSync(
   new URL('../src/components/BlockEditor.tsx', import.meta.url),
