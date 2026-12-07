@@ -51,6 +51,13 @@ const ticketService = {
 };
 mock.module(new URL('../server/dist/services/collaborationInvitationService.js', import.meta.url).href, { namedExports: service });
 mock.module(new URL('../server/dist/services/collaborationTicketService.js', import.meta.url).href, { namedExports: ticketService });
+mock.module(new URL('../server/dist/collaboration/publicationProvisioning.js', import.meta.url).href, { namedExports: {
+  provisionPublicationBaseline: async () => { throw new Error('Unexpected layout initialization'); },
+} });
+mock.module(new URL('../server/dist/services/publicationLayoutService.js', import.meta.url).href, { namedExports: {
+  accessPublicationLayout: async () => { throw new Error('Unexpected layout access'); },
+  publicationLayoutIsCurrent: async () => false,
+} });
 mock.module(new URL('../server/dist/services/publicationAuthorityService.js', import.meta.url).href, { namedExports: {
   readPublicationAuthority: async (userId, documentId) => {
     calls.push({ action: 'publication-authority', userId, documentId });

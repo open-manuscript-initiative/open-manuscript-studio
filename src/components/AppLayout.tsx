@@ -88,6 +88,7 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
       documentScopeKey: scopeKey, documentIdentity, localPublicationAvailable,
+      sharedLayoutVisible: Boolean(user && hasOpenDocument && !mobilePresentation && !previewOnly && isWorkflowTaskVisible(role.role, 'publication-editor')),
       publicationActive, publicationAvailable, publicationReader: surface === 'reader', closePublication,
       openPublication: () => { if (publicationAvailable && !menuOpen) setPublicationKey(scopeKey); },
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),

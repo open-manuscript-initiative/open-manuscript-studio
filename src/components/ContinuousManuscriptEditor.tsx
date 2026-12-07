@@ -51,6 +51,7 @@ import { getDocumentStructureProfile } from '../model/documentProfile';
 import { encodeInitialCollaborationState } from '../editor/collaborationDocument';
 import { collaborationTransportMessage, type CollaborationTransportPhase } from '../editor/collaborationTransportFeedback';
 import { registerCollaborativeAuthoring, registerExplicitAcceptanceOwner } from '../editor/publicationEditorActivity';
+import { SharedPublicationLayout } from './SharedPublicationLayout';
 import { CollaborationChat } from './CollaborationChat';
 import {
   createCollaborationDocument,
@@ -90,6 +91,7 @@ interface CollaborationSession {
 
 interface StudyEditorProps {
   suspended?: boolean;
+  parked?: boolean;
   study: ManuscriptStudy;
   sectionNumbers: ReadonlyMap<string, string>;
   manuscriptLanguage: string;
@@ -123,6 +125,7 @@ function StudyEditor({
   collaboration,
   collaborationPending = false,
   suspended = false,
+  parked = false,
 }: StudyEditorProps) {
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const documentBlockId = documentWide ? `omi-study-document-${manuscriptId}` : `omi-study-${study.rootSectionId}`;
@@ -130,7 +133,7 @@ function StudyEditor({
   const projection = !collaboration && (documentWide || shareStudySurface)
     ? shared.projections.get(documentBlockId)?.configuration ?? null : null;
   // A live Yjs editor remains a canonical synchronization bridge while hidden.
-  const suspendUpdates = suspended && !collaboration && !projection;
+  const suspendUpdates = parked || (suspended && !collaboration && !projection);
   const localProjectionRef = useRef<{
     sections: ReadonlyArray<ManuscriptStudy['sections'][number]>;
     content: string;
@@ -222,6 +225,7 @@ function StudyEditor({
       ) : null}
       <BlockEditor
         key={collaboration ? `collaboration:${collaboration.document.guid}` : `local:${manuscriptId}`}
+        parkSharedSurface={parked}
         shareDocumentSurface={(documentWide || shareStudySurface) && !collaboration && !collaborationPending}
         sharedStudyRootSectionId={documentWide ? undefined : study.rootSectionId}
         blockId={documentBlockId}
@@ -258,7 +262,7 @@ function ProgressiveStudyEditor({
   const studyRef = useRef(study);
   const [mounted, setMounted] = useState(!defer || selected);
   const activatedRef = useRef(!defer || selected);
-  if (!defer || selected || mounted) activatedRef.current = true;
+  if (!editorProps.parked && (!defer || selected || mounted)) activatedRef.current = true;
   const active = activatedRef.current;
   const placeholderHeight = useMemo(
     () => estimateDeferredStudyHeight(study),
@@ -267,7 +271,7 @@ function ProgressiveStudyEditor({
   studyRef.current = study;
 
   useEffect(() => {
-    if (active) return;
+    if (active || editorProps.parked) return;
     return registerDeferredBlockEditorActivator((blockId) => {
       const containsBlock = studyRef.current.sections.some((section) =>
         section.blocks.some((block) => block.id === blockId),
@@ -276,10 +280,10 @@ function ProgressiveStudyEditor({
       setMounted(true);
       return true;
     });
-  }, [active]);
+  }, [active, editorProps.parked]);
 
   useEffect(() => {
-    if (active) return;
+    if (active || editorProps.parked) return;
     const host = hostRef.current;
     if (!host || typeof IntersectionObserver === 'undefined') {
       setMounted(true);
@@ -296,11 +300,11 @@ function ProgressiveStudyEditor({
     );
     observer.observe(host);
     return () => observer.disconnect();
-  }, [active]);
+  }, [active, editorProps.parked]);
 
   useEffect(() => {
     if (active) announceRenderedManuscriptChange();
-  }, [active]);
+  }, [active, editorProps.parked]);
 
   if (active) {
     return (
@@ -405,7 +409,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [collaborationEnabled, setCollaborationEnabled] = useState(false);
   const [collaborationCapability, setCollaborationCapability] = useState<'pending' | 'enabled' | 'disabled' | 'unknown'>('pending');
   const [collaborationRefresh, setCollaborationRefresh] = useState(0);
-  const collaborationTabId = useContext(AuthoringWorkspaceContext)?.documentIdentity.tabId ?? '';
+  const workspace = useContext(AuthoringWorkspaceContext);
+  const collaborationTabId = workspace?.documentIdentity.tabId ?? '';
   const activeCollaborationScope = useRef('');
   const collaborationScope = JSON.stringify([currentUser?.id ?? null, collaborationTabId, manuscript.id, collaborationRefresh]);
   useLayoutEffect(() => {
@@ -428,6 +433,16 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     [explicitMutationLock, manuscript.id]);
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
+  const [volumeEditing, setVolumeEditing] = useState<{ scope: string; active: boolean } | null>(null);
+  const allowWholeVolume = structure.kind === 'volume' && studies.length > 1 && workspace?.publicationAvailable
+    && !workspace.publicationReader && !collaborativeOwner && !explicitMutationLock;
+  useEffect(() => {
+    if (!allowWholeVolume || volumeEditing?.scope !== collaborationScope) setVolumeEditing(null);
+  }, [allowWholeVolume, collaborationScope, volumeEditing?.scope]);
+  const volumeOpened = allowWholeVolume && volumeEditing?.scope === collaborationScope;
+  const wholeVolume = Boolean(volumeOpened && volumeEditing?.active);
+  const volumeLabel = locale === 'hu' ? 'Tanulmányokon átívelő szerkesztés'
+    : locale === 'de' ? 'Beitragsübergreifend bearbeiten' : 'Edit across contributions';
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [transportFeedback, setTransportFeedback] = useState<{ scope: string; phase: CollaborationTransportPhase } | null>(null);
   const transportPhase = transportFeedback?.scope === collaborationScope ? transportFeedback.phase : null;
@@ -759,6 +774,11 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
           <CollaborationChat documentId={manuscript.id} locale={locale} />
         </details>
       ) : null}
+      {workspace?.sharedLayoutVisible && !suspended && collaborationSession?.editable && transportPhase === 'synchronized'
+        && collaborationAccess?.members.some(m => m.userId === currentUser?.id && (m.role === 'OWNER' || m.role === 'EDITOR')) ? (
+        <SharedPublicationLayout key={collaborationScope} documentId={manuscript.id} locale={locale}
+          owner={collaborationAccess.members.some(m => m.userId === currentUser?.id && m.role === 'OWNER')} />
+      ) : null}
       {transportPhase && collaborationProbe?.scope === collaborationScope && collaborationProbe.kind !== 'local' && !suspended ? (
         <p className="omi-collaboration-status" role="status" aria-live="polite" data-collaboration-transport-phase={transportPhase}>
           {collaborationTransportMessage(transportPhase, locale)}
@@ -804,6 +824,21 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       {collaborationStatus && !invitationEmail ? (
         <p className="omi-collaboration-status" role="status" aria-live="polite">{collaborationStatus}</p>
       ) : null}
+      {allowWholeVolume && !suspended ? (
+        <button type="button" className="omi-add-study" aria-pressed={wholeVolume}
+          onClick={() => setVolumeEditing({ scope: collaborationScope, active: !wholeVolume })}>
+          {volumeLabel}
+        </button>
+      ) : null}
+      {volumeOpened && studies[0] ? (
+        <div hidden={!wholeVolume} inert={!wholeVolume} data-whole-volume-editor="true">
+          <StudyEditor key={collaborationScope} documentWide parked={!wholeVolume} suspended={suspended}
+            study={{ rootSectionId: studies[0].rootSectionId, sections: manuscript.sections }}
+            manuscriptLanguage={manuscript.locale} sectionNumbers={sectionNumbers}
+            ariaLabel={volumeLabel} contributorTitle={copy.contributorTitle} contributorDescription={copy.contributorDescription}/>
+        </div>
+      ) : null}
+      <div hidden={wholeVolume} inert={wholeVolume} style={wholeVolume ? undefined : { display: 'contents' }}>
       {studies.map((study) => {
         const root = study.sections.find(
           (section) => section.id === study.rootSectionId,
@@ -814,6 +849,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         return (
           <Fragment key={structure.kind === 'study' ? manuscript.id : study.rootSectionId}>
             <ProgressiveStudyEditor
+              parked={wholeVolume}
               suspended={suspended}
               study={study}
               sectionNumbers={sectionNumbers}
@@ -852,6 +888,8 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
           </Fragment>
         );
       })}
+
+      </div>
 
       {structure.kind === 'volume' && !explicitMutationLock ? (
         <div className="omi-add-study-row">

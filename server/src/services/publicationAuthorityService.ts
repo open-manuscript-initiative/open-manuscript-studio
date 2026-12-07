@@ -5,7 +5,7 @@ import { CollaborationTicketError } from './collaborationTicketService.js';
 
 const authorityTtlMs = 60_000;
 
-async function readEvidence(userId: string, documentId: string) {
+export async function readPublicationMemberEvidence(userId: string, documentId: string) {
   const member = await prisma.collaborationMember.findUnique({
     where: { documentId_userId: { documentId, userId } },
     select: { role: true, revokedAt: true, user: { select: { status: true } } },
@@ -21,9 +21,9 @@ async function readEvidence(userId: string, documentId: string) {
  * creates a baseline nor grants WebSocket write privileges. The future
  * provisioning path must verify the authoritative revision semantics. */
 export async function readPublicationAuthority(userId: string, documentId: string) {
-  await readEvidence(userId, documentId);
+  await readPublicationMemberEvidence(userId, documentId);
   const baseline = await publicationBaselineStore.load(documentId);
-  const evidence = await readEvidence(userId, documentId);
+  const evidence = await readPublicationMemberEvidence(userId, documentId);
   if (!baseline) throw new CollaborationTicketError('Publication baseline is not available.', 'NOT_FOUND');
   const now = Date.now();
   const authority = publicationRevisionAuthority(baseline, {
