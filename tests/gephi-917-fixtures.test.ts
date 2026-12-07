@@ -153,3 +153,66 @@ test('#917 a larger 1200-node 2400-edge GEXF network imports without truncating 
   assert.ok(isGraphWorkspace(graph));
   // This is a data-integrity smoke test; it does not prove non-blocking UI processing.
 });
+
+import { exportNetwork } from '../src/modules/genealogy/networkExport.ts';
+import { parseGephiCsvPair } from '../src/modules/genealogy/gephiCsv.ts';
+import { buildGraphDiagramContribution } from '../src/modules/genealogy/manuscriptContribution.ts';
+import { buildOmiContainer } from '../src/services/omiContainer.ts';
+import { readLocalManuscriptBytes } from '../src/services/localManuscriptImport.ts';
+import { stageInsertBlocks, stageUpdateVisualBlock } from '../src/app/visualBlockActions.ts';
+import { useStudioStore } from '../src/app/useStudioStore.ts';
+import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
+
+for (const [file, format, parse] of [
+  ['gephi-917-dynamic-1.3.gexf', 'gexf', parseGexf],
+  ['gephi-les-miserables.gexf', 'gexf', parseGexf],
+  ['gephi-917-mixed.graphml', 'graphml', parseGraphml],
+] as const) {
+  test(file + ' → live block → edit → .omi archive → reopen → XML', async () => {
+    const previous = useStudioStore.getState();
+    try {
+      const graph = parse(fixture(file), file);
+      const m = createVersionedTestManuscript();
+      useStudioStore.setState({ manuscript: m, pendingChangeSet: null });
+      const c = buildGraphDiagramContribution({ network: graph, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        title: file, width: 200, height: 100, source: file, selfAuthored: true, approved: true, sourceLabel: 'Source', timestamp: new Date().toISOString() });
+      assert.ok(stageInsertBlocks(m.sections[0].id, 0, c.blocks, 'Network', c.annotations, c.sourceAttributions, c.bibliographicRecords));
+      const block = c.blocks[0];
+      assert.ok(block.visual?.kind === 'image');
+      graph.nodes[0].label += ' / edited';
+      assert.ok(stageUpdateVisualBlock(block.id, { ...block.visual, researchNetwork: graph, width: 400 }));
+      useStudioStore.getState().checkpoint();
+      const archive = await buildOmiContainer(useStudioStore.getState().manuscript);
+      const reopened = await readLocalManuscriptBytes(archive.bytes);
+      assert.ok(reopened.isContainer);
+      const visual = reopened.manuscript?.sections[0].blocks.find(b => b.id === block.id)?.visual;
+      assert.ok(visual?.kind === 'image' && visual.researchNetwork);
+      assert.equal(visual.width, 400);
+      assert.deepEqual(visual.researchNetwork, JSON.parse(JSON.stringify(graph)));
+      const xml = exportNetwork(visual.researchNetwork, format);
+      const exported = parse(xml, file);
+      assert.equal(exported.nodes[0].label, graph.nodes[0].label);
+      assert.deepEqual(exported.edges, graph.edges);
+      assert.deepEqual(exported.nodes.map(n => n.id), graph.nodes.map(n => n.id));
+      if (graph.imports[0].dynamic) assert.match(xml, /start="2020-01-01"/);
+    } finally { useStudioStore.setState(previous); }
+  });
+}
+
+test('Gephi CSV pairs are identified by headers and export to both XML formats', () => {
+  const edges = { name: 'edges.csv', text: 'Source;Target;Type;Weight\na;a;Undirected;2' };
+  const nodes = { name: 'nodes.csv', text: 'Id,Label,Place\na,"A, B",Eger' };
+  const isolated = parseGephiCsvPair([{ ...edges, text: 'Source;Target' }, nodes]);
+  assert.equal(isolated.nodes.length, 1);
+  assert.equal(isolated.edges.length, 0);
+  const graph = parseGephiCsvPair([edges,nodes]);
+  for (const format of ['gexf','graphml'] as const) {
+    const reread = (format === 'gexf' ? parseGexf : parseGraphml)(exportNetwork(graph, format), format);
+    assert.equal(reread.nodes[0].label, 'A, B');
+    assert.equal(reread.nodes[0].gephi?.attributes?.Place, 'Eger');
+    assert.equal(reread.edges[0].from, reread.edges[0].to);
+    assert.equal(reread.edges[0].directed, false);
+    assert.equal(reread.edges[0].gephi?.attributes?.weight, '2');
+  }
+  assert.throws(() => parseGephiCsvPair([edges,{ ...nodes, text: 'Id,Label\nb,B' }]), graphError('reference'));
+});

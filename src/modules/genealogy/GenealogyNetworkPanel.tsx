@@ -1,19 +1,22 @@
+import { getStudioPlatform } from '../../mobile/platform/platform';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { stageInsertBlocks } from '../../app/visualBlockActions';
+import { stageInsertBlocks, stageUpdateVisualBlock } from '../../app/visualBlockActions';
 import { useStudioStore } from '../../app/useStudioStore';
-import { buildGraphDiagramContribution, diagramSourceSuggestion } from './manuscriptContribution';
+import { buildGraphDiagramContribution, diagramSourceSuggestion, diagramDataUrl } from './manuscriptContribution';
 import { newWorkspaceId, safeWorkspaceFileName } from '../disciplineWorkspace';
 import { graphCopy, nodeLabels, relationLabels, type GraphCopy } from './copy';
 import { decodeGedcom, parseGedcom } from './gedcom';
-import { parseGexf } from './gexf';
-import { parseGraphml } from './graphml';
+import NetworkImportWorker from './networkImport.worker?worker&inline';
+import { exportNetwork } from './networkExport';
+import type { OmiImageBlockData } from '../../types/omi';
 import { GraphCanvas } from './GraphCanvas';
 import { graphLayout, graphSvg } from './layout';
 import {
   CERTAINTIES,
   createGraphWorkspace,
   GraphError,
+  isGraphWorkspace,
   MAX_GRAPH_NODES,
   MAX_IMPORT_BYTES,
   mergeGraphs,
@@ -25,6 +28,7 @@ import {
   RELATION_KINDS,
   relationshipCsv,
   removeNode,
+  type GephiMetadata,
   type GraphEdge,
   type GraphMode,
   type GraphNode,
@@ -32,6 +36,7 @@ import {
   type NodeKind,
 } from './model';
 import {
+  createResearchProjectFile,
   parseResearchProjectFile,
   researchProjectGraph,
   type ResearchProjectFile,
@@ -65,20 +70,55 @@ function errorMessage(error: unknown, t: GraphCopy): string {
     ? `${t[keys[error.code] ?? 'errorInvalid']}${error.line ? ` (${t.line} ${error.line})` : ''}`
     : t.errorRead;
 }
-export function GenealogyNetworkPanel({
-  locale = 'en',
-  storageKey,
-  mode,
-}: {
-  locale?: string;
-  storageKey: string;
-  mode: GraphMode;
+function NetworkAttributes({ metadata, title, onChange }: {
+  metadata?: GephiMetadata; title: string; onChange: (metadata: GephiMetadata) => void;
+}) {
+  const values = Object.entries(metadata?.attributes ?? {}).filter(([key]) => key !== 'label');
+  if (!metadata || !values.length) return null;
+  return <fieldset><legend>{title}</legend>{values.map(([key, value]) => <label key={key}>
+    {key}{metadata.attributeTypes?.[key] && ' (' + metadata.attributeTypes[key] + ')'}
+    <input value={value} maxLength={10000} onChange={event => onChange({
+      ...metadata, attributes: { ...metadata.attributes, [key]: event.target.value },
+    })} />
+  </label>)}</fieldset>;
+}
+
+type PanelProps = { locale?: string; storageKey: string; mode: GraphMode };
+export function GenealogyNetworkPanel(props: PanelProps) {
+  const manuscript = useStudioStore(state => state.manuscript);
+  const [selection, setSelection] = useState({ manuscriptId: '', blockId: '' });
+  const t = graphCopy(props.locale ?? 'en');
+  const networks = useMemo(() => manuscript.sections.flatMap(section => section.blocks.flatMap(block => {
+    const visual = block.visual;
+    return visual?.kind === 'image' && isGraphWorkspace(visual.researchNetwork)
+      ? [{ id: block.id, section: section.title, visual, graph: visual.researchNetwork }] : [];
+  })), [manuscript.sections]);
+  const active = props.mode === 'network' && selection.manuscriptId === manuscript.id
+    ? networks.find(item => item.id === selection.blockId) : undefined;
+  return <>
+    {props.mode === 'network' && networks.length > 0 && <label>{t.editNetwork}
+      <select aria-label={t.editNetwork} value={active?.id ?? ''} onChange={event => setSelection({ manuscriptId: manuscript.id, blockId: event.target.value })}>
+        <option value="">{t.localNetwork}</option>
+        {networks.map(item => <option key={item.id} value={item.id}>{item.section} · {item.graph.title || t.manuscriptNetwork}</option>)}
+      </select>
+    </label>}
+    <NetworkEditor key={JSON.stringify([props.storageKey, manuscript.id, active?.id])} {...props} active={active} />
+  </>;
+}
+
+function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps & {
+  active?: { id: string; visual: OmiImageBlockData; graph: GraphWorkspace };
 }) {
   const t = graphCopy(locale),
     types = nodeLabels(t),
     relations = relationLabels(t);
-  const { workspace, project, status, canUndo, update, openProject, undo } =
+  const { workspace: localGraph, project, status, canUndo, update, openProject, undo } =
     useGraphWorkspace(storageKey);
+  const workspace = active?.graph ?? localGraph;
+  const [embed, setEmbed] = useState(false);
+  const [progress, setProgress] = useState<'reading' | 'parsing'>('reading');
+  const worker = useRef<Worker | null>(null);
+  useEffect(() => () => worker.current?.terminate(), []);
   const cloudSnapshot = useSyncExternalStore(
     (listener) => subscribeProjectCloudSync(storageKey, listener),
     () => getProjectCloudSyncSnapshot(storageKey),
@@ -96,6 +136,7 @@ export function GenealogyNetworkPanel({
   const [pending, setPending] = useState<{
     workspace: GraphWorkspace;
     project?: ResearchProjectFile;
+    summary?: { directed: number; attributes: string[]; incompatible: number };
     fileName: string;
     warnings: Record<string, number>;
   } | null>(null);
@@ -136,7 +177,7 @@ export function GenealogyNetworkPanel({
   );
   const displayed = people
     .filter((n) =>
-      `${n.label} ${n.givenName} ${n.familyName} ${n.alternateNames.join(' ')}`
+      `${n.label} ${n.givenName} ${n.familyName} ${n.alternateNames.join(' ')} ${n.id} ${Object.values(n.gephi?.attributes ?? {}).join(' ')}`
         .toLocaleLowerCase(locale)
         .includes(search.toLocaleLowerCase(locale)),
     )
@@ -158,7 +199,13 @@ export function GenealogyNetworkPanel({
     change: GraphWorkspace | ((current: GraphWorkspace) => GraphWorkspace),
   ) {
     try {
-      update(change);
+      if (active) {
+        const next = typeof change === 'function' ? change(workspace) : change;
+        if (!isGraphWorkspace(next)) throw new GraphError('invalid');
+        const svg = graphSvg(graphLayout(next, 'network'), relations, next.title || t.network);
+        const changed = stageUpdateVisualBlock(active.id, { ...active.visual, assetId: undefined, src: diagramDataUrl(svg), researchNetwork: next });
+        if (!changed) return false;
+      } else update(change);
       setError('');
       setMessage('');
       return true;
@@ -180,17 +227,19 @@ export function GenealogyNetworkPanel({
     if (apply((current) => ({ ...current, nodes: [...current.nodes, node] })))
       setSelectedId(node.id);
   }
-  async function importFile(file?: File) {
+  async function importFiles(files: File[]) {
+    const [file] = files;
     if (!file) return;
     setBusy(true);
     setError('');
     setPending(null);
     try {
       if (
-        file.size >
-        (/\.json$/i.test(file.name) ? MAX_IMPORT_BYTES * 8 : MAX_IMPORT_BYTES)
+        files.length > 2 || files.some(item => item.size >
+          (/\.json$/i.test(item.name) ? MAX_IMPORT_BYTES * 8 : MAX_IMPORT_BYTES))
       )
         throw new GraphError('limit');
+      if (files.length > 1 && !files.every(item => /\.csv$/i.test(item.name))) throw new GraphError('invalid');
       if (/\.json$/i.test(file.name)) {
         const imported = parseResearchProjectFile(await file.text());
         setPending({
@@ -199,11 +248,30 @@ export function GenealogyNetworkPanel({
           fileName: file.name,
           warnings: {},
         });
-      } else if (/\.(gexf|graphml)$/i.test(file.name)) {
-        const raw = await file.text();
-        const imported = /\.gexf$/i.test(file.name) ? parseGexf(raw, file.name) : parseGraphml(raw, file.name);
-        setPending({ workspace: imported, fileName: file.name, warnings: {} });
+      } else if (/\.(gexf|graphml|csv)$/i.test(file.name)) {
+        const parser = new NetworkImportWorker();
+        worker.current = parser;
+        setProgress('reading');
+        try {
+          const buffers = await Promise.all(files.map(async item => ({ name: item.name, bytes: await item.arrayBuffer() })));
+          await new Promise<void>((resolve, reject) => {
+            parser.onerror = () => reject(new GraphError('invalid'));
+            parser.onmessage = ({ data }) => {
+              if (data.progress) { setProgress(data.progress); return; }
+              if (data.error) {
+                const failure = new GraphError(data.error);
+                failure.reference = data.reference;
+                reject(failure);
+                return;
+              }
+              setPending({ workspace: data.graph, fileName: files.map(item => item.name).join(' + '), warnings: {}, summary: data.summary });
+              resolve();
+            };
+            parser.postMessage(buffers, buffers.map(item => item.bytes));
+          });
+        } finally { parser.terminate(); worker.current = null; }
       } else {
+        if (/\.gephi$/i.test(file.name)) { setError(t.gephiHint); return; }
         const bytes = new Uint8Array(await file.arrayBuffer()),
           raw = decodeGedcom(bytes, encoding),
           result = parseGedcom(raw, file.name);
@@ -218,7 +286,8 @@ export function GenealogyNetworkPanel({
         });
       }
     } catch (e) {
-      setError(errorMessage(e, t));
+      setError(e instanceof GraphError && e.code === 'version' && /\.gexf$/i.test(file.name)
+        ? t.gephiVersion : errorMessage(e, t) + (e instanceof GraphError && e.reference ? ' ' + e.reference : ''));
     } finally {
       setBusy(false);
     }
@@ -254,7 +323,7 @@ export function GenealogyNetworkPanel({
     if (replace && workspace.nodes.length && !window.confirm(t.replaceConfirm))
       return;
     try {
-      const next = replace
+      const next = replace || (!workspace.nodes.length && !workspace.imports.length)
         ? { ...pending.workspace, projectId: workspace.projectId }
         : mergeGraphs(workspace, pending.workspace, newWorkspaceId);
       if (apply(next)) {
@@ -272,14 +341,9 @@ export function GenealogyNetworkPanel({
       (n) =>
         n.id !== selected.id && (mode === 'network' || n.kind === 'person'),
     );
-    setEdgeDraft(
-      newGraphEdge(
-        newWorkspaceId(),
-        selected.id,
-        other?.id ?? '',
-        mode === 'tree' ? 'parent' : 'other',
-      ),
-    );
+    const edge = newGraphEdge(newWorkspaceId(), selected.id, other?.id ?? selected.id, mode === 'tree' ? 'parent' : 'other');
+    if (mode === 'network') edge.gephi = {};
+    setEdgeDraft(edge);
   }
   async function downloadFile(
     name: string,
@@ -298,6 +362,7 @@ export function GenealogyNetworkPanel({
     const svg = graphSvg(layout, relations, workspace.title || t[mode === 'tree' ? 'tree' : 'network']);
     setDiagramReview({ svg, fingerprint: JSON.stringify({ storageKey, workspace, layout: layout.workspace }), manuscriptId: manuscript.id, sectionId: target.id });
     setDiagramSource(diagramSourceSuggestion(layout.workspace) || workspace.imports.map(item => item.fileName).join('; ').slice(0,20000));
+    setEmbed(false);
     setDiagramOwn(false);
     setDiagramApproved(false);
     setError('');
@@ -309,7 +374,7 @@ export function GenealogyNetworkPanel({
     }
     try {
       const contribution = buildGraphDiagramContribution({ svg: diagramReview.svg, title: workspace.title || t.title,
-        width: layout.width, height: layout.height, source: diagramSource, selfAuthored: diagramOwn,
+        width: layout.width, height: layout.height, network: embed ? workspace : undefined, source: diagramSource, selfAuthored: diagramOwn,
         approved: diagramApproved, sourceLabel: t.source, timestamp: new Date().toISOString(), existingRecords: manuscript.bibliographicRecords ?? [] });
       if (stageInsertBlocks(target.id, target.blocks.length, contribution.blocks, 'Insert attributed research diagram',
         contribution.annotations, contribution.sourceAttributions, contribution.bibliographicRecords)) {
@@ -339,7 +404,7 @@ export function GenealogyNetworkPanel({
             }}
           />
         </label>
-        <button type="button" disabled={!canUndo} onClick={undo}>
+        <button type="button" disabled={!!active || !canUndo} onClick={undo}>
           {t.undo}
         </button>
         <button
@@ -355,6 +420,7 @@ export function GenealogyNetworkPanel({
           {t.clear}
         </button>
       </div>
+      {!active && <>
       <p className="genealogy-hint">{t.local}</p>
       <p role={status === 'error' ? 'alert' : 'status'}>
         {status === 'loading'
@@ -387,12 +453,15 @@ export function GenealogyNetworkPanel({
           <button type="button" disabled={busy} onClick={() => void resolveCloudConflict('local')}>{t.cloudKeepLocal}</button>
         </div>}
       </fieldset>
+      </>}
       <fieldset
         disabled={status === 'loading' || busy}
         className="genealogy-import"
       >
         <legend>{t.import}</legend>
         <p>{t.importHint}</p>
+        <p>{t.gephiHint}</p>
+        {busy && worker.current && <p role="status"><progress /> {t[progress]}</p>}
         <div className="genealogy-toolbar">
           <label>
             {t.encoding}
@@ -415,10 +484,11 @@ export function GenealogyNetworkPanel({
           <input
             ref={input}
             type="file"
-            accept=".ged,.gedcom,.json,.gexf,.graphml"
+            multiple
+            accept={getStudioPlatform() === 'android' ? '*/*' : '.ged,.gedcom,.json,.gexf,.graphml,.csv'}
             aria-label={t.import}
             onChange={(e) => {
-              void importFile(e.target.files?.[0]);
+              void importFiles(Array.from(e.target.files ?? []));
               e.target.value = '';
             }}
           />
@@ -427,7 +497,7 @@ export function GenealogyNetworkPanel({
             onClick={() =>
               downloadFile(
                 `${filename}.omiproject.json`,
-                JSON.stringify(project, null, 2),
+                JSON.stringify(active ? createResearchProjectFile(workspace) : project, null, 2),
                 'application/json;charset=utf-8',
               )
             }
@@ -473,6 +543,10 @@ export function GenealogyNetworkPanel({
             {t.exportCsv}
           </button>
         </div>
+        {(['gexf', 'graphml'] as const).map(format => <button key={format} type="button" disabled={!workspace.nodes.length} onClick={() => {
+          try { void downloadFile(filename + '.' + format, exportNetwork(workspace, format), 'application/xml;charset=utf-8'); }
+          catch (e) { setError(errorMessage(e, t)); }
+        }}>{format === 'gexf' ? 'GEXF ↓' : 'GraphML ↓'}</button>)}
         {pending && (
           <div className="genealogy-import-preview">
             <h5>
@@ -496,12 +570,16 @@ export function GenealogyNetworkPanel({
                 </li>
               ))}
             </ul>
+            {pending.summary && <><p>{t.direction}: {pending.summary.directed} / {pending.workspace.edges.length - pending.summary.directed}</p>
+              <p>{t.attributes}: {pending.summary.attributes.join(', ') || '—'}</p>
+              {pending.summary.incompatible > 0 && <p>{t.incompatible}: {pending.summary.incompatible}</p>}</>}
+            {pending.workspace.imports.some(source => source.dynamic) && <p>{t.temporal}</p>}
             <p>{t.mergeHint}</p>
             <div className="genealogy-toolbar">
               <button type="button" onClick={() => acceptImport()}>
                 {t.merge}
               </button>
-              {pending.project ? <button type="button" onClick={openImportedProject}>{t.openProject}</button> :
+              {pending.project && !active ? <button type="button" onClick={openImportedProject}>{t.openProject}</button> :
                 <button type="button" onClick={() => acceptImport(true)}>{t.replace}</button>}
               {pending.project && <p>{t.projectImportHint}</p>}
               <button type="button" onClick={() => setPending(null)}>
@@ -602,7 +680,7 @@ export function GenealogyNetworkPanel({
             </button>
             <button
               type="button"
-              disabled={!target || !layout.workspace.nodes.length}
+              disabled={!!active || !target || !layout.workspace.nodes.length}
               onClick={insertDiagram}
             >
               {t.insert}
@@ -633,7 +711,8 @@ export function GenealogyNetworkPanel({
       {diagramReview && <section className="genealogy-diagram-review" aria-label={t.diagramReview}>
         <h3>{t.diagramReview}</h3>
         <img alt={t.diagramReview} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramReview.svg)}`} style={{ maxWidth: '100%' }} />
-        <p>{t.diagramSnapshot}</p>
+        <p>{embed ? t.embedNetwork : t.diagramSnapshot}</p>
+        {mode === 'network' && <label><input type="checkbox" checked={embed} onChange={event => { setEmbed(event.target.checked); setDiagramApproved(false); }} />{t.embedNetwork}</label>}
         <label htmlFor={diagramSourceId}>{t.source}</label>
         <textarea id={diagramSourceId} maxLength={20000} value={diagramSource} onChange={e => { setDiagramSource(e.target.value); setDiagramApproved(false); }} />
         <label><input type="checkbox" checked={diagramOwn} onChange={e => { setDiagramOwn(e.target.checked); setDiagramApproved(false); }} />{t.diagramOwn}</label>
@@ -739,6 +818,7 @@ export function GenealogyNetworkPanel({
                 </label>
               )}
             </div>
+            <NetworkAttributes metadata={draft.gephi} title={t.attributes} onChange={gephi => setDraft({ ...draft, gephi })} />
             <p className="genealogy-hint">{t.datesHint}</p>
             <div className="genealogy-toolbar">
               <button type="submit">{t.save}</button>
@@ -761,7 +841,7 @@ export function GenealogyNetworkPanel({
         <legend>{t.relationships}</legend>
         <button
           type="button"
-          disabled={!selected || workspace.nodes.length < 2}
+          disabled={!selected || (mode === 'tree' && workspace.nodes.length < 2)}
           onClick={beginRelation}
         >
           {t.addRelation}
@@ -862,6 +942,7 @@ export function GenealogyNetworkPanel({
                   }
                 />
               </label>
+              <NetworkAttributes metadata={edgeDraft.gephi} title={t.attributes} onChange={gephi => setEdgeDraft({ ...edgeDraft, gephi })} />
               {edgeDraft.kind === 'parent' && (
                 <label>
                   {t.pedigree}
@@ -966,6 +1047,7 @@ export function GenealogyNetworkPanel({
           </form>
         )}
       </fieldset>
+      {workspace.imports.some(source => source.dynamic) && <p>{t.temporal}</p>}
       {!!workspace.imports.length && (
         <details>
           <summary>{t.original}</summary>
@@ -986,7 +1068,7 @@ export function GenealogyNetworkPanel({
                     )
                   }
                 >
-                  {source.fileName} · {source.format}
+                  {source.fileName} · {source.format} {source.version} {source.importedAt}
                 </button>
               </li>
             ))}

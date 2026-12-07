@@ -94,6 +94,9 @@ export interface GraphImportSource {
   format: string;
   originalText: string;
   originalBase64?: string;
+  importedAt?: string;
+  version?: string;
+  dynamic?: boolean;
 }
 export interface GraphWorkspace {
   schema: typeof GRAPH_SCHEMA;
@@ -116,11 +119,17 @@ export class GraphError extends Error {
     | 'gedcom'
     | 'version';
   line?: number;
+  reference?: string;
   constructor(code: GraphError['code'], line?: number) {
     super(code);
     this.code = code;
     this.line = line;
   }
+}
+export function missingEndpoint(source: string | null, target: string | null): GraphError {
+  const error = new GraphError('reference');
+  error.reference = (source || '∅').slice(0, 256) + ' → ' + (target || '∅').slice(0, 256);
+  return error;
 }
 export function createGraphWorkspace(): GraphWorkspace {
   return {
@@ -285,6 +294,9 @@ export function isGraphWorkspace(value: unknown): value is GraphWorkspace {
       (i) =>
         record(i) &&
         strings(i, ['id', 'fileName', 'format']) &&
+        (i.importedAt === undefined || (typeof i.importedAt === 'string' && Number.isFinite(Date.parse(i.importedAt)))) &&
+        (i.version === undefined || (typeof i.version === 'string' && i.version.length <= 64)) &&
+        (i.dynamic === undefined || typeof i.dynamic === 'boolean') &&
         typeof i.originalText === 'string' &&
         i.originalText.length <= MAX_IMPORT_BYTES &&
         (i.originalBase64 === undefined ||
@@ -346,7 +358,7 @@ export function putEdge(
   if (
     workspace.edges.some(
       (e) =>
-        e.id !== edge.id &&
+        e.id !== edge.id && !(e.gephi && edge.gephi) &&
         e.kind === edge.kind &&
         e.pedigree === edge.pedigree &&
         e.label === edge.label &&

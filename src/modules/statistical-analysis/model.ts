@@ -138,7 +138,7 @@ export function createStatisticalWorkspace(): StatisticalWorkspace {
   return { schemaVersion: 1, dataset: null, analysisTitle: '', configuration: { valueColumn: '', groupColumn: '', regressionX: '', regressionY: '' }, design: createExperimentalDesign() };
 }
 
-export function parseDelimited(text: string, delimiter?: ',' | '\t'): { columns: string[]; rows: string[][] } | null {
+export function parseDelimited(text: string, delimiter?: ',' | ';' | '\t', allowHeaderOnly = false): { columns: string[]; rows: string[][] } | null {
   const source = text.replace(/^\uFEFF/, '');
   const selectedDelimiter = delimiter ?? (guessDelimiter(source) === '\t' ? '\t' : ',');
   const records: string[][] = [];
@@ -175,7 +175,7 @@ export function parseDelimited(text: string, delimiter?: ',' | '\t'): { columns:
   if (inQuotes) return null;
   row.push(field);
   if (row.some((cell) => cell.trim() !== '')) records.push(row);
-  if (records.length < 2) return null;
+  if (records.length < (allowHeaderOnly ? 1 : 2)) return null;
 
   const columns = records[0]!.map((value, index) => value.trim() || `Column ${index + 1}`);
   const rows = records.slice(1);

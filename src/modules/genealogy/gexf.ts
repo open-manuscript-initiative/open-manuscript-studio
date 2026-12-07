@@ -1,6 +1,6 @@
 import { XMLSerializer } from '@xmldom/xmldom';
 import { parseGraphXml } from './parseGraphXml';
-import { GraphError, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_IMPORT_BYTES, createGraphWorkspace, newGraphEdge, newGraphNode, type GraphWorkspace } from './model';
+import { GraphError, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_IMPORT_BYTES, missingEndpoint, createGraphWorkspace, newGraphEdge, newGraphNode, type GraphWorkspace } from './model';
 
 /** Strict, bounded GEXF reader. No network fetches or external XML entities. */
 export function parseGexf(raw: string, fileName: string): GraphWorkspace {
@@ -33,7 +33,7 @@ export function parseGexf(raw: string, fileName: string): GraphWorkspace {
   if (nodes.length > MAX_GRAPH_NODES || edges.length > MAX_GRAPH_EDGES) throw new GraphError('limit');
   const nodeIds = new Set<string>(), edgeIds = new Set<string>();
   const attrValues = (el: Element, definitions: Map<string, { title: string; type: string }>) => {
-    const data: Record<string, string> = {}, types: Record<string, string> = {};
+    const data: Record<string, string> = Object.create(null), types: Record<string, string> = Object.create(null);
     for (const block of children(el, 'attvalues'))
       for (const item of children(block, 'attvalue')) {
         const key = item.getAttribute('for') ?? '';
@@ -41,7 +41,7 @@ export function parseGexf(raw: string, fileName: string): GraphWorkspace {
         data[def?.title ?? key] = item.getAttribute('value') ?? '';
         types[def?.title ?? key] = def?.type ?? 'string';
       }
-    return { data, types };
+    return { data: { ...data }, types: { ...types } };
   };
   for (const el of nodes) {
     const id = el.getAttribute('id');
@@ -69,7 +69,7 @@ export function parseGexf(raw: string, fileName: string): GraphWorkspace {
   for (let index = 0; index < edges.length; index++) {
     const el = edges[index]!;
     const from = el.getAttribute('source'), to = el.getAttribute('target');
-    if (!from || !to || !nodeIds.has(from) || !nodeIds.has(to)) throw new GraphError('reference');
+    if (!from || !to || !nodeIds.has(from) || !nodeIds.has(to)) throw missingEndpoint(from, to);
     // Gephi self-loops are supported as generic network relationships.
     const id = el.getAttribute('id') || `gexf-edge-${index}`;
     if (edgeIds.has(id)) throw new GraphError('duplicate');
@@ -89,6 +89,6 @@ export function parseGexf(raw: string, fileName: string): GraphWorkspace {
     workspace.edges.push(edge);
   }
   // Preserve the original source for unsupported dynamic features and round-trip recovery.
-  workspace.imports.push({ id: 'gexf-source', fileName, format: 'gexf', originalText: raw });
+  workspace.imports.push({ id: 'gexf-source', fileName, format: 'gexf', importedAt: new Date().toISOString(), version: root.getAttribute('version')!, dynamic: graph.getAttribute('mode') === 'dynamic' || /<(?:[\w.-]+:)?(?:spell|slice)s?\b|\s(?:start|end|timestamp)(?:open)?\s*=/i.test(raw), originalText: raw });
   return workspace;
 }
