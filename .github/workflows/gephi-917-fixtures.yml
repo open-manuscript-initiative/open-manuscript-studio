@@ -79,8 +79,8 @@ jobs:
       - if: runner.os == 'Windows'
         run: python tests/native-network/picker.py src-tauri/target/debug/open-manuscript-studio.exe
 
-  android-picker:
-    name: Android system document picker
+  android-package:
+    name: Build Android picker fixture
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -97,11 +97,8 @@ jobs:
         with:
           targets: x86_64-linux-android
       - run: npm ci
-      - name: Configure emulator and NDK
+      - name: Configure Android NDK
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - run: npm run tauri -- android init --ci
@@ -111,18 +108,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-native-ci-downloads.mjs gradle
       - run: npm run tauri -- android build --debug --apk --target x86_64 --ci --config tests/native-network/tauri.conf.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: network-picker-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  android-picker:
+    name: Android system document picker
+    needs: android-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: network-picker-apk
+          path: network-picker-apk
       - name: Choose GraphML in the Android document provider
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/network-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-35;google_apis;x86_64"
           "$sdk/sdkmanager" "emulator" "platform-tools" "$image"
-          echo no | "$sdk/avdmanager" create avd --name network --package "$image"
+          avd="$ANDROID_AVD_HOME/network.avd"
+          "$sdk/avdmanager" create avd --force --name network --device pixel_4 --package "$image" --path "$avd"
+          test -s "$avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/network.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx network
           "$ANDROID_HOME/emulator/emulator" -avd network -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'result=$?; if [ "$result" -ne 0 ]; then tail -80 "$RUNNER_TEMP/emulator.log"; adb devices || true; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
           timeout 240 adb wait-for-device
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 2; done'
           adb shell input keyevent 82
-          adb install -r "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)"
+          adb install -r "$(find network-picker-apk -name '*.apk' -print -quit)"
           python3 tests/native-network/picker.py android
