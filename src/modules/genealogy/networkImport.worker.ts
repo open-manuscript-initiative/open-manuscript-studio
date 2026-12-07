@@ -3,11 +3,11 @@ import { parseGraphml } from './graphml';
 import { parseGephiCsvPair } from './gephiCsv';
 import { GraphError, isGraphWorkspace, MAX_IMPORT_BYTES } from './model';
 
-self.onmessage = async ({ data: files }: MessageEvent<File[]>) => {
+self.onmessage = ({ data: files }: MessageEvent<{ name: string; bytes: ArrayBuffer }[]>) => {
   try {
-    if (!files.length || files.length > 2 || files.some(file => file.size > MAX_IMPORT_BYTES)) throw new GraphError('limit');
-    self.postMessage({ progress: 'reading' });
-    const inputs = await Promise.all(files.map(async file => ({ name: file.name, text: await file.text() })));
+    if (!files.length || files.length > 2 || files.some(file => file.bytes.byteLength > MAX_IMPORT_BYTES)) throw new GraphError('limit');
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const inputs = files.map(file => ({ name: file.name, text: decoder.decode(file.bytes) }));
     self.postMessage({ progress: 'parsing' });
     const [file] = inputs;
     const graph = inputs.every(input => /\.csv$/i.test(input.name)) ? parseGephiCsvPair(inputs)

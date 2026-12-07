@@ -235,8 +235,8 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
     setPending(null);
     try {
       if (
-        file.size >
-        (/\.json$/i.test(file.name) ? MAX_IMPORT_BYTES * 8 : MAX_IMPORT_BYTES)
+        files.length > 2 || files.some(item => item.size >
+          (/\.json$/i.test(item.name) ? MAX_IMPORT_BYTES * 8 : MAX_IMPORT_BYTES))
       )
         throw new GraphError('limit');
       if (files.length > 1 && !files.every(item => /\.csv$/i.test(item.name))) throw new GraphError('invalid');
@@ -253,6 +253,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         worker.current = parser;
         setProgress('reading');
         try {
+          const buffers = await Promise.all(files.map(async item => ({ name: item.name, bytes: await item.arrayBuffer() })));
           await new Promise<void>((resolve, reject) => {
             parser.onerror = () => reject(new GraphError('invalid'));
             parser.onmessage = ({ data }) => {
@@ -266,7 +267,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
               setPending({ workspace: data.graph, fileName: files.map(item => item.name).join(' + '), warnings: {}, summary: data.summary });
               resolve();
             };
-            parser.postMessage(files);
+            parser.postMessage(buffers, buffers.map(item => item.bytes));
           });
         } finally { parser.terminate(); worker.current = null; }
       } else {

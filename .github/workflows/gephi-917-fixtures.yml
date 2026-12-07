@@ -118,9 +118,9 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           "$sdk/sdkmanager" "emulator" "platform-tools" "$image"
           echo no | "$sdk/avdmanager" create avd --name network --package "$image"
-          "$ANDROID_HOME/emulator/emulator" -avd network -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd network -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          trap 'result=$?; if [ "$result" -ne 0 ]; then tail -80 "$RUNNER_TEMP/emulator.log"; adb devices || true; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
           timeout 240 adb wait-for-device
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 2; done'
           adb shell input keyevent 82

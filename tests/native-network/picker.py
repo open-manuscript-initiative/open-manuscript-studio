@@ -2,6 +2,7 @@
 import pathlib
 import re
 import subprocess
+import shutil
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -47,17 +48,31 @@ def linux_picker():
     run('xdotool', 'key', 'space')
     picker = wait(lambda: window('[Oo]pen|Select File|Choose File|File Chooser'), 'GTK file chooser')
     run('xdotool', 'windowactivate', '--sync', picker)
+    print('GTK chooser:', run('xdotool', 'getwindowname', picker), flush=True)
+    time.sleep(1)
+    # Enter the short absolute path directly in GTK's location entry.
+    selected = pathlib.Path('/tmp') / fixture.name
+    shutil.copyfile(fixture, selected)
     run('xdotool', 'key', 'ctrl+l')
-    time.sleep(0.5)
-    run('xdotool', 'type', '--clearmodifiers', str(fixture))
+    time.sleep(0.7)
+    run('xdotool', 'key', 'ctrl+a')
+    run('xdotool', 'type', '--clearmodifiers', str(selected))
+    time.sleep(1)
     run('xdotool', 'key', 'Return')
     time.sleep(1)
-    if window('^Open File$|^Choose File$|^File Chooser$|^Select File$'):
+    if window('^Open Files?$|^Choose Files?$|^File Chooser$|^Select Files?$'):
         run('xdotool', 'key', 'Return')
+    def imported():
+        name = run('xdotool', 'getwindowname', app)
+        if name.startswith('Network picker error'):
+            raise RuntimeError(name)
+        return name == passed
     try:
-        wait(lambda: window('^' + passed + '$'), passed)
+        wait(imported, passed, 40)
     finally:
-        print(run('xwininfo', '-root', '-tree')[:8000], flush=True)
+        print('Application title:', run('xdotool', 'getwindowname', app), flush=True)
+        for wid in run('xdotool', 'search', '--onlyvisible', '--name', '.+').splitlines():
+            print(wid, run('xdotool', 'getwindowname', wid), flush=True)
 
 
 def android_picker():
@@ -108,7 +123,11 @@ def android_picker():
 
 
 if sys.argv[1] == 'android':
-    android_picker()
+    try:
+        android_picker()
+    except Exception:
+        subprocess.run(['adb', 'shell', 'cat', '/sdcard/network-window.xml'])
+        raise
 else:
     with subprocess.Popen([sys.argv[1]]) as process:
         try:
