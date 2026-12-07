@@ -56,6 +56,14 @@ test('an untitled section retains its body without an artificial heading', () =>
   assert.equal(document.content?.[0]?.attrs?.omiBlockId, 'paragraph-a');
 });
 
+test('two unheaded contributions keep independent section IDs during whole-document editing', () => {
+  const sections = ['a', 'b'].map(id => section(id, '', [textBlock(id + '-body', 'paragraph', 'paragraph', id)]));
+  const document = buildContinuousManuscriptDocument(sections);
+  document.content![1]!.content = [{type:'text', text:'edited second contribution'}];
+  const projected = projectContinuousManuscriptDocument(document, sections);
+  assert.deepEqual(projected.map(s => [s.id, s.blocks[0]?.id]), [['a','a-body'], ['b','b-body']]);
+});
+
 test('a paragraph split keeps the original ID and assigns a new stable block ID', () => {
   const sections = [section('section-a', 'First', [
     textBlock('heading-a', 'heading', 'heading', 'First', { level: 1 }),

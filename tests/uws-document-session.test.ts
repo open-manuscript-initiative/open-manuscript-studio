@@ -314,6 +314,18 @@ test('volume owner planning follows canonical study order and requires every exa
   assert.equal(selectSharedPublicationOwners(manuscript, owners), null);
 });
 
+test('a document-wide volume owner must cover the canonical section and block identities on entry', () => {
+  const full = surfaceFixture();
+  const owners = new Map([[full.owner.blockId, full.owner]]);
+  const manuscript = {documentStructure: createDocumentStructureProfile('volume'), sections: full.sections};
+  assert.deepEqual(selectSharedPublicationOwners(manuscript, owners), [full.owner]);
+  const section = full.sections[0]!;
+  assert.equal(selectSharedPublicationOwners({...manuscript, sections:[{...section, id:'foreign'}]}, owners), null);
+  const extended = {...manuscript, sections:[{...section, blocks:[...section.blocks, {id:'missing',type:'paragraph',content:'new'}]}]};
+  assert.equal(selectSharedPublicationOwners(extended, owners), null);
+  assert.deepEqual(selectSharedPublicationOwners(extended, owners, {canonicalCoverage:false}), [full.owner]);
+});
+
 test('duplicate block identity across studies cannot enter shared volume pagination', () => {
   const a = surfaceFixture('a'), b = surfaceFixture('b');
   b.apply(b.read().tr.setNodeMarkup(0, undefined, { ...b.read().doc.child(0).attrs, omiBlockId: 'a-block' }));

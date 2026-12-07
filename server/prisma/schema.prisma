@@ -984,6 +984,7 @@ model CollaborativePublicationBaseline {
   documentId String @id @map("document_id") @db.VarChar(128)
   schemaVersion String @map("schema_version") @db.VarChar(64)
   revisionId String @map("revision_id") @db.VarChar(256)
+  sourcePackage Bytes? @map("source_package") @db.ByteA
   baselineBytes Bytes @map("baseline_bytes") @db.ByteA
   baselineDigest String @map("baseline_digest") @db.VarChar(64)
   studyRoots String[] @map("study_roots")

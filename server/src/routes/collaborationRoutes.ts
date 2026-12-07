@@ -26,7 +26,8 @@ import {
 
 import { readPublicationAuthority } from '../services/publicationAuthorityService.js';
 
-import { accessPublicationLayout, publicationLayoutIsCurrent } from '../services/publicationLayoutService.js';
+import { accessPublicationLayout, publicationLayoutIsCurrent, readLayoutSourcePackage } from '../services/publicationLayoutService.js';
+import { PublicationSourceConflict } from '../collaboration/publicationCanonicalBaseline.js';
 import { provisionPublicationBaseline } from '../collaboration/publicationProvisioning.js';
 
 export const collaborationRouter = Router();
@@ -133,6 +134,14 @@ collaborationRouter.post('/documents/:documentId/publication-layout/baseline', r
     const created = await provisionPublicationBaseline(requireUserId(request), parseId(request.params.documentId, 'document'));
     response.status(created ? 201 : 200).json({ created });
   } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_PROVISION_FAILED'); }
+});
+
+collaborationRouter.get('/documents/:documentId/publication-layout/source', requireSession, async (request: AuthenticatedRequest, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  try {
+    const packageBase64 = await readLayoutSourcePackage(requireUserId(request), parseId(request.params.documentId, 'document'));
+    response.json({ packageBase64 });
+  } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_SOURCE_FAILED'); }
 });
 
 collaborationRouter.get('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
@@ -293,6 +302,10 @@ function parseId(value: string | string[] | undefined, label: string): string {
 }
 
 function sendError(response: Response, error: unknown, fallbackCode: string): void {
+  if (error instanceof PublicationSourceConflict) {
+    response.status(409).json({ error: { code: 'PUBLICATION_SOURCE_CHANGED', message: error.message } });
+    return;
+  }
   if (error instanceof CollaborationInvitationError) {
     const status = error.code === 'NOT_FOUND' ? 404
       : error.code === 'FORBIDDEN' ? 403

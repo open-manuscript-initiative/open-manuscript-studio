@@ -101,11 +101,24 @@ export const OmiContinuousStructureExtension = Extension.create({
     return [
       new Plugin({
         key: new PluginKey('omiContinuousStructureNormalizer'),
-        appendTransaction: (transactions, _oldState, newState) => {
+        appendTransaction: (transactions, oldState, newState) => {
           if (!transactions.some((transaction) => transaction.docChanged)) return null;
 
           const usedBlockIds = new Set<string>();
           const usedSectionIds = new Set<string>();
+          let bodySections: Set<string> | undefined;
+          function wasUnheaded(id: string) {
+            if (!bodySections) {
+              bodySections = new Set<string>();
+              const seen = new Set<string>();
+              oldState.doc.forEach(node => {
+                const previousId = stringAttribute(node.attrs.omiSectionId);
+                if (previousId && !seen.has(previousId) && node.type.name !== 'heading') bodySections!.add(previousId);
+                seen.add(previousId);
+              });
+            }
+            return bodySections.has(id);
+          }
           let currentSectionId = '';
           let previousNextParagraphStyleId = '';
           let changed = false;
@@ -122,7 +135,7 @@ export const OmiContinuousStructureExtension = Extension.create({
             if (heading) {
               sectionId = uniqueAttribute(sectionId, usedSectionIds);
               currentSectionId = sectionId;
-            } else if (!currentSectionId) {
+            } else if (!currentSectionId || (sectionId && !usedSectionIds.has(sectionId) && wasUnheaded(sectionId))) {
               sectionId = uniqueAttribute(sectionId, usedSectionIds);
               currentSectionId = sectionId;
             } else {

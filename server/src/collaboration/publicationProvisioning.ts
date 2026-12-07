@@ -1,37 +1,38 @@
+import { PublicationSourceConflict } from './publicationCanonicalBaseline.js';
 import { prisma } from '../lib/prisma.js';
 import { deriveVerifiedPublicationBaseline, initializeVerifiedPublicationState } from './publicationSemanticRuntime.js';
 import { CollaborationTicketError } from '../services/collaborationTicketService.js';
 
-/** Preparation only. No database mutation or transport activation. The
- * eventual atomic commit must compare the package checksum and membership
- * again inside the same transaction that creates the publication baseline. */
+async function requirePublicationOwner(userId: string, documentId: string) {
+  const member = await prisma.collaborationMember.findUnique({
+    where: { documentId_userId: { documentId, userId } },
+    select: { role: true, revokedAt: true, user: { select: { status: true } } },
+  });
+  if (!member || member.role !== 'OWNER' || member.revokedAt || member.user.status !== 'ACTIVE') {
+    throw new CollaborationTicketError('Publication provisioning requires active ownership.', 'FORBIDDEN');
+  }
+}
+
+/** Recheck both the source checksum and active ownership before using this evidence. */
 export async function preparePublicationProvisioning(userId: string, documentId: string) {
-  const authorize = async () => {
-    const member = await prisma.collaborationMember.findUnique({
-      where: { documentId_userId: { documentId, userId } },
-      select: { role: true, revokedAt: true, user: { select: { status: true } } },
-    });
-    if (!member || member.role !== 'OWNER' || member.revokedAt || member.user.status !== 'ACTIVE') {
-      throw new CollaborationTicketError('Publication provisioning requires active ownership.', 'FORBIDDEN');
-    }
-  };
-  await authorize();
+  await requirePublicationOwner(userId, documentId);
   const source = await prisma.collaborativeDocumentPackage.findUnique({
     where: { documentId },
     select: { packageBytes: true, checksum: true },
   });
   if (!source) throw new CollaborationTicketError('Publication source is not available.', 'NOT_FOUND');
   const prepared = await deriveVerifiedPublicationBaseline(source.packageBytes, source.checksum, documentId);
-  await authorize();
+  await requirePublicationOwner(userId, documentId);
   const current = await prisma.collaborativeDocumentPackage.findUnique({
     where: { documentId }, select: { checksum: true },
   });
   if (!current || current.checksum !== prepared.packageDigest) {
-    throw new Error('Publication source changed during validation.');
+    throw new PublicationSourceConflict('The shared revision changed. Review the current version and retry.');
   }
   return {
     documentId, userId, revisionId: prepared.revisionId,
     packageDigest: prepared.packageDigest, baselineDigest: prepared.baselineDigest,
+    readSourcePackage: () => Buffer.from(source.packageBytes),
     readBytes: () => new Uint8Array(prepared.bytes),
     readStudyRoots: () => [...prepared.studyRoots],
   };
@@ -45,6 +46,11 @@ export async function provisionPublicationBaseline(
   userId: string,
   documentId: string,
 ): Promise<boolean> {
+  const existing = await prisma.collaborativePublicationBaseline.findUnique({ where: { documentId }, select: { documentId: true } });
+  if (existing) {
+    await requirePublicationOwner(userId, documentId);
+    return false;
+  }
   const prepared = await preparePublicationProvisioning(userId, documentId);
   const bytes = prepared.readBytes();
   const roots = prepared.readStudyRoots();
@@ -58,7 +64,7 @@ export async function provisionPublicationBaseline(
       WHERE document_id = ${documentId} FOR UPDATE
     `;
     if (sources.length !== 1 || sources[0]?.checksum !== prepared.packageDigest) {
-      throw new Error('Publication source changed during validation.');
+      throw new PublicationSourceConflict('The shared revision changed. Review the current version and retry.');
     }
     const members = await tx.$queryRaw<Array<{ role: string; revoked_at: Date | null; status: string }>>`
       SELECT m.role::text AS role, m.revoked_at, u.status::text AS status
@@ -72,7 +78,7 @@ export async function provisionPublicationBaseline(
     }
     const created = await tx.collaborativePublicationBaseline.createMany({
       data: [{ documentId, schemaVersion: 'omi:collaborative-publication:1',
-        revisionId: prepared.revisionId, baselineBytes: Buffer.from(bytes),
+        revisionId: prepared.revisionId, baselineBytes: Buffer.from(bytes), sourcePackage: prepared.readSourcePackage(),
         baselineDigest: prepared.baselineDigest, studyRoots: roots,
         state: Buffer.from(state), stateVersion: 0 }],
       skipDuplicates: true,

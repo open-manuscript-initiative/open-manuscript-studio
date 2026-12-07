@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { requestStudioApi } from '../services/authApi';
 import type {
   PublicationLayoutCommand,
@@ -15,7 +15,9 @@ interface Snapshot {
 const labels = {
   en: {
     title: 'Shared publication layout',
+    download: 'Download baseline revision with saved layout (.omi)',
     initialize: 'Start from the shared revision',
+    checkpoint: 'Save a manuscript version and retry once the shared copy has updated.',
     object: 'Layout object',
     property: 'Property',
     value: 'Value',
@@ -37,7 +39,9 @@ const labels = {
   },
   hu: {
     title: 'Közös kiadványtördelés',
+    download: 'Alapváltozat letöltése a mentett tördeléssel (.omi)',
     initialize: 'Kezdés a megosztott változatból',
+    checkpoint: 'Mentsd a kézirat változatát, és a megosztott példány frissülése után próbáld újra.',
     object: 'Tördelési elem',
     property: 'Tulajdonság',
     value: 'Érték',
@@ -59,7 +63,9 @@ const labels = {
   },
   de: {
     title: 'Gemeinsamer Publikationssatz',
+    download: 'Basisrevision mit gespeichertem Satz herunterladen (.omi)',
     initialize: 'Mit geteilter Revision beginnen',
+    checkpoint: 'Speichere eine Manuskriptversion und versuche es nach Aktualisierung der geteilten Kopie erneut.',
     object: 'Satzobjekt',
     property: 'Eigenschaft',
     value: 'Wert',
@@ -189,7 +195,7 @@ export function SharedPublicationLayout({
     setSnapshot(data);
     setMissing(false);
   };
-  function failed(error: unknown) {
+  const failed = useCallback((error: unknown) => {
     const status = (error as { status?: number })?.status;
     if (status === 403 || status === 401 || status === 404) {
       current.current = null;
@@ -197,8 +203,9 @@ export function SharedPublicationLayout({
       setDraft(null);
       setMissing(status === 404);
     }
-    setMessage(error instanceof Error ? error.message : String(error));
-  }
+    setMessage((error as {code?: string})?.code === 'PUBLICATION_SOURCE_CHANGED'
+      ? t.checkpoint : error instanceof Error ? error.message : String(error));
+  }, [t.checkpoint]);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -228,7 +235,7 @@ export function SharedPublicationLayout({
       session.current = null;
       current.current = null;
     };
-  }, [open, url]);
+  }, [open, url, failed]);
   const objects = snapshot
     ? [
         ...(snapshot.layout.frames?.frames ?? [])
@@ -247,6 +254,33 @@ export function SharedPublicationLayout({
     draft &&
     (draft.base.stateVersion !== snapshot?.stateVersion ||
       draft.base.baselineDigest !== snapshot?.baselineDigest);
+  async function download() {
+    const controller = session.current;
+    if (!snapshot || busy || draft || !controller) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const { exportSharedPublicationLayout } = await import('../services/sharedPublicationLayoutExport');
+      const result = await exportSharedPublicationLayout(documentId, snapshot);
+      // Recheck the revision and the active membership after the package build.
+      const check = await requestStudioApi<Snapshot | { unchanged: true }>(
+        url + '?version=' + snapshot.stateVersion + '&digest=' + snapshot.baselineDigest,
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (controller.signal.aborted) return;
+      if ('unchanged' in check) {
+        const { downloadBlobInBrowser } = await import('../services/browserBlobDownload');
+        if (!controller.signal.aborted) downloadBlobInBrowser(result.blob, result.fileName);
+      } else {
+        accept(check);
+        setMessage(t.stale);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) failed(error);
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
   async function save(provision: boolean) {
     const controller = session.current;
     if (!controller || busy || (!provision && (!draft || !field || stale))) return;
@@ -304,6 +338,7 @@ export function SharedPublicationLayout({
               <p>
                 {t.revision} {snapshot.revisionId} · {snapshot.stateVersion}
               </p>
+              <button type="button" disabled={Boolean(draft)} onClick={() => void download()}>{t.download}</button>
               {objects.length ? (
                 <label>
                   {t.object}

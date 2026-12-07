@@ -11,7 +11,19 @@ export function selectSharedPublicationOwners(manuscript: Pick<OmiManuscriptStat
   const registered = [...owners.values()];
   if (profile.kind === 'study' || (registered.length === 1 && registered[0]?.scope?.kind === 'document')) {
     const owner = registered.find(owner => !owner.scope || owner.scope.kind === 'document');
-    return owner && !owner.editor.isDestroyed && owner.host.isConnected ? [owner] : null;
+    if (!owner || owner.editor.isDestroyed || !owner.host.isConnected) return null;
+    if (profile.kind === 'volume' && options.canonicalCoverage !== false) {
+      const sectionIds = new Set(manuscript.sections.map(section => section.id));
+      const byBlock = new Map<string, string>();
+      let valid = true;
+      owner.editor.state.doc.forEach(node => {
+        const { omiBlockId, omiSectionId } = node.attrs;
+        if (!omiBlockId || byBlock.has(omiBlockId) || !sectionIds.has(omiSectionId)) valid = false;
+        byBlock.set(omiBlockId, omiSectionId);
+      });
+      if (!valid || manuscript.sections.some(section => section.blocks.some(block => byBlock.get(block.id) !== section.id))) return null;
+    }
+    return [owner];
   }
   const studies = partitionManuscriptStudies(manuscript.sections);
   if (!studies.length || (profile.volumeKind !== 'monograph' && studies.length < 2)) return null;
