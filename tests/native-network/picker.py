@@ -77,8 +77,16 @@ def linux_picker():
 
 def android_picker():
     def snapshot():
-        run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
-        return ET.fromstring(run('adb', 'shell', 'cat', '/sdcard/network-window.xml'))
+        # During cold start and activity transitions Android briefly has no accessibility root.
+        try:
+            run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
+            return ET.fromstring(run('adb', 'shell', 'cat', '/sdcard/network-window.xml'))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+            return ET.Element('hierarchy')
+
+    def reported(label):
+        log = run('adb', 'logcat', '-d', '-t', '3500')
+        return '[network-picker] ' + label in log
 
     def find(label):
         for node in snapshot().iter('node'):
@@ -94,7 +102,7 @@ def android_picker():
     run('adb', 'shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
         '-d', 'file:///sdcard/Download/' + fixture.name)
     run('adb', 'shell', 'monkey', '-p', 'org.openmanuscript.studio', '1')
-    wait(lambda: find(ready) is not None, ready)
+    wait(lambda: reported(ready) or find(ready) is not None, ready)
     width, height = map(int, re.findall(r'(\d+)x(\d+)', run('adb', 'shell', 'wm', 'size'))[-1])
     run('adb', 'shell', 'input', 'tap', str(width//2), str(height//2))
     def choose():
@@ -112,6 +120,8 @@ def android_picker():
         return False
     wait(choose, 'Android document selection')
     def approved():
+        if reported(passed):
+            return True
         tree = snapshot()
         for node in tree.iter('node'):
             if passed in (node.get('text'), node.get('content-desc')):
@@ -127,6 +137,8 @@ if sys.argv[1] == 'android':
         android_picker()
     except Exception:
         subprocess.run(['adb', 'shell', 'cat', '/sdcard/network-window.xml'])
+        log = run('adb', 'logcat', '-d', '-t', '5000')
+        print('\n'.join(line for line in log.splitlines() if '[network-picker]' in line or 'FATAL EXCEPTION' in line), flush=True)
         raise
 else:
     with subprocess.Popen([sys.argv[1]]) as process:

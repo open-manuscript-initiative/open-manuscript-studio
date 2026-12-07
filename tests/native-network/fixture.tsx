@@ -8,7 +8,9 @@ const root = document.getElementById('root')!;
 const output = document.getElementById('result')!;
 createRoot(root).render(<GenealogyNetworkPanel mode="network" storageKey="native-picker-fixture" />);
 function signal(title: string) {
+  if (output.textContent === title) return;
   output.textContent = title;
+  console.info('[network-picker] ' + title);
   void getCurrentWindow().setTitle(title).catch(() => { /* Android exposes the DOM through accessibility. */ });
 }
 root.addEventListener('change', event => {
