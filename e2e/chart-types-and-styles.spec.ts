@@ -4,10 +4,23 @@ import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 test('editable chart families and publishing styles preserve their source data', async ({ page }) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
+  // Keep lazy imports rooted across editor renders, as in inactive-author-editor.
+  const modules = await page.evaluateHandle(() => {
+    const pending = Promise.all([
+      import('/src/app/useStudioStore.ts'),
+      import('/src/model/visualBlocks.ts'),
+    ]);
+    const state = { pending, value: undefined as Awaited<typeof pending> | undefined, error: undefined as string | undefined };
+    void pending.then(value => { state.value = value; }, error => { state.error = String(error); });
+    return state;
+  });
+  await expect.poll(() => modules.evaluate(state => {
+    if (state.error) throw new Error(state.error);
+    return Boolean(state.value);
+  })).toBe(true);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createChartBlock } = await import('/src/model/visualBlocks.ts');
+  await modules.evaluate(({ value }) => {
+    const [{ useStudioStore }, { createChartBlock }] = value!;
     const manuscript = useStudioStore.getState().manuscript;
     useStudioStore.getState().loadManuscript({
       ...manuscript,
@@ -37,8 +50,8 @@ test('editable chart families and publishing styles preserve their source data',
   await expect(editor.locator('svg[data-chart-style="monochrome"]')).toBeVisible();
   await editor.locator('input[type="checkbox"]').nth(2).check();
 
-  const readVisual = () => page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+  const readVisual = () => modules.evaluate(({ value }) => {
+    const [{ useStudioStore }] = value!;
     // Do not assume the first manuscript block remains the graphic: the editor
     // can insert text/caret blocks around structured visuals.
     return useStudioStore.getState().manuscript.sections
@@ -52,4 +65,5 @@ test('editable chart families and publishing styles preserve their source data',
   expect(visual.stylePreset).toBe('monochrome');
   expect(visual.showValues).toBe(true);
   expect(visual.cells).toEqual([['Year', 'Articles', 'Reviews'], ['2024', '12', '4'], ['2025', '18', '6'], ['2026', '23', '9']]);
+  await modules.dispose();
 });

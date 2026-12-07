@@ -69,7 +69,7 @@ import {
 import { OmiProofreadingExtension } from '../editor/extensions/OmiProofreadingExtension';
 import {
   OmiProofingMarksExtension,
-  PROOFING_MARKS_META,
+  updateProofingMarks,
   type OmiPublicationFlowBreak,
 } from '../editor/extensions/OmiProofingMarksExtension';
 import { OmiContinuousStructureExtension } from '../editor/extensions/OmiContinuousStructureExtension';
@@ -712,14 +712,14 @@ function BlockEditorComponent({
     const corrections = proofingMode === 'publication'
       ? publicationCorrections
       : [];
-    editor.view.dispatch(editor.state.tr.setMeta(PROOFING_MARKS_META, {
+    updateProofingMarks(editor.view, {
       changes,
       comments,
       corrections,
       pageFlowBreaks: proofingMode === 'publication'
         ? publicationFlowBreaks
         : [],
-    }));
+    });
   }, [
     editor,
     annotations,
