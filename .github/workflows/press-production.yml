@@ -95,7 +95,7 @@ jobs:
       - run: |
           npm ci
           npm --prefix server ci
-          npm --prefix server run build
+          DATABASE_URL=postgresql://test@127.0.0.1/unused IDENTITY_DATABASE_URL=postgresql://test@127.0.0.1/unused npm --prefix server run build
           npm install --global @vivliostyle/cli@11.0.4
           npx playwright install --with-deps chromium
           node scripts/prepare-vivliostyle-ci-browser.mjs
