@@ -69,23 +69,33 @@ fn same_observation(a: &Metadata, b: &Metadata) -> bool {
 struct Stage {
     directory: platform::Directory,
     name: PathBuf,
-    file: File,
+    file: Option<File>,
     observation: Option<Metadata>,
     published: bool,
 }
+impl Stage {
+    fn file(&self) -> &File {
+        self.file.as_ref().expect("live staging handle")
+    }
+    fn file_mut(&mut self) -> &mut File {
+        self.file.as_mut().expect("live staging handle")
+    }
+}
 impl Drop for Stage {
     fn drop(&mut self) {
-        // Never delete a replacement occupant, a foreign path, or the target.
-        if !self.published
-            && self.observation.as_ref().is_some_and(|expected| {
-                self.file
-                    .metadata()
-                    .ok()
-                    .is_some_and(|actual| same_observation(expected, &actual))
-            })
-            && self.directory.matches(&self.name, &self.file)
-        {
-            let _ = self.directory.remove(&self.name);
+        // If a Windows handle was closed for ReplaceFileW, retain an uncertain
+        // stage rather than attempting cleanup by an unpinned pathname.
+        if let Some(file) = &self.file {
+            if !self.published
+                && self.observation.as_ref().is_some_and(|expected| {
+                    file.metadata()
+                        .ok()
+                        .is_some_and(|actual| same_observation(expected, &actual))
+                })
+                && self.directory.matches(&self.name, file)
+            {
+                let _ = self.directory.remove(&self.name);
+            }
         }
     }
 }
@@ -154,45 +164,45 @@ pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Res
     let mut stage = Stage {
         directory,
         name: stage_name,
-        file,
+        file: Some(file),
         observation,
         published: false,
     };
     if let Some(file) = &original {
-        platform::copy_security(file, &stage.file)?;
+        platform::copy_security(file, stage.file())?;
     }
-    stage.observation = stage.file.metadata().ok();
-    stage.file.seek(SeekFrom::Start(0))?;
+    stage.observation = stage.file().metadata().ok();
+    stage.file_mut().seek(SeekFrom::Start(0))?;
     let half = bytes.len() / 2;
-    stage.file.write_all(&bytes[..half])?;
-    stage.observation = stage.file.metadata().ok();
+    stage.file_mut().write_all(&bytes[..half])?;
+    stage.observation = stage.file().metadata().ok();
     boundary("writing");
-    stage.file.write_all(&bytes[half..])?;
-    stage.file.sync_all()?;
-    stage.file.seek(SeekFrom::Start(0))?;
+    stage.file_mut().write_all(&bytes[half..])?;
+    stage.file().sync_all()?;
+    stage.file_mut().seek(SeekFrom::Start(0))?;
     let mut buffer = [0; 64 * 1024];
     for chunk in bytes.chunks(buffer.len()) {
-        stage.file.read_exact(&mut buffer[..chunk.len()])?;
+        stage.file_mut().read_exact(&mut buffer[..chunk.len()])?;
         if &buffer[..chunk.len()] != chunk {
             return Err(invalid("Staged manuscript failed read-back verification"));
         }
     }
-    if stage.file.read(&mut buffer[..1])? != 0 {
+    if stage.file_mut().read(&mut buffer[..1])? != 0 {
         return Err(invalid("Unexpected trailing staging data"));
     }
-    stage.observation = stage.file.metadata().ok();
+    stage.observation = stage.file().metadata().ok();
     boundary("verified");
-    if !stage.directory.location_current() || !stage.directory.matches(&stage.name, &stage.file) {
+    if !stage.directory.location_current() || !stage.directory.matches(&stage.name, stage.file()) {
         return Err(invalid("Save directory or staging object changed"));
     }
     let expected = hex_digest(&Sha256::digest(bytes));
     let staged_before = stage
         .observation
-        .as_ref()
+        .clone()
         .ok_or_else(|| invalid("Cannot inspect staged manuscript"))?;
-    if !same_observation(staged_before, &stage.file.metadata()?)
-        || digest(&mut stage.file)? != expected
-        || !same_observation(staged_before, &stage.file.metadata()?)
+    if !same_observation(&staged_before, &stage.file().metadata()?)
+        || digest(stage.file_mut())? != expected
+        || !same_observation(&staged_before, &stage.file().metadata()?)
     {
         return Err(invalid("Staged manuscript changed before publication"));
     }
@@ -207,21 +217,40 @@ pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Res
         }
     }
     if !stage.directory.location_current()
-        || !stage.directory.matches(&stage.name, &stage.file)
-        || !same_observation(staged_before, &stage.file.metadata()?)
+        || !stage.directory.matches(&stage.name, stage.file())
+        || !same_observation(&staged_before, &stage.file().metadata()?)
     {
         return Err(invalid(
             "Staged manuscript or directory changed before replacement",
         ));
     }
-    stage
-        .directory
-        .publish(&stage.name, &name, original.is_some())?;
+    let replacing = original.is_some();
+    #[cfg(windows)]
+    let stage_identity = platform::identity_token(stage.file())?;
+    #[cfg(windows)]
+    {
+        // ReplaceFileW requires the original and replacement data handles to
+        // be closed, even when opened with FILE_SHARE_DELETE. The selected
+        // directory stays pinned; verify the reopened file against this ID.
+        drop(original.take());
+        drop(stage.file.take());
+    }
+    stage.directory.publish(&stage.name, &name, replacing)?;
     stage.published = true;
+    #[cfg(windows)]
+    {
+        let published = stage.directory.open_target(&name)?;
+        if platform::identity_token(&published)? != stage_identity {
+            return Err(invalid(
+                "Published manuscript identity changed; keep the recovery checkpoint",
+            ));
+        }
+        stage.file = Some(published);
+    }
     boundary("published");
     let directory_synced = stage.directory.sync();
     let mut current = stage.directory.open_target(&name)?;
-    if !stage.directory.matches(&name, &stage.file) || digest(&mut current)? != expected {
+    if !stage.directory.matches(&name, stage.file()) || digest(&mut current)? != expected {
         return Err(invalid(
             "Published manuscript could not be verified; keep the recovery checkpoint",
         ));

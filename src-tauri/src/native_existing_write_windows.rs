@@ -35,6 +35,10 @@ fn identity(value: &BY_HANDLE_FILE_INFORMATION) -> (u32, u32, u32) {
         value.nFileIndexLow,
     )
 }
+pub(super) fn identity_token(file: &File) -> io::Result<(u32, u32, u32)> {
+    Ok(identity(&info(file)?))
+}
+
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
