@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -6,9 +7,7 @@ test('desktop publication controls stay on the left and settings dock on the rig
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
 
   const editor = menu.locator('.publication-style-editor');
   const workspace = editor.locator('.publication-style-editor-shell');
@@ -131,9 +130,7 @@ test('publication resource dock lists and filters stored hyperlinks', async ({ p
       }],
     }] });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Resources and links', exact: true }).click();
   const panel = menu.locator('.publication-resources-panel');
   await panel.getByRole('button', { name: 'Hyperlinks (1)', exact: true }).click();
@@ -149,9 +146,7 @@ test('workspace presets and custom ordering update the live rail and dock', asyn
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   const rail = editor.locator('.publication-style-ribbon');
   const canvas = editor.locator('.publication-document-canvas');
@@ -193,13 +188,11 @@ test('publication menu and toolbar dispatch the same commands and retain context
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
-  const nav = editor.getByRole('navigation', { name: 'Publication commands' });
+  const nav = editor.getByRole('navigation', { name: 'Workspace commands' });
   const rail = editor.locator('.publication-style-ribbon');
-  const layout = nav.getByRole('button', { name: 'Publication commands: Layout', exact: true });
+  const layout = nav.getByRole('button', { name: 'Workspace commands: Layout', exact: true });
   await layout.click();
   await nav.locator('[data-publication-command="thumbnails"]').click();
   await expect(editor.locator('#publication-style-ribbon-panel-thumbnails')).toBeVisible();
@@ -225,9 +218,7 @@ test('workspace shortcuts are configurable, conflict checked and scoped to non-e
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   const rail = editor.locator('.publication-style-ribbon');
   const workspace = rail.getByRole('button', { name: 'Workspace', exact: true });
@@ -248,8 +239,8 @@ test('workspace shortcuts are configurable, conflict checked and scoped to non-e
   await expect(editor.locator('.publication-resources-panel')).toBeVisible();
   await workspace.press('Control+Alt+Shift+r');
   await expect(editor.locator('.publication-resources-panel')).toHaveCount(0);
-  const nav = editor.getByRole('navigation', { name: 'Publication commands' });
-  const objects = nav.getByRole('button', { name: 'Publication commands: Objects', exact: true });
+  const nav = editor.getByRole('navigation', { name: 'Workspace commands' });
+  const objects = nav.getByRole('button', { name: 'Workspace commands: Objects', exact: true });
   await objects.click();
   await expect(nav.locator('[data-publication-command="resources"]')).toHaveAttribute('aria-keyshortcuts', 'Control+Alt+Shift+R');
   await objects.press('Escape');
@@ -264,9 +255,7 @@ test('publication handoff prepares a verified snapshot before allowing download'
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   await editor.locator('.publication-style-ribbon').getByRole('button', { name: 'Export style', exact: true }).click();
   const panel = editor.getByRole('region', { name: 'Verified OMI handoff' });

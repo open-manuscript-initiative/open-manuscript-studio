@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -17,9 +18,7 @@ test('semantic text roles offer editable point presets, languages and inherited 
       annotations: [{ ...createNoteAnnotation({ id: 'n', anchorId: 'a', targetBlockId: 'p', body: 'See also' }), noteCitations: [{ id: 'nc', target: 'bib' }] }],
     });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   await expect(canvas.locator('.publication-document-keywords')).toHaveText('History · Archives');
   await menu.getByRole('button', { name: 'Paragraph styles', exact: true }).click();
@@ -96,9 +95,7 @@ test('HTML keeps three alignments and print keeps justification and language pat
       { id: 'p', type: 'paragraph', content: 'megszentségteleníthetetlenségeskedéseitekért '.repeat(3) },
     ] }] });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const paragraph = canvas.locator('p[data-block-id="p"]');
   await expect.poll(() => paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe('justify');
@@ -145,9 +142,7 @@ test('frame justification and Hungarian hyphenation agree in preview and export'
     const current = useStudioStore.getState().manuscript;
     useStudioStore.getState().loadManuscript({ ...current, locale: 'hu-HU', extensions: { ...current.extensions, [FRAME_LAYOUT_EXTENSION]: layout } });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
   await expect(editor.locator('[data-hyphenated]')).not.toHaveCount(0);
@@ -187,9 +182,7 @@ test('title-only publication accepts typing and reaches an idle pagination state
       sections: [{ id: 'empty-section', title: '', blocks: [{ id: 'empty-paragraph', type: 'paragraph', content: '' }] }],
     });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const title = canvas.locator('textarea.publication-document-title');
   await expect(title).toHaveValue('Title');
@@ -215,9 +208,7 @@ test('title-only publication accepts typing and reaches an idle pagination state
 test('initial publication layout exposes readiness without locking the manuscript', async ({ page }) => {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   await expect(canvas.locator('textarea.publication-document-title')).toBeEditable();
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true');
@@ -237,9 +228,7 @@ test('publication local input preserves text through page view changes and parag
     const current = useStudioStore.getState().manuscript;
     useStudioStore.getState().loadManuscript({ ...current, title: 'Echo fixture', sections: [{ id: 'echo-s', title: '', blocks: [{ id: 'echo-p', type: 'paragraph', content: 'Original' }] }] });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const first = canvas.locator('.omi-continuous-tiptap-editor [data-block-id="echo-p"]');
   await first.click(); await page.keyboard.press('End');

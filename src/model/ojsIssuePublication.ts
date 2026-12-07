@@ -2,6 +2,7 @@ import type { OmiManuscriptState } from '../types/omi';
 import type { PublicationTemplate } from './publicationTemplates';
 
 export const OJS_ISSUE_ORIGIN = 'org.openmanuscript.ojs.issue';
+export const OJS_ISSUE_TEMPLATE_ID = 'omi-ojs-journal-issue';
 type RecordValue = Record<string, unknown>;
 function record(value: unknown): RecordValue | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : undefined;
@@ -24,6 +25,22 @@ function localLabel(value: unknown, locale: string): string {
     text(Object.entries(names).find(([key]) => key.toLowerCase().split(/[-_]/u)[0] === language)?.[1]) ||
     Object.values(names).map(text).find(Boolean) || '';
 }
+/** Project issue-level fields from the OJS snapshot without touching device settings. */
+export function ojsIssueFields(context: RecordValue, issue: RecordValue, locale: string) {
+  const field = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? String(value) : localLabel(value, locale);
+  return {
+    journal: field(context.name), issueTitle: field(issue.title), identification: field(issue.identification),
+    volume: field(issue.volume), number: field(issue.number), year: field(issue.year),
+    issn: field(issue.printIssn), eissn: field(issue.onlineIssn), doi: field(issue.doi),
+  };
+}
+
+export function importedOjsIssueFields(state: Pick<OmiManuscriptState, 'extensions'> & { locale?: string }) {
+  const origin = originOf(state);
+  if (!origin) return undefined;
+  return ojsIssueFields(record(origin.context) ?? {}, record(origin.issue) ?? {}, state.locale ?? '');
+}
+
 export function ojsIssueSectionLabels(state: Pick<OmiManuscriptState, 'extensions'>, locale: string): Map<string, { id: string; label: string }> {
   const result = new Map<string, { id: string; label: string }>();
   const sections = originOf(state)?.sections;
@@ -41,7 +58,7 @@ export function ojsIssueSectionLabels(state: Pick<OmiManuscriptState, 'extension
   return result;
 }
 
-/** Only suggest an unambiguous journal-specific template; never guess from a generic template. */
+/** Prefer an unambiguous journal match, otherwise offer the shared OJS layout. */
 export function suggestOjsIssueTemplate(state: Pick<OmiManuscriptState, 'extensions' | 'titleMatter'>, templates: PublicationTemplate[]): PublicationTemplate | undefined {
   const origin = originOf(state);
   if (!origin) return undefined;
@@ -55,7 +72,8 @@ export function suggestOjsIssueTemplate(state: Pick<OmiManuscriptState, 'extensi
   const byName = templates.filter(template => template.kind === 'journal-issue' &&
     [normalized(template.association), normalized(template.defaults.seriesTitle)].some(value => names.has(value)) &&
     ![issn(template.defaults.issn), issn(template.defaults.eissn)].some(value => value && identifiers.size && !identifiers.has(value)));
-  return byName.length === 1 ? byName[0] : undefined;
+  if (byName.length) return byName.length === 1 ? byName[0] : undefined;
+  return templates.find(template => template.id === OJS_ISSUE_TEMPLATE_ID && template.kind === 'journal-issue');
 }
 
 /** A previous issue's unique identifiers must not become defaults for an OJS issue. */

@@ -1,6 +1,6 @@
 # Oldalstílusok és szakaszonkénti futó fejlécek
 
-Elérés: **Publikálás → Kiadványszerkesztő → Oldalstílusok és szakaszfejlécek**.
+Elérés: **Munkaterület → Kiadványszerkesztés → Oldalstílusok és szakaszfejlécek**.
 
 ## Oldalpáros tördelés
 

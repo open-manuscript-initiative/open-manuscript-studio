@@ -371,3 +371,53 @@ test('journal EPUB keeps article identities, language variants and verified prin
     }));
   }
 });
+
+test('the common OJS template and a journal copy render the linked issue across cover, imprint and running headers', async () => {
+  const { OJS_ISSUE_TEMPLATE_ID, suggestOjsIssueTemplate } = await import('../src/model/ojsIssuePublication.ts');
+  const { builtinPublicationTemplates, prepareTemplatedPublication, capturePublicationTemplate } = await import('../src/services/publicationTemplates.ts');
+  const { clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
+  const launch = fixture();
+  launch.issue.identification = { hu: 'XXVI. évfolyam, 4. szám', en: 'Volume 26, number 4' };
+  launch.issue.title = { hu: 'Tematikus szám', en: 'Special issue' };
+  launch.issue.doi = '10.1234/issue-4';
+  const imported = createJournalIssueFromOjsHandoff(launch, 'hu');
+  const standard = suggestOjsIssueTemplate(imported, builtinPublicationTemplates())!;
+  assert.equal(standard.id, OJS_ISSUE_TEMPLATE_ID);
+  const manuscript = { ...imported, ...await prepareTemplatedPublication(imported, standard) };
+  const page = (kind: string) => getPublicationMatter(manuscript)!.pages.find(item => item.kind === kind)!;
+  assert.match(page('front-cover').content, /\[omi:journal\]/);
+  assert.match(renderHtmlArticle(manuscript).html, /XXVI\. évfolyam, 4\. szám/);
+  const imprint = resolvePublicationMatterText(page('imprint-page').content, manuscript);
+  assert.match(imprint.content, /DOI 10.1234\/issue-4/);
+  const localIdentity = clonePublicationPublisherTemplate();
+  Object.assign(localIdentity.issue, { volume: 'stale', number: 'stale', year: '1997' });
+  const style = standard.profile.publicationStyle!;
+  const header = withPrintRunningHeader('<head></head>', manuscript, style, localIdentity);
+  assert.match(header, /Folyóirat 26\/4 \(2026\)/);
+  assert.doesNotMatch(header, /stale|1997/);
+  assert.equal(localIdentity.issue.year, '1997');
+
+  const template = await capturePublicationTemplate(manuscript, style, 'House layout', 'Folyóirat');
+  assert.equal(template.defaults.doi, undefined);
+  assert.equal(template.defaults.publicationYear, undefined);
+  assert.equal(template.textDefaults?.title, undefined);
+  assert.equal(suggestOjsIssueTemplate(imported, [standard, template])?.id, template.id);
+  const nextLaunch = fixture();
+  Object.assign(nextLaunch.issue, { externalId: '42', number: '1–2', year: 2027 });
+  const next = createJournalIssueFromOjsHandoff(nextLaunch, 'hu');
+  const applied = { ...next, ...await prepareTemplatedPublication(next, template) };
+  assert.match(renderHtmlArticle(applied).html, /26 \/ 1–2 \/ 2027/);
+  assert.doesNotMatch(renderHtmlArticle(applied).html, /10.1234\/issue-4|XXVI\. évfolyam/);
+
+  const changed = structuredClone(launch);
+  Object.assign(changed.issue, { number: 5, year: 2027, identification: { hu: 'XXVI. évfolyam, 5. szám' } });
+  const refreshed = refreshOjsPublicationMatter(manuscript, changed);
+  assert.deepEqual(getPublicationMatter(refreshed), getPublicationMatter(manuscript));
+  assert.deepEqual(refreshed.sections, manuscript.sections);
+  assert.equal(refreshed.titleMatter?.publicationYear, '2027');
+  assert.match(renderHtmlArticle(refreshed).html, /XXVI\. évfolyam, 5\. szám/);
+  assert.equal(compareOjsIssue(refreshed, changed).issueMetadataChanged, false);
+  assert.equal(refreshOjsPublicationMatter(refreshed, changed), refreshed);
+  assert.equal(refreshOjsPublicationMatter({ ...manuscript, title: 'Edited title' }, changed).title, 'Edited title');
+  assert.equal(publicationShortcodeValues(refreshed, 'en')['issue-title'], 'Special issue');
+});

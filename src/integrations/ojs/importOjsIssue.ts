@@ -7,7 +7,8 @@ import type { OmiManuscript } from '../../types/omi';
 import { createManuscriptFromOjsLaunch } from './importOjsLaunchLocalized';
 import type { OjsLaunchPayload } from './importOjsLaunch';
 
-export const OJS_ISSUE_ORIGIN = 'org.openmanuscript.ojs.issue';
+import { OJS_ISSUE_ORIGIN, ojsIssueFields } from '../../model/ojsIssuePublication';
+export { OJS_ISSUE_ORIGIN };
 
 type Data = Record<string, unknown>;
 export interface IssueArticle extends Pick<OjsLaunchPayload, 'submission' | 'contributors' | 'sourceDocument'> {
@@ -40,12 +41,14 @@ function id(value: unknown): value is string {
 function scalar(value: unknown): string {
   return typeof value === 'string' ? value.trim() : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
 }
-function localized(value: unknown, locale: string): string {
-  if (!record(value)) return scalar(value);
-  const language = locale.toLowerCase().split(/[-_]/)[0];
-  return scalar(value[locale]) ||
-    scalar(Object.entries(value).find(([key]) => key.toLowerCase().split(/[-_]/)[0] === language)?.[1]) ||
-    Object.values(value).map(scalar).find(Boolean) || '';
+export function ojsIssueDocumentMetadata(context: Data, issue: Data, locale: string, installationName?: unknown) {
+  const fields = ojsIssueFields(context, issue, locale);
+  const journal = fields.journal || scalar(installationName) || 'OJS';
+  const identification = fields.identification || [fields.volume, fields.number, fields.year].filter(Boolean).join(' / ');
+  return {
+    title: [journal, identification || fields.issueTitle].filter(Boolean).join(' — '),
+    titleMatter: { seriesTitle: journal, publicationYear: fields.year, issn: fields.issn, eissn: fields.eissn, doi: fields.doi },
+  };
 }
 
 export async function fetchOjsIssueHandoff(token: string): Promise<OjsIssueHandoff> {
@@ -65,14 +68,9 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
     throw new Error('Invalid OJS planned issue handoff.');
   }
   const issue = launch.issue;
-  const journal = localized(launch.context.name, locale) || scalar(launch.installation.displayName) || 'OJS';
-  const identification = localized(issue.identification, locale) ||
-    [scalar(issue.volume), scalar(issue.number), scalar(issue.year)].filter(Boolean).join(' / ');
-  const title = [journal, identification || localized(issue.title, locale)].filter(Boolean).join(' — ');
   const blank = createBlankManuscript({
-    kind: 'volume', volumeKind: 'edited-volume', publicationKind: 'journal-issue', locale, title,
-    titleMatter: { seriesTitle: journal, publicationYear: scalar(issue.year), issn: scalar(issue.printIssn),
-      eissn: scalar(issue.onlineIssn), doi: scalar(issue.doi) },
+    kind: 'volume', volumeKind: 'edited-volume', publicationKind: 'journal-issue', locale,
+    ...ojsIssueDocumentMetadata(launch.context, issue, locale, launch.installation.displayName),
   });
   const batch = createOmiStudyImportBatch(extractManuscriptState(blank));
   const seenSections = new Set<string>();

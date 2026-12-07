@@ -14,3 +14,19 @@
 .publication-template-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; }
 .publication-template-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .publication-template-actions button { min-height: 2.75rem; padding: .5rem .75rem; max-width: 100%; white-space: normal; }
+.publication-template-editor {
+  box-sizing: border-box;
+  width: min(96vw, 90rem);
+  max-width: 100vw;
+  max-height: 94dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(.75rem, 2vw, 1.5rem);
+  border: 1px solid var(--border-color, #d4dce5);
+  border-radius: .6rem;
+  color: inherit;
+  background: var(--surface-color, white);
+}
+.publication-template-editor::backdrop { background: rgb(0 0 0 / 45%); }
+.publication-template-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.publication-template-editor-heading h2 { margin: 0; }

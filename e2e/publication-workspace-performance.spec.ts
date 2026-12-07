@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -21,8 +22,6 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
       })) }],
     });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
   // Collect content-free browser diagnostics from the actual layout surface.
   await page.evaluate(() => {
     const samples = { count: 0, totalMs: 0, maxMs: 0 };
@@ -37,7 +36,7 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
     observer?.observe({ entryTypes: ['longtask'] });
     Object.assign(window, { omiPublicationBenchmark: { samples, observer, startedAt: performance.now() } });
   });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const content = canvas.locator('.publication-document-content');
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 60_000 });

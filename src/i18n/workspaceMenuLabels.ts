@@ -44,7 +44,7 @@ export function getLegacyRouteLabels(locale: SupportedLocale, t: (key: AppTransl
     notes: t('studio.navigation.notes'), references: t('studio.navigation.references'),
     history: t('studio.navigation.history'), validation: translateCatalog(locale, '/uncataloguedUi/validationModel/title'),
     'editorial-workflow': supplemental.editorialWorkspace, assignments: supplemental.assignments, signatures: supplemental.signatures,
-    'publication-editor': supplemental.publicationEditor, publication: getPublicationProfileCopy(locale).navigation,
+    publication: getPublicationProfileCopy(locale).navigation,
     tools: supplemental.tools, settings: t('studio.navigation.settings'),
     account: getHeaderSupplementalCopy(locale).account, 'interface-language': t('studio.languageSwitcher'),
     lists: getListsLabel(locale), modules: getModuleShellCopy(locale).navigation,

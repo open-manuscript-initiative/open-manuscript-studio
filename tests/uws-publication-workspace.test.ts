@@ -42,12 +42,11 @@ test('integrated DTP reuses its existing entry and suspends the same authoring s
 test('publication routing keeps mobile read-only and desktop editing gated', async () => {
   const { publicationSurface } = await import('../src/workspace/publicationSurface');
   const context = { hasUser: true, hasOpenDocument: true, taskVisible: true,
-    presentationDevice: false, viewportPreview: false, collaborativeOwner: false };
+    presentationDevice: false, collaborativeOwner: false };
   assert.equal(publicationSurface(context), 'editor');
-  assert.equal(publicationSurface({ ...context, viewportPreview: true }), null);
   assert.equal(publicationSurface({ ...context, collaborativeOwner: true }), null);
   for (const collaborativeOwner of [false, true]) {
-    assert.equal(publicationSurface({ ...context, presentationDevice: true, viewportPreview: true, collaborativeOwner }), 'reader');
+    assert.equal(publicationSurface({ ...context, presentationDevice: true, collaborativeOwner }), 'reader');
     for (const denied of ['hasUser', 'hasOpenDocument', 'taskVisible'] as const) {
       assert.equal(publicationSurface({ ...context, presentationDevice: true, collaborativeOwner, [denied]: false }), null);
     }

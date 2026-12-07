@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -255,9 +256,7 @@ for (const width of [1440, 393]) {
 
 async function openPublicationMatter(page: Page) {
   await expect(page.locator('.omi-volume-workspace-tabs').getByRole('tab', { name: 'Covers and title pages', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('group', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await expect(page.locator('.publication-style-editor')).toHaveAttribute('data-publication-page-count', /^[1-9]\d*$/);
   await menu.getByRole('tab', { name: 'Covers and title pages', exact: true }).click();
 }

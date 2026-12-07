@@ -1,3 +1,5 @@
+import { readOmpVolumeOrigin } from './ompVolumeOrigin';
+import { importedOjsIssueFields, safeOjsIssueTemplate } from './ojsIssuePublication';
 import { refreshPublicationTables } from './tableAppearancePresets';
 import { applyPublicationProfileDefaults, BUILTIN_PUBLICATION_PROFILES, type OmiPublicationProfile } from './publicationProfile';
 import { validatePublisherProfile } from './publisherProfileImport';
@@ -61,28 +63,46 @@ export function getAppliedPublicationTemplate(state: Pick<OmiManuscriptState, 'e
   return state.extensions?.[PUBLICATION_TEMPLATE_EXTENSION] as AppliedPublicationTemplate | undefined;
 }
 
+export function mapTemplateRichText(value: string, transform: (text: string) => string): string {
+  const doc = JSON.parse(value);
+  function visit(node: { type?: string; text?: string; content?: typeof node[] }) {
+    if (typeof node.text === 'string') node.text = transform(node.text);
+    node.content?.forEach(visit);
+    if (node.content) node.content = node.content.filter((child) => child.type !== 'text' || child.text);
+  }
+  visit(doc);
+  return JSON.stringify(doc);
+}
+
 /** Replace text nodes only, preserving rich text marks and frame geometry. */
 export function mapPublicationMatterText(matter: PublicationMatter, transform: (text: string) => string): PublicationMatter {
   const next = structuredClone(matter);
-  function richText(value: string): string {
-    const doc = JSON.parse(value);
-    function visit(node: { type?: string; text?: string; content?: typeof node[] }) {
-      if (typeof node.text === 'string') node.text = transform(node.text);
-      node.content?.forEach(visit);
-      if (node.content) node.content = node.content.filter((child) => child.type !== 'text' || child.text);
-    }
-    visit(doc);
-    return JSON.stringify(doc);
-  }
   for (const page of next.pages) {
-    page.content = richText(page.content);
-    for (const frame of page.frames ?? []) if (frame.content) frame.content = richText(frame.content);
+    page.content = mapTemplateRichText(page.content, transform);
+    for (const frame of page.frames ?? []) if (frame.content) frame.content = mapTemplateRichText(frame.content, transform);
   }
   return next;
 }
 
 export function publicationTemplateValues(state: OmiManuscriptState): Record<string, string> {
   return { title: state.title, subtitle: state.subtitle ?? '', motto: state.motto ?? '', ...state.titleMatter, halfTitle: state.titleMatter?.halfTitle || state.title };
+}
+
+export function publicationTemplateBindings(publication: OmiManuscriptState): Record<string, string> {
+  const values = publicationTemplateValues(publication);
+  // Keep OJS fields as render-time shortcodes in saved pages and text frames.
+  const linked = importedOjsIssueFields(publication);
+  if (linked) Object.assign(values, {
+    title: '[omi:title]', journalTitle: '[omi:journal]', seriesTitle: '[omi:journal]',
+    volume: '[omi:volume]', issue: '[omi:number]', number: '[omi:number]', year: '[omi:year]',
+    issueTitle: '[omi:issue-title]', issueIdentification: '[omi:issue-identification]',
+    publicationYear: '[omi:year]', issn: '[omi:issn]', eissn: '[omi:eissn]', doi: '[omi:doi]',
+  });
+  if (readOmpVolumeOrigin(publication)) Object.assign(values, {
+    title: '[omi:title]', publisherName: '[omi:publisher]', seriesTitle: '[omi:series]',
+    isbn: '[omi:isbn]', electronicIsbn: '[omi:electronic-isbn]', doi: '[omi:doi]',
+  });
+  return values;
 }
 
 export function publicationTemplatePageToken(name: 'imprint' | 'titlePage'): string {
@@ -99,7 +119,8 @@ export function capturePublicationMatter(state: OmiManuscriptState): Publication
     if (!replacements.length) return text;
     const escaped = replacements.map(([, value]) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const pattern = new RegExp(escaped.join('|'), 'g');
-    return text.replace(pattern, (match) => `{{${replacements.find(([, value]) => value === match)![0]}}}`);
+    return text.split(/(\[omi:[^\]]+\]|\{\{[a-zA-Z][a-zA-Z0-9]*\}\})/g).map((part, index) =>
+      index % 2 ? part : part.replace(pattern, (match) => `{{${replacements.find(([, value]) => value === match)![0]}}}`)).join('');
   });
 }
 
@@ -108,18 +129,28 @@ export function applyPublicationTemplate(state: OmiManuscriptState, template: Pu
   if (getDocumentStructureProfile(state).kind !== 'volume') throw new Error('A publication template requires a volume or journal issue.');
   const kind = getPublicationMatter(state)?.publicationKind ?? 'volume';
   if (kind !== template.kind) throw new Error('Publication template type does not match.');
+  template = safeOjsIssueTemplate(state, template);
   const titleMatter = { ...state.titleMatter };
-  for (const key of publicationTemplateDefaultFields(template.kind)) if (!titleMatter[key]?.trim() && template.defaults[key]) titleMatter[key] = template.defaults[key];
+  const omp = readOmpVolumeOrigin(state);
+  for (const key of publicationTemplateDefaultFields(template.kind)) {
+    if (omp && (key === 'doi' || key === 'publicationYear' || key === 'otherIdentifiers')) continue;
+    if (!titleMatter[key]?.trim() && template.defaults[key]) titleMatter[key] = template.defaults[key];
+  }
   const text = Object.fromEntries((['title', 'subtitle', 'motto'] as const).map((key) => [key, state[key]?.trim() ? state[key] : template.textDefaults?.[key] ?? state[key]]));
   const publication = { ...state, ...text, titleMatter };
-  const values = publicationTemplateValues(publication);
+  const values = publicationTemplateBindings(publication);
+  const linked = importedOjsIssueFields(state) || omp;
+  const pageState = linked ? {
+    ...publication, title: '[omi:title]',
+    titleMatter: Object.fromEntries(Object.entries(titleMatter).map(([key, value]) => [key, value ? values[key] ?? value : value])),
+  } : publication;
   const sourceMatter = structuredClone(template.matter);
   for (const page of sourceMatter.pages) {
     // Whole-page metadata blocks can add/remove optional identifier lines.
     if (page.content === publicationTemplatePageToken('imprint')) {
-      page.content = publicationMatterTemplate('imprint-page', publication);
+      page.content = publicationMatterTemplate('imprint-page', pageState);
     }
-    if (page.content === publicationTemplatePageToken('titlePage')) page.content = publicationMatterTemplate('title-page', publication);
+    if (page.content === publicationTemplatePageToken('titlePage')) page.content = publicationMatterTemplate('title-page', pageState);
   }
   let matter = mapPublicationMatterText(sourceMatter, (text) => text.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_, key: string) => Object.hasOwn(values, key) ? values[key] ?? '' : ''));
   // A calculated layout count is refreshed; a user-entered count is a setting.

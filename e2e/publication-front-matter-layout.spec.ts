@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -22,8 +23,7 @@ for (const facing of [false, true]) {
         })) }],
       });
     }, facing);
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Publication editor', exact: true }).click();
+    await openPublicationWorkspace(page);
     const canvas = page.locator('.publication-document-canvas');
     await expect(canvas.locator('.publication-document-title')).toBeVisible();
     await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 30_000 });

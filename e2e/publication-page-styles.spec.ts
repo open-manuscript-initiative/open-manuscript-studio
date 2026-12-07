@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -27,9 +28,7 @@ test('section headers and individual page masters reflow, persist and feed PDF o
       .map((block) => ({ id: block.id, text: JSON.parse(block.content).content[0].content.map((node: { text?: string }) => node.text ?? '').join('') }));
   });
   expect(originalParagraphs).toHaveLength(24);
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   await editor.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption('50');
   expect(await page.evaluate(async () => {

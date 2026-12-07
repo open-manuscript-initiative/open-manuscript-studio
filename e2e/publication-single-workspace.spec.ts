@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -5,9 +6,7 @@ test('publication editor presents one canonical manuscript view with optional fr
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
 
   const liveEditor = menu.locator('.publication-style-editor');
   const canvas = liveEditor.locator('.publication-document-canvas');
@@ -46,9 +45,7 @@ test('mobile preview shows one publication editor with expandable frame tools, n
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const liveEditor = menu.locator('.publication-style-editor');
   await expect(liveEditor.locator('.publication-document-canvas')).toBeVisible();
   const toggle = liveEditor.getByRole('button', { name: 'Frames and page styles', exact: true });
@@ -74,9 +71,7 @@ for (const width of [1440, 393]) {
       state.loadManuscript({ ...state.manuscript, documentStructure: createDocumentStructureProfile('volume') });
     });
     await expect(page.locator('.omi-volume-front-matter-workspace').getByRole('tab', { name: 'Covers and title pages', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-    await menu.getByRole('group', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Publication editor', exact: true }).click();
+    const menu = await openPublicationWorkspace(page);
     const editor = menu.locator('.publication-style-editor');
     const canvas = editor.locator('.publication-document-canvas');
     await canvas.evaluate((element) => element.setAttribute('data-workspace-identity', 'retained'));

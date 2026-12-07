@@ -30,12 +30,12 @@ export function stagePublicationMatter(model: PublicationMatter, addedAsset?: Om
   checkpointTimer = setTimeout(() => useStudioStore.getState().checkpoint('idle'), 2500);
 }
 
-export async function importPublicationMatterImage(file: File, manuscriptId: string): Promise<OmiAsset> {
+export async function importPublicationMatterImage(file: File, manuscriptId: string, store = putAssetPayload): Promise<OmiAsset> {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 16 * 1024 * 1024) {
     throw new Error('Use a PNG, JPEG or WebP image up to 16 MiB.');
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const asset = await createAssetMetadata(bytes, { mediaType: file.type, fileName: file.name, role: 'figure' });
-  await putAssetPayload(manuscriptId, asset.id, bytes);
+  await store(manuscriptId, asset.id, bytes);
   return asset;
 }

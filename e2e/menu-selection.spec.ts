@@ -27,7 +27,7 @@ for (const layout of ['desktop', 'mobile'] as const) {
         'Contributors', 'Lists', 'Translations', 'Lists', 'Manuscript data',
         'Lists', 'Notes', 'Lists', 'Tools', 'Integrations', 'Tools', 'OMI Agents',
         'Settings', 'Research modules', 'Settings', 'Help', 'Settings',
-        'Publication editor', 'Integrations',
+        'Publication', 'Integrations',
       ]) {
         await test.step(label, async () => {
           if (await navigation.isHidden()) await toggle.click();
@@ -37,7 +37,6 @@ for (const layout of ['desktop', 'mobile'] as const) {
           if (['Lists', 'Integrations', 'OMI Agents', 'Research modules', 'Help'].includes(label)) {
             await expect(content.locator(':scope > :visible')).toHaveCount(1);
             await expect(content.locator('.studio-help-portal')).toBeVisible();
-            await expect(content).not.toHaveClass(/studio-menu-content--publication-editor/);
           }
           await toggle.click();
 

@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -6,9 +7,7 @@ test('custom paragraph styles can be created, edited, inherited and reset in the
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   await editor.getByRole('button', { name: 'Paragraph styles', exact: true }).click();
   const panel = editor.locator('#publication-style-ribbon-panel-paragraphStyles');

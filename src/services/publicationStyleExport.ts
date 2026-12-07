@@ -1,3 +1,4 @@
+import { importedOjsIssueFields, OJS_ISSUE_ORIGIN } from '../model/ojsIssuePublication';
 import { validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
 import { createRunningStudyFields, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { normalizePublicationTableStyles, type PublicationTableStyles } from '../model/tableAppearancePresets';
@@ -920,6 +921,19 @@ export function withPublicationStyleCss(
   return html.replace('</head>', `  <style data-omi-publication-style="${target}">\n${css}\n  </style>\n</head>`);
 }
 
+/** Resolve the journal fields per document even when the caller supplied a local layout profile. */
+export function publicationIssueIdentity(manuscript: Pick<OmiManuscript, 'extensions'> & { locale?: string }, identity: PublicationPublisherIdentity) {
+  const fields = importedOjsIssueFields(manuscript);
+  if (!fields) return identity;
+  return { ...identity, journalTitle: fields.journal, journalShortTitle: fields.journal,
+    issue: { ...identity.issue, volume: fields.volume, number: fields.number, year: fields.year },
+    identifiers: { ...identity.identifiers, issn: fields.issn, eissn: fields.eissn } };
+}
+
+export function publicationFallbackYear(manuscript: Pick<OmiManuscript, 'extensions' | 'updatedAt'>): string {
+  return manuscript.extensions?.[OJS_ISSUE_ORIGIN] ? '' : manuscript.updatedAt.slice(0, 4);
+}
+
 export function withPrintRunningHeader(
   html: string,
   manuscript: Pick<OmiManuscript, 'title' | 'updatedAt'> & Partial<OmiManuscript>,
@@ -927,6 +941,7 @@ export function withPrintRunningHeader(
   identity: PublicationPublisherIdentity = loadPublicationPublisherIdentity(),
 ): string {
   if (!style.runningHeaders.enabled && !style.pageStyles) return html;
+  identity = publicationIssueIdentity(manuscript, identity);
   const studyFields = manuscript.id && manuscript.locale && manuscript.sections && manuscript.agents && manuscript.contributions ? createRunningStudyFields(manuscript as OmiManuscript) : undefined;
   const dynamicStudy = !!studyFields && studyFields.bySection.size > 0 && [style.runningHeaders, ...(style.pageStyles?.styles.map(item => item.runningHeaders) ?? []), ...(style.pageStyles?.sections.flatMap(item => item.runningHeaders ? [item.runningHeaders] : []) ?? [])].some(header => [header.even.left, header.even.right, header.odd.left, header.odd.right].some(containsStudyRunningShortcodes));
   const dynamicSection = style.runningHeaders.enabled && [style.runningHeaders.even.left, style.runningHeaders.even.right, style.runningHeaders.odd.left, style.runningHeaders.odd.right].some(containsSectionRunningShortcodes);
@@ -938,7 +953,7 @@ export function withPrintRunningHeader(
     journalTitle: identity.journalTitle || style.name,
     volume: identity.issue.volume,
     issue: identity.issue.number,
-    year: identity.issue.year || manuscript.updatedAt.slice(0, 4),
+    year: identity.issue.year || publicationFallbackYear(manuscript),
   };
   const family = cssFontFamily(style.fonts.body.family, style.fonts.body.fallback);
   const rule = style.runningHeaders.rule.enabled
@@ -966,7 +981,7 @@ export function withPrintRunningHeader(
 `;
   return html.replace(
     '</head>',
-    `  <style data-omi-print-running-headers>${headerCss}\n${buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, manuscript.updatedAt.slice(0, 4), bodyPageOffset, studyFields)}</style>\n</head>`,
+    `  <style data-omi-print-running-headers>${headerCss}\n${buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, publicationFallbackYear(manuscript), bodyPageOffset, studyFields)}</style>\n</head>`,
   );
 }
 
@@ -976,6 +991,7 @@ export function withPublisherIdentity(
   target: PublicationStyleTarget,
   identity: PublicationPublisherIdentity = loadPublicationPublisherIdentity(),
 ): string {
+  identity = publicationIssueIdentity(manuscript, identity);
   const showBranding = target === 'print'
     ? identity.display.firstPageBranding && identity.branding.logo.showInPdf
     : identity.display.htmlArticleBranding && identity.branding.logo.showInHtml;
@@ -1001,7 +1017,7 @@ function renderPublisherLegalBlock(
   manuscript: OmiManuscript,
   identity: PublicationPublisherIdentity,
 ): string {
-  const year = identity.issue.year.trim() || manuscript.updatedAt.slice(0, 4);
+  const year = identity.issue.year.trim() || publicationFallbackYear(manuscript);
   const lines: string[] = [];
 
   if (identity.legal.copyright.enabled) {

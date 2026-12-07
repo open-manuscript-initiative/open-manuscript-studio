@@ -6,7 +6,7 @@ import type { EditorHistoryActions, EditorHistoryKind } from '../editor/editorHi
 
 export const legacyStudioViews = [
   'document', 'manuscript', 'contributors', 'translations', 'notes', 'references', 'history',
-  'validation', 'editorial-workflow', 'assignments', 'signatures', 'publication-editor',
+  'validation', 'editorial-workflow', 'assignments', 'signatures',
   'publication', 'tools', 'settings', 'account', 'interface-language',
 ] as const;
 export type LegacyStudioView = typeof legacyStudioViews[number];
@@ -14,9 +14,8 @@ export function isLegacyStudioView(route: LegacyMenuRoute): route is LegacyStudi
   return (legacyStudioViews as readonly LegacyMenuRoute[]).includes(route);
 }
 
-/** DTP is already open and Play feedback is mobile-only. Those routes retain
- * their original compatibility navigation; neither is a second DTP entry. */
-export type DirectWorkspaceRoute = Exclude<LegacyMenuRoute, 'publication-editor' | 'google-play-feedback'>;
+/** Play feedback is available only in the mobile menu. */
+export type DirectWorkspaceRoute = Exclude<LegacyMenuRoute, 'google-play-feedback'>;
 export interface LegacyRouteContext {
   role: WorkflowRole;
   hasUser: boolean;
@@ -25,7 +24,7 @@ export interface LegacyRouteContext {
 export function availableDirectWorkspaceRoutes(context: LegacyRouteContext): DirectWorkspaceRoute[] {
   if (!context.hasUser) return [];
   return (Object.keys(legacyMenuCategories) as LegacyMenuRoute[]).filter((route): route is DirectWorkspaceRoute => {
-    if (route === 'publication-editor' || route === 'google-play-feedback') return false;
+    if (route === 'google-play-feedback') return false;
     if (route === 'assignments' && !context.hasAssignment) return false;
     if (route === 'account' || route === 'interface-language' || route === 'help' || route === 'feedback') return true;
     return isWorkflowTaskVisible(context.role, route);
