@@ -350,6 +350,7 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
                 id="login-email"
                 name="email"
                 type="email"
+                dir="ltr"
                 value={email}
                 autoComplete="email"
                 required
@@ -571,48 +572,55 @@ function getInstitutionAdminCopy(locale: string) {
 }
 
 function providerButtonLabel(label: string, locale: string): string {
+  if (locale === 'he') return `כניסה באמצעות \u2068${label}\u2069`;
   if (locale === 'hu') return `Bejelentkezés – ${label}`;
   if (locale === 'de') return `Anmelden mit ${label}`;
   return `Sign in with ${label}`;
 }
 
 function adminProviderButtonLabel(label: string, locale: string): string {
+  if (locale === 'he') return `כניסה לניהול באמצעות \u2068${label}\u2069`;
   if (locale === 'hu') return `Adminisztrátori belépés – ${label}`;
   if (locale === 'de') return `Administrator-Anmeldung mit ${label}`;
   return `Administrator sign in with ${label}`;
 }
 
 function providerOpenError(label: string, locale: string): string {
+  if (locale === 'he') return `לא ניתן לפתוח את הכניסה באמצעות \u2068${label}\u2069. אפשר לנסות שוב.`;
   if (locale === 'hu') return `A(z) ${label} bejelentkezés nem nyitható meg. Próbálja újra.`;
   if (locale === 'de') return `${label} konnte nicht geöffnet werden. Bitte versuchen Sie es erneut.`;
   return `${label} sign-in could not be opened. Please try again.`;
 }
 
 function federatedErrorMessage(code: string, locale: string): string {
-  const messages: Record<string, [string, string, string]> = {
+  const messages: Record<string, [string, string, string, string]> = {
     orcid_not_linked: [
       'This ORCID iD is not linked to a Studio account yet. Sign in with e-mail first and link ORCID from your profile.',
       'Ez az ORCID iD még nincs Stúdió-fiókhoz kapcsolva. Jelentkezzen be e-maillel, majd kapcsolja hozzá az ORCID-ot a profiljában.',
       'Diese ORCID iD ist noch nicht mit einem Studio-Konto verknüpft. Melden Sie sich zuerst per E-Mail an und verknüpfen Sie ORCID im Profil.',
+      'מזהה ORCID זה עדיין אינו מקושר לחשבון בסטודיו. יש להיכנס תחילה באמצעות דוא״ל ולקשר את המזהה בפרופיל.',
     ],
-    orcid_state_expired: ['The ORCID sign-in request expired. Please try again.', 'Az ORCID-bejelentkezési kérés lejárt. Próbálja újra.', 'Die ORCID-Anmeldung ist abgelaufen. Bitte versuchen Sie es erneut.'],
-    orcid_signin_failed: ['ORCID sign-in failed.', 'Az ORCID-bejelentkezés nem sikerült.', 'Die ORCID-Anmeldung ist fehlgeschlagen.'],
-    orcid_callback_invalid: ['The ORCID response is invalid.', 'Az ORCID válasza érvénytelen.', 'Die ORCID-Antwort ist ungültig.'],
+    orcid_state_expired: ['The ORCID sign-in request expired. Please try again.', 'Az ORCID-bejelentkezési kérés lejárt. Próbálja újra.', 'Die ORCID-Anmeldung ist abgelaufen. Bitte versuchen Sie es erneut.', 'פג תוקף הבקשה לכניסה באמצעות ORCID. אפשר לנסות שוב.'],
+    orcid_signin_failed: ['ORCID sign-in failed.', 'Az ORCID-bejelentkezés nem sikerült.', 'Die ORCID-Anmeldung ist fehlgeschlagen.', 'הכניסה באמצעות ORCID נכשלה.'],
+    orcid_callback_invalid: ['The ORCID response is invalid.', 'Az ORCID válasza érvénytelen.', 'Die ORCID-Antwort ist ungültig.', 'התגובה שהתקבלה מ־ORCID אינה תקינה.'],
     omi_account_not_linked: [
       'This OMI account is not linked to this Studio account yet. Sign in locally first, then connect the OMI account under Account → Connected identities.',
       'Ez az OMI-fiók még nincs ehhez a Stúdió-fiókhoz kapcsolva. Először jelentkezzen be helyben, majd a Fiók → Kapcsolt identitások alatt kapcsolja hozzá az OMI-fiókot.',
       'Dieses OMI-Konto ist noch nicht mit diesem Studio-Konto verbunden. Melden Sie sich zuerst lokal an und verbinden Sie danach das OMI-Konto unter Konto → Verknüpfte Identitäten.',
+      'חשבון OMI זה עדיין אינו מקושר לחשבון בסטודיו. יש להיכנס תחילה לחשבון המקומי ולקשר את חשבון OMI בהגדרות החשבון, תחת חשבונות מקושרים.',
     ],
     oidc_account_exists: [
       'A Studio account already exists with this e-mail address. Sign in with e-mail first and connect the provider from Account settings.',
       'Ezzel az e-mail-címmel már létezik Stúdió-fiók. Először jelentkezzen be e-maillel, majd a Fiók beállításainál kapcsolja hozzá a szolgáltatót.',
       'Für diese E-Mail-Adresse existiert bereits ein Studio-Konto. Melden Sie sich zuerst per E-Mail an und verbinden Sie den Anbieter in den Kontoeinstellungen.',
+      'כבר קיים חשבון בסטודיו עם כתובת הדוא״ל הזאת. יש להיכנס באמצעות דוא״ל ולקשר את ספק הזהות בהגדרות החשבון.',
     ],
-    oidc_state_expired: ['The external sign-in request expired. Please try again.', 'A külső bejelentkezési kérés lejárt. Próbálja újra.', 'Die externe Anmeldung ist abgelaufen. Bitte versuchen Sie es erneut.'],
-    oidc_signin_failed: ['External sign-in failed.', 'A külső bejelentkezés nem sikerült.', 'Die externe Anmeldung ist fehlgeschlagen.'],
-    oidc_callback_invalid: ['The external sign-in response is invalid.', 'A külső bejelentkezési válasz érvénytelen.', 'Die externe Anmeldeantwort ist ungültig.'],
+    oidc_state_expired: ['The external sign-in request expired. Please try again.', 'A külső bejelentkezési kérés lejárt. Próbálja újra.', 'Die externe Anmeldung ist abgelaufen. Bitte versuchen Sie es erneut.', 'פג תוקף הבקשה לכניסה דרך ספק הזהות. אפשר לנסות שוב.'],
+    oidc_signin_failed: ['External sign-in failed.', 'A külső bejelentkezés nem sikerült.', 'Die externe Anmeldung ist fehlgeschlagen.', 'הכניסה דרך ספק הזהות נכשלה.'],
+    oidc_callback_invalid: ['The external sign-in response is invalid.', 'A külső bejelentkezési válasz érvénytelen.', 'Die externe Anmeldeantwort ist ungültig.', 'התגובה שהתקבלה מספק הזהות אינה תקינה.'],
   };
   const value = messages[code] ?? messages.oidc_signin_failed;
+  if (locale === 'he') return value[3];
   return locale === 'hu' ? value[1] : locale === 'de' ? value[2] : value[0];
 }
 

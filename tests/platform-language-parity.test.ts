@@ -125,3 +125,18 @@ test('Studio preloads the active locale and switches languages only after loadin
     /isTranslationDictionaryLoaded\(locale\)/,
   );
 });
+
+test('Hebrew base strings match catalog keys and cover each account form', async () => {
+  const { hebrewBaseTranslations } = await import('../src/i18n/hebrewBaseTranslations.ts');
+  const { resolveCatalogTranslation } = await import('../src/i18n/catalogTranslation.ts');
+  const english = JSON.parse(readFileSync(new URL('../src/i18n/locales/en/studio.json', import.meta.url), 'utf8'));
+  for (const [pointer, text] of Object.entries(hebrewBaseTranslations)) {
+    assert.equal(typeof resolveCatalogTranslation(english, pointer), 'string', pointer);
+    assert.ok(text.trim().length, pointer);
+  }
+  for (const surface of ['authFields', 'loginHero', 'loginPathway', 'institutionAdmin', 'registerHero', 'passwordRecoveryPage']) {
+    for (const key of Object.keys(english.interface[surface])) {
+      assert.ok(hebrewBaseTranslations['/interface/' + surface + '/' + key], surface + '.' + key);
+    }
+  }
+});
