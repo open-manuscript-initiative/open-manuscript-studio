@@ -4,93 +4,109 @@ import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
 
-test('one study editor and its real history survive print projection, return and re-entry', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await installMockStudioApi(page); await signInToStudio(page);
-  await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const state = useStudioStore.getState();
-    state.loadManuscript({ ...state.manuscript, title: 'Shared study', sections: [{ id: 'shared-section', title: '', blocks: [
-      { id: 'shared-a', type: 'paragraph', content: 'Alpha' }, { id: 'shared-b', type: 'paragraph', content: 'Beta' },
-    ] }] });
+for (const entry of ['switcher', 'menu'] as const) {
+  test(`${entry} print and HTML retain the study editor and its native history`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await installMockStudioApi(page); await signInToStudio(page);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
+    await page.evaluate(async () => {
+      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+      const state = useStudioStore.getState();
+      state.loadManuscript({ ...state.manuscript, title: 'Shared study', sections: [{ id: 'shared-section', title: '', blocks: [
+        { id: 'shared-a', type: 'paragraph', content: 'Alpha' }, { id: 'shared-b', type: 'paragraph', content: 'Beta' },
+      ] }] });
+    });
+    const initial = page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor');
+    await expect(initial).toBeVisible();
+    await initial.evaluate(element => element.setAttribute('data-shared-owner', 'original'));
+    const editor = page.locator('[data-shared-owner="original"]');
+    const saved = await editor.evaluateHandle(element => {
+      const editor = (element as HTMLElement & { editor: Editor }).editor;
+      return { editor, view: editor.view, element, doc: editor.state.doc };
+    });
+    const switcher = page.locator('.focus-workspace-switcher');
+    const open = async () => {
+      if (entry === 'menu') {
+        await page.locator('.focus-primary-menu-button').click();
+        await page.getByRole('dialog', { name: 'Manuscript menu' }).getByRole('button', { name: 'Publication editor', exact: true }).click();
+      } else {
+        await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+        const option = switcher.locator('[data-workspace-option="publication"]');
+        await expect(option).not.toHaveAttribute('aria-disabled', 'true');
+        await option.click();
+      }
+      await expect(page.locator('.publication-document-canvas [data-shared-owner="original"]')).toBeVisible();
+      await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);
+      expect(await editor.evaluate(element => Boolean(element.closest('[hidden], [inert]')))).toBe(false);
+    };
+    const close = async () => {
+      if (entry === 'menu') {
+        const drawer = page.getByRole('dialog', { name: 'Manuscript menu' });
+        await drawer.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+        await drawer.locator('[data-home-navigation]').click();
+      } else {
+        await switcher.getByRole('button', { name: /^Workspace:/ }).click();
+        await switcher.locator('[data-workspace-option="manuscript"]').click();
+      }
+      await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
+      await expect(page.locator('.omi-authoring-workspace [data-shared-owner="original"]')).toBeVisible();
+    };
+    await open();
+    expect(await saved.evaluate(s => s.editor.view === s.view && s.editor.state.doc === s.doc && s.editor.view.dom === s.element)).toBe(true);
+    await close();
+    await editor.locator('> p[data-block-id="shared-a"]').click();
+    await page.keyboard.press('End'); await page.keyboard.type(' AUTHOR');
+    await open();
+    await editor.locator('> p[data-block-id="shared-b"]').click();
+    await page.keyboard.press('End'); await page.keyboard.type(' PRINT');
+    await close();
+    await editor.click();
+    const undo = page.locator('.focus-history-controls:visible').getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true });
+    const redo = page.locator('.focus-history-controls:visible').getByRole('button', { name: 'Redo (Ctrl+Y / Ctrl+Shift+Z)', exact: true });
+    await undo.click();
+    await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta');
+    await expect(editor.locator('[data-block-id="shared-a"]')).toHaveText('Alpha AUTHOR');
+    await undo.click();
+    await expect(editor.locator('[data-block-id="shared-a"]')).toHaveText('Alpha');
+    await redo.click(); await redo.click();
+    await expect(editor).toContainText('Beta PRINT');
+    await open();
+    const menu = page.locator('.publication-command-menu');
+    await menu.getByRole('button', { name: entry === 'menu' ? 'Publication commands: Edit' : 'Workspace commands: Edit', exact: true }).click();
+    await menu.locator('[data-editor-history-command="undo"]').click();
+    await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta');
+    await close();
+    await editor.click(); await redo.click();
+    await expect(editor).toContainText('Beta PRINT');
+    expect(await saved.evaluate(s => !s.editor.isDestroyed && s.editor.view === s.view && s.editor.view.dom === s.element)).toBe(true);
+    await open();
+    const canvas = page.locator('.publication-document-canvas');
+    await canvas.getByRole('button', { name: 'HTML5 visual editor', exact: true }).click();
+    await expect(canvas.locator('.publication-html-section-editor [data-shared-owner="original"]')).toBeVisible();
+    expect(await saved.evaluate(s => s.editor.isEditable && s.editor.view === s.view)).toBe(true);
+    const htmlParagraph = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="shared-b"]');
+    await htmlParagraph.click(); await page.keyboard.press('End'); await page.keyboard.type(' HTML');
+    await canvas.getByRole('button', { name: 'Print layout', exact: true }).click();
+    await expect(canvas.locator('[data-shared-owner="original"]')).toBeVisible();
+    await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta PRINT HTML');
+    await close();
+    await editor.locator('[data-block-id="shared-b"]').click();
+    await undo.click();
+    await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta PRINT');
+    await redo.click();
+    await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta PRINT HTML');
+    expect(await saved.evaluate(s => s.editor.view === s.view)).toBe(true);
+    await open();
+    await editor.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace');
+    await page.keyboard.type('Replaced study body');
+    await expect(editor).toContainText('Replaced study body');
+    await close();
+    expect(await saved.evaluate(s => !s.editor.isDestroyed && s.editor.view === s.view)).toBe(true);
+    expect(errors).toEqual([]);
+    await saved.dispose();
   });
-  const initial = page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor');
-  await expect(initial).toBeVisible();
-  await initial.evaluate(element => element.setAttribute('data-shared-owner', 'original'));
-  const editor = page.locator('[data-shared-owner="original"]');
-  const saved = await editor.evaluateHandle(element => {
-    const editor = (element as HTMLElement & { editor: Editor }).editor;
-    return { editor, view: editor.view, element, doc: editor.state.doc };
-  });
-  const switcher = page.locator('.focus-workspace-switcher');
-  const open = async () => {
-    await switcher.getByRole('button', { name: /^Workspace:/ }).click();
-    const option = switcher.locator('[data-workspace-option="publication"]');
-    await expect(option).not.toHaveAttribute('aria-disabled', 'true');
-    await option.click();
-    await expect(page.locator('.publication-document-canvas [data-shared-owner="original"]')).toBeVisible();
-    await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(1);
-    expect(await editor.evaluate(element => Boolean(element.closest('[hidden], [inert]')))).toBe(false);
-  };
-  const close = async () => {
-    await switcher.getByRole('button', { name: /^Workspace:/ }).click();
-    await switcher.locator('[data-workspace-option="manuscript"]').click();
-    await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
-    await expect(page.locator('.omi-authoring-workspace [data-shared-owner="original"]')).toBeVisible();
-  };
-  await open();
-  expect(await saved.evaluate(s => s.editor.view === s.view && s.editor.state.doc === s.doc && s.editor.view.dom === s.element)).toBe(true);
-  await close();
-  await editor.locator('> p[data-block-id="shared-a"]').click();
-  await page.keyboard.press('End'); await page.keyboard.type(' AUTHOR');
-  await open();
-  await editor.locator('> p[data-block-id="shared-b"]').click();
-  await page.keyboard.press('End'); await page.keyboard.type(' PRINT');
-  await close();
-  await editor.click();
-  const undo = page.locator('.focus-history-controls:visible').getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true });
-  const redo = page.locator('.focus-history-controls:visible').getByRole('button', { name: 'Redo (Ctrl+Y / Ctrl+Shift+Z)', exact: true });
-  await undo.click();
-  await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta');
-  await expect(editor.locator('[data-block-id="shared-a"]')).toHaveText('Alpha AUTHOR');
-  await undo.click();
-  await expect(editor.locator('[data-block-id="shared-a"]')).toHaveText('Alpha');
-  await redo.click(); await redo.click();
-  await expect(editor).toContainText('Beta PRINT');
-  await open();
-  const menu = page.locator('.publication-command-menu');
-  await menu.getByRole('button', { name: 'Workspace commands: Edit', exact: true }).click();
-  await menu.locator('[data-editor-history-command="undo"]').click();
-  await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta');
-  await close();
-  await editor.click(); await redo.click();
-  await expect(editor).toContainText('Beta PRINT');
-  expect(await saved.evaluate(s => !s.editor.isDestroyed && s.editor.view === s.view && s.editor.view.dom === s.element)).toBe(true);
-  // HTML retains its existing section editors. Returning to print must safely
-  // reconcile those canonical edits into the original retained owner.
-  await open();
-  const canvas = page.locator('.publication-document-canvas');
-  await canvas.getByRole('button', { name: 'HTML5 visual editor', exact: true }).click();
-  await expect(page.locator('[data-shared-study-projection="true"]')).toHaveCount(0);
-  expect(await saved.evaluate(s => s.editor.isEditable)).toBe(false);
-  const htmlParagraph = canvas.locator('.omi-continuous-tiptap-editor > p[data-block-id="shared-b"]');
-  await htmlParagraph.click(); await page.keyboard.press('End'); await page.keyboard.type(' HTML');
-  await canvas.getByRole('button', { name: 'Print layout', exact: true }).click();
-  await expect(canvas.locator('[data-shared-owner="original"]')).toBeVisible();
-  await expect(editor.locator('[data-block-id="shared-b"]')).toHaveText('Beta PRINT HTML');
-  await close();
-  expect(await saved.evaluate(s => s.editor.view === s.view)).toBe(true);
-  await open();
-  await editor.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace');
-  await page.keyboard.type('Replaced study body');
-  await expect(editor).toContainText('Replaced study body');
-  await close();
-  expect(await saved.evaluate(s => !s.editor.isDestroyed && s.editor.view === s.view)).toBe(true);
-  expect(errors).toEqual([]);
-  await saved.dispose();
-});
+}
 
 test('shared study projection retains table node views, note identity and print-only row pagination', async ({ page }) => {
   await installMockStudioApi(page); await signInToStudio(page);

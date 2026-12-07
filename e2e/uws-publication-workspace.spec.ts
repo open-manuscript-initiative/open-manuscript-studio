@@ -59,6 +59,12 @@ test('unverified collaboration access cannot start an integrated publication edi
   await publication.focus();
   await publication.press('Enter');
   await expect(page.locator('[data-integrated-publication-workspace="true"]')).toHaveCount(0);
+  await publication.press('Escape');
+  await page.locator('.focus-primary-menu-button').click();
+  const drawer = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await drawer.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await expect(drawer.getByRole('status').filter({ hasText: 'Not available in this session' })).toBeVisible();
+  await expect(page.locator('.publication-document-canvas')).toHaveCount(0);
 });
 
 

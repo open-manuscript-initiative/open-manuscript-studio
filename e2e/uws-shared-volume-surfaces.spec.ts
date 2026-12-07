@@ -65,6 +65,14 @@ test('volume print retains each contribution editor and routes undo only to the 
   await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(2);
   await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(0);
   await expect(a).toBeVisible(); await expect(b).toBeVisible();
+  const canvas = page.locator('.publication-document-canvas');
+  await canvas.getByRole('button', { name: 'HTML5 visual editor', exact: true }).click();
+  for (const index of [0, 1]) {
+    const section = canvas.locator(`[data-publication-section-id="volume-${index}"]`);
+    await expect(section.locator(`[data-volume-owner="${index}"]`)).toBeVisible();
+  }
+  await expect(page.locator('.omi-continuous-tiptap-editor')).toHaveCount(2);
+  await canvas.getByRole('button', { name: 'Print layout', exact: true }).click();
   await b.locator('> p').click(); await page.keyboard.press('End'); await page.keyboard.type(' PRINT');
   expect(await owners[0]!.evaluate(s => JSON.stringify(s.editor.getJSON()))).toBe(aDocument);
   await expect.poll(() => page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().selectedSectionId)).toBe('volume-1');

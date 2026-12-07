@@ -19,6 +19,7 @@ export interface SharedStudyOwner {
   home: HTMLElement;
 }
 export interface SharedStudyConfiguration {
+  proofingMode?: 'editor' | 'publication';
   onProofingSelection?: (selection: ProofingSelection | null) => void;
   editable: boolean;
   corrections: readonly OmiPublicationCorrection[];
@@ -190,7 +191,7 @@ export function createSharedStudySurface(identity: WorkspaceDocumentIdentity) {
         const previous = state.projections.get(owner.blockId)?.configuration;
         // Recreated but equivalent layout inputs must not trigger another
         // synchronous external-store render of the publishing canvas.
-        if (previous && previous.editable === next.editable
+        if (previous && previous.editable === next.editable && previous.proofingMode === next.proofingMode
           && previous.onProofingSelection === next.onProofingSelection
           && previous.defaultStyle === next.defaultStyle
           && previous.nextStyles.size === next.nextStyles.size

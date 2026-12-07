@@ -1,3 +1,4 @@
+import { workspaceUnavailableLabel } from '../i18n/workspaceSwitcher';
 import { useEffect, useState } from 'react';
 import { useAuthoringWorkspace } from '../workspace/authoringWorkspaceContext';
 import { workspaceRegions } from '../workspace/regions';
@@ -99,7 +100,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
 
           <WorkspaceSwitcher active={publicationActive ? 'publication' : proofingPanelOpen ? 'proofreading' : 'manuscript'}
             available={publicationAvailable ? ['manuscript', 'proofreading', 'publication'] : ['manuscript', 'proofreading']}
-            unavailableReason={locale === 'hu' ? 'Ebben a munkamenetben nem elérhető' : locale === 'de' ? 'In dieser Sitzung nicht verfügbar' : 'Not available in this session'}
+            unavailableReason={workspaceUnavailableLabel(locale)}
             onSelect={mode => {
               // Never replace the canonical document/session during a switch.
               if (mode === 'publication') {
