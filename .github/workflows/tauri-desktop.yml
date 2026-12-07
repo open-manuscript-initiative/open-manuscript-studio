@@ -121,6 +121,14 @@ jobs:
           OMI_SAVE_TEST_REQUIRE_ACL: ${{ startsWith(matrix.platform, 'ubuntu') && '1' || '0' }}
         run: cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml
 
+      - name: Verify the last confirmed manuscript on a full filesystem
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export OMI_SAVE_SMALL_FILESYSTEM="$(mktemp -d)"
+          sudo mount -t tmpfs -o "size=2M,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$OMI_SAVE_SMALL_FILESYSTEM"
+          trap 'sudo umount "$OMI_SAVE_SMALL_FILESYSTEM" && rmdir "$OMI_SAVE_SMALL_FILESYSTEM"' EXIT
+          cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml full_filesystem_keeps_last_acknowledged_version -- --ignored
 
   build-desktop:
     name: Desktop (${{ matrix.artifact }})

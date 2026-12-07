@@ -95,7 +95,7 @@ jobs:
         run: |
           npm --prefix server ci
           npm --prefix server run prisma:generate:all
-          npm --prefix server run typecheck
+          npm --prefix server run build
           npm run test:passkey-auth
           npm run test:security-boundary-contracts
           npm run test:direct-submission
@@ -105,11 +105,16 @@ jobs:
           npm run test:ojs-metadata
           npm run test:omp-editorial
 
-      - name: Install PDF text extraction tools
+      - name: Install PDF and database restore tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes poppler-utils
+          sudo apt-get install --no-install-recommends --yes poppler-utils postgresql
           pdftotext -v
+
+      - name: Restore application and databases in an isolated cluster
+        run: |
+          export OMI_TEST_PG_BIN="$(dirname "$(find /usr/lib/postgresql -name initdb | sort -V | tail -1)")"
+          bash scripts/test-release-restore.sh
 
       - name: Install pinned Vivliostyle renderer
         shell: bash

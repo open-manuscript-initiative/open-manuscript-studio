@@ -113,6 +113,18 @@ test('a skipped mandatory PKP version or Android native build is a release block
   assert.ok(failureCodes(assess(other)).includes('MISSING_OR_SKIPPED_JOB'));
 });
 
+test('a skipped browser shard, vendor release or strict candidate cannot certify 1.0', () => {
+  for (const [file, name] of [
+    ['ci.yml', 'Browser smoke (1/4)'],
+    ['ci.yml', 'Release browser (edge-previous)'],
+    ['1.0-readiness.yml', 'Strict candidate readiness'],
+  ]) {
+    const workflows = complete();
+    workflows[file].jobs.find(job => job.name === name).conclusion = 'skipped';
+    assert.ok(failureCodes(assess(workflows)).includes('MISSING_OR_SKIPPED_JOB'), name);
+  }
+});
+
 test('both 3.5.0-6 targets require successful jobs and attempt-bound evidence', () => {
   for (const platform of ['ojs', 'omp']) {
     const workflows = complete();

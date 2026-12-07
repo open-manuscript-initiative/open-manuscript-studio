@@ -168,6 +168,38 @@ fn permissions_attributes_and_nonregular_target_guards() {
     assert_eq!(fs::read(&path).unwrap(), b"next");
 }
 
+#[cfg(unix)]
+#[test]
+fn readonly_manuscript_keeps_last_acknowledged_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TestDir::new();
+    let path = dir.target();
+    let old = document("old");
+    fs::write(&path, &old).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(save(&path, &document("next"), Some(&hex(&old))).is_err());
+    assert_eq!(fs::read(path).unwrap(), old);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a dedicated 2 MiB filesystem"]
+fn full_filesystem_keeps_last_acknowledged_version() {
+    let dir = PathBuf::from(std::env::var_os("OMI_SAVE_SMALL_FILESYSTEM").unwrap());
+    let path = dir.join("working.omi.json");
+    let old = document("old");
+    fs::write(&path, &old).unwrap();
+    let mut next = document("next");
+    // Trailing whitespace keeps this a valid OMI JSON document.
+    next.resize(3 * 1024 * 1024, b' ');
+    let err = save(&path, &next, Some(&hex(&old)))
+        .err()
+        .expect("expected ENOSPC");
+    assert_eq!(err.raw_os_error(), Some(libc::ENOSPC));
+    assert_eq!(fs::read(&path).unwrap(), old);
+}
+
 // Only the spawned test child observes these environment variables. Production
 // builds compile out every boundary hook.
 #[test]
