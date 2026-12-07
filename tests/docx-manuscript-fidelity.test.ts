@@ -1987,3 +1987,145 @@ test('Word review comments and reversible tracked changes survive OMI persistenc
     }
   }finally{useStudioStore.setState(previous,true);}
 });
+
+for (const mode of ['standard', 'monograph'] as const) {
+  const parse = mode === 'standard' ? parseDocxManuscript : parseDocxMonograph;
+  test(`${mode} Word import preserves private review threads and reversible formatting through OMI reopen`, async () => {
+    const { advancedCases, createAdvancedDocx } = await import('./generate-advanced-formatting-fixtures.ts');
+    const { restoreProofingChange } = await import('../src/model/proofing.ts');
+    for (const id of ['R03', 'R04']) {
+      const input = createAdvancedDocx(advancedCases.find(item => item.id === id)!);
+      const plan = await parse(new File([new Uint8Array(input)], `${id}.docx`));
+      const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Private review regression' }),
+        sections: plan.sections, annotations: plan.annotations, proofing: plan.proofing };
+      const reopened = parseOmiJson(serializeOmiJson(manuscript));
+      const parts = readZipParts(buildDocxExport(reopened).bytes);
+      assert.equal(parts.has('word/comments.xml'), false);
+      assert.doesNotMatch(parts.get('word/document.xml')!.toString('utf8'), /Review root|Review reply|commentRange|rPrChange/);
+      assert.equal(publicPublicationManuscript(reopened).annotations.filter(a => a.type === 'comment').length, 0);
+      if (id === 'R03') {
+        const root = reopened.annotations.find(a => a.body === 'Review root')!;
+        const reply = reopened.annotations.find(a => a.body === 'Review reply')!;
+        assert.ok(root && reply);
+        assert.equal(root.visibility, 'editor_only');
+        assert.equal(reply.replyToCommentId, root.id);
+        assert.equal(reply.targetBlockId, root.targetBlockId);
+        assert.equal(root.targetText, 'Review target');
+        assert.deepEqual(root.targetRange, { from: 0, to: 13 });
+        assert.equal(plan.stats.notes, 0);
+        assert.ok(!plan.warnings.some(w => w.code === 'comments-not-imported'));
+      } else {
+        const change = reopened.proofing!.changes[0]!;
+        assert.match(change.before, /"italic"/);
+        assert.doesNotMatch(change.before, /"bold"/);
+        assert.match(change.after, /"bold"/);
+        assert.doesNotMatch(change.after, /"italic"/);
+        assert.equal(reopened.sections.flatMap(s => s.blocks).find(b => b.id === change.targetBlockId)?.content, change.after);
+        assert.equal(restoreProofingChange(reopened.sections, change).flatMap(s => s.blocks).find(b => b.id === change.targetBlockId)?.content, change.before);
+        assert.ok(!plan.warnings.some(w => w.code === 'tracked-deletions'));
+      }
+    }
+  });
+
+  test(`${mode} Word comments retain exact repeated-text offsets, resolved dates, point anchors and cross-paragraph roots`, async () => {
+    const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const text = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+    const file = makeDocx(
+      `<w:p/>` +
+      `<w:p>${text('same ')}<w:commentRangeStart w:id="1"/>${text('same')}<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>` +
+      `<w:p>${text('prefix ')}<w:commentRangeStart w:id="2"/>${text('first fragment')}</w:p>` +
+      `<w:p>${text('second fragment')}<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r></w:p>` +
+      `<w:p><w:r><w:commentReference w:id="3"/></w:r></w:p>`,
+      { entries: [
+        textZipEntry('word/comments.xml', `<w:comments xmlns:w="${ns}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">` +
+          `<w:comment w:id="1" w:date="2026-01-02T03:04:05Z" w:author="Private reviewer"><w:p w14:paraId="11111111">${text('Resolved review')}</w:p></w:comment>` +
+          `<w:comment w:id="2"><w:p>${text('Spanning review')}</w:p></w:comment>` +
+          `<w:comment w:id="3"><w:p>${text('Point review')}</w:p></w:comment></w:comments>`),
+        textZipEntry('word/commentsExtended.xml', '<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="11111111" w15:done="1"/></w15:commentsEx>'),
+      ] });
+    const plan = await parse(file);
+    const comments = plan.annotations.filter(a => a.type === 'comment');
+    assert.equal(comments.length, 3);
+    const resolved = comments.find(a => a.body === 'Resolved review')!;
+    assert.equal(resolved.targetText, 'same');
+    assert.deepEqual(resolved.targetRange, { from: 5, to: 9 });
+    assert.equal(resolved.status, 'resolved');
+    assert.equal(resolved.resolvedAt, '2026-01-02T03:04:05.000Z');
+    const spanning = comments.find(a => a.body === 'Spanning review')!;
+    assert.equal(spanning.targetText, 'first fragment');
+    assert.deepEqual(spanning.targetRange, { from: 7, to: 21 });
+    assert.equal(blockText(plan.sections.flatMap(s => s.blocks).find(b => b.id === spanning.targetBlockId)), 'prefix first fragment');
+    assert.equal(comments.find(a => a.body === 'Point review')!.targetRange, undefined);
+    for (const comment of comments) assert.ok(plan.sections.flatMap(s => s.blocks).some(b => b.id === comment.targetBlockId));
+    assert.ok(plan.warnings.some(w => w.code === 'word-comment-range-approximated'));
+    assert.ok(!plan.warnings.some(w => w.code === 'comments-not-imported'));
+  });
+
+  test(`${mode} Word heading comments preserve addressable headings and untrimmed selection offsets`, async () => {
+    const plan = await parse(makeDocx('<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t xml:space="preserve">  Heading </w:t></w:r><w:commentRangeStart w:id="1"/><w:r><w:t>target</w:t></w:r><w:commentRangeEnd w:id="1"/></w:p>', {
+      entries: [textZipEntry('word/comments.xml', '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1"><w:p><w:r><w:t>Heading review</w:t></w:r></w:p></w:comment></w:comments>')],
+    }));
+    const comment = plan.annotations.find(a => a.type === 'comment')!;
+    const heading = plan.sections.flatMap(s => s.blocks).find(b => b.id === comment.targetBlockId)!;
+    assert.equal(heading.type, 'heading');
+    assert.equal(blockText(heading), '  Heading target');
+    assert.equal(comment.targetText, 'target');
+    assert.deepEqual(comment.targetRange, { from: 10, to: 16 });
+  });
+
+  test(`${mode} Word import keeps insertion/deletion snapshots including entirely deleted paragraphs`, async () => {
+    for (const body of [
+      '<w:p><w:r><w:t>Before </w:t></w:r><w:del w:id="1"><w:r><w:delText>old</w:delText></w:r></w:del><w:ins w:id="2"><w:r><w:t>new</w:t></w:r></w:ins></w:p>',
+      '<w:p><w:del w:id="1"><w:r><w:delText>old</w:delText></w:r></w:del></w:p>',
+    ]) {
+      const plan = await parse(makeDocx(body));
+      assert.equal(plan.proofing?.changes.length, 1);
+      const change = plan.proofing!.changes[0]!;
+      assert.match(change.before, /old/);
+      assert.doesNotMatch(change.before, /new/);
+      assert.doesNotMatch(change.after, /old/);
+      assert.equal(plan.sections.flatMap(s => s.blocks).find(b => b.id === change.targetBlockId)?.content, change.after);
+      assert.ok(!plan.warnings.some(w => w.code === 'tracked-deletions'));
+    }
+  });
+
+  test(`${mode} Word import reports unsupported revision snapshots and unreadable comment parts`, async () => {
+    const plan = await parse(makeDocx('<w:p><w:ins w:id="1"><w:r><w:t>New </w:t><w:footnoteReference w:id="1"/></w:r></w:ins></w:p>', {
+      footnotes: '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Note retained</w:t></w:r></w:p></w:footnote></w:footnotes>',
+      entries: [textZipEntry('word/comments.xml', '<broken')],
+    }));
+    assert.equal(plan.stats.notes, 1);
+    assert.equal(plan.annotations.find(a => a.type === 'note')!.body, 'Note retained');
+    assert.equal(plan.proofing?.changes.length ?? 0, 0);
+    assert.ok(plan.warnings.some(w => w.code === 'tracked-deletions'));
+    assert.ok(plan.warnings.some(w => w.code === 'comments-not-imported'));
+  });
+}
+
+for (const large of [false, true]) {
+  test(`Word generated-list cleanup preserves private comments with valid anchors (${large ? 'large' : 'standard'} route)`, async () => {
+    const file = makeDocx(
+      '<w:p><w:r><w:t>Retained manuscript paragraph</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>TOC \\o "1-3"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p>' +
+      '<w:p><w:commentRangeStart w:id="1"/><w:r><w:t>Generated chapter</w:t><w:tab/><w:t>12</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>' +
+      '<w:p><w:r><w:t>Second generated chapter</w:t><w:tab/><w:t>14</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>',
+      { entries: [textZipEntry('word/comments.xml', '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1"><w:p><w:r><w:t>PRIVATE-CACHE-REVIEW</w:t></w:r></w:p></w:comment></w:comments>')] });
+    if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+    const progress: boolean[] = [];
+    const plan = await parseDocxForStudio(file, { onProgress: p => progress.push(p.monographMode) });
+    assert.ok(progress.every(value => value === large));
+    const comment = plan.annotations.find(a => a.type === 'comment')!;
+    assert.equal(comment.body, 'PRIVATE-CACHE-REVIEW');
+    const target = plan.sections.flatMap(s => s.blocks).find(b => b.id === comment.targetBlockId);
+    assert.ok(target);
+    assert.equal(blockText(target), 'Retained manuscript paragraph');
+    assert.equal(comment.targetRange, undefined);
+    assert.equal(comment.targetText, undefined);
+    assert.ok(plan.warnings.some(w => w.code === 'word-comment-anchor-relocated'));
+    assert.doesNotMatch(JSON.stringify(plan.sections), /Generated chapter/);
+    const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Generated cache comments' }), sections: plan.sections, annotations: plan.annotations };
+    const reopened = parseOmiJson(serializeOmiJson(manuscript));
+    assert.equal(reopened.annotations.filter(a => a.type === 'comment').length, 1);
+  });
+}
