@@ -2,7 +2,7 @@ import { createSectionHeadingBlock } from './atomicTextBlocks';
 import {
   EMPTY_SECTION_CONTENT,
   getParentSectionId,
-  getSectionDepth,
+  buildSectionOutline,
   withParentSectionId,
 } from './sectionStructure';
 import type { OmiStudyMetadata } from './studyMetadata';
@@ -355,10 +355,10 @@ function asStudyHeading(block: OmiBlock, title: string): OmiBlock {
 }
 
 function normalizeImportedHeadingLevels(sections: OmiSection[]): OmiSection[] {
-  return sections.map((section) => {
+  return buildSectionOutline(sections).map(({ section, depth }) => {
     const first = section.blocks[0];
     if (!first || first.type !== 'heading') return section;
-    const level = Math.max(1, Math.min(6, getSectionDepth(sections, section.id) + 1));
+    const level = Math.max(1, Math.min(6, depth + 1));
     return {
       ...section,
       blocks: [withHeadingLevel(first, level), ...section.blocks.slice(1)],

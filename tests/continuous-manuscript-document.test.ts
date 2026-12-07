@@ -390,3 +390,29 @@ test('derived cache accounting stays exact across replacement, eviction and rese
   assert.equal(pool.size, 1);
   assert.equal(cache.get(a), 'a');
 });
+
+test('large hierarchical workspace projections read parent relationships linearly and preserve heading levels', () => {
+  function project(count: number) {
+    let reads = 0;
+    const sections = Array.from({ length: count }, (_, index) => ({
+      id: 's-' + index, title: 'Heading ' + index,
+      get parentSectionId() {
+        reads++;
+        return index % 4 ? 's-' + (index - 1) : undefined;
+      },
+      blocks: [{ id: 'p-' + index, type: 'paragraph' as const, content: 'Body' }],
+    }));
+    const nodes = buildContinuousManuscriptDocument(sections).content!;
+    assert.equal(nodes.length, count * 2);
+    for (let index = 0; index < count; index++) {
+      const heading = nodes[2 * index]!;
+      assert.equal(heading.attrs?.level, index % 4 + 1);
+      assert.equal(heading.attrs?.omiSectionId, sections[index]!.id);
+      assert.equal(nodes[2 * index + 1]!.attrs?.omiBlockId, 'p-' + index);
+    }
+    return reads;
+  }
+  const short = project(300);
+  assert.ok(short > 0);
+  assert.equal(project(2400), 8 * short);
+});

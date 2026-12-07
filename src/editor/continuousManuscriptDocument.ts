@@ -2,7 +2,7 @@ import { LIST_ATTRIBUTE_NAMES } from '../model/directListFormatting';
 import { PARAGRAPH_FORMAT_NAMES } from '../model/directParagraphFormatting';
 import type { JSONContent } from '@tiptap/core';
 
-import { getParentSectionId, getSectionDepth, withParentSectionId } from '../model/sectionStructure';
+import { buildSectionOutline, getParentSectionId, withParentSectionId } from '../model/sectionStructure';
 import { isVisualBlock } from '../model/visualBlocks';
 import type { OmiBlock, OmiSection, OmiVisualBlockData } from '../types/omi';
 
@@ -68,8 +68,9 @@ export function buildContinuousManuscriptDocument(
 ): JSONContent {
   const content: JSONContent[] = [];
 
-  for (const section of sections) {
-    const depth = Math.max(0, Math.min(5, getSectionDepth(sections, section.id)));
+  for (const entry of buildSectionOutline(sections)) {
+    const { section } = entry;
+    const depth = Math.max(0, Math.min(5, entry.depth));
     const firstBlock = section.blocks[0];
     const hasHeading = firstBlock?.type === 'heading';
 

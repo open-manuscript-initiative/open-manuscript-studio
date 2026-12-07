@@ -139,7 +139,7 @@ interface StudioMenuProps {
   integrationsNavigation?: ReactNode;
   modulesNavigation?: ReactNode;
   activeSupplementaryTask?: 'lists' | 'agents' | 'integrations' | 'modules';
-  navigationAfterSettings?: ReactNode;
+  utilityNavigation?: Partial<Record<'help' | 'feedback' | 'google-play-feedback', ReactNode>>;
   documentCloseAction?: ReactNode;
   externalContentActive?: boolean;
 }
@@ -155,7 +155,7 @@ export function StudioMenu({
   integrationsNavigation,
   modulesNavigation,
   activeSupplementaryTask,
-  navigationAfterSettings,
+  utilityNavigation,
   documentCloseAction,
   externalContentActive = false,
   initialView,
@@ -216,7 +216,7 @@ export function StudioMenu({
     agents: canShowSupplementary('agents') ? agentsNavigation : null,
     integrations: canShowSupplementary('integrations') ? integrationsNavigation : null,
     modules: canShowSupplementary('modules') ? modulesNavigation : null,
-    help: navigationAfterSettings,
+    ...utilityNavigation,
   };
   const routesIn = (category: WorkspaceMenuCategory) => Object.keys(routeNodes)
     .filter(route => legacyMenuCategories[route as LegacyMenuRoute] === category && routeNodes[route as LegacyMenuRoute] != null)
@@ -344,6 +344,8 @@ export function StudioMenu({
               {routeNodes['settings']}
               {routeNodes.modules}
               {routeNodes.help}
+              {routeNodes.feedback}
+              {routeNodes['google-play-feedback']}
             </MenuNavGroup>
             </> : workspaceMenuCategories.map(category => {
               const nodes = routesIn(category);

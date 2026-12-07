@@ -306,7 +306,10 @@ test('volume owner planning follows canonical study order and requires every exa
   const owners = new Map([[a.owner.blockId, a.owner], [b.owner.blockId, b.owner]]);
   assert.deepEqual(selectSharedPublicationOwners(manuscript, owners), [b.owner, a.owner]);
   assert.equal(selectSharedPublicationOwners(manuscript, new Map([[a.owner.blockId, a.owner]])), null);
-  assert.equal(selectSharedPublicationOwners({ ...manuscript, documentStructure: createDocumentStructureProfile('volume', 'monograph') }, owners), null);
+  const monograph = { ...manuscript, documentStructure: createDocumentStructureProfile('volume', 'monograph') };
+  assert.deepEqual(selectSharedPublicationOwners(monograph, owners), [b.owner, a.owner]);
+  assert.equal(selectSharedPublicationOwners(monograph, new Map([[a.owner.blockId, a.owner]])), null);
+  assert.deepEqual(selectSharedPublicationOwners({ ...monograph, sections: a.sections }, new Map([[a.owner.blockId, a.owner]])), [a.owner]);
   Object.defineProperty(b.owner.host, 'isConnected', { value: false });
   assert.equal(selectSharedPublicationOwners(manuscript, owners), null);
 });

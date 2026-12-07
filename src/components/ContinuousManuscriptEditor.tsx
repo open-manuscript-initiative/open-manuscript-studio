@@ -826,8 +826,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                 ),
               )}
               documentWide={structure.kind === 'study'}
-              shareStudySurface={structure.kind === 'volume' && studies.length > 1
-                && structure.volumeKind === 'edited-volume'}
+              shareStudySurface={structure.kind === 'volume' && (structure.volumeKind === 'monograph' || studies.length > 1)}
               showContributors={
                 structure.kind === 'volume'
                 && structure.volumeKind === 'edited-volume'

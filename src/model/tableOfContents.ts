@@ -1,4 +1,4 @@
-import { getSectionDepth } from './sectionStructure';
+import { buildSectionOutline } from './sectionStructure';
 import type { OmiSection } from '../types/omi';
 
 export interface OmiTableOfContents {
@@ -36,11 +36,11 @@ export function buildTableOfContentsEntries(
   sections: readonly OmiSection[],
   toc: OmiTableOfContents,
 ): TableOfContentsEntry[] {
-  return sections
-    .map((section) => ({
+  return buildSectionOutline(sections)
+    .map(({ section, depth }) => ({
       sectionId: section.id,
       title: section.title,
-      level: getSectionDepth(sections, section.id) + 1,
+      level: depth + 1,
     }))
     .filter(
       (entry) =>
