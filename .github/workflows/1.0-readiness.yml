@@ -25,8 +25,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-label:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Ensure the release automation label exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/labels/automation" >/dev/null ||
+            gh label create automation --repo "$GITHUB_REPOSITORY" --color 1D76DB --description 'Release automation'
+
   evidence:
     name: Build release evidence
+    needs: release-label
+    if: ${{ !cancelled() && (needs.release-label.result == 'success' || github.event_name == 'pull_request') }}
     runs-on: ubuntu-22.04
     env:
       DATABASE_URL: postgresql://omi_ci:omi_ci@localhost:5432/omi_ci
@@ -147,6 +162,11 @@ jobs:
           --markdown benchmark-results/readiness.md
           > /dev/null
 
+      - name: Show issue gate and release mode
+        if: always() && hashFiles('benchmark-results/readiness.json') != ''
+        run: |
+          jq -r '"Local checks: \(.local.passed) · GitHub evidence: \(.github.available) · GitHub gate: \(.github.passed // false) · Strict candidate: \(.strictRelease.passed // "not certified")", "Missing labels: \((.github.missingLabels // []) | join(", "))", "Blocking issues: \((.github.blockers // []) | map(.number | tostring) | join(", "))"' benchmark-results/readiness.json >> "$GITHUB_STEP_SUMMARY"
+
       - name: Record source and SHA-256 manifest
         shell: bash
         run: |
@@ -165,3 +185,17 @@ jobs:
           path: benchmark-results/
           if-no-files-found: error
           retention-days: 30
+
+  strict-candidate:
+    name: Strict candidate readiness
+    if: github.event_name == 'workflow_dispatch' && inputs.strict_release && github.ref == 'refs/heads/main'
+    needs: evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: omi-1.0-readiness-${{ github.run_attempt }}
+      - name: Verify the candidate report
+        run: |
+          jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' source.json
+          jq -e '.local.passed == true and .github.available == true and .github.passed == true and .strictRelease.passed == true' readiness.json

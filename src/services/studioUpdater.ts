@@ -99,10 +99,19 @@ async function fetchLatestRelease(): Promise<GitHubRelease> {
   return await response.json() as GitHubRelease;
 }
 
+async function desktopUpdatesManaged(): Promise<boolean> {
+  const managed = await invoke<boolean>('desktop_updates_managed');
+  if (typeof managed !== 'boolean') throw new Error('Desktop update channel is unavailable.');
+  return managed;
+}
+
 export async function checkForStudioUpdate(): Promise<StudioUpdateInfo | null> {
   const platform = getStudioPlatform();
 
   if (platform === 'desktop') {
+    // Store delivery follows its own catalog and versioning. An unknown
+    // identity must also stop before the public-release fallback.
+    if (await desktopUpdatesManaged()) return null;
     try {
       const nativeUpdate = await checkForDesktopUpdate();
       if (nativeUpdate) {
@@ -160,6 +169,7 @@ export async function checkForStudioUpdate(): Promise<StudioUpdateInfo | null> {
 export async function applyStudioUpdate(
   update: StudioUpdateInfo,
 ): Promise<void> {
+  if (getStudioPlatform() === 'desktop' && await desktopUpdatesManaged()) return;
   // Enforce the distribution even for stale update state or a supplied APK URL.
   if (isPlayDistribution()) {
     await openUrl(PLAY_STORE_URL);

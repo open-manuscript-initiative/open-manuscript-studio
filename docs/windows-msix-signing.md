@@ -1,5 +1,7 @@
 # Windows MSIX signing and distribution (Open Manuscript Studio)
 
+The Store build leaves update discovery and delivery to Microsoft Store. The native shell checks Windows package identity, and the MSIX build carries a Store distribution marker. Both checking and applying a cached update fail closed if the channel cannot be determined. Direct Windows installations retain signed Tauri updates and the existing GitHub fallback. A signed Store-to-Store upgrade still needs device evidence for file associations, profile and document preservation.
+
 ## Publisher-reported Store availability — 10 November 2026
 
 On 10 November the publisher received a Microsoft notice that its Open Manuscript Studio submission had been processed and the app was **available in Microsoft Store**, with customer visibility possibly taking up to two hours. A separate IARC Live Rating Notice confirmed the ratings from the 9 November questionnaire were live; the specific age-category values were not shown.

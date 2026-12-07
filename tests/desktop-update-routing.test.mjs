@@ -4,7 +4,7 @@ import { SourceTextModule, SyntheticModule } from 'node:vm';
 import test from 'node:test';
 import { stripTypeScriptTypes } from 'node:module';
 
-async function loadStudioUpdater({ nativeUpdate = null, nativeError = null } = {}) {
+async function loadStudioUpdater({ nativeUpdate = null, nativeError = null, managed = false } = {}) {
   const calls = [];
   const source = stripTypeScriptTypes(readFileSync('src/services/studioUpdater.ts', 'utf8'));
   const originalFetch = globalThis.fetch;
@@ -31,7 +31,7 @@ async function loadStudioUpdater({ nativeUpdate = null, nativeError = null } = {
     initializeImportMeta(meta) { meta.env = {}; },
   });
   const mocks = {
-    '@tauri-apps/api/core': { invoke: async (...args) => calls.push(['invoke', ...args]) },
+    '@tauri-apps/api/core': { invoke: async (name) => { assert.equal(name, 'desktop_updates_managed'); return managed; } },
     '@tauri-apps/plugin-opener': { openUrl: async (url) => calls.push(['openUrl', url]) },
     '../mobile/platform/platform': { getStudioPlatform: () => 'desktop' },
     '../version': { BUILD_INFO: { version: '0.2.0-beta.3' } },
@@ -96,4 +96,29 @@ test('desktop falls back to the immutable public release asset when signed updat
   } finally {
     context.restore();
   }
+});
+
+test('Store packages ignore direct metadata and stale executable or installer actions', async () => {
+  const context = await loadStudioUpdater({ managed: true });
+  const fetch = globalThis.fetch;
+  globalThis.fetch = () => assert.fail('Store packages must not query GitHub');
+  try {
+    assert.equal(await context.api.checkForStudioUpdate(), null);
+    for (const action of ['native-install', 'download', 'android-install']) {
+      await context.api.applyStudioUpdate({ action, targetUrl: 'https://example.test/installer.exe' });
+    }
+    assert.deepEqual(context.calls, []);
+  } finally {
+    globalThis.fetch = fetch;
+    context.restore();
+  }
+});
+
+test('missing native channel evidence prevents checks and stale install actions', async () => {
+  const context = await loadStudioUpdater({ managed: null });
+  try {
+    await assert.rejects(context.api.checkForStudioUpdate(), /channel/);
+    await assert.rejects(context.api.applyStudioUpdate({ action: 'native-install' }), /channel/);
+    assert.deepEqual(context.calls, []);
+  } finally { context.restore(); }
 });
