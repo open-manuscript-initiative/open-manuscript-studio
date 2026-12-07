@@ -43,15 +43,21 @@ def linux_picker():
         result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', title], capture_output=True, text=True)
         return result.stdout.strip().splitlines()[-1] if result.returncode == 0 else None
     app = wait(lambda: window('^' + ready + '$'), ready)
-    run('xdotool', 'windowfocus', '--sync', app)
+    run('xdotool', 'windowactivate', '--sync', app)
     run('xdotool', 'key', 'space')
     picker = wait(lambda: window('[Oo]pen|Select File|Choose File|File Chooser'), 'GTK file chooser')
-    run('xdotool', 'windowfocus', '--sync', picker)
+    run('xdotool', 'windowactivate', '--sync', picker)
     run('xdotool', 'key', 'ctrl+l')
     time.sleep(0.5)
     run('xdotool', 'type', '--clearmodifiers', str(fixture))
     run('xdotool', 'key', 'Return')
-    wait(lambda: window('^' + passed + '$'), passed)
+    time.sleep(1)
+    if window('^Open File$|^Choose File$|^File Chooser$|^Select File$'):
+        run('xdotool', 'key', 'Return')
+    try:
+        wait(lambda: window('^' + passed + '$'), passed)
+    finally:
+        print(run('xwininfo', '-root', '-tree')[:8000], flush=True)
 
 
 def android_picker():

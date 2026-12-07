@@ -7,6 +7,7 @@ import { buildGraphDiagramContribution, diagramSourceSuggestion, diagramDataUrl 
 import { newWorkspaceId, safeWorkspaceFileName } from '../disciplineWorkspace';
 import { graphCopy, nodeLabels, relationLabels, type GraphCopy } from './copy';
 import { decodeGedcom, parseGedcom } from './gedcom';
+import NetworkImportWorker from './networkImport.worker?worker&inline';
 import { exportNetwork } from './networkExport';
 import type { OmiImageBlockData } from '../../types/omi';
 import { GraphCanvas } from './GraphCanvas';
@@ -248,7 +249,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
           warnings: {},
         });
       } else if (/\.(gexf|graphml|csv)$/i.test(file.name)) {
-        const parser = new Worker(new URL('./networkImport.worker.ts', import.meta.url), { type: 'module' });
+        const parser = new NetworkImportWorker();
         worker.current = parser;
         setProgress('reading');
         try {

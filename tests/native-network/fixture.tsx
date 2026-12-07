@@ -11,6 +11,12 @@ function signal(title: string) {
   output.textContent = title;
   void getCurrentWindow().setTitle(title).catch(() => { /* Android exposes the DOM through accessibility. */ });
 }
+root.addEventListener('change', event => {
+  const input = event.target;
+  if (input instanceof HTMLInputElement && input.type === 'file' && input.files?.length) {
+    signal('Network picker selected ' + input.files[0].name);
+  }
+}, true);
 let ready = false, accepted = false;
 const observer = new MutationObserver(() => {
   const input = root.querySelector<HTMLInputElement>('input[type=file]');
@@ -19,6 +25,8 @@ const observer = new MutationObserver(() => {
     input.focus();
     signal('Network picker ready');
   }
+  const error = root.querySelector('[role=alert]');
+  if (error?.textContent) signal('Network picker error: ' + error.textContent.slice(0, 100));
   const preview = root.querySelector('.genealogy-import-preview');
   if (!accepted && preview?.textContent?.includes('gephi-917-mixed.graphml') && preview.textContent.includes('3 / 4')) {
     const add = [...preview.querySelectorAll('button')].find(button => button.textContent === 'Add to this project');

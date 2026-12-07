@@ -68,14 +68,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdotool xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdotool openbox xvfb
       - if: runner.os == 'Windows'
         run: python -m pip install pywinauto==0.6.9
       - run: npm ci
       - run: npm run icons:generate
       - run: npm run tauri -- build --debug --no-bundle --config tests/native-network/tauri.conf.json
       - if: runner.os == 'Linux'
-        run: xvfb-run -a dbus-run-session -- python3 tests/native-network/picker.py src-tauri/target/debug/open-manuscript-studio
+        run: xvfb-run -a dbus-run-session -- bash -c 'openbox >/tmp/network-wm.log 2>&1 & exec python3 tests/native-network/picker.py src-tauri/target/debug/open-manuscript-studio'
       - if: runner.os == 'Windows'
         run: python tests/native-network/picker.py src-tauri/target/debug/open-manuscript-studio.exe
 
@@ -113,9 +113,10 @@ jobs:
       - run: npm run tauri -- android build --debug --apk --target x86_64 --ci --config tests/native-network/tauri.conf.json
       - name: Choose GraphML in the Android document provider
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-35;google_apis;x86_64"
-          "$sdk/sdkmanager" "emulator" "$image"
+          "$sdk/sdkmanager" "emulator" "platform-tools" "$image"
           echo no | "$sdk/avdmanager" create avd --name network --package "$image"
           "$ANDROID_HOME/emulator/emulator" -avd network -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
