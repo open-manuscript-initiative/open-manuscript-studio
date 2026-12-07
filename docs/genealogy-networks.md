@@ -35,8 +35,28 @@ retain all data (up to 10,000 nodes and 30,000 relationships).
 
 SVG exports contain only the currently displayed diagram. CSV exports contain
 all relationships, record IDs, labels, dates, notes and source references.
-“Insert diagram into manuscript” inserts an SVG image snapshot in the selected
-section, leaving the editable research project separate.
+“Insert diagram into manuscript” offers a reviewed SVG snapshot by default.
+In the network view, select the editable-network checkbox to embed the complete
+graph, including notes, original import files and records outside the displayed
+view. After opening the manuscript, choose its figure under **Edit network in**.
+Edits update the figure and its embedded graph together. Each inserted figure has
+its own block identity and retains its manuscript dimensions.
+
+## Gephi exchange
+
+Choose a GEXF 1.2/1.3 file, a GraphML file or both Gephi CSV tables in the file
+picker. The CSV headers identify the node table (`Id`) and the edge table
+(`Source`, `Target`), in either selection order. The preview reports direction,
+attribute names and incompatible values. Selecting Add or Replace applies the
+preview. Gephi project files can be exported from Gephi using File → Export →
+Graph file. Time-dependent data is available in the original XML and has a
+static projection in the editor.
+
+Use GEXF ↓ or GraphML ↓ to export the current topology and labels. For a single
+source exported to its original format, Studio updates the XML elements in
+place to preserve extension elements, typed declarations and time intervals.
+When combining sources or converting formats, the export uses the shared graph
+fields. The manuscript and the portable project retain the original sources.
 
 ## GEDCOM import
 
@@ -124,7 +144,7 @@ declaration hides the visible source while carrying the author's declaration and
 supplied source internally in a semantic annotation. It grants no peer-review or
 verification status. It does not claim the diagram was authored outside OMI.
 
-The full graph, original GEDCOM and private research notes remain in workspace
+With the default snapshot option, the full graph, original GEDCOM and private research notes remain in workspace
 storage/backup, separate from the reviewed manuscript snapshot. Insertion does not
 create ongoing synchronization, overwrite later manuscript edits or restrict author
 editing. See [ADR-035](architecture/adr-035-text-box-profile-and-research-diagram-provenance.md).

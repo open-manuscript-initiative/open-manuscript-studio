@@ -384,6 +384,8 @@ export interface OmiTextBoxBlockData {
 }
 
 export interface OmiImageBlockData {
+  /** Optional editable data for this SVG figure, addressed by its manuscript block ID. */
+  researchNetwork?: import('../modules/genealogy/model').GraphWorkspace;
   kind: 'image';
   /** Portable alpha representation. Future OMI containers may externalize it. */
   src: string;

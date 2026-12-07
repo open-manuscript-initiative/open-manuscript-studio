@@ -17,7 +17,7 @@ export function parseGraphml(raw: string, fileName: string): GraphWorkspace {
     if (id) definitions.set(id, { name: el.getAttribute('attr.name') || id, type: el.getAttribute('attr.type') || 'string', scope: el.getAttribute('for') || 'all' });
   }
   const values = (el: Element, scope: string) => {
-    const attributes: Record<string, string> = {}, attributeTypes: Record<string, string> = {};
+    const attributes: Record<string, string> = Object.create(null), attributeTypes: Record<string, string> = Object.create(null);
     for (const data of children(el, 'data')) {
       const key = data.getAttribute('key') || '';
       const def = definitions.get(key);
@@ -26,7 +26,7 @@ export function parseGraphml(raw: string, fileName: string): GraphWorkspace {
       attributes[name] = data.textContent || '';
       attributeTypes[name] = def?.type || 'string';
     }
-    return { attributes, attributeTypes };
+    return { attributes: { ...attributes }, attributeTypes: { ...attributeTypes } };
   };
   const nodes = children(graph, 'node'), edges = children(graph, 'edge');
   if (nodes.length > MAX_GRAPH_NODES || edges.length > MAX_GRAPH_EDGES) throw new GraphError('limit');
@@ -56,6 +56,6 @@ export function parseGraphml(raw: string, fileName: string): GraphWorkspace {
     edge.label = edge.gephi.attributes?.label || '';
     result.edges.push(edge);
   }
-  result.imports.push({ id: 'graphml-source', fileName, format: 'graphml', originalText: raw });
+  result.imports.push({ id: 'graphml-source', fileName, format: 'graphml', importedAt: new Date().toISOString(), version: '1.0', originalText: raw });
   return result;
 }

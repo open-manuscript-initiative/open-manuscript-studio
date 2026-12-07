@@ -10,15 +10,14 @@ export function diagramSourceSuggestion(workspace: GraphWorkspace): string {
 export function buildGraphDiagramContribution(input: {
   svg: string; title: string; width: number; height: number; source: string;
   selfAuthored: boolean; approved: boolean; sourceLabel: string; timestamp: string;
+  network?: GraphWorkspace;
   existingRecords?: readonly OmiBibliographicRecord[]; newId?: () => string;
 }) {
   if (!input.approved || (!input.selfAuthored && !input.source.trim()) || input.source.length > 20000) {
     throw new Error('Review the diagram and its source before insertion.');
   }
-  const bytes = new TextEncoder().encode(input.svg);
-  let binary = '';
-  for (let i=0;i<bytes.length;i+=0x8000) binary += String.fromCharCode(...bytes.subarray(i,i+0x8000));
-  const block = createImageBlock({ src: `data:image/svg+xml;base64,${btoa(binary)}`,
+  const block = createImageBlock({ src: diagramDataUrl(input.svg),
+    ...(input.network && { researchNetwork: structuredClone(input.network) }),
     mediaType: 'image/svg+xml', fileName: 'research-diagram.svg', alt: input.title, caption: input.title,
     width: input.width, height: input.height });
   const result = buildAttributedVisualImport([{ block, source: input.source, selfAuthoredExternal: input.selfAuthored }],
@@ -29,4 +28,11 @@ export function buildGraphDiagramContribution(input: {
       assertion: 'author-declared:own-research-data', source: input.source.trim() });
   }
   return result;
+}
+
+export function diagramDataUrl(svg: string): string {
+  const bytes = new TextEncoder().encode(svg);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return 'data:image/svg+xml;base64,' + btoa(binary);
 }
