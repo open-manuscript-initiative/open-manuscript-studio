@@ -1,5 +1,6 @@
 name: Press PDF and ink production
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -75,3 +76,55 @@ jobs:
           path: reports/*.json
           if-no-files-found: warn
           retention-days: 7
+
+  long-issue-preview:
+    name: Long issue preview and delivery
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 20
+    steps:
+      - name: Install print and text verification tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates ghostscript poppler-data poppler-utils python3-pypdf unzip fonts-urw-base35
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: |
+          npm ci
+          npm --prefix server ci
+          DATABASE_URL=postgresql://test@127.0.0.1/unused IDENTITY_DATABASE_URL=postgresql://test@127.0.0.1/unused npm --prefix server run build
+          npm install --global @vivliostyle/cli@11.0.4
+          npx playwright install --with-deps chromium
+          node scripts/prepare-vivliostyle-ci-browser.mjs
+      - name: Cancel, retry, inspect all notes and compare the delivered PDF
+        shell: bash
+        env:
+          OMI_LONG_PRESS_DRILL: '1'
+          PRINT_PYTHON_BIN: /usr/bin/python3
+          PRINT_ICC_PRINTER_CMYK: /usr/share/color/icc/ghostscript/default_cmyk.icc
+        run: |
+          export PRINT_ICC_PRINTER_CMYK_SHA256="$(sha256sum "$PRINT_ICC_PRINTER_CMYK" | cut -d' ' -f1)"
+          # Only this synthetic drill invokes the wrapper. Production subprocess output stays private.
+          export PRINT_PYTHON_BIN="$RUNNER_TEMP/omi-test-print-python"
+          cat > "$PRINT_PYTHON_BIN" <<'PYTHON'
+          #!/bin/sh
+          /usr/bin/python3 "$@" 2>diagnostic.txt
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            cp diagnostic.txt "$(dirname "$0")/press-test-error.txt"
+          fi
+          exit "$status"
+          PYTHON
+          chmod +x "$PRINT_PYTHON_BIN"
+          npx playwright test e2e/print-production.spec.ts --project=desktop-chromium --workers=1 --retries=0 --reporter=list -g 'long issue preview'
+      - name: Show synthetic worker failure
+        if: failure()
+        run: if [ -f "$RUNNER_TEMP/press-test-error.txt" ]; then cat "$RUNNER_TEMP/press-test-error.txt"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: long-issue-delivery-${{ github.run_attempt }}
+          path: test-results/**/long-issue.json
+          if-no-files-found: error

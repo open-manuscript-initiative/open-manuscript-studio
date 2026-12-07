@@ -168,6 +168,76 @@ fn permissions_attributes_and_nonregular_target_guards() {
     assert_eq!(fs::read(&path).unwrap(), b"next");
 }
 
+#[cfg(unix)]
+#[test]
+fn readonly_manuscript_keeps_last_acknowledged_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TestDir::new();
+    let path = dir.target();
+    let old = document("old");
+    fs::write(&path, &old).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(save(&path, &document("next"), Some(&hex(&old))).is_err());
+    assert_eq!(fs::read(path).unwrap(), old);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn failed_write_timestamp_changes_only_allow_cleanup_of_our_exact_prefix() {
+    for external in [false, true] {
+        let dir = TestDir::new();
+        let name = PathBuf::from("partial.tmp");
+        let path = dir.0.join(&name);
+        let directory = platform::Directory::open(&dir.0, false).unwrap();
+        let file = directory.create_stage(&name).unwrap();
+        let mut stage = Stage {
+            directory,
+            name,
+            file: Some(file),
+            observation: None,
+            published: false,
+        };
+        stage.write_part(b"prefix", 0, 6).unwrap();
+        if external {
+            stage.file_mut().seek(SeekFrom::Start(0)).unwrap();
+            stage.file_mut().write_all(b"change").unwrap();
+        }
+        stage
+            .file()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        stage.observe_failed_prefix(b"prefix");
+        drop(stage);
+        if external {
+            assert_eq!(fs::read(path).unwrap(), b"change");
+        } else {
+            assert!(!path.exists());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a dedicated 2 MiB filesystem"]
+fn full_filesystem_keeps_last_acknowledged_version() {
+    let dir = PathBuf::from(std::env::var_os("OMI_SAVE_SMALL_FILESYSTEM").unwrap());
+    let path = dir.join("working.omi.json");
+    let old = document("old");
+    fs::write(&path, &old).unwrap();
+    let mut next = document("next");
+    // Trailing whitespace keeps this a valid OMI JSON document.
+    next.resize(3 * 1024 * 1024, b' ');
+    let err = save(&path, &next, Some(&hex(&old)))
+        .err()
+        .expect("expected ENOSPC");
+    assert_eq!(err.raw_os_error(), Some(libc::ENOSPC));
+    assert_eq!(fs::read(&path).unwrap(), old);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    let retry = document("next");
+    save(&path, &retry, Some(&hex(&old))).unwrap();
+    assert_eq!(fs::read(path).unwrap(), retry);
+}
+
 // Only the spawned test child observes these environment variables. Production
 // builds compile out every boundary hook.
 #[test]

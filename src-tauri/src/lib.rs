@@ -44,12 +44,14 @@ pub fn run() {
 
     #[cfg(all(desktop, not(any(target_os = "linux", target_os = "windows", target_os = "macos"))))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        updater::desktop_updates_managed,
         updater::check_for_update,
         updater::install_update,
     ]);
 
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        updater::desktop_updates_managed,
         updater::check_for_update,
         updater::install_update,
         atomic_new_copy::save_atomic_new_copy,

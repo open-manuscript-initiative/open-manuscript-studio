@@ -71,6 +71,9 @@ class PartialPreflightTests(unittest.TestCase):
                 page.obj.TrimBox = pikepdf.Array([0, 0, 200, 300])
             if defect == "intent":
                 del pdf.Root["/OutputIntents"]
+            if defect == "missing-type3-glyphs":
+                page.obj.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=pdf.make_indirect(
+                    pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type3, CharProcs=pikepdf.Dictionary()))))
             if defect == "font":
                 page.obj.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(
                     F1=pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name("/Font"),
@@ -136,7 +139,8 @@ class PartialPreflightTests(unittest.TestCase):
 
     def test_defects(self):
         for defect, check in (("boxes", "page-boxes"), ("intent", "output-intent"),
-                              ("font", "font-programs"), ("attachment", "attachments"),
+                              ("font", "font-programs"), ("missing-type3-glyphs", "font-programs"),
+                              ("attachment", "attachments"),
                               ("encrypted", "encryption")):
             with self.subTest(defect=defect):
                 self.run_check(self.fixture(defect=defect), "pdfx-4", 1, check)

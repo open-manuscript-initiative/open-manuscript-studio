@@ -18,6 +18,30 @@ pub struct DesktopUpdateInfo {
     body: Option<String>,
 }
 
+/// MSIX identity is an OS property. A Store binary also stays managed if
+/// launched outside its package during staging or recovery.
+#[tauri::command]
+pub fn desktop_updates_managed() -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_INSUFFICIENT_BUFFER};
+        use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+
+        if option_env!("OMI_WINDOWS_DISTRIBUTION") == Some("store") {
+            return Ok(true);
+        }
+        let mut length = 0;
+        // The size query needs no buffer. Only NO_PACKAGE permits a direct updater.
+        match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
+            APPMODEL_ERROR_NO_PACKAGE => Ok(false),
+            ERROR_INSUFFICIENT_BUFFER if length > 0 => Ok(true),
+            code => Err(format!("Windows package identity check failed ({code}).")),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(false)
+}
+
 #[cfg(desktop)]
 fn updater_public_key() -> Result<&'static str, String> {
     option_env!("OMI_UPDATER_PUBLIC_KEY")
@@ -27,6 +51,9 @@ fn updater_public_key() -> Result<&'static str, String> {
 
 #[cfg(desktop)]
 async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    if desktop_updates_managed()? {
+        return Err("The Microsoft Store manages updates for this installation.".into());
+    }
     let pubkey = updater_public_key()?;
     let endpoint = UPDATE_ENDPOINT
         .parse()

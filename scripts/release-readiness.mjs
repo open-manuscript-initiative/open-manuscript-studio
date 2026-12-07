@@ -169,18 +169,26 @@ async function fetchGitHubEvidence(config) {
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'open-manuscript-studio-readiness',
   };
-  const [issuesResponse, labelsResponse] = await Promise.all([
-    fetch(`https://api.github.com/repos/${repository}/issues?state=open&per_page=100`, { headers }),
-    fetch(`https://api.github.com/repos/${repository}/labels?per_page=100`, { headers }),
-  ]);
-  if (!issuesResponse.ok || !labelsResponse.ok) {
-    return {
-      available: false,
-      reason: `GitHub API failed: issues=${issuesResponse.status}, labels=${labelsResponse.status}.`,
-    };
+  async function allPages(path) {
+    const items = [];
+    for (let page = 1; ; page++) {
+      const url = new URL(`https://api.github.com/repos/${repository}/${path}`);
+      url.searchParams.set('per_page', '100');
+      url.searchParams.set('page', String(page));
+      const response = await fetch(url, { headers });
+      if (!response.ok) throw new Error(`GitHub API returned HTTP ${response.status}.`);
+      const batch = await response.json();
+      if (!Array.isArray(batch)) throw new Error('Invalid GitHub collection.');
+      items.push(...batch);
+      if (batch.length < 100) return items;
+    }
   }
-  const issues = await issuesResponse.json();
-  const labels = await labelsResponse.json();
+  let issues, labels;
+  try {
+    [issues, labels] = await Promise.all([allPages('issues?state=open'), allPages('labels')]);
+  } catch (error) {
+    return { available: false, reason: error.message };
+  }
   const issueSummary = summarizeGitHubIssues(issues, config.redGateLabels ?? []);
   const labelNames = new Set(labels.map((label) => label.name));
   const missingLabels = (config.requiredIssueLabels ?? []).filter(

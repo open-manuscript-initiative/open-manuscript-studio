@@ -41,11 +41,8 @@ fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn same_observation(a: &Metadata, b: &Metadata) -> bool {
-    if a.len() != b.len()
-        || !matches!((a.modified(), b.modified()), (Ok(x), Ok(y)) if x == y)
-        || a.permissions().readonly() != b.permissions().readonly()
-    {
+fn same_file_shape(a: &Metadata, b: &Metadata) -> bool {
+    if a.len() != b.len() || a.permissions().readonly() != b.permissions().readonly() {
         return false;
     }
     #[cfg(unix)]
@@ -57,13 +54,22 @@ fn same_observation(a: &Metadata, b: &Metadata) -> bool {
             || a.gid() != b.gid()
             || a.mode() != b.mode()
             || a.nlink() != b.nlink()
-            || a.ctime() != b.ctime()
-            || a.ctime_nsec() != b.ctime_nsec()
         {
             return false;
         }
     }
     true
+}
+
+fn same_observation(a: &Metadata, b: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (a.ctime(), a.ctime_nsec()) != (b.ctime(), b.ctime_nsec()) {
+            return false;
+        }
+    }
+    same_file_shape(a, b) && matches!((a.modified(), b.modified()), (Ok(x), Ok(y)) if x == y)
 }
 
 struct Stage {
@@ -77,6 +83,52 @@ impl Stage {
     fn file(&self) -> &File {
         self.file.as_ref().expect("live staging handle")
     }
+    fn write_part(&mut self, source: &[u8], mut offset: usize, end: usize) -> io::Result<()> {
+        while offset < end {
+            match self.file_mut().write(&source[offset..end]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(written) => {
+                    // ENOSPC can follow a short successful write. Track that prefix
+                    // so Drop can remove our own partial stage and free its space.
+                    self.observation = self.file().metadata().ok();
+                    offset += written;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    self.observe_failed_prefix(&source[..offset]);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn observe_failed_prefix(&mut self, prefix: &[u8]) {
+        // A failed Linux write can advance ctime/mtime without writing a byte.
+        // Confirm the pinned file still holds the exact acknowledged prefix
+        // before refreshing the observation used by conservative Drop cleanup.
+        let Ok(current) = self.file().metadata() else {
+            return;
+        };
+        if current.len() != prefix.len() as u64
+            || !self
+                .observation
+                .as_ref()
+                .is_some_and(|last| same_file_shape(last, &current))
+            || !digest(self.file_mut())
+                .is_ok_and(|hash| hash == hex_digest(&Sha256::digest(prefix)))
+        {
+            return;
+        }
+        if self
+            .file()
+            .metadata()
+            .is_ok_and(|last| same_observation(&current, &last))
+        {
+            self.observation = Some(current);
+        }
+    }
+
     fn file_mut(&mut self) -> &mut File {
         self.file.as_mut().expect("live staging handle")
     }
@@ -174,10 +226,9 @@ pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Res
     stage.observation = stage.file().metadata().ok();
     stage.file_mut().seek(SeekFrom::Start(0))?;
     let half = bytes.len() / 2;
-    stage.file_mut().write_all(&bytes[..half])?;
-    stage.observation = stage.file().metadata().ok();
+    stage.write_part(bytes, 0, half)?;
     boundary("writing");
-    stage.file_mut().write_all(&bytes[half..])?;
+    stage.write_part(bytes, half, bytes.len())?;
     stage.file().sync_all()?;
     stage.file_mut().seek(SeekFrom::Start(0))?;
     let mut buffer = [0; 64 * 1024];

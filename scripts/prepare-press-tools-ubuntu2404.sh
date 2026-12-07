@@ -87,7 +87,7 @@ fi
 
 printf '4/4: PDF-eszközpróba…\n'
 "$omi_gs_dir/bin/gs" -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pdfwrite \
-  "-sOutputFile=$omi_tmp/probe.pdf" -c '/Helvetica findfont 12 scalefont setfont 30 100 moveto (OMI print tools OK) show showpage' >>"$omi_log" 2>&1
+  "-sOutputFile=$omi_tmp/probe.pdf" -c '/Identity-H /CMap findresource pop /Identity-V /CMap findresource pop /Helvetica findfont 12 scalefont setfont 30 100 moveto (OMI print tools OK) show showpage' >>"$omi_log" 2>&1
 "$omi_python_dir/bin/python" -I -c \
   'import sys,pypdf; r=pypdf.PdfReader(sys.argv[1]); assert len(r.pages)==1; assert "OMI print tools OK" in r.pages[0].extract_text(); print("PDF eszközpróba: OK"); print("pypdf:",pypdf.__version__)' \
   "$omi_tmp/probe.pdf"

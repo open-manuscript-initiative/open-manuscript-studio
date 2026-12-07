@@ -1,5 +1,7 @@
 # Windows MSIX signing and distribution (Open Manuscript Studio)
 
+The Store build leaves update discovery and delivery to Microsoft Store. The native shell checks Windows package identity, and the MSIX build carries a Store distribution marker. Both checking and applying a cached update fail closed if the channel cannot be determined. Direct Windows installations retain signed Tauri updates and the existing GitHub fallback. A signed Store-to-Store upgrade still needs device evidence for file associations, profile and document preservation.
+
 ## Publisher-reported Store availability — 10 November 2026
 
 On 10 November the publisher received a Microsoft notice that its Open Manuscript Studio submission had been processed and the app was **available in Microsoft Store**, with customer visibility possibly taking up to two hours. A separate IARC Live Rating Notice confirmed the ratings from the 9 November questionnaire were live; the specific age-category values were not shown.
@@ -120,7 +122,7 @@ Direct-download MSIX signing remains a separate future implementation requiring 
 - tests/windows-msix-packaging.test.mjs — tests Publisher and identity validation, numeric version requirements and required manifest fields.
 - docs/CODE_SIGNING_POLICY.md — continues to govern the existing MSI/NSIS / SignPath plan, which is **not** automatically signed by this new MSIX process.
 
-The Tauri signed updater must not bypass the Store update mechanism for Store-installed MSIX packages. Implement and validate distribution-channel-aware update selection before release. Test actual MSIX process behavior and state storage on Windows 11 before a production claim; manifest-only tests do not establish installability.
+The Studio checks Windows package identity before checking or installing a desktop update. The Store build also carries a Store distribution marker. Packaged installations leave updates to Windows, including when a previously prepared direct update is presented. Verify a real Store-to-Store update on Windows 11 against the exact release candidate, including file associations, settings and manuscript preservation.
 
 ## Official sources
 

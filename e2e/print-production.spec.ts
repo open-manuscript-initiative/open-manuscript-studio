@@ -22,13 +22,14 @@ function previewPdf() {
   pdf += `xref\n0 7\n0000000000 65535 f \n${offsets.slice(1).map(n => `${String(n).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf);
 }
-async function openPanel(page: Page) {
+async function openPanel(page: Page, prepare?: (page: Page) => Promise<void>) {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button',{name:/^New OMI study/}).click();
   await page.evaluate(async () => {
     const {useStudioStore}=await import('/src/app/useStudioStore.ts');
     useStudioStore.getState().setTitle('Press specimen'); useStudioStore.getState().checkpoint('manual');
   });
+  if (prepare) await prepare(page);
   await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
   const menu=page.getByRole('dialog',{name:'Manuscript menu',exact:true});
   await menu.getByRole('button',{name:'Publication editor',exact:true}).click();
@@ -821,3 +822,77 @@ test('source gamut navigation reuses verified source PDF without another press r
   expect(bytes.includes(Buffer.from('"sourceGamutMapPreview"'))).toBe(false);
   expect(renders).toBe(1);
 });
+
+if (process.env.OMI_LONG_PRESS_DRILL === '1') {
+  test('long issue preview, cancellation, retry and exact delivered PDF', async ({page}, testInfo) => {
+    test.setTimeout(300_000);
+    const {execFileSync} = await import('node:child_process');
+    const {writeFile} = await import('node:fs/promises');
+    const {executePressPdf} = await import('../server/dist/services/pressPdf.js');
+    const studies = 8, notesPerStudy = 16;
+    const {menu, group} = await openPanel(page, async page => {
+      await page.evaluate(async ({studies, notesPerStudy}) => {
+        const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+        const manuscript = structuredClone(useStudioStore.getState().manuscript);
+        manuscript.annotations = [];
+        manuscript.sections = Array.from({length: studies}, (_, study) => ({
+          id: 'study-' + study, title: 'Study ' + (study + 1),
+          blocks: Array.from({length: notesPerStudy}, (_, note) => {
+            const id = 'S' + String(study).padStart(2, '0') + 'N' + String(note).padStart(2, '0');
+            manuscript.annotations.push({id, type:'note', noteKind:'footnote', targetBlockId:id,
+              body:'Evidence ' + id + ' discussed in the source.', renderingHint:'footnote'});
+            return {id, type:'paragraph', content:JSON.stringify({type:'doc', content:[{type:'paragraph', content:[
+              {type:'text', text:'Paragraph ' + id + '. ' + 'This printed paragraph contains synthetic editorial material. '.repeat(16)},
+              {type:'omiNote', attrs:{noteId:id}},
+            ]}]})};
+          }),
+        }));
+        useStudioStore.getState().loadManuscript(manuscript);
+      }, {studies, notesPerStudy});
+    });
+    await group.locator('select').filter({has:page.locator('option[value="printer-cmyk"]')}).selectOption('printer-cmyk');
+    let requests = 0;
+    let releaseFirst!: () => void;
+    const first = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    await page.route('**/api/publication/render/press', async route => {
+      if (++requests === 1) {
+        await first;
+        await route.abort().catch(() => {});
+        return;
+      }
+      const result = await executePressPdf(route.request().postDataBuffer()!);
+      await route.fulfill({contentType:'application/json', body:result});
+    });
+    const prepare = group.getByRole('button',{name:'Prepare print preview',exact:true});
+    const pending = page.waitForRequest('**/api/publication/render/press');
+    await prepare.click();
+    await pending;
+    const dialog = page.getByRole('dialog',{name:'Review press output',exact:true});
+    await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
+    releaseFirst();
+    await prepare.click();
+    await expect(dialog.locator('canvas').first()).toHaveAttribute('data-rendered','true',{timeout:240_000});
+    const previewDownload = page.waitForEvent('download');
+    await dialog.getByRole('link',{name:'Download preview PDF',exact:true}).click();
+    const preview = await readFile((await (await previewDownload).path())!);
+    const text = execFileSync('pdftotext',['-layout','-','-'],{input:preview,encoding:'utf8',maxBuffer:8*1024*1024});
+    const pages = text.split('\f').filter(p => p.trim()).length;
+    expect(pages).toBeGreaterThanOrEqual(20);
+    const notes = [...text.replaceAll('\u00ad','').matchAll(/Evidence\s+(S\d{2}N\d{2})/g)].map(match => match[1]);
+    expect(notes).toEqual(Array.from({length:studies * notesPerStudy}, (_, i) =>
+      'S' + String(Math.floor(i / notesPerStudy)).padStart(2,'0') + 'N' + String(i % notesPerStudy).padStart(2,'0')));
+    await dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true}).click({timeout:15_000});
+    const downloadButton = menu.getByRole('button',{name:/^Download document/});
+    await expect(downloadButton).toBeVisible({timeout:15_000});
+    const download = page.waitForEvent('download',{timeout:15_000});
+    await downloadButton.click();
+    const archive = (await (await download).path())!;
+    const delivered = execFileSync('unzip',['-p',archive,'publication.pdf'],{maxBuffer:96*1024*1024});
+    expect(sha(delivered)).toBe(sha(preview));
+    expect(requests).toBe(2);
+    const evidence = {studies, notes:notes.length, pages, pdfSha256:sha(delivered), previewSha256:sha(preview)};
+    await writeFile(testInfo.outputPath('long-issue.json'), JSON.stringify(evidence) + '\n');
+    console.log(JSON.stringify(evidence));
+  });
+}

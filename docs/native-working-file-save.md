@@ -66,6 +66,8 @@ Frontend regressions exercise the actual service adapters, digest/IPC arguments,
 read-back failure, unsupported native commands, absence of destructive fallback,
 checkpoint rejection/ordering, Save As and verified mobile copies.
 
+The Unix suite also verifies a read-only manuscript. Linux CI stages a 3 MiB valid JSON document on a dedicated 2 MiB filesystem. It requires the operating system to return ENOSPC, checks the last confirmed bytes, and saves a smaller revision after verifying cleanup of the partial stage.
+
 This is filesystem/process-interruption evidence at controlled production I/O
 boundaries. It is separate from the existing WebView/IndexedDB checkpoint tests.
 It does not certify power loss, every possible filesystem/provider implementation

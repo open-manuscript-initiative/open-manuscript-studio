@@ -57,6 +57,8 @@ jobs:
       - name: Generate native icons
         run: npm run icons:generate
       - name: Compile Tauri Windows executable (no MSI/NSIS bundle)
+        env:
+          OMI_WINDOWS_DISTRIBUTION: store
         run: npm run tauri -- build --no-bundle --ci
       - name: Stage and pack unsigned MSIX
         shell: pwsh

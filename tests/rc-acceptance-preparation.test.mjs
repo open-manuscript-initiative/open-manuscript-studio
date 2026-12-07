@@ -13,7 +13,7 @@ import { createRcAcceptanceDraft, prepareRcAcceptance, selectAcceptanceBuild } f
 const sha = 'a'.repeat(40);
 const report = () => ({ schemaVersion: 1, kind: 'studio-1.0-rc-evidence-inventory',
   repository: 'synthetic/studio', reviewedSha: sha, status: 'ready-for-manual-review', failures: [],
-  workflows: REQUIRED_WORKFLOWS.map((spec, index) => ({ workflow: spec.id, status: 'pass', sha, runId: 100 + index })),
+  workflows: REQUIRED_WORKFLOWS.map((spec, index) => ({ workflow: spec.id, status: 'pass', sha, runId: spec.id === 'tauri-desktop.yml' ? 105 : 200 + index })),
 });
 
 async function fixture(t) {
@@ -102,7 +102,8 @@ test('generated receipt uses the existing v1 schema and remains unpublishable wi
   assert.equal(draft.gates.length, 14);
   assert.equal(draft.gates.find(gate => gate.id === 'ojs-3.5.0-6')?.status, 'pending');
   assert.ok(draft.gates.every(gate => gate.status === 'pending' && gate.observedAt === '' && gate.evidenceRef === ''));
-  assert.equal(draft.workflows.length, 5);
+  assert.deepEqual(draft.workflows.map(item => item.path).sort(),
+    REQUIRED_WORKFLOWS.filter(spec => spec.id !== 'tauri-desktop.yml').map(spec => '.github/workflows/' + spec.id).sort());
   assert.deepEqual(JSON.parse(await readFile(join(destination, 'acceptance-draft.json'), 'utf8')), draft);
   assert.throws(() => validateRcEvidence(draft, sha, f.hashes), /SUBJECT_INVALID/);
   draft.owner = 'synthetic reviewer'; draft.reviewedAt = '2026-11-04T00:00:00Z';

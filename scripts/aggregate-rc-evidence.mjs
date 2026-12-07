@@ -15,17 +15,20 @@ import { PKP_RELEASE_TARGETS } from './pkp-release-policy.mjs';
 export const REQUIRED_WORKFLOWS = Object.freeze([
   {
     id: 'ci.yml',
-    jobs: ['Build', 'Collaboration demo checks', 'Integration state PostgreSQL gate'],
+    jobs: ['Build', 'Compile and test Studio', 'Browser regressions (no retries)',
+      ...[1, 2, 3, 4].map(shard => `Browser smoke (${shard}/4)`),
+      ...['chrome-current', 'chrome-previous', 'edge-current', 'edge-previous', 'firefox-current'].map(target => `Release browser (${target})`),
+      'Collaboration demo checks', 'Integration state PostgreSQL gate'],
     artifacts: [],
   },
   {
     id: '1.0-readiness.yml',
-    jobs: ['Build release evidence'],
+    jobs: ['Build release evidence', 'Strict candidate readiness'],
     artifacts: ['omi-1.0-readiness-{attempt}'],
   },
   {
     id: 'codeql.yml',
-    jobs: [/^Analyze \(/],
+    jobs: ['actions', 'javascript-typescript', 'rust', 'java-kotlin'].map(language => `Analyze (${language})`),
     artifacts: [],
   },
   {
@@ -42,6 +45,11 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
     artifacts: PKP_RELEASE_TARGETS.map(target => target.artifact),
   },
   {
+    id: 'press-production.yml',
+    jobs: ['press-production', 'independent-generated-press-check', 'Long issue preview and delivery'],
+    artifacts: ['long-issue-delivery-{attempt}'],
+  },
+  {
     id: 'tauri-desktop.yml',
     jobs: [
       'Desktop (linux-x86_64)',
@@ -49,6 +57,7 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
       'Desktop (macos-aarch64)',
       'Desktop (macos-x86_64)',
       'Android universal APK',
+      ...['ubuntu-22.04', 'windows-latest', 'macos-latest'].map(platform => `Interrupted working-file Save (${platform})`),
     ],
     artifacts: [
       'open-manuscript-studio-linux-x86_64',

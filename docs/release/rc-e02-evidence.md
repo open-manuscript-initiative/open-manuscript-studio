@@ -14,29 +14,30 @@ The main Studio 1.0 Readiness job collects local tests, publication evidence, SB
 4. The workflow's job fails closed if the reviewed SHA does not equal its checkout/dispatch SHA or when any required workflow/job/archive is missing, red, skipped, cancelled, stale (over 14 days), or attached to a different commit. The latest matching attempt wins; a successful earlier run never hides a later failed run.
 5. On success, a content-neutral `omi-rc-e02-<sha>-<attempt>` artifact contains `evidence.json` and `evidence.md` with each run ID/attempt, immutable GitHub archive SHA-256 digest, byte count, and status. Review this **alongside**, not instead of, the `1.0 Readiness` artifact's own `SHA256SUMS.txt` and source manifest.
 
-The E02 report is a **candidate evidence inventory**, even when all six workflow classes pass. It does not modify tags, container images, installed client versions, PostgreSQL or any manuscript.
+The E02 report is a **candidate evidence inventory**, even when all seven workflow classes pass. It does not modify tags, container images, installed client versions, PostgreSQL or any manuscript.
 
 ## Required evidence classes
 
 | Workflow file | Required jobs/acceptance | Required SHA-256 GitHub archive |
 |---|---|---|
-| `ci.yml` | Build, collaboration demo, PostgreSQL integration gate | A successful build; other CI artifacts are not accepted as RC installers |
-| `1.0-readiness.yml` | Build release evidence | `omi-1.0-readiness-<attempt>` |
-| `codeql.yml` | At least one completed successful language analysis | None |
+| `ci.yml` | Aggregate Build, compilation, four smoke shards, strict regressions, five vendor browser targets, collaboration and PostgreSQL | A successful build; other CI artifacts are not accepted as RC installers |
+| `1.0-readiness.yml` | Build release evidence and Strict candidate readiness (dispatch with `strict_release=true`) | `omi-1.0-readiness-<attempt>` |
+| `codeql.yml` | Successful Actions, JavaScript/TypeScript, Rust and Java/Kotlin analyses | None |
 | `omi-spec-320-conformance.yml` | Completed `conformance` job | None |
 | `pkp-integration-environment.yml` | OJS 3.5.0-4/5/6 Stable and OMP 3.5.0-4/5/6 Preview matrix; all required jobs succeeded | Six version/role-specific evidence archives tied to the run attempt |
-| `tauri-desktop.yml` | Windows/Linux/macOS x2 desktop and Android APK builds | Five native binary archives |
+| `press-production.yml` | Real PDF/X specimens, independent structural inspection and long-issue preview/delivery | `long-issue-delivery-<attempt>` |
+| `tauri-desktop.yml` | Interrupted writes on Linux, Windows and macOS, desktop builds and Android APK | Five native binary archives |
 
 A workflow must be a successful **push** or **workflow_dispatch** on the reviewed `main` commit, not merely a previously green pull request. Content-free failures remain in the Markdown report for traceability. All GitHub API calls are read-only and scoped by `actions: read`; no third-party service credentials are requested.
 
 ## What E02 does **not** establish yet
 
 - A GitHub archive SHA-256 digest identifies its immutable zipped artifact **container**; it does not prove the cryptographic signature of the enclosed MSI/APK or independently calculate the constituent files' digests.
-- The existing PKP E2E workflow checks out external OJS/OMP plugin `main` branches; it does not yet pin/report the plugin Git commit inside the acceptance artifact. Require separate pinned plugin evidence before treating this as reproducible multi-repository conformance.
-- A green automation does **not** prove that the VPS really enforces #765 outbound network restrictions or #774 systemd PDF worker sandbox. Those open `release-blocker` tickets require redacted operator host tests.
-- Linux `glib 0.18.5` in issue #271 remains an upstream exception; this gate does not mark RustSec fixed.
+- Both plugin checkouts are pinned. Each matrix archive includes `acceptance-source.json` with the observed plugin and Studio commits, platform and PKP version. E02 verifies archive identity.
+- A green automation does **not** prove that the VPS really enforces #765 outbound network restrictions or #774 systemd PDF worker sandbox. Match the closed tickets’ redacted host observations to the actual deployment.
+- The current Linux dependency graph resolves `glib 0.22.11`. Device acceptance and the issue disposition remain separate.
 - No physical Android/Windows acceptance, production signing, trusted code-signing identity, accessibility assistive-technology review, external OMI normative validator or final release owner approval is inferred.
-- The established [strict RC issue-label gate](../release/2026-11-01-route-a-audit.md) and exact SHA manual tag approval from PR #810 remain separately required. E02 is currently **not coupled to tag creation** until the external plugin/environment evidence and manual release policy are reviewed.
+- The established [strict RC issue-label gate](../release/2026-11-01-route-a-audit.md) and exact SHA manual tag approval from PR #810 remain separately required. The publication job re-evaluates the E02 contract before creating a tag.
 
 ## Test and rollback
 

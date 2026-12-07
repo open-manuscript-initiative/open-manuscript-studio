@@ -12,6 +12,7 @@
     "macOS"
   ],
   "permissions": [
+    "allow-desktop-updates-managed",
     "allow-check-for-update",
     "allow-install-update",
     "allow-save-atomic-new-copy",

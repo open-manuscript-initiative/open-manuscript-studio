@@ -58,11 +58,11 @@ function assess(workflows = complete(), extra = {}) {
 }
 function failureCodes(report) { return report.failures.map(item => item.code); }
 
-test('six complete same-SHA workflows yield only readiness for a later manual review', () => {
+test('complete same-SHA workflows yield only readiness for a later manual review', () => {
   const report = assess();
   assert.equal(report.status, 'ready-for-manual-review');
-  assert.equal(report.counts.required, 6);
-  assert.equal(report.counts.passed, 6);
+  assert.equal(report.counts.required, 7);
+  assert.equal(report.counts.passed, 7);
   assert.deepEqual(report.failures, []);
   assert.equal(report.ownerGoNoGoApproved, false);
   assert.equal(report.deviceAcceptanceVerified, false);
@@ -111,6 +111,20 @@ test('a skipped mandatory PKP version or Android native build is a release block
   const other = complete();
   other['tauri-desktop.yml'].jobs.find(job => job.name === 'Android universal APK').conclusion = 'skipped';
   assert.ok(failureCodes(assess(other)).includes('MISSING_OR_SKIPPED_JOB'));
+});
+
+test('a skipped browser shard, vendor release or strict candidate cannot certify 1.0', () => {
+  for (const [file, name] of [
+    ['ci.yml', 'Browser smoke (1/4)'],
+    ['ci.yml', 'Release browser (edge-previous)'],
+    ['1.0-readiness.yml', 'Strict candidate readiness'],
+    ['press-production.yml', 'Long issue preview and delivery'],
+    ['tauri-desktop.yml', 'Interrupted working-file Save (windows-latest)'],
+  ]) {
+    const workflows = complete();
+    workflows[file].jobs.find(job => job.name === name).conclusion = 'skipped';
+    assert.ok(failureCodes(assess(workflows)).includes('MISSING_OR_SKIPPED_JOB'), name);
+  }
 });
 
 test('both 3.5.0-6 targets require successful jobs and attempt-bound evidence', () => {

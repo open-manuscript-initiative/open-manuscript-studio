@@ -230,12 +230,17 @@ def check_transparency(pdf, standard):
 
 def check_fonts(pdf):
     # Conservative OMI policy: inspect stored font dictionaries (including
-    # descendants), not just page-level resources. Type 3 has no font program.
+    # descendants), including the embedded glyph streams of Type 3 fonts.
     for obj in dictionaries(pdf):
         if not isinstance(obj, pikepdf.Dictionary) or str(obj.get("/Type", "")) != "/Font":
             continue
         subtype = str(obj.get("/Subtype", ""))
         if subtype == "/Type3":
+            programs = obj.get("/CharProcs")
+            if not isinstance(programs, pikepdf.Dictionary) or not len(programs) or not all(
+                isinstance(program, pikepdf.Stream) for program in programs.values()
+            ):
+                return False
             continue
         if subtype == "/Type0":
             descendants = obj.get("/DescendantFonts", [])

@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build
+    name: Compile and test Studio
     runs-on: ubuntu-latest
     
     env:
@@ -332,6 +332,11 @@ jobs:
       - name: Verify publication and selection regressions without retries
         run: npx playwright test e2e/menu-selection.spec.ts e2e/inactive-author-editor.spec.ts e2e/publication-front-matter-layout.spec.ts e2e/publication-cover-workspace.spec.ts e2e/print-production.spec.ts e2e/publication-editor.spec.ts e2e/publication-spreads.spec.ts e2e/publication-templates.spec.ts e2e/publication-flow-controls.spec.ts e2e/publication-frames.spec.ts e2e/publication-page-styles.spec.ts e2e/publication-page-navigation.spec.ts e2e/selection-toolbar-layout.spec.ts e2e/formatting-import-edit.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
+      - name: Exercise sustained publication typing with a slower CPU
+        env:
+          OMI_STRESS_PUBLICATION_TYPING: '1'
+        run: npx playwright test e2e/inactive-author-editor.spec.ts --grep coalesces --project=desktop-chromium --workers=1 --retries=0
+
       - name: Verify paragraph style and hyphenation regressions without retries
         run: npx playwright test e2e/publication-paragraph-formatting.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
@@ -386,6 +391,56 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 14
+
+  supported-browser:
+    name: Release browser (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [chrome-current, chrome-previous, edge-current, edge-previous, firefox-current]
+    env:
+      OMI_RELEASE_BROWSER: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run i18n:po:compile
+      - name: Install exact vendor release
+        run: |
+          path="$(python3 scripts/install-release-browser.py "$OMI_RELEASE_BROWSER" "$RUNNER_TEMP/vendor")"
+          echo "OMI_RELEASE_BROWSER_PATH=$path" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/vendor/browser.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise critical manuscript workflows
+        run: npx playwright test -c playwright.release.config.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: release-browser-${{ matrix.target }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/vendor/browser.json
+            test-results/
+          retention-days: 7
+
+  required:
+    # Preserve the existing required status context in the main branch ruleset.
+    name: Build
+    if: always()
+    needs: [build, browser-smoke, browser-report, browser-regressions, pagination-performance, collaboration-demo, integration-state-postgres, supported-browser]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require each upstream result
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -er 'to_entries[] | "\(.key) \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length == 8 and all(.[]; .result == "success")' <<< "$RESULTS"
 
   browser-report:
     name: Browser smoke report
@@ -461,7 +516,7 @@ jobs:
 
   container-build:
     name: Container build (${{ matrix.image }}, ${{ matrix.arch }})
-    needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report, pagination-performance]
+    needs: [required]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
@@ -540,7 +595,7 @@ jobs:
 
   deploy:
     name: Deploy to Production
-    needs: [build, collaboration-demo, integration-state-postgres, browser-regressions, browser-smoke, browser-report, pagination-performance]
+    needs: [required]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
