@@ -11,13 +11,24 @@ const written = new Map<string, string>();
 let corruptNextRead = false;
 let savePickerError: string | null = null;
 let savePickerOptions: unknown;
+let atomicError: Error | null = null;
+let directWrites = 0;
+const atomicRequests: Array<{ path: string; expectedDigest: string | null }> = [];
 mock.module('@tauri-apps/plugin-dialog', { namedExports: { open: async (options: unknown) => { pickerOptions = options; return selected; }, save: async (options: unknown) => { savePickerOptions = options; if (savePickerError) throw savePickerError; return selected; } } });
+mock.module('@tauri-apps/api/core', { namedExports: { invoke: async (command: string, args: { path: string; serialized: string; expectedDigest: string | null }) => {
+  assert.equal(command, 'save_manuscript_atomically');
+  atomicRequests.push({ path: args.path, expectedDigest: args.expectedDigest });
+  if (atomicError) throw atomicError;
+  saved.push({ path: args.path, raw: args.serialized }); written.set(args.path, args.serialized);
+  return { directorySynced: true, locationCurrent: true };
+} } });
 mock.module('@tauri-apps/plugin-fs', { namedExports: {
+  exists: async (path: string) => written.has(path),
   readFile: async (path: string) => {
     if (corruptNextRead) { corruptNextRead = false; return Uint8Array.of(0xff); }
     return new TextEncoder().encode(written.get(path) ?? serializeOmiJson(path === 'synthetic-a.omi.json' ? a : b));
   },
-  writeTextFile: async (path: string, raw: string) => { saved.push({ path, raw }); written.set(path, raw); },
+  writeTextFile: async (path: string, raw: string) => { directWrites++; saved.push({ path, raw }); written.set(path, raw); },
 } });
 const { openLocalManuscript, saveLocalManuscript, saveLocalManuscriptAs, savePortableManuscriptCopy, clearCurrentManuscriptFilePath, getCurrentManuscriptFilePath, isDesktopAtomicCopyAvailable, isMobileVerifiedCopyAvailable, saveMobileVerifiedManuscriptCopy } = await import('../src/services/nativeManuscriptFile.ts');
 test('actual native IO saves the selected manuscript to its own path after another file opens', async () => {
@@ -383,4 +394,90 @@ test('SHA-256 respects view offsets and supports shared backing buffers', async 
   const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
   shared.set(bytes);
   assert.equal(await sha256Hex(shared.subarray(7, 17)), reference);
+});
+
+
+test('desktop working Save uses atomic IPC with the expected digest and never falls back to direct writes', async () => {
+  const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Linux x86_64' }, configurable: true });
+  const { sha256Hex } = await import('../src/model/assets.ts');
+  const path = 'synthetic-atomic-existing.omi.json';
+  try {
+    clearCurrentManuscriptFilePath(); selected = path;
+    const prior = serializeOmiJson(a); written.set(path, prior); await openLocalManuscript();
+    const before = directWrites;
+    atomicError = new Error('Atomic command unavailable');
+    await assert.rejects(saveLocalManuscript(a), /Atomic command unavailable/);
+    assert.equal(written.get(path), prior);
+    assert.equal(directWrites, before);
+    assert.equal(getCurrentManuscriptFilePath(a.id), path);
+    atomicError = null;
+    await saveLocalManuscript(a);
+    assert.equal(atomicRequests.at(-1)!.expectedDigest, await sha256Hex(new TextEncoder().encode(prior)));
+    assert.equal(directWrites, before);
+    selected = 'synthetic-atomic-save-as-existing.omi.json';
+    written.set(selected, serializeOmiJson(b));
+    await saveLocalManuscriptAs(a);
+    assert.equal(atomicRequests.at(-1)!.expectedDigest, await sha256Hex(new TextEncoder().encode(serializeOmiJson(b))));
+    assert.equal(directWrites, before);
+  } finally {
+    atomicError = null; clearCurrentManuscriptFilePath();
+    if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+    if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+test('bound working writes reject an IO adapter without atomic replacement before any direct write', async () => {
+  const { sha256Hex } = await import('../src/model/assets.ts');
+  const prior = new TextEncoder().encode('prior'); let writes = 0;
+  await assert.rejects(persistVerifiedNativeManuscript('missing-atomic', 'next', {
+    readFile: async () => prior, writeTextFile: async () => { writes++; },
+  }, { binding: { path: 'missing-atomic', digest: await sha256Hex(prior) }, isCurrent: () => true }), /Atomic working-file Save is unavailable/);
+  assert.equal(writes, 0);
+});
+
+test('mobile Save retains the working provider document and installs only a verified new copy', async () => {
+  const w = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const n = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Android' }, configurable: true });
+  try {
+    clearCurrentManuscriptFilePath();
+    const source = 'content://synthetic-provider/source';
+    selected = source; const prior = serializeOmiJson(a); written.set(source, prior); await openLocalManuscript();
+    const before = saved.length;
+    await assert.rejects(saveLocalManuscript(a), /not empty|working file/);
+    assert.equal(saved.length, before);
+    assert.equal(written.get(source), prior);
+    assert.equal(getCurrentManuscriptFilePath(a.id), source);
+    let checkpointed = false;
+    selected = 'content://synthetic-provider/new-copy'; written.set(selected, '');
+    await saveLocalManuscript(a, async () => { checkpointed = true; });
+    assert.equal(checkpointed, true);
+    assert.equal(saved.length, before + 1);
+    assert.equal(saved.at(-1)!.path, selected);
+    assert.equal(written.get(source), prior);
+    assert.equal(getCurrentManuscriptFilePath(a.id), selected);
+    assert.match((savePickerOptions as { defaultPath: string }).defaultPath, /^manuscript-copy-[0-9a-f-]+\.omi\.json$/);
+  } finally {
+    clearCurrentManuscriptFilePath();
+    if (w) Object.defineProperty(globalThis, 'window', w); else Reflect.deleteProperty(globalThis, 'window');
+    if (n) Object.defineProperty(globalThis, 'navigator', n); else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+test('native process-death fixtures reopen through the production OMI parser with history, notes and images', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { parseOmiJson } = await import('../src/services/omiPortableFormat.ts');
+  for (const title of ['old', 'next', 'external']) {
+    const raw = await readFile(new URL(`./native-safe-save/${title}.omi.json`, import.meta.url), 'utf8');
+    const manuscript = parseOmiJson(raw);
+    assert.equal(manuscript.title, title);
+    assert.equal(manuscript.annotations[0]!.body, 'Footnote sentinel');
+    assert.equal(manuscript.sections[0]!.blocks[1]!.visual?.kind, 'image');
+    assert.ok(manuscript.headRevisionId);
+    assert.ok(manuscript.revisionHistory.revisions.length > 0);
+  }
 });

@@ -1,0 +1,257 @@
+{
+  "schema": "https://openmanuscript.org/schemas/omi-manuscript-0.3.schema.json",
+  "id": "manuscript-test",
+  "version": "0.1.0-alpha.1",
+  "identityModelVersion": "OMI-SPEC-150@0.1.0",
+  "locale": "en",
+  "title": "external",
+  "abstract": "A structured test abstract.",
+  "keywords": [
+    "open manuscript",
+    "structured publishing",
+    "jats"
+  ],
+  "sectionNumberingStyle": "decimal",
+  "citationStyle": "apa-7",
+  "crossReferenceNumbering": "document",
+  "agents": [
+    {
+      "id": "agent-author",
+      "type": "person",
+      "names": [
+        {
+          "id": "name-author",
+          "value": "Ada Scholar",
+          "givenName": "Ada",
+          "familyName": "Scholar",
+          "preferred": true,
+          "visibility": "public"
+        }
+      ],
+      "identifiers": [],
+      "affiliations": [
+        {
+          "id": "affiliation-one",
+          "organizationName": "Open Manuscript Institute",
+          "visibility": "public"
+        }
+      ],
+      "createdAt": "2026-08-07T12:00:00.000Z",
+      "updatedAt": "2026-08-07T12:00:00.000Z"
+    }
+  ],
+  "contributions": [
+    {
+      "id": "contribution-author",
+      "agentId": "agent-author",
+      "targetId": "manuscript-test",
+      "roles": [
+        "author"
+      ],
+      "order": 1,
+      "corresponding": false,
+      "visibility": "public",
+      "createdAt": "2026-08-07T12:00:00.000Z",
+      "updatedAt": "2026-08-07T12:00:00.000Z"
+    }
+  ],
+  "tombstones": [],
+  "sections": [
+    {
+      "id": "section-one",
+      "title": "Introduction",
+      "blocks": [
+        {
+          "id": "block-one",
+          "type": "paragraph",
+          "content": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 \"},{\"type\":\"omiNote\",\"attrs\":{\"noteId\":\"note\",\"anchorId\":\"anchor-note\",\"noteType\":\"footnote\",\"label\":\"1\"}}]}]}"
+        },
+        {
+          "id": "image",
+          "type": "image",
+          "content": "",
+          "visual": {
+            "kind": "image",
+            "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6zQAAAABJRU5ErkJggg==",
+            "alt": "Image sentinel",
+            "mediaType": "image/png"
+          }
+        }
+      ]
+    }
+  ],
+  "annotations": [
+    {
+      "id": "note",
+      "type": "note",
+      "noteKind": "footnote",
+      "anchorId": "anchor-note",
+      "targetBlockId": "block-one",
+      "body": "Footnote sentinel",
+      "renderingHint": "footnote"
+    }
+  ],
+  "bibliographicRecords": [],
+  "citations": [],
+  "citationClusters": [],
+  "crossReferences": [],
+  "createdAt": "2026-08-07T12:00:00.000Z",
+  "updatedAt": "2026-08-07T12:00:00.000Z",
+  "omi": {
+    "format": "manuscript",
+    "version": "0.3.0",
+    "profiles": [
+      "core-snapshot",
+      "history-exchange"
+    ],
+    "specifications": {
+      "OMI-SPEC-100": "0.1.0",
+      "OMI-SPEC-120": "0.2.0",
+      "OMI-SPEC-140": "0.1.0",
+      "OMI-SPEC-150": "0.1.0",
+      "OMI-SPEC-160": "0.1.0",
+      "OMI-SPEC-210": "0.1.0",
+      "OMI-SPEC-220": "0.1.0",
+      "OMI-SPEC-225": "0.1.0"
+    }
+  },
+  "sourceAttributions": [],
+  "versioningModelVersion": "OMI-SPEC-160@0.1.0",
+  "headRevisionId": "5999b427-61e8-47e1-b886-3763795d948c",
+  "revisionHistory": {
+    "profile": "core-revision-history",
+    "completeness": "complete",
+    "rootRevisionId": "5999b427-61e8-47e1-b886-3763795d948c",
+    "headRevisionId": "5999b427-61e8-47e1-b886-3763795d948c",
+    "revisions": [
+      {
+        "id": "5999b427-61e8-47e1-b886-3763795d948c",
+        "parentRevisionIds": [],
+        "createdAt": "2026-08-07T12:00:00.000Z",
+        "summary": "Native save fault-injection fixture",
+        "changeSet": {
+          "id": "60eeafa3-0e95-492a-a647-2f33875787c5",
+          "summary": "Native save fault-injection fixture",
+          "createdAt": "2026-08-07T12:00:00.000Z",
+          "events": [
+            {
+              "id": "63143d39-79be-455b-b5f7-6d9dc8cafd0c",
+              "operation": "manuscript.snapshot.create",
+              "targetId": "manuscript-test",
+              "path": "/",
+              "nextValue": {
+                "manuscriptId": "manuscript-test",
+                "title": "external"
+              },
+              "createdAt": "2026-08-07T12:00:00.000Z"
+            }
+          ]
+        },
+        "snapshot": {
+          "manuscriptId": "manuscript-test",
+          "state": {
+            "schema": "https://openmanuscript.org/schemas/omi-manuscript-0.3.schema.json",
+            "id": "manuscript-test",
+            "version": "0.1.0-alpha.1",
+            "identityModelVersion": "OMI-SPEC-150@0.1.0",
+            "locale": "en",
+            "title": "external",
+            "abstract": "A structured test abstract.",
+            "keywords": [
+              "open manuscript",
+              "structured publishing",
+              "jats"
+            ],
+            "sectionNumberingStyle": "decimal",
+            "citationStyle": "apa-7",
+            "crossReferenceNumbering": "document",
+            "agents": [
+              {
+                "id": "agent-author",
+                "type": "person",
+                "names": [
+                  {
+                    "id": "name-author",
+                    "value": "Ada Scholar",
+                    "givenName": "Ada",
+                    "familyName": "Scholar",
+                    "preferred": true,
+                    "visibility": "public"
+                  }
+                ],
+                "identifiers": [],
+                "affiliations": [
+                  {
+                    "id": "affiliation-one",
+                    "organizationName": "Open Manuscript Institute",
+                    "visibility": "public"
+                  }
+                ],
+                "createdAt": "2026-08-07T12:00:00.000Z",
+                "updatedAt": "2026-08-07T12:00:00.000Z"
+              }
+            ],
+            "contributions": [
+              {
+                "id": "contribution-author",
+                "agentId": "agent-author",
+                "targetId": "manuscript-test",
+                "roles": [
+                  "author"
+                ],
+                "order": 1,
+                "corresponding": false,
+                "visibility": "public",
+                "createdAt": "2026-08-07T12:00:00.000Z",
+                "updatedAt": "2026-08-07T12:00:00.000Z"
+              }
+            ],
+            "tombstones": [],
+            "sections": [
+              {
+                "id": "section-one",
+                "title": "Introduction",
+                "blocks": [
+                  {
+                    "id": "block-one",
+                    "type": "paragraph",
+                    "content": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 Long manuscript ő 😀 \"},{\"type\":\"omiNote\",\"attrs\":{\"noteId\":\"note\",\"anchorId\":\"anchor-note\",\"noteType\":\"footnote\",\"label\":\"1\"}}]}]}"
+                  },
+                  {
+                    "id": "image",
+                    "type": "image",
+                    "content": "",
+                    "visual": {
+                      "kind": "image",
+                      "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6zQAAAABJRU5ErkJggg==",
+                      "alt": "Image sentinel",
+                      "mediaType": "image/png"
+                    }
+                  }
+                ]
+              }
+            ],
+            "annotations": [
+              {
+                "id": "note",
+                "type": "note",
+                "noteKind": "footnote",
+                "anchorId": "anchor-note",
+                "targetBlockId": "block-one",
+                "body": "Footnote sentinel",
+                "renderingHint": "footnote"
+              }
+            ],
+            "bibliographicRecords": [],
+            "citations": [],
+            "citationClusters": [],
+            "crossReferences": [],
+            "createdAt": "2026-08-07T12:00:00.000Z",
+            "updatedAt": "2026-08-07T12:00:00.000Z"
+          }
+        }
+      }
+    ]
+  },
+  "publicationSignatures": []
+}

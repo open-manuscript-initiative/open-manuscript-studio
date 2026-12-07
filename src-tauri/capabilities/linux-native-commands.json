@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-atomic-copy",
-  "description": "Local main WebView only. Atomic copy obtains its destination from a fresh native save dialog; no caller-supplied path or additional filesystem scope.",
+  "description": "Local main WebView only. Atomic copy obtains its destination from a fresh native save dialog; normal Save validates its target against the dialog-granted filesystem scope. No additional filesystem scope.",
   "local": true,
   "webviews": [
     "main"
@@ -14,6 +14,7 @@
   "permissions": [
     "allow-check-for-update",
     "allow-install-update",
-    "allow-save-atomic-new-copy"
+    "allow-save-atomic-new-copy",
+    "allow-save-manuscript-atomically"
   ]
 }

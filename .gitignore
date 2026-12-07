@@ -166,3 +166,6 @@ omi-schema-source/
 
 # Isolated native recovery test bundle (never a production artifact).
 /dist-native-recovery/
+
+# Isolated production native-save fault-injection builds
+tests/native-safe-save/target/

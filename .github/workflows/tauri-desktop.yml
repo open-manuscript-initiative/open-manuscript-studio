@@ -43,6 +43,9 @@ on:
       - 'src-tauri/Cargo.lock'
       - 'src-tauri/src/atomic_manuscript_write.rs'
       - 'src-tauri/src/atomic_new_copy*.rs'
+      - 'src-tauri/src/native_existing_write*.rs'
+      - 'src-tauri/src/native_manuscript_save.rs'
+      - 'tests/native-safe-save/**'
       - 'src-tauri/build.rs'
       - 'src-tauri/src/lib.rs'
       - 'src-tauri/capabilities/**'
@@ -100,6 +103,24 @@ jobs:
           INPUT_TAG: ${{ inputs.release_tag }}
           INPUT_CANDIDATE_ONLY: ${{ inputs.candidate_only }}
         run: node scripts/release-publication-policy.mjs
+
+  safe-working-file-save:
+    name: Interrupted working-file Save (${{ matrix.platform }})
+    runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-22.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Terminate actual production writer and reopen in a fresh process
+        env:
+          OMI_SAVE_TEST_REQUIRE_ACL: ${{ startsWith(matrix.platform, 'ubuntu') && '1' || '0' }}
+        run: cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml
+
 
   build-desktop:
     name: Desktop (${{ matrix.artifact }})

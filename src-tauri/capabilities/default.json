@@ -12,6 +12,7 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "fs:allow-read-file",
+    "fs:allow-exists",
     "fs:allow-read-text-file",
     "fs:allow-write-text-file",
     "fs:allow-write-file"

@@ -1,0 +1,257 @@
+//! The production desktop Save transaction. Never truncates a working file.
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{File, Metadata},
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[cfg(unix)]
+#[path = "native_existing_write_unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "native_existing_write_windows.rs"]
+mod platform;
+
+const MAX_BYTES: usize = 256 * 1024 * 1024;
+static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+pub struct WriteReceipt {
+    pub directory_synced: bool,
+    pub location_current: bool,
+}
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+fn digest(file: &mut File) -> io::Result<String> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hex_digest(&hasher.finalize()))
+}
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn same_observation(a: &Metadata, b: &Metadata) -> bool {
+    if a.len() != b.len()
+        || !matches!((a.modified(), b.modified()), (Ok(x), Ok(y)) if x == y)
+        || a.permissions().readonly() != b.permissions().readonly()
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if a.dev() != b.dev()
+            || a.ino() != b.ino()
+            || a.uid() != b.uid()
+            || a.gid() != b.gid()
+            || a.mode() != b.mode()
+            || a.nlink() != b.nlink()
+            || a.ctime() != b.ctime()
+            || a.ctime_nsec() != b.ctime_nsec()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+struct Stage {
+    directory: platform::Directory,
+    name: PathBuf,
+    file: File,
+    observation: Option<Metadata>,
+    published: bool,
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        // Never delete a replacement occupant, a foreign path, or the target.
+        if !self.published
+            && self.observation.as_ref().is_some_and(|expected| {
+                self.file
+                    .metadata()
+                    .ok()
+                    .is_some_and(|actual| same_observation(expected, &actual))
+            })
+            && self.directory.matches(&self.name, &self.file)
+        {
+            let _ = self.directory.remove(&self.name);
+        }
+    }
+}
+
+pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Result<WriteReceipt> {
+    if bytes.is_empty() || bytes.len() > MAX_BYTES || !path.is_absolute() {
+        return Err(invalid("Invalid manuscript size or local destination"));
+    }
+    if expected_digest.is_some_and(|s| {
+        s.len() != 64
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    }) {
+        return Err(invalid("Invalid working-file digest"));
+    }
+    let name = PathBuf::from(
+        path.file_name()
+            .ok_or_else(|| invalid("Missing manuscript file name"))?,
+    );
+    let directory = platform::Directory::open(
+        path.parent()
+            .ok_or_else(|| invalid("Missing parent directory"))?,
+        expected_digest.is_some(),
+    )?;
+    let mut original = match directory.open_target(&name) {
+        Ok(file) => Some(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && expected_digest.is_none() => None,
+        Err(error) => return Err(error),
+    };
+    let observed = original.as_ref().map(File::metadata).transpose()?;
+    if original.is_some() != expected_digest.is_some() {
+        return Err(invalid(
+            "Destination already exists; choose it explicitly before replacing it",
+        ));
+    }
+    if let Some(file) = &mut original {
+        platform::validate_target(file)?;
+        if observed.as_ref().unwrap().len() > MAX_BYTES as u64
+            || digest(file)? != expected_digest.unwrap()
+        {
+            return Err(invalid(
+                "Existing manuscript changed outside this working session",
+            ));
+        }
+    }
+    let mut created = None;
+    for _ in 0..128 {
+        let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let stage_name = PathBuf::from(format!(".omi-stage-{}-{id}.tmp", std::process::id()));
+        if stage_name == name {
+            continue;
+        }
+        match directory.create_stage(&stage_name) {
+            Ok(file) => {
+                created = Some((stage_name, file));
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let (stage_name, file) =
+        created.ok_or_else(|| invalid("No unused staging file name available"))?;
+    let observation = file.metadata().ok();
+    let mut stage = Stage {
+        directory,
+        name: stage_name,
+        file,
+        observation,
+        published: false,
+    };
+    if let Some(file) = &original {
+        platform::copy_security(file, &stage.file)?;
+    }
+    stage.observation = stage.file.metadata().ok();
+    stage.file.seek(SeekFrom::Start(0))?;
+    let half = bytes.len() / 2;
+    stage.file.write_all(&bytes[..half])?;
+    stage.observation = stage.file.metadata().ok();
+    boundary("writing");
+    stage.file.write_all(&bytes[half..])?;
+    stage.file.sync_all()?;
+    stage.file.seek(SeekFrom::Start(0))?;
+    let mut buffer = [0; 64 * 1024];
+    for chunk in bytes.chunks(buffer.len()) {
+        stage.file.read_exact(&mut buffer[..chunk.len()])?;
+        if &buffer[..chunk.len()] != chunk {
+            return Err(invalid("Staged manuscript failed read-back verification"));
+        }
+    }
+    if stage.file.read(&mut buffer[..1])? != 0 {
+        return Err(invalid("Unexpected trailing staging data"));
+    }
+    stage.observation = stage.file.metadata().ok();
+    boundary("verified");
+    if !stage.directory.location_current() || !stage.directory.matches(&stage.name, &stage.file) {
+        return Err(invalid("Save directory or staging object changed"));
+    }
+    let expected = hex_digest(&Sha256::digest(bytes));
+    let staged_before = stage
+        .observation
+        .as_ref()
+        .ok_or_else(|| invalid("Cannot inspect staged manuscript"))?;
+    if !same_observation(staged_before, &stage.file.metadata()?)
+        || digest(&mut stage.file)? != expected
+        || !same_observation(staged_before, &stage.file.metadata()?)
+    {
+        return Err(invalid("Staged manuscript changed before publication"));
+    }
+    if let Some(file) = &mut original {
+        let baseline = observed.as_ref().unwrap();
+        if !stage.directory.matches(&name, file)
+            || !same_observation(baseline, &file.metadata()?)
+            || digest(file)? != expected_digest.unwrap()
+            || !same_observation(baseline, &file.metadata()?)
+        {
+            return Err(invalid("Existing manuscript changed while saving"));
+        }
+    }
+    if !stage.directory.location_current()
+        || !stage.directory.matches(&stage.name, &stage.file)
+        || !same_observation(staged_before, &stage.file.metadata()?)
+    {
+        return Err(invalid(
+            "Staged manuscript or directory changed before replacement",
+        ));
+    }
+    stage
+        .directory
+        .publish(&stage.name, &name, original.is_some())?;
+    stage.published = true;
+    boundary("published");
+    let directory_synced = stage.directory.sync();
+    let mut current = stage.directory.open_target(&name)?;
+    if !stage.directory.matches(&name, &stage.file) || digest(&mut current)? != expected {
+        return Err(invalid(
+            "Published manuscript could not be verified; keep the recovery checkpoint",
+        ));
+    }
+    boundary("complete");
+    Ok(WriteReceipt {
+        directory_synced,
+        location_current: stage.directory.location_current(),
+    })
+}
+
+#[cfg(not(test))]
+fn boundary(_: &str) {}
+#[cfg(test)]
+fn boundary(phase: &str) {
+    if std::env::var("OMI_SAVE_TEST_BOUNDARY").as_deref() == Ok(phase) {
+        if let Some(marker) = std::env::var_os("OMI_SAVE_TEST_MARKER") {
+            let file = File::create(marker).unwrap();
+            file.sync_all().unwrap();
+            loop {
+                if std::env::var_os("OMI_SAVE_TEST_RELEASE").is_some_and(|p| Path::new(&p).exists())
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "native_existing_write_tests.rs"]
+mod tests;

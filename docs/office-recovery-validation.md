@@ -3,6 +3,12 @@
 Scope: local Studio session persistence (IndexedDB). This is not a guarantee of
 native filesystem persistence, server database recovery, or power-loss durability.
 
+Current desktop existing-file Save and the production storage process-interruption
+suite are documented in [native working-file Save](native-working-file-save.md).
+The earlier filesystem sections below retain the history of the isolated staging
+experiment and the prior direct-write implementation; they are not the current
+ordinary desktop Save route.
+
 ## Automated checks
 
 - `npm run test:draft-models`: validation, generation checks, recovery decisions,
