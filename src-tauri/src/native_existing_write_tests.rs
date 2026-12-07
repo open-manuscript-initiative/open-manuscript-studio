@@ -336,10 +336,22 @@ fn windows_acl_and_file_creation_time_survive_replacement() {
     fs::write(&path, document("old")).unwrap();
     let original = File::open(&path).unwrap();
     let created = original.metadata().unwrap().created().unwrap();
-    let security = platform::security_snapshot(&original).unwrap();
+    let security = platform::security_policy(&platform::security_snapshot(&original).unwrap());
     drop(original);
     save(&path, &document("next"), Some(&hex(&document("old")))).unwrap();
     let current = File::open(&path).unwrap();
     assert_eq!(current.metadata().unwrap().created().unwrap(), created);
-    assert_eq!(platform::security_snapshot(&current).unwrap(), security);
+    assert_eq!(
+        platform::security_policy(&platform::security_snapshot(&current).unwrap()),
+        security
+    );
+    drop(current);
+    // Repeated saves must not accumulate inherited ACEs or widen access.
+    save(&path, &document("old"), Some(&hex(&document("next")))).unwrap();
+    assert_eq!(
+        platform::security_policy(
+            &platform::security_snapshot(&File::open(&path).unwrap()).unwrap()
+        ),
+        security
+    );
 }

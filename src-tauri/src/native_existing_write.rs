@@ -226,6 +226,11 @@ pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Res
     }
     let replacing = original.is_some();
     #[cfg(windows)]
+    let source_security = original
+        .as_ref()
+        .map(platform::security_snapshot)
+        .transpose()?;
+    #[cfg(windows)]
     let stage_identity = platform::identity_token(stage.file())?;
     #[cfg(windows)]
     {
@@ -244,6 +249,11 @@ pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Res
             return Err(invalid(
                 "Published manuscript identity changed; keep the recovery checkpoint",
             ));
+        }
+        if let Some(security) = &source_security {
+            stage
+                .directory
+                .restore_security(&name, stage_identity, security)?;
         }
         stage.file = Some(published);
     }

@@ -10,7 +10,7 @@ use windows_sys::Win32::{
     Security::{
         GetKernelObjectSecurity, SetKernelObjectSecurity, DACL_SECURITY_INFORMATION,
         GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-        PROTECTED_DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, UNPROTECTED_DACL_SECURITY_INFORMATION,
     },
     Storage::FileSystem::{
         GetFileInformationByHandle, GetVolumeInformationByHandleW, MoveFileExW, ReplaceFileW,
@@ -175,6 +175,57 @@ impl Directory {
             Ok(())
         }
     }
+    pub fn restore_security(
+        &self,
+        name: &Path,
+        expected: (u32, u32, u32),
+        source: &(Vec<usize>, u32),
+    ) -> io::Result<()> {
+        let file = OpenOptions::new()
+            .access_mode(0x0002_0000 | 0x0004_0000 | FILE_READ_ATTRIBUTES)
+            .share_mode(SHARING)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path(name)?)?;
+        if identity_token(&file)? != expected {
+            return Err(invalid("Published security target changed"));
+        }
+        let current = security_snapshot(&file)?;
+        let wanted = descriptor_control(source) & 0x1000 != 0;
+        let actual = descriptor_control(&current) & 0x1000 != 0;
+        let protection = if wanted {
+            PROTECTED_DACL_SECURITY_INFORMATION
+        } else if actual {
+            UNPROTECTED_DACL_SECURITY_INFORMATION
+        } else {
+            0
+        };
+        let mut descriptor = source.0.clone();
+        // ReplaceFileW can merge duplicate inherited ACEs. Restore the exact
+        // source DACL by handle and verify its policy before reporting success.
+        if unsafe {
+            SetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION | protection,
+                descriptor.as_mut_ptr().cast(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let restored = security_snapshot(&file)?;
+        if security_policy(&restored) != security_policy(source) {
+            #[cfg(test)]
+            eprintln!(
+                "Security restore mismatch: old length/control {}/{:x}, new {}/{:x}",
+                source.1,
+                descriptor_control(source),
+                restored.1,
+                descriptor_control(&restored)
+            );
+            return Err(invalid("Could not preserve the manuscript security policy"));
+        }
+        Ok(())
+    }
     // Win32 does not provide equivalent directory fsync durability here.
     pub fn sync(&self) -> bool {
         false
@@ -231,6 +282,7 @@ pub(super) fn copy_security(original: &File, stage: &File) -> io::Result<()> {
         SetKernelObjectSecurity(
             stage.as_raw_handle(),
             flags | PROTECTED_DACL_SECURITY_INFORMATION,
+            UNPROTECTED_DACL_SECURITY_INFORMATION,
             storage.as_mut_ptr().cast(),
         )
     } == 0
@@ -238,4 +290,20 @@ pub(super) fn copy_security(original: &File, stage: &File) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+fn descriptor_control(value: &(Vec<usize>, u32)) -> u16 {
+    let bytes =
+        unsafe { std::slice::from_raw_parts(value.0.as_ptr().cast::<u8>(), value.1 as usize) };
+    u16::from_le_bytes([bytes[2], bytes[3]])
+}
+/// Ignore only Windows automatic-inheritance bookkeeping, not ACL entries,
+/// owner/group SIDs or the protected/unprotected access-policy state.
+pub(super) fn security_policy(value: &(Vec<usize>, u32)) -> Vec<u8> {
+    let mut bytes =
+        unsafe { std::slice::from_raw_parts(value.0.as_ptr().cast::<u8>(), value.1 as usize) }
+            .to_vec();
+    let control = descriptor_control(value) & !0x0f00;
+    bytes[2..4].copy_from_slice(&control.to_le_bytes());
+    bytes
 }
