@@ -8,7 +8,6 @@ import {
   History as HistoryIcon,
   House,
   Inbox,
-  LayoutTemplate,
   Library,
   LogOut,
   UserRound,
@@ -96,7 +95,6 @@ import { NewDocumentActions } from './NewDocumentActions';
 import { OjsAssignmentPanel } from './OjsAssignmentPanel';
 import { PropertiesPanel } from './PropertiesPanel';
 import { PublicationProfilePanel } from './PublicationProfilePanel';
-import { PublicationWorkspaceEntry as PublicationStyleEditor } from './PublicationWorkspaceEntry';
 import { ProfileSavedDocumentsSection } from './ProfileSavedDocumentsSection';
 import { ReferencesPanel } from './ReferencesPanel';
 import { SectionNumberingControl } from './SectionNumberingControl';
@@ -115,7 +113,6 @@ type StudioMenuView =
   | 'contributors'
   | 'editorial-workflow'
   | 'assignments'
-  | 'publication-editor'
   | 'publication'
   | 'signatures'
   | 'history'
@@ -207,7 +204,6 @@ export function StudioMenu({
     'editorial-workflow': canShow('editorial-workflow') ? <MenuButton active={isViewActive('editorial-workflow')} icon={<Inbox size={18} aria-hidden="true" />} label={editorialWorkflowLabel} onClick={() => setActiveView('editorial-workflow')} /> : null,
     'assignments': ojsAssignment && canShow('assignments') ? <MenuButton active={isViewActive('assignments')} icon={<UserPlus size={18} aria-hidden="true" />} label={supplementalCopy.assignments} onClick={() => setActiveView('assignments')} /> : null,
     'signatures': canShow('signatures') ? <MenuButton active={isViewActive('signatures')} icon={<Fingerprint size={18} aria-hidden="true" />} label={supplementalCopy.signatures} onClick={() => setActiveView('signatures')} /> : null,
-    'publication-editor': canShow('publication-editor') ? <MenuButton active={isViewActive('publication-editor')} icon={<LayoutTemplate size={18} aria-hidden="true" />} label={supplementalCopy.publicationEditor} onClick={() => setActiveView('publication-editor')} /> : null,
     'publication': canShow('publication') ? <MenuButton active={isViewActive('publication')} icon={<Printer size={18} aria-hidden="true" />} label={publicationCopy.navigation} onClick={() => setActiveView('publication')} /> : null,
     'tools': <MenuButton active={isViewActive('tools')} icon={<Wrench size={18} aria-hidden="true" />} label={supplementalCopy.tools} onClick={() => setActiveView('tools')} />,
     'account': user ? <MenuButton active={isViewActive('account')} icon={<UserRound size={18} aria-hidden="true" />} label={accountLabel} onClick={() => setActiveView('account')} /> : null,
@@ -329,8 +325,7 @@ export function StudioMenu({
               {routeNodes['assignments']}
               {routeNodes['signatures']}
             </MenuNavGroup>
-            <MenuNavGroup category="publication" label={supplementalCopy.publicationGroup} hidden={!canShow('publication-editor') && !canShow('publication')}>
-              {routeNodes['publication-editor']}
+            <MenuNavGroup category="publication" label={supplementalCopy.publicationGroup} hidden={!canShow('publication')}>
               {routeNodes['publication']}
             </MenuNavGroup>
             <MenuNavGroup category="tools" label={supplementalCopy.toolsGroup}>
@@ -357,7 +352,7 @@ export function StudioMenu({
               </MenuNavGroup>;
             })}
           </nav>
-          <div className={`studio-menu-content${isViewActive('publication-editor') ? ' studio-menu-content--publication-editor' : ''}${externalContentActive ? ' studio-menu-content--help-open' : ''}${!hasActiveContent ? ' studio-menu-content--empty' : ''}`}>
+          <div className={`studio-menu-content${externalContentActive ? ' studio-menu-content--help-open' : ''}${!hasActiveContent ? ' studio-menu-content--empty' : ''}`}>
             {activeView === 'document' ? <DocumentMenuView workflowRole={effectiveRole.role} documentCloseAction={documentCloseAction} onCreated={returnHome} /> : null}
             {activeView === 'manuscript' ? <ManuscriptDataView onNavigate={returnHome} /> : null}
             {activeView === 'contributors' ? <PropertiesPanel /> : null}
@@ -369,7 +364,6 @@ export function StudioMenu({
             {activeView === 'assignments' && ojsAssignment ? <OjsAssignmentPanel key={JSON.stringify([manuscriptId, ojsAssignment.actorMode, ojsAssignment.context.grant])} actorMode={ojsAssignment.actorMode} context={ojsAssignment.context} /> : null}
             {activeView === 'signatures' ? <AuthorSignaturePanel /> : null}
             {activeView === 'history' ? <HistoryPanel /> : null}
-            {activeView === 'publication-editor' ? <PublicationStyleEditor /> : null}
             {activeView === 'publication' ? <PublicationProfilePanel /> : null}
             {activeView === 'tools' ? <ToolsView /> : null}
             {activeView === 'settings' ? <SettingsView /> : null}

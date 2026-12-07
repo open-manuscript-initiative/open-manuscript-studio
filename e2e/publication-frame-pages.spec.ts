@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -13,9 +14,7 @@ async function openEditor(page: Page, image = false, legacy = true) {
       createImageBlock({ src: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#dd7744"/><rect x="0" width="100" height="100" fill="#4477aa"/><circle cx="100" cy="50" r="35" fill="#e8ca67"/></svg>'), mediaType: 'image/svg+xml', alt: 'Wide colored graphic' }, 'image-source'),
     ] : [] }] });
   }, image);
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   // This suite verifies backwards compatibility for documents created before
   // automatic A4 frames. New-document behaviour is covered separately below.

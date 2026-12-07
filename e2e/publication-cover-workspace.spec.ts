@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import type { Editor } from '@tiptap/core';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -23,9 +24,7 @@ for (const viewport of viewports) {
       const state = useStudioStore.getState();
       state.loadManuscript({ ...state.manuscript, documentStructure: createDocumentStructureProfile('volume') });
     });
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-    await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+    const menu = await openPublicationWorkspace(page);
     if (viewport.nativePreview) await menu.locator('.publication-style-editor').evaluate(element => element.classList.add('publication-style-editor--preview'));
     await menu.getByRole('tab', { name: 'Covers and title pages', exact: true }).click();
     const matter = menu.locator('.omi-publication-matter-editor');
@@ -114,9 +113,7 @@ test('large volume cover transitions suspend the body editor and preserve its in
         blocks: Array.from({ length: 320 }, (_, index) => ({ id: 'cover-body-' + index, type: 'paragraph' as const,
           content: 'Body paragraph ' + index + ' — ' + 'Scholarly text. '.repeat(12) })) }] });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 30_000 });
   mark('initial pagination ready');

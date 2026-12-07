@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -51,9 +52,7 @@ test('frame stories link, split and reflow with shared/local styles, shapes, gra
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
   await initializeFrameFixture(page, 'image');
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   // Exercise the original manual frame-chain model independently of the new
   // default automatic story, so legacy save/reopen behaviour remains tested.
@@ -163,9 +162,7 @@ test('graphic frame exports retain the rendered vector chart and printable page 
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
   await initializeFrameFixture(page, 'chart');
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
   await editor.getByRole('button', { name: 'Add graphic frame' }).click();
@@ -193,9 +190,7 @@ test('object style manager duplicates and safely replaces a shared definition', 
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
   const manager = editor.locator('.publication-object-styles');
@@ -218,9 +213,7 @@ test('page object stack hides and locks only editing, leaving frame model intact
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
   const row = editor.locator('[data-layer-frame-id]').first();
@@ -253,9 +246,7 @@ test('vector tools scale a selected frame and construct a polygon', async ({ pag
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
   const panel = editor.locator('.publication-frame-transforms');
@@ -290,9 +281,7 @@ test('configured print ink swatch assigns the RGB selector to the shared frame s
     ] };
     localStorage.setItem(PUBLICATION_STYLE_STORAGE_KEY, JSON.stringify(style));
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
   await editor.getByText('Edit shared style', { exact: true }).click();

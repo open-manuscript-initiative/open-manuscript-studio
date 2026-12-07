@@ -67,7 +67,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
   const role = resolveWorkflowRole(user?.preferences.workflowRole, workflowContext, manuscript.id);
   const readerAvailable = publicationSurface({ hasUser: Boolean(user), hasOpenDocument,
     taskVisible: isWorkflowTaskVisible(role.role, 'publication-editor'), presentationDevice: true,
-    viewportPreview: true, collaborativeOwner: false }) === 'reader';
+    collaborativeOwner: false }) === 'reader';
   const scopeKey = JSON.stringify([user?.id ?? null, activeTabId ?? null, manuscript.id]);
   const [readerKey, setReaderKey] = useState<string | null>(null);
   const readerActive = readerAvailable && readerKey === scopeKey && !menuOpen;

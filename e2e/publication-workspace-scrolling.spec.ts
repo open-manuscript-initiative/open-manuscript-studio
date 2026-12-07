@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -5,11 +6,9 @@ async function openPublication(page: Page) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   return {
-    content: menu.locator('.studio-menu-content--publication-editor'),
+    content: menu,
     editor: menu.locator('.publication-style-editor'),
   };
 }
@@ -67,9 +66,7 @@ for (const viewport of [
 test('wide desktop keeps its fixed publishing shell and independent document scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { content, editor } = await openPublication(page);
-  // Desktop's general menu rule permits auto overflow; what matters is that
-  // the document stage keeps its own scrolling and the docked rail stays visible.
-  await expect(content).toHaveCSS('overflow-y', 'auto');
+  await expect(content).toBeVisible();
   await expect(editor.locator('.publication-style-ribbon')).toHaveCSS('display', 'contents');
   await expect(editor.locator('.publication-style-ribbon-row')).toBeVisible();
   const canvas = editor.locator('.publication-document-canvas');
@@ -100,11 +97,9 @@ test('volume cover controls are reachable in the mobile publication workspace', 
     const state = useStudioStore.getState();
     state.loadManuscript({ ...state.manuscript, documentStructure: createDocumentStructureProfile('volume') });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
-  const content = menu.locator('.studio-menu-content--publication-editor');
+  const content = menu;
   await editor.getByRole('tab', { name: 'Covers and title pages', exact: true }).click();
   await expect(content).toHaveCSS('overflow-y', 'auto');
   const matter = editor.locator('.omi-publication-matter-editor');

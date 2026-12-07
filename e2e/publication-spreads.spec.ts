@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -13,9 +14,7 @@ test('facing pages keep continued paragraphs, table rows and footnotes editable 
   // Wait for readiness explicitly; a module failure must fail the test.
   await page.addScriptTag({ type: 'module', url: '/e2e/support/publicationSpreadFixture.ts' });
   await page.waitForFunction(() => typeof window.__omiSpreadPersistence?.roundTrip === 'function');
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   const pageSettings = editor.getByRole('button', { name: 'Print page', exact: true });
   await pageSettings.click();
@@ -140,9 +139,7 @@ test('new paragraphs on the first right-hand page retain a valid projection duri
   await page.addScriptTag({ type: 'module', url: '/e2e/support/publicationLiveSpreadFixture.ts' });
   await page.waitForFunction(() => window.__omiLiveSpreadReady === true);
   await page.evaluate(() => { delete window.__omiLiveSpreadReady; });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   await expect(canvas.locator('.publication-document-paper--spreads')).toBeVisible();
   const first = canvas.locator('.omi-continuous-tiptap-editor > [data-block-id="live-0"]');
