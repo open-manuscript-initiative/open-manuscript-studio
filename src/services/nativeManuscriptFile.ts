@@ -40,7 +40,7 @@ export function isNativeStudio(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-// Supported installed desktop platforms only. No ordinary Save is redirected.
+// Supported installed desktop platforms for the separate new-copy action.
 export function isDesktopAtomicCopyAvailable(): boolean {
   return getStudioPlatform() === 'desktop'
     && typeof navigator !== 'undefined'
@@ -217,9 +217,19 @@ export async function saveLocalManuscript(
     return saveLocalManuscriptAs(manuscript);
   }
 
-  const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
+  // Document providers offer no portable atomic-replacement primitive. Keep
+  // the existing URI intact and choose a verified new document instead.
+  if (getStudioPlatform() !== 'desktop') {
+    await beforeOverwrite?.();
+    return saveLocalManuscriptAs(manuscript);
+  }
+  const { readFile } = await import('@tauri-apps/plugin-fs');
   const serialized = serializeNativeManuscript(manuscript);
-  await persistVerifiedNativeManuscript(binding.path, serialized, { writeTextFile, readFile }, {
+  await persistVerifiedNativeManuscript(binding.path, serialized, {
+    readFile,
+    writeTextFile: async () => { throw new Error('A working file requires atomic Save.'); },
+    replaceTextFile: atomicNativeManuscriptWrite,
+  }, {
     binding, isCurrent: () => fileLocations.getBinding(manuscript.id) === binding,
     beforeOverwrite,
   });
@@ -253,19 +263,20 @@ async function saveManuscriptWithPicker(
   }
 
   const { save } = await import('@tauri-apps/plugin-dialog');
-  const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
+  const { writeTextFile, readFile, exists } = await import('@tauri-apps/plugin-fs');
   const platform = getStudioPlatform();
   const android = platform === 'android';
 
   // Android invokes the Storage Access Framework/Documents UI and returns a
   // content:// URI. iOS/iPadOS invokes the Files/UIDocumentPicker surface and
-  // returns a file:// URI. tauri-plugin-fs can write both directly, so Studio
+  // returns a file:// URI. Only verified new provider copies are written; Studio
   // does not request broad shared-storage access on either mobile platform.
   // Preflight before the mobile picker can create a placeholder or the
   // desktop picker can prompt to replace an existing destination.
   const serialized = serializeNativeManuscript(manuscript);
   const selected = await save({
-    defaultPath: `${slugify(manuscript.title || 'manuscript')}.omi.json`,
+    defaultPath: platform === 'desktop' ? `${slugify(manuscript.title || 'manuscript')}.omi.json`
+      : `manuscript-copy-${crypto.randomUUID()}.omi.json`,
     filters: android ? ANDROID_SAVE_FILTERS : DESKTOP_OMI_FILTERS,
   });
 
@@ -273,9 +284,24 @@ async function saveManuscriptWithPicker(
     return null;
   }
 
-  const digest = await persistVerifiedNativeManuscript(selected, serialized, { writeTextFile, readFile });
+  const desktop = platform === 'desktop';
+  const expectedDigest = desktop && await exists(selected) ? await sha256Hex(await readFile(selected)) : null;
+  const digest = await persistVerifiedNativeManuscript(selected, serialized, {
+    readFile,
+    writeTextFile: desktop
+      ? async (path, text) => atomicNativeManuscriptWrite(path, text, expectedDigest)
+      : writeTextFile,
+  }, undefined, desktop ? undefined : { isUnbound: () => !fileLocations.hasPath(selected) });
   fileLocations.set(manuscript.id, rememberPath ? selected : null, rememberPath ? digest : null);
   return selected;
+}
+
+async function atomicNativeManuscriptWrite(path: string, serialized: string, expectedDigest: string | null): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  // An old native shell must fail closed instead of silently truncating the
+  // selected file when it does not yet expose this command.
+  const receipt = await invoke<AtomicNewCopyReceipt>('save_manuscript_atomically', { path, serialized, expectedDigest });
+  if (!receipt.locationCurrent) throw new Error('The saved manuscript location changed. Keep the editor open and save a separate copy.');
 }
 
 function serializeNativeManuscript(manuscript: OmiManuscript): string {

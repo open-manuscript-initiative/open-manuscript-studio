@@ -252,15 +252,15 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   const [spineCalculationError, setSpineCalculationError] = useState(false);
   const handlePageCount = useCallback((id: string, count: number) => setPaginationSummary((previous) => previous?.id === id && previous.count === count ? previous : { id, count }), []);
   const bodyPageCount = paginationSummary?.id === manuscript.id ? paginationSummary.count : undefined;
+  const model = useMemo(() => getPublicationMatter({ extensions: manuscript.extensions }), [manuscript.extensions]);
   useEffect(() => {
-    const model = getPublicationMatter(manuscript);
     if (!model || !bodyPageCount) { setSpineCalculationError(false); return; }
     try {
       const next = synchronizePublicationSpine(model, bodyPageCount);
       if (next !== model) stagePublicationMatter(next, undefined, manuscript.id);
       setSpineCalculationError(false);
     } catch { setSpineCalculationError(true); }
-  }, [manuscript, bodyPageCount]);
+  }, [model, manuscript.id, bodyPageCount]);
   useEffect(() => { setMatterToolsOpen(false); }, [manuscript.id, manuscript.documentStructure?.kind]);
   const [ojsTransferOpen, setOjsTransferOpen] = useState(false);
   const frameCopy = getPublicationFramesCopy(locale);

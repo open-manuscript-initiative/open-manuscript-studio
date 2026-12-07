@@ -14,7 +14,7 @@ fn main() {
     } else if matches!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("linux" | "windows" | "macos")) {
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
-                "check_for_update", "install_update", "save_atomic_new_copy",
+                "check_for_update", "install_update", "save_atomic_new_copy", "save_manuscript_atomically",
             ]),
         ))
         .expect("failed to build desktop Studio permissions")

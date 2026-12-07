@@ -12,6 +12,7 @@
     "test:current-study-notes": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/current-study-notes.test.ts",
     "test:studio-feedback": "npm --prefix server run test:studio-feedback",
     "test:android-update": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/android-update-installer.test.ts && node --experimental-vm-modules --test tests/android-distribution.test.mjs && node --test tests/android-modern-ui.test.mjs && node --test tests/android-version-code.test.mjs && node --experimental-vm-modules --test tests/android-play-feedback.test.mjs",
+    "test:native-safe-save": "cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml",
     "test:native-file-sessions": "node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/native-file-session.test.ts tests/local-manuscript-import.test.ts",
     "test:genealogy": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/genealogy-network.test.ts tests/genealogy-contribution.test.ts tests/research-project.test.ts tests/gephi-import.test.ts tests/gephi-917-fixtures.test.ts",
     "test:genealogy:e2e": "playwright test e2e/genealogy-network.spec.ts --project=desktop-chromium",

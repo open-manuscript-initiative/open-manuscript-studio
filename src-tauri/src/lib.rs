@@ -4,6 +4,9 @@ mod updater;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod atomic_new_copy;
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod native_manuscript_save;
+
 #[cfg(target_os = "android")]
 mod opened_documents;
 
@@ -50,6 +53,7 @@ pub fn run() {
         updater::check_for_update,
         updater::install_update,
         atomic_new_copy::save_atomic_new_copy,
+        native_manuscript_save::save_manuscript_atomically,
     ]);
 
     builder

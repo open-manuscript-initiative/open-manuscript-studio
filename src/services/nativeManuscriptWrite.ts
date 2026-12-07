@@ -5,6 +5,7 @@ import { matchesSerializedUtf8 } from './nativeSaveUtf8';
 interface NativeManuscriptIo {
   writeTextFile(path: string, text: string): Promise<void>;
   readFile(path: string): Promise<Uint8Array>;
+  replaceTextFile?(path: string, text: string, expectedDigest: string): Promise<void>;
 }
 
 // Within this frontend runtime, operations for the same provider path must
@@ -61,7 +62,12 @@ export function persistVerifiedNativeManuscript(
         throw new Error('The selected document is not empty or is already a working file. Choose a new destination.');
       }
     }
-    await io.writeTextFile(path, serialized);
+    if (guard) {
+      if (!io.replaceTextFile) throw new Error('Atomic working-file Save is unavailable. Use Save As to save a separate copy.');
+      await io.replaceTextFile(path, serialized, guard.binding.digest!);
+    } else {
+      await io.writeTextFile(path, serialized);
+    }
     let actual: Uint8Array;
     try {
       actual = await io.readFile(path);
