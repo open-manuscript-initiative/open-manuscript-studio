@@ -48,6 +48,7 @@ const publicationArtifactSchema = z.object({
   build: z.record(z.string(), z.unknown()).optional(),
   confirmed: z.literal(true).optional(),
   expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  expectedJournalId: z.number().int().positive().optional(),
   expectedIssueId: z.number().int().positive().optional(),
   expectedInstallationId: z.string().min(1).max(255).optional(),
   expectedContextId: z.number().int().positive().optional(),
@@ -139,8 +140,10 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       response.status(400).json({ error: { message: 'Planned issue transfer requires an OJS connection.' } });
       return;
     }
-    if (data.format === 'epub' && connection.providerId !== 'omp') {
-      response.status(400).json({ error: { message: 'EPUB proof transfer requires an OMP connection.' } });
+    const journalEpub = connection.providerId === 'ojs' && data.format === 'epub';
+    if ((journalEpub && (data.action !== 'transfer' || !data.expectedJournalId || !data.expectedInstallationId ||
+        !data.expectedWorkflowToken || !data.publicationId)) || (data.expectedJournalId !== undefined && !journalEpub)) {
+      response.status(400).json({ error: { message: 'Journal EPUB requires the inspected journal, installation, publication and workflow token.' } });
       return;
     }
     if (data.action !== 'inspect' && data.format === 'epub' &&
@@ -168,8 +171,15 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
 
     if (data.action !== 'inspect' && data.format === 'epub') {
       let bytes: Buffer;
-      try { bytes = decodeEpubCheckInput(data.artifactBase64!, record(record(data.build?.output).digest).value); }
-      catch { response.status(422).json({ error: { message: 'EPUB bytes do not match the publication build.' } }); return; }
+      try {
+        const output = record(data.build?.output);
+        bytes = decodeEpubCheckInput(data.artifactBase64!, record(output.digest).value);
+        if (output.byteLength !== bytes.byteLength || output.format !== 'epub' ||
+            output.mediaType !== data.mediaType || output.fileName !== data.fileName) throw new Error('Unbound output.');
+      } catch {
+        response.status(422).json({ error: { message: 'EPUB bytes do not match the publication build.' } });
+        return;
+      }
       try {
         const checked = await validateEpubForPublication(bytes, request.authUserId!);
         if (!checked.valid) {
@@ -178,6 +188,25 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         }
       } catch {
         response.status(503).json({ error: { message: 'The isolated EPUBCheck validator is unavailable. No EPUB was transferred.' } });
+        return;
+      }
+    }
+    if (journalEpub) {
+      const inspected = record(await nativeClient(baseUrl, credential.apiKey)('POST', 'omi-integration/publication-artifact', {
+        action: 'inspect', manuscriptId: data.manuscriptId, submissionId: data.submissionId, publicationId: data.publicationId,
+        expectedInstallationId: data.expectedInstallationId, expectedIssueId: data.expectedIssueId,
+      }));
+      const size = record(data.build?.output).byteLength;
+      if (inspected.protocol !== 'omi-publication-artifact/1' || inspected.published !== false ||
+          inspected.contextId !== data.expectedJournalId || inspected.installationId !== data.expectedInstallationId ||
+          inspected.submissionId !== data.submissionId || inspected.publicationId !== data.publicationId ||
+          inspected.issueId !== (data.expectedIssueId ?? null) || inspected.workflowToken !== data.expectedWorkflowToken ||
+          !Array.isArray(inspected.formats) || !inspected.formats.some(value => {
+            const cap = record(value);
+            return cap.id === 'epub' && cap.mediaType === 'application/epub+zip' && cap.available === true &&
+              typeof cap.maxBytes === 'number' && typeof size === 'number' && cap.maxBytes >= size;
+          })) {
+        response.status(409).json({ error: { message: 'OJS journal, publication, workflow or EPUB capability changed. Inspect again.' } });
         return;
       }
     }
@@ -251,10 +280,12 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
     }
     if (data.action !== 'inspect' && data.format === 'epub' &&
         (result.publicationId !== data.publicationId || result.format !== 'epub' ||
+          (journalEpub && (result.issueId !== (data.expectedIssueId ?? null) || !Number.isSafeInteger(result.galleyId) ||
+            Number(result.galleyId) < 1 || result.artifactFileName !== data.fileName)) ||
           result.mediaType !== 'application/epub+zip' || result.provenanceVerified !== true ||
           result.published !== false || result.buildId !== data.build?.id ||
           result.sha256 !== record(record(data.build?.output).digest).value)) {
-      throw new Error('OMP returned an incompatible EPUB proof receipt; inspect the destination before retrying.');
+      throw new Error(platform + ' returned an incompatible EPUB proof receipt; inspect the destination before retrying.');
     }
     response.json(
       data.action === 'inspect' ? { target: result } : { receipt: result },

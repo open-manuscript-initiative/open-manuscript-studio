@@ -1,5 +1,6 @@
 import { ojsMetadataSnapshot } from './fixtures/ojsMetadataSnapshot.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { after, mock, test } from 'node:test';
 import express from '../server/node_modules/express/index.js';
 
@@ -15,6 +16,15 @@ let invalidMetadataTarget = false;
 let editorialSupported = true;
 let wrongCapabilityProfile = false;
 let legacyChapterInspection = false;
+
+let journalProof = false;
+let epubAvailable = true;
+let epubValid = true;
+const epubGate = new URL('../server/dist/services/epubCheckGate.js', import.meta.url).href;
+const { decodeEpubCheckInput } = await import(epubGate);
+mock.module(epubGate, { namedExports: { decodeEpubCheckInput,
+  validateEpubForPublication: async () => ({ valid: epubValid, codes: epubValid ? [] : ['OPF-001'] }),
+} });
 
 mock.module(new URL('../server/dist/lib/prisma.js', import.meta.url).href, {
   namedExports: {
@@ -203,6 +213,14 @@ mock.method(globalThis, 'fetch', async (url, init) => {
       chapterId: body.chapterId, sourceChapterId: body.expectedSourceChapterId,
       chapterPublicationFormatId: body.chapterPublicationFormatId, workflowToken: 'f'.repeat(64) });
     if (body.action === 'validate') Object.assign(success, { protocol: 'omi-publication-artifact-validation/1', validated: true });
+  }
+  if (journalProof && body.action === 'inspect') {
+    Object.assign(success, { contextId: 7, installationId: 'journal-a', issueId: 21, workflowToken: 'c'.repeat(64) });
+    success.formats.push({ id: 'epub', available: epubAvailable, mediaType: 'application/epub+zip', maxBytes: 32 * 1024 * 1024 });
+  }
+  if (journalProof && body.action === 'transfer') {
+    Object.assign(success, { issueId: 21, mediaType: body.mediaType, artifactFileName: body.fileName,
+      format: body.format, buildId: body.build.id, sha256: body.build.output.digest.value });
   }
   const rejectedKey =
     provider === 'omp'
@@ -535,4 +553,35 @@ test('OMP chapter proof proxy requires exact native chapter response before send
   provider = 'ojs'; calls = [];
   assert.equal((await request(input)).status, 400);
   assert.equal(calls.length, 0);
+});
+
+test('journal EPUB gate binds bytes, capability and the complete native target before sending a proof', async () => {
+  provider = 'ojs'; enabled = true; trusted = true; remoteStatus = 200; journalProof = true;
+  const bytes = Buffer.from([0x50, 0x4b, 3, 4, 1, 2]);
+  const proof = { ...transfer, format: 'epub', mediaType: 'application/epub+zip', fileName: 'article.epub',
+    expectedInstallationId: 'journal-a', expectedJournalId: 7, expectedIssueId: 21, expectedWorkflowToken: 'c'.repeat(64),
+    artifactBase64: bytes.toString('base64'), build: { ...build, output: {
+      format: 'epub', fileName: 'article.epub', mediaType: 'application/epub+zip', byteLength: bytes.length,
+      digest: { algorithm: 'sha256', value: createHash('sha256').update(bytes).digest('hex') },
+    } } };
+  try {
+    calls = [];
+    assert.equal((await request({ ...proof, expectedJournalId: undefined })).status, 400);
+    assert.equal((await request({ ...proof, artifactBase64: Buffer.from('other').toString('base64') })).status, 422);
+    epubValid = false;
+    assert.equal((await request(proof)).status, 422);
+    assert.equal(calls.length, 0);
+    epubValid = true;
+    for (const change of [{ expectedJournalId: 8 }, { expectedIssueId: 22 }, { expectedInstallationId: 'journal-b' },
+      { expectedWorkflowToken: 'b'.repeat(64) }, { publicationId: 14 }]) {
+      assert.equal((await request({ ...proof, ...change })).status, 409);
+    }
+    epubAvailable = false;
+    assert.equal((await request(proof)).status, 409);
+    assert.ok(calls.every(call => call.body.action === 'inspect'));
+    epubAvailable = true;
+    calls = [];
+    assert.equal((await request(proof)).status, 200);
+    assert.deepEqual(calls.map(call => call.body.action), ['inspect', 'transfer']);
+  } finally { journalProof = false; epubValid = true; epubAvailable = true; }
 });

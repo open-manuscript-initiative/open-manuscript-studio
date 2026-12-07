@@ -3,11 +3,11 @@ import { projectIssueStudyForExport, type IssueStudyExportOptions } from '../mod
 import { preparePublicationArtifact, type PreparedPublicationArtifact } from './publicationArtifact';
 
 export async function prepareIssueStudyPublication(
-  issue: OmiManuscript, rootSectionId: string, formats: readonly ('html' | 'jats')[],
+  issue: OmiManuscript, rootSectionId: string, formats: readonly ('html' | 'jats' | 'epub')[],
   options: IssueStudyExportOptions = {},
 ): Promise<{ study: OmiManuscript; artifacts: PreparedPublicationArtifact[] }> {
   if (!formats.length || new Set(formats).size !== formats.length ||
-      formats.some(format => format !== 'html' && format !== 'jats')) throw new Error('Select distinct HTML or JATS formats.');
+      formats.some(format => format !== 'html' && format !== 'jats' && format !== 'epub')) throw new Error('Select distinct HTML, JATS or EPUB formats.');
   const study = projectIssueStudyForExport(issue, rootSectionId, options);
   const artifacts: PreparedPublicationArtifact[] = [];
   for (const format of formats) {

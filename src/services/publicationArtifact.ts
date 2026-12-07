@@ -125,6 +125,7 @@ export type PublicationArtifactRequest = {
   manuscriptId: string;
   submissionId: number;
   expectedIssueId?: number;
+  expectedJournalId?: number;
   expectedInstallationId?: string;
   expectedContextId?: number;
   chapterId?: number;

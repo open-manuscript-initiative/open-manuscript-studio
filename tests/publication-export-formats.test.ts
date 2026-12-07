@@ -540,6 +540,8 @@ test('OMP volume publication EPUB packages chapter XHTML, exact identifiers and 
   await putAssetPayload(source.id, asset.id, bytes);
   const before = JSON.stringify(source);
   const result = await buildEpubPublicationExport(source);
+  const { checkScholarlyEpub } = await import('./checkScholarlyEpub.ts');
+  checkScholarlyEpub(result.bytes);
   const entries = readStoreZipEntries(result.bytes), read = (name: string) => new TextDecoder().decode(entries.get(name));
   assert.match(read('EPUB/chapter-1.xhtml'), /Chapter one body/);
   assert.match(read('EPUB/chapter-1.xhtml'), /10\.1234\/chapter-one/);

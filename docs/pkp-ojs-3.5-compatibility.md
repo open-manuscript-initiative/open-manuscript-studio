@@ -44,6 +44,7 @@ Studio MAY cache assignment-bound data required for editing, but MUST NOT invent
 | Editorial decisions | ✅ Correctly retained in OJS | Studio does not become the editorial decision authority. | Do not move accept/reject editorial decisions into Studio. |
 | OJS notifications/email | ✅ Correctly retained in OJS | Studio does not replace OJS notification workflow. | Keep this boundary. |
 | Publication artifact transfer | ✅ Implemented | Studio can transfer provenance-verified HTML, JATS, print PDF and interactive PDF to the current unpublished Production publication through OJS Integration 1.5.0.0. OJS independently verifies the publication-build digest and keeps the galley unapproved. | Complete a real OJS 3.5 Production-stage acceptance run for HTML/JATS/PDF. |
+| Scholarly EPUB 3 | Preview | Optional article galley with digest-bound isolated EPUBCheck and fresh native workflow inspection. Complete issue download with individual article identities and verified print starts. | The PKP acceptance workflow exercises the receiver on each supported OJS 3.5 patch. Native issue-galley administration stays in OJS. |
 | Publication workflow | ✅ Correctly retained in OJS | OJS remains publication system of record. | Keep this boundary. |
 
 ## Security invariants

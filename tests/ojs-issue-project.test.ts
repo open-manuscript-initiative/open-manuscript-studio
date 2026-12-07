@@ -304,3 +304,70 @@ test('large planned issue preserves article ordering, separate identities and on
   assert.deepEqual(compareOjsIssue(issue,input).items.map(item=>item.status),Array(41).fill('unchanged'));
   assert.equal(JSON.stringify(input),before);
 });
+
+test('journal EPUB keeps article identities, language variants and verified print starts in the reader spine', async () => {
+  const { buildEpubPublicationExport } = await import('../src/services/exportEpub.ts');
+  const { preparePublicationArtifact } = await import('../src/services/publicationArtifact.ts');
+  const { writeFileSync } = await import('node:fs');
+  const { OdtZip } = await import('../src/services/odtZip.ts');
+  const { checkScholarlyEpub } = await import('./checkScholarlyEpub.ts');
+  const input = fixture();
+  const first = input.sections[0]!.articles[0]!;
+  first.sourceDocument = { kind: 'docx', fileExternalId: '7',
+    paragraphs: [{ text: 'Article with a footnote', inline: [{ kind: 'text', text: 'Article with a footnote' }, { kind: 'footnoteReference', footnoteId: '1' }] }],
+    footnotes: [{ id: '1', text: 'Scholarly reader note' }] };
+  first.submission = { ...first.submission, publicationExternalId: first.publicationExternalId,
+    citationMetadata: { doi: '10.1234/first' }, title: { hu: 'Első tanulmány', en: 'First study' },
+    abstract: { hu: 'Összefoglaló', de: 'Deutsche Zusammenfassung' } };
+  input.context.publicationMatter = { publisher: 'Journal publisher', editorialBoard: [{ role: { hu: 'Szerkesztő' }, members: [{ name: 'Editorial Person' }] }] };
+  const issue = createJournalIssueFromOjsHandoff(input, 'hu');
+  const roots = issue.sections.filter(section => !getParentSectionId(section));
+  const { createAssetMetadata } = await import('../src/model/assets.ts');
+  const { putAssetPayload } = await import('../src/services/assetRepository.ts');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
+  const asset = await createAssetMetadata(png, { id: 'journal-figure', fileName: 'figure.png', mediaType: 'image/png' });
+  issue.assets = [asset];
+  await putAssetPayload(issue.id, asset.id, png);
+  roots[0]!.blocks.push(
+    { id: 'reader-table', type: 'table', content: '', visual: { kind: 'table', caption: 'Values', cells: [['Year'], ['2026']], headerRows: 1 } },
+    { id: 'reader-figure', type: 'image', content: '', visual: { kind: 'image', assetId: asset.id, src: '', mediaType: 'image/png', alt: 'Journal figure' } },
+    { id: 'reader-reference', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'omiCitation', attrs: { citationId: 'reader-citation', anchorId: 'reader-citation-anchor', label: '[1]' } },
+    ] }] }) },
+  );
+  issue.bibliographicRecords = [{ id: 'reader-source', type: 'book', title: 'Journal source', contributors: [], identifiers: [], status: 'provisional' }];
+  issue.citations.push({ id: 'reader-citation', target: 'reader-source', anchorId: 'reader-citation-anchor', targetBlockId: 'reader-reference' });
+  const ranges = roots.map((root, index) => ({ rootSectionId: root.id, firstPrintedPage: 21 + index * 10, lastPrintedPage: 30 + index * 10 }));
+  const whole = await buildEpubPublicationExport(issue, issue.id, ranges);
+  const study = projectIssueStudyForExport(issue, roots[0]!.id, { reviewedPrintedPages: ranges[0] });
+  const article = await preparePublicationArtifact(study, 'epub', { assetOwnerId: issue.id });
+  const xml = (book: Uint8Array, name: string) => new OdtZip(new Uint8Array(book).buffer).text('EPUB/' + name);
+  const issueOpf = await xml(whole.bytes, 'package.opf'), articleOpf = await xml(article.bytes, 'package.opf');
+  assert.doesNotMatch(issueOpf, /10\.1234\/first/);
+  assert.match(issueOpf, /ISSN \(print\) 1234-5679/);
+  assert.match(issueOpf, /ISSN \(online\) 2049-3630/);
+  assert.match(articleOpf, /https:\/\/doi.org\/10.1234\/first/);
+  assert.match(articleOpf, /xml:lang="en">First study/);
+  assert.match(articleOpf, /xml:lang="de">Deutsche Zusammenfassung/);
+  assert.match(await xml(whole.bytes, 'article.xhtml'), /Editorial Person/);
+  assert.match(await xml(whole.bytes, 'article-7.xhtml'), /10\.1234\/first/);
+  assert.doesNotMatch(await xml(whole.bytes, 'article-8.xhtml'), /10\.1234\/first/);
+  assert.match(await xml(whole.bytes, 'nav.xhtml'), /article-7.xhtml#printed-page-21/);
+  const readerArticle = await xml(article.bytes, 'article.xhtml');
+  assert.match(readerArticle, /role="doc-pagebreak"/);
+  assert.match(readerArticle, /<th[^>]*>Year<\/th>/);
+  assert.match(readerArticle, /alt="Journal figure"/);
+  assert.match(readerArticle, /role="doc-biblioref"/);
+  assert.match(readerArticle, /Journal source/);
+  const withoutPages = await buildEpubPublicationExport(issue);
+  assert.doesNotMatch(await xml(withoutPages.bytes, 'nav.xhtml'), /page-list/);
+  checkScholarlyEpub(article.bytes);
+  checkScholarlyEpub(whole.bytes);
+  if (process.env.PKP_EPUB_FIXTURE) {
+    writeFileSync(process.env.PKP_EPUB_FIXTURE + '.epub', whole.bytes);
+    writeFileSync(process.env.PKP_EPUB_FIXTURE, JSON.stringify({
+      manuscriptId: study.id, format: article.format, mediaType: article.mediaType, fileName: article.fileName,
+      build: article.build, artifactBase64: article.artifactBase64,
+    }));
+  }
+});

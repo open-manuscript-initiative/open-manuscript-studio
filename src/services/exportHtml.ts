@@ -71,6 +71,7 @@ export interface HtmlRenderOptions {
   /** Move semantic footnotes to their anchors for a paged-media renderer. */
   noteLayout?: 'paged';
   publicationMatter?: boolean;
+  inlineTitleMatter?: boolean;
 }
 
 export interface HtmlExportResult {
@@ -178,7 +179,9 @@ export function renderHtmlArticle(
   const spineWidth = matter ? publicationSpineWidth(matter) : 10;
   const coverSheets = matter && (matterBefore.length || matterAfter.length) ? renderPublicationCoverSheets(matter, state) : '';
   const titlePages = matterBefore.filter((page) => ['half-title', 'series-page', 'title-page', 'imprint-page'].includes(page.kind));
+  const titleMatterHtml = titlePages.map(page => renderPublicationMatterPage(page, state)).join('\n');
   const article = [
+    options.inlineTitleMatter ? titleMatterHtml : '',
     renderFront(state, labels),
     context.sections.length
       ? `<div class="article-body">\n${indent(
@@ -216,7 +219,7 @@ export function renderHtmlArticle(
     matterBefore.length || matterAfter.length ? `<style data-omi-publication-matter>\n${publicationMatterCss(profile, spineWidth)}\n</style>` : '',
     '</head>',
     '<body>',
-    coverSheets + titlePages.map((page) => renderPublicationMatterPage(page, state)).join('\n'),
+    coverSheets + (options.inlineTitleMatter ? '' : titleMatterHtml),
     `  <article class="omi-scholarly-article" data-omi-manuscript-id="${escapeAttribute(
       context.manuscriptId,
     )}" data-omi-head-revision="${escapeAttribute(context.headRevisionId)}">`,

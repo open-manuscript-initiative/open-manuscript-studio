@@ -4,7 +4,7 @@ import type { PreparedPublicationArtifact, PublicationArtifactReceipt, Publicati
 import { verifyPublicationBuildArtifact } from '../services/publicationBuildManifest';
 import { assertOjsProductionTarget } from './ojsPublicationActions';
 
-export type IssueBatchFormat = 'pdf-print' | 'html' | 'jats';
+export type IssueBatchFormat = 'pdf-print' | 'html' | 'jats' | 'epub';
 export interface IssueBatchSelection {
   rootSectionId: string;
   formats: readonly IssueBatchFormat[];
@@ -45,7 +45,7 @@ export interface PreparedIssueBatch {
 
 const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
-const formats = new Set<IssueBatchFormat>(['pdf-print', 'html', 'jats']);
+const formats = new Set<IssueBatchFormat>(['pdf-print', 'html', 'jats', 'epub']);
 
 function encodeBytes(bytes: Uint8Array): string {
   let binary = '';
@@ -55,6 +55,7 @@ function encodeBytes(bytes: Uint8Array): string {
   return btoa(binary);
 }
 function mediaType(format: IssueBatchFormat): string {
+  if (format === 'epub') return 'application/epub+zip';
   return format === 'html' ? 'text/html' : format === 'jats' ? 'application/xml' : 'application/pdf';
 }
 function checkFormat(target: PublicationArtifactTarget, format: IssueBatchFormat, size?: number): void {
@@ -147,6 +148,7 @@ export async function prepareOjsIssueBatch(
         action: 'transfer', manuscriptId: build.manuscript.id,
         submissionId: row.target.submissionId, publicationId: row.target.publicationId,
         expectedIssueId: row.target.issueId, expectedInstallationId: row.target.installationId,
+        ...(format === 'epub' ? { expectedJournalId: row.target.contextId } : {}),
         expectedWorkflowToken: row.remote.workflowToken!, locale: row.selection.locale,
         genreId: row.selection.genreId, format, mediaType: a.mediaType,
         fileName: a.fileName, artifactBase64: encodeBytes(bytes), build, confirmed: true,

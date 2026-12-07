@@ -1,3 +1,4 @@
+import { OJS_ARTICLE_METADATA } from '../model/issueStudyCitationMetadata';
 import type { OmiManuscript } from '../types/omi';
 import type { DocxImportOptions } from './docxImportStrategy';
 import { type DirectExportFormat, type OfficeImportFormat, resolveStudioExchangeAdapter } from '../model/exchangeAdapterRegistry';
@@ -30,7 +31,11 @@ const builders = {
   mif: async manuscript => (await import('./exportMif')).buildMifExport(manuscript),
   sla: async manuscript => (await import('./exportSla')).buildSlaExport(manuscript),
   latex: async manuscript => (await import('./exportLatex')).buildLatexExport(manuscript),
-  epub: async manuscript => (await import('./exportEpub')).buildEpubExport(manuscript),
+  epub: async manuscript => {
+    const renderer = await import('./exportEpub');
+    return manuscript.extensions?.['org.openmanuscript.ojs.issue'] || manuscript.extensions?.[OJS_ARTICLE_METADATA]
+      ? renderer.buildEpubPublicationExport(manuscript) : renderer.buildEpubExport(manuscript);
+  },
 } satisfies Record<DirectExportFormat, DirectBuilder>;
 
 export async function buildRegisteredExport(format: DirectExportFormat, manuscript: OmiManuscript): Promise<DirectExportArtifact> {

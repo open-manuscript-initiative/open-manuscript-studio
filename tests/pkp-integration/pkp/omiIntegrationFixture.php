@@ -137,6 +137,20 @@ final class OmiIntegrationFixtureTool extends CommandLineTool
         $installationId = 'omi-e2e-' . $this->platform;
         $this->configurePlugin($contextId, $installationId);
 
+        $epubTarget = null;
+        if ($this->platform === 'ojs') {
+            $issueId = Repo::issue()->add(Repo::issue()->newDataObject([
+                'journalId' => $contextId, 'published' => false, 'year' => 2026,
+                'number' => '1', 'showNumber' => true, 'title' => [self::LOCALE => 'EPUB proof issue'],
+            ]));
+            $article = $this->createSubmission($context, $users['author'], $groups['author']);
+            $publication = $article->getCurrentPublication();
+            Repo::publication()->edit($publication, ['issueId' => $issueId, 'status' => \APP\submission\Submission::STATUS_SCHEDULED]);
+            Repo::submission()->edit($article, ['stageId' => WORKFLOW_STAGE_ID_PRODUCTION, 'status' => \APP\submission\Submission::STATUS_SCHEDULED]);
+            Repo::stageAssignment()->build((int)$article->getId(), $groups['editor']->id, (int)$users['editor']->getId(), false, true);
+            $epubTarget = ['submissionId' => (int)$article->getId(), 'publicationId' => (int)$publication->getId(), 'expectedIssueId' => $issueId];
+        }
+
         $fixture = [
             'platform' => $this->platform,
             'publicBaseUrl' => $this->publicBaseUrl,
@@ -153,6 +167,7 @@ final class OmiIntegrationFixtureTool extends CommandLineTool
                     ? 'Reviewer-visible OJS article'
                     : 'Parent monograph title must stay hidden',
             ],
+            'epubTarget' => $epubTarget,
             'component' => $component,
             'reviewAssignmentId' => (string)$reviewAssignment->getId(),
             'reviewForm' => [

@@ -1,3 +1,4 @@
+import { journalEpubLabels } from '../i18n/journalEpub';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -17,8 +18,8 @@ import { IssuePdfRangeReviewPanel, type ApprovedIssuePdfSet } from './IssuePdfRa
 import { OjsIssuePrintedPagePanel, type ApprovedPrintedPageExport } from './OjsIssuePrintedPagePanel';
 import './OjsIssuePublicationWorkspace.css';
 
-const formats: readonly IssueBatchFormat[] = ['pdf-print', 'html', 'jats'];
-const names: Record<IssueBatchFormat, string> = { 'pdf-print': 'PDF', html: 'HTML', jats: 'JATS XML' };
+const formats: readonly IssueBatchFormat[] = ['pdf-print', 'html', 'jats', 'epub'];
+const names: Record<IssueBatchFormat, string> = { 'pdf-print': 'PDF', html: 'HTML', jats: 'JATS XML', epub: 'EPUB 3 (Preview)' };
 const translations = {
   hu: { title: 'Teljes lapszám átadása az OJS-be', help: 'Válassza ki a kapcsolatot, ellenőrizze a tanulmányokat, majd jelölje ki az átadandó formátumokat. A művelet nem publikálja a lapszámot.', connection: 'OJS-kapcsolat', choose: 'Válasszon', inspect: 'OJS-célpontok ellenőrzése', language: 'Nyelv', genre: 'Fájltípus', select: 'Kiválasztott formátumok', pdfHelp: 'PDF-átadáshoz előbb ellenőrizze és készítse el a tanulmányok PDF-jeit.', prepare: 'Kijelölt fájlok előkészítése', ready: 'Előkészített fájlok', save: 'Mentés ellenőrzéshez', confirm: 'Ellenőriztem a fájlokat és az OJS-célpontokat. Jóváhagyom a visszatöltést.', transfer: 'Visszatöltés az OJS-be', busy: 'Feldolgozás folyamatban…', stale: 'A lapszám, az oldaltartomány vagy a kapcsolat megváltozott. Ellenőrizze újra.', noTargets: 'Nincs eredeti OJS-bejegyzéshez kapcsolt tanulmány.', success: 'Minden kijelölt fájl átvitele igazolt.', partial: 'Az átvitel megállt. A már igazolt fájlok megmaradnak az OJS-ben.', uncertain: 'Az utolsó művelet eredménye bizonytalan. Ellenőrizze az OJS-ben, mielőtt újra megpróbálná.', reviewed: 'Ellenőriztem az OJS-ben az előző átvitel eredményét.', receipts: 'Igazolt átvitelek', missing: 'Válasszon legalább egy formátumot, nyelvet és fájltípust.', noConnection: 'Nincs engedélyezett OJS-kapcsolat.', excluded: 'A nem OJS-hez kapcsolt tanulmányok nem tölthetők vissza.' },
   en: { title: 'Transfer complete issue to OJS', help: 'Choose the connection, inspect articles and select the formats to transfer. This does not publish the issue.', connection: 'OJS connection', choose: 'Choose', inspect: 'Inspect OJS targets', language: 'Language', genre: 'File component', select: 'Selected formats', pdfHelp: 'For PDF transfer, first review the physical ranges and build the study PDFs.', prepare: 'Prepare selected files', ready: 'Prepared files', save: 'Save for review', confirm: 'I reviewed the files and OJS destinations. I approve transfer.', transfer: 'Transfer to OJS', busy: 'Processing…', stale: 'The issue, page range or connection changed. Inspect again.', noTargets: 'No studies linked to original OJS records.', success: 'All selected files have confirmed receipts.', partial: 'Transfer stopped. Confirmed files remain in OJS.', uncertain: 'The last operation outcome is uncertain. Inspect OJS before retrying.', reviewed: 'I checked the previous transfer result in OJS.', receipts: 'Confirmed transfers', missing: 'Select at least one format, language and file component.', noConnection: 'No enabled OJS connection.', excluded: 'Studies without OJS links cannot be transferred.' },
@@ -40,6 +41,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [download, setDownload] = useState<{ source: OmiManuscript; warnings: string[] }>();
   const [result, setResult] = useState<IssueBatchResult>();
   const [needsReview, setNeedsReview] = useState(false);
   const lock = useRef(false);
@@ -131,7 +133,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
         },
         prepare: async (target, wanted) => {
           const outputs: PreparedPublicationArtifact[] = [];
-          const textual = wanted.filter((format): format is 'html' | 'jats' => format !== 'pdf-print');
+          const textual = wanted.filter((format): format is 'html' | 'jats' | 'epub' => format !== 'pdf-print');
           if (textual.length) outputs.push(...(await prepareIssueStudyPublication(source, target.rootSectionId, textual, {
             reviewedPrintedPages: currentPageReview?.ranges.find(range => range.rootSectionId === target.rootSectionId),
           })).artifacts);
@@ -167,6 +169,20 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
   };
   return <section className="ojs-issue-workspace" aria-label={copy.title}>
     <h4>{copy.title}</h4><p>{copy.help}</p><p>{copy.excluded}</p>
+    <button type="button" disabled={busy || pageBusy || pdfBusy} onClick={async () => {
+      if (lock.current) return;
+      lock.current = true; setBusy(true); setError(''); setDownload(undefined);
+      const key = layoutKey();
+      try {
+        const { buildEpubPublicationExport } = await import('../services/exportEpub');
+        const result = await buildEpubPublicationExport(manuscript, manuscript.id, currentPageReview?.ranges);
+        if (useStudioStore.getState().manuscript !== manuscript || !latest.current.active || layoutKey() !== key) throw new Error(copy.stale);
+        await saveExportBlob(result.blob, result.fileName);
+        setDownload({ source: manuscript, warnings: result.warnings });
+      } catch (cause) { fail(cause); }
+      finally { lock.current = false; setBusy(false); }
+    }}>{journalEpubLabels(locale).downloadIssue} · EPUB 3 (Preview)</button>
+    {download?.source === manuscript && download.warnings.length > 0 && <ul role="status">{download.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     <fieldset disabled={busy || pageBusy || needsReview}>
       <IssuePdfRangeReviewPanel style={style} active={active && !busy && !pageBusy && !needsReview} onApproved={approvePdf} onBusyChange={value => { pdfLock.current = value; setPdfBusy(value); }} />
     </fieldset>
@@ -202,6 +218,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
             const artifact = prepared.artifacts.get(file.rootSectionId + ':' + file.format);
             if (artifact) void saveExportBlob(new Blob([new Uint8Array(artifact.bytes).buffer], { type: artifact.mediaType }), artifact.fileName).catch(fail);
           }}>{copy.save}</button>
+          {file.format === 'epub' && prepared.artifacts.get(file.rootSectionId + ':epub')?.warnings?.map(warning => <p key={warning}>{warning}</p>)}
         </li>)}</ul>
         {!preparedCurrent ? <p role="alert">{copy.stale}</p> : null}
         <label><input type="checkbox" checked={confirmed && preparedCurrent} disabled={!preparedCurrent} onChange={event => setConfirmed(event.target.checked)} /> {copy.confirm}</label>
