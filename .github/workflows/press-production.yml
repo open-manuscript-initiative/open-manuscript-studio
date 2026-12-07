@@ -107,7 +107,22 @@ jobs:
           PRINT_ICC_PRINTER_CMYK: /usr/share/color/icc/ghostscript/default_cmyk.icc
         run: |
           export PRINT_ICC_PRINTER_CMYK_SHA256="$(sha256sum "$PRINT_ICC_PRINTER_CMYK" | cut -d' ' -f1)"
+          # Only this synthetic drill invokes the wrapper. Production subprocess output stays private.
+          export PRINT_PYTHON_BIN="$RUNNER_TEMP/omi-test-print-python"
+          cat > "$PRINT_PYTHON_BIN" <<'PYTHON'
+          #!/bin/sh
+          /usr/bin/python3 "$@" 2>diagnostic.txt
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            cp diagnostic.txt "$(dirname "$0")/press-test-error.txt"
+          fi
+          exit "$status"
+          PYTHON
+          chmod +x "$PRINT_PYTHON_BIN"
           npx playwright test e2e/print-production.spec.ts --project=desktop-chromium --workers=1 --retries=0 --reporter=list -g 'long issue preview'
+      - name: Show synthetic worker failure
+        if: failure()
+        run: if [ -f "$RUNNER_TEMP/press-test-error.txt" ]; then cat "$RUNNER_TEMP/press-test-error.txt"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: long-issue-delivery-${{ github.run_attempt }}
