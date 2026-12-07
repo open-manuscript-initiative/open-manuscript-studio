@@ -279,6 +279,8 @@ export async function benchmarkDocxImport(options: CliOptions) {
       stats: plan.stats,
       warningCodes: plan.warnings.map((warning) => warning.code),
       annotations: plan.annotations.length,
+      comments: plan.annotations.filter(annotation => annotation.type === 'comment').length,
+      proofingChanges: plan.proofing?.changes.length ?? 0,
       indexEntries: plan.indexEntries?.length ?? 0,
       boundIndexEntries:
         plan.indexEntries?.filter((entry) => Boolean(entry.targetBlockId)).length ?? 0,
@@ -614,7 +616,7 @@ function markdownReport(result: Awaited<ReturnType<typeof benchmarkDocxImport>>)
     `- Sections / blocks: ${result.sourceMetrics.sections} / ${result.sourceMetrics.blocks}`,
     `- Editing units: ${result.editorMounting.editingUnits}; progressive mounting: ${result.editorMounting.progressiveRecommended ? 'YES' : 'NO'}`,
     `- Initially selected / all editing-unit JSON: ${result.editorMounting.initiallySelectedUnitJsonBytes} / ${result.editorMounting.allUnitsJsonBytes} bytes`,
-    `- Notes / index entries: ${result.import.annotations} / ${result.import.indexEntries}`,
+    `- Notes / index entries: ${result.import.stats.notes} / ${result.import.indexEntries}`,
     `- Semantic editor round-trip: ${result.roundTrip.ok ? 'PASS' : 'FAIL'}`,
     '',
   ].join('\n');

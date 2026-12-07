@@ -1,3 +1,4 @@
+import { reconcileWordReviewTargets } from './docxReviewImport';
 import { materializeSectionHeadingBlocks } from '../model/atomicTextBlocks';
 import { MAX_VISUAL_IMPORT_BYTES } from '../model/visualBlocks';
 import {
@@ -87,6 +88,7 @@ export async function parseDocxForStudio(
     sections: materializeSectionHeadingBlocks(parsedPlan.sections),
   };
 
+  const reviewBlockLocations = plan.sections.flatMap(section => section.blocks.map(block => ({ id: block.id, sectionId: section.id })));
   options.onProgress?.({ stage: 'finalizing', largeDocumentMode, monographMode });
 
   // First normalize only the generated name-index section. Word-import paths
@@ -98,6 +100,7 @@ export async function parseDocxForStudio(
   const tocPlan = await attachWordTableOfContents(bufferedFile, locatedIndexPlan, tocPreflight);
   const semanticPlan = attachWordGeneratedLists(tocPlan, generatedListPreflight);
   const cleanPlan = removeWordGeneratedIndexCache(semanticPlan);
+  reconcileWordReviewTargets(cleanPlan, reviewBlockLocations);
   await yieldToBrowser();
   return cleanPlan;
 }

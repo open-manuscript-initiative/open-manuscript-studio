@@ -1,3 +1,8 @@
+import {
+  readWordComments, WordCommentImporter, parseWordReviewXml, wordReviewParagraph,
+  importWordParagraphRevision, serializeWordReviewElement, acceptedWordParagraphXml,
+} from './docxReviewImport';
+import { createSectionHeadingBlock } from '../model/atomicTextBlocks';
 import { readDocxNotes, type ImportedNoteBody } from './docxNoteImport';
 import { prepareWordDrawings, type WordDrawingImage } from './docxDrawingImport';
 import {
@@ -16,7 +21,7 @@ import {
 import { createImageBlock, createTextBoxBlock } from '../model/visualBlocks';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
 import { withParentSectionId } from '../model/sectionStructure';
-import type { OmiAnnotation, OmiBlock, OmiImportProvenance, OmiSection } from '../types/omi';
+import type { OmiAnnotation, OmiBlock, OmiImportProvenance, OmiSection, OmiProofingChange } from '../types/omi';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
@@ -90,17 +95,23 @@ export async function parseDocxMonograph(
   const documentXml = drawings.xml;
   warnings.push(...drawings.warnings);
 
-  if (/<w:commentReference\b/i.test(documentXml)) {
-    warnings.push(makeWarning('comments-not-imported', 'Word comments are not imported in large-document mode.'));
+  let comments: ReturnType<typeof readWordComments> = new Map();
+  if (archive.has('word/comments.xml')) {
+    try {
+      comments = readWordComments(parseWordReviewXml(await archive.text('word/comments.xml')),
+        archive.has('word/commentsExtended.xml') ? parseWordReviewXml(await archive.text('word/commentsExtended.xml')) : undefined);
+    } catch { warnings.push(makeWarning('comments-not-imported', 'Some Word comments could not be read.')); }
   }
+  const commentImporter = new WordCommentImporter(comments);
+  const reviewAnnotations: OmiAnnotation[] = [];
+  const reviewChanges: OmiProofingChange[] = [];
+  let retainedRevisionCount = 0;
+
   if (/<w:sdt\b/i.test(documentXml)) {
     warnings.push(makeWarning('content-controls-flattened', 'Word content-control metadata is flattened while its manuscript content is preserved.'));
   }
   if (/<w:txbxContent\b/i.test(documentXml)) {
     warnings.push(makeWarning('text-boxes-flattened', 'Text-box content is flattened into the main text flow.'));
-  }
-  if (/<w:del\b/i.test(documentXml)) {
-    warnings.push(makeWarning('tracked-deletions', 'Tracked deletions are ignored during import.'));
   }
   if (/<w:tbl\b/i.test(documentXml)) {
     warnings.push(makeWarning('large-docx-tables-flattened', 'Tables are flattened to paragraph text in large-document mode.'));
@@ -128,12 +139,18 @@ export async function parseDocxMonograph(
   // paragraph matcher. Replace each text-box subtree with its visible text
   // first, so large-document mode preserves the content in reading order.
   const flattenedDocumentXml = flattenWordTextBoxes(documentXml);
-  const paragraphMatches = Array.from(flattenedDocumentXml.matchAll(/<w:p\b[\s\S]*?<\/w:p>/gi));
+  const paragraphMatches = Array.from(flattenedDocumentXml.matchAll(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi));
   const totalParagraphs = paragraphMatches.length;
 
   for (let index = 0; index < paragraphMatches.length; index += 1) {
-    const paragraphXml = paragraphMatches[index]?.[0] ?? '';
-    if (!paragraphXml) continue;
+    const sourceParagraphXml = paragraphMatches[index]?.[0] ?? '';
+    if (!sourceParagraphXml) continue;
+    const hasRevision = /<w:(?:ins|del|rPrChange)\b/i.test(sourceParagraphXml);
+    const paragraphXml = acceptedWordParagraphXml(sourceParagraphXml);
+    // Only review-bearing paragraphs need a DOM. Never allocate the complete
+    // book DOM just to resolve a handful of comment or revision anchors.
+    const reviewParagraph = hasRevision || commentImporter.hasActiveRanges || /<w:comment(?:RangeStart|RangeEnd|Reference)\b/i.test(sourceParagraphXml)
+      ? wordReviewParagraph(sourceParagraphXml, documentXml) : undefined;
 
     const styleId = firstAttribute(paragraphXml, 'w:pStyle', 'w:val');
     const style = styleId ? styles.get(styleId) : undefined;
@@ -152,6 +169,7 @@ export async function parseDocxMonograph(
         headingStack.length === 0 &&
         titleSource !== 'filename' &&
         isDuplicateDocumentTitleHeading(plainText, title)
+        && !reviewParagraph
       ) {
         frontMatter = false;
         await maybeYield(index, totalParagraphs, options);
@@ -166,6 +184,13 @@ export async function parseDocxMonograph(
         { id, title: plainText, blocks: [] },
         headingStack.at(-1)?.id,
       );
+      if (reviewParagraph) {
+        const heading = createSectionHeadingBlock(plainText, headingLevel);
+        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel },
+          content: parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats) }] });
+        section.blocks.push(heading);
+        reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
+      }
       sections.push(section);
       headingStack.push({ id, level: headingLevel });
       stats.sections += 1;
@@ -173,7 +198,7 @@ export async function parseDocxMonograph(
       continue;
     }
 
-    if (frontMatter && plainText && !hasNoteReference) {
+    if (frontMatter && plainText && !hasNoteReference && !reviewParagraph) {
       if (isTitleStyle(styleId, style?.name)) {
         if (!title) {
           title = plainText;
@@ -212,13 +237,13 @@ export async function parseDocxMonograph(
       stats,
     );
     const hasInlineContent = hasMeaningfulInlineContent(inline);
-    if (!hasInlineContent && visuals.length === 0) {
+    if (!hasInlineContent && !hasRevision && !reviewParagraph && visuals.length === 0) {
       await maybeYield(index, totalParagraphs, options);
       continue;
     }
 
     const section = ensureSection(sections);
-    if (hasInlineContent) {
+    if (hasInlineContent || hasRevision || reviewParagraph) {
       section.blocks.push({
         id: blockId,
         type: 'paragraph',
@@ -227,6 +252,16 @@ export async function parseDocxMonograph(
           content: [{ type: 'paragraph', content: inline }],
         }),
       });
+      if (reviewParagraph) {
+        reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, blockId, importedAt));
+        const current = section.blocks.at(-1)!.content;
+        const revision = importWordParagraphRevision(reviewParagraph, blockId, current, importedAt, original => {
+          const originalInline = parseInline(acceptedWordParagraphXml(serializeWordReviewElement(original)),
+            blockId, footnotes, endnotes, [], relationships, createEmptyDocxImportStats());
+          return JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: originalInline }] });
+        });
+        if (revision) { reviewChanges.push(revision.change); retainedRevisionCount += revision.count; }
+      }
       stats.paragraphs += 1;
     }
     section.blocks.push(...visuals);
@@ -253,11 +288,21 @@ export async function parseDocxMonograph(
 
   stats.sections = sections.length;
   stats.notes = annotations.length;
+  annotations.push(...reviewAnnotations);
+  if (comments.size > commentImporter.seen.size || (/<w:commentReference\b/i.test(documentXml) && !reviewAnnotations.length)) {
+    warnings.push(makeWarning('comments-not-imported', 'Some Word comments could not be anchored to editable manuscript blocks.'));
+  }
+  if (commentImporter.approximatedRanges) warnings.push(makeWarning('word-comment-range-approximated',
+    'A Word comment spans paragraphs or has no selection; it is attached to its first text fragment or paragraph anchor.'));
+  const revisionCount = Array.from(documentXml.matchAll(/<w:(?:ins|del|rPrChange|moveFrom|moveTo)\b/gi)).length;
+  if (revisionCount > retainedRevisionCount) warnings.push(makeWarning('tracked-deletions',
+    'Some tracked changes cannot be restored as editable block snapshots; accepted text is retained.'));
   stats.warnings = warnings.length;
   options.onProgress?.({ processedParagraphs: totalParagraphs, totalParagraphs });
 
   return {
     fileName: file.name,
+    ...(reviewChanges.length ? { proofing: { trackChanges: false, changes: reviewChanges } } : {}),
     title,
     titleSource,
     locale: normalizeInlineLanguageTag(core.language),
@@ -296,10 +341,23 @@ function parseInline(
     const runs = hyperlink ? Array.from(token.matchAll(/<w:r\b[\s\S]*?<\/w:r>/gi), (item) => item[0]) : [token];
     for (const run of runs) {
       if (/<w:instrText\b/i.test(run)) continue;
-      for (const noteMatch of run.matchAll(/<w:(footnoteReference|endnoteReference)\b[^>]*\bw:id="(-?\d+)"[^>]*\/?\s*>/gi)) {
-        if (!noteMatch[2] || Number(noteMatch[2]) < 1) continue;
-        const noteKind = noteMatch[1] === 'endnoteReference' ? 'endnote' : 'footnote';
-        const noteBody = (noteKind === 'endnote' ? endnotes : footnotes).get(noteMatch[2]);
+      const marks = runMarks(run);
+      if (href) marks.push({ type: 'omiLink', attrs: { href } });
+      // A single Word run can interleave text, note references, tabs and breaks.
+      // Preserve source order so comment text offsets address the visible text.
+      for (const part of run.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:(footnoteReference|endnoteReference|tab|br|cr)\b[^>]*\/?\s*>/gi)) {
+        if (part[1] !== undefined) {
+          const text = decodeXml(part[1]);
+          if (text) output.push({ type: 'text', text, marks: marks.length ? marks : undefined });
+          continue;
+        }
+        const kind = part[2];
+        if (kind === 'tab') { output.push({ type: 'text', text: '\t', marks: marks.length ? marks : undefined }); continue; }
+        if (kind === 'br' || kind === 'cr') { output.push({ type: 'hardBreak' }); continue; }
+        const sourceId = firstAttribute(part[0], `w:${kind}`, 'w:id');
+        if (!sourceId || Number(sourceId) < 1) continue;
+        const noteKind = kind === 'endnoteReference' ? 'endnote' : 'footnote';
+        const noteBody = (noteKind === 'endnote' ? endnotes : footnotes).get(sourceId);
         const annotationId = `note-${crypto.randomUUID()}`;
         const anchorId = `anchor-${crypto.randomUUID()}`;
         annotations.push({
@@ -314,23 +372,10 @@ function parseInline(
           createdAt: new Date().toISOString(),
           modifiedAt: new Date().toISOString(),
         });
-        output.push({
-          type: 'omiNote',
-          attrs: {
-            noteId: annotationId,
-            anchorId,
-            label: String(annotations.length),
-            noteType: noteKind,
-          },
-        });
+        output.push({ type: 'omiNote', attrs: {
+          noteId: annotationId, anchorId, label: String(annotations.length), noteType: noteKind,
+        } });
       }
-
-      const marks = runMarks(run);
-      if (href) marks.push({ type: 'omiLink', attrs: { href } });
-      const text = extractRunText(run);
-      if (text) output.push({ type: 'text', text, marks: marks.length ? marks : undefined });
-      if (/<w:tab\b/i.test(run)) output.push({ type: 'text', text: '\t', marks: marks.length ? marks : undefined });
-      if (/<w:(?:br|cr)\b/i.test(run)) output.push({ type: 'hardBreak' });
     }
   }
 
@@ -451,7 +496,7 @@ function flattenWordTextBoxes(xml: string): string {
     /<w:txbxContent\b[^>]*>([\s\S]*?)<\/w:txbxContent>/gi,
     (_match, content: string) => {
       const paragraphs = Array.from(
-        content.matchAll(/<w:p\b[\s\S]*?<\/w:p>/gi),
+        content.matchAll(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi),
         (paragraph) => extractVisibleText(paragraph[0]).trim(),
       ).filter(Boolean);
       const text = paragraphs.length > 0
@@ -469,9 +514,6 @@ function encodeXmlText(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function extractRunText(run: string): string {
-  return Array.from(run.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi), (match) => decodeXml(match[1] ?? '')).join('');
-}
 
 function firstAttribute(xml: string, tagName: string, attributeName: string): string | undefined {
   const escapedTag = tagName.replace(':', '\\:');
