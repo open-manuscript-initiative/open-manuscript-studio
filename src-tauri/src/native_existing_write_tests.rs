@@ -182,6 +182,40 @@ fn readonly_manuscript_keeps_last_acknowledged_version() {
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
 }
 
+#[test]
+fn failed_write_timestamp_changes_only_allow_cleanup_of_our_exact_prefix() {
+    for external in [false, true] {
+        let dir = TestDir::new();
+        let name = PathBuf::from("partial.tmp");
+        let path = dir.0.join(&name);
+        let directory = platform::Directory::open(&dir.0, false).unwrap();
+        let file = directory.create_stage(&name).unwrap();
+        let mut stage = Stage {
+            directory,
+            name,
+            file: Some(file),
+            observation: None,
+            published: false,
+        };
+        stage.write_part(b"prefix", 0, 6).unwrap();
+        if external {
+            stage.file_mut().seek(SeekFrom::Start(0)).unwrap();
+            stage.file_mut().write_all(b"change").unwrap();
+        }
+        stage
+            .file()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        stage.observe_failed_prefix(b"prefix");
+        drop(stage);
+        if external {
+            assert_eq!(fs::read(path).unwrap(), b"change");
+        } else {
+            assert!(!path.exists());
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a dedicated 2 MiB filesystem"]

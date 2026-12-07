@@ -128,7 +128,9 @@ jobs:
           export OMI_SAVE_SMALL_FILESYSTEM="$(mktemp -d)"
           sudo mount -t tmpfs -o "size=2M,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$OMI_SAVE_SMALL_FILESYSTEM"
           trap 'sudo umount "$OMI_SAVE_SMALL_FILESYSTEM" && rmdir "$OMI_SAVE_SMALL_FILESYSTEM"' EXIT
-          cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml full_filesystem_keeps_last_acknowledged_version -- --ignored
+          for attempt in {1..6}; do
+            cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml full_filesystem_keeps_last_acknowledged_version -- --ignored
+          done
 
   build-desktop:
     name: Desktop (${{ matrix.artifact }})
