@@ -1,3 +1,4 @@
+import { openPublicationWorkspace, switchEditorWorkspace } from './support/publicationWorkspace';
 import { expect, test, type Page } from '@playwright/test';
 import type { Editor } from '@tiptap/core';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -20,15 +21,11 @@ async function prepare(page: Page) {
   return page.locator('.focus-workspace .omi-continuous-tiptap-editor');
 }
 async function openPublication(page: Page) {
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await openPublicationWorkspace(page);
   return page.locator('.publication-document-canvas');
 }
 async function returnToAuthor(page: Page) {
-  const menu = page.getByRole('dialog');
-  await menu.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  await menu.locator('[data-home-navigation]').click();
-  await expect(menu).toHaveCount(0);
+  await switchEditorWorkspace(page, 'manuscript');
 }
 
 test('inactive author view coalesces publication edits, preserves selection/history and saves canonical content', async ({ page }) => {

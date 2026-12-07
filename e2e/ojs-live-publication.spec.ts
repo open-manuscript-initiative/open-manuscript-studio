@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import type { PublicationArtifactRequest } from '../src/services/publicationArtifact';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -121,14 +122,7 @@ for (const width of [1440, 393]) {
       );
       useStudioStore.getState().loadManuscript(createHtmlGalleyStudy());
     });
-    await page
-      .getByRole('button', { name: 'Manuscript menu', exact: true })
-      .first()
-      .click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-    await menu
-      .getByRole('button', { name: 'Publication editor', exact: true })
-      .click();
+    const menu = await openPublicationWorkspace(page);
     await expect(menu.getByRole('heading', { name: 'Publication editor' })).toBeVisible();
     if (width < 600) {
       await expect(menu.locator('.publication-mobile-preview-note')).toBeVisible();

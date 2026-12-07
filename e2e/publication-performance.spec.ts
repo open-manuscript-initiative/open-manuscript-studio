@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -46,10 +47,8 @@ for (const workload of workloads) {
     })() }), workload);
     try { await fixture.evaluate(({ ready }) => ready); } finally { await fixture.dispose(); }
 
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
     const openStart = await page.evaluate(() => performance.now());
-    await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+    const menu = await openPublicationWorkspace(page);
     const canvas = menu.locator('.publication-document-canvas');
     const editingTitle = workload.input === 'title';
     const target = editingTitle

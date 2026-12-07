@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -19,9 +20,7 @@ for (const width of [1440, 393]) {
     await form.getByRole('button', { name: 'Create', exact: true }).click();
     await page.getByRole('tab', { name: 'Title data', exact: true }).click();
     await expect(page.getByLabel('Series title', { exact: true })).toHaveValue('History series');
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-    await menu.getByRole('group', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Publication editor', exact: true }).click();
+    const menu = await openPublicationWorkspace(page);
     const editor = menu.locator('.publication-style-editor');
     if (width > 720) {
       await editor.getByRole('button', { name: 'Print page', exact: true }).click();
@@ -59,6 +58,7 @@ for (const width of [1440, 393]) {
       const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
       createAndOpenBlankOmiDocument({ kind: 'volume', publicationKind: 'volume', title: 'Target volume', locale: 'en', titleMatter: { isbn: '978-3-16-148410-0' } });
     });
+    await openPublicationWorkspace(page);
     await editor.locator('.publication-template-panel summary').click();
     await panel.getByRole('combobox', { name: 'Publication template', exact: true }).selectOption(templateId);
     await panel.getByRole('button', { name: 'Apply template', exact: true }).click();
@@ -77,8 +77,7 @@ for (const width of [1440, 393]) {
       await resumeLastSessionPersistence();
     });
     await page.reload();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    await menu.getByRole('group', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Publication editor', exact: true }).click();
+    await openPublicationWorkspace(page);
     await editor.locator('.publication-template-panel summary').click();
     await expect(panel.getByRole('combobox', { name: 'Publication template', exact: true }).locator('option', { hasText: 'University book series' })).toHaveCount(1);
     if (width > 720) {

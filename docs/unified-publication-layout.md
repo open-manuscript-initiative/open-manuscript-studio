@@ -33,7 +33,7 @@ The remaining architectural tasks listed above must be completed before declarin
 
 ## Publishing and author workspace
 
-Edition typography now belongs to **Publishing → Publication editor**. The author
+Edition typography now belongs to **Workspace → Publication layout**. The author
 workspace contains title/publication metadata, contributors and manuscript
 structure. Volumes and journal issues expose **Publication content** and
 **Covers and title pages** in the publication editor. Cover/title-matter/spine

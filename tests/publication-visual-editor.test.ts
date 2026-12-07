@@ -103,10 +103,6 @@ const publicationProfile = readFileSync(
   new URL('../src/components/PublicationProfilePanel.tsx', import.meta.url),
   'utf8',
 );
-const fullscreenPanels = readFileSync(
-  new URL('../src/styles/desktop-fullscreen-panels.css', import.meta.url),
-  'utf8',
-);
 const studioShellStyles = readFileSync(
   new URL('../src/styles/studio-shell.css', import.meta.url),
   'utf8',
@@ -124,13 +120,9 @@ const cslRenderingStyles = readFileSync(
   'utf8',
 );
 
-test('live publication editor opens as its own full-screen menu workspace', () => {
-  assert.match(studioMenu, /'publication-editor'/);
-  assert.match(studioMenu, /supplementalCopy\.publicationEditor/);
-  assert.match(studioMenu, /activeView === 'publication-editor' \? <PublicationStyleEditor \/>/);
+test('the manuscript menu cannot mount the publication editor', () => {
+  assert.doesNotMatch(studioMenu, /publication-editor|PublicationWorkspaceEntry|PublicationStyleEditor/);
   assert.doesNotMatch(publicationProfile, /<PublicationStyleEditor/);
-  assert.match(fullscreenPanels, /\.studio-menu-content--publication-editor[\s\S]*overflow: hidden/);
-  assert.match(fullscreenPanels, /\.studio-menu-content--publication-editor \.publication-style-editor[\s\S]*height: 100%/);
 });
 
 test('Studio navigation collapses without leaving the active workspace and Home is explicit', () => {

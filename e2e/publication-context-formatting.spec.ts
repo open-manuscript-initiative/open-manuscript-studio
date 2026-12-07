@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -16,9 +17,7 @@ test('publication context toolbar formats selected text and paragraphs without r
       }],
     }] });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const editor = menu.locator('.publication-style-editor');
   const canvas = editor.locator('.publication-document-canvas');
   const toolbar = editor.locator('.publication-context-formatting');

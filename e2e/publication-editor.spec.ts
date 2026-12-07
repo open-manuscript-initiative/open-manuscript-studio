@@ -1,8 +1,9 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { expect, test, type Page } from '@playwright/test';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
-test('the full-screen menu opens the publication editor', async ({ page }) => {
+test('only the editor workspace switcher opens the publication editor', async ({ page }) => {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
@@ -20,14 +21,16 @@ test('the full-screen menu opens the publication editor', async ({ page }) => {
   expect(menuBox?.height).toBeGreaterThanOrEqual((viewport?.height ?? 0) - 1);
 
   await expect(menu.getByRole('navigation', { name: 'Manuscript menu' })).toBeVisible();
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toHaveCount(0);
+  await menu.locator('[data-home-navigation]').click();
+  const workspace = await openPublicationWorkspace(page);
 
-  await expect(menu.getByRole('heading', { name: 'Publication editor' })).toBeVisible();
-  await expect(menu.getByRole('toolbar', { name: 'Publication editor' })).toBeVisible();
-  await expect(menu.getByRole('button', { name: 'Paragraph styles', exact: true })).toBeVisible();
-  await expect(menu.getByRole('button', { name: 'Typesetting proofing', exact: true })).toBeVisible();
-  await expect(menu.getByRole('button', { name: 'HTML5 visual editor', exact: true })).toBeVisible();
-  await expect(menu.locator('.publication-document-canvas')).toBeVisible();
+  await expect(workspace.getByRole('heading', { name: 'Publication editor' })).toBeVisible();
+  await expect(workspace.getByRole('toolbar', { name: 'Publication editor' })).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'Paragraph styles', exact: true })).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'Typesetting proofing', exact: true })).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'HTML5 visual editor', exact: true })).toBeVisible();
+  await expect(workspace.locator('.publication-document-canvas')).toBeVisible();
   expect(api.unhandledRequests).toEqual([]);
 });
 
@@ -35,10 +38,9 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const zoomSlider = page.locator('.omi-editor-zoom input[type="range"]').first();
+  await zoomSlider.fill('150');
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const printView = canvas.getByRole('button', { name: 'Print layout', exact: true });
   const htmlView = canvas.getByRole('button', { name: 'HTML5 visual editor', exact: true });
@@ -92,13 +94,9 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
   await expect(menu.getByRole('button', { name: 'Typesetting proofing', exact: true })).toHaveCount(0);
 
   const visualPaper = canvas.locator('.publication-document-paper--html');
-  const zoomSlider = page.locator('.omi-editor-zoom input[type="range"]').first();
-  await expect(zoomSlider).toBeVisible();
-  await zoomSlider.fill('150');
   await expect.poll(() => visualPaper.evaluate(
     (element) => getComputedStyle(element).zoom,
   )).toBe('1.5');
-  await zoomSlider.fill('100');
 
   const sectionEditor = activeHtmlSection.locator('.omi-continuous-tiptap-editor');
   await sectionEditor.click();
@@ -115,7 +113,7 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
     (element) => Number.parseFloat(getComputedStyle(element).width),
   )).toBeGreaterThan(2);
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
-  const textToTable = menu.getByRole('toolbar', { name: 'Semantic text tools', exact: true }).getByRole('button', {
+  const textToTable = page.getByRole('toolbar', { name: 'Semantic text tools', exact: true }).getByRole('button', {
     name: 'Convert text to table',
     exact: true,
   });
@@ -144,14 +142,15 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
   await expect(title).toHaveValue('Edited in the HTML5 visual editor');
 
   const printPaper = canvas.locator('.publication-document-paper--print');
-  const printWidthAt100 = await printPaper.evaluate(
+  const printZoom = canvas.getByRole('combobox', { name: 'Zoom', exact: true });
+  await printZoom.selectOption('50');
+  const printWidthAt50 = await printPaper.evaluate(
     (element) => Number.parseFloat(getComputedStyle(element).width),
   );
-  await zoomSlider.fill('150');
+  await printZoom.selectOption('100');
   await expect.poll(() => printPaper.evaluate(
     (element) => Number.parseFloat(getComputedStyle(element).width),
-  )).toBeGreaterThan(printWidthAt100 * 1.45);
-  await zoomSlider.fill('100');
+  )).toBeGreaterThan(printWidthAt50 * 1.95);
 
   expect(api.unhandledRequests).toEqual([]);
 });
@@ -200,9 +199,7 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
       })),
     });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const audit = () => canvas.evaluate((root) => {
     const paper = root.querySelector<HTMLElement>('.publication-document-paper');
