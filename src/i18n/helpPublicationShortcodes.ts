@@ -4,7 +4,7 @@ import { PUBLICATION_SHORTCODES } from '../model/publicationShortcodes';
 const copy = {
   "en": {
     "title": "Title matter — dynamic metadata fields (shortcodes)",
-    "body": "Open Publishing → Publication editor → Covers and title pages. Select a page or text frame, place the cursor, and choose Insert metadata field. You may also type a shortcode. Keep each token together with the same formatting. Enable Preview metadata fields to see resolved text; turn it off to edit the tokens.",
+    "body": "Open Workspace → Publication layout → Covers and title pages. Select a page or text frame, place the cursor, and choose Insert metadata field. You may also type a shortcode. Keep each token together with the same formatting. Enable Preview metadata fields to see resolved text; turn it off to edit the tokens.",
     "insert": "Insert metadata field",
     "tips": [
       "Save the layout as a publication template; the tokens are retained and resolve against the current publication in preview and HTML/PDF output, not against the previous issue.",
@@ -38,7 +38,7 @@ const copy = {
   },
   "hu": {
     "title": "Címnegyed – dinamikus adatmezők (shortcode-ok)",
-    "body": "Nyissa meg: Publikálás → Kiadványszerkesztő → Borítók és címnegyed. Válasszon oldalt vagy szövegkeretet, helyezze el a kurzort, majd válassza az Adatmező beszúrása menüt. A shortcode kézzel is beírható. Egy kódon belül ne váltson formázást. Az Adatmezők előnézete a behelyettesített szöveget mutatja; kikapcsolásával a kódok szerkeszthetők.",
+    "body": "Nyissa meg: Munkaterület → Kiadványszerkesztés → Borítók és címnegyed. Válasszon oldalt vagy szövegkeretet, helyezze el a kurzort, majd válassza az Adatmező beszúrása menüt. A shortcode kézzel is beírható. Egy kódon belül ne váltson formázást. Az Adatmezők előnézete a behelyettesített szöveget mutatja; kikapcsolásával a kódok szerkeszthetők.",
     "insert": "Adatmező beszúrása",
     "tips": [
       "Mentse a formátumot kiadványsablonként: a kódok megmaradnak, és az aktuális kiadvány adataira oldódnak fel az előnézetben, valamint a HTML/PDF-kimenetben.",
@@ -72,7 +72,7 @@ const copy = {
   },
   "de": {
     "title": "Titelei – dynamische Datenfelder (Shortcodes)",
-    "body": "Öffnen Sie Publizieren → Publikationseditor → Umschlag und Titelei. Wählen Sie eine Seite oder einen Textrahmen, setzen Sie den Cursor und wählen Sie Datenfeld einfügen. Shortcodes können auch eingetippt werden; ein Code muss einheitlich formatiert bleiben. Aktivieren Sie die Datenfeldvorschau; deaktivieren Sie sie zum Bearbeiten der Codes.",
+    "body": "Öffnen Sie Arbeitsbereich → Publikationslayout → Umschlag und Titelei. Wählen Sie eine Seite oder einen Textrahmen, setzen Sie den Cursor und wählen Sie Datenfeld einfügen. Shortcodes können auch eingetippt werden; ein Code muss einheitlich formatiert bleiben. Aktivieren Sie die Datenfeldvorschau; deaktivieren Sie sie zum Bearbeiten der Codes.",
     "insert": "Datenfeld einfügen",
     "tips": [
       "Speichern Sie das Layout als Publikationsvorlage. Die Codes bleiben erhalten und werden in Vorschau und HTML/PDF mit den aktuellen Publikationsdaten ersetzt.",

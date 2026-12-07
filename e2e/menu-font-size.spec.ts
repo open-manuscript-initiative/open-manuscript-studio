@@ -1,3 +1,4 @@
+import { openPublicationWorkspace, switchEditorWorkspace } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -78,12 +79,10 @@ test('interface text size scales controls and publication editor chrome but not 
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  const dialog = await openStudioMenu(page);
-
-  await dialog.getByRole('button', { name: 'Publication editor', exact: true }).click();
-  const ribbonButton = dialog.getByRole('button', { name: 'Paragraph styles', exact: true });
-  const canvasToolbar = dialog.locator('.publication-document-canvas-toolbar');
-  const documentTitle = dialog.locator('.publication-document-title');
+  const workspace = await openPublicationWorkspace(page);
+  const ribbonButton = workspace.getByRole('button', { name: 'Paragraph styles', exact: true });
+  const canvasToolbar = workspace.locator('.publication-document-canvas-toolbar');
+  const documentTitle = workspace.locator('.publication-document-title');
 
   await expect(ribbonButton).toBeVisible();
   await expect(canvasToolbar).toBeVisible();
@@ -104,7 +103,8 @@ test('interface text size scales controls and publication editor chrome but not 
     ),
   };
 
-  await openMenuNavigation(dialog);
+  await switchEditorWorkspace(page, 'manuscript');
+  const dialog = await openStudioMenu(page);
   await dialog.getByRole('button', { name: 'Settings', exact: true }).click();
 
   const interfaceSlider = dialog.getByRole('slider', { name: 'Interface text size' });
@@ -127,7 +127,8 @@ test('interface text size scales controls and publication editor chrome but not 
   ).toBeGreaterThan(baselineControlHeight);
 
   await openMenuNavigation(dialog);
-  await dialog.getByRole('button', { name: 'Publication editor', exact: true }).click();
+  await dialog.locator('[data-home-navigation]').click();
+  await openPublicationWorkspace(page);
 
   await expect.poll(async () =>
     ribbonButton.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize)),

@@ -31,7 +31,7 @@ Az alkalmazott formátum önálló pillanatképként bekerül a célkiadvány `.
 
 ## Címnegyed – dinamikus adatmezők (shortcode-ok)
 
-Nyissa meg: Publikálás → Kiadványszerkesztő → Borítók és címnegyed. Válasszon oldalt vagy szövegkeretet, helyezze el a kurzort, majd válassza az Adatmező beszúrása menüt. A shortcode kézzel is beírható. Egy kódon belül ne váltson formázást. Az Adatmezők előnézete a behelyettesített szöveget mutatja; kikapcsolásával a kódok szerkeszthetők.
+Nyissa meg: Munkaterület → Kiadványszerkesztés → Borítók és címnegyed. Válasszon oldalt vagy szövegkeretet, helyezze el a kurzort, majd válassza az Adatmező beszúrása menüt. A shortcode kézzel is beírható. Egy kódon belül ne váltson formázást. Az Adatmezők előnézete a behelyettesített szöveget mutatja; kikapcsolásával a kódok szerkeszthetők.
 
 | Shortcode | Tartalom |
 | --- | --- |

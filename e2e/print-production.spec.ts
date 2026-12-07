@@ -1,3 +1,4 @@
+import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
@@ -30,9 +31,7 @@ async function openPanel(page: Page, prepare?: (page: Page) => Promise<void>) {
     useStudioStore.getState().setTitle('Press specimen'); useStudioStore.getState().checkpoint('manual');
   });
   if (prepare) await prepare(page);
-  await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
-  const menu=page.getByRole('dialog',{name:'Manuscript menu',exact:true});
-  await menu.getByRole('button',{name:'Publication editor',exact:true}).click();
+  const menu = await openPublicationWorkspace(page);
   await menu.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
   return {menu, group:menu.getByRole('group',{name:'Press output and inks',exact:true})};
 }

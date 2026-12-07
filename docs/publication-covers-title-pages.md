@@ -1,7 +1,7 @@
 # Covers and title pages
 
 Volumes and journal issues have a separate **Covers and title pages** workspace.
-Open **Manuscript menu → Publishing → Publication editor → Covers and title pages**.
+Open **Workspace → Publication layout → Covers and title pages**.
 The author's volume workspace contains title metadata, contributors and structure;
 edition typography is edited in Publishing. **Publication content** returns to
 the structured print/HTML manuscript editor. Switching workspaces preserves both
@@ -125,7 +125,7 @@ outside this page editor. Use the printer's final binding measurements for produ
 
 ## Title matter — dynamic metadata fields (shortcodes)
 
-Open Publishing → Publication editor → Covers and title pages. Select a page or text frame, place the cursor, and choose Insert metadata field. You may also type a shortcode. Keep each token together with the same formatting. Enable Preview metadata fields to see resolved text; turn it off to edit the tokens.
+Open Workspace → Publication layout → Covers and title pages. Select a page or text frame, place the cursor, and choose Insert metadata field. You may also type a shortcode. Keep each token together with the same formatting. Enable Preview metadata fields to see resolved text; turn it off to edit the tokens.
 
 | Shortcode | Value |
 | --- | --- |

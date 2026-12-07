@@ -6,8 +6,8 @@ import { publicationPreferenceStorage } from '../workspace/publicationPreference
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import '../styles/integrated-publication-workspace.css';
 
-// Already loaded by the compatibility menu. Keep the editor outside a lazy
-// Suspense reveal, which can reconnect effects after Tiptap has destroyed a view.
+// Keep the editor outside a lazy Suspense reveal, which can reconnect effects
+// after Tiptap has destroyed a view.
 import { PublicationWorkspaceEntry } from './PublicationWorkspaceEntry';
 
 class PublicationWorkspaceBoundary extends Component<{ children: ReactNode; onExit: () => void; message: string; close: string }, { failed: boolean }> {

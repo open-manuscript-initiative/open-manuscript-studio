@@ -41,10 +41,8 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const documentIdentity = useMemo(() => ({ accountId: user?.id, tabId: activeTabId ?? manuscriptId, manuscriptId }), [user?.id, activeTabId, manuscriptId]);
   const surface = publicationSurface({ hasUser: Boolean(user), hasOpenDocument,
     taskVisible: true, presentationDevice: mobilePresentation,
-    viewportPreview: previewOnly, collaborativeOwner: collaborativeOwnerActive });
-  // The legacy drawer also offers the desktop layout preview at narrow widths.
-  // Its document eligibility is independent of the full-screen selector.
-  const probeLocalDocument = Boolean(user && hasOpenDocument && !mobilePresentation && !collaborativeOwnerActive);
+    collaborativeOwner: collaborativeOwnerActive });
+  const probeLocalDocument = surface === 'editor';
   const gate = usePublicationWorkspaceGate(probeLocalDocument ? scopeKey : null, manuscriptId);
   const localPublicationAvailable = surface === 'reader' || (probeLocalDocument && gate);
   const publicationAvailable = surface !== null && localPublicationAvailable && isWorkflowTaskVisible(role.role, 'publication-editor');

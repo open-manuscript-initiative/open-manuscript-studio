@@ -34,12 +34,12 @@ export type WorkspaceMenuCategory = typeof workspaceMenuCategories[number];
 /** Routes, not authorization or executable handlers. Every legacy workflow task
  * remains distinct. The file menu contains the old "document" lifecycle route;
  * semantic metadata belongs to the old "manuscript" route. */
-export type LegacyMenuRoute = WorkflowTask | 'account' | 'interface-language' | 'help' | 'feedback' | 'google-play-feedback';
+export type LegacyMenuRoute = Exclude<WorkflowTask, 'publication-editor'> | 'account' | 'interface-language' | 'help' | 'feedback' | 'google-play-feedback';
 export const legacyMenuCategories = {
   document: 'file', manuscript: 'document', contributors: 'document', translations: 'integrations',
   notes: 'insert', references: 'research', history: 'edit', validation: 'document',
   'editorial-workflow': 'proofreading', assignments: 'proofreading', signatures: 'document',
-  'publication-editor': 'workspace', publication: 'publishing', tools: 'document',
+  publication: 'publishing', tools: 'document',
   settings: 'workspace', lists: 'insert', modules: 'research', agents: 'integrations',
   integrations: 'integrations', account: 'workspace', 'interface-language': 'workspace',
   help: 'help', feedback: 'help', 'google-play-feedback': 'help',

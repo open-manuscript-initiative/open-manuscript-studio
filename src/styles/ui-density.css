@@ -389,7 +389,7 @@ input[size]:not([data-full-width="true"]) {
     line-height: 1.4;
   }
 
-  .studio-menu-content--publication-editor .publication-style-editor {
+  .omi-integrated-publication-workspace .publication-style-editor {
     padding: .55rem;
   }
 
