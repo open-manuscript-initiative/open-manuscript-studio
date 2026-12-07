@@ -66,9 +66,12 @@ export async function loadTranslationDictionary(
     const dictionary = loader
       ? await loader()
       : englishDictionary;
+    const baseTranslations = locale === 'he'
+      ? (await import('./hebrewBaseTranslations')).hebrewBaseTranslations
+      : undefined;
     const localized = canonicalLocales.has(locale)
       ? dictionary
-      : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary);
+      : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary, baseTranslations);
     translations[locale] = localized;
     return localized;
   })().finally(() => {
