@@ -122,7 +122,7 @@ Direct-download MSIX signing remains a separate future implementation requiring 
 - tests/windows-msix-packaging.test.mjs — tests Publisher and identity validation, numeric version requirements and required manifest fields.
 - docs/CODE_SIGNING_POLICY.md — continues to govern the existing MSI/NSIS / SignPath plan, which is **not** automatically signed by this new MSIX process.
 
-The Tauri signed updater must not bypass the Store update mechanism for Store-installed MSIX packages. Implement and validate distribution-channel-aware update selection before release. Test actual MSIX process behavior and state storage on Windows 11 before a production claim; manifest-only tests do not establish installability.
+The Studio checks Windows package identity before checking or installing a desktop update. The Store build also carries a Store distribution marker. Packaged installations leave updates to Windows, including when a previously prepared direct update is presented. Verify a real Store-to-Store update on Windows 11 against the exact release candidate, including file associations, settings and manuscript preservation.
 
 ## Official sources
 

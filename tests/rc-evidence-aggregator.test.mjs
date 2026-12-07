@@ -58,7 +58,7 @@ function assess(workflows = complete(), extra = {}) {
 }
 function failureCodes(report) { return report.failures.map(item => item.code); }
 
-test('six complete same-SHA workflows yield only readiness for a later manual review', () => {
+test('complete same-SHA workflows yield only readiness for a later manual review', () => {
   const report = assess();
   assert.equal(report.status, 'ready-for-manual-review');
   assert.equal(report.counts.required, 7);
