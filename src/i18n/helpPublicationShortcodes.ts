@@ -8,7 +8,7 @@ const copy = {
     "insert": "Insert metadata field",
     "tips": [
       "Save the layout as a publication template; the tokens are retained and resolve against the current publication in preview and HTML/PDF output, not against the previous issue.",
-      "For an existing OJS issue, reopen it from OJS and choose Refresh imprint and editorial board. This updates the imported snapshot without replacing the article text or layout. Native OJS masthead data requires the compatible connector; custom masthead plugins may need an adapter.",
+      "Reopen the issue from OJS and choose Refresh to update issue and journal fields. This updates the imported snapshot without replacing the article text or layout. Native OJS masthead data requires the compatible connector; custom masthead plugins may need an adapter.",
       "Missing or unknown fields remain visible as tokens and produce export diagnostics. Check the final PDF, especially frame overflow. Contents lists authors and titles, not page numbers. IDML, DOCX and ODT shortcode expansion is not established."
     ],
     "fields": [
@@ -31,7 +31,9 @@ const copy = {
       "Electronic ISBN",
       "Series title",
       "Series number",
-      "Press"
+      "Press",
+      "Issue title",
+      "Issue identification"
     ]
   },
   "hu": {
@@ -40,7 +42,7 @@ const copy = {
     "insert": "Adatmező beszúrása",
     "tips": [
       "Mentse a formátumot kiadványsablonként: a kódok megmaradnak, és az aktuális kiadvány adataira oldódnak fel az előnézetben, valamint a HTML/PDF-kimenetben.",
-      "Már importált lapszámot nyisson meg ismét az OJS-ből, majd válassza az Impresszum és szerkesztőbizottság frissítése műveletet. A szöveg és a tördelés megmarad. A natív OJS-névsorhoz kompatibilis plugin szükséges; egyedi szerkesztőbizottsági bővítményhez további illesztés kellhet.",
+      "Az OJS-ben megváltozott lapszám- és folyóiratadatokat a lapszám újbóli megnyitása után a Frissítés gombbal veheti át. A szöveg és a tördelés megmarad. A natív OJS-névsorhoz kompatibilis plugin szükséges; egyedi szerkesztőbizottsági bővítményhez további illesztés kellhet.",
       "A hiányzó vagy ismeretlen mező kódja látható marad, és exportálási hibajelzést eredményez. Ellenőrizze a PDF-et és a keretek túlcsordulását. A tartalomjegyzék szerzőket és címeket tartalmaz, oldalszámokat nem. Az IDML, DOCX és ODT shortcode-feloldása még nem igazolt."
     ],
     "fields": [
@@ -63,7 +65,9 @@ const copy = {
       "Elektronikus ISBN",
       "Sorozat címe",
       "Sorozatszám",
-      "Kiadó"
+      "Kiadó",
+      "A lapszám címe",
+      "A lapszám megjelölése"
     ]
   },
   "de": {
@@ -72,7 +76,7 @@ const copy = {
     "insert": "Datenfeld einfügen",
     "tips": [
       "Speichern Sie das Layout als Publikationsvorlage. Die Codes bleiben erhalten und werden in Vorschau und HTML/PDF mit den aktuellen Publikationsdaten ersetzt.",
-      "Öffnen Sie eine bereits importierte Ausgabe erneut aus OJS und wählen Sie Impressum und Redaktion aktualisieren. Text und Layout bleiben erhalten. Die native öffentliche OJS-Redaktion erfordert ein kompatibles Plugin; eigene Masthead-Plugins können einen Adapter benötigen.",
+      "Öffnen Sie die Ausgabe erneut aus OJS und wählen Sie Aktualisieren, um die Daten der Ausgabe und der Zeitschrift zu übernehmen. Text und Layout bleiben erhalten. Die native öffentliche OJS-Redaktion erfordert ein kompatibles Plugin; eigene Masthead-Plugins können einen Adapter benötigen.",
       "Fehlende oder unbekannte Felder bleiben als Codes sichtbar und erzeugen Exportdiagnosen. Prüfen Sie PDF und Rahmenüberlauf. Das Inhaltsverzeichnis enthält Autoren und Titel, keine Seitenzahlen. Die Auflösung in IDML, DOCX und ODT ist nicht bestätigt."
     ],
     "fields": [
@@ -95,7 +99,9 @@ const copy = {
       "Elektronische ISBN",
       "Reihentitel",
       "Bandnummer der Reihe",
-      "Verlag"
+      "Verlag",
+      "Titel der Ausgabe",
+      "Ausgabenbezeichnung"
     ]
   },
   "fr": {
@@ -104,7 +110,7 @@ const copy = {
     "insert": "Insérer un champ de métadonnées",
     "tips": [
       "Les codes restent dans les modèles et utilisent les données de la publication actuelle en aperçu et en HTML/PDF.",
-      "Pour actualiser l’ours et le comité, ouvrez à nouveau le numéro depuis OJS et choisissez l’actualisation dédiée. Le texte et la mise en page restent intacts. Le connecteur compatible est requis; les extensions de comité personnalisées peuvent nécessiter un adaptateur.",
+      "Rouvrez le numéro depuis OJS et choisissez Actualiser pour mettre à jour les données du numéro et de la revue. Le texte et la mise en page restent intacts. Le connecteur compatible est requis; les extensions de comité personnalisées peuvent nécessiter un adaptateur.",
       "Les champs manquants restent visibles et produisent des diagnostics d’export. Vérifiez le PDF et les débordements. Le sommaire contient les auteurs et titres, sans pages. La résolution IDML/DOCX/ODT n’est pas confirmée."
     ],
     "fields": [
@@ -127,7 +133,9 @@ const copy = {
       "ISBN électronique",
       "Titre de la collection",
       "Numéro de la collection",
-      "Maison d’édition"
+      "Maison d’édition",
+      "Titre du numéro",
+      "Désignation du numéro"
     ]
   },
   "it": {
@@ -136,7 +144,7 @@ const copy = {
     "insert": "Inserisci campo di metadati",
     "tips": [
       "I codici restano nei modelli e utilizzano i dati della pubblicazione corrente in anteprima e HTML/PDF.",
-      "Riaprire il fascicolo da OJS e aggiornare colophon e comitato editoriale. Testo e impaginazione restano invariati. Serve il connettore compatibile; plugin personalizzati possono richiedere un adattatore.",
+      "Riapri il fascicolo da OJS e scegli Aggiorna per aggiornare i dati del fascicolo e della rivista. Testo e impaginazione restano invariati. Serve il connettore compatibile; plugin personalizzati possono richiedere un adattatore.",
       "I campi mancanti rimangono visibili e generano diagnostica. Controllare PDF e testo eccedente. L’indice contiene autori e titoli, non numeri di pagina. La risoluzione IDML/DOCX/ODT non è confermata."
     ],
     "fields": [
@@ -159,7 +167,9 @@ const copy = {
       "ISBN elettronico",
       "Titolo della collana",
       "Numero della collana",
-      "Casa editrice"
+      "Casa editrice",
+      "Titolo del fascicolo",
+      "Identificazione del fascicolo"
     ]
   },
   "es": {
@@ -168,7 +178,7 @@ const copy = {
     "insert": "Insertar campo de metadatos",
     "tips": [
       "Los códigos permanecen en las plantillas y usan los datos actuales en la vista previa y HTML/PDF.",
-      "Abra de nuevo el número desde OJS y actualice el colofón y comité editorial. Se conservan texto y diseño. Se requiere el conector compatible; extensiones personalizadas pueden necesitar un adaptador.",
+      "Vuelva a abrir el número desde OJS y pulse Actualizar para incorporar los datos del número y de la revista. Se conservan texto y diseño. Se requiere el conector compatible; extensiones personalizadas pueden necesitar un adaptador.",
       "Los campos ausentes quedan visibles y generan diagnósticos. Revise el PDF y el desbordamiento. El índice contiene autores y títulos, no páginas. La resolución IDML/DOCX/ODT no está confirmada."
     ],
     "fields": [
@@ -191,7 +201,9 @@ const copy = {
       "ISBN electrónico",
       "Título de la colección",
       "Número de la colección",
-      "Editorial"
+      "Editorial",
+      "Título del número",
+      "Identificación del número"
     ]
   },
   "nl": {
@@ -200,7 +212,7 @@ const copy = {
     "insert": "Metadataveld invoegen",
     "tips": [
       "Codes blijven in sjablonen staan en gebruiken de actuele publicatiegegevens in het voorbeeld en HTML/PDF.",
-      "Open het nummer opnieuw vanuit OJS en werk colofon en redactie bij. Tekst en lay-out blijven behouden. Een compatibele connector is vereist; aangepaste plugins kunnen een adapter nodig hebben.",
+      "Open het nummer opnieuw vanuit OJS en kies Vernieuwen om de gegevens van het nummer en het tijdschrift bij te werken. Tekst en lay-out blijven behouden. Een compatibele connector is vereist; aangepaste plugins kunnen een adapter nodig hebben.",
       "Ontbrekende velden blijven zichtbaar en geven exportmeldingen. Controleer PDF en overlopende kaders. De inhoudsopgave bevat auteurs en titels, geen paginanummers. IDML/DOCX/ODT-omzetting is niet bevestigd."
     ],
     "fields": [
@@ -223,7 +235,9 @@ const copy = {
       "Elektronisch ISBN",
       "Reekstitel",
       "Reeksnummer",
-      "Uitgeverij"
+      "Uitgeverij",
+      "Titel van het nummer",
+      "Nummeraanduiding"
     ]
   },
   "pl": {
@@ -232,7 +246,7 @@ const copy = {
     "insert": "Wstaw pole metadanych",
     "tips": [
       "Kody pozostają w szablonach i korzystają z danych bieżącej publikacji w podglądzie oraz HTML/PDF.",
-      "Otwórz ponownie numer z OJS i odśwież stopkę wydawniczą oraz redakcję. Tekst i układ pozostają bez zmian. Wymagany jest zgodny konektor; niestandardowe wtyczki mogą potrzebować adaptera.",
+      "Otwórz ponownie numer z OJS i wybierz Odśwież, aby zaktualizować dane numeru i czasopisma. Tekst i układ pozostają bez zmian. Wymagany jest zgodny konektor; niestandardowe wtyczki mogą potrzebować adaptera.",
       "Brakujące pola pozostają widoczne i generują diagnostykę. Sprawdź PDF i przepełnienie ramek. Spis treści zawiera autorów i tytuły, bez numerów stron. Obsługa IDML/DOCX/ODT nie jest potwierdzona."
     ],
     "fields": [
@@ -255,7 +269,9 @@ const copy = {
       "Elektroniczny ISBN",
       "Tytuł serii",
       "Numer w serii",
-      "Wydawnictwo"
+      "Wydawnictwo",
+      "Tytuł numeru",
+      "Oznaczenie numeru"
     ]
   },
   "bg": {
@@ -263,7 +279,7 @@ const copy = {
     "body": "Отворете редактора на публикации, изберете страница или текстова рамка и вмъкнете поле за метаданни. Запазете еднакво форматиране на кода.",
     "insert": "Вмъкване на поле",
     "tips": [
-      "Кодовете остават в шаблона. За обновяване на издателските данни отворете броя от OJS отново. Проверете HTML/PDF."
+      "Отворете броя отново от OJS и изберете Обновяване, за да обновите данните за броя и списанието."
     ],
     "fields": [
       "Издателски данни",
@@ -285,7 +301,9 @@ const copy = {
       "Електронен ISBN",
       "Заглавие на поредицата",
       "Номер в поредицата",
-      "Издателство"
+      "Издателство",
+      "Заглавие на броя",
+      "Обозначение на броя"
     ]
   },
   "cs": {
@@ -293,7 +311,7 @@ const copy = {
     "body": "Otevřete editor publikace, vyberte titulní stranu nebo textový rámeček a vložte pole metadat. Celý kód musí mít stejné formátování.",
     "insert": "Vložit pole metadat",
     "tips": [
-      "Kódy zůstávají v šabloně. Pro aktualizaci tiráže otevřete číslo znovu z OJS. Zkontrolujte HTML/PDF."
+      "Znovu otevřete číslo z OJS a volbou Obnovit aktualizujte údaje o čísle a časopisu."
     ],
     "fields": [
       "Tiráž",
@@ -315,7 +333,9 @@ const copy = {
       "Elektronické ISBN",
       "Název edice",
       "Číslo v edici",
-      "Nakladatelství"
+      "Nakladatelství",
+      "Název čísla",
+      "Označení čísla"
     ]
   },
   "da": {
@@ -323,7 +343,7 @@ const copy = {
     "body": "Åbn publikationseditoren, vælg en titelside eller tekstramme, og indsæt et metadatafelt. Hele koden skal have samme formatering.",
     "insert": "Indsæt metadatafelt",
     "tips": [
-      "Koderne bevares i skabelonen. Åbn nummeret igen fra OJS for at opdatere kolofonen. Kontrollér HTML/PDF."
+      "Åbn nummeret igen fra OJS, og vælg Opdater for at hente oplysninger om nummeret og tidsskriftet."
     ],
     "fields": [
       "Kolofon",
@@ -345,7 +365,9 @@ const copy = {
       "Elektronisk ISBN",
       "Serietitel",
       "Serienummer",
-      "Forlag"
+      "Forlag",
+      "Nummerets titel",
+      "Nummerbetegnelse"
     ]
   },
   "el": {
@@ -353,7 +375,7 @@ const copy = {
     "body": "Ανοίξτε τον επεξεργαστή έκδοσης, επιλέξτε σελίδα τίτλου ή πλαίσιο κειμένου και εισαγάγετε πεδίο μεταδεδομένων με ενιαία μορφοποίηση.",
     "insert": "Εισαγωγή πεδίου",
     "tips": [
-      "Οι κωδικοί παραμένουν στο πρότυπο. Ανοίξτε ξανά το τεύχος από το OJS για ενημέρωση των στοιχείων έκδοσης. Ελέγξτε το HTML/PDF."
+      "Ανοίξτε ξανά το τεύχος από το OJS και επιλέξτε Ανανέωση για να ενημερώσετε τα στοιχεία του τεύχους και του περιοδικού."
     ],
     "fields": [
       "Στοιχεία έκδοσης",
@@ -375,7 +397,9 @@ const copy = {
       "Ηλεκτρονικό ISBN",
       "Τίτλος σειράς",
       "Αριθμός σειράς",
-      "Εκδοτικός οίκος"
+      "Εκδοτικός οίκος",
+      "Τίτλος τεύχους",
+      "Αναγνωριστικό τεύχους"
     ]
   },
   "et": {
@@ -383,7 +407,7 @@ const copy = {
     "body": "Avage väljaande redaktor, valige tiitelleht või tekstiraam ja lisage metaandmeväli. Kogu kood peab olema ühesuguse vorminguga.",
     "insert": "Lisa metaandmeväli",
     "tips": [
-      "Koodid jäävad malli. Impressumi uuendamiseks avage number uuesti OJS-ist. Kontrollige HTML/PDF-i."
+      "Avage number OJS-ist uuesti ja valige numbri ning ajakirja andmete värskendamiseks Värskenda."
     ],
     "fields": [
       "Impressum",
@@ -405,7 +429,9 @@ const copy = {
       "Elektrooniline ISBN",
       "Sarja pealkiri",
       "Sarja number",
-      "Kirjastus"
+      "Kirjastus",
+      "Numbri pealkiri",
+      "Numbri tähis"
     ]
   },
   "fi": {
@@ -413,7 +439,7 @@ const copy = {
     "body": "Avaa julkaisueditori, valitse nimiösivu tai tekstikehys ja lisää metatietokenttä. Käytä koko koodissa samaa muotoilua.",
     "insert": "Lisää metatietokenttä",
     "tips": [
-      "Koodit säilyvät mallissa. Päivitä julkaisutiedot avaamalla numero uudelleen OJS:stä. Tarkista HTML/PDF."
+      "Avaa numero uudelleen OJS:stä ja päivitä numeron ja lehden tiedot valitsemalla Päivitä."
     ],
     "fields": [
       "Julkaisutiedot",
@@ -435,7 +461,9 @@ const copy = {
       "Sähköinen ISBN",
       "Sarjan nimi",
       "Sarjan numero",
-      "Kustantamo"
+      "Kustantamo",
+      "Numeron nimi",
+      "Numeron tunniste"
     ]
   },
   "ga": {
@@ -443,7 +471,7 @@ const copy = {
     "body": "Oscail eagarthóir an fhoilseacháin, roghnaigh leathanach teidil nó fráma téacs agus ionsáigh réimse meiteashonraí le formáidiú aonfhoirmeach.",
     "insert": "Ionsáigh réimse",
     "tips": [
-      "Fanann na cóid sa teimpléad. Athoscail an t-eagrán ó OJS chun sonraí foilsitheoireachta a nuashonrú. Seiceáil HTML/PDF."
+      "Oscail an eisiúint arís ó OJS agus roghnaigh Athnuaigh chun sonraí na heisiúna agus na hirise a nuashonrú."
     ],
     "fields": [
       "Sonraí foilsitheoireachta",
@@ -465,7 +493,9 @@ const copy = {
       "ISBN leictreonach",
       "Teideal na sraithe",
       "Uimhir sa tsraith",
-      "Teach foilsitheoireachta"
+      "Teach foilsitheoireachta",
+      "Teideal na heisiúna",
+      "Aitheantas na heisiúna"
     ]
   },
   "hr": {
@@ -473,7 +503,7 @@ const copy = {
     "body": "Otvorite uređivač publikacije, odaberite naslovnu stranicu ili tekstni okvir i umetnite polje metapodataka. Cijeli kod treba imati jednako oblikovanje.",
     "insert": "Umetni polje metapodataka",
     "tips": [
-      "Kodovi ostaju u predlošku. Ponovno otvorite broj iz OJS-a za osvježavanje impresuma. Provjerite HTML/PDF."
+      "Ponovno otvorite broj iz OJS-a i odaberite Osvježi za ažuriranje podataka o broju i časopisu."
     ],
     "fields": [
       "Impresum",
@@ -495,7 +525,9 @@ const copy = {
       "Elektronički ISBN",
       "Naslov niza",
       "Broj u nizu",
-      "Izdavačka kuća"
+      "Izdavačka kuća",
+      "Naslov broja",
+      "Oznaka broja"
     ]
   },
   "lt": {
@@ -503,7 +535,7 @@ const copy = {
     "body": "Atverkite leidinio redaktorių, pasirinkite antraštinį puslapį arba teksto rėmelį ir įterpkite metaduomenų lauką. Visam kodui taikykite vienodą formatavimą.",
     "insert": "Įterpti lauką",
     "tips": [
-      "Kodai išlieka šablone. Leidybos informacijai atnaujinti iš naujo atverkite numerį iš OJS. Patikrinkite HTML/PDF."
+      "Dar kartą atverkite numerį iš OJS ir pasirinkite Atnaujinti, kad atnaujintumėte numerio ir žurnalo duomenis."
     ],
     "fields": [
       "Leidybos informacija",
@@ -525,7 +557,9 @@ const copy = {
       "Elektroninis ISBN",
       "Serijos pavadinimas",
       "Serijos numeris",
-      "Leidykla"
+      "Leidykla",
+      "Numerio pavadinimas",
+      "Numerio žymuo"
     ]
   },
   "lv": {
@@ -533,7 +567,7 @@ const copy = {
     "body": "Atveriet publikācijas redaktoru, izvēlieties titullapu vai teksta rāmi un ievietojiet metadatu lauku. Visam kodam jābūt vienādi formatētam.",
     "insert": "Ievietot metadatu lauku",
     "tips": [
-      "Kodi saglabājas veidnē. Lai atjaunotu izdevuma ziņas, atveriet numuru no OJS vēlreiz. Pārbaudiet HTML/PDF."
+      "Atkārtoti atveriet numuru no OJS un izvēlieties Atsvaidzināt, lai atjauninātu numura un žurnāla datus."
     ],
     "fields": [
       "Izdevuma ziņas",
@@ -555,7 +589,9 @@ const copy = {
       "Elektroniskais ISBN",
       "Sērijas nosaukums",
       "Sērijas numurs",
-      "Izdevniecība"
+      "Izdevniecība",
+      "Numura nosaukums",
+      "Numura apzīmējums"
     ]
   },
   "mt": {
@@ -563,7 +599,7 @@ const copy = {
     "body": "Iftaħ l-editur tal-pubblikazzjoni, agħżel paġna tat-titlu jew qafas tat-test u daħħal qasam tal-metadata. Żomm l-istess ifformattjar fil-kodiċi kollu.",
     "insert": "Daħħal qasam",
     "tips": [
-      "Il-kodiċijiet jibqgħu fil-mudell. Erġa’ iftaħ il-ħarġa minn OJS biex taġġorna d-dettalji tal-pubblikazzjoni. Iċċekkja HTML/PDF."
+      "Erġa’ iftaħ il-ħarġa minn OJS u agħżel Aġġorna biex taġġorna d-dettalji tal-ħarġa u tar-rivista."
     ],
     "fields": [
       "Dettalji tal-pubblikazzjoni",
@@ -585,7 +621,9 @@ const copy = {
       "ISBN elettroniku",
       "Titlu tas-sensiela",
       "Numru fis-sensiela",
-      "Dar tal-pubblikazzjoni"
+      "Dar tal-pubblikazzjoni",
+      "Titlu tal-ħarġa",
+      "Identifikazzjoni tal-ħarġa"
     ]
   },
   "pt": {
@@ -593,7 +631,7 @@ const copy = {
     "body": "Abra o editor de publicação, selecione uma página de rosto ou caixa de texto e insira um campo de metadados. Mantenha a formatação uniforme no código.",
     "insert": "Inserir campo de metadados",
     "tips": [
-      "Os códigos permanecem no modelo. Reabra o número no OJS para atualizar a ficha editorial. Verifique HTML/PDF."
+      "Reabra o número a partir do OJS e escolha Atualizar para obter os dados do número e da revista."
     ],
     "fields": [
       "Ficha editorial",
@@ -615,7 +653,9 @@ const copy = {
       "ISBN eletrónico",
       "Título da coleção",
       "Número da coleção",
-      "Editora"
+      "Editora",
+      "Título do número",
+      "Identificação do número"
     ]
   },
   "ro": {
@@ -623,7 +663,7 @@ const copy = {
     "body": "Deschideți editorul publicației, selectați o pagină de titlu sau un cadru de text și introduceți un câmp de metadate. Păstrați formatarea uniformă a codului.",
     "insert": "Inserează câmp",
     "tips": [
-      "Codurile rămân în șablon. Redeschideți numărul din OJS pentru a actualiza caseta editorială. Verificați HTML/PDF."
+      "Redeschideți numărul din OJS și alegeți Reîmprospătare pentru a actualiza datele numărului și ale revistei."
     ],
     "fields": [
       "Casetă editorială",
@@ -645,7 +685,9 @@ const copy = {
       "ISBN electronic",
       "Titlul colecției",
       "Numărul în colecție",
-      "Editură"
+      "Editură",
+      "Titlul numărului",
+      "Identificarea numărului"
     ]
   },
   "sk": {
@@ -653,7 +695,7 @@ const copy = {
     "body": "Otvorte editor publikácie, vyberte titulnú stranu alebo textový rám a vložte pole metadát. Celý kód musí mať rovnaké formátovanie.",
     "insert": "Vložiť pole metadát",
     "tips": [
-      "Kódy zostávajú v šablóne. Pre aktualizáciu tiráže otvorte číslo znova z OJS. Skontrolujte HTML/PDF."
+      "Znova otvorte číslo z OJS a možnosťou Obnoviť aktualizujte údaje čísla a časopisu."
     ],
     "fields": [
       "Tiráž",
@@ -675,7 +717,9 @@ const copy = {
       "Elektronické ISBN",
       "Názov edície",
       "Číslo v edícii",
-      "Vydavateľstvo"
+      "Vydavateľstvo",
+      "Názov čísla",
+      "Označenie čísla"
     ]
   },
   "sl": {
@@ -683,7 +727,7 @@ const copy = {
     "body": "Odprite urejevalnik publikacije, izberite naslovno stran ali besedilni okvir in vstavite polje metapodatkov. Celotna koda naj bo enotno oblikovana.",
     "insert": "Vstavi polje metapodatkov",
     "tips": [
-      "Kode ostanejo v predlogi. Za osvežitev impresuma znova odprite številko iz OJS. Preverite HTML/PDF."
+      "Ponovno odprite številko iz OJS in izberite Osveži, da posodobite podatke številke in revije."
     ],
     "fields": [
       "Impresum",
@@ -705,7 +749,9 @@ const copy = {
       "Elektronski ISBN",
       "Naslov zbirke",
       "Številka v zbirki",
-      "Založba"
+      "Založba",
+      "Naslov številke",
+      "Oznaka številke"
     ]
   },
   "sv": {
@@ -713,7 +759,7 @@ const copy = {
     "body": "Öppna publikationsredigeraren, välj en titelsida eller textram och infoga ett metadatafält. Behåll enhetlig formatering i hela koden.",
     "insert": "Infoga metadatafält",
     "tips": [
-      "Koderna sparas i mallen. Öppna numret igen från OJS för att uppdatera kolofonen. Kontrollera HTML/PDF."
+      "Öppna numret igen från OJS och välj Uppdatera för att hämta uppgifter om numret och tidskriften."
     ],
     "fields": [
       "Kolofon",
@@ -735,7 +781,9 @@ const copy = {
       "Elektroniskt ISBN",
       "Serietitel",
       "Serienummer",
-      "Förlag"
+      "Förlag",
+      "Numrets titel",
+      "Nummerbeteckning"
     ]
   }
 } as const;

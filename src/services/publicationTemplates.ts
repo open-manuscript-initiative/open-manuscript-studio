@@ -1,5 +1,7 @@
+import { readOmpVolumeOrigin } from '../model/ompVolumeOrigin';
+import { importedOjsIssueFields, OJS_ISSUE_TEMPLATE_ID, safeOjsIssueTemplate } from '../model/ojsIssuePublication';
 import { getDocumentStructureProfile } from '../model/documentProfile';
-import { createPublicationMatter, getPublicationMatter, validatePublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../model/publicationMatter';
+import { createPublicationMatter, getPublicationMatter, publicationMatterTemplate, validatePublicationMatter, type PublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../model/publicationMatter';
 import { BUILTIN_PUBLICATION_PROFILES, resolvePublicationProfile } from '../model/publicationProfile';
 import { validatePublisherProfile } from '../model/publisherProfileImport';
 import { applyPublicationTemplate, capturePublicationMatter, publicationTemplateDefaultFields, publicationTemplatePageToken, recurringPublicationMetadata, templateMatterAssetIds, type PublicationTemplate } from '../model/publicationTemplates';
@@ -8,23 +10,42 @@ import { clonePublicationStyleTemplate, normalizePublicationStyle, type Publicat
 import { getAssetPayload, putAssetPayload } from './assetRepository';
 import type { OmiManuscriptState } from '../types/omi';
 
+export const OMP_VOLUME_TEMPLATE_ID = 'omi-omp-volume';
 export const PUBLICATION_TEMPLATES_EVENT = 'omi:publication-templates-changed';
 const MAX_TEMPLATE_BYTES = 24 * 1024 * 1024;
 const DATABASE = 'omi-publication-templates-v1';
 
-function base64(bytes: Uint8Array): string {
+export function templateAssetBase64(bytes: Uint8Array): string {
   let text = '';
   for (let offset = 0; offset < bytes.length; offset += 8192) text += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
   return btoa(text);
 }
-function bytes(value: string): Uint8Array { return Uint8Array.from(atob(value), (character) => character.charCodeAt(0)); }
+export function templateAssetBytes(value: string): Uint8Array { return Uint8Array.from(atob(value), (character) => character.charCodeAt(0)); }
+
+export function linkedTemplatePage(kind: PublicationMatter['pages'][number]['kind'], journal: boolean): string {
+  const title = kind === 'imprint-page' ? '[omi:imprint]' : kind === 'series-page' ? '[omi:series]'
+    : kind === 'front-cover' || kind === 'title-page' ? (journal ? '[omi:journal]' : '[omi:title]')
+    : kind === 'half-title' || kind === 'spine' ? '[omi:title]' : '';
+  const subtitle = journal && (kind === 'front-cover' || kind === 'title-page') ? '[omi:issue-identification]' : undefined;
+  return publicationMatterTemplate('title-page', { title, subtitle } as OmiManuscriptState);
+}
 
 export function builtinPublicationTemplates(): PublicationTemplate[] {
-  return (['volume', 'journal-issue'] as const).map((kind) => {
+  return (['omi-series-a5', 'omi-journal-150-240', OJS_ISSUE_TEMPLATE_ID, OMP_VOLUME_TEMPLATE_ID] as const).map((id) => {
     const style = clonePublicationStyleTemplate();
-    const volume = kind === 'volume';
-    const id = volume ? 'omi-series-a5' : 'omi-journal-150-240';
+    const omp = id === OMP_VOLUME_TEMPLATE_ID;
+    const volume = id === 'omi-series-a5' || omp;
+    const kind = volume ? 'volume' : 'journal-issue';
+    const ojs = id === OJS_ISSUE_TEMPLATE_ID;
     style.id = id; style.name = volume ? 'Book series — A5' : 'Journal — 150 × 240 mm';
+    if (ojs) {
+      style.name = 'OJS · Journal — 150 × 240 mm';
+      style.runningHeaders.even.right = '[omi:journal] [omi:volume]/[omi:number] ([omi:year])';
+    }
+    if (omp) {
+      style.name = 'OMP · Book series — A5';
+      style.runningHeaders.even.right = '{{articleTitle}}';
+    }
     style.description = 'Editable publication template for volumes or journal issues.';
     style.page.width = volume ? 148 : 150; style.page.height = volume ? 210 : 240;
     style.page.margins = { ...style.page.margins, top: 20, bottom: 20, inner: 20, outer: 15 };
@@ -36,13 +57,16 @@ export function builtinPublicationTemplates(): PublicationTemplate[] {
       if (page.kind === 'imprint-page') page.content = publicationTemplatePageToken('imprint');
       if (['title-page', 'front-cover'].includes(page.kind)) page.content = publicationTemplatePageToken('titlePage');
     }
+    if (ojs || omp) {
+      for (const page of matter.pages) page.content = linkedTemplatePage(page.kind, ojs);
+    }
     matter.publicationKind = kind;
-    matter.pages.forEach((page) => { page.enabled = ['half-title', 'title-page', 'imprint-page'].includes(page.kind); });
+    matter.pages.forEach((page) => { page.enabled = ['half-title', 'title-page', 'imprint-page'].includes(page.kind) || ((ojs || omp) && page.kind === 'front-cover'); });
     return { model: 'omi-publication-template', version: 1, id, name: style.name, association: '', kind, profile, defaults: {}, matter, assets: [] };
   });
 }
 
-export function isBuiltinPublicationTemplate(id: string): boolean { return ['omi-series-a5', 'omi-journal-150-240'].includes(id); }
+export function isBuiltinPublicationTemplate(id: string): boolean { return ['omi-series-a5', 'omi-journal-150-240', OJS_ISSUE_TEMPLATE_ID, OMP_VOLUME_TEMPLATE_ID].includes(id); }
 
 /** Validate every imported image, including its exact payload digest. */
 export async function validatePublicationTemplate(value: unknown): Promise<PublicationTemplate> {
@@ -81,7 +105,7 @@ export async function validatePublicationTemplate(value: unknown): Promise<Publi
       || !/^[a-f0-9]{64}$/.test(asset.checksum.value)
       || typeof item.base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(item.base64)) return fail();
     if ((totalBytes += item.base64.length) > MAX_TEMPLATE_BYTES) return fail();
-    const payload = bytes(item.base64);
+    const payload = templateAssetBytes(item.base64);
     if (!payload.length || payload.length !== asset.size || await sha256Hex(payload) !== asset.checksum.value) return fail();
     ids.add(asset.id);
   }
@@ -110,6 +134,10 @@ export async function capturePublicationTemplate(state: OmiManuscriptState, styl
     textDefaults: Object.fromEntries((['title', 'subtitle', 'motto'] as const).flatMap((key) => state[key] ? [[key, state[key]]] : [])),
     structureDefaults: { noteNumberingScope: structure.noteNumberingScope, referencesPlacement: structure.referencesPlacement, listsPlacement: structure.listsPlacement },
     matter, assets: [] };
+  if (importedOjsIssueFields(state) || readOmpVolumeOrigin(state)) {
+    if (template.textDefaults) delete template.textDefaults.title;
+    for (const key of ['doi', 'publicationYear', 'otherIdentifiers'] as const) delete template.defaults[key];
+  }
   const remap = new Map<string, string>();
   for (const assetId of new Set(templateMatterAssetIds(template))) {
     const sourceAsset = state.assets?.find((asset) => asset.id === assetId);
@@ -117,17 +145,17 @@ export async function capturePublicationTemplate(state: OmiManuscriptState, styl
     if (!sourceAsset || !payload) throw new Error('A template image is unavailable.');
     const metadata = await createAssetMetadata(payload, { mediaType: sourceAsset.mediaType, fileName: sourceAsset.fileName, role: 'figure' });
     remap.set(assetId, metadata.id);
-    template.assets.push({ metadata, base64: base64(payload) });
+    template.assets.push({ metadata, base64: templateAssetBase64(payload) });
   }
   for (const page of matter.pages) {
     if (page.image) page.image.assetId = remap.get(page.image.assetId)!;
     for (const frame of page.frames ?? []) if (frame.image) frame.image.assetId = remap.get(frame.image.assetId)!;
   }
-  return validatePublicationTemplate(template);
+  return validatePublicationTemplate(safeOjsIssueTemplate(state, template));
 }
 
 export async function hydratePublicationTemplateAssets(manuscriptId: string, template: PublicationTemplate): Promise<void> {
-  for (const item of template.assets) await putAssetPayload(manuscriptId, item.metadata.id, bytes(item.base64));
+  for (const item of template.assets) await putAssetPayload(manuscriptId, item.metadata.id, templateAssetBytes(item.base64));
 }
 
 export async function prepareTemplatedPublication(state: OmiManuscriptState, template: PublicationTemplate): Promise<OmiManuscriptState> {

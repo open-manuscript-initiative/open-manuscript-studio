@@ -1,8 +1,9 @@
+import { normalizeTitleMatter } from '../../model/frontMatter';
 import type { OmiManuscript } from '../../types/omi';
 import { createOmiStudyImportBatch } from '../../model/studyImport';
 import { commitManuscriptRevision, extractManuscriptState, type CreateChangeEventInput } from '../../model/versioning';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
-import { createJournalIssueFromOjsHandoff, fingerprintOjsArticle, OJS_ISSUE_ORIGIN, type OjsIssueHandoff } from './importOjsIssue';
+import { ojsIssueDocumentMetadata, createJournalIssueFromOjsHandoff, fingerprintOjsArticle, OJS_ISSUE_ORIGIN, type OjsIssueHandoff } from './importOjsIssue';
 import { createManuscriptFromOjsLaunch } from './importOjsLaunchLocalized';
 
 interface ArticleOrigin {
@@ -55,6 +56,14 @@ function canonical(value: unknown): string {
   }
   return JSON.stringify(value) ?? 'null';
 }
+function refreshedContext(previous: Origin['context'], incoming: OjsIssueHandoff['context']) {
+  const context = { ...incoming };
+  // Older plugins omit the optional masthead when refreshing ordinary issue fields.
+  if (!Object.hasOwn(context, 'publicationMatter') && Object.hasOwn(previous, 'publicationMatter')) {
+    context.publicationMatter = previous.publicationMatter;
+  }
+  return context;
+}
 export function compareOjsIssue(document: OmiManuscript, launch: OjsIssueHandoff): OjsIssueReview {
   if (!isSameOjsIssue(document, launch)) throw new Error('The selected document is not the same OJS issue.');
   if (launch.protocol !== 'omi-integration/1' || launch.profile !== 'omi-integration/1/ojs' ||
@@ -90,7 +99,7 @@ export function compareOjsIssue(document: OmiManuscript, launch: OjsIssueHandoff
     }
   }
   for (const [id, previous] of old) if (!seen.has(id)) items.push({ id, title: label(previous.article.submission, id), status: 'removed' });
-  return { items, issueMetadataChanged: canonical(origin.issue) !== canonical(launch.issue) || canonical(origin.context) !== canonical(launch.context) };
+  return { items, issueMetadataChanged: canonical(origin.issue) !== canonical(launch.issue) || canonical(origin.context) !== canonical(refreshedContext(origin.context, launch.context)) };
 }
 
 /** Explicit additive update only: no existing text, ordering, layout or identity is replaced. */
@@ -145,14 +154,29 @@ export function appendNewOjsStudies(document: OmiManuscript, launch: OjsIssueHan
 export function refreshOjsPublicationMatter(document: OmiManuscript, launch: OjsIssueHandoff): OmiManuscript {
   if (!isSameOjsIssue(document, launch) || launch.issue.published !== false) throw new Error('Invalid OJS issue metadata refresh.');
   const origin = originOf(document)!;
-  const incoming = launch.context.publicationMatter;
-  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new Error('OJS plugin does not provide publication matter metadata.');
-  if (canonical(origin.context.publicationMatter) === canonical(incoming)) return document;
+  const context = refreshedContext(origin.context, launch.context);
+  if (canonical(origin.context) === canonical(context) && canonical(origin.issue) === canonical(launch.issue)) return document;
+
   const state = extractManuscriptState(document);
-  const nextOrigin = { ...origin, context: { ...origin.context, publicationMatter: structuredClone(incoming) } };
+  const old = ojsIssueDocumentMetadata(origin.context, origin.issue, state.locale, launch.installation.displayName);
+  const next = ojsIssueDocumentMetadata(context, launch.issue, state.locale, launch.installation.displayName);
+  const titleMatter = { ...state.titleMatter };
+  for (const key of Object.keys(next.titleMatter) as (keyof typeof next.titleMatter)[]) {
+    if (!titleMatter[key] || titleMatter[key] === old.titleMatter[key]) titleMatter[key] = next.titleMatter[key];
+  }
+  state.titleMatter = normalizeTitleMatter(titleMatter);
+  if (state.title === old.title) state.title = next.title;
+  const nextOrigin = { ...origin, context: structuredClone(context), issue: structuredClone(launch.issue) };
   state.extensions = { ...state.extensions, [OJS_ISSUE_ORIGIN]: nextOrigin };
+  const events: CreateChangeEventInput[] = [
+    { operation: 'manuscript.snapshot.create', targetId: document.id, path: '/extensions/' + OJS_ISSUE_ORIGIN, previousValue: origin, nextValue: nextOrigin },
+  ];
+  for (const key of ['title', 'titleMatter'] as const) {
+    if (canonical(document[key]) !== canonical(state[key])) events.push({
+      operation: 'manuscript.snapshot.create', targetId: document.id, path: '/' + key, previousValue: document[key], nextValue: state[key],
+    });
+  }
   return ensureManuscriptRevisionStateDigests(commitManuscriptRevision(document, state, {
-    summary: 'Refreshed OJS publication matter metadata', timestamp: new Date().toISOString(),
-    events: [{ operation: 'manuscript.snapshot.create', targetId: document.id, path: '/extensions/' + OJS_ISSUE_ORIGIN, previousValue: origin, nextValue: nextOrigin }],
+    summary: 'Refreshed OJS issue and publication matter metadata', timestamp: new Date().toISOString(), events,
   }));
 }

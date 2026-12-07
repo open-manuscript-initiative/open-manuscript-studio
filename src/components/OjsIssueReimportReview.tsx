@@ -18,9 +18,9 @@ export function OjsIssueReimportReview({ review, locale, onAdd, onKeep, onRefres
       <h1>{labels.title}</h1>
       <p>{labels.help}</p>
       {review.issueMetadataChanged ? <p role="status">{labels.metadata}</p> : null}
+      {onRefreshMatter ? <button type="button" onClick={onRefreshMatter}>{translateCatalog(locale, "/interface/nativeEditorialWorkflow/refresh")}</button> : null}
       <ul>{review.items.map(item => <li key={item.id}><strong>{labels[item.status]}</strong>: {item.title}</li>)}</ul>
       <button type="button" disabled={!additions} onClick={onAdd}>{labels.add} ({additions})</button>
-      {onRefreshMatter ? <button type="button" onClick={onRefreshMatter}>{translateCatalog(locale, "/interface/uiLabels/ojsIssueReimportReview.refresh-imprint-and-editorial-board-bfe7f30")}</button> : null}
       <button type="button" onClick={onKeep}>{labels.keep}</button>
     </section>
   </main>;

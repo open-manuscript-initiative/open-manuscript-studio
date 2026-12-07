@@ -138,6 +138,8 @@ Open Publishing → Publication editor → Covers and title pages. Select a page
 | `[omi:address]` | Mailing address / publication place |
 | `[omi:contact]` | Contact name |
 | `[omi:title]` | Publication title |
+| `[omi:issue-title]` | Localized OJS issue title |
+| `[omi:issue-identification]` | OJS issue designation, falling back to volume, number and year |
 | `[omi:volume]` | Volume |
 | `[omi:number]` | Issue number |
 | `[omi:year]` | Year |
@@ -148,7 +150,11 @@ Open Publishing → Publication editor → Covers and title pages. Select a page
 
 Save the layout as a publication template; the tokens are retained and resolve against the current publication in preview and HTML/PDF output, not against the previous issue.
 
-For an existing OJS issue, reopen it from OJS and choose Refresh imprint and editorial board. This updates the imported snapshot without replacing the article text or layout. Native OJS masthead data requires the compatible connector; custom masthead plugins may need an adapter.
+Open the manuscript editor’s workspace switcher, choose **Publication editor**, then **Publication templates**. An OJS issue offers a journal-specific match or the shared OJS layout. An OMP book offers a matching series template or the shared OMP layout. Choose **Edit** to change the cover sheet, spine, title pages, frames, trim size or running headers. **Preview metadata fields** displays the open publication’s values. **Save as new template** keeps a separate reusable layout. **Apply template** applies it to the publication.
+
+For example, the OJS cover can use `[omi:journal]` and `[omi:issue-identification]`. An OMP series page can use `[omi:series]`, `[omi:series-number]` and `[omi:press]`. The imprint in both layouts uses `[omi:imprint]` and includes the identifiers available for the current publication.
+
+To take over a later OJS metadata change, reopen the same issue from OJS and choose **Refresh** in the issue review. The editor keeps the existing articles and layout. The editorial board is available when the OJS connector supplies the public masthead.
 
 Missing or unknown fields remain visible as tokens and produce export diagnostics. Check the final PDF, especially frame overflow. Contents lists authors and titles, not page numbers. IDML, DOCX and ODT shortcode expansion is not established.
 
