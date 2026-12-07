@@ -68,7 +68,7 @@ import type { ProofingSelection } from '../model/proofing';
 import type { OmiBibliographicRecord, OmiBlock, OmiSection } from '../types/omi';
 import { buildSectionNumberMap } from '../model/sectionNumbering';
 import {
-  loadPublicationPublisherIdentity,
+  loadPublicationPublisherIdentity, publicationIssueIdentity, publicationFallbackYear,
   buildPublicationTextRoleCss,
   publicationAuthorFontOverrideCss,
   publicationNoteCitationRules,
@@ -251,7 +251,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     ?? EMPTY_PUBLICATION_CORRECTIONS;
   const setTitle = useStudioStore((state) => state.setTitle);
   const setAbstract = useStudioStore((state) => state.setAbstract);
-  const publisherIdentity = loadPublicationPublisherIdentity();
+  const publisherIdentity = publicationIssueIdentity(manuscript, loadPublicationPublisherIdentity());
   const stageRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const noteMeasureRef = useRef<HTMLDivElement>(null);
@@ -1294,7 +1294,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     journalTitle: publisherIdentity.journalTitle || style.name,
     volume: publisherIdentity.issue.volume,
     issue: publisherIdentity.issue.number,
-    year: publisherIdentity.issue.year || manuscript.updatedAt.slice(0, 4),
+    year: publisherIdentity.issue.year || publicationFallbackYear(manuscript),
   };
   const publicationStyleVariables = {
     fontFamily: `${style.fonts.body.family}, ${style.fonts.body.fallback}`,

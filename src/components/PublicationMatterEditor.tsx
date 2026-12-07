@@ -6,23 +6,23 @@ import { formatPublicationMeasurement } from '../model/publicationMeasurementUni
 import { publicationInsidePageCount, publicationSpineWidth } from '../model/publicationSpine';
 import { PublicationSpineControls } from './PublicationSpineControls';
 import { getPublicationSpineCopy } from '../i18n/publicationSpine';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { PublicationMatterFrameEditor } from './PublicationMatterFrameEditor';
-import { useStudioStore } from '../app/useStudioStore';
-import { importPublicationMatterImage, stagePublicationMatter } from '../app/publicationMatterActions';
+import { usePublicationMatterEditing } from './publicationMatterEditing';
 import { createPublicationMatter, getPublicationMatter, publicationMatterTemplate, type PublicationMatterPage, type PublicationMatterPageKind } from '../model/publicationMatter';
 import { getPublicationMatterCopy } from '../i18n/publicationMatter';
 import { getPublicationShortcodeHelp } from '../i18n/helpPublicationShortcodes';
 import { useTranslation } from '../i18n';
-import { getAssetPayload } from '../services/assetRepository';
 import { loadPublicationStyle } from '../services/publicationStyleExport';
 import './PublicationMatterEditor.css';
 
 export function PublicationMatterEditor({ widthMm, heightMm, bodyPageCount, readOnly = false }: { widthMm?: number; heightMm?: number; bodyPageCount?: number; readOnly?: boolean }) {
+  const panelId = useId();
   const { locale } = useTranslation();
   const copy = getPublicationMatterCopy(locale);
   const shortcodeHelp = getPublicationShortcodeHelp(locale).topic;
-  const manuscript = useStudioStore((state) => state.manuscript);
+  const editing = usePublicationMatterEditing();
+  const { manuscript, stage: stagePublicationMatter, read: getAssetPayload } = editing;
   const [defaultStyle] = useState(() => loadPublicationStyle(manuscript));
   const [unit] = usePublicationMeasurementUnit();
   const model = getPublicationMatter(manuscript) ?? createPublicationMatter(manuscript);
@@ -49,7 +49,7 @@ export function PublicationMatterEditor({ widthMm, heightMm, bodyPageCount, read
       setImageUrl(url);
     }).catch(() => setImageUrl(''));
     return () => { disposed = true; if (url) URL.revokeObjectURL(url); };
-  }, [asset, manuscript.id]);
+  }, [asset, manuscript.id, getAssetPayload]);
 
   function update(patch: Partial<PublicationMatterPage>) {
     if (readOnly) return;
@@ -64,8 +64,8 @@ export function PublicationMatterEditor({ widthMm, heightMm, bodyPageCount, read
     const kind = selected;
     setBusy(true); setError('');
     try {
-      const uploaded = await importPublicationMatterImage(file, manuscriptId);
-      const latest = useStudioStore.getState().manuscript;
+      const uploaded = await editing.upload(file, manuscriptId);
+      const latest = editing.current();
       if (latest.id !== manuscriptId) return;
       const current = getPublicationMatter(latest) ?? createPublicationMatter(latest);
       const currentPage = isPublicationCoverSheet(kind) ? getPublicationCoverSheet(current, kind, trimWidth, trimHeight) : current.pages.find((item) => item.kind === kind) ?? createPublicationMatter(latest).pages.find((item) => item.kind === kind)!;
@@ -78,7 +78,7 @@ export function PublicationMatterEditor({ widthMm, heightMm, bodyPageCount, read
 
   const settings = <>
     <div className="omi-publication-matter-settings">
-      <label>{copy.kind}<select aria-label={copy.kind} disabled={readOnly} value={model.publicationKind}
+      <label>{copy.kind}<select aria-label={copy.kind} disabled={readOnly || !!editing.pageContent} value={model.publicationKind}
         onChange={(event) => stagePublicationMatter({ ...model, publicationKind: event.target.value as 'volume' | 'journal-issue' })}>
         <option value="volume">{copy.volume}</option><option value="journal-issue">{copy.journal}</option>
       </select></label>
@@ -89,9 +89,9 @@ export function PublicationMatterEditor({ widthMm, heightMm, bodyPageCount, read
       if (isPublicationCoverSheet(selected)) {
         if ((page.frames?.length ?? 0) >= 512) return;
         const frame = createCoverSheetFrame('text', area, selected, trimWidth, trimHeight, spineWidth);
-        frame.content = publicationMatterTemplate(area, manuscript);
+        frame.content = editing.pageContent?.(area) ?? publicationMatterTemplate(area, manuscript);
         update({ frames: [...(page.frames ?? []), frame] });
-      } else update({ content: publicationMatterTemplate(selected, manuscript) });
+      } else update({ content: editing.pageContent?.(selected) ?? publicationMatterTemplate(selected, manuscript) });
     }}>{copy.template}</button> : null}
     {sheet ? <>
       <p className="omi-cover-sheet-dimensions">{copy.sheetSize}: {formatPublicationMeasurement(paperWidth, unit)} × {formatPublicationMeasurement(trimHeight, unit)} {unit}</p>
@@ -136,9 +136,9 @@ export function PublicationMatterEditor({ widthMm, heightMm, bodyPageCount, read
   return <section className="omi-publication-matter-editor" aria-label={copy.title}>
     <div className="omi-publication-matter-tabs" role="tablist" aria-label={copy.title}>
       {(['cover-outside', 'cover-inside', 'half-title', 'series-page', 'title-page', 'imprint-page'] as const).map((kind) => <button type="button" role="tab" key={kind}
-        aria-selected={selected === kind} aria-controls="omi-publication-matter-selected" onClick={() => { setSelected(kind); setArea(kind === 'cover-outside' ? 'front-cover' : kind === 'cover-inside' ? 'inside-front-cover' : kind); }}>{copy.pages[kind]}</button>)}
+        aria-selected={selected === kind} aria-controls={panelId} onClick={() => { setSelected(kind); setArea(kind === 'cover-outside' ? 'front-cover' : kind === 'cover-inside' ? 'inside-front-cover' : kind); }}>{copy.pages[kind]}</button>)}
     </div>
-    <div id="omi-publication-matter-selected" className="omi-publication-matter-selected" role="tabpanel">
+    <div id={panelId} className="omi-publication-matter-selected" role="tabpanel">
       <PublicationMatterFrameEditor key={`${manuscript.id}:${selected}`} page={page} widthMm={paperWidth} heightMm={trimHeight} trimWidthMm={trimWidth}
         createFrame={isPublicationCoverSheet(selected) ? (kind) => createCoverSheetFrame(kind, area, selected, trimWidth, trimHeight, spineWidth) : undefined}
         guides={sheet ? <div className="omi-cover-sheet-guides" aria-hidden="true">

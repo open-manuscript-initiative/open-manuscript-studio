@@ -191,3 +191,26 @@ test('chapter export refuses a reused book DOI rather than misidentifying a chap
   const target = requireCompleteOmpChapterMapping(source)[0]!;
   assert.throws(() => projectIssueStudyForExport(source, target.rootSectionId, { scope: 'omp-chapter' }), /DOI/);
 });
+
+test('the common OMP template renders current book identifiers and keeps series fields reusable', async () => {
+  const { builtinPublicationTemplates, OMP_VOLUME_TEMPLATE_ID, prepareTemplatedPublication, capturePublicationTemplate } = await import('../src/services/publicationTemplates.ts');
+  const { resolvePublicationMatterText } = await import('../src/model/publicationShortcodes.ts');
+  const input = fixture();
+  input.publicationMatter = { pressName: { hu: 'Próbakiadó' }, series: { title: { hu: 'Sorozat' }, position: 5 } };
+  const book = createVolumeFromOmpHandoff(input, 'hu');
+  const standard = builtinPublicationTemplates().find(item => item.id === OMP_VOLUME_TEMPLATE_ID)!;
+  const applied = await prepareTemplatedPublication(book, standard);
+  const titlePage = getPublicationMatter(applied)!.pages.find(page => page.kind === 'title-page')!;
+  assert.match(resolvePublicationMatterText(titlePage.content, applied).content, /Kötet/);
+  const seriesPage = getPublicationMatter(applied)!.pages.find(page => page.kind === 'series-page')!;
+  assert.match(resolvePublicationMatterText(seriesPage.content, applied).content, /Sorozat/);
+  const saved = await capturePublicationTemplate(applied, standard.profile.publicationStyle!, 'Saját sorozat', 'Sorozat');
+  assert.equal(saved.defaults.doi, undefined);
+  assert.equal(saved.textDefaults?.title, undefined);
+  const next = fixture();
+  next.volume = { ...next.volume, title: { hu: 'Új kötet' } };
+  next.doi = '10.1234/next';
+  const nextBook = await prepareTemplatedPublication(createVolumeFromOmpHandoff(next, 'hu'), saved);
+  const imprint = getPublicationMatter(nextBook)!.pages.find(page => page.kind === 'imprint-page')!;
+  assert.match(resolvePublicationMatterText(imprint.content, nextBook).content, /10.1234\/next/);
+});

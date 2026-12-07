@@ -4,7 +4,7 @@ import { collectPublicationContributors } from './publicationRendering';
 import { partitionManuscriptStudies } from './sectionStructure';
 import { getDocumentStructureProfile } from './documentProfile';
 
-export const PUBLICATION_SHORTCODES = ['imprint', 'editorial-board', 'authors', 'contents', 'journal', 'publisher', 'address', 'contact', 'title', 'volume', 'number', 'year', 'issn', 'eissn', 'isbn', 'doi', 'electronic-isbn', 'series', 'series-number', 'press'] as const;
+export const PUBLICATION_SHORTCODES = ['imprint', 'editorial-board', 'authors', 'contents', 'journal', 'publisher', 'address', 'contact', 'title', 'volume', 'number', 'year', 'issn', 'eissn', 'isbn', 'doi', 'electronic-isbn', 'series', 'series-number', 'press', 'issue-title', 'issue-identification'] as const;
 type Code = typeof PUBLICATION_SHORTCODES[number];
 type Data = Record<string, unknown>;
 function record(value: unknown): Data {
@@ -79,15 +79,16 @@ export function publicationShortcodeValues(state: OmiManuscriptState, requestedL
     const names = authorsFor(study.rootSectionId).map(person => person.displayName).join(', ');
     return [names, title].filter(Boolean).join(' — ');
   }).join('\n');
-  const issn = meta?.issn || text(issue.printIssn), eissn = meta?.eissn || text(issue.onlineIssn);
-  const doi = meta?.doi || text(issue.doi), isbn = meta?.isbn || '', electronicIsbn = meta?.electronicIsbn || '';
+  const issn = text(issue.printIssn) || meta?.issn || '', eissn = text(issue.onlineIssn) || meta?.eissn || '';
+  const doi = text(issue.doi) || meta?.doi || '', isbn = meta?.isbn || '', electronicIsbn = meta?.electronicIsbn || '';
   return {
     imprint: [local(meta?.colophon) || [publisher, address, contact].filter(Boolean).join('\n'), local(meta?.copyrightStatement), issn && 'ISSN ' + issn, eissn && 'eISSN ' + eissn, isbn && 'ISBN ' + isbn, electronicIsbn && 'eISBN ' + electronicIsbn, doi && 'DOI ' + doi].filter(Boolean).join('\n'),
     'editorial-board': boardIncomplete ? '' : board, authors, contents: contentsIncomplete ? '' : contents, journal, publisher, address, contact,
     title: strict && !sameLanguage ? text(record(ompOrigin.volume).title) || text(issue.title) || [journal, text(issue.identification)].filter(Boolean).join(' — ') : state.title, volume: text(issue.volume), number: text(issue.number),
-    year: meta?.publicationYear || text(issue.year), issn, eissn, isbn, doi,
+    year: text(issue.year) || meta?.publicationYear || '', issn, eissn, isbn, doi,
     'electronic-isbn': electronicIsbn, series: text(ompSeries.title) || local(meta?.seriesTitle),
     'series-number': text(ompSeries.position), press: text(ompMatter.pressName),
+    'issue-title': text(issue.title), 'issue-identification': text(issue.identification) || [text(issue.volume), text(issue.number), text(issue.year)].filter(Boolean).join(' / ') || text(issue.title),
   };
 }
 interface RichNode { type?: string; text?: string; content?: RichNode[]; [key: string]: unknown }

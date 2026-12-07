@@ -710,7 +710,7 @@ function StudioApplication() {
     const { review, launch, manuscriptId } = externalImportState;
     return <OjsIssueReimportReview review={review} locale={locale}
       onKeep={() => setExternalImportState({ status: 'idle' })}
-      onRefreshMatter={launch.context.publicationMatter ? () => {
+      onRefreshMatter={review.issueMetadataChanged ? () => {
         try {
           const current = useStudioStore.getState();
           if (!current.hasOpenDocument || current.manuscript.id !== manuscriptId) throw new Error('The active issue changed. Launch it again from OJS.');

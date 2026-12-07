@@ -1,9 +1,8 @@
 import { translateCatalog } from '../i18n/translate';
 import { PublicationPointInput } from './PublicationPointInput';
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { getPublicationCoverSheet, isPublicationCoverSheet } from '../model/publicationCoverSheet';
-import { useStudioStore } from '../app/useStudioStore';
-import { importPublicationMatterImage, stagePublicationMatter } from '../app/publicationMatterActions';
+import { PublicationMatterEditingContext, usePublicationMatterEditing } from './publicationMatterEditing';
 import { useTranslation } from '../i18n';
 import { getPublicationMatterCopy } from '../i18n/publicationMatter';
 import { getPublicationFramesCopy } from '../i18n/publicationFrames';
@@ -26,7 +25,8 @@ export function PublicationMatterFrameEditor({ page, widthMm, heightMm, imageUrl
   const { locale } = useTranslation();
   const pageCopy = getPublicationMatterCopy(locale);
   const copy = getPublicationFramesCopy(locale), labels = getPublicationMatterFramesCopy(locale);
-  const manuscript = useStudioStore((state) => state.manuscript);
+  const editing = usePublicationMatterEditing();
+  const { manuscript, stage: stagePublicationMatter } = editing;
   const [showResolved, setShowResolved] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const [editImage, setEditImage] = useState(false);
@@ -102,8 +102,8 @@ export function PublicationMatterFrameEditor({ page, widthMm, heightMm, imageUrl
     setBusy(true); setError('');
     try {
       const ratio = await imageAspect(file);
-      const asset = await importPublicationMatterImage(file, manuscriptId);
-      const latest = useStudioStore.getState().manuscript;
+      const asset = await editing.upload(file, manuscriptId);
+      const latest = editing.current();
       if (latest.id !== manuscriptId) return;
       const model = getPublicationMatter(latest) ?? createPublicationMatter(latest);
       const currentPage = isPublicationCoverSheet(pageKind) ? getPublicationCoverSheet(model, pageKind, trimWidthMm!, heightMm) : model.pages.find((item) => item.kind === pageKind);
@@ -213,14 +213,14 @@ export function PublicationMatterFrameEditor({ page, widthMm, heightMm, imageUrl
       <div ref={stage} className="omi-matter-canvas-stage" tabIndex={0} role="region" aria-label={labels.title}>
         <div ref={paper} lang={manuscript.locale} className={`omi-publication-matter-paper${sheet ? ' omi-cover-sheet-paper' : ''}`} data-cover-sheet={sheet ? page.kind : undefined} style={previewStyle}>
           {imageUrl ? <img src={imageUrl} alt={page.image?.alt ?? ''} style={{ objectFit: page.image?.fit }} /> : null}
-          <div className="omi-matter-base-text">{!selected && !readOnly && !showResolved ? <MatterRichText key="base" content={page.content} onChange={(content) => onChange({ content })} readOnly={readOnly} toolbarHost={toolbarHost} /> : <MatterPreview content={resolvePublicationMatterText(page.content, manuscript).content} />}</div>
+          <div className="omi-matter-base-text">{!selected && !readOnly && !showResolved ? <MatterRichText key="base" content={page.content} onChange={(content) => onChange({ content })} readOnly={readOnly} toolbarHost={toolbarHost} /> : <MatterPreview content={editing.preview?.(page.content) ?? resolvePublicationMatterText(page.content, manuscript).content} />}</div>
           {frames.map((frame, index) => <Fragment key={frame.id}><div className={`omi-matter-frame${selected?.id === frame.id ? ' is-selected' : ''}`} data-matter-frame-id={frame.id} data-frame-kind={frame.kind}
             style={{ ...matterFrameBoxStyle(frame, widthMm, heightMm), zIndex: index + 2 }} tabIndex={readOnly ? undefined : 0} aria-label={frame.name || `${copy.frame} ${index + 1}`}
             onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); choose(frame.id); } }}
             onPointerDown={(event) => { event.stopPropagation(); if (selected?.id !== frame.id) choose(frame.id); }}>
             <div className="omi-matter-frame-outline" dangerouslySetInnerHTML={{ __html: frameShapeSvg(frame, { ...frame.style, strokeWidthMm: 0 }) }} />
             <div lang={frame.style.language || manuscript.locale} className={`omi-matter-frame-content${frame.kind === 'text' ? ' omi-matter-frame-text' : ''}`} style={{ clipPath: frameClipPath(frame), ...(frame.kind === 'text' ? { display: 'flex', flexDirection: 'column', justifyContent: { top: 'flex-start', center: 'center', bottom: 'flex-end' }[frame.vertical ?? 'top'], padding: `${frame.style.paddingMm * scale}mm`, fontFamily: frame.style.fontFamily, fontSize: `${frame.style.fontSizePt * scale}pt`, lineHeight: `${frame.style.lineHeightPt * scale}pt`, color: frame.style.color, fontWeight: frame.style.fontWeight, fontStyle: frame.style.fontStyle, textAlign: frame.style.alignment, hyphens: frame.style.hyphenation === false ? 'none' : 'auto' } : {}) }}>
-              {frame.kind === 'text' ? selected?.id === frame.id && !readOnly && !showResolved ? <MatterRichText label={labels.frameText} content={frame.content!} onChange={(content) => patchFrame(frame.id, { content })} readOnly={readOnly} toolbarHost={toolbarHost} /> : <MatterPreview content={resolvePublicationMatterText(frame.content!, manuscript, frame.style.language || undefined).content} />
+              {frame.kind === 'text' ? selected?.id === frame.id && !readOnly && !showResolved ? <MatterRichText label={labels.frameText} content={frame.content!} onChange={(content) => patchFrame(frame.id, { content })} readOnly={readOnly} toolbarHost={toolbarHost} /> : <MatterPreview content={editing.preview?.(frame.content!, frame.style.language || undefined) ?? resolvePublicationMatterText(frame.content!, manuscript, frame.style.language || undefined).content} />
                 : frame.image ? <div className="omi-matter-frame-image" style={matterImageStyle(frame)} {...pointer} onPointerDown={(event) => { if (selected?.id === frame.id && editImage) start(event, frame, 'image-move'); }}><MatterAssetImage manuscriptId={manuscript.id} assetId={frame.image.assetId} alt={frame.image.alt} fit={frame.image.fit} />{selected?.id === frame.id && editImage && !readOnly ? <button type="button" className="omi-matter-frame-resize" aria-label={copy.resizeGraphic} {...pointer} onPointerDown={(event) => start(event, frame, 'image-resize')}>↘</button> : null}</div> : <span>{labels.emptyImage}</span>}
             </div>
             {frame.style.strokeWidthMm > 0 ? <div className="omi-matter-frame-outline" dangerouslySetInnerHTML={{ __html: frameShapeSvg(frame, { ...frame.style, fill: 'none' }) }} /> : null}
@@ -239,12 +239,13 @@ export function PublicationMatterFrameEditor({ page, widthMm, heightMm, imageUrl
 }
 function MatterPreview({ content }: { content: string }) { const html = useMemo(() => matterPreviewHtml(content), [content]); return <div className="omi-matter-rich-preview" dangerouslySetInnerHTML={{ __html: html }} />; }
 function MatterAssetImage({ manuscriptId, assetId, alt, fit }: { manuscriptId: string; assetId: string; alt: string; fit?: 'contain' | 'cover' }) {
+  const read = useContext(PublicationMatterEditingContext)?.read ?? getAssetPayload;
   const [url, setUrl] = useState('');
   useEffect(() => {
     let disposed = false, objectUrl = ''; setUrl('');
-    void getAssetPayload(manuscriptId, assetId).then((bytes) => { if (!bytes || disposed) return; objectUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)])); setUrl(objectUrl); }).catch(() => setUrl(''));
+    void read(manuscriptId, assetId).then((bytes) => { if (!bytes || disposed) return; objectUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)])); setUrl(objectUrl); }).catch(() => setUrl(''));
     return () => { disposed = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [manuscriptId, assetId]);
+  }, [manuscriptId, assetId, read]);
   return url ? <img src={url} alt={alt} draggable={false} style={{ objectFit: fit ?? 'fill' }} /> : null;
 }
 async function imageAspect(file: File): Promise<number> {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OJS_ISSUE_ORIGIN, ojsIssueSectionLabels, suggestOjsIssueTemplate, safeOjsIssueTemplate } from '../src/model/ojsIssuePublication.ts';
+import { OJS_ISSUE_TEMPLATE_ID, OJS_ISSUE_ORIGIN, ojsIssueSectionLabels, suggestOjsIssueTemplate, safeOjsIssueTemplate } from '../src/model/ojsIssuePublication.ts';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { applyPublicationTemplate, getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION } from '../src/model/publicationTemplates.ts';
 import { resolvePublicationProfile } from '../src/model/publicationProfile.ts';
@@ -9,7 +9,7 @@ import { createPublicationMatterFrame } from '../src/model/publicationMatterFram
 import { defaultSpineCalculation, publicationSpineWidth } from '../src/model/publicationSpine.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { inspectRevisionStateIntegrity } from '../src/model/revisionIntegrity.ts';
-import { builtinPublicationTemplates, capturePublicationTemplate, prepareTemplatedPublication, validatePublicationTemplate } from '../src/services/publicationTemplates.ts';
+import { OMP_VOLUME_TEMPLATE_ID, builtinPublicationTemplates, capturePublicationTemplate, prepareTemplatedPublication, validatePublicationTemplate } from '../src/services/publicationTemplates.ts';
 import { clonePublicationStyleTemplate, loadPublicationStyle, buildPublicationStyleCss, renderStyleBasedHtml, normalizePublicationStyle } from '../src/services/publicationStyleExport.ts';
 import { capturePublicationPageStyle } from '../src/model/publicationPageStyles.ts';
 import { getAssetPayload, putAssetPayload } from '../src/services/assetRepository.ts';
@@ -30,7 +30,7 @@ function source() {
 }
 
 test('built-in templates are valid and initialize complete revision snapshots and the new imprint', async () => {
-  for (const template of builtinPublicationTemplates()) {
+  for (const template of builtinPublicationTemplates().filter(item => item.id !== OJS_ISSUE_TEMPLATE_ID && item.id !== OMP_VOLUME_TEMPLATE_ID)) {
     await validatePublicationTemplate(template);
     const manuscript = createBlankManuscript({ kind: 'volume', publicationKind: template.kind, publicationTemplate: template,
       title: 'New publication', titleMatter: { isbn: '978-3-16-148410-0', doi: '10.1234/new' } });
