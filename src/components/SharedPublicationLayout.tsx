@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { requestStudioApi } from '../services/authApi';
 import type {
   PublicationLayoutCommand,
@@ -195,7 +195,7 @@ export function SharedPublicationLayout({
     setSnapshot(data);
     setMissing(false);
   };
-  function failed(error: unknown) {
+  const failed = useCallback((error: unknown) => {
     const status = (error as { status?: number })?.status;
     if (status === 403 || status === 401 || status === 404) {
       current.current = null;
@@ -205,7 +205,7 @@ export function SharedPublicationLayout({
     }
     setMessage((error as {code?: string})?.code === 'PUBLICATION_SOURCE_CHANGED'
       ? t.checkpoint : error instanceof Error ? error.message : String(error));
-  }
+  }, [t.checkpoint]);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -235,7 +235,7 @@ export function SharedPublicationLayout({
       session.current = null;
       current.current = null;
     };
-  }, [open, url]);
+  }, [open, url, failed]);
   const objects = snapshot
     ? [
         ...(snapshot.layout.frames?.frames ?? [])
