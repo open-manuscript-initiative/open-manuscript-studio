@@ -110,6 +110,7 @@ export function AuthOrcidLookupField({
         <input
           id={`${listboxId}-input`}
           name="orcid"
+          dir="ltr"
           type="text"
           role="combobox"
           autoComplete="off"

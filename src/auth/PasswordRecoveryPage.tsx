@@ -135,6 +135,7 @@ export function PasswordRecoveryPage({
                   <input
                     id="password-reset-email"
                     type="email"
+                    dir="ltr"
                     autoComplete="email"
                     value={email}
                     required

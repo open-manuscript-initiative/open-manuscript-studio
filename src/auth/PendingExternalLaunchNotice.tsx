@@ -25,11 +25,17 @@ export function PendingExternalLaunchNotice({
 
 function getCopy(locale: string, platform: PendingExternalLaunchPlatform) {
   if (platform === 'ojs-issue') {
+    if (locale === 'he') return { title: 'גיליון OJS ממתין לייבוא', description: 'יש להיכנס לחשבון כדי לייבא את הגיליון המתוכנן במלואו.' };
     if (locale === 'hu') return { title: 'OJS-lapszám megnyitása folyamatban', description: 'Jelentkezzen be a teljes tervezett folyóiratszám importálásához.' };
     if (locale === 'de') return { title: 'OJS-Ausgabe wartet auf den Import', description: 'Melden Sie sich an, um die gesamte geplante Zeitschriftenausgabe zu importieren.' };
     return { title: 'OJS issue waiting to import', description: 'Sign in to import the complete planned journal issue.' };
   }
   const source = platform === 'ojs' ? 'OJS' : 'OMP';
+
+  if (locale === 'he') return {
+    title: `כתב יד מ־${source} ממתין לפתיחה`,
+    description: `כדי לפתוח את כתב היד שנבחר ב־${source}, יש להיכנס לחשבון. הסטודיו יפתח את כתב היד לאחר הכניסה.`,
+  };
 
   if (locale === 'hu') {
     return {

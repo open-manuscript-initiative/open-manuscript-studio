@@ -1,0 +1,33 @@
+import { expect, test } from '@playwright/test';
+import { installMockStudioApi } from './support/mockStudioApi';
+
+test('Hebrew account pages keep translated forms and left-to-right identifiers across navigation and reload', async ({ page }) => {
+  await installMockStudioApi(page);
+  await page.goto('/');
+  const languages = page.locator('.auth-language-switcher select');
+  await languages.selectOption('he');
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'ברוכים הבאים ל־OMI Studio' })).toBeVisible();
+  await expect(page.getByLabel('כתובת דוא״ל', { exact: true })).toHaveCSS('direction', 'ltr');
+  await page.getByRole('button', { name: 'שכחת את הסיסמה?' }).click();
+  await expect(page.getByRole('heading', { name: 'שכחת את הסיסמה?' })).toBeVisible();
+  await page.getByRole('button', { name: 'חזרה לכניסה' }).click();
+  await page.reload();
+  await expect(html).toHaveAttribute('lang', 'he');
+  await page.getByRole('button', { name: 'הרשמה', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'יצירת חשבון' })).toBeVisible();
+  await expect(page.getByLabel('שם מלא', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('אימות סיסמה', { exact: true })).toBeVisible();
+  await expect(page.locator('input[name="orcid"]')).toHaveCSS('direction', 'ltr');
+  await expect(page.locator('.privacy-notice summary')).toHaveText('פרטיות ומידע אישי');
+  await page.getByLabel('שם מלא', { exact: true }).fill('שם לבדיקה');
+  await page.getByLabel('כתובת דוא״ל', { exact: true }).fill('reader@example.test');
+  await page.locator('#register-password').fill('Example123');
+  await page.locator('#register-password-confirmation').fill('Different123');
+  await page.getByRole('button', { name: 'יצירת חשבון', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('הסיסמאות אינן תואמות.');
+  await languages.selectOption('en');
+  await expect(html).toHaveAttribute('dir', 'ltr');
+  await expect(page.getByRole('heading', { name: 'Create account' })).toBeVisible();
+});
