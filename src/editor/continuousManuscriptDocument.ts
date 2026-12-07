@@ -221,12 +221,16 @@ export function projectContinuousManuscriptDocument(
       continue;
     }
 
-    const sourceSection=typeof attrs.omiSectionId==='string'?previousSectionsById.get(attrs.omiSectionId):undefined;
-    const retainedPhysicalBoundary=Boolean(currentSection&&sourceSection&&!sourceSection.title.trim()&&!usedSectionIds.has(sourceSection.id)&&sourceSection.layout?.wordSection&&sourceSection.layout.wordSection.groupId!==currentSection.layout?.wordSection?.groupId);
-    if (!currentSection||retainedPhysicalBoundary) {
-      if(retainedPhysicalBoundary)headingStack.length=0;
+    const source = typeof attrs.omiSectionId === 'string' ? previousSectionsById.get(attrs.omiSectionId) : undefined;
+    // Untitled sections already present in the manuscript have an identity
+    // even without a heading. Removing a named heading still joins its text.
+    const distinctBody = source && !source.title.trim() && source.blocks[0]?.type !== 'heading'
+      && !usedSectionIds.has(source.id);
+    if (!currentSection || distinctBody) {
       const sectionId = uniqueId(attrs.omiSectionId, usedSectionIds);
       const previousSection = previousSectionsById.get(sectionId);
+      const parent = previousSection && getParentSectionId(previousSection);
+      while (headingStack.length && headingStack.at(-1)?.id !== parent) headingStack.pop();
       currentSection = withParentSectionId(
         {
           ...(previousSection ?? {}),
@@ -234,7 +238,7 @@ export function projectContinuousManuscriptDocument(
           title: '',
           blocks: [],
         },
-        undefined,
+        parent,
       );
       sections.push(currentSection);
     }

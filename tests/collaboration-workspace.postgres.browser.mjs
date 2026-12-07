@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { fork } from 'node:child_process';
 import test from 'node:test';
 import { chromium, expect } from '@playwright/test';
@@ -65,8 +66,14 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
     const { encodeInitialCollaborationState } = await import('/src/editor/collaborationDocument.ts');
     const { buildSectionNumberMap } = await import('/src/model/sectionNumbering.ts');
     const { createNoteAnnotation } = await import('/src/model/notes.ts');
-    const { createTableBlock } = await import('/src/model/visualBlocks.ts');
+    const { createTableBlock, createImageBlock } = await import('/src/model/visualBlocks.ts');
     const state = useStudioStore.getState();
+    const { createAssetMetadata } = await import('/src/model/assets.ts');
+    const { putAssetPayload } = await import('/src/services/assetRepository.ts');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XkAAAAASUVORK5CYII=';
+    const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0));
+    const figure = await createAssetMetadata(bytes, { id:'sample-pixel', fileName:'sample.png', mediaType:'image/png', role:'figure' });
+    await putAssetPayload(state.manuscript.id, figure.id, bytes);
     const {createFrameLayout, RECTANGLE_POINTS, FRAME_LAYOUT_EXTENSION} = await import('/src/model/publicationFrames.ts');
     const {clonePublicationStyleTemplate} = await import('/src/services/publicationStyleExport.ts');
     const {capturePublicationPageStyle} = await import('/src/model/publicationPageStyles.ts');
@@ -77,13 +84,14 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
     frames.stories.push({id:'story',name:'Sample',text:'Proof'});
     frames.frames.push({id:'proof-frame',name:'Proof frame',kind:'text',page:0,xMm:10,yMm:10,widthMm:35,heightMm:25,
       rotation:0,shape:'rectangle',points:structuredClone(RECTANGLE_POINTS),styleId:'frame-style-default',storyId:'story'});
-    const current = { ...state.manuscript, title: 'Two browser users', extensions:{...state.manuscript.extensions,
+    const current = { ...state.manuscript, title: 'Two browser users', assets:[figure], extensions:{...state.manuscript.extensions,
       [FRAME_LAYOUT_EXTENSION]:frames,[PUBLICATION_TEMPLATE_EXTENSION]:{id:'proof',name:'Proof',version:1,style}},
       sections: [{ id: 'shared-study', title: '', blocks: [
         { id: 'shared-text', type: 'paragraph', content: 'Shared text' },
         { id: 'shared-sources', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
           { type: 'text', text: 'Source' }, { type: 'omiNote', attrs: { noteId: 'live-note', anchorId: 'live-anchor', label: '1', noteType: 'footnote' } },
         ] }] }) },
+        createImageBlock({assetId:figure.id, src:'',mediaType:'image/png',fileName:'sample.png',alt:'Sample pixel',caption:'Test figure'},'sample-figure'),
         createTableBlock([['Author', 'Work'], ['Test author', 'Test work']], {}, 'shared-table'),
       ] }], annotations: [createNoteAnnotation({ id: 'live-note', anchorId: 'live-anchor', targetBlockId: 'shared-sources', body: 'Test source note' })] };
     state.loadManuscript(current);
@@ -124,6 +132,13 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
   const status = page => page.locator('[data-collaboration-transport-phase]');
   await expect(status(owner.page)).toHaveAttribute('data-collaboration-transport-phase', 'synchronized');
   await expect(status(editor.page)).toHaveAttribute('data-collaboration-transport-phase', 'synchronized');
+  const layoutUrl = origin + '/api/collaboration/documents/' + manuscript.id + '/publication-layout';
+  const panel = page => page.locator('details').filter({ has: page.getByText('Shared publication layout', { exact: true }) });
+  // Freeze the committed package before either participant starts another working revision.
+  await owner.page.getByText('Shared publication layout', {exact:true}).click();
+  await panel(owner.page).getByRole('button', {name:'Start from the shared revision'}).click();
+  await expect(panel(owner.page).getByLabel('Layout object')).toBeVisible();
+  await owner.page.getByText('Shared publication layout', {exact:true}).click();
   const view = await target(editor.page).evaluateHandle(paragraph => paragraph.closest('.ProseMirror').editor.view);
   await type(owner.page, ' from owner');
   await expect.poll(() => text(editor.page)).toBe('Shared text from owner');
@@ -160,10 +175,7 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
   await type(editor.page, ' after restart');
   await expect.poll(() => text(owner.page)).toBe(expected + ' after restart');
 
-  const layoutUrl = origin + '/api/collaboration/documents/' + manuscript.id + '/publication-layout';
-  const panel = page => page.locator('details').filter({ has: page.getByText('Shared publication layout', { exact: true }) });
   for (const { page } of accounts) await page.getByText('Shared publication layout', {exact:true}).click();
-  await panel(owner.page).getByRole('button', {name:'Start from the shared revision'}).click();
   const field = page => panel(page).getByRole('textbox',{name:'Value',exact:true});
   for (const {page} of accounts) await panel(page).getByLabel('Layout object').selectOption('cell:shared-table');
   await expect(field(owner.page)).toHaveValue('Author');
@@ -198,6 +210,25 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
   assert.equal(latest.layout.frames.frames[0].xMm,18.5);
   assert.equal(latest.layout.pages.styles[0].page.width,190);
   assert.equal(latest.layout.styles.items.find(style=>style.id===styleId).properties.fontSize,12.5);
+  const downloading = owner.page.waitForEvent('download').catch(async error => { throw new Error(await panel(owner.page).innerText(), { cause: error }); });
+  await panel(owner.page).getByRole('button', {name:'Download baseline revision with saved layout (.omi)'}).click();
+  const file = await downloading;
+  assert.ok(file.suggestedFilename().endsWith('-layout-5.omi'));
+  const exported = await owner.page.evaluate(async base64 => {
+    const { inspectOmiContainer } = await import('/src/services/omiContainerImport.ts');
+    const { getAppliedPublicationTemplate } = await import('/src/model/publicationTemplates.ts');
+    const { FRAME_LAYOUT_EXTENSION } = await import('/src/model/publicationFrames.ts');
+    const plan = await inspectOmiContainer(Uint8Array.from(atob(base64), ch => ch.charCodeAt(0)));
+    if (!plan.validForImport) throw Error(JSON.stringify(plan.diagnostics));
+    const m = plan.manuscript;
+    const style = getAppliedPublicationTemplate(m).style;
+    return { image: btoa(String.fromCharCode(...plan.assets.find(a=>a.metadata.id==='sample-pixel').bytes)),
+      cell: m.sections[0].blocks.find(b=>b.id==='shared-table').visual.cells[0][0],
+      frame: m.extensions[FRAME_LAYOUT_EXTENSION].frames[0].xMm, page: style.pageStyles.styles[0].page.width,
+      size: style.paragraphStyles.items.find(s=>s.id===style.paragraphStyles.defaultStyleId).properties.fontSize,
+      parent: m.revisionHistory.revisions.at(-1).parentRevisionIds, note: m.annotations[0].id };
+  }, (await readFile(await file.path())).toString('base64'));
+  assert.deepEqual(exported,{image:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XkAAAAASUVORK5CYII=',cell:'Layout B',frame:18.5,page:190,size:12.5,parent:[latest.revisionId],note:'live-note'});
   // Read through a freshly started Studio API process with an independent DB pool.
   const cold = fork(new URL('./support/publication-restart-api.mjs', import.meta.url), [], {execArgv:[]});
   try {
@@ -222,5 +253,22 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
   await expect(editor.page.locator('.omi-continuous-tiptap-editor[contenteditable="true"]')).toHaveCount(0, { timeout: 15000 });
   await type(owner.page, ' still editing');
   await expect.poll(() => text(owner.page)).toBe(expected + ' after restart still editing');
+  const guest = await browser.newContext();
+  try {
+    assert.equal((await guest.request.get(layoutUrl)).status(), 401);
+  } finally { await guest.close(); }
+  for (const role of ['AUTHOR', 'VIEWER']) {
+    await prisma.collaborationMember.update({
+      where: {documentId_userId:{documentId:manuscript.id,userId:editor.id}},
+      data:{role,revokedAt:null},
+    });
+    assert.equal((await editor.context.request.get(layoutUrl)).status(),403);
+    assert.equal((await editor.context.request.get(layoutUrl+'/source')).status(),403);
+    assert.equal((await editor.context.request.patch(layoutUrl,{headers:{Origin:origin},data:{
+      baselineDigest: latest.baselineDigest,revisionId:latest.revisionId,stateVersion:latest.stateVersion,
+      command:{kind:'cell', id:'shared-table',row:0,column:0,value:'restricted'},
+    }})).status(),403);
+  }
+  assert.equal((await (await owner.context.request.get(layoutUrl)).json()).stateVersion, latest.stateVersion);
   assert.deepEqual(runtimeErrors, []);
 });

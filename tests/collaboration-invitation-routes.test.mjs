@@ -55,6 +55,7 @@ mock.module(new URL('../server/dist/collaboration/publicationProvisioning.js', i
   provisionPublicationBaseline: async () => { throw new Error('Unexpected layout initialization'); },
 } });
 mock.module(new URL('../server/dist/services/publicationLayoutService.js', import.meta.url).href, { namedExports: {
+  readLayoutSourcePackage: async () => { throw Error("Unexpected layout source access"); },
   accessPublicationLayout: async () => { throw new Error('Unexpected layout access'); },
   publicationLayoutIsCurrent: async () => false,
 } });

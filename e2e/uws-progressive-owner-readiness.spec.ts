@@ -5,20 +5,20 @@ import { holdDeferredStudyObservers } from './support/progressiveStudyObservers'
 
 test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
 
-async function prepare(page: Page) {
+async function prepare(page: Page, mixedColumns = false) {
   await holdDeferredStudyObservers(page);
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async () => {
+  await page.evaluate(async mixed => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
     const state = useStudioStore.getState();
     state.loadManuscript({ ...state.manuscript, title: 'Resident progressive volume', documentStructure: createDocumentStructureProfile('volume'), sections:
-      Array.from({ length: 8 }, (_, unit) => ({ id: `progressive-${unit}`, title: `Study ${unit}`, blocks:
+      Array.from({ length: 8 }, (_, unit) => ({ id: `progressive-${unit}`, title: `Study ${unit}`, ...(mixed ? { layout:{columns: unit === 6 ? 2 : unit === 7 ? 3 : 1} } : {}), blocks:
         Array.from({ length: 40 }, (_, block) => ({ id: `progressive-body-${unit}-${block}`, type: 'paragraph', content: `Study ${unit}, paragraph ${block}. ` + 'Scholarly content. '.repeat(3) })),
       })),
     });
-  });
+  }, mixedColumns);
   await expect(page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor')).toHaveCount(1);
   await expect(page.locator('[data-progressive-study-placeholder]')).toHaveCount(7);
 }
@@ -149,7 +149,17 @@ test('whole-volume selection and history follow unvisited studies through print,
   const last = live.locator('> p[data-block-id="progressive-body-7-0"]');
   await first.click();
   await page.keyboard.press('Home');
-  await last.click({ modifiers: ['Shift'] });
+  // Extend the browser's native selection across the next study heading.
+  // Wait for selectionchange after each keyboard gesture before advancing.
+  for (let step = 0; step < 4; step++) {
+    await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+    const reached = await live.evaluate(el => {
+      const selection = (el as HTMLElement & {editor: Editor}).editor.state.selection;
+      return selection.$head.parent.attrs.omiBlockId === 'progressive-body-7-0';
+    });
+    if (reached) break;
+  }
+  await page.keyboard.press('Shift+End');
   const selected = () => live.evaluate(el => {
     const selection = (el as HTMLElement & {editor: Editor}).editor.state.selection;
     return [selection.anchor, selection.head];
@@ -181,4 +191,34 @@ test('whole-volume selection and history follow unvisited studies through print,
   await individual.locator('> p').first().click();
   await page.keyboard.press('ControlOrMeta+z');
   await expect(individual.locator('> p').first()).not.toContainText('individual');
+});
+
+test('mixed-column HTML uses the original editor for two- and three-column sections', async ({page}) => {
+  await prepare(page, true);
+  await page.getByRole('button', {name:'Edit across contributions'}).click();
+  const live = page.locator('[data-mixed-original]');
+  await page.locator('[data-whole-volume-editor] .omi-continuous-tiptap-editor').evaluate(el => el.setAttribute('data-mixed-original','true'));
+  await open(page);
+  const canvas = page.locator('.publication-document-canvas');
+  await canvas.getByRole('button',{name:'HTML5 visual editor',exact:true}).click();
+  const chooser = canvas.getByRole('combobox',{name:'HTML section',exact:true});
+  await chooser.selectOption('progressive-6');
+  await expect(live).toHaveCSS('column-count','2');
+  const first = live.locator('[data-block-id="progressive-body-6-0"]');
+  const last = live.locator('[data-block-id="progressive-body-7-0"]');
+  await expect(first).toBeVisible();
+  await expect(last).toBeHidden();
+  await first.click(); await page.keyboard.press('End'); await page.keyboard.insertText(' MIXED');
+  await chooser.selectOption('progressive-7');
+  await expect(live).toHaveCSS('column-count','3');
+  await expect(last).toBeVisible();
+  await expect(first).toBeHidden();
+  await chooser.selectOption('');
+  await expect(first).toBeVisible();
+  await expect(last).toBeVisible();
+  await close(page);
+  await expect(live).toBeVisible();
+  await expect(first).toContainText(' MIXED');
+  await first.click(); await page.keyboard.press('ControlOrMeta+z');
+  await expect(first).not.toContainText(' MIXED');
 });

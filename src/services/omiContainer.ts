@@ -66,6 +66,7 @@ interface PackageEntry extends OmiContainerManifestEntry {
  */
 export async function buildOmiContainer(
   manuscript: OmiManuscript,
+  readAsset: typeof getAssetPayload = getAssetPayload,
 ): Promise<OmiContainerExportResult> {
   // The container writes history separately from its current-state JSON. Inspect
   // the entire input before asset I/O so credentials cannot hide in prior snapshots/events.
@@ -88,7 +89,7 @@ export async function buildOmiContainer(
       continue;
     }
 
-    const bytes = await getAssetPayload(manuscript.id, asset.id);
+    const bytes = await readAsset(manuscript.id, asset.id);
     if (!bytes) {
       diagnostics.push({
         code: 'asset-payload-missing',
@@ -127,7 +128,7 @@ export async function buildOmiContainer(
         message: `Asset ${asset.id} is not referenced by the current manuscript state and is retained for preservation.`,
         targetId: asset.id,
       });
-      const bytes = await getAssetPayload(manuscript.id, asset.id);
+      const bytes = await readAsset(manuscript.id, asset.id);
       if (!bytes) {
         diagnostics.push({
           code: 'asset-payload-missing', severity: 'error',

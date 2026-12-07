@@ -32,6 +32,7 @@ export async function preparePublicationProvisioning(userId: string, documentId:
   return {
     documentId, userId, revisionId: prepared.revisionId,
     packageDigest: prepared.packageDigest, baselineDigest: prepared.baselineDigest,
+    readSourcePackage: () => Buffer.from(source.packageBytes),
     readBytes: () => new Uint8Array(prepared.bytes),
     readStudyRoots: () => [...prepared.studyRoots],
   };
@@ -72,7 +73,7 @@ export async function provisionPublicationBaseline(
     }
     const created = await tx.collaborativePublicationBaseline.createMany({
       data: [{ documentId, schemaVersion: 'omi:collaborative-publication:1',
-        revisionId: prepared.revisionId, baselineBytes: Buffer.from(bytes),
+        revisionId: prepared.revisionId, baselineBytes: Buffer.from(bytes), sourcePackage: prepared.readSourcePackage(),
         baselineDigest: prepared.baselineDigest, studyRoots: roots,
         state: Buffer.from(state), stateVersion: 0 }],
       skipDuplicates: true,

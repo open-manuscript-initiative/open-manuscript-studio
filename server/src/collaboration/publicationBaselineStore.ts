@@ -36,7 +36,7 @@ export const publicationBaselineStore = {
   },
 
   async load(documentId: string): Promise<StoredPublicationBaseline | null> {
-    const row = await prisma.collaborativePublicationBaseline.findUnique({ where: { documentId } });
+    const row = await prisma.collaborativePublicationBaseline.findUnique({ where: { documentId }, omit: { sourcePackage: true } });
     if (!row) return null;
     if (row.schemaVersion !== schemaVersion || !validRevision(row.revisionId) || !validRoots(row.studyRoots)
       || !bounded(row.baselineBytes) || !bounded(row.state) || !validVersion(row.stateVersion)
