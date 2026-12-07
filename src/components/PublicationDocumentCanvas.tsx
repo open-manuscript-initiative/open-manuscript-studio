@@ -221,6 +221,19 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     return current?.length === sharedOwners.length && current.every((owner, index) => owner === sharedOwners[index]);
   }, [manuscript.documentStructure, manuscript.sections, sharedOwners, sharedState.owners]);
   const sharing = Boolean(sharedSurface && compatibleOwners && viewMode === 'print' && !previewOnly);
+  // HTML has a real section element for each independently styled column layout.
+  // Transport an owner only when its whole document fits exactly one such element.
+  const htmlOwners = useMemo(() => {
+    if (!sharedSurface || !compatibleOwners || !sharedOwners || previewOnly || viewMode !== 'html'
+      || manuscript.sections.length !== sharedOwners.length) return null;
+    const owners = new Map<string, typeof sharedOwners[number]>();
+    for (const [index, section] of manuscript.sections.entries()) {
+      const owner = sharedOwners[index];
+      if (!owner || (owner.scope?.kind === 'study' && owner.scope.rootSectionId !== section.id)) return null;
+      owners.set(section.id, owner);
+    }
+    return owners;
+  }, [sharedSurface, compatibleOwners, sharedOwners, previewOnly, viewMode, manuscript.sections]);
   const pageCountChange = useRef(onPageCountChange); pageCountChange.current = onPageCountChange;
   const reportIssues = useRef(onLayoutIssues); reportIssues.current = onLayoutIssues;
   const {
@@ -507,11 +520,12 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const textFlowBreaks = useMemo(() => activeFlowBreaks.filter((item) =>
     !tableBlockIds.has(item.targetBlockId),
   ), [activeFlowBreaks, tableBlockIds]);
-  const sharedConfiguration = useMemo(() => ({ editable: active && !previewOnly && !presentation,
+  const sharedConfiguration = useMemo(() => ({ proofingMode: viewMode === 'html' ? 'editor' as const : 'publication' as const, editable: active && !previewOnly && !presentation,
     onProofingSelection,
-    corrections: publicationCorrections, flowBreaks: activeFlowBreaks, textFlowBreaks,
+    corrections: publicationCorrections, flowBreaks: viewMode === 'print' ? activeFlowBreaks : EMPTY_PUBLICATION_FLOW_BREAKS,
+    textFlowBreaks: viewMode === 'print' ? textFlowBreaks : EMPTY_PUBLICATION_FLOW_BREAKS,
     nextStyles: paragraphStyleNextById, defaultStyle: style.paragraphStyles.defaultStyleId }),
-  [active, previewOnly, presentation, publicationCorrections, activeFlowBreaks, textFlowBreaks, paragraphStyleNextById, style.paragraphStyles.defaultStyleId, onProofingSelection]);
+  [viewMode, active, previewOnly, presentation, publicationCorrections, activeFlowBreaks, textFlowBreaks, paragraphStyleNextById, style.paragraphStyles.defaultStyleId, onProofingSelection]);
 
   useLayoutEffect(() => {
     if (!active || viewMode !== 'print') return;
@@ -1714,6 +1728,8 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
               <div className={`publication-document-body${sharing && sharedOwners && sharedOwners.length > 1 ? ' publication-document-body--shared-volume' : ''}`} aria-label={copy.body}>
                 {viewMode === 'html' ? (
                   <PublicationHtmlSectionsEditor
+                    sharedOwners={htmlOwners}
+                    sharedConfiguration={sharedConfiguration}
                     sections={manuscript.sections}
                     sectionNumbers={sectionNumbers}
                     paragraphStyleNextById={paragraphStyleNextById}

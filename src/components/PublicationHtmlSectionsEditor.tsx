@@ -18,9 +18,14 @@ import {
 } from '../model/sectionLayout';
 import type { OmiSection } from '../types/omi';
 import type { ProofingSelection } from '../model/proofing';
+import { SharedStudyProjectionSlot } from './SharedStudyProjectionSlot';
+import { useSharedStudySurface } from '../workspace/sharedStudySurfaceContext';
+import type { SharedStudyConfiguration, SharedStudyOwner } from '../workspace/sharedStudySurface';
 import { BlockEditor } from './BlockEditor';
 
 interface PublicationHtmlSectionsEditorProps {
+  sharedOwners: ReadonlyMap<string, SharedStudyOwner> | null;
+  sharedConfiguration: SharedStudyConfiguration;
   sections: readonly OmiSection[];
   sectionNumbers: ReadonlyMap<string, string>;
   paragraphStyleNextById: ReadonlyMap<string, string>;
@@ -31,6 +36,7 @@ interface PublicationHtmlSectionsEditorProps {
 }
 
 export function PublicationHtmlSectionsEditor({
+  sharedOwners, sharedConfiguration,
   sections,
   sectionNumbers,
   paragraphStyleNextById,
@@ -39,20 +45,24 @@ export function PublicationHtmlSectionsEditor({
   editable = true,
   onProofingSelection,
 }: PublicationHtmlSectionsEditorProps) {
-  const document = useMemo(
-    () => buildContinuousManuscriptDocument(
+  const surface = useSharedStudySurface();
+  const documents = useMemo(() => {
+    if (surface && sharedOwners) return null;
+    const document = buildContinuousManuscriptDocument(
       sections,
       sectionNumbers,
       paragraphStyleNextById,
       defaultParagraphStyleId,
-    ),
-    [
-      defaultParagraphStyleId,
-      paragraphStyleNextById,
-      sectionNumbers,
-      sections,
-    ],
-  );
+    );
+    const bySection = new Map<string, JSONContent[]>();
+    for (const node of document.content ?? []) {
+      const id = stringAttribute(node.attrs?.omiSectionId);
+      const content = bySection.get(id);
+      if (content) content.push(node);
+      else bySection.set(id, [node]);
+    }
+    return bySection;
+  }, [defaultParagraphStyleId, paragraphStyleNextById, sectionNumbers, sections, sharedOwners, surface]);
 
   return (
     <div className="publication-html-sections-editor">
@@ -62,7 +72,10 @@ export function PublicationHtmlSectionsEditor({
           ?? DEFAULT_SECTION_COLUMN_GAP_MM;
         const tabIntervalMm = section.layout?.tabStopsMm?.[0]
           ?? DEFAULT_TAB_INTERVAL_MM;
-        const sectionDocument = extractSectionDocument(document, section.id);
+        const owner = sharedOwners?.get(section.id);
+        const sectionDocument = documents && {
+          type: 'doc', content: documents.get(section.id) ?? [{ type: 'paragraph', attrs: { omiSectionId: section.id } }],
+        };
         const layoutStyle = {
           '--omi-section-columns': String(columns),
           '--omi-section-column-gap': `${columnGapMm}mm`,
@@ -77,7 +90,9 @@ export function PublicationHtmlSectionsEditor({
             style={layoutStyle}
             key={section.id}
           >
-            <BlockEditor
+            {surface && owner
+              ? <SharedStudyProjectionSlot surface={surface} owner={owner} configuration={sharedConfiguration} />
+              : <BlockEditor
               blockId={`omi-publication-html-section-${section.id}`}
               blockType="manuscript"
               editable={editable}
@@ -89,7 +104,7 @@ export function PublicationHtmlSectionsEditor({
               proofingMode="editor"
               onProofingSelection={onProofingSelection}
               reportProofingSelectionOnlyWhenFocused
-            />
+            />}
           </section>
         );
       })}
@@ -135,27 +150,6 @@ function updateSection(sectionId: string, content: string): void {
   const nextSections = [...currentSections];
   nextSections.splice(sectionIndex, 1, ...replacement);
   stageContinuousDocumentChange(nextSections);
-}
-
-function extractSectionDocument(
-  document: JSONContent,
-  sectionId: string,
-): JSONContent {
-  const content = (document.content ?? []).filter((node) => (
-    stringAttribute(node.attrs?.omiSectionId) === sectionId
-  ));
-
-  return {
-    type: 'doc',
-    content: content.length
-      ? content
-      : [{
-          type: 'paragraph',
-          attrs: {
-            omiSectionId: sectionId,
-          },
-        }],
-  };
 }
 
 function stringAttribute(value: unknown): string {

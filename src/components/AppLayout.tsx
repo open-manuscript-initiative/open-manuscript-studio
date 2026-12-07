@@ -13,6 +13,7 @@ import { useMobilePublicationPresentation } from '../mobile/platform/publication
 import { useCollaborativeAuthoringActive } from '../editor/publicationEditorActivity';
 import { WorkspaceMenuNavigationContext } from '../workspace/workspaceMenuNavigationContext';
 import { availableDirectWorkspaceRoutes, type DirectWorkspaceRoute } from '../workspace/unifiedMenu';
+import { SharedStudySurfaceProvider } from '../workspace/sharedStudySurfaceContext';
 import { publicationSurface } from '../workspace/publicationSurface';
 
 interface AppLayoutProps {
@@ -37,11 +38,13 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const mobilePresentation = useMobilePublicationPresentation();
   const collaborativeOwnerActive = useCollaborativeAuthoringActive();
   const scopeKey = JSON.stringify([user?.id ?? null, activeTabId ?? null, manuscriptId]);
+  const documentIdentity = useMemo(() => ({ accountId: user?.id, tabId: activeTabId ?? manuscriptId, manuscriptId }), [user?.id, activeTabId, manuscriptId]);
   const surface = publicationSurface({ hasUser: Boolean(user), hasOpenDocument,
-    taskVisible: isWorkflowTaskVisible(role.role, 'publication-editor'), presentationDevice: mobilePresentation,
+    taskVisible: true, presentationDevice: mobilePresentation,
     viewportPreview: previewOnly, collaborativeOwner: collaborativeOwnerActive });
   const gate = usePublicationWorkspaceGate(surface === 'editor' ? scopeKey : null, manuscriptId);
-  const publicationAvailable = surface === 'reader' || (surface === 'editor' && gate);
+  const localPublicationAvailable = surface === 'reader' || (surface === 'editor' && gate);
+  const publicationAvailable = localPublicationAvailable && isWorkflowTaskVisible(role.role, 'publication-editor');
   const [publicationKey, setPublicationKey] = useState<string | null>(null);
   const publicationActive = publicationAvailable && publicationKey === scopeKey && !menuOpen;
   // A mode request is scoped to the current account/tab/document and cannot
@@ -81,7 +84,7 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
   const selectedResearchModule = preferences.modes.manuscript.selectedResearchModuleId;
   return (
     <AuthoringWorkspaceContext.Provider value={{ outlineOpen, setOutlineOpen, researchOpen, setResearchOpen, researchAvailable,
-      documentScopeKey: scopeKey, documentIdentity: { tabId: activeTabId ?? manuscriptId, manuscriptId },
+      documentScopeKey: scopeKey, documentIdentity, localPublicationAvailable,
       publicationActive, publicationAvailable, publicationReader: surface === 'reader', closePublication,
       openPublication: () => { if (publicationAvailable && !menuOpen) setPublicationKey(scopeKey); },
       proofreadingHistoryAvailable: Boolean(user && isWorkflowTaskVisible(role.role, 'history')),
@@ -95,7 +98,7 @@ export function AppLayout({ children, onOpenMenu, onOpenLegacyRoute, hasAssignme
     <div className="app-layout">
       <CrossSectionClipboardController />
       <Header onOpenMenu={() => { closePublication(); onOpenMenu(); }} onHome={() => { closePublication(); onHome(); }} />
-      <main className="app-layout-main">{children}</main>
+      <main className="app-layout-main"><SharedStudySurfaceProvider identity={documentIdentity}>{children}</SharedStudySurfaceProvider></main>
       <Footer />
     </div>
     </WorkspaceMenuNavigationContext.Provider>

@@ -58,3 +58,7 @@ export function getWorkspaceSwitcherCopy(locale: string): { switcher: string; mo
   const [switcher, manuscript, proofreading, publication, pending] = labels[resolveStudioUiLocale(locale) ?? 'en'];
   return { switcher, modes: { manuscript, proofreading, publication }, pending };
 }
+
+export function workspaceUnavailableLabel(locale: string): string {
+  return locale === 'hu' ? 'Ebben a munkamenetben nem elérhető' : locale === 'de' ? 'In dieser Sitzung nicht verfügbar' : 'Not available in this session';
+}

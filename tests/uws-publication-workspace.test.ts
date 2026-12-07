@@ -30,7 +30,7 @@ test('integrated DTP reuses its existing entry and suspends the same authoring s
   assert.match(integrated, /useLayoutEffect\(\(\) => registerPublicationEditor\(\), \[\]\)/);
   assert.doesNotMatch(integrated, /loadManuscript|checkpoint\(|new Editor\(/);
   const layout = source('src/components/AppLayout.tsx');
-  assert.match(layout, /taskVisible: isWorkflowTaskVisible\(role.role, 'publication-editor'\)/);
+  assert.match(layout, /localPublicationAvailable && isWorkflowTaskVisible\(role.role, 'publication-editor'\)/);
   assert.match(layout, /collaborativeOwner: collaborativeOwnerActive/);
   assert.match(layout, /usePublicationWorkspaceGate\(surface === 'editor' \? scopeKey : null/);
   assert.match(layout, /publicationKey === scopeKey && !menuOpen/);

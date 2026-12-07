@@ -4,6 +4,7 @@ import type { WorkspaceId } from './registry';
 /** Identity of the existing tab/session, not a second document store.
  * Include the tab ID: reopening the same manuscript must invalidate a lease. */
 export interface WorkspaceDocumentIdentity {
+  readonly accountId?: string;
   readonly tabId: string;
   readonly manuscriptId: string;
 }
@@ -28,7 +29,7 @@ export type WorkspaceTransitionResult = 'changed' | 'unchanged' | 'stale-session
   | 'incompatible-scope' | 'collaboration-publication-unverified';
 
 function sameIdentity(a: WorkspaceDocumentIdentity | null, b: WorkspaceDocumentIdentity): boolean {
-  return a !== null && a.tabId === b.tabId && a.manuscriptId === b.manuscriptId;
+  return a !== null && a.accountId === b.accountId && a.tabId === b.tabId && a.manuscriptId === b.manuscriptId;
 }
 
 /** Runtime-only ownership prototype. The document session manager remains the

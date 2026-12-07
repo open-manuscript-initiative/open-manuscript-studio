@@ -170,7 +170,7 @@ function BlockEditorComponent({
   const surface = useSharedStudySurface();
   const shared = useSharedStudySurfaceState();
   const projection = shareDocumentSurface ? shared.projections.get(blockId)?.configuration ?? null : null;
-  const proofingMode = projection ? 'publication' : requestedProofingMode;
+  const proofingMode = projection ? projection.proofingMode ?? 'publication' : requestedProofingMode;
   const publicationCorrections = projection?.corrections ?? requestedCorrections;
   const publicationFlowBreaks = projection?.textFlowBreaks ?? requestedFlowBreaks;
   const onProofingSelection = projection?.onProofingSelection ?? requestedProofingSelection;

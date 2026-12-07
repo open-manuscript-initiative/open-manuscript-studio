@@ -1,5 +1,5 @@
 import type { NamedPublicationLayout } from '../workspace/namedPublicationLayouts';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from '../i18n';
 import { publicationCommandCategories, type PublicationCommandCategory, type PublicationCommandRegistry } from './publicationCommands';
@@ -32,6 +32,16 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
   const copy = labels[locale] ?? labels.en!;
   const layoutLabel = locale === 'hu' ? 'Elrendezés alkalmazása' : locale === 'de' ? 'Layout anwenden' : 'Apply layout';
   const [open, setOpen] = useState<MenuCategory | null>(null);
+  const groupId = useId();
+  const focusEdge = useRef<'first' | 'last' | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open && focusEdge.current) {
+      const items = list.current?.querySelectorAll<HTMLButtonElement>('button:enabled');
+      if (items?.length) items[focusEdge.current === 'first' ? 0 : items.length - 1]?.focus();
+    }
+    focusEdge.current = null;
+  }, [open]);
   const root = useRef<HTMLElement>(null);
   const buttons = useRef<Partial<Record<MenuCategory, HTMLButtonElement | null>>>({});
   useEffect(() => {
@@ -66,10 +76,35 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
       return <div key={category} className="publication-command-group">
         <button type="button" className="publication-command-category" ref={element => { buttons.current[category] = element; }}
           aria-label={menuName + ': ' + label} aria-expanded={open === category}
+          aria-controls={open === category ? groupId : undefined}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            event.preventDefault();
+            event.stopPropagation();
+            const first = event.key === 'ArrowDown';
+            if (open === category) {
+              const items = list.current?.querySelectorAll<HTMLButtonElement>('button:enabled');
+              if (items?.length) items[first ? 0 : items.length - 1]?.focus();
+            } else {
+              focusEdge.current = first ? 'first' : 'last';
+              setOpen(category);
+            }
+          }}
           onClick={() => setOpen(current => current === category ? null : category)}>
           {label}<ChevronDown size={12} aria-hidden="true" />
         </button>
-        {open === category ? <div className="publication-command-list">
+        {open === category ? <div className="publication-command-list" id={groupId} ref={list} role="group" aria-label={label}
+          onKeyDown={event => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+            const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+            const index = items.indexOf(event.target as HTMLButtonElement);
+            if (index < 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+              : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+            items[next]?.focus();
+          }}>
           {commands.map(command => { const shortcut = command.kind === 'publication' ? shortcuts[command.command as PublicationShortcutId] : undefined; return <button key={command.id} type="button" disabled={!command.enabled}
             data-workspace-command={command.id}
             data-editor-history-command={command.kind === 'history' ? command.command : undefined}
