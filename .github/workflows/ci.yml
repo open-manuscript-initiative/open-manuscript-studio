@@ -267,6 +267,12 @@ jobs:
       - name: Build portable deployment images
         run: |
           docker build --file deployment/Dockerfile.api --tag omi-studio-api:ci .
+          docker run --rm omi-studio-api:ci node --input-type=module -e "
+            import assert from 'node:assert/strict';
+            import { validatePublicationPortableState, buildPublicationInitialState, projectStoredPublicationLayout } from './dist/publication-validator/validator.mjs';
+            assert.equal(validatePublicationPortableState({}), false);
+            assert.equal(typeof buildPublicationInitialState, 'function');
+            assert.equal(typeof projectStoredPublicationLayout, 'function');"
           docker build --file deployment/Dockerfile.web --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
 
   pagination-performance:
@@ -746,11 +752,12 @@ jobs:
             export VITE_BUILD_DATE="$BUILD_DATE"
 
             npm ci --include=dev
-            npm run i18n:po:compile
+            # pretest checks the generated schemas and prepares both locale catalogs.
+            npm test
             npm run i18n:validate-json
             npm run i18n:po:audit
-            npm test
-            npm run build
+            npm run bundle:web
+            npm run build:publication-validator
 
             cd server
             npm ci --include=dev

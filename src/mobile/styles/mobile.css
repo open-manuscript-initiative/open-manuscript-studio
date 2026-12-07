@@ -256,56 +256,6 @@
   padding: 18px 16px 28px;
 }
 
-.mobile-document-view .studio-document-tree {
-  width: 100%;
-  max-width: none;
-  min-width: 0;
-  height: auto;
-  min-height: 0;
-  position: static;
-  box-sizing: border-box;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.mobile-document-view .tree-group-title {
-  margin: 0 0 8px;
-  padding: 10px 4px 6px;
-  color: #667085;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.mobile-document-view .tree-item {
-  width: 100%;
-  min-height: 46px;
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  margin: 0 0 5px;
-  border: 1px solid rgba(127, 127, 127, 0.18);
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  font: inherit;
-}
-
-.mobile-document-view button.tree-item.active {
-  border-color: rgba(96, 24, 45, 0.42);
-  background: rgba(96, 24, 45, 0.08);
-  font-weight: 700;
-}
-
-.mobile-document-view .tree-item.muted {
-  color: #667085;
-  background: rgba(127, 127, 127, 0.04);
-}
-
 .mobile-details-view .omi-properties-panel {
   width: 100%;
   max-width: none;

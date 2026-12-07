@@ -104,40 +104,6 @@ button:disabled {
   overflow: auto;
 }
 
-.tree-group-title {
-  margin: 1rem 0 .4rem;
-  color: #64748b;
-  font-size: .8rem;
-  text-transform: uppercase;
-  letter-spacing: .08em;
-}
-
-.tree-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  border-radius: .55rem;
-  background: transparent;
-  color: #334155;
-  padding: .55rem .65rem;
-  margin-bottom: .25rem;
-}
-
-.tree-item.strong {
-  font-weight: 700;
-}
-
-.tree-item.muted {
-  color: #64748b;
-}
-
-.tree-item.active {
-  background: #e0f2fe;
-  color: #075985;
-  font-weight: 700;
-}
-
 .field-label {
   display: block;
   margin-bottom: .4rem;

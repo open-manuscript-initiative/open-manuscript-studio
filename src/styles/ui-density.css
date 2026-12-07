@@ -467,17 +467,6 @@ input[size]:not([data-full-width="true"]) {
     padding: 10px 10px 16px;
   }
 
-  .mobile-document-view .tree-group-title {
-    margin-bottom: 4px;
-    padding: 6px 2px 4px;
-  }
-
-  .mobile-document-view .tree-item {
-    min-height: var(--omi-density-touch-target);
-    margin-bottom: 2px;
-    border-radius: 8px;
-  }
-
   .mobile-details-view .omi-properties-panel-header {
     gap: 6px;
     margin-bottom: 8px;
