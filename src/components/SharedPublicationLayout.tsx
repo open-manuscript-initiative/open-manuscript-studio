@@ -15,6 +15,7 @@ interface Snapshot {
 const labels = {
   en: {
     title: 'Shared publication layout',
+    download: 'Download baseline revision with saved layout (.omi)',
     initialize: 'Start from the shared revision',
     object: 'Layout object',
     property: 'Property',
@@ -37,6 +38,7 @@ const labels = {
   },
   hu: {
     title: 'Közös kiadványtördelés',
+    download: 'Alapváltozat letöltése a mentett tördeléssel (.omi)',
     initialize: 'Kezdés a megosztott változatból',
     object: 'Tördelési elem',
     property: 'Tulajdonság',
@@ -59,6 +61,7 @@ const labels = {
   },
   de: {
     title: 'Gemeinsamer Publikationssatz',
+    download: 'Basisrevision mit gespeichertem Satz herunterladen (.omi)',
     initialize: 'Mit geteilter Revision beginnen',
     object: 'Satzobjekt',
     property: 'Eigenschaft',
@@ -247,6 +250,33 @@ export function SharedPublicationLayout({
     draft &&
     (draft.base.stateVersion !== snapshot?.stateVersion ||
       draft.base.baselineDigest !== snapshot?.baselineDigest);
+  async function download() {
+    const controller = session.current;
+    if (!snapshot || busy || draft || !controller) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const { exportSharedPublicationLayout } = await import('../services/sharedPublicationLayoutExport');
+      const result = await exportSharedPublicationLayout(documentId, snapshot);
+      // Recheck the revision and the active membership after the package build.
+      const check = await requestStudioApi<Snapshot | { unchanged: true }>(
+        url + '?version=' + snapshot.stateVersion + '&digest=' + snapshot.baselineDigest,
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (controller.signal.aborted) return;
+      if ('unchanged' in check) {
+        const { downloadBlobInBrowser } = await import('../services/browserBlobDownload');
+        if (!controller.signal.aborted) downloadBlobInBrowser(result.blob, result.fileName);
+      } else {
+        accept(check);
+        setMessage(t.stale);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) failed(error);
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
   async function save(provision: boolean) {
     const controller = session.current;
     if (!controller || busy || (!provision && (!draft || !field || stale))) return;
@@ -304,6 +334,7 @@ export function SharedPublicationLayout({
               <p>
                 {t.revision} {snapshot.revisionId} · {snapshot.stateVersion}
               </p>
+              <button type="button" disabled={Boolean(draft)} onClick={() => void download()}>{t.download}</button>
               {objects.length ? (
                 <label>
                   {t.object}

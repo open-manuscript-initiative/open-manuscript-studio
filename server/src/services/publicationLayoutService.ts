@@ -19,6 +19,22 @@ function conflict(): never {
   );
 }
 
+export async function readLayoutSourcePackage(userId: string, documentId: string) {
+  await readPublicationMemberEvidence(userId, documentId);
+  const baseline = await prisma.collaborativePublicationBaseline.findUnique({
+    where: { documentId }, select: { sourcePackage: true },
+  });
+  if (!baseline) throw new CollaborationTicketError('Publication revision is unavailable.', 'NOT_FOUND');
+  // Pre-migration revisions can use the current package if its verified
+  // revision and baseline digest still match at export.
+  const source = baseline.sourcePackage ?? (await prisma.collaborativeDocumentPackage.findUnique({
+    where: { documentId }, select: { packageBytes: true },
+  }))?.packageBytes;
+  if (!source) throw new CollaborationTicketError('Publication source is unavailable.', 'NOT_FOUND');
+  await readPublicationMemberEvidence(userId, documentId);
+  return Buffer.from(source).toString('base64');
+}
+
 export async function publicationLayoutIsCurrent(
   userId: string,
   documentId: string,

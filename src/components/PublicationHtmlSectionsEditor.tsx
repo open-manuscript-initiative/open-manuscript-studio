@@ -22,9 +22,11 @@ import type { ProofingSelection } from '../model/proofing';
 import { SharedStudyProjectionSlot } from './SharedStudyProjectionSlot';
 import { useSharedStudySurface } from '../workspace/sharedStudySurfaceContext';
 import type { SharedStudyConfiguration, SharedStudyOwner } from '../workspace/sharedStudySurface';
+import { SharedHtmlSectionProjection } from './SharedHtmlSectionProjection';
 import { BlockEditor } from './BlockEditor';
 
 interface PublicationHtmlSectionsEditorProps {
+  locale: string;
   documentOwner: SharedStudyOwner | null;
   sharedOwners: ReadonlyMap<string, SharedStudyOwner> | null;
   sharedConfiguration: SharedStudyConfiguration;
@@ -38,7 +40,7 @@ interface PublicationHtmlSectionsEditorProps {
 }
 
 export function PublicationHtmlSectionsEditor({
-  documentOwner, sharedOwners, sharedConfiguration,
+  locale, documentOwner, sharedOwners, sharedConfiguration,
   sections,
   sectionNumbers,
   paragraphStyleNextById,
@@ -62,7 +64,7 @@ export function PublicationHtmlSectionsEditor({
     }).join('\n');
   }, [continuous, hostId, sections]);
   const documents = useMemo(() => {
-    if (continuous || (surface && sharedOwners)) return null;
+    if (continuous || (surface && (sharedOwners || (documentOwner && sections.length > 1)))) return null;
     const document = buildContinuousManuscriptDocument(
       sections,
       sectionNumbers,
@@ -77,13 +79,17 @@ export function PublicationHtmlSectionsEditor({
       else bySection.set(id, [node]);
     }
     return bySection;
-  }, [continuous, defaultParagraphStyleId, paragraphStyleNextById, sectionNumbers, sections, sharedOwners, surface]);
+  }, [continuous, documentOwner, defaultParagraphStyleId, paragraphStyleNextById, sectionNumbers, sections, sharedOwners, surface]);
 
   if (continuous && surface && documentOwner) {
     return <div id={hostId} className="publication-html-section-editor" data-continuous-html-sections>
       <style>{sectionCss}</style>
       <SharedStudyProjectionSlot surface={surface} owner={documentOwner} configuration={sharedConfiguration} />
     </div>;
+  }
+  if (documentOwner && surface && sections.length > 1) {
+    return <SharedHtmlSectionProjection owner={documentOwner} configuration={sharedConfiguration}
+      surface={surface} sections={sections} locale={locale}/>;
   }
   return (
     <div className="publication-html-sections-editor">

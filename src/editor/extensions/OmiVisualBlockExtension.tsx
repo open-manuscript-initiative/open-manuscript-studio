@@ -74,6 +74,7 @@ function ContinuousVisualBlockView({ node, selected }: NodeViewProps) {
   return (
     <NodeViewWrapper
       className={`omi-numbered-object omi-continuous-visual omi-block-editor${selected ? ' ProseMirror-selectednode' : ''}`}
+      data-section-id={stringAttribute(node.attrs.omiSectionId)}
       data-block-id={blockId}
       data-cross-reference-target={target?.kind}
       id={`omi-target-${blockId}`}
