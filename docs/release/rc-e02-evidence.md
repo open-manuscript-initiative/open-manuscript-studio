@@ -14,7 +14,7 @@ The main Studio 1.0 Readiness job collects local tests, publication evidence, SB
 4. The workflow's job fails closed if the reviewed SHA does not equal its checkout/dispatch SHA or when any required workflow/job/archive is missing, red, skipped, cancelled, stale (over 14 days), or attached to a different commit. The latest matching attempt wins; a successful earlier run never hides a later failed run.
 5. On success, a content-neutral `omi-rc-e02-<sha>-<attempt>` artifact contains `evidence.json` and `evidence.md` with each run ID/attempt, immutable GitHub archive SHA-256 digest, byte count, and status. Review this **alongside**, not instead of, the `1.0 Readiness` artifact's own `SHA256SUMS.txt` and source manifest.
 
-The E02 report is a **candidate evidence inventory**, even when all six workflow classes pass. It does not modify tags, container images, installed client versions, PostgreSQL or any manuscript.
+The E02 report is a **candidate evidence inventory**, even when all seven workflow classes pass. It does not modify tags, container images, installed client versions, PostgreSQL or any manuscript.
 
 ## Required evidence classes
 
@@ -25,7 +25,8 @@ The E02 report is a **candidate evidence inventory**, even when all six workflow
 | `codeql.yml` | Successful Actions, JavaScript/TypeScript, Rust and Java/Kotlin analyses | None |
 | `omi-spec-320-conformance.yml` | Completed `conformance` job | None |
 | `pkp-integration-environment.yml` | OJS 3.5.0-4/5/6 Stable and OMP 3.5.0-4/5/6 Preview matrix; all required jobs succeeded | Six version/role-specific evidence archives tied to the run attempt |
-| `tauri-desktop.yml` | Windows/Linux/macOS x2 desktop and Android APK builds | Five native binary archives |
+| `press-production.yml` | Real PDF/X specimens, independent structural inspection and long-issue preview/delivery | `long-issue-delivery-<attempt>` |
+| `tauri-desktop.yml` | Interrupted writes on Linux, Windows and macOS, desktop builds and Android APK | Five native binary archives |
 
 A workflow must be a successful **push** or **workflow_dispatch** on the reviewed `main` commit, not merely a previously green pull request. Content-free failures remain in the Markdown report for traceability. All GitHub API calls are read-only and scoped by `actions: read`; no third-party service credentials are requested.
 

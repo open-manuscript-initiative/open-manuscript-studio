@@ -299,13 +299,19 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     const intent = { perceptual: 0, relative: 1, saturation: 2, absolute: 3 }[s.intent];
     stage = 'ghostscript-conversion';
     ghostscriptStarted = Date.now();
-    await run(gs, ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNOOUTERSAVE', '-dPDFACompatibilityPolicy=2', '-sDEVICE=pdfwrite',
+    const conversion = await run(gs, ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-dNOOUTERSAVE', '-dPDFACompatibilityPolicy=2', '-sDEVICE=pdfwrite',
       `-dPDFX=${s.standard === 'pdfx-4' ? 4 : 1}`, `-dCompatibilityLevel=${s.standard === 'pdfx-4' ? '1.6' : '1.3'}`,
       '-dPDFXSetBleedBoxToMediaBox=false', '-sColorConversionStrategy=CMYK', '-sOutputICCProfile=output.icc',
       `-dRenderIntent=${intent}`, `-dBlackPtComp=${s.blackPointCompensation ? 1 : 0}`,
       '-dPreserveSeparation=true', '-dPreserveOverprintSettings=true', '-dEmbedAllFonts=true', '-dSubsetFonts=true',
       '-dAutoRotatePages=/None', '-dMaxInlineImageSize=0', '-dDownsampleColorImages=false', '-dDownsampleGrayImages=false', '-dDownsampleMonoImages=false',
-      '--permit-file-read=output.icc', '-sOutputFile=converted.pdf', 'prefix.ps', 'prepared.pdf'], pressGhostscriptTimeoutMs());
+      '--permit-file-read=output.icc', '-sOutputFile=converted.pdf',
+      // Chromium embeds CID fonts. Ghostscript can otherwise replace glyphs and still exit successfully.
+      '-c', '/Identity-H /CMap findresource pop /Identity-V /CMap findresource pop', '-f',
+      'prefix.ps', 'prepared.pdf'], pressGhostscriptTimeoutMs());
+    if (/The following errors were encountered|errors that were repaired or ignored/i.test(conversion.stdout + conversion.stderr)) {
+      throw new Error('Ghostscript reported errors while reading the source PDF.');
+    }
     stage = 'ghostscript-output-size';
     await checkBoundedFile(join(directory, 'converted.pdf'), MAX_PRESS_PDF);
     stage = 'normalize-boxes';

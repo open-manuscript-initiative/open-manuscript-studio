@@ -61,8 +61,8 @@ function failureCodes(report) { return report.failures.map(item => item.code); }
 test('six complete same-SHA workflows yield only readiness for a later manual review', () => {
   const report = assess();
   assert.equal(report.status, 'ready-for-manual-review');
-  assert.equal(report.counts.required, 6);
-  assert.equal(report.counts.passed, 6);
+  assert.equal(report.counts.required, 7);
+  assert.equal(report.counts.passed, 7);
   assert.deepEqual(report.failures, []);
   assert.equal(report.ownerGoNoGoApproved, false);
   assert.equal(report.deviceAcceptanceVerified, false);
@@ -118,6 +118,8 @@ test('a skipped browser shard, vendor release or strict candidate cannot certify
     ['ci.yml', 'Browser smoke (1/4)'],
     ['ci.yml', 'Release browser (edge-previous)'],
     ['1.0-readiness.yml', 'Strict candidate readiness'],
+    ['press-production.yml', 'Long issue preview and delivery'],
+    ['tauri-desktop.yml', 'Interrupted working-file Save (windows-latest)'],
   ]) {
     const workflows = complete();
     workflows[file].jobs.find(job => job.name === name).conclusion = 'skipped';

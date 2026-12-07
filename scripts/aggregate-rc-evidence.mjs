@@ -45,6 +45,11 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
     artifacts: PKP_RELEASE_TARGETS.map(target => target.artifact),
   },
   {
+    id: 'press-production.yml',
+    jobs: ['press-production', 'independent-generated-press-check', 'Long issue preview and delivery'],
+    artifacts: ['long-issue-delivery-{attempt}'],
+  },
+  {
     id: 'tauri-desktop.yml',
     jobs: [
       'Desktop (linux-x86_64)',
@@ -52,6 +57,7 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
       'Desktop (macos-aarch64)',
       'Desktop (macos-x86_64)',
       'Android universal APK',
+      ...['ubuntu-22.04', 'windows-latest', 'macos-latest'].map(platform => `Interrupted working-file Save (${platform})`),
     ],
     artifacts: [
       'open-manuscript-studio-linux-x86_64',

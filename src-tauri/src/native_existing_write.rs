@@ -77,6 +77,22 @@ impl Stage {
     fn file(&self) -> &File {
         self.file.as_ref().expect("live staging handle")
     }
+    fn write_part(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            match self.file_mut().write(bytes) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(written) => {
+                    // ENOSPC can follow a short successful write. Track that prefix
+                    // so Drop can remove our own partial stage and free its space.
+                    self.observation = self.file().metadata().ok();
+                    bytes = &bytes[written..];
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
     fn file_mut(&mut self) -> &mut File {
         self.file.as_mut().expect("live staging handle")
     }
@@ -174,10 +190,9 @@ pub fn save(path: &Path, bytes: &[u8], expected_digest: Option<&str>) -> io::Res
     stage.observation = stage.file().metadata().ok();
     stage.file_mut().seek(SeekFrom::Start(0))?;
     let half = bytes.len() / 2;
-    stage.file_mut().write_all(&bytes[..half])?;
-    stage.observation = stage.file().metadata().ok();
+    stage.write_part(&bytes[..half])?;
     boundary("writing");
-    stage.file_mut().write_all(&bytes[half..])?;
+    stage.write_part(&bytes[half..])?;
     stage.file().sync_all()?;
     stage.file_mut().seek(SeekFrom::Start(0))?;
     let mut buffer = [0; 64 * 1024];

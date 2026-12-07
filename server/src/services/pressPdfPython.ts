@@ -167,7 +167,8 @@ for page in w.pages:
         state_name = NameObject('/OMIMarkState')
         while state_name in states: state_name = NameObject(str(state_name)+'X')
         states[state_name] = w._add_object(DictionaryObject({NameObject('/Type'):NameObject('/ExtGState'),NameObject('/OP'):BooleanObject(False),NameObject('/op'):BooleanObject(False),NameObject('/OPM'):NumberObject(0)}))
-        marks = [f'/Artifact << /Type /Page >> BDC q {state_name} gs {weight} w']
+        # PDF numeric operands require decimal notation, including coordinates near zero.
+        marks = [f'/Artifact << /Type /Page >> BDC q {state_name} gs {weight:.8f} w']
         if needs_reg: marks.append(f'{reg} CS 1 SCN')
         bounds = []
         def outside(rect):
@@ -176,7 +177,7 @@ for page in w.pages:
             bounds.append(rect)
         def line(x0,y0,x1,y1,dashed=False):
             outside([min(x0,x1)-weight/2,min(y0,y1)-weight/2,max(x0,x1)+weight/2,max(y0,y1)+weight/2])
-            marks.append(f'{"[2 2]" if dashed else "[]"} 0 d {x0} {y0} m {x1} {y1} l S')
+            marks.append(f'{"[2 2]" if dashed else "[]"} 0 d {x0:.8f} {y0:.8f} m {x1:.8f} {y1:.8f} l S')
         def corners(rect,dashed=False):
             for x in [rect[0],rect[2]]:
                 line(x,box[1]-gap,x,box[1]-gap-length,dashed)
@@ -191,7 +192,7 @@ for page in w.pages:
                         (box[0]-gap-radius,(trim[1]+trim[3])/2),(box[2]+gap+radius,(trim[1]+trim[3])/2)]:
                 outside([x-radius-weight/2,y-radius-weight/2,x+radius+weight/2,y+radius+weight/2])
                 k = radius * .55228475
-                marks.append(f'[] 0 d {x+radius} {y} m {x+radius} {y+k} {x+k} {y+radius} {x} {y+radius} c {x-k} {y+radius} {x-radius} {y+k} {x-radius} {y} c {x-radius} {y-k} {x-k} {y-radius} {x} {y-radius} c {x+k} {y-radius} {x+radius} {y-k} {x+radius} {y} c S')
+                marks.append(f'[] 0 d {x+radius:.8f} {y:.8f} m {x+radius:.8f} {y+k:.8f} {x+k:.8f} {y+radius:.8f} {x:.8f} {y+radius:.8f} c {x-k:.8f} {y+radius:.8f} {x-radius:.8f} {y+k:.8f} {x-radius:.8f} {y:.8f} c {x-radius:.8f} {y-k:.8f} {x-k:.8f} {y-radius:.8f} {x:.8f} {y-radius:.8f} c {x+k:.8f} {y-radius:.8f} {x+radius:.8f} {y-k:.8f} {x+radius:.8f} {y:.8f} c S')
                 line(x-radius,y,x+radius,y); line(x,y-radius,x,y+radius)
         fold_start = band
         if fold_marks: band += length + mm
@@ -225,13 +226,13 @@ for page in w.pages:
         def text(label,x,y,size):
             # Fixed-width font and bounded ASCII labels: no document text or executable PDF input.
             outside([x,y-size*.3,x+len(label)*size*.6,y+size])
-            marks.append(f'0 g BT {font} {size} Tf 1 0 0 1 {x} {y} Tm <{label.encode("ascii").hex()}> Tj ET')
+            marks.append(f'0 g BT {font} {size:.8f} Tf 1 0 0 1 {x:.8f} {y:.8f} Tm <{label.encode("ascii").hex()}> Tj ET')
         patch = 5 * mm; pitch = 6 * mm; row_height = 8 * mm
         columns = max(1,int((trim[2]-trim[0]+mm)//pitch))
         for i,(label,color,spot_index) in enumerate(patches):
             x=trim[0]+(i%columns)*pitch; y=box[3]+band+(i//columns)*row_height
             outside([x,y,x+patch,y+patch])
-            if spot_index is None: marks.append(' '.join(str(v) for v in color)+' k')
+            if spot_index is None: marks.append(' '.join(f'{v:.8f}' for v in color)+' k')
             else:
                 # Reuse the same named separation and alternate as manuscript swatches.
                 name=NameObject('/OMIControlSpot'+str(spot_index))
@@ -240,7 +241,7 @@ for page in w.pages:
                 f=DictionaryObject({NameObject('/FunctionType'):NumberObject(2),NameObject('/Domain'):array([0,1]),NameObject('/C0'):array([0,0,0,0]),NameObject('/C1'):array([v/100 for v in ink['cmyk']]),NameObject('/N'):NumberObject(1)})
                 colors[name]=ArrayObject([NameObject('/Separation'),NameObject('/'+ink['name']),NameObject('/DeviceCMYK'),w._add_object(f)])
                 marks.append(f'{name} cs 1 scn')
-            marks.append(f'{x} {y} {patch} {patch} re f')
+            marks.append(f'{x:.8f} {y:.8f} {patch:.8f} {patch:.8f} re f')
             text(label,x,y+patch+1,3.5)
         label = ''
         if mark_cfg.get('pageInformation'):
@@ -255,7 +256,7 @@ for page in w.pages:
         page.mediabox=RectangleObject(media_marks); page.cropbox=page.mediabox
         old=page.get_contents()
         combined=DecodedStreamObject()
-        clipped=f'q {box[0]} {box[1]} {box[2]-box[0]} {box[3]-box[1]} re W n\n'.encode('ascii')+(old.get_data() if old is not None else b'')+b'\nQ\n'
+        clipped=f'q {box[0]:.8f} {box[1]:.8f} {box[2]-box[0]:.8f} {box[3]-box[1]:.8f} re W n\n'.encode('ascii')+(old.get_data() if old is not None else b'')+b'\nQ\n'
         combined.set_data(clipped+('\n'.join(marks)).encode('ascii')); page.replace_contents(combined)
         mark_pages.append({'types':active,'outsideBleed':True,'elementCount':len(bounds),'colorPatchCount':color_count,
                            'grayPatchCount':len(patches)-color_count,'foldMarkCount':len(fold_marks),'pageInformation':label,

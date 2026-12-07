@@ -198,6 +198,10 @@ fn full_filesystem_keeps_last_acknowledged_version() {
         .expect("expected ENOSPC");
     assert_eq!(err.raw_os_error(), Some(libc::ENOSPC));
     assert_eq!(fs::read(&path).unwrap(), old);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    let retry = document("next");
+    save(&path, &retry, Some(&hex(&old))).unwrap();
+    assert_eq!(fs::read(path).unwrap(), retry);
 }
 
 // Only the spawned test child observes these environment variables. Production
