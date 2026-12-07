@@ -1,3 +1,8 @@
+import { getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata, journalTitles } from '../model/issueStudyCitationMetadata';
+import { OJS_ISSUE_ORIGIN, ojsIssueSectionLabels } from '../model/ojsIssuePublication';
+import { listOjsIssueTransferTargets } from '../model/ojsIssueTransferTargets';
+import { validatePrintedIssueRanges, type PrintedPageRange } from '../model/ojsIssuePrintedPages';
+import { publicationShortcodeValues } from '../model/publicationShortcodes';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { renderHtmlArticle } from './exportHtml';
 import { inlinePublicationArtifactImages } from './publicationHtmlArtifact';
@@ -25,12 +30,14 @@ export interface EpubExportResult {
   warnings: string[];
 }
 
-export const OMI_EPUB_PUBLICATION_RENDERER_VERSION = '0.3.0' as const;
+export const OMI_EPUB_PUBLICATION_RENDERER_VERSION = '0.4.0' as const;
+type ReviewedRanges = readonly (PrintedPageRange & { rootSectionId: string })[];
 interface EpubCover { bytes: Uint8Array; mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; alt: string }
 
 /** Resolve only referenced, integrity-checked portable images; no remote fetch. */
-export async function buildEpubPublicationExport(manuscript: OmiManuscript, assetOwnerId = manuscript.id): Promise<EpubExportResult> {
-  const rendered = renderHtmlArticle(manuscript, undefined, { publicationMatter: false });
+export async function buildEpubPublicationExport(manuscript: OmiManuscript, assetOwnerId = manuscript.id, reviewedRanges?: ReviewedRanges): Promise<EpubExportResult> {
+  const journalIssue = !!manuscript.extensions?.[OJS_ISSUE_ORIGIN];
+  const rendered = renderHtmlArticle(manuscript, undefined, { publicationMatter: journalIssue, inlineTitleMatter: journalIssue });
   if (!rendered.validForExport) throw new Error(rendered.diagnostics.filter(item => item.severity === 'error').map(item => item.message).join('\n'));
   const html = await inlinePublicationArtifactImages(rendered.html, manuscript, 32 * 1024 * 1024, false, assetOwnerId);
   const volume = getDocumentStructureProfile(manuscript).kind === 'volume';
@@ -43,20 +50,27 @@ export async function buildEpubPublicationExport(manuscript: OmiManuscript, asse
     if (!bytes || bytes.length !== asset.size || bytes.length > 16 * 1024 * 1024 || await sha256Hex(bytes) !== asset.checksum.value.toLowerCase()) throw new Error('EPUB cover image integrity check failed.');
     cover = { bytes, mediaType: asset.mediaType as EpubCover['mediaType'], alt: front.image.alt || manuscript.title };
   }
-  const result = buildEpubExport(manuscript, { html, splitVolume: volume, cover });
+  const result = buildEpubExport(manuscript, { html, splitVolume: volume, cover, reviewedRanges });
   const blocking = result.semanticLosses.filter(loss => ['epub-semantic-projection-fallback', 'epub-image-unavailable', 'epub-unsupported-content', 'note-not-preserved'].includes(loss.code));
   if (blocking.length) throw new Error(blocking.map(loss => loss.message).join('\n'));
   if (result.bytes.byteLength > 32 * 1024 * 1024) throw new Error('EPUB exceeds the 32 MiB publication transfer limit.');
   return result;
 }
 
-export function buildEpubExport(manuscript: OmiManuscript, options: { html?: string; splitVolume?: boolean; cover?: EpubCover } = {}): EpubExportResult {
+export function buildEpubExport(manuscript: OmiManuscript, options: { html?: string; splitVolume?: boolean; cover?: EpubCover; reviewedRanges?: ReviewedRanges } = {}): EpubExportResult {
   manuscript = publicPublicationManuscript(manuscript);
   let semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'EPUB');
   const profile = resolvePublicationProfile(manuscript);
   const context = buildPublicationRenderingContext(manuscript, profile);
   const modified = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const language = normalizeLanguage(context.locale);
+  const issue = !!manuscript.extensions?.[OJS_ISSUE_ORIGIN];
+  const targets = issue ? listOjsIssueTransferTargets(manuscript) : [];
+  if (options.reviewedRanges) validatePrintedIssueRanges(targets, options.reviewedRanges);
+  const study = getIssueStudyCitationMetadata(manuscript);
+  const imported = manuscript.extensions?.['org.openmanuscript.ojs.article-metadata'] as { titles?: unknown; doi?: string } | undefined;
+  const titles = journalTitles(study?.titles ?? imported?.titles);
+  const printPages: { id: string; label: string }[] = [];
   const identifier = `urn:uuid:${manuscript.id}`;
 
   const body = context.sections.map(renderSection).join('\n');
@@ -131,6 +145,70 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
         element.setAttribute('src', href);
       } else if (element.hasAttribute('src')) element.removeAttribute('src');
     }
+    const article = document.getElementsByTagName('article')[0]!;
+    const element = (name: string, value: string) => {
+      const node = document.createElementNS('http://www.w3.org/1999/xhtml', name);
+      node.appendChild(document.createTextNode(value));
+      return node;
+    };
+    const supplements = (parent: typeof article, primary: string, variants: Record<string, string>,
+      abstracts: Record<string, string | undefined> | undefined) => {
+      for (const [translations, className] of [[variants, 'translated-title'], [abstracts, 'translated-abstract']] as const) {
+        for (const [lang, value] of Object.entries(translations ?? {})) {
+          if (!value || normalizeLanguage(lang) === normalizeLanguage(primary)) continue;
+          const node = element('p', value);
+          node.setAttribute('class', className);
+          node.setAttribute('xml:lang', normalizeLanguage(lang));
+          parent.appendChild(node);
+        }
+      }
+    };
+    const pageStart = (parent: typeof article, page: string) => {
+      const id = 'printed-page-' + page;
+      if (document.getElementById(id)) throw new Error('Duplicate printed page anchor.');
+      const marker = element('span', '');
+      marker.setAttribute('id', id);
+      marker.setAttribute('epub:type', 'pagebreak');
+      marker.setAttribute('role', 'doc-pagebreak');
+      marker.setAttribute('aria-label', page);
+      marker.setAttribute('title', page);
+      parent.insertBefore(marker, parent.firstChild);
+      printPages.push({ id, label: page });
+    };
+    const front = article.getElementsByTagName('header')[0] ?? article;
+    supplements(front, language, titles, manuscript.abstracts);
+    if (study?.firstPage && /^\d+$/.test(study.firstPage)) pageStart(front, study.firstPage);
+    if (issue) {
+      const matter = publicationShortcodeValues(manuscript);
+      for (const key of ['imprint', 'editorial-board'] as const) {
+        if (matter[key]) {
+          const section = element('div', '');
+          section.setAttribute('class', key);
+          for (const line of matter[key].split('\n')) section.appendChild(element('p', line));
+          front.appendChild(section);
+        }
+      }
+      for (const target of targets) {
+        const root = manuscript.sections.find(item => item.id === target.rootSectionId)!;
+        const section = document.getElementById('sec-' + htmlIdentifier(root.id));
+        if (!section) throw new Error('Missing issue article boundary.');
+        const metadata = projectIssueStudyCitationMetadata(manuscript, root.id, language);
+        const articleLanguage = root.studyMetadata?.locale ?? language;
+        section.setAttribute('xml:lang', normalizeLanguage(articleLanguage));
+        const metadataBlock = element('div', '');
+        if (metadata?.articleDoi) {
+          const url = 'https://doi.org/' + metadata.articleDoi;
+          const link = element('a', url);
+          link.setAttribute('href', url);
+          metadataBlock.appendChild(link);
+        }
+        if (root.studyMetadata?.abstract) metadataBlock.appendChild(element('p', root.studyMetadata.abstract));
+        supplements(metadataBlock, articleLanguage, metadata?.titles ?? {}, root.studyMetadata?.abstracts);
+        section.insertBefore(metadataBlock, section.firstChild?.nextSibling ?? null);
+        const range = options.reviewedRanges?.find(item => item.rootSectionId === root.id);
+        if (range) pageStart(section, String(range.firstPrintedPage));
+      }
+    }
     xhtml = new XMLSerializer().serializeToString(document);
     sharedProjection = true;
     // Retain relationship diagnostics where the OMI semantic model itself
@@ -143,6 +221,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     if (visualLosses.size) semanticLosses.push({ code: 'epub-image-unavailable', severity: 'warning',
       targetId: manuscript.id, message: 'EPUB omitted an image not available as an embedded raster. Restore its asset before export.' });
   } catch {
+    printPages.length = 0;
     extraEntries.length = 0;
     extraManifest.length = 0;
     semanticLosses.push({ code: 'epub-semantic-projection-fallback', severity: 'warning',
@@ -157,7 +236,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     const split = splitVolumeXhtml(xhtml, context.sections.map(section => {
       const chapter = chapters.find(item => item.rootSectionId === section.id);
       const citation = chapter ? projectOmpChapterCitation(manuscript, chapter.rootSectionId) : undefined;
-      return { id: 'sec-' + htmlIdentifier(section.id), title: section.title, doi: citation?.chapterDoi };
+      return { id: 'sec-' + htmlIdentifier(section.id), title: section.title, doi: citation?.chapterDoi ?? (issue ? projectIssueStudyCitationMetadata(manuscript, section.id, language)?.articleDoi : undefined) };
     }), language, context.title);
     documents = split.documents;
     for (const [id, href] of split.targets) targetDocuments.set(id, href);
@@ -173,30 +252,49 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     front.xhtml = front.xhtml.replace(/<body(?:\s[^>]*)?>/, tag => tag + '<figure class="epub-cover"><img src="' + href + '" alt="' + escapeXml(cover.alt) + '"/></figure>');
     if (!front.xhtml.includes('src="' + href + '"')) throw new Error('Cannot insert EPUB cover into front matter.');
   }
+  const groups = issue ? ojsIssueSectionLabels(manuscript, language) : new Map();
   const toc = (sections: typeof context.sections): string => '<ol>' + sections.map(section => {
     const id = sharedProjection ? htmlIdentifier(section.id) : section.id;
     if (options.splitVolume && targetDocuments.size && !targetDocuments.has('sec-' + id)) throw new Error('Missing EPUB navigation target.');
     return '<li><a href="' + escapeXml(targetDocuments.get('sec-' + id) ?? 'article.xhtml') + '#sec-' + escapeXml(id) + '">' +
-      escapeXml(section.title || 'Section') + '</a>' + (section.children.length ? toc(section.children) : '') + '</li>';
+      escapeXml((groups.get(section.id)?.label ? groups.get(section.id).label + ' — ' : '') + (section.title || 'Section')) + '</a>' + (section.children.length ? toc(section.children) : '') + '</li>';
   }).join('') + '</ol>';
-  const navTitle = language.startsWith('hu') ? 'Tartalom' : language.startsWith('de') ? 'Inhalt' : 'Contents';
+  const navigationLabels: Record<string, [string, string]> = {
+    hu: ['Tartalom', 'Nyomtatott oldalak'], en: ['Contents', 'Print pages'], de: ['Inhalt', 'Druckseiten'],
+    fr: ['Sommaire', 'Pages imprimées'], es: ['Contenido', 'Páginas impresas'], it: ['Indice', 'Pagine stampate'],
+    nl: ['Inhoud', 'Gedrukte pagina’s'], pl: ['Spis treści', 'Strony drukowane'],
+  };
+  const [navTitle, pageTitle] = navigationLabels[language.split('-')[0]!] ?? navigationLabels.en!;
+  const pageList = printPages.length ? '<nav epub:type="page-list"><h2>' + pageTitle + '</h2><ol>' +
+    printPages.map(page => '<li><a href="' + (targetDocuments.get(page.id) ?? 'article.xhtml') +
+      '#' + page.id + '">' + page.label + '</a></li>').join('') + '</ol></nav>' : '';
   const nav = '<?xml version="1.0" encoding="UTF-8"?>' +
     '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' +
     escapeXml(language) + '"><head><title>' + navTitle + '</title></head><body><nav epub:type="toc"><h1>' +
-    navTitle + '</h1>' + toc(context.sections) + '</nav></body></html>';
+    navTitle + '</h1>' + toc(context.sections) + '</nav>' + pageList + '</body></html>';
 
   const matter = manuscript.titleMatter;
   const metadataText = (tag: string, value: string | undefined) => value?.trim() ? '<dc:' + tag + '>' + escapeXml(value.trim()) + '</dc:' + tag + '>' : '';
   const bookIdentifiers = [matter?.isbn, matter?.electronicIsbn].filter((value): value is string => !!value && /^(?:97[89]\d{10}|\d{9}[\dX])$/i.test(value.replace(/[\s-]/g, '')));
-  const doi = matter?.doi?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
+  const nativeDoi = study?.articleDoi ?? (typeof imported?.doi === 'string' ? imported.doi : undefined);
+  const doi = (nativeDoi ?? matter?.doi)?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
   const bookMetadata = [...new Set(bookIdentifiers.map(value => value.replace(/[\s-]/g, '').toUpperCase()))].map(value => metadataText('identifier', 'urn:isbn:' + value)).join('') +
     (doi && /^10\.\d{4,9}\/[^\s<>"']+$/u.test(doi) ? metadataText('identifier', 'https://doi.org/' + doi) : '') +
     metadataText('publisher', matter?.publisherName) + metadataText('description', context.abstract) +
     (matter?.seriesTitle?.trim() ? '<meta property="belongs-to-collection" id="series">' + escapeXml(matter.seriesTitle.trim()) + '</meta><meta refines="#series" property="collection-type">series</meta>' : '');
+  const journalMetadata = Object.entries(titles).filter(([lang]) => normalizeLanguage(lang) !== language)
+    .map(([lang, value]) => '<dc:title xml:lang="' + escapeXml(lang) + '">' + escapeXml(value) + '</dc:title>').join('') +
+    Object.entries(manuscript.abstracts ?? {}).filter(([lang, value]) => value && normalizeLanguage(lang) !== language)
+      .map(([lang, value]) => '<dc:description xml:lang="' + escapeXml(normalizeLanguage(lang)) + '">' + escapeXml(value!) + '</dc:description>').join('') +
+    [study?.journalTitle, study?.issueDoi && 'https://doi.org/' + study.issueDoi,
+      (study?.printIssn || (issue && matter?.issn)) && 'ISSN (print) ' + (study?.printIssn ?? matter?.issn),
+      (study?.onlineIssn || (issue && matter?.eissn)) && 'ISSN (online) ' + (study?.onlineIssn ?? matter?.eissn),
+      study && [study.volume, study.issue, study.year].filter(Boolean).join(' / ')]
+      .filter((value): value is string => !!value).map(value => metadataText('relation', value)).join('');
   const documentManifest = documents.map(item => '<item id="' + item.id + '" href="' + item.href + '" media-type="application/xhtml+xml"/>').join('');
   const spine = documents.map(item => '<itemref idref="' + item.id + '"/>').join('');
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="${escapeXml(language)}"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="pub-id">${escapeXml(identifier)}</dc:identifier><dc:title>${escapeXml(context.title)}</dc:title><dc:language>${escapeXml(language)}</dc:language><meta property="dcterms:modified">${modified}</meta>${context.contributors.map((item) => `<dc:creator>${escapeXml(item.displayName)}</dc:creator>`).join('')}${bookMetadata}</metadata><manifest>${documentManifest}<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="styles.css" media-type="text/css"/>${extraManifest.join('')}</manifest><spine>${spine}</spine></package>`;
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="${escapeXml(language)}"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="pub-id">${escapeXml(identifier)}</dc:identifier><dc:title>${escapeXml(context.title)}</dc:title><dc:language>${escapeXml(language)}</dc:language><meta property="dcterms:modified">${modified}</meta>${context.contributors.map((item) => `<dc:creator>${escapeXml(item.displayName)}</dc:creator>`).join('')}${bookMetadata}${journalMetadata}</metadata><manifest>${documentManifest}<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="styles.css" media-type="text/css"/>${extraManifest.join('')}</manifest><spine>${spine}</spine></package>`;
 
   const container = `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`;

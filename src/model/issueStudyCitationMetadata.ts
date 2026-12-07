@@ -8,6 +8,7 @@ export interface IssueStudyCitationMetadata {
   status: 'planned';
   journalTitle?: string;
   articleDoi?: string;
+  titles?: Record<string, string>;
   issueDoi?: string;
   printIssn?: string;
   onlineIssn?: string;
@@ -35,6 +36,15 @@ function localized(value: unknown, locale: string): string | undefined {
   return scalar(map[locale]) || scalar(Object.entries(map).find(([key]) => normalized(key) === normalized(locale))?.[1]) ||
     scalar(Object.entries(map).find(([key]) => normalized(key).split('-')[0] === language)?.[1]) ||
     Object.values(map).map(scalar).find(Boolean);
+}
+export function journalTitles(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [locale, title] of Object.entries(record(value) ?? {})) {
+    if (/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(locale) && typeof title === 'string' && title.trim()) {
+      result[locale.replaceAll('_', '-')] = title.trim();
+    }
+  }
+  return result;
 }
 function doi(value: unknown): string | undefined {
   const candidate = scalar(value)?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
@@ -89,7 +99,7 @@ export function projectIssueStudyCitationMetadata(
   return {
     version: 1, status: 'planned',
     journalTitle: localized(context.name, locale) || scalar(source.titleMatter?.seriesTitle),
-    articleDoi, issueDoi, printIssn: issn(issue.printIssn), onlineIssn: issn(issue.onlineIssn),
+    articleDoi, issueDoi, titles: journalTitles(submission.title), printIssn: issn(issue.printIssn), onlineIssn: issn(issue.onlineIssn),
     volume: scalar(issue.volume), issue: scalar(issue.number), year: year && /^\d{4}$/.test(year) ? year : undefined,
     sectionTitle: localized(section.title, locale),
     ...(reviewedPages ? { pages: printedPageLabel(reviewedPages), firstPage: String(reviewedPages.firstPrintedPage),
@@ -105,5 +115,6 @@ export function getIssueStudyCitationMetadata(source: Pick<OmiManuscriptState, '
     const text = scalar(value[key]);
     if (text) result[key] = text;
   }
+  result.titles = journalTitles(value.titles);
   return result;
 }

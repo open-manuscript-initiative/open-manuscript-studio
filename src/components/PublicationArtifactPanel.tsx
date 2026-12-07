@@ -56,7 +56,7 @@ const commonText = {
     formats: {
       html: 'HTML',
       jats: 'JATS XML',
-      epub: 'EPUB 3',
+      epub: 'EPUB 3 (Preview)',
       'pdf-print': 'PDF / nyomtatási',
       'pdf-interactive': 'PDF / interaktív',
     },
@@ -85,7 +85,7 @@ const commonText = {
     formats: {
       html: 'HTML',
       jats: 'JATS XML',
-      epub: 'EPUB 3',
+      epub: 'EPUB 3 (Preview)',
       'pdf-print': 'PDF / print',
       'pdf-interactive': 'PDF / interactive',
     },
@@ -242,7 +242,7 @@ function PublicationArtifactForm({
   );
   const formatAllowed =
     selectedCapability?.available === true &&
-    (format !== 'epub' || provider === 'omp') &&
+    (format !== 'epub' || provider === 'omp' || (documentKind === 'study' && !!target?.installationId && !!target.contextId && !!target.workflowToken)) &&
     publicationArtifactFormatAvailableForDocument(manuscript, format);
 
   function invalidatePrepared(): void {
@@ -311,7 +311,7 @@ function PublicationArtifactForm({
       const available = result.target.formats.filter(
         (item) =>
           item.available &&
-          (item.id !== 'epub' || provider === 'omp') &&
+          (item.id !== 'epub' || provider === 'omp' || (documentKind === 'study' && !!result.target?.installationId && !!result.target.contextId && !!result.target.workflowToken)) &&
           publicationArtifactFormatAvailableForDocument(
             manuscript,
             item.id,
@@ -398,6 +398,7 @@ function PublicationArtifactForm({
         submissionId: target.submissionId,
         publicationId: target.publicationId,
         ...volumeBinding,
+        ...(artifact.format === 'epub' && provider === 'ojs' ? { expectedInstallationId: target.installationId, expectedJournalId: target.contextId } : {}),
         locale,
         genreId: Number(genreId),
         format: artifact.format,
@@ -527,7 +528,7 @@ function PublicationArtifactForm({
                 {target.formats.map((item) => {
                   const allowed =
                     item.available &&
-                    (item.id !== 'epub' || provider === 'omp') &&
+                    (item.id !== 'epub' || provider === 'omp' || (documentKind === 'study' && !!target.installationId && !!target.contextId && !!target.workflowToken)) &&
                     publicationArtifactFormatAvailableForDocument(
                       manuscript,
                       item.id,

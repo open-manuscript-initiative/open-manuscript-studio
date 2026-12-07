@@ -304,3 +304,61 @@ test('large planned issue preserves article ordering, separate identities and on
   assert.deepEqual(compareOjsIssue(issue,input).items.map(item=>item.status),Array(41).fill('unchanged'));
   assert.equal(JSON.stringify(input),before);
 });
+
+test('journal EPUB keeps article identities, language variants and verified print starts in the reader spine', async () => {
+  const { buildEpubPublicationExport } = await import('../src/services/exportEpub.ts');
+  const { preparePublicationArtifact } = await import('../src/services/publicationArtifact.ts');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const input = fixture();
+  const first = input.sections[0]!.articles[0]!;
+  first.submission = { ...first.submission, publicationExternalId: first.publicationExternalId,
+    citationMetadata: { doi: '10.1234/first' }, title: { hu: 'Első tanulmány', en: 'First study' },
+    abstract: { hu: 'Összefoglaló', de: 'Deutsche Zusammenfassung' } };
+  input.context.publicationMatter = { publisher: 'Journal publisher', editorialBoard: [{ role: { hu: 'Szerkesztő' }, members: [{ name: 'Editorial Person' }] }] };
+  const issue = createJournalIssueFromOjsHandoff(input, 'hu');
+  const roots = issue.sections.filter(section => !getParentSectionId(section));
+  const ranges = roots.map((root, index) => ({ rootSectionId: root.id, firstPrintedPage: 21 + index * 10, lastPrintedPage: 30 + index * 10 }));
+  const whole = await buildEpubPublicationExport(issue, issue.id, ranges);
+  const study = projectIssueStudyForExport(issue, roots[0]!.id, { reviewedPrintedPages: ranges[0] });
+  const article = await preparePublicationArtifact(study, 'epub');
+  const dir = mkdtempSync(join(tmpdir(), 'omi-journal-epub-'));
+  try {
+    const file = (name: string, bytes: Uint8Array) => {
+      const path = join(dir, name + '.epub');
+      writeFileSync(path, bytes);
+      return path;
+    };
+    const issueFile = file('issue', whole.bytes);
+    const articleFile = file('article', article.bytes);
+    const xml = (path: string, entry: string) => execFileSync('unzip', ['-p', path, 'EPUB/' + entry], { encoding: 'utf8' });
+    const issueOpf = xml(issueFile, 'package.opf'), articleOpf = xml(articleFile, 'package.opf');
+    assert.doesNotMatch(issueOpf, /10\.1234\/first/);
+    assert.match(issueOpf, /ISSN \(print\) 1234-5679/);
+    assert.match(issueOpf, /ISSN \(online\) 2049-3630/);
+    assert.match(articleOpf, /https:\/\/doi.org\/10.1234\/first/);
+    assert.match(articleOpf, /xml:lang="en">First study/);
+    assert.match(articleOpf, /xml:lang="de">Deutsche Zusammenfassung/);
+    assert.match(xml(issueFile, 'article.xhtml'), /Editorial Person/);
+    assert.match(xml(issueFile, 'chapter-1.xhtml'), /10\.1234\/first/);
+    assert.doesNotMatch(xml(issueFile, 'chapter-2.xhtml'), /10\.1234\/first/);
+    assert.match(xml(issueFile, 'nav.xhtml'), /chapter-1.xhtml#printed-page-21/);
+    assert.match(xml(articleFile, 'article.xhtml'), /role="doc-pagebreak"/);
+    const withoutPages = await buildEpubPublicationExport(issue);
+    assert.doesNotMatch(xml(file('unpaginated', withoutPages.bytes), 'nav.xhtml'), /page-list/);
+    if (process.env.EPUBCHECK_JAR) {
+      for (const path of [issueFile, articleFile]) execFileSync('java', ['-jar', process.env.EPUBCHECK_JAR, '--failonwarnings', path]);
+      const invalid = Uint8Array.from(article.bytes);
+      const offset = Buffer.from(invalid).indexOf('application/epub+zip');
+      invalid[offset] = 0x7a;
+      const rejected = spawnSync('java', ['-jar', process.env.EPUBCHECK_JAR, '--failonwarnings', file('invalid', invalid)]);
+      assert.equal(rejected.status, 1);
+    }
+    if (process.env.PKP_EPUB_FIXTURE) writeFileSync(process.env.PKP_EPUB_FIXTURE, JSON.stringify({
+      manuscriptId: study.id, format: article.format, mediaType: article.mediaType, fileName: article.fileName,
+      build: article.build, artifactBase64: article.artifactBase64,
+    }));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

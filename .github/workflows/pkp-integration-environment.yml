@@ -158,6 +158,16 @@ jobs:
           jq -n --arg platform "$PLATFORM" --arg version "$PKP_VERSION" --arg plugin "$plugin_sha" --arg studio "$GITHUB_SHA" \
             '{platform:$platform,version:$version,pluginCommit:$plugin,studioCommit:$studio}' > tests/pkp-integration/runtime/acceptance-source.json
 
+      - name: Validate journal renditions and prepare the native OJS proof
+        if: matrix.target.platform == 'ojs'
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 https://github.com/w3c/epubcheck/releases/download/v5.3.0/epubcheck-5.3.0.zip -o "$RUNNER_TEMP/epubcheck.zip"
+          echo "6c07e68584b2e2ce2f89fe06e1246dfead3eb36b46b340e7d93524f29dcff6c5  $RUNNER_TEMP/epubcheck.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/epubcheck.zip" -d "$RUNNER_TEMP"
+          EPUBCHECK_JAR="$RUNNER_TEMP/epubcheck-5.3.0/epubcheck.jar" PKP_EPUB_FIXTURE=tests/pkp-integration/runtime/journal-epub.json \
+            node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/ojs-issue-project.test.ts
+
       - name: Validate Compose configuration
         run: npm run pkp:config -- ${{ matrix.target.platform }} > /tmp/pkp-compose.yml
 

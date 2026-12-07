@@ -1,3 +1,4 @@
+import { journalTitles } from '../../model/issueStudyCitationMetadata';
 import { applyOjsReviewAnnotations } from './applyOjsReviewAnnotations';
 import type { OmiManuscript } from '../../types/omi';
 import { attachImportedDocumentSource, importedDocumentSourceLabel } from '../../model/importedDocumentSource';
@@ -122,7 +123,10 @@ export function createManuscriptFromOjsLaunch(
     abstracts,
     keywordsByLocale,
     metadata,
-    extensions,
+    extensions: {
+      ...extensions,
+      'org.openmanuscript.ojs.article-metadata': { titles: journalTitles(launch.submission?.title), doi: launch.submission?.citationMetadata?.doi ?? undefined },
+    },
   };
 }
 
