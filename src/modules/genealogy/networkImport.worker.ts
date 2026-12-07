@@ -27,6 +27,6 @@ self.onmessage = async ({ data: files }: MessageEvent<File[]>) => {
     }
     self.postMessage({ graph, summary: { directed: graph.edges.filter(edge => edge.directed).length, attributes: [...attributes], incompatible } });
   } catch (error) {
-    self.postMessage({ error: error instanceof GraphError ? error.code : 'invalid' });
+    self.postMessage({ error: error instanceof GraphError ? error.code : 'invalid', reference: error instanceof GraphError ? error.reference : undefined });
   }
 };

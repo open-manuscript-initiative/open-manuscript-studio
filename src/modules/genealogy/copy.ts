@@ -16,7 +16,7 @@ const en = {
   intro:
     'Create and edit people and relationships. Family-tree and network views share this project.',
   local:
-    'Choose a project file in a cloud-synchronized folder or a file provider exposed by your device. Changes synchronize while Studio is open. Provider propagation can take time; conflicting edits are shown before either copy is replaced. Project data moves directly between Studio and the selected file, not through the Studio server. An inserted diagram is only a snapshot.',
+    'Choose a project file in a cloud-synchronized folder or a file provider exposed by your device. Changes synchronize while Studio is open. Provider propagation can take time; conflicting edits are shown before either copy is replaced. Project data moves directly between Studio and the selected file, not through the Studio server.',
   cloudHeading: 'Project cloud file',
   cloudInfo: 'Choose an existing OMI research-project file or create one in a cloud-backed location. Select the same file on other devices to share the project.',
   cloudConnect: 'Connect existing cloud project', cloudReconnect: 'Reconnect cloud file', cloudCreate: 'Create project in cloud storage', cloudDisconnect: 'Disconnect cloud file',
@@ -94,6 +94,7 @@ const en = {
   exportSvg: 'Export diagram SVG',
   exportCsv: 'Export relationships CSV',
   original: 'Download original import',
+  gephiVersion: 'Choose GEXF 1.2 or 1.3.',
   gephiHint: "Select one GEXF or GraphML file, or both Gephi CSV tables (nodes and edges). For a .gephi project, use File → Export → Graph file in Gephi.",
   reading: "Reading files…",
   parsing: "Processing network…",
@@ -181,7 +182,7 @@ const hu: typeof en = {
   intro:
     'Személyek és kapcsolatok létrehozása, szerkesztése. A családfa és a kapcsolati háló közös projektet használ.',
   local:
-    'Válassz felhővel szinkronizált mappában vagy az eszköz fájlszolgáltatójánál lévő projektfájlt. A módosítások a Stúdió megnyitásakor szinkronizálódnak. A szolgáltató szinkronja késhet; az ütköző módosításokat a rendszer jelzi, és egyik példányt sem írja felül csendben. A projektadat közvetlenül a Stúdió és a kiválasztott fájl között mozog, nem a Stúdió szerverén keresztül. A kéziratba szúrt ábra pillanatkép.',
+    'Válassz felhővel szinkronizált mappában vagy az eszköz fájlszolgáltatójánál lévő projektfájlt. A módosítások a Stúdió megnyitásakor szinkronizálódnak. A szolgáltató szinkronja késhet; az ütköző módosításokat a rendszer jelzi, és egyik példányt sem írja felül csendben. A projektadat közvetlenül a Stúdió és a kiválasztott fájl között mozog, nem a Stúdió szerverén keresztül.',
   cloudHeading: 'Projekt felhőfájlja', cloudInfo: 'Válassz meglévő OMI kutatásiprojekt-fájlt, vagy hozz létre egyet felhőtárhelyen. Más eszközökön is ugyanazt a fájlt válaszd ki a projekt megosztásához.',
   cloudConnect: 'Meglévő felhőprojekt csatlakoztatása', cloudReconnect: 'Felhőfájl újracsatlakoztatása', cloudCreate: 'Projekt létrehozása a felhőtárhelyen', cloudDisconnect: 'Felhőfájl leválasztása',
   cloudDisconnected: 'Nincs felhőprojekt-fájl csatlakoztatva. Ezen az eszközön helyi munkapéldány marad.', cloudSyncing: 'Projektfájl szinkronizálása…', cloudSynced: 'A projektfájl szinkronizálva',
@@ -259,6 +260,7 @@ const hu: typeof en = {
   exportSvg: 'Ábra SVG-exportja',
   exportCsv: 'Kapcsolatok CSV-exportja',
   original: 'Eredeti importfájl letöltése',
+  gephiVersion: 'Válassz GEXF 1.2-es vagy 1.3-as fájlt.',
   gephiHint: "Válassz egy GEXF- vagy GraphML-fájlt, vagy a két Gephi CSV-táblát (csomópontok és élek). A .gephi projektet a Gephi File → Export → Graph file menüpontjával exportálhatod.",
   reading: "Fájlok olvasása…",
   parsing: "Hálózat feldolgozása…",
@@ -349,7 +351,7 @@ const de: typeof en = {
   intro:
     'Personen und Beziehungen erstellen und bearbeiten. Stammbaum und Netzwerk verwenden ein gemeinsames Projekt.',
   local:
-    'Wählen Sie eine Projektdatei in einem synchronisierten Cloudordner oder bei einem Dateianbieter Ihres Geräts aus. Änderungen werden synchronisiert, solange Studio geöffnet ist. Die Anbietersynchronisierung kann dauern; Konflikte werden angezeigt, bevor eine Version ersetzt wird. Projektdaten bewegen sich direkt zwischen Studio und der ausgewählten Datei, nicht über den Studio-Server. Eingefügte Diagramme bleiben Momentaufnahmen.',
+    'Wählen Sie eine Projektdatei in einem synchronisierten Cloudordner oder bei einem Dateianbieter Ihres Geräts aus. Änderungen werden synchronisiert, solange Studio geöffnet ist. Die Anbietersynchronisierung kann dauern; Konflikte werden angezeigt, bevor eine Version ersetzt wird. Projektdaten bewegen sich direkt zwischen Studio und der ausgewählten Datei, nicht über den Studio-Server.',
   cloudHeading: 'Cloud-Projektdatei', cloudInfo: 'Wählen Sie eine vorhandene OMI-Forschungsprojektdatei oder erstellen Sie eine Datei an einem Cloud-Speicherort. Wählen Sie auf anderen Geräten dieselbe Datei aus, um das Projekt gemeinsam zu verwenden.',
   cloudConnect: 'Vorhandenes Cloud-Projekt verbinden', cloudReconnect: 'Cloud-Datei erneut verbinden', cloudCreate: 'Projekt im Cloud-Speicher erstellen', cloudDisconnect: 'Cloud-Datei trennen',
   cloudDisconnected: 'Keine Cloud-Projektdatei verbunden. Auf diesem Gerät bleibt eine lokale Arbeitskopie.', cloudSyncing: 'Projektdatei wird synchronisiert…', cloudSynced: 'Projektdatei synchronisiert',
@@ -426,6 +428,7 @@ const de: typeof en = {
   exportSvg: 'Diagramm als SVG',
   exportCsv: 'Beziehungen als CSV',
   original: 'Originalimport herunterladen',
+  gephiVersion: 'Eine GEXF-Datei der Version 1.2 oder 1.3 auswählen.',
   gephiHint: "Eine GEXF- oder GraphML-Datei oder beide Gephi-CSV-Tabellen (Knoten und Kanten) auswählen. Ein .gephi-Projekt in Gephi über File → Export → Graph file exportieren.",
   reading: "Dateien werden gelesen…",
   parsing: "Netzwerk wird verarbeitet…",

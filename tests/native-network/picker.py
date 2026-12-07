@@ -45,7 +45,7 @@ def linux_picker():
     app = wait(lambda: window('^' + ready + '$'), ready)
     run('xdotool', 'windowfocus', '--sync', app)
     run('xdotool', 'key', 'space')
-    picker = wait(lambda: window('(?i)open|Open|Select File|Choose File|File Chooser'.replace('(?i)', '')), 'GTK file chooser')
+    picker = wait(lambda: window('[Oo]pen|Select File|Choose File|File Chooser'), 'GTK file chooser')
     run('xdotool', 'windowfocus', '--sync', picker)
     run('xdotool', 'key', 'ctrl+l')
     time.sleep(0.5)

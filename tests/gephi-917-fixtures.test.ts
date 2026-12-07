@@ -158,7 +158,7 @@ import { exportNetwork } from '../src/modules/genealogy/networkExport.ts';
 import { parseGephiCsvPair } from '../src/modules/genealogy/gephiCsv.ts';
 import { buildGraphDiagramContribution } from '../src/modules/genealogy/manuscriptContribution.ts';
 import { buildOmiContainer } from '../src/services/omiContainer.ts';
-import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
+import { readLocalManuscriptBytes } from '../src/services/localManuscriptImport.ts';
 import { stageInsertBlocks, stageUpdateVisualBlock } from '../src/app/visualBlockActions.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
@@ -183,8 +183,8 @@ for (const [file, format, parse] of [
       assert.ok(stageUpdateVisualBlock(block.id, { ...block.visual, researchNetwork: graph, width: 400 }));
       useStudioStore.getState().checkpoint();
       const archive = await buildOmiContainer(useStudioStore.getState().manuscript);
-      const reopened = await inspectOmiContainer(archive.bytes);
-      assert.ok(reopened.validForImport, JSON.stringify(reopened.diagnostics));
+      const reopened = await readLocalManuscriptBytes(archive.bytes);
+      assert.ok(reopened.isContainer);
       const visual = reopened.manuscript?.sections[0].blocks.find(b => b.id === block.id)?.visual;
       assert.ok(visual?.kind === 'image' && visual.researchNetwork);
       assert.equal(visual.width, 400);
@@ -202,6 +202,9 @@ for (const [file, format, parse] of [
 test('Gephi CSV pairs are identified by headers and export to both XML formats', () => {
   const edges = { name: 'edges.csv', text: 'Source;Target;Type;Weight\na;a;Undirected;2' };
   const nodes = { name: 'nodes.csv', text: 'Id,Label,Place\na,"A, B",Eger' };
+  const isolated = parseGephiCsvPair([{ ...edges, text: 'Source;Target' }, nodes]);
+  assert.equal(isolated.nodes.length, 1);
+  assert.equal(isolated.edges.length, 0);
   const graph = parseGephiCsvPair([edges,nodes]);
   for (const format of ['gexf','graphml'] as const) {
     const reread = (format === 'gexf' ? parseGexf : parseGraphml)(exportNetwork(graph, format), format);

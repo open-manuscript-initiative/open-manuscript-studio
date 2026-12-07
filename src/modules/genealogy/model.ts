@@ -119,11 +119,17 @@ export class GraphError extends Error {
     | 'gedcom'
     | 'version';
   line?: number;
+  reference?: string;
   constructor(code: GraphError['code'], line?: number) {
     super(code);
     this.code = code;
     this.line = line;
   }
+}
+export function missingEndpoint(source: string | null, target: string | null): GraphError {
+  const error = new GraphError('reference');
+  error.reference = (source || '∅').slice(0, 256) + ' → ' + (target || '∅').slice(0, 256);
+  return error;
 }
 export function createGraphWorkspace(): GraphWorkspace {
   return {

@@ -1,5 +1,5 @@
 import { parseDelimited } from '../statistical-analysis/model';
-import { createGraphWorkspace, GraphError, isGraphWorkspace, MAX_GRAPH_NODES, MAX_GRAPH_EDGES, MAX_IMPORT_BYTES, newGraphNode, newGraphEdge } from './model';
+import { missingEndpoint, createGraphWorkspace, GraphError, isGraphWorkspace, MAX_GRAPH_NODES, MAX_GRAPH_EDGES, MAX_IMPORT_BYTES, newGraphNode, newGraphEdge } from './model';
 
 export interface NetworkFile { name: string; text: string }
 
@@ -9,7 +9,7 @@ export function parseGephiCsvPair(files: NetworkFile[]) {
   const tables = files.map(file => {
     if (new TextEncoder().encode(file.text).length > MAX_IMPORT_BYTES) throw new GraphError('limit');
     const header = file.text.split(/[\r\n]/, 1)[0];
-    const table = parseDelimited(file.text, header.includes(';') ? ';' : undefined);
+    const table = parseDelimited(file.text, header.includes(';') ? ';' : undefined, true);
     if (!table) throw new GraphError('invalid');
     const keys = table.columns.map(key => key.toLowerCase());
     if (new Set(keys).size !== keys.length) throw new GraphError('duplicate');
@@ -36,7 +36,7 @@ export function parseGephiCsvPair(files: NetworkFile[]) {
   graph.edges = edges.rows.map((row, i) => {
     const id = row[edges.keys.indexOf('id')] || 'csv-edge-' + i;
     const edge = newGraphEdge(id, row[edges.keys.indexOf('source')], row[edges.keys.indexOf('target')], 'other');
-    if (!ids.has(edge.from) || !ids.has(edge.to)) throw new GraphError('reference');
+    if (!ids.has(edge.from) || !ids.has(edge.to)) throw missingEndpoint(edge.from, edge.to);
     const direction = row[edges.keys.indexOf('type')]?.toLowerCase();
     if (direction && !['directed','undirected'].includes(direction)) throw new GraphError('invalid');
     edge.directed = direction !== 'undirected';

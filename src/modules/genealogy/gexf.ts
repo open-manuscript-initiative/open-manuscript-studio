@@ -1,6 +1,6 @@
 import { XMLSerializer } from '@xmldom/xmldom';
 import { parseGraphXml } from './parseGraphXml';
-import { GraphError, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_IMPORT_BYTES, createGraphWorkspace, newGraphEdge, newGraphNode, type GraphWorkspace } from './model';
+import { GraphError, MAX_GRAPH_EDGES, MAX_GRAPH_NODES, MAX_IMPORT_BYTES, missingEndpoint, createGraphWorkspace, newGraphEdge, newGraphNode, type GraphWorkspace } from './model';
 
 /** Strict, bounded GEXF reader. No network fetches or external XML entities. */
 export function parseGexf(raw: string, fileName: string): GraphWorkspace {
@@ -69,7 +69,7 @@ export function parseGexf(raw: string, fileName: string): GraphWorkspace {
   for (let index = 0; index < edges.length; index++) {
     const el = edges[index]!;
     const from = el.getAttribute('source'), to = el.getAttribute('target');
-    if (!from || !to || !nodeIds.has(from) || !nodeIds.has(to)) throw new GraphError('reference');
+    if (!from || !to || !nodeIds.has(from) || !nodeIds.has(to)) throw missingEndpoint(from, to);
     // Gephi self-loops are supported as generic network relationships.
     const id = el.getAttribute('id') || `gexf-edge-${index}`;
     if (edgeIds.has(id)) throw new GraphError('duplicate');

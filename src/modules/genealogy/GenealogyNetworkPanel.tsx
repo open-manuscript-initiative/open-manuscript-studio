@@ -27,6 +27,7 @@ import {
   RELATION_KINDS,
   relationshipCsv,
   removeNode,
+  type GephiMetadata,
   type GraphEdge,
   type GraphMode,
   type GraphNode,
@@ -68,6 +69,19 @@ function errorMessage(error: unknown, t: GraphCopy): string {
     ? `${t[keys[error.code] ?? 'errorInvalid']}${error.line ? ` (${t.line} ${error.line})` : ''}`
     : t.errorRead;
 }
+function NetworkAttributes({ metadata, title, onChange }: {
+  metadata?: GephiMetadata; title: string; onChange: (metadata: GephiMetadata) => void;
+}) {
+  const values = Object.entries(metadata?.attributes ?? {}).filter(([key]) => key !== 'label');
+  if (!metadata || !values.length) return null;
+  return <fieldset><legend>{title}</legend>{values.map(([key, value]) => <label key={key}>
+    {key}{metadata.attributeTypes?.[key] && ' (' + metadata.attributeTypes[key] + ')'}
+    <input value={value} maxLength={10000} onChange={event => onChange({
+      ...metadata, attributes: { ...metadata.attributes, [key]: event.target.value },
+    })} />
+  </label>)}</fieldset>;
+}
+
 type PanelProps = { locale?: string; storageKey: string; mode: GraphMode };
 export function GenealogyNetworkPanel(props: PanelProps) {
   const manuscript = useStudioStore(state => state.manuscript);
@@ -82,7 +96,7 @@ export function GenealogyNetworkPanel(props: PanelProps) {
     ? networks.find(item => item.id === selection.blockId) : undefined;
   return <>
     {props.mode === 'network' && networks.length > 0 && <label>{t.editNetwork}
-      <select value={active?.id ?? ''} onChange={event => setSelection({ manuscriptId: manuscript.id, blockId: event.target.value })}>
+      <select aria-label={t.editNetwork} value={active?.id ?? ''} onChange={event => setSelection({ manuscriptId: manuscript.id, blockId: event.target.value })}>
         <option value="">{t.localNetwork}</option>
         {networks.map(item => <option key={item.id} value={item.id}>{item.section} · {item.graph.title || t.manuscriptNetwork}</option>)}
       </select>
@@ -162,7 +176,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
   );
   const displayed = people
     .filter((n) =>
-      `${n.label} ${n.givenName} ${n.familyName} ${n.alternateNames.join(' ')}`
+      `${n.label} ${n.givenName} ${n.familyName} ${n.alternateNames.join(' ')} ${n.id} ${Object.values(n.gephi?.attributes ?? {}).join(' ')}`
         .toLocaleLowerCase(locale)
         .includes(search.toLocaleLowerCase(locale)),
     )
@@ -242,7 +256,12 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
             parser.onerror = () => reject(new GraphError('invalid'));
             parser.onmessage = ({ data }) => {
               if (data.progress) { setProgress(data.progress); return; }
-              if (data.error) { reject(new GraphError(data.error)); return; }
+              if (data.error) {
+                const failure = new GraphError(data.error);
+                failure.reference = data.reference;
+                reject(failure);
+                return;
+              }
               setPending({ workspace: data.graph, fileName: files.map(item => item.name).join(' + '), warnings: {}, summary: data.summary });
               resolve();
             };
@@ -265,7 +284,8 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         });
       }
     } catch (e) {
-      setError(errorMessage(e, t));
+      setError(e instanceof GraphError && e.code === 'version' && /\.gexf$/i.test(file.name)
+        ? t.gephiVersion : errorMessage(e, t) + (e instanceof GraphError && e.reference ? ' ' + e.reference : ''));
     } finally {
       setBusy(false);
     }
@@ -319,14 +339,9 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
       (n) =>
         n.id !== selected.id && (mode === 'network' || n.kind === 'person'),
     );
-    setEdgeDraft(
-      newGraphEdge(
-        newWorkspaceId(),
-        selected.id,
-        other?.id ?? '',
-        mode === 'tree' ? 'parent' : 'other',
-      ),
-    );
+    const edge = newGraphEdge(newWorkspaceId(), selected.id, other?.id ?? selected.id, mode === 'tree' ? 'parent' : 'other');
+    if (mode === 'network') edge.gephi = {};
+    setEdgeDraft(edge);
   }
   async function downloadFile(
     name: string,
@@ -801,6 +816,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
                 </label>
               )}
             </div>
+            <NetworkAttributes metadata={draft.gephi} title={t.attributes} onChange={gephi => setDraft({ ...draft, gephi })} />
             <p className="genealogy-hint">{t.datesHint}</p>
             <div className="genealogy-toolbar">
               <button type="submit">{t.save}</button>
@@ -823,7 +839,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         <legend>{t.relationships}</legend>
         <button
           type="button"
-          disabled={!selected || workspace.nodes.length < 2}
+          disabled={!selected || (mode === 'tree' && workspace.nodes.length < 2)}
           onClick={beginRelation}
         >
           {t.addRelation}
@@ -924,6 +940,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
                   }
                 />
               </label>
+              <NetworkAttributes metadata={edgeDraft.gephi} title={t.attributes} onChange={gephi => setEdgeDraft({ ...edgeDraft, gephi })} />
               {edgeDraft.kind === 'parent' && (
                 <label>
                   {t.pedigree}
