@@ -194,7 +194,8 @@ test('cell rotation and writing direction persist through mobile preview and HTM
   await expect(canvas.getByRole('textbox')).toHaveCount(0);
   await canvas.getByRole('button', { name: 'Print layout', exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await canvas.getByText('Cell formatting', { exact: true }).click();
+  // The resident table editor retains the disclosure opened before preview.
+  await expect(canvas.locator('details.omi-table-cell-formatting').filter({ has: page.getByText('Cell formatting', { exact: true }) })).toHaveJSProperty('open', true);
   await expect(rotation).toHaveValue('90');
   await expect(direction).toHaveValue('rtl');
 });

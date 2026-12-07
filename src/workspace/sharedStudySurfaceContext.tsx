@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { attachVolumeSelectionPreview } from '../editor/volumeSelectionPreview';
 import { useStudioStore } from '../app/useStudioStore';
 import { useStore } from 'zustand';
@@ -8,7 +8,8 @@ import type { WorkspaceDocumentIdentity } from './documentSession';
 export const SharedStudySurfaceContext = createContext<SharedStudySurface | null>(null);
 const empty = createSharedStudySurface({ tabId: '', manuscriptId: '' });
 export function SharedStudySurfaceProvider({ identity, children }: { identity: WorkspaceDocumentIdentity; children: ReactNode }) {
-  const [surface] = useState(() => createSharedStudySurface(identity));
+  // A new account must never inherit an editor lease, even for the same document.
+  const surface = useMemo(() => createSharedStudySurface(identity), [identity]);
   const { tabId, manuscriptId } = identity;
   useEffect(() => {
     try {

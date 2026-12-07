@@ -11,6 +11,7 @@ interface AuthoringWorkspaceState {
   researchAvailable: boolean;
   publicationActive: boolean;
   publicationAvailable: boolean;
+  localPublicationAvailable: boolean;
   publicationReader: boolean;
   openPublication: () => void;
   closePublication: () => void;
