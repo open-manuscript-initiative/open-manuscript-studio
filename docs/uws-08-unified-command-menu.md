@@ -9,3 +9,19 @@ DTP routes are offered only under the existing workflow visibility predicate, lo
 This is route-level and existing DTP command convergence, not complete direct execution of every nested file/import/export/formatting action. Nested controls retain their original owners. The common command descriptor registry remains an inventory for those action families. Shared cross-mode undo/redo and persistent DTP transient state remain open; the desktop categories are HU/DE/EN with English fallback, while route labels reuse the existing localization. UWS-09 handles customization. UWS-10 and UWS-12 must audit role/entitlement and nested action parity before removing any compatibility route.
 
 Four unit/source tests and one browser regression verify unique identities, role filtering, original DTP command delegation, desktop grouping and direct navigation. Existing tests are retained. Actual CI execution is required.
+
+### Desktop route and nested control parity
+
+The regression in `e2e/uws-menu-parity.spec.ts` opens each direct desktop panel twice for the same study, first from the manuscript menu and then from Publication. It compares the accessible headings, command names, field roles, order and disabled or selected states. The fixture has an editorial note and an enabled research module. A second check compares the actual route sets for the general, prepress and publisher profiles. Help and feedback have individual route identities in both menus.
+
+The following contexts retain their existing command owners.
+
+| Context | Where the command runs |
+| --- | --- |
+| Open, save, import and close | File opens the original document panel. File pickers, save dialogs and confirmation retain the document and platform checks of that panel. |
+| Research, integrations and external assignments | The corresponding panel loads its modules and checks current service or assignment access. An assignment entry requires a grant for the active manuscript. |
+| Selection formatting and proofing | The focused editor, its toolbar and the proofing panel own selection-sensitive actions. Switching a drawer page does not execute them. |
+| Publication workspace entry | The manuscript menu opens Publication. Inside Publication the workspace selector handles returning to the manuscript or proofreading. |
+| Google Play feedback | Android opens its store listing. Desktop Help and Studio feedback remain separate actions. |
+
+The browser comparison covers the control tree visible to those fixtures. Native save dialogs, user-specific subscriptions, devices and external assignment grants have separate acceptance paths.

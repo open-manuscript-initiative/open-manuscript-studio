@@ -176,16 +176,16 @@ export function StudioMenuWithHelp({
       setPlayFeedbackError(playFeedbackCopy.error);
     }
   }
-  const utilityNavigation = <>
-    <button type="button" data-help-navigation="true" className={`studio-menu-nav-button${helpOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={helpOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setHelpOpen(true); }}><CircleHelp size={18} aria-hidden="true" /><span>{copy.navigation}</span></button>
-    <button type="button" data-feedback-navigation="true" className={`studio-menu-nav-button${feedbackOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={feedbackOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setFeedbackOpen(true); }}><MessageSquareText size={18} aria-hidden="true" /><span>{feedbackLabel}</span></button>
-    {platform === 'android' ? (
+  const utilityNavigation = {
+    help: <button type="button" data-help-navigation="true" className={`studio-menu-nav-button${helpOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={helpOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setHelpOpen(true); }}><CircleHelp size={18} aria-hidden="true" /><span>{copy.navigation}</span></button>,
+    feedback: <button type="button" data-feedback-navigation="true" className={`studio-menu-nav-button${feedbackOpen ? ' studio-menu-nav-button--active' : ''}`} aria-current={feedbackOpen ? 'page' : undefined} onClick={() => { closeExternalViews(); setFeedbackOpen(true); }}><MessageSquareText size={18} aria-hidden="true" /><span>{feedbackLabel}</span></button>,
+    'google-play-feedback': platform === 'android' ? (
       <>
         <button type="button" data-google-play-feedback="true" className="studio-menu-nav-button" onClick={() => void openPlayFeedback()}><ExternalLink size={18} aria-hidden="true" /><span>{playFeedbackCopy.label}</span></button>
         {playFeedbackError ? <span role="alert">{playFeedbackError}</span> : null}
       </>
-    ) : null}
-  </>;
+    ) : null,
+  };
   const documentCloseAction = (
     <>
       {!native ? (
@@ -229,7 +229,7 @@ export function StudioMenuWithHelp({
       integrationsNavigation={integrationsNavigation}
       modulesNavigation={modulesNavigation}
       activeSupplementaryTask={listsOpen ? 'lists' : agentsOpen ? 'agents' : integrationsOpen ? 'integrations' : modulesOpen ? 'modules' : undefined}
-      navigationAfterSettings={utilityNavigation}
+      utilityNavigation={utilityNavigation}
       documentCloseAction={documentCloseAction}
       externalContentActive={externalContentActive}
     />

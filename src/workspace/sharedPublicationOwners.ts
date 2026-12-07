@@ -14,11 +14,16 @@ export function selectSharedPublicationOwners(manuscript: Pick<OmiManuscriptStat
     return owner && !owner.editor.isDestroyed && owner.host.isConnected ? [owner] : null;
   }
   const studies = partitionManuscriptStudies(manuscript.sections);
-  if (profile.volumeKind !== 'edited-volume' || studies.length < 2) return null;
+  if (!studies.length || (profile.volumeKind !== 'monograph' && studies.length < 2)) return null;
+  const byRoot = new Map<string, SharedStudyOwner>();
+  for (const owner of registered) {
+    if (owner.scope?.kind !== 'study' || byRoot.has(owner.scope.rootSectionId)) return null;
+    byRoot.set(owner.scope.rootSectionId, owner);
+  }
   const result: SharedStudyOwner[] = [];
   const blockIds = new Set<string>();
   for (const study of studies) {
-    const owner = registered.find(owner => owner.scope?.kind === 'study' && owner.scope.rootSectionId === study.rootSectionId);
+    const owner = byRoot.get(study.rootSectionId);
     if (!owner || owner.editor.isDestroyed || !owner.host.isConnected) return null;
     let valid = true;
     const ownBlockIds = new Set<string>();

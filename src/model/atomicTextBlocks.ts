@@ -1,4 +1,4 @@
-import { getSectionDepth } from './sectionStructure';
+import { buildSectionOutline } from './sectionStructure';
 import type { OmiBlock, OmiSection } from '../types/omi';
 
 /**
@@ -9,14 +9,14 @@ import type { OmiBlock, OmiSection } from '../types/omi';
 export function materializeSectionHeadingBlocks(
   sections: readonly OmiSection[],
 ): OmiSection[] {
-  return sections.map((section) => {
+  return buildSectionOutline(sections).map(({ section, depth }) => {
     // Untitled sections are valid body containers. Import, save/reopen and
     // migration must not insert an empty heading before their first paragraph.
     if (isSectionHeadingBlock(section.blocks[0]) || !section.title.trim()) return section;
 
     const level = Math.max(
       1,
-      Math.min(6, getSectionDepth(sections, section.id) + 1),
+      Math.min(6, depth + 1),
     );
 
     return {
