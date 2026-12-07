@@ -52,6 +52,13 @@ test('adding publication storage preserves legacy snapshots and admits one concu
   const stored = await store.load(id);
   assert.deepEqual(stored.state, writes[initialized.indexOf(true)]);
   assert.equal(stored.stateVersion, 0);
+  // Upgrade a populated baseline using the exact production migration.
+  await apply('20261207100000_retain_publication_source_package');
+  const source = () => sql.query('SELECT source_package FROM collaborative_publication_baselines WHERE document_id = $1', [id]);
+  assert.equal((await source()).rows[0].source_package, null);
+  const packageBytes = Buffer.from([0, 255, 17, 128]);
+  await sql.query('UPDATE collaborative_publication_baselines SET source_package = $1 WHERE document_id = $2', [packageBytes, id]);
+  assert.deepEqual(await store.load(id), stored);
   const candidates = [Uint8Array.of(3), Uint8Array.of(4)];
   const committed = await Promise.all(candidates.map(state => store.saveState(stored, state)));
   assert.equal(committed.filter(Boolean).length, 1);
@@ -61,5 +68,6 @@ test('adding publication storage preserves legacy snapshots and admits one concu
   assert.equal(restored.stateVersion, 1);
   assert.deepEqual(restored.state, candidates[committed.indexOf(true)]);
   assert.deepEqual(restored.bytes, new Uint8Array(bytes));
+  assert.deepEqual((await source()).rows[0].source_package, packageBytes);
   assert.deepEqual(await legacy(), before);
 });
