@@ -270,6 +270,7 @@ json.dump({'printerMarks':mark_pages,'spotControlPatches':[{'label':'S'+str(i+1)
 export const INSPECT_PRESS_PDF = String.raw`
 import sys, json, hashlib, math, xml.etree.ElementTree as ET
 from pypdf import PdfReader, __version__
+from pypdf.generic import DictionaryObject, StreamObject
 pdf, target, config = sys.argv[1:]
 s = json.load(open(config)); pdf_file = open(pdf, 'rb'); r = PdfReader(pdf_file, strict=True)
 if r.is_encrypted or not 0 < len(r.pages) <= 2000: raise ValueError('PDF envelope')
@@ -304,6 +305,15 @@ def resources_check(res, depth=0):
         if any(bool(state[k].value) for k in ['/OP','/op'] if k in state): overprints+=1
     for f in res.get('/Font',{}).get_object().values() if '/Font' in res else []:
         f=f.get_object()
+        if f.get('/Subtype') == '/Type3':
+            # Type 3 glyphs are drawn by streams in the PDF itself.
+            programs = f.get('/CharProcs')
+            programs = programs.get_object() if programs is not None else None
+            if not isinstance(programs, DictionaryObject) or not programs or not all(isinstance(proc.get_object(), StreamObject) for proc in programs.values()):
+                raise ValueError('Missing embedded Type 3 glyph programs')
+            if '/Resources' in f: resources_check(f['/Resources'],depth+1)
+            fonts.add(('Type3',id(f)))
+            continue
         for font in f.get('/DescendantFonts',[f]):
             font=font.get_object(); d=font.get('/FontDescriptor')
             if not d or not any(k in d.get_object() for k in ['/FontFile','/FontFile2','/FontFile3']): raise ValueError('Unembedded font')
