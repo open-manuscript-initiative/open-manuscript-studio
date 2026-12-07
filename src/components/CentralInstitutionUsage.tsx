@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getInstitutionUsage, saveInstitutionUsageLimit, type CentralInstitution, type InstitutionUsageMetric, type InstitutionUsageOverview } from '../services/centralAdminApi';
 
@@ -8,7 +9,7 @@ de: {title:'Monatliche Dienstnutzung',hint:'Informative Anfragezahlen; keine Geb
 } as const;
 const monthNow = () => new Date().toISOString().slice(0,7);
 export function CentralInstitutionUsage({ institution, locale }: { institution: CentralInstitution; locale: string }) {
-  const copy = translations[locale.toLowerCase().split('-')[0] as keyof typeof translations] ?? translations.en;
+  const copy = getCatalogSurface(locale, 'interface', 'centralInstitutionUsageTranslations') ?? translations[locale.toLowerCase().split('-')[0] as keyof typeof translations] ?? translations.en;
   const [month, setMonth] = useState(monthNow);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<InstitutionUsageOverview | null>(null);

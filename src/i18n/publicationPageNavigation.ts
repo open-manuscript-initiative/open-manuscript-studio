@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   title: 'Page thumbnails', page: 'Page', styles: 'Page style letters', insertStyle: 'New page style in thumbnails',
   before: 'Add page before', after: 'Add page after', remove: 'Delete page', up: 'Move page earlier', down: 'Move page later',
@@ -20,4 +21,8 @@ const de: Copy = {
   bodyHelp: 'Seiten im fortlaufenden Text werden mit dem gesamten Beitrag verschoben. Eingefügte leere Seiten können einzeln verschoben und gelöscht werden. Neue Seiten folgen der nächsten Absatzgrenze.',
   defaultStyle: 'Standard',
 };
-export function publicationPageNavigationCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
+export function publicationPageNavigationCopy(locale: string): Copy {
+  return getCatalogSurface(locale, 'interface', 'publicationPageNavigation') ?? (
+    locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en
+  );
+}

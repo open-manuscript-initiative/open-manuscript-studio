@@ -1,3 +1,4 @@
+import { tCatalog } from '../i18n/translate';
 import {
   Cloud,
   CloudUpload,
@@ -429,17 +430,13 @@ export function CloudStorageSettings({ view = 'connections', onOpened }: {
   return (
     <section className="studio-settings-card" aria-labelledby="studio-cloud-storage-title">
             <div className="studio-settings-hint" data-manuscript-asset-recovery="true">
-        <strong>Manuscript media integrity and recovery</strong>
-        <p>Inspect referenced images before saving. Restore missing bytes only from a verified .omi package belonging to this manuscript. Existing text and revisions are preserved.</p>
-        <button type="button" className="studio-menu-secondary-action" disabled={busy !== null} onClick={() => void inspectAssets()}>
-          Inspect manuscript media
-        </button>
+        <strong>{tCatalog("/interface/uiLabels/cloudStorageSettings.manuscript-media-integrity-and-recovery-63c5eb2")}</strong>
+        <p>{tCatalog("/interface/uiLabels/cloudStorageSettings.inspect-referenced-images-before-saving--9439c66")}</p>
+        <button type="button" className="studio-menu-secondary-action" disabled={busy !== null} onClick={() => void inspectAssets()}>{tCatalog("/interface/uiLabels/cloudStorageSettings.inspect-manuscript-media-a4b313a")}</button>
         {missingAssets.length > 0 ? (
           <ul>{missingAssets.map((asset) => <li key={asset.id}>{asset.fileName} — {asset.reason} ({asset.id})</li>)}</ul>
         ) : null}
-        <label>
-          Restore assets from an OMI package
-          <input type="file" accept=".omi,.zip,application/zip" disabled={busy !== null} onChange={(event) => {
+        <label>{tCatalog("/interface/uiLabels/cloudStorageSettings.restore-assets-from-an-omi-package-e054f73")}<input type="file" accept=".omi,.zip,application/zip" disabled={busy !== null} onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             if (file) void recoverAssets(file);
             event.currentTarget.value = '';

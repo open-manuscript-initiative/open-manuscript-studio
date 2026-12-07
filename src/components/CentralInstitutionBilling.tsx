@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState, type FormEvent } from 'react';
 import { getInstitutionBilling, saveInstitutionBillingProfile, deleteInstitutionBillingProfile, createInstitutionBillingDraft, type CentralInstitution, type InstitutionBillingOverview, type InstitutionBillingProfileInput, type DraftPricedPlan, type DraftBillingInterval } from '../services/centralAdminApi';
 
@@ -13,7 +14,7 @@ const plans = ['journal','publisher','institutional'] as const;
 const planNames = {journal:'Journal',publisher:'Publisher',institutional:'Institutional'} as const;
 
 export function CentralInstitutionBilling({institution,locale}:{institution:CentralInstitution;locale:string}) {
-  const copy = translations[locale.toLowerCase().split('-')[0] as keyof typeof translations] ?? translations.en;
+  const copy = getCatalogSurface(locale, 'interface', 'centralInstitutionBillingTranslations') ?? translations[locale.toLowerCase().split('-')[0] as keyof typeof translations] ?? translations.en;
   const [data,setData] = useState<InstitutionBillingOverview|null>(null);
   const [profile,setProfile] = useState<InstitutionBillingProfileInput>(empty);
   const [plan,setPlan] = useState<DraftPricedPlan>('journal');

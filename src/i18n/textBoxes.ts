@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const COPY = {
   en: {
     title: "Text box",
@@ -91,6 +92,9 @@ const COPY = {
   },
 };
 export function getTextBoxCopy(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'textBoxes');
+  if (localized) return localized;
+
   const lang = locale.toLowerCase().split("-")[0];
   return COPY[lang === "hu" || lang === "de" ? lang : "en"];
 }

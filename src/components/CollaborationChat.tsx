@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import {
@@ -19,14 +20,14 @@ export function CollaborationChat({ documentId, locale }: CollaborationChatProps
   const [status, setStatus] = useState('');
   const hu = locale === 'hu';
   const de = locale === 'de';
-  const labels = {
+  const labels = getCatalogSurface(locale, 'interface', 'collaborationChatLabels') ?? ({
     empty: hu ? 'Még nincs üzenet.' : de ? 'Noch keine Nachrichten.' : 'No messages yet.',
     placeholder: hu ? 'Írj üzenetet a dokumentum közreműködőinek…' : de ? 'Nachricht an die Mitwirkenden schreiben…' : 'Message the manuscript collaborators…',
     send: hu ? 'Küldés' : de ? 'Senden' : 'Send',
     sending: hu ? 'Küldés…' : de ? 'Senden…' : 'Sending…',
     failed: hu ? 'Az üzenetek betöltése nem sikerült.' : de ? 'Nachrichten konnten nicht geladen werden.' : 'Could not load messages.',
     sent: hu ? 'Az üzenet elküldve.' : de ? 'Nachricht gesendet.' : 'Message sent.',
-  };
+  });
 
   const refresh = useCallback(async () => {
     try {

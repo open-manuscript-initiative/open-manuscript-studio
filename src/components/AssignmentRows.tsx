@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import type { ReactNode } from 'react';
 import type { OjsAssignmentSummary, OjsAssignmentType } from '../services/ojsAssignmentApi';
 
@@ -9,6 +10,9 @@ function roleLabel(type: OjsAssignmentType, copy: ReturnType<typeof getCopy>): s
 }
 
 export function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'assignmentRows');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Közreműködők és megbízások', editorDescription: 'A kézirathoz tudományos lektort, nyelvi lektort vagy fordítót rendelhet. Az OJS lektorai automatikusan megjelennek a választható személyek között.', authorDescription: 'A szerző a nyelvi lektort és a fordítót láthatja. A tudományos lektor személyazonossága nem jelenik meg.', add: 'Megbízás hozzáadása', ojsCandidates: 'OJS lektorok', person: 'Személy', choose: 'Válasszon személyt', role: 'Szerepkör', scientific: 'Tudományos lektor', language: 'Nyelvi lektor', translation: 'Fordító', sourceLanguage: 'Forrásnyelv', targetLanguage: 'Célnyelv', adding: 'Hozzáadás…', accountHint: 'Ha a kiválasztott személynek még nincs Stúdió-fiókja, a rendszer meghívót küld az OJS-ben használt e-mail-címére.', current: 'Jelenlegi megbízások', empty: 'Nincs megjeleníthető megbízás.', loadError: 'A megbízások nem tölthetők be.', createError: 'A megbízás nem hozható létre.', inviteSent: 'A megbízás létrejött, és a Stúdió-regisztrációs meghívót elküldtük.', inviteFailed: 'A megbízás létrejött, de a meghívó e-mail küldése nem sikerült. Ellenőrizd a Stúdió levelezési beállításait.', assignmentCreated: 'A megbízás létrejött.', registrationPending: 'Stúdió-regisztrációra vár' };
   if (locale === 'de') return {

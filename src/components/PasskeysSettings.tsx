@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { hasPlatformPasskey } from '../platform/passkeyCapability';
 import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
@@ -42,7 +43,7 @@ const copy = {
 
 export function PasskeysSettings() {
   const { locale } = useTranslation();
-  const labels = copy[locale as keyof typeof copy] ?? copy.en;
+  const labels = getCatalogSurface(locale, 'interface', 'passkeysSettingsCopy') ?? copy[locale as keyof typeof copy] ?? copy.en;
   const [available, setAvailable] = useState(false);
   const [passkeys, setPasskeys] = useState<PasskeySummary[]>([]);
   const [name, setName] = useState('');

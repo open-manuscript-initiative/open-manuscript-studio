@@ -126,7 +126,7 @@ export function Footer() {
             <a href="https://openmanuscript.org/docs/governance/grant-readiness-pack/" target="_blank" rel="noopener noreferrer">{tCatalog("/uncataloguedUi/components-footer/grant-readiness-pack-b5f8c28")}</a>
             <a href="https://openmanuscript.org/docs/governance/external-references/" target="_blank" rel="noopener noreferrer">XERJ Corpus Hub</a>
             <a href="https://openmanuscript.org/docs/governance/privacy-policy/" target="_blank" rel="noopener noreferrer">{tCatalog("/uncataloguedUi/components-footer/privacy-policy-7ceacdc")}</a>
-            <a href="https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+            <a href="https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">{tCatalog("/interface/uiLabels/footer.mit-license-1268d84")}</a>
           </section>
         </div>
 
@@ -145,12 +145,12 @@ export function Footer() {
             href="https://hub.xerj.org/contributors/vargaijanos"
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="OMI Studio source code selected for the XERJ Corpus Hub — contributor profile"
-            title="XERJ Corpus Hub — selected source code"
+            aria-label={tCatalog("/interface/uiLabels/footer.omi-studio-source-code-selected-for-the--9b6fd8d")}
+            title={tCatalog("/interface/uiLabels/footer.xerj-corpus-hub-selected-source-code-55d1d57")}
           >
             <img
               src="https://hub.xerj.org/contributors/vargaijanos/badge.svg"
-              alt="XERJ Corpus Hub contributor"
+              alt={tCatalog("/interface/uiLabels/footer.xerj-corpus-hub-contributor-2ad66c3")}
               loading="lazy"
               decoding="async"
             />
@@ -159,7 +159,7 @@ export function Footer() {
 
         <div className="omi-footer-message">
           <strong>Open Manuscript Studio</strong>
-          <span>Write naturally. Structure once. Publish everywhere.</span>
+          <span>{tCatalog("/interface/uiLabels/footer.write-naturally-structure-once-publish-e-d2b9a80")}</span>
           <span>{tCatalog("/uncataloguedUi/components-footer/open-standards-for-scholarly-publishing-963cefb")}</span>
           <span>© {new Date().getFullYear()} {tCatalog("/uncataloguedUi/components-footer/open-manuscript-initiative-contributors-3561518")}</span>
         </div>
@@ -168,7 +168,7 @@ export function Footer() {
           {deploymentLabel ? <span>{tCatalog("/uncataloguedUi/components-footer/omi-studio-9672390")} {deploymentLabel}</span> : null}
           {orcidEnvironment === 'sandbox' ? <span>ORCID Sandbox</span> : null}
           <span>v{BUILD_INFO.version}</span>
-          <span>Build #{BUILD_INFO.build}</span>
+          <span>{tCatalog("/interface/uiLabels/footer.build-da519de")}{BUILD_INFO.build}</span>
           <span>{BUILD_INFO.commit}</span>
         </div>
       </div>

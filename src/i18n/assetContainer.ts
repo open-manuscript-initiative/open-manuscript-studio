@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface AssetContainerCopy {
   title: string;
@@ -139,6 +140,9 @@ const COPY: Record<'en' | 'hu' | 'de', AssetContainerCopy> = {
 };
 
 export function getAssetContainerCopy(locale: string): AssetContainerCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'assetContainer');
+  if (localized) return localized;
+
   const language = locale.trim().toLowerCase().split('-')[0];
   const current =
     language === 'hu' || language === 'de' ? COPY[language] : COPY.en;

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { FolderOpen, LogOut, Menu } from 'lucide-react';
 import { useState } from 'react';
 
@@ -62,6 +63,9 @@ export function ClosedDocumentScreen() {
 }
 
 function getClosedDocumentCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'closedDocument');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       brand: 'Dokumentum nélküli munkatér',

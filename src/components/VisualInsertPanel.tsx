@@ -1,3 +1,5 @@
+import { translateCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { importIdmlTables } from '../services/idmlTableImport';
 import { applyDefaultPublicationTableStyle } from '../model/tableAppearancePresets';
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
@@ -82,7 +84,7 @@ export function VisualInsertPanel({
     return <p className="omi-empty-section">{t('studio.noSection')}</p>;
   }
 
-  if (mutationBlocked) return <p role="status">{locale === 'hu' ? 'A beszúrás a közös szöveg elfogadási módjában zárolva van.' : locale === 'de' ? 'Einfügen ist im Übernahmemodus gesperrt.' : 'Insertion is locked in explicit acceptance mode.'}</p>;
+  if (mutationBlocked) return <p role="status">{translateCatalog(locale, "/interface/uiLabels/visualInsertPanel.insertion-is-locked-in-explicit-acceptan-177cdfe")}</p>;
 
   const stillCurrent = () => {
     const state = useStudioStore.getState();
@@ -408,6 +410,9 @@ export function VisualInsertPanel({
 }
 
 function getListInsertCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'listInsert');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Közös jegyzékek',
     toc: 'Tartalomjegyzék',
@@ -438,6 +443,9 @@ function getListInsertCopy(locale: string) {
 }
 
 function getExternalSourceCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'externalSource');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     preview: 'Külső objektumok forrása', source: 'Forrás', own: 'Saját mű, korábban más programban készítettem; csak rejtett eredetjelölés',
     explanation: 'Az ismert fájlnevet és fájlrészt előre kitöltöttük. Ellenőrizze vagy pontosítsa; a megerősített forráshoz előzetes bibliográfiai rekord kapcsolódik; a külső forrású objektum után láthatóan megjelenik; saját mű esetén csak rejtett eredetjelölés marad.',

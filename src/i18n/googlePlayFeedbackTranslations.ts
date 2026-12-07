@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { resolveStudioFeedbackLocale } from './studioFeedbackTranslations';
 
 interface GooglePlayFeedbackCopy {
@@ -41,5 +42,7 @@ const copyByLanguage: Record<string, GooglePlayFeedbackCopy> = {
 };
 
 export function getGooglePlayFeedbackCopy(locale: string): GooglePlayFeedbackCopy {
-  return copyByLanguage[resolveStudioFeedbackLocale(locale)] ?? copyByLanguage.en;
+  return getCatalogSurface(locale, 'interface', 'googlePlayFeedback') ?? (
+    copyByLanguage[resolveStudioFeedbackLocale(locale)] ?? copyByLanguage.en
+  );
 }

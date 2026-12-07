@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from './catalogTranslation';
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface PersonalPublishingCredentialsCopy {
   title: string;
@@ -124,6 +126,14 @@ Object.assign(personalPublishingCredentialsTranslations.de, {
 });
 
 export function getPersonalPublishingCredentialsCopy(locale: string): PersonalPublishingCredentialsCopy {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'personalPublishingCredentials');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      removeConfirmation: (name) => interpolateCatalogTranslation(catalogCopy.removeConfirmation, { name }),
+      profileEmailRemoveConfirmation: (email) => interpolateCatalogTranslation(catalogCopy.profileEmailRemoveConfirmation, { email }),
+    };
+  }
   const current = personalPublishingCredentialsTranslations[locale] ?? en;
   return applyReturnedSupplementalOverlay(
     locale,

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Download } from 'lucide-react';
 
 import { useTranslation } from '../i18n';
@@ -19,7 +20,7 @@ export interface WebPublicationDownload {
  */
 export function WebPublicationDownloads({ download }: { download: WebPublicationDownload }) {
   const { locale } = useTranslation();
-  const copy = locale === 'hu'
+  const copy = getCatalogSurface(locale, 'interface', 'webPublicationDownloadsCopy') ?? (locale === 'hu'
     ? {
         ready: 'Az export elkészült. Töltse le külön a dokumentumot és az ellenőrző JSON-fájlt.',
         artifact: 'Dokumentum letöltése',
@@ -35,7 +36,7 @@ export function WebPublicationDownloads({ download }: { download: WebPublication
           ready: 'The export is ready. Download the document and verification JSON separately.',
           artifact: 'Download document',
           sidecar: 'Download verification JSON',
-        };
+        });
 
   return (
     <div className="studio-settings-hint" role="group" aria-label={copy.ready}>

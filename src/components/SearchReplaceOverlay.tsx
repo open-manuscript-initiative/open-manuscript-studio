@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { Replace, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -218,6 +219,9 @@ export function SearchReplaceOverlay() {
 }
 
 function getModeCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'mode');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return { modeLabel: 'Keresési mód', find: 'Keresés', replace: 'Keresés és csere' };
   if (locale === 'de') return { modeLabel: 'Suchmodus', find: 'Suchen', replace: 'Suchen und Ersetzen' };
   return { modeLabel: 'Search mode', find: 'Find', replace: 'Find and replace' };

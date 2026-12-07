@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -88,12 +89,12 @@ function cssEscape(value: string): string {
 
 function defaultIndexTitle(locale: string): string {
   const language = locale.toLowerCase().split(/[-_]/)[0];
-  return language === 'hu' ? 'Névmutató' : language === 'de' ? 'Personenregister' : 'Name index';
+  return translateCatalog(language, "/interface/uiLabels/embeddedDynamicIndex.name-index-9f1a622");
 }
 
 function goToLabel(locale: string): string {
   const language = locale.toLowerCase().split(/[-_]/)[0];
-  return language === 'hu' ? 'Ugrás az előforduláshoz' : language === 'de' ? 'Zum Vorkommen' : 'Go to occurrence';
+  return translateCatalog(language, "/interface/uiLabels/embeddedDynamicIndex.go-to-occurrence-3827f66");
 }
 
 function occurrenceLabel(locale: string, number: number): string {

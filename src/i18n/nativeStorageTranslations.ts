@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import type { StudioPlatform } from '../mobile/platform/platform';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 
@@ -122,6 +123,9 @@ export const nativeStorageTranslationLocales = Object.freeze(Object.keys(BASE));
 
 /** Separate desktop optional action; primary UI locales, English fallback. */
 export function getDesktopAtomicCopyLabels(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'desktopAtomicCopyLabels');
+  if (localized) return localized;
+
   switch (locale.toLowerCase().split(/[-_]/)[0]) {
     case 'hu': return {
       label: 'Biztonságos új példány',
@@ -149,6 +153,9 @@ export function getDesktopAtomicCopyLabels(locale: string) {
 
 /** Mobile provider read-back is not an atomic publication guarantee. */
 export function getMobileVerifiedCopyLabels(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'mobileVerifiedCopyLabels');
+  if (localized) return localized;
+
   switch (locale.toLowerCase().split(/[-_]/)[0]) {
     case 'hu': return {
       label: 'Ellenőrzött új példány',
@@ -171,6 +178,9 @@ export function getMobileVerifiedCopyLabels(locale: string) {
 /** A failed recovery checkpoint blocks ordinary in-place Save only.
  * Explicit new copies/exports remain available as escape routes. */
 export function getNativeSaveCheckpointFailureLabel(locale: string): string {
+  const localized = getCatalogSurface(locale, 'interface', 'nativeSaveCheckpointFailureLabel');
+  if (localized) return localized;
+
   switch (locale.toLowerCase().split(/[-_]/)[0]) {
     case 'hu': return 'A helyi helyreállítási mentés nem igazolható, vagy a kézirat időközben változott. A munkafájlba nem történt írás. Próbáld újra, vagy ments külön példányt.';
     case 'de': return 'Die lokale Wiederherstellung konnte nicht bestätigt werden oder das Manuskript wurde geändert. Die Arbeitsdatei wurde nicht beschrieben. Erneut versuchen oder eine separate Kopie speichern.';

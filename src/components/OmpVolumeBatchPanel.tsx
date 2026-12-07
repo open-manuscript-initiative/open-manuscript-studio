@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -19,7 +20,7 @@ const labels = {
 
 export function OmpVolumeBatchPanel({ connections, disabled, onBusy }: { connections: readonly IntegrationConnection[]; disabled: boolean; onBusy: (busy: boolean) => void }) {
   const { locale: uiLocale } = useTranslation();
-  const copy = labels[uiLocale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+  const copy = getCatalogSurface(uiLocale, 'interface', 'ompVolumeBatchPanelLabels') ?? labels[uiLocale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const source = useStudioStore(state => state.manuscript);
   const [connection, setConnection] = useState('');
   const [target, setTarget] = useState<PublicationArtifactTarget>();

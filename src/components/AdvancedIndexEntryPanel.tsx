@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { CornerDownRight, Link2, Plus, Quote, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -277,6 +278,9 @@ function textOffsetWithin(root: HTMLElement, node: Node, offset: number): number
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'advancedIndexEntryPanel');
+  if (catalogCopy) return catalogCopy;
+
   const language = locale.toLowerCase().split('-')[0];
   if (language === 'hu') return {
     title: 'Fejlett mutatóbejegyzés', description: 'Hozzon létre fő- és albejegyzéseket, Lásd/Lásd még kapcsolatokat, illetve stabil szövegtartományhoz kötött bejegyzéseket.',

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
 
@@ -87,7 +88,7 @@ function conciseReleaseNotes(body: string | null | undefined): string | null {
 
 export function StudioUpdatePrompt() {
   const { locale } = useTranslation();
-  const copy = COPY[locale] ?? COPY.en;
+  const copy = getCatalogSurface(locale, 'interface', 'desktopUpdatePromptCOPY') ?? COPY[locale] ?? COPY.en;
   const [update, setUpdate] = useState<StudioUpdateInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

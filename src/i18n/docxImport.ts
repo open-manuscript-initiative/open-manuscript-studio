@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface DocxImportCopy {
   title: string;
@@ -166,6 +167,9 @@ const de: DocxImportCopy = {
 };
 
 export function getDocxImportCopy(locale: string): DocxImportCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'docxImport');
+  if (localized) return localized;
+
   const language = locale.toLowerCase().split('-')[0];
   const current = language === 'hu' ? hu : language === 'de' ? de : en;
   return applyReturnedSupplementalOverlay(locale, 'docxImport', current, en);

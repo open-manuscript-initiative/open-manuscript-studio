@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -24,7 +25,7 @@ function layout(source: OmiManuscript) {
 type Inspection = { plan: IssuePdfRangePlan; connection: string; server: string; rows: OmpChapterPrintedReviewRow[] };
 export function OmpChapterPrintedPagePanel({ connections, disabled }: { connections: readonly IntegrationConnection[]; disabled: boolean }) {
   const { locale } = useTranslation();
-  const copy = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'ompChapterPrintedPagePanelLabels') ?? labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const source = useStudioStore(state => state.manuscript);
   const [connection, setConnection] = useState('');
   const [inspection, setInspection] = useState<Inspection>();

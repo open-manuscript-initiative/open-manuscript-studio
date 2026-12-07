@@ -101,7 +101,7 @@ export function EditorReviewMode({ initialReviews }: { initialReviews?: EditorRe
               className={`review-mode__assignment${selected?.id === review.id ? ' is-active' : ''}`}
               onClick={() => setSelectedId(review.id)}
             >
-              <strong>Manuscript {review.manuscriptId}</strong>
+              <strong>{tCatalog("/interface/uiLabels/editorReviewMode.manuscript-15c88bf")} {review.manuscriptId}</strong>
               <span>{assignmentLabels[review.assignmentType]}</span>
               <span>{review.reviewerAlias} {tCatalog("/uncataloguedUi/components-editorreviewmode/round-988748a")} {review.reviewRound}</span>
               {review.assignmentType === 'translation' ? <span>{review.sourceLanguage ?? '?'} → {review.targetLanguage ?? '?'}</span> : null}
@@ -116,7 +116,7 @@ export function EditorReviewMode({ initialReviews }: { initialReviews?: EditorRe
             <>
               <section className="review-mode__card review-mode__summary">
                 <div>
-                  <div className="review-mode__eyebrow">Manuscript {selected.manuscriptId}</div>
+                  <div className="review-mode__eyebrow">{tCatalog("/interface/uiLabels/editorReviewMode.manuscript-15c88bf")} {selected.manuscriptId}</div>
                   <h2>{assignmentLabels[selected.assignmentType]}</h2>
                   <p>{tCatalog("/uncataloguedUi/components-editorreviewmode/round-ec7b598")} {selected.reviewRound} · {selected.anonymityMode.replaceAll('_', ' ')} · {selected.status.replaceAll('_', ' ')}{languagePair ? ` · ${languagePair}` : ''}</p>
                 </div>

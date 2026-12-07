@@ -1,3 +1,5 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Edit3, ExternalLink, Library, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
@@ -57,6 +59,15 @@ function writeSavedCustomStyles(styles: readonly string[]): void {
 }
 
 function personalReferenceLibraryCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'personalReferenceLibrary');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      saved: (count: number) => interpolateCatalogTranslation(catalogCopy.saved, { count }),
+      selectRecord: (title: string) => interpolateCatalogTranslation(catalogCopy.selectRecord, { title }),
+    };
+  }
+
   if (locale === 'hu') {
     return {
       title: 'Saját hivatkozástár',

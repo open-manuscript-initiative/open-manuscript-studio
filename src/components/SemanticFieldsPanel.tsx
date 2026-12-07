@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Braces, Lock, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -272,6 +273,9 @@ function issueLabel(type: string, copy: ReturnType<typeof getCopy>): string {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'semanticFieldsPanel');
+  if (catalogCopy) return catalogCopy;
+
   const language = locale.toLowerCase().split('-')[0];
   if (language === 'hu') return {
     title: 'Szemantikus mezők',

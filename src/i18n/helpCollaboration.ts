@@ -55,6 +55,7 @@ const collaborationAdminEnablementTip: Record<string, string> = {
 };
 
 export function collaborationInvitationHelpTitle(locale: string): string | undefined {
+  if (locale === 'uk') return '21. Запрошення автора до спільної роботи';
   return collaborationTopic[locale]?.title;
 }
 

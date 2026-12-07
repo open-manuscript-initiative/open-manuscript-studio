@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 
 import { useState, type ReactNode } from 'react';
 import { publicationParagraphStyleName } from '../model/publicationTextRoles';
@@ -141,7 +142,7 @@ export function InDesignParagraphStyleSettings({
             <NumberField label={copy.baselineShift} value={resolved.baselineShift} step={0.1} suffix="pt" onChange={(value) => onSetProperty('baselineShift', value)} />
             <NumberField label={copy.skew} value={resolved.skew} step={0.1} suffix="°" onChange={(value) => onSetProperty('skew', value)} />
             <label><span>{copy.language}</span><input aria-label={copy.language} value={definition.properties.language ?? ''} placeholder={resolved.language || documentLanguage} onChange={(event) => onSetProperty('language', event.target.value)} />
-              <small>{locale === 'hu' ? 'Üresen: öröklés az alapstílusból vagy a kézirat nyelvéből.' : locale === 'de' ? 'Leer: Sprache des Basisstils oder Manuskripts übernehmen.' : 'Empty: inherit the base style or manuscript language.'}</small>
+              <small>{translateCatalog(locale, "/interface/uiLabels/inDesignParagraphStyleSettings.empty-inherit-the-base-style-or-manuscri-3c3c7dc")}</small>
             </label>
           </Grid>
         ) : null}

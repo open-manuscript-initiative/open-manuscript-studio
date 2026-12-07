@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { requestStudioApi } from '../services/authApi';
 import type {
@@ -171,7 +172,7 @@ export function SharedPublicationLayout({
   owner: boolean;
   locale: string;
 }) {
-  const t = labels[locale === 'hu' || locale === 'de' ? locale : 'en'];
+  const t = getCatalogSurface(locale, 'interface', 'sharedPublicationLayoutT') ?? (labels[locale === 'hu' || locale === 'de' ? locale : 'en']);
   const url = '/api/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-layout';
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);

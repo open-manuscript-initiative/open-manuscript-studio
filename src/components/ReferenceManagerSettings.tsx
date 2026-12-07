@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { IntegrationProviderStatus } from '../integrations/contracts';
@@ -271,6 +272,9 @@ export function ReferenceManagerSettings({
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'referenceManagerSettings');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       zoteroTitle: 'Zotero személyes könyvtár',

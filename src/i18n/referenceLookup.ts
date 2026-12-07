@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -220,6 +221,9 @@ const COPY: Record<CoreLocale, ReferenceLookupCopy> = {
 };
 
 export function getReferenceLookupCopy(locale: SupportedLocale): ReferenceLookupCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'referenceLookup');
+  if (localized) return localized;
+
   const current = COPY[locale as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(locale, 'referenceLookup', current, COPY.en);
 }

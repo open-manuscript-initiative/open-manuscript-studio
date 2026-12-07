@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useState, useRef, useEffect } from 'react';
 import { complimentaryObservationState } from '../model/servicePreview';
 import { getCentralEntitlementObservation, type CentralEntitlementObservation } from '../services/centralAdminApi';
@@ -7,7 +8,7 @@ const translations = {
  de: { check:'Zentralen Zugang vergleichen', checking:'Zentraler Zugang wird geprüft…', note:'Nur Vergleich; lokaler Zugang bleibt unverändert.', unavailable:'Zentraler Dienst nicht verfügbar', eligible:'Zentral: berechtigt', denied:'Zentral: nicht berechtigt', match:'Stimmt mit lokalem Dienstzugang überein', differs:'Weicht vom lokalen Dienstzugang ab' },
 } as const;
 export function CentralEntitlementObservationPanel({ institutionId, locale, localEligible, localFeatures, onObservation }: { institutionId: string; locale: string; localEligible: boolean; localFeatures: string[]; onObservation?: (result: CentralEntitlementObservation | null) => void }) {
- const copy = translations[locale.toLowerCase().split('-')[0] as keyof typeof translations] ?? translations.en;
+ const copy = getCatalogSurface(locale, 'interface', 'centralEntitlementObservationPanelTranslations') ?? translations[locale.toLowerCase().split('-')[0] as keyof typeof translations] ?? translations.en;
  const [result,setResult] = useState<CentralEntitlementObservation | null>(null);
  const [busy,setBusy] = useState(false);
  const live = useRef(false);
@@ -17,7 +18,7 @@ export function CentralEntitlementObservationPanel({ institutionId, locale, loca
    hu:{present:'Díjmentes intézményi hozzáférés',none:'Nincs jelzett aktív díjmentes szolgáltatás',unknown:'A díjmentes hozzáférés forrása ismeretlen (v1 szerver)'},
    de:{present:'Kostenloser institutioneller Zugang',none:'Keine aktiven kostenlosen Dienste gemeldet',unknown:'Quelle des kostenlosen Zugangs unbekannt (v1-Server)'},
  } as const);
- const sourceLabels = sourceCopy[locale.toLowerCase().split('-')[0] as keyof typeof sourceCopy] ?? sourceCopy.en;
+ const sourceLabels = getCatalogSurface(locale, 'interface', 'centralEntitlementObservationPanelSourceCopy') ?? sourceCopy[locale.toLowerCase().split('-')[0] as keyof typeof sourceCopy] ?? sourceCopy.en;
  const sourceState = complimentaryObservationState(result);
  async function check() {
    if (busy) return;

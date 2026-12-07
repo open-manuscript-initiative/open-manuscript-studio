@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { InstitutionRole } from '../model/user';
 
@@ -63,6 +64,9 @@ export const institutionalProfilesTranslations: Record<string, InstitutionalProf
 };
 
 export function getInstitutionalProfilesCopy(locale: string): InstitutionalProfilesCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'institutionalProfiles');
+  if (localized) return localized;
+
   const current =
     institutionalProfilesTranslations[locale] ?? institutionalProfilesTranslations.en;
   return applyReturnedSupplementalOverlay(

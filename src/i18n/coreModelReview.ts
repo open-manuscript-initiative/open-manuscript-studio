@@ -1,4 +1,8 @@
+import { getCatalogSurface } from './catalogSurface';
 export function coreReviewCopy(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'coreModelReview');
+  if (localized) return localized;
+
   const en = { title: 'Core model review', description: 'Experimental checks for OMI-SPEC-000/120/100/140. The review inspects current document structure and metadata without changing content. It does not assert complete conformance.',
     run: 'Review core models', running: 'Reviewing…', save: 'Save core review JSON', profile: 'Review scope', authoring: 'Authoring', exchange: 'Exchange',
     valid: 'Valid within the core review scope', invalid: 'Core review issues found', indeterminate: 'Core review incomplete',

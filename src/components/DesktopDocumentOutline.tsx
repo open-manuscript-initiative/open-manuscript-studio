@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { ListTree, X } from 'lucide-react';
 import { workspaceRegions } from '../workspace/regions';
 import { useEffect, useMemo, type CSSProperties } from 'react';
@@ -40,7 +41,7 @@ const copy: Record<string, { title: string; close: string; empty: string; docume
 
 export function DesktopDocumentOutline({ onClose }: DesktopDocumentOutlineProps) {
   const { locale } = useTranslation();
-  const labels = copy[locale] ?? copy.en;
+  const labels = getCatalogSurface(locale, 'interface', 'desktopDocumentOutlineCopy') ?? copy[locale] ?? copy.en;
   const manuscript = useStudioStore((state) => state.manuscript);
   const selectedSectionId = useStudioStore((state) => state.selectedSectionId);
   const selectSection = useStudioStore((state) => state.selectSection);

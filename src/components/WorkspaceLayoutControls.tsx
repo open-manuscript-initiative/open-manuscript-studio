@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useState } from 'react';
 import { useTranslation } from '../i18n';
 import { MAX_NAMED_WORKSPACE_LAYOUTS, normalizeWorkspaceLayoutName, type AuthoringWorkspaceMode, type NamedWorkspaceLayout, type WorkspaceViewPreferences } from '../workspace/preferences';
@@ -15,7 +16,7 @@ export function WorkspaceLayoutControls({ mode, view, layouts, historyAvailable,
   onSave: (name: string) => boolean; onApply: (name: string) => boolean; onDelete: (name: string) => boolean;
 }) {
   const { locale } = useTranslation();
-  const copy = locale === 'hu' ? labels.hu : locale === 'de' ? labels.de : labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'workspaceLayoutControlsCopy') ?? (locale === 'hu' ? labels.hu : locale === 'de' ? labels.de : labels.en);
   const [name, setName] = useState('');
   const [selected, setSelected] = useState('');
   const [status, setStatus] = useState('');

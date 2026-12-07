@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface LinkedIdentitiesCopy {
   title: string;
@@ -99,6 +100,9 @@ export const linkedIdentitiesTranslations: Record<string, LinkedIdentitiesCopy> 
 };
 
 export function getLinkedIdentitiesCopy(locale: string): LinkedIdentitiesCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'linkedIdentities');
+  if (localized) return localized;
+
   const current =
     linkedIdentitiesTranslations[locale] ?? linkedIdentitiesTranslations.en;
   return applyReturnedSupplementalOverlay(

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   autoContinue: 'Continue this text flow on following pages', continuationStyle: 'Continuation page style', inherit: 'Follow the current page style',
   frameBreak: 'Frame break at cursor', pageBreak: 'Page break at cursor', breaks: 'Text flow breakpoints', removeBreak: 'Remove breakpoint',
@@ -128,4 +129,8 @@ const de: Copy = {
   fontMath: "Mathematische Zeichen",
   fontOther: "Sonstige Zeichen",
 };
-export function publicationPaginationCopy(locale: string): Copy { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
+export function publicationPaginationCopy(locale: string): Copy {
+  return getCatalogSurface(locale, 'interface', 'publicationPagination') ?? (
+    locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en
+  );
+}

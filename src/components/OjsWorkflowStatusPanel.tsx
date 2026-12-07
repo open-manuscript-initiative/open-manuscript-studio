@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { applyOjsMetadataImport } from '../app/ojsMetadataActions';
@@ -32,7 +33,7 @@ export function OjsWorkflowStatusPanel({
 }) {
   const { locale } = useTranslation();
   const manuscript = useStudioStore((state) => state.manuscript);
-  const copy = locale === 'hu' ? hu : locale === 'de' ? de : en;
+  const copy = getCatalogSurface(locale, 'interface', 'ojsWorkflowStatusPanelCopy') ?? (locale === 'hu' ? hu : locale === 'de' ? de : en);
   const [snapshot, setSnapshot] = useState<OjsMetadataSnapshot | null>(null);
   const [language, setLanguage] = useState('');
   const [choices, setChoices] = useState<

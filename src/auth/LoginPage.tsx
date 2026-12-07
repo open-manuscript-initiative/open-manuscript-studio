@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { PrivacyNotice } from '../components/PrivacyNotice';
 import { hasPlatformPasskey } from '../platform/passkeyCapability';
 import {
@@ -439,6 +440,9 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
 }
 
 function getLoginHeroCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'loginHero');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       welcome: 'Üdvözöljük az OMI Stúdióban!',
@@ -478,6 +482,9 @@ function getLoginHeroCopy(locale: string) {
 }
 
 function getLoginPathwayCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'loginPathway');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       omiTitle: 'Központi OMI-fiók',
@@ -518,6 +525,9 @@ function getLoginPathwayCopy(locale: string) {
 }
 
 function getInstitutionAdminCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'institutionAdmin');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       modeLabel: 'Bejelentkezési mód',

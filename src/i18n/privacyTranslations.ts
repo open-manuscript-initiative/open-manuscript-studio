@@ -1,4 +1,8 @@
+import { getCatalogSurface } from './catalogSurface';
 export function getPrivacyCopy(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'privacy');
+  if (localized) return localized;
+
   if (locale === 'hu') return {
     title: 'Adatvédelem és személyes adatok', loading: 'Tájékoztató betöltése…',
     missing: 'Ehhez a szerverhez az üzemeltető még nem adott meg ellenőrzött adatkezelési tájékoztatást. A regisztráció előtt kérje azt a szerver üzemeltetőjétől.',

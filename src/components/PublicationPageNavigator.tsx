@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from '../i18n';
@@ -15,7 +16,7 @@ export function PublicationPageNavigator({ pages, styles, selected, help, onSele
   const [newStyle, setNewStyle] = useState('');
   const [applyError, setApplyError] = useState(false);
   const [applyStyle, setApplyStyle] = useState('');
-  const styleCopy = locale.startsWith('hu') ? ['Kijelölt oldal stílusa', 'Stílus alkalmazása a kijelölt oldalra', 'Az oldalstílus nem alkalmazható.'] : locale.startsWith('de') ? ['Stil der ausgewählten Seite', 'Stil auf ausgewählte Seite anwenden', 'Seitenstil konnte nicht angewendet werden.'] : ['Selected page style', 'Apply style to selected page', 'Could not apply page style.'];
+  const styleCopy = getCatalogSurface(locale, 'interface', 'publicationPageNavigatorStyleCopy') ?? (locale.startsWith('hu') ? ['Kijelölt oldal stílusa', 'Stílus alkalmazása a kijelölt oldalra', 'Az oldalstílus nem alkalmazható.'] : locale.startsWith('de') ? ['Stil der ausgewählten Seite', 'Stil auf ausgewählte Seite anwenden', 'Seitenstil konnte nicht angewendet werden.'] : ['Selected page style', 'Apply style to selected page', 'Could not apply page style.']);
   const dragId = useRef<string | null>(null);
   const dragTargetId = useRef<string | null>(null);
   const dragCompleted = useRef(false);

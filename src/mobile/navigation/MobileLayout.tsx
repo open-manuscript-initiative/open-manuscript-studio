@@ -1,3 +1,5 @@
+import { translateCatalog } from '../../i18n/translate';
+import { getCatalogSurface } from '../../i18n/catalogSurface';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -81,7 +83,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
   const [searchOpen, setSearchOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineHost, setOutlineHost] = useState<HTMLElement | null>(null);
-  const searchButtonText = searchLabels[locale] ?? searchLabels.en;
+  const searchButtonText = getCatalogSurface(locale, 'interface', 'mobileLayoutSearchLabels') ?? searchLabels[locale] ?? searchLabels.en;
   const searchLabel = searchOpen
     ? getCloseSearchLabel(locale)
     : searchButtonText;
@@ -89,9 +91,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
   const noteCount = study ? countStudyNotes(manuscript, study) : 0;
   const noteLabel = notesVisible ? notesCopy.hide : notesCopy.show;
   const outlineLabel = outlineOpen ? headerCopy.hideOutline : headerCopy.showOutline;
-  const proofingLabel = locale.startsWith('hu') ? 'Korrektúra és változáskövetés'
-    : locale.startsWith('de') ? 'Korrektur und Änderungsverfolgung'
-      : 'Proofing and tracked changes';
+  const proofingLabel = translateCatalog(locale, "/interface/uiLabels/mobileLayout.proofing-and-tracked-changes-2e2b048");
 
   useEffect(() => subscribeSearchOverlayState(setSearchOpen), []);
   useEffect(() => {
@@ -121,7 +121,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
 
         <WorkspaceSwitcher active={readerActive ? 'publication' : proofingOpen ? 'proofreading' : 'manuscript'}
           available={readerAvailable ? ['manuscript', 'proofreading', 'publication'] : ['manuscript', 'proofreading']}
-          unavailableReason={locale === 'hu' ? 'Ebben a munkamenetben nem elérhető' : locale === 'de' ? 'In dieser Sitzung nicht verfügbar' : 'Not available in this session'}
+          unavailableReason={translateCatalog(locale, "/interface/uiLabels/mobileLayout.not-available-in-this-session-8427ce1")}
           onSelect={mode => {
             setOutlineOpen(false);
             if (mode === 'publication') {

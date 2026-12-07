@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -90,6 +91,9 @@ const COPY: Record<CoreLocale, SectionStructureCopy> = {
 export function getSectionStructureCopy(
   locale: SupportedLocale,
 ): SectionStructureCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'sectionStructure');
+  if (localized) return localized;
+
   const current = COPY[locale as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(locale, 'sectionStructure', current, COPY.en);
 }

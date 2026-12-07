@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import type { ProofreadingIssue } from '../services/proofreadingApi';
 
 interface ProofreadingSuggestionCardProps {
@@ -52,6 +53,9 @@ export function ProofreadingSuggestionCard({
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'proofreadingSuggestionCard');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       title: 'Nyelvi javaslat',

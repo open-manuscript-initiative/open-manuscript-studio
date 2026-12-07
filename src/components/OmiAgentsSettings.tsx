@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bot, ShieldCheck, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -409,6 +410,9 @@ function isAgentPermission(value: unknown): value is AgentPermission {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'omiAgentsSettings');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     safetyTitle: 'Korlátozott jogosultságú ügynökök',
     safetyDescription: 'Az OMI Agents csak az itt engedélyezett műveleteket használhatja. Alapértelmezésben kizárólag ellenőrizhető javaslatot készít, a kéziratot nem módosítja közvetlenül.',

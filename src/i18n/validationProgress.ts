@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 /**
  * Short contextual progress labels, following the Studio's existing JATS copy
  * helper pattern. Other UI locales fall back to English until translated.
@@ -21,6 +22,9 @@ const translations: Record<string, ValidationProgressCopy> = {
   sk: { notice: 'Kontrola rozsiahlych rukopisov môže trvať dlhšie.', preparing: 'Príprava kontroly…', completed: 'Dokončené kontroly:', elapsed: 'Uplynulý čas:', finished: 'Trvanie kontroly:' },
 };
 export function getValidationProgressCopy(locale: string): ValidationProgressCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'validationProgress');
+  if (localized) return localized;
+
   const base = locale.toLowerCase().replace('_', '-').split('-')[0]!;
   return translations[base] ?? translations.en!;
 }

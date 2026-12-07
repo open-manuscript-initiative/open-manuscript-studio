@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type {
   OmiPublicationProfileIssueCode,
@@ -372,6 +373,9 @@ profileSeparation: 'Das Profil ändert Darstellung und Publikationsanforderungen
 };
 
 export function getPublicationProfileCopy(locale: string): PublicationProfileCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'publicationProfile');
+  if (localized) return localized;
+
   const language = locale.trim().toLowerCase().split('-')[0];
   const current = language === 'hu' ? hu : language === 'de' ? de : en;
   return applyReturnedSupplementalOverlay(

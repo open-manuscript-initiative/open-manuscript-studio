@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface VisualElementsCopy {
   insertMenu: string;
@@ -303,6 +304,9 @@ const COPY: Record<'en' | 'hu' | 'de', VisualElementsCopy> = {
 };
 
 export function getVisualElementsCopy(locale: string): VisualElementsCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'visualElements');
+  if (localized) return localized;
+
   const language = locale.toLowerCase().split('-')[0];
   const current =
     COPY[language === 'hu' || language === 'de' ? language : 'en'];

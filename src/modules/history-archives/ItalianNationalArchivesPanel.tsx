@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../../i18n/catalogSurface';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { ITALIAN_NATIONAL_ARCHIVES_LINKS } from './italianNationalArchives';
 import './historyArchivesSources.css';
@@ -71,7 +72,7 @@ const translations = {
 
 export function ItalianNationalArchivesPanel({ locale }: ItalianNationalArchivesPanelProps) {
   const language = normalizeModuleLocale(locale);
-  const copy = translations[language as keyof typeof translations] ?? translations.en;
+  const copy = getCatalogSurface(language, 'interface', 'italianNationalArchivesPanelTranslations') ?? translations[language as keyof typeof translations] ?? translations.en;
 
   return (
     <section className="europeana-search history-archives-italian-national" aria-labelledby="italian-national-archives-title">

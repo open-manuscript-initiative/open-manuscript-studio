@@ -1,10 +1,11 @@
+import { getCatalogSurface } from '../../i18n/catalogSurface';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { normalizeModuleLocale, type ModuleLocale } from '../moduleLocale';
 import { PROVIDERS, PROVIDER_NAMES, searchResearchDatabase, type ResearchDatabaseProvider, type ResearchDatabasePage } from './searchApi';
 import '../disciplineWorkspaces.css';
 const copy = getResearchModuleCopyByLocale('research-databases-research-database-panel/copy');
-const names: Record<ModuleLocale, Record<ResearchDatabaseProvider, string>> = {
+const names: Partial<Record<ModuleLocale, Record<ResearchDatabaseProvider, string>>> = {
  el:{eric:'ERIC (εκπαιδευτική έρευνα)','inspire-hep':'INSPIRE-HEP (φυσική υψηλών ενεργειών)',pubchem:'PubChem (χημικές ενώσεις)',gbif:'GBIF (καταγραφές βιοποικιλότητας)',openalex:'OpenAlex (επιστημονική βιβλιογραφία)',sciencebase:'USGS ScienceBase (γεωεπιστημονικά δεδομένα)'},
  da:{eric:'ERIC (uddannelsesforskning)','inspire-hep':'INSPIRE-HEP (højenergifysik)',pubchem:'PubChem (kemiske forbindelser)',gbif:'GBIF (biodiversitetsforekomster)',openalex:'OpenAlex (videnskabelig litteratur)',sciencebase:'USGS ScienceBase (geovidenskabelige data)'},
  cs:{eric:'ERIC (výzkum vzdělávání)','inspire-hep':'INSPIRE-HEP (fyzika vysokých energií)',pubchem:'PubChem (chemické sloučeniny)',gbif:'GBIF (záznamy o výskytu biodiverzity)',openalex:'OpenAlex (odborná literatura)',sciencebase:'USGS ScienceBase (geovědní data)'},
@@ -18,7 +19,7 @@ const names: Record<ModuleLocale, Record<ResearchDatabaseProvider, string>> = {
  pl:{eric:'ERIC (badania edukacyjne)','inspire-hep':'INSPIRE-HEP (fizyka wysokich energii)',pubchem:'PubChem (związki chemiczne)',gbif:'GBIF (obserwacje bioróżnorodności)',openalex:'OpenAlex (literatura naukowa)',sciencebase:'USGS ScienceBase (dane z nauk o Ziemi)'},
 } as const;
 export function ResearchDatabasePanel({ moduleId, workspaceId, storageKey, locale }: { moduleId:'social-research-methods'|'experimental-laboratory'|'critical-text-edition'; workspaceId:string; storageKey:string; locale:string }) {
- const lang = normalizeModuleLocale(locale); const t = copy[lang]; const n = names[lang];
+ const lang = normalizeModuleLocale(locale); const t = copy[lang]; const n = getCatalogSurface(lang, 'interface', 'researchProviders') ?? names[lang] ?? PROVIDER_NAMES;
  const key = `omi:research-database-providers:v1:${storageKey}`;
  const availableProviders: ResearchDatabaseProvider[] = moduleId === 'social-research-methods' ? ['eric', 'openalex'] : moduleId === 'critical-text-edition' ? ['openalex'] : PROVIDERS;
  const [providers,setProviders] = useState<ResearchDatabaseProvider[]>(()=>{ try { const v:unknown=JSON.parse(localStorage.getItem(key)??'null'); return Array.isArray(v)?availableProviders.filter(p=>v.includes(p)):moduleId==='social-research-methods'?['eric','openalex']:moduleId==='critical-text-edition'?['openalex']:['inspire-hep','pubchem','gbif','openalex','sciencebase']; } catch { return moduleId==='social-research-methods'?['eric','openalex']:moduleId==='critical-text-edition'?['openalex']:['inspire-hep','pubchem','gbif','openalex','sciencebase']; }});

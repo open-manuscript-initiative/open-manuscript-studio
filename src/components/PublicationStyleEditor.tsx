@@ -1,3 +1,5 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
+import { translateCatalog } from '../i18n/translate';
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
 import { PublicationToolGroup } from './PublicationToolGroup';
 import { PublicationContextFormatting } from './PublicationContextFormatting';
@@ -264,9 +266,9 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   useEffect(() => { setMatterToolsOpen(false); }, [manuscript.id, manuscript.documentStructure?.kind]);
   const [ojsTransferOpen, setOjsTransferOpen] = useState(false);
   const frameCopy = getPublicationFramesCopy(locale);
-  const noteCitationLabels = locale === 'hu' ? { first: 'Első hivatkozás stílusa', subsequent: 'Ismételt hivatkozás stílusa' }
+  const noteCitationLabels = getCatalogSurface(locale, 'interface', 'publicationStyleEditorNoteCitationLabels') ?? (locale === 'hu' ? { first: 'Első hivatkozás stílusa', subsequent: 'Ismételt hivatkozás stílusa' }
     : locale === 'de' ? { first: 'Erster Literaturverweis', subsequent: 'Weitere Literaturverweise' }
-      : { first: 'First citation style', subsequent: 'Subsequent citation style' };
+      : { first: 'First citation style', subsequent: 'Subsequent citation style' });
   const [initial] = useState(() => loadInitialState(manuscript));
   const [library, setLibrary] = useState<PublicationStyle[]>(initial.library);
   const [activeId, setActiveId] = useState(initial.activeId);
@@ -280,7 +282,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   const [viewOptions, setViewOptions] = useState<PublicationViewOptions>(readPublicationViewOptions);
   const [showNonPrintingMarks, setShowNonPrintingMarks] = useState(readStoredNonPrintingMarks);
   const [presentation, setPresentation] = useState(false);
-  const viewCopy = locale === 'hu'
+  const viewCopy = getCatalogSurface(locale, 'interface', 'publicationStyleEditorViewCopy') ?? (locale === 'hu'
     ? { view: 'Nézet', graphics: 'Grafikus elemek', full: 'Teljes megjelenítés', simplified: 'Gyors, egyszerűsített nézet',
       outlines: 'Csak grafikai keretek', aids: 'Szerkesztési segédjelek', nonPrintingMarks: 'Nem nyomtatható jelek',
       marginBoundaries: 'Margóhatárok', alignmentGuides: 'Igazítóvonalak', presentation: 'Teljes képernyős bemutató', exit: 'Kilépés a bemutatóból' }
@@ -290,7 +292,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
         marginBoundaries: 'Randbegrenzungen', alignmentGuides: 'Hilfslinien', presentation: 'Vollbildpräsentation', exit: 'Präsentation beenden' }
       : { view: 'View', graphics: 'Graphics', full: 'Full rendering', simplified: 'Fast simplified view',
         outlines: 'Graphic outlines only', aids: 'Editing aids', nonPrintingMarks: 'Non-printing marks',
-        marginBoundaries: 'Margin boundaries', alignmentGuides: 'Alignment guides', presentation: 'Fullscreen presentation', exit: 'Exit presentation' };
+        marginBoundaries: 'Margin boundaries', alignmentGuides: 'Alignment guides', presentation: 'Fullscreen presentation', exit: 'Exit presentation' });
   const gridCopy = ({
     hu: ['Alapvonalrács', 'Dokumentumrács', 'Függőleges vonalzó', 'Alapvonalrács köz (pt)', 'Dokumentumrács köz (mm)'],
     de: ['Grundlinienraster', 'Dokumentraster', 'Vertikales Lineal', 'Grundlinienrasterabstand (pt)', 'Dokumentrasterabstand (mm)'],
@@ -367,11 +369,11 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
   const resizingSidebar = useRef(false);
   const minSidebarWidth = PUBLICATION_DOCK_WIDTH.min;
   const maxSidebarWidth = PUBLICATION_DOCK_WIDTH.max;
-  const sidebarCopy = locale === 'hu'
+  const sidebarCopy = getCatalogSurface(locale, 'interface', 'publicationStyleEditorSidebarCopy') ?? (locale === 'hu'
     ? { thumbnails: 'Oldalminiatűrök', ruler: 'Vonalzó', units: 'Mértékegységek', resize: 'Oldalsó panel szélessége' }
     : locale === 'de'
       ? { thumbnails: 'Seitenminiaturen', ruler: 'Lineal', units: 'Maßeinheiten', resize: 'Breite des Seitenbereichs' }
-      : { thumbnails: 'Page thumbnails', ruler: 'Ruler', units: 'Measurement units', resize: 'Sidebar width' };
+      : { thumbnails: 'Page thumbnails', ruler: 'Ruler', units: 'Measurement units', resize: 'Sidebar width' });
   function toggleSidebarPanel(panel: Exclude<PublicationRibbonPanel, null>) {
     if (!publicationPanelAvailable(panel, previewOnly)) return;
     setFrameToolsOpen(false);
@@ -1389,7 +1391,7 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
                     {(['first', 'subsequent'] as const).map((kind) => <label key={kind}>
                       <span>{noteCitationLabels[kind]}</span>
                       <select aria-label={noteCitationLabels[kind]} value={style.noteCitationStyles?.[kind] ?? ''} onChange={(event) => patchStyle((current) => ({ ...current, noteCitationStyles: { ...current.noteCitationStyles, [kind]: event.target.value || undefined } }))}>
-                        <option value="">{locale === 'hu' ? 'Öröklés a hivatkozási beállításokból' : locale === 'de' ? 'Aus Zitiereinstellungen übernehmen' : 'Inherit citation settings'}</option>
+                        <option value="">{translateCatalog(locale, "/interface/uiLabels/publicationStyleEditor.inherit-citation-settings-bc8ccbf")}</option>
                         {CITATION_STYLE_CATALOG.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                       </select>
                     </label>)}
@@ -1436,9 +1438,9 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
               <legend>{copy.page}</legend>
               <label className="publication-style-toggle">
                 <input type="checkbox" checked={style.page.facingPages === true} onChange={(event) => setPage('facingPages', event.target.checked)} />
-                <span>{locale === 'hu' ? 'Oldalpáros elrendezés' : locale === 'de' ? 'Doppelseiten' : 'Facing pages'}</span>
+                <span>{translateCatalog(locale, "/interface/uiLabels/publicationStyleEditor.facing-pages-49e734c")}</span>
               </label>
-              <small>{locale === 'hu' ? 'Az első oldal önálló páratlan jobb oldal. Ezután páros bal és páratlan jobb oldalak következnek.' : locale === 'de' ? 'Die erste Seite ist eine einzelne ungerade rechte Seite. Danach folgen gerade linke und ungerade rechte Seiten.' : 'Start with a single odd right-hand page, then pair even left-hand and odd right-hand pages.'}</small>
+              <small>{translateCatalog(locale, "/interface/uiLabels/publicationStyleEditor.start-with-a-single-odd-right-hand-page--aba7957")}</small>
               <div className="publication-style-grid">
                 <label>
                   <span>{copy.preset}</span>

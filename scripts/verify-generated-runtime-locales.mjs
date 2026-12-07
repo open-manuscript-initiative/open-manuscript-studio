@@ -1,3 +1,4 @@
+import { CATALOG_LOCALES } from '../src/i18n/catalogLocales.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -25,7 +26,7 @@ const output = execFileSync(
 ).trim();
 const poOutput = execFileSync(
   'git',
-  ['diff', '--name-only', '--', 'locale/en/studio.po', 'locale/de/studio.po', 'locale/hu/studio.po', 'locale/fr/studio.po', 'locale/it/studio.po', 'locale/es/studio.po', 'locale/nl/studio.po', 'locale/pl/studio.po', 'locale/cs/studio.po', 'locale/da/studio.po', 'locale/el/studio.po'],
+  ['diff', '--name-only', '--', ...CATALOG_LOCALES.map(locale => `locale/${locale}/studio.po`)],
   { cwd: root, encoding: 'utf8' },
 ).trim();
 
@@ -35,7 +36,7 @@ const changedPoLocales = new Set(
     .map((file) => /^locale\/([^/]+)\/studio\.po$/.exec(file)?.[1])
     .filter(Boolean),
 );
-const primaryPoLocales = new Set(['en', 'de', 'hu', 'fr', 'it', 'es', 'nl', 'pl', 'cs', 'da', 'el']);
+const primaryPoLocales = new Set(CATALOG_LOCALES);
 const unexpected = [];
 
 for (const file of changed) {

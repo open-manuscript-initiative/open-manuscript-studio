@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface AccountPanelCopy {
   title: string;
@@ -147,6 +148,9 @@ export const accountPanelTranslations: Record<string, AccountPanelCopy> = {
 };
 
 export function getAccountPanelCopy(locale: string): AccountPanelCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'accountPanel');
+  if (localized) return localized;
+
   const current = {
     ...accountPanelTranslations.en,
     ...(accountPanelTranslations[locale] ?? {}),

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {useEffect,useState} from 'react';
 import {getCentralSubscriptionOverview,type SubscriptionOverviewRow} from '../services/centralAdminApi';
 const translations={
@@ -6,7 +7,7 @@ hu:{title:'Előfizetések áttekintése',refresh:'Áttekintés frissítése',nex
 de:{title:'Abonnementübersicht',refresh:'Übersicht aktualisieren',next:'Nächste Seite',first:'Erste Seite',loading:'Wird geladen…',error:'Übersicht nicht verfügbar.',empty:'Keine Institutionen.',none:'Kein Abonnement',trial:'Testphase genutzt',pending:'Verlängerung offen',disabled:'Institution deaktiviert',states:{upcoming:'Bevorstehend',active:'Aktiv',expiring:'Läuft bald ab',expired:'Abgelaufen',inactive:'Inaktiv'}}
 } as const;
 export function CentralSubscriptionOverview({locale}:{locale:string}){
- const copy=translations[locale.toLowerCase().split('-')[0] as keyof typeof translations]??translations.en;
+ const copy=getCatalogSurface(locale, 'interface', 'centralSubscriptionOverviewTranslations') ?? translations[locale.toLowerCase().split('-')[0] as keyof typeof translations]??translations.en;
  const [rows,setRows]=useState<SubscriptionOverviewRow[]|null>(null);
  const [after,setAfter]=useState<string|undefined>();
  const [next,setNext]=useState<string|null>(null);

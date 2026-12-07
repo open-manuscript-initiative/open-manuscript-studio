@@ -1,8 +1,12 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { discardCorruptStartupOfficeRecovery, resolveStartupOfficeRecovery } from '../app/lastSessionPersistence';
 import type { StartupOfficeRecoveryState } from '../services/startupOfficeRecovery';
 
 function recoveryCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'recovery');
+  if (catalogCopy) return catalogCopy;
+
   if (locale.toLowerCase().startsWith('hu')) return {
     title: 'Megszakadt dokumentumimport',
     pending: 'Egy korábban ellenőrzött importálás félbeszakadt. Folytathatja az importálást, vagy elvetheti az előkészített másolatot.',

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -142,6 +143,9 @@ const COPY: Record<CoreLocale, RichTextCopy> = {
 };
 
 export function getRichTextCopy(locale: SupportedLocale): RichTextCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'richText');
+  if (localized) return localized;
+
   const current = COPY[locale as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(locale, 'richText', current, COPY.en);
 }

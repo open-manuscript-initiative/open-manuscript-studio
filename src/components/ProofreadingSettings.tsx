@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useTranslation } from '../i18n';
 import {
   setLanguageCheckEnabled,
@@ -8,7 +9,7 @@ import {
 export function ProofreadingSettings() {
   const { locale } = useTranslation();
   const { spellcheckEnabled, languageCheckEnabled } = useProofreadingPreferences();
-  const copy = locale === 'hu'
+  const copy = getCatalogSurface(locale, 'interface', 'proofreadingSettingsCopy') ?? (locale === 'hu'
     ? {
         title: 'Helyesírás és nyelvi ellenőrzés',
         description: 'A kézirat nyelve alapján külön kezelhető a helyi helyesírás és a fejlettebb nyelvi ellenőrzés.',
@@ -36,7 +37,7 @@ export function ProofreadingSettings() {
           languageCheck: 'Grammar and style',
           languageCheckDescription: 'Mark grammar, punctuation and style issues and show correction suggestions when clicked.',
           privacy: 'When enabled, edited text blocks may be sent to an external language service. English and German use LanguageTool; other languages can use the configured AI language editor.',
-        };
+        });
 
   return (
     <section className="studio-settings-card">

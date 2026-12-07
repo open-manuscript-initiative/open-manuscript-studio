@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { generateHTML } from '@tiptap/core';
@@ -41,8 +42,8 @@ export function MatterRichText({ content, onChange, readOnly, toolbarHost, label
   const shortcodeHelp = getPublicationShortcodeHelp(locale);
   const shortcodeLabel = shortcodeHelp.insert;
   const [fieldLocale, setFieldLocale] = useState('');
-  const languageLabel = locale === 'hu' ? 'Adatmező nyelve' : locale === 'de' ? 'Sprache des Datenfelds' : 'Metadata field language';
-  const defaultLabel = locale === 'hu' ? 'Kiadvány / keret nyelve' : locale === 'de' ? 'Publikations- / Rahmensprache' : 'Publication / frame language';
+  const languageLabel = translateCatalog(locale, "/interface/uiLabels/publicationMatterRichText.metadata-field-language-0245925");
+  const defaultLabel = translateCatalog(locale, "/interface/uiLabels/publicationMatterRichText.publication-frame-language-5862ed2");
   const toolbar = editor && !readOnly ? <div className="omi-publication-matter-format" role="group" aria-label={format.toolbar}>
     {[format.bold, format.italic, format.underline, format.smallCaps, format.superscript, format.subscript].map((label, index) => <button type="button" key={label} title={label} aria-label={label} aria-pressed={active?.[index] ?? false}
       onMouseDown={(event) => event.preventDefault()} onClick={() => editor.chain().focus().toggleMark(marks[index]!).run()}>{['B', 'I', 'U', 'Aa', 'x²', 'x₂'][index]}</button>)}

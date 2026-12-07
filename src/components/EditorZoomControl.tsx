@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Minus, Pilcrow, Plus, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -122,6 +123,9 @@ export function EditorZoomControl() {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'editorZoomControl');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       zoom: 'Dokumentum nagyítása',

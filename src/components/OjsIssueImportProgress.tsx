@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { useTranslation } from '../i18n';
 import './OjsIssueImportProgress.css';
@@ -44,7 +45,7 @@ export function getOmpVolumeProgressToken(): string | null {
 export function OjsIssueImportProgress({ token, platform = 'ojs' }: { token: string; platform?: 'ojs' | 'omp' }) {
   const { locale } = useTranslation();
   const catalog = platform === 'omp' ? volumeCopy : copy;
-  const labels = catalog[locale as keyof typeof catalog] ?? catalog.en;
+  const labels = getCatalogSurface(locale, 'interface', platform === 'omp' ? 'volumeImportProgress' : 'issueImportProgress') ?? catalog[locale as keyof typeof catalog] ?? catalog.en;
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {

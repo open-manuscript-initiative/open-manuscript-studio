@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import type { NamedPublicationLayout } from '../workspace/namedPublicationLayouts';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
@@ -30,7 +31,7 @@ export function PublicationCommandMenu({ registry, shortcuts, namedLayouts = [],
     : ['document', 'edit', ...publicationCommandCategories.filter(category => category !== 'document')];
   const menuName = navigation ? unifiedLabels.title : (labels[locale] ?? labels.en!)[0];
   const copy = labels[locale] ?? labels.en!;
-  const layoutLabel = locale === 'hu' ? 'Elrendezés alkalmazása' : locale === 'de' ? 'Layout anwenden' : 'Apply layout';
+  const layoutLabel = translateCatalog(locale, "/interface/uiLabels/publicationCommandMenu.apply-layout-23bcdc5");
   const [open, setOpen] = useState<MenuCategory | null>(null);
   const groupId = useId();
   const focusEdge = useRef<'first' | 'last' | null>(null);

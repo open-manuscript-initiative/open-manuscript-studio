@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   useRef,
   type CSSProperties,
@@ -226,6 +227,9 @@ export function PublicationSectionRuler({
 }
 
 function rulerCopy(locale: string): SectionRulerCopy {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'ruler');
+  if (catalogCopy) return catalogCopy;
+
   const language = locale.toLowerCase().split('-')[0];
   if (language === 'hu') {
     return {

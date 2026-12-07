@@ -145,7 +145,7 @@ export function SelectionIntegrationDialog({
     <div className="omi-selection-integration-dialog" role="dialog" aria-modal="false" aria-label={mode === 'translate' ? tCatalog("/uncataloguedUi/components-selectionintegrationdialog/translate-manuscript-text-8b840e2") : tCatalog("/uncataloguedUi/components-selectionintegrationdialog/ai-suggestion-for-selected-text-2693cfb")}>
       <header>
         <div>{mode === 'translate' ? <Languages size={17} aria-hidden="true" /> : <Bot size={17} aria-hidden="true" />}<strong>{mode === 'translate' ? tCatalog("/uncataloguedUi/components-selectionintegrationdialog/deepl-translation-83ad2de") : tCatalog("/uncataloguedUi/components-selectionintegrationdialog/agent-suggestion-8059275")}</strong></div>
-        <button type="button" className="omi-selection-integration-close" onClick={onClose} aria-label="Close"><X size={16} aria-hidden="true" /></button>
+        <button type="button" className="omi-selection-integration-close" onClick={onClose} aria-label={tCatalog("/interface/uiLabels/selectionIntegrationDialog.close-bbfa773")}><X size={16} aria-hidden="true" /></button>
       </header>
 
       <p className="omi-selection-integration-source">{mode === 'translate' ? (translationText || 'No translatable text.') : (selectedText || 'No text selected.')}</p>

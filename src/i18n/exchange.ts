@@ -1,4 +1,8 @@
+import { getCatalogSurface } from './catalogSurface';
 export function exchangeCopy(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'exchange');
+  if (localized) return localized;
+
   const en = {
     title: 'Conversion report', export: 'Save JSON report', original: 'Save original file',
     incomplete: 'Inspection is incomplete. This conversion has no lossless or round-trip guarantee.',

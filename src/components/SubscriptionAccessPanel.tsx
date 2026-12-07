@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { getSubscriptionAccess, type SubscriptionAccessOverview, type CentralEntitlementObservation } from '../services/centralAdminApi';
 import { OwnRenewalPanel } from './InstitutionRenewalPanel';
@@ -11,7 +12,7 @@ const translations = {
 } as const;
 
 export function SubscriptionAccessPanel({ locale }: { locale: string }) {
-  const copy = translations[locale.split('-')[0] as keyof typeof translations] ?? translations.en;
+  const copy = getCatalogSurface(locale, 'interface', 'subscriptionAccessPanelTranslations') ?? translations[locale.split('-')[0] as keyof typeof translations] ?? translations.en;
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<SubscriptionAccessOverview | null>(null);
   const [failed, setFailed] = useState(false);

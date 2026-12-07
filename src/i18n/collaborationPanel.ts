@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 export interface CollaborationPanelCopy {
   title: string;
   connected: string;
@@ -130,6 +131,9 @@ const actionCopyByLocale: Record<string, CollaborationPanelActionCopy> = {
 };
 
 export function getCollaborationPanelCopy(locale: string): CollaborationPanelCopy & CollaborationPanelActionCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'collaborationPanel');
+  if (localized) return localized;
+
   const copy = copyByLocale[locale] ?? english;
   return { ...copy, ...(actionCopyByLocale[locale] ?? actionCopyByLocale.en!) };
 }

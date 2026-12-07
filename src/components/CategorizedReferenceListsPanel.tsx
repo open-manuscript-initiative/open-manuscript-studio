@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { BookMarked, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -149,6 +150,9 @@ function localizedPresetLabel(kind: string, locale: string): string {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'categorizedReferenceListsPanel');
+  if (catalogCopy) return catalogCopy;
+
   const language = locale.toLowerCase().split('-')[0];
   if (language === 'hu') return { title: 'Kategorizált hivatkozásjegyzékek', description: 'A bibliográfiai rekordokból és a hivatkozások szemantikus szerepéből automatikusan frissülő, kategóriákba rendezett jegyzékek.', createList: 'Új hivatkozásjegyzék', add: 'Létrehozás', lists: 'Hivatkozásjegyzékek', categories: 'Kategóriák', categoriesDescription: 'Használjon előre definiált tudományos kategóriákat, vagy hozzon létre saját szabályt.', customCategory: 'Egyéni kategória', categoryPlaceholder: 'Kategória neve', resourceTypes: 'Forrástípusok (vesszővel)', addCategory: 'Kategória hozzáadása', includeUncited: 'Nem idézett rekordok megjelenítése is', entries: 'tétel', citations: 'hivatkozás', emptyCategory: 'Ebben a kategóriában jelenleg nincs megfelelő rekord.', delete: 'Kategória törlése', deleteList: 'Hivatkozásjegyzék törlése', empty: 'Még nincs kategorizált hivatkozásjegyzék.', validation: 'Ellenőrzési problémák' };
   if (language === 'de') return { title: 'Kategorisierte Referenzverzeichnisse', description: 'Automatisch aktualisierte, kategorisierte Verzeichnisse aus bibliografischen Datensätzen und semantischen Zitierrollen.', createList: 'Neues Referenzverzeichnis', add: 'Erstellen', lists: 'Referenzverzeichnisse', categories: 'Kategorien', categoriesDescription: 'Verwenden Sie wissenschaftliche Standardkategorien oder definieren Sie eigene Regeln.', customCategory: 'Benutzerdefinierte Kategorie', categoryPlaceholder: 'Kategoriename', resourceTypes: 'Ressourcentypen (Komma getrennt)', addCategory: 'Kategorie hinzufügen', includeUncited: 'Auch nicht zitierte Datensätze anzeigen', entries: 'Einträge', citations: 'Zitate', emptyCategory: 'Für diese Kategorie gibt es derzeit keine passenden Datensätze.', delete: 'Kategorie löschen', deleteList: 'Referenzverzeichnis löschen', empty: 'Noch kein kategorisiertes Referenzverzeichnis.', validation: 'Validierungsprobleme' };

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
@@ -565,6 +566,9 @@ function defaultNoConflictStatement(locale: string): string {
 }
 
 function contributorMetadataCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'contributorMetadata');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     saveTitle: 'Adatok mentése / frissítése', save: 'Mentés / frissítés', reset: 'Módosítások elvetése',
     pending: 'Nem mentett módosítások', saved: 'Az adatok mentve.',

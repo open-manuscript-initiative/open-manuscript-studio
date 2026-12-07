@@ -1,4 +1,8 @@
+import { getCatalogSurface } from './catalogSurface';
 export function publicationTemplatesCopy(locale: string) {
+  const localized = getCatalogSurface(locale, 'interface', 'publicationTemplates');
+  if (localized) return localized;
+
   if (locale === 'hu') return {
     title: 'Kiadványsablonok', select: 'Kiadványsablon', none: 'Sablon nélkül', name: 'Sablon neve', seriesTitle: 'Sorozat címe', association: 'Sorozat vagy folyóirat neve',
     apply: 'Sablon alkalmazása', save: 'Mentés új sablonként', update: 'Kijelölt sablon frissítése', remove: 'Sablon törlése', export: 'Sablon exportálása', import: 'Sablon importálása',

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface CentralAdministrationCopy {
   title: string;
@@ -59,6 +60,9 @@ export const centralAdministrationTranslations: Record<string, CentralAdministra
 };
 
 export function getCentralAdministrationCopy(locale: string): CentralAdministrationCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'centralAdministration');
+  if (localized) return localized;
+
   const current =
     centralAdministrationTranslations[locale] ?? centralAdministrationTranslations.en;
   return applyReturnedSupplementalOverlay(

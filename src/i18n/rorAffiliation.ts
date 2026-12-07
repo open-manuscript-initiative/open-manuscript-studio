@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale } from './types';
 
@@ -50,6 +51,9 @@ const COPY: Record<CoreLocale, RorAffiliationCopy> = {
 };
 
 export function getRorAffiliationCopy(locale: string): RorAffiliationCopy {
+  const localized = getCatalogSurface(locale, 'modules', 'rorAffiliation');
+  if (localized) return localized;
+
   const current = COPY[isSupportedCopyLocale(locale) ? locale : 'en'];
   return applyReturnedSupplementalOverlay(
     locale,

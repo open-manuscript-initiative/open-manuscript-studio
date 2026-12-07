@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { Component, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useTranslation } from '../i18n';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
@@ -27,8 +28,7 @@ export function IntegratedPublicationWorkspace({ onExit }: { onExit: () => void 
   const userId = useAuthStore(state => getCurrentUser(state)?.id);
   const workspaceStorage = useMemo(() => userId ? publicationPreferenceStorage(userId) : undefined, [userId]);
   useLayoutEffect(() => registerPublicationEditor(), []);
-  const message = locale === 'hu' ? 'A kiadványszerkesztő nem tölthető be.'
-    : locale === 'de' ? 'Das Publikationslayout konnte nicht geladen werden.' : 'Publication workspace could not be loaded.';
+  const message = translateCatalog(locale, "/interface/uiLabels/integratedPublicationWorkspace.publication-workspace-could-not-be-loade-ccc6d2b");
   return <section className="omi-integrated-publication-workspace" data-integrated-publication-workspace="true">
     <PublicationWorkspaceBoundary onExit={onExit} message={message} close={t('common.close')}>
       <PublicationWorkspaceEntry key={userId} workspaceStorage={workspaceStorage} />

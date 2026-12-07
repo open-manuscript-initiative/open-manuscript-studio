@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface FrontMatterCopy {
   subtitle: string;
@@ -79,6 +80,9 @@ const COPY: Record<'en' | 'hu' | 'de', FrontMatterCopy> = {
 };
 
 export function getFrontMatterCopy(locale: string): FrontMatterCopy {
+  const localized = getCatalogSurface(locale, 'modules', 'frontMatter');
+  if (localized) return localized;
+
   const primary = locale.trim().toLowerCase().split('-')[0];
   const current =
     primary === 'hu' || primary === 'de' ? COPY[primary] : COPY.en;

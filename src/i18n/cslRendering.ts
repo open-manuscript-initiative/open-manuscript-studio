@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 import type { CoreLocale, SupportedLocale } from './types';
 
@@ -94,6 +95,9 @@ const COPY: Record<CoreLocale, CslRenderingCopy> = {
 };
 
 export function getCslRenderingCopy(locale: SupportedLocale): CslRenderingCopy {
+  const localized = getCatalogSurface(locale, 'interface', 'cslRendering');
+  if (localized) return localized;
+
   const current = COPY[locale as CoreLocale] ?? COPY.en;
   return applyReturnedSupplementalOverlay(locale, 'cslRendering', current, COPY.en);
 }

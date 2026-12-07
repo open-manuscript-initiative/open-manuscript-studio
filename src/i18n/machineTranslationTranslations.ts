@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   description: 'Machine translations are suggestions. Compare them with the source, edit them and choose which to keep. Accepted text becomes a draft in a new translation variant.',
   request: 'Request machine translation suggestions', accept: 'Accept selected suggestions as new translation', discard: 'Discard suggestions',
@@ -56,4 +57,8 @@ const copies: Record<string, Copy> = {
     changed: 'Zdroj sa od požiadavky zmenil. Skontrolujte návrhy s aktuálnym zdrojom.', failed: 'Návrhy sa nepodarilo pripraviť. Skontrolujte pripojenie DeepL.', acceptFailed: 'Uloženie zlyhalo. Otvorte pôvodný rukopis.',
   },
 };
-export function getMachineTranslationCopy(locale: string): Copy { return copies[locale] ?? en; }
+export function getMachineTranslationCopy(locale: string): Copy {
+  return getCatalogSurface(locale, 'interface', 'machineTranslation') ?? (
+    copies[locale] ?? en
+  );
+}

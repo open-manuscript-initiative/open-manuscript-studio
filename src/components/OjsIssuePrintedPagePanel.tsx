@@ -1,3 +1,5 @@
+import { translateCatalog } from '../i18n/translate';
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { createPrintedPageReviewRow, reviewedPrintedPageRanges, preparePrintedPageBatch, type PrintedPageReviewRow, type PrintedPageBatchResult } from '../app/ojsIssuePrintedPageActions';
@@ -28,7 +30,7 @@ export function OjsIssuePrintedPagePanel({ connection, active, disabled, layoutK
   onWriteStart: () => void;
 }) {
   const { locale } = useTranslation();
-  const copy = labels[locale as keyof typeof labels] ?? labels.en;
+  const copy = getCatalogSurface(locale, 'interface', 'ojsIssuePrintedPagePanelLabels') ?? labels[locale as keyof typeof labels] ?? labels.en;
   const source = useStudioStore(state => state.manuscript);
   const origin = getStudioApiBaseUrl();
   const latest = useRef({ connection, active, disabled, layoutKey });
@@ -87,8 +89,8 @@ export function OjsIssuePrintedPagePanel({ connection, active, disabled, layoutK
       if (outcome.failed) onReviewRequired();
     } catch (cause) { fail(cause); } finally { setInspection(undefined); stop(); }
   }
-  const exportLabel = locale === 'hu' ? 'Jóváhagyott oldalszámok használata az exportokban' : locale === 'de' ? 'Geprüfte Seitenzahlen in Exporten verwenden' : 'Use reviewed printed pages in exports';
-  const exportReady = locale === 'hu' ? 'Az exportáláshoz jóváhagyva.' : locale === 'de' ? 'Für Exporte bestätigt.' : 'Approved for exports.';
+  const exportLabel = translateCatalog(locale, "/interface/uiLabels/ojsIssuePrintedPagePanel.use-reviewed-printed-pages-in-exports-3d2c3c9");
+  const exportReady = translateCatalog(locale, "/interface/uiLabels/ojsIssuePrintedPagePanel.approved-for-exports-30e6754");
   function approveForExport() {
     if (!current || !valid || !inspection || disabled || lock.current) return;
     try {

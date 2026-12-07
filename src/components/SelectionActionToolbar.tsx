@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import type { Editor } from '@tiptap/core';
 import {
   useMemo,
@@ -104,9 +105,9 @@ export function SelectionActionToolbar({
   const { locale } = useTranslation();
   const manuscript = useStudioStore((state) => state.manuscript);
   const language = locale.toLowerCase().split('-')[0];
-  const indexCopy = indexLabels[language] ?? indexLabels.en;
-  const clipboardCopy = clipboardLabels[language] ?? clipboardLabels.en;
-  const textTableCopy = textTableLabels[language] ?? textTableLabels.en;
+  const indexCopy = getCatalogSurface(language, 'interface', 'selectionActionToolbarIndexLabels') ?? indexLabels[language] ?? indexLabels.en;
+  const clipboardCopy = getCatalogSurface(language, 'interface', 'selectionActionToolbarClipboardLabels') ?? clipboardLabels[language] ?? clipboardLabels.en;
+  const textTableCopy = getCatalogSurface(language, 'interface', 'selectionActionToolbarTextTableLabels') ?? textTableLabels[language] ?? textTableLabels.en;
   const indexDefinitions = useMemo(
     () => getDocumentIndexDefinitions({
       locale,

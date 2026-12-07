@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 
@@ -98,7 +99,7 @@ export function MenuAppearanceSettings() {
   const [menuScale, setMenuScale] = useState(() => loadMenuFontScale());
   const [interfaceScale, setInterfaceScale] = useState(() => loadInterfaceFontScale());
 
-  const copy = locale === 'hu'
+  const copy = getCatalogSurface(locale, 'interface', 'menuAppearanceSettingsCopy') ?? (locale === 'hu'
     ? {
         title: 'Felület és menü betűmérete',
         description:
@@ -147,7 +148,7 @@ export function MenuAppearanceSettings() {
           reset: 'Default size',
           menuPreview: 'Menu: Manuscript data · Contributors · Settings',
           interfacePreview: 'Interface: field label · explanatory text · action button',
-        };
+        });
 
   function updateMenuScale(value: number): void {
     setMenuScale(saveMenuFontScale(value));

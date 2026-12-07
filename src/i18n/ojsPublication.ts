@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   title: 'Publish the typeset study to OJS',
   close: 'Close OJS transfer',
@@ -114,5 +115,7 @@ const de: typeof en = {
     'Für einen OJS-Artikel ist ein eigenständiger Beitrag erforderlich.',
 };
 export function ojsPublicationCopy(locale: string) {
-  return locale === 'hu' ? hu : locale === 'de' ? de : en;
+  return getCatalogSurface(locale, 'interface', 'ojsPublication') ?? (
+    locale === 'hu' ? hu : locale === 'de' ? de : en
+  );
 }

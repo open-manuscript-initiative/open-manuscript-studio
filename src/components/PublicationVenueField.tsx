@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import {
@@ -194,7 +195,7 @@ export function PublicationVenueField({
   onChange: (value: OmiPublicationVenueReference | undefined) => void;
 }) {
   const { locale: interfaceLocale } = useTranslation();
-  const copy = LABELS[interfaceLocale as keyof typeof LABELS] ?? LABELS.en;
+  const copy = getCatalogSurface(interfaceLocale, 'interface', 'publicationVenueFieldLABELS') ?? LABELS[interfaceLocale as keyof typeof LABELS] ?? LABELS.en;
   const [venueType, setVenueType] = useState<OmiPublicationVenueType>(
     value?.type ?? 'JOURNAL',
   );

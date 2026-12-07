@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   BookOpen,
   CircleX,
@@ -811,6 +812,9 @@ function formatNativeLocation(
 }
 
 function getCloseDocumentCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'studioMenuCloseDocument');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     label: 'Dokumentum bezárása',
     confirm: 'Bezárja az aktuális dokumentumot? A dokumentum kikerül a visszaállított munkamenetből. A külön fájlba vagy külső rendszerbe még el nem mentett tartalom elveszhet.',

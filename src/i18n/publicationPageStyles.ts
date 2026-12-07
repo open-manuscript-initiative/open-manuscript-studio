@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   title: 'Page styles and section headers', masters: 'Saved page styles', style: 'Page style', name: 'Page style name', create: 'Save current page settings as a style', duplicate: 'Duplicate page style', remove: 'Delete page style', default: 'Publication default',
   width: 'Page width', height: 'Page height', top: 'Top margin', bottom: 'Bottom margin', inner: 'Inner margin', outer: 'Outer margin', gutter: 'Gutter', bleed: 'Bleed', mirror: 'Mirror margins', crop: 'Crop marks',
@@ -25,4 +26,8 @@ const de: typeof en = {
   pages: 'Stil auf Seiten anwenden', from: 'Von Seitenzahl', to: 'Bis Seitenzahl', apply: 'Auf Seiten anwenden', clear: 'Seitenzuweisung entfernen', help: 'Zuweisungen beziehen sich auf gedruckte Seitenzahlen des Inhalts ohne Umschlag und Titelei. Einzelne Seiten haben Vorrang vor Abschnittsstilen. Abschnittseinstellungen folgen dem Text; Seitenzuweisungen bleiben bei den angegebenen Seitenzahlen.',
   masterHelp: 'Änderungen gelten für alle Seiten mit diesem Stil. Beim Löschen werden die Zuweisungen auf den Publikationsstandard zurückgesetzt.', invalid: 'Mindestens 10 mm für den Satzspiegel freilassen.', empty: 'Noch keine Abschnitte.',
 };
-export function publicationPageStylesCopy(locale: string) { return locale === 'hu' ? hu : locale === 'de' ? de : en; }
+export function publicationPageStylesCopy(locale: string) {
+  return getCatalogSurface(locale, 'interface', 'publicationPageStyles') ?? (
+    locale === 'hu' ? hu : locale === 'de' ? de : en
+  );
+}

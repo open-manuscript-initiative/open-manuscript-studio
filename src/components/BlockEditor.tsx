@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   memo,
   useContext,
@@ -1178,6 +1179,9 @@ function getIntegrationActionLabels(locale: string): {
   translate: string;
   assistant: string;
 } {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'integrationActionLabels');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return { translate: 'Fordítás', assistant: 'Asszisztens' };
   if (locale === 'de') return { translate: 'Übersetzen', assistant: 'Assistent' };
   return { translate: 'Translate', assistant: 'Assistant' };

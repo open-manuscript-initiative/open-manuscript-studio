@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import type { PublicationMatterPageKind } from '../model/publicationMatter';
 
 const labels = {
@@ -52,5 +53,7 @@ const labels = {
 } satisfies Record<string, { pages: Record<PublicationMatterPageKind, string> } & Record<string, unknown>>;
 
 export function getPublicationMatterCopy(locale: string) {
-  return labels[locale as keyof typeof labels] ?? labels.en;
+  return getCatalogSurface(locale, 'interface', 'publicationMatter') ?? (
+    labels[locale as keyof typeof labels] ?? labels.en
+  );
 }

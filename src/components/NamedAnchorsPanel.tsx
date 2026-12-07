@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bookmark, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -140,6 +141,9 @@ export function NamedAnchorsPanel({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'namedAnchorsPanel');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return { title: 'Könyvjelzők', description: 'Névvel ellátott, stabil célpontok a kéziratban. A későbbi kereszthivatkozások és exportok ezekre az azonosítókra hivatkozhatnak.', create: 'Új könyvjelző', createDescription: 'Válasszon egy szakaszt vagy blokkot, és adjon neki ember számára olvasható nevet.', name: 'Név', target: 'Cél', section: 'Szakasz', block: 'Blokk', add: 'Könyvjelző létrehozása', existing: 'Létrehozott könyvjelzők', empty: 'Még nincs könyvjelző a dokumentumban.', exportName: 'Exportnév', missingTarget: 'A célpont már nem található.', invalid: 'A könyvjelző ellenőrzést igényel.', duplicate: 'Ez a könyvjelzőnév már létezik.', created: 'Könyvjelző létrehozva.', renamed: 'Könyvjelző átnevezve.', deleted: 'Könyvjelző törölve.', go: 'Ugrás', rename: 'Átnevezés', delete: 'Törlés', save: 'Mentés' };
   if (locale === 'de') return { title: 'Textmarken', description: 'Benannte stabile Ziele im Manuskript. Spätere Querverweise und Exporte können diese Identitäten verwenden.', create: 'Neue Textmarke', createDescription: 'Wählen Sie einen Abschnitt oder Block und geben Sie ihm einen lesbaren Namen.', name: 'Name', target: 'Ziel', section: 'Abschnitt', block: 'Block', add: 'Textmarke erstellen', existing: 'Vorhandene Textmarken', empty: 'Dieses Dokument enthält noch keine Textmarken.', exportName: 'Exportname', missingTarget: 'Das Ziel ist nicht mehr vorhanden.', invalid: 'Diese Textmarke muss geprüft werden.', duplicate: 'Dieser Textmarkenname existiert bereits.', created: 'Textmarke erstellt.', renamed: 'Textmarke umbenannt.', deleted: 'Textmarke gelöscht.', go: 'Gehe zu', rename: 'Umbenennen', delete: 'Löschen', save: 'Speichern' };
   return { title: 'Bookmarks', description: 'Named stable destinations in the manuscript. Later cross-references and exports can address these identities.', create: 'New bookmark', createDescription: 'Choose a section or block and assign a human-readable name.', name: 'Name', target: 'Target', section: 'Section', block: 'Block', add: 'Create bookmark', existing: 'Bookmarks', empty: 'This document does not contain bookmarks yet.', exportName: 'Export name', missingTarget: 'The target no longer exists.', invalid: 'This bookmark needs attention.', duplicate: 'A bookmark with this name already exists.', created: 'Bookmark created.', renamed: 'Bookmark renamed.', deleted: 'Bookmark deleted.', go: 'Go to', rename: 'Rename', delete: 'Delete', save: 'Save' };

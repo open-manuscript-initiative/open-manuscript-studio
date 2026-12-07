@@ -1,3 +1,6 @@
+import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
+import { getCatalogSurface } from '../i18n/catalogSurface';
+import { translateCatalog } from '../i18n/translate';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
@@ -1529,7 +1532,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
                   value={String(zoom)}
                   onChange={(event) => setZoom(parseZoom(event.target.value))}
                 >
-                  <option value="fit">{facingPages ? (locale === 'hu' ? 'Oldalpár szélessége' : locale === 'de' ? 'Doppelseitenbreite' : 'Fit spread') : copy.fit}</option>
+                  <option value="fit">{facingPages ? (translateCatalog(locale, "/interface/uiLabels/publicationDocumentCanvas.fit-spread-33f5c38")) : copy.fit}</option>
                   <option value="50">50%</option>
                   <option value="75">75%</option>
                   <option value="100">100%</option>
@@ -2231,6 +2234,15 @@ function cssPixel(value: number): string {
 }
 
 function canvasCopy(locale: string): PublicationCanvasCopy {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'publicationCanvas');
+  if (catalogCopy) {
+    return {
+      ...catalogCopy,
+      pages: (count: number) => interpolateCatalogTranslation(catalogCopy.pages, { count }),
+      page: (number: number) => interpolateCatalogTranslation(catalogCopy.page, { number }),
+    };
+  }
+
   if (locale === 'hu') {
     return {
       editor: 'Kiadványszerkesztő',

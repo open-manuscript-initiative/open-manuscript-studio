@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { translationTaskCopy, translationLanguage } from '../model/translationAssignmentProfile';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -147,14 +148,14 @@ export function OjsAssignmentPanel({
                     .then(() => setAssignments(current => current.map(item => item.id === assignment.id ? { ...item, status: 'completed' } : item)))
                     .catch(caught => setError(caught instanceof Error ? caught.message : copy.createError))
                     .finally(() => setBusy(false));
-                }}>{locale === 'hu' ? 'Munka elfogadása és lezárása' : locale === 'de' ? 'Arbeit annehmen und abschließen' : 'Accept and complete work'}</button> : null}
+                }}>{translateCatalog(locale, "/interface/uiLabels/ojsAssignmentPanel.accept-and-complete-work-e810b33")}</button> : null}
                 {actorMode === 'editor' ? <button disabled={busy} onClick={() => {
                   setBusy(true); setError(''); setNotice('');
                   void reconnectOjsAssignment(context.grant, assignment.id, platform)
-                    .then(() => setNotice(platformText(locale === 'hu' ? 'Az OJS-kapcsolat helyreállt. A közreműködő újrapróbálhatja a visszaküldést.' : locale === 'de' ? 'OJS-Verbindung wiederhergestellt. Die Übertragung kann erneut versucht werden.' : 'OJS connection restored. The participant can retry returning the task.')))
+                    .then(() => setNotice(platformText(translateCatalog(locale, "/interface/uiLabels/ojsAssignmentPanel.ojs-connection-restored-the-participant--d9466a4"))))
                     .catch(caught => setError(caught instanceof Error ? caught.message : copy.createError))
                     .finally(() => setBusy(false));
-                }}>{platformText(locale === 'hu' ? 'OJS-kapcsolat helyreállítása' : locale === 'de' ? 'OJS-Verbindung wiederherstellen' : 'Restore OJS connection')}</button> : null}
+                }}>{platformText(translateCatalog(locale, "/interface/uiLabels/ojsAssignmentPanel.restore-ojs-connection-0ec0fed"))}</button> : null}
         </>}/>
       </section>
     </section>

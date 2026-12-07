@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../../i18n/catalogSurface';
 import type { RelationKind, NodeKind } from './model';
 const en = {
   title: 'Research graph',
@@ -501,6 +502,9 @@ const de: typeof en = {
 };
 export type GraphCopy = typeof en;
 export function graphCopy(locale: string): GraphCopy {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'genealogy');
+  if (catalogCopy) return catalogCopy;
+
   return locale.toLowerCase().startsWith('hu')
     ? hu
     : locale.toLowerCase().startsWith('de')

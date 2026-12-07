@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { BookOpen, FilePlus2, LibraryBig } from 'lucide-react';
 import { useState } from 'react';
 
@@ -107,6 +108,9 @@ export function NewDocumentActions({
 }
 
 function getCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'newDocumentActions');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return {
     title: 'Új dokumentum',
     description: 'Új OMI-tanulmány, kötet vagy folyóiratszám létrehozása.',

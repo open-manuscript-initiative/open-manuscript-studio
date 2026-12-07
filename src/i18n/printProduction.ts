@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 const en = {
   finalizing: 'Saving reviewed print settings and preparing the package…',
   closePreview: 'Close preview', preparingSource: 'Preparing publication content…', waitingForPdf: 'Creating and checking the press PDF… You can close this window to cancel.',
@@ -176,4 +177,8 @@ const de: typeof en = {
   validation: 'Das Paket enthält PDF, Druckbericht und Herkunftsnachweis. Unabhängige PDF/X-Prüfung, Bildfarbauftrag, Bildauflösung und Überfüllung erfordern weiterhin eine Druckvorstufenprüfung.',
   export: 'Druckpaket erstellen', preparing: 'Druckpaket wird erstellt…', ready: 'Druckpaket ist bereit.', invalid: 'Druckeinstellungen prüfen: eindeutige Farbnamen und RGB-Muster, kein Überdrucken von Weiß, CMYK-Farbauftrag innerhalb des Grenzwerts.',
 };
-export function printProductionCopy(locale: string): typeof en { return locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en; }
+export function printProductionCopy(locale: string): typeof en {
+  return getCatalogSurface(locale, 'interface', 'printProduction') ?? (
+    locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en
+  );
+}

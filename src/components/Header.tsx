@@ -1,3 +1,4 @@
+import { translateCatalog } from '../i18n/translate';
 import { workspaceUnavailableLabel } from '../i18n/workspaceSwitcher';
 import { useEffect, useState } from 'react';
 import { useAuthoringWorkspace } from '../workspace/authoringWorkspaceContext';
@@ -71,11 +72,7 @@ export function Header({ onOpenMenu, onHome }: HeaderProps) {
   const notesLabel = currentStudyNotesVisible
     ? currentNotesCopy.hide
     : currentNotesCopy.show;
-  const proofingLabel = locale === 'hu'
-    ? 'Korrektúra és változáskövetés'
-    : locale === 'de'
-      ? 'Korrektur und Änderungsverfolgung'
-      : 'Proofing and tracked changes';
+  const proofingLabel = translateCatalog(locale, "/interface/uiLabels/header.proofing-and-tracked-changes-2e2b048");
 
   useEffect(() => subscribeSearchOverlayState(setSearchOpen), []);
 

@@ -1,3 +1,4 @@
+import { getCatalogSurface } from './catalogSurface';
 import { applyReturnedSupplementalOverlay } from './returnedTranslationOverlay';
 export interface StateDigestCopy {
   integrity: string;
@@ -60,6 +61,9 @@ const COPY: Record<'en' | 'hu' | 'de', StateDigestCopy> = {
 };
 
 export function getStateDigestCopy(locale: string): StateDigestCopy {
+  const localized = getCatalogSurface(locale, 'modules', 'stateDigest');
+  if (localized) return localized;
+
   const language = locale.trim().toLowerCase().split('-')[0];
   const current =
     language === 'hu' || language === 'de' ? COPY[language] : COPY.en;

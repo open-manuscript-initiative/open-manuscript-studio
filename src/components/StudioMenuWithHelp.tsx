@@ -1,3 +1,4 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bot, Boxes, CircleHelp, CircleX, ExternalLink, FolderOpen, ListTree, MessageSquareText, Plug, UploadCloud } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -288,6 +289,9 @@ export function StudioMenuWithHelp({
 }
 
 function getOmpRevisionCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'ompRevision');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') {
     return {
       label: 'Javított kézirat küldése az OMP-be',
@@ -347,6 +351,9 @@ function OmpRevisionAction({ context, locale, manuscriptId, userId }: {
 }
 
 function getCloseDocumentCopy(locale: string) {
+  const catalogCopy = getCatalogSurface(locale, 'interface', 'helpMenuCloseDocument');
+  if (catalogCopy) return catalogCopy;
+
   if (locale === 'hu') return { label: 'Dokumentum bezárása', confirm: 'Bezárja az aktuális dokumentumot? A dokumentum kikerül a visszaállított munkamenetből. A külön fájlba vagy külső rendszerbe még el nem mentett tartalom elveszhet.' };
   if (locale === 'de') return { label: 'Dokument schließen', confirm: 'Aktuelles Dokument schließen? Es wird aus der wiederhergestellten Sitzung entfernt. Inhalte, die noch nicht in einer separaten Datei oder einem externen System gespeichert wurden, können verloren gehen.' };
   return { label: 'Close document', confirm: 'Close the current document? It will be removed from the restored session. Content not yet saved to a separate file or external system may be lost.' };

@@ -1,3 +1,5 @@
+import { getCatalogSurface } from '../i18n/catalogSurface';
+import { tCatalog } from '../i18n/translate';
 import type { OmiManuscript } from '../types/omi';
 import { useEffect, useState } from 'react';
 import { useTranslation } from '../i18n';
@@ -28,7 +30,7 @@ export function EditorialProductionPanel({
   const { locale } = useTranslation();
   const activeManuscript = useStudioStore((state) => state.manuscript);
   const [openedSource, setOpenedSource] = useState<OmiManuscript | null>(null);
-  const t = locale === 'hu' ? hu : locale === 'de' ? de : en;
+  const t = getCatalogSurface(locale, 'interface', 'editorialProductionPanelT') ?? (locale === 'hu' ? hu : locale === 'de' ? de : en);
   const [data, setData] = useState<EditorialProduction | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -313,7 +315,7 @@ export function EditorialProductionPanel({
                 >
                   <option value="html">HTML</option>
                   <option value="pdf-print">PDF</option>
-                  <option value="pdf-interactive">PDF (Interactive)</option>
+                  <option value="pdf-interactive">{tCatalog("/interface/uiLabels/editorialProductionPanel.pdf-interactive-54f01dc")}</option>
                 </select>
               </label>
               <button
