@@ -11,7 +11,7 @@ const dir = await mkdtemp(join(tmpdir(), 'omi-journal-'));
 const socket = join(dir, 'worker.sock');
 const worker = createPdfWorkerServer();
 try {
-  await new Promise<void>((resolve, reject) => worker.once('error', reject).listen(socket, resolve));
+  await new Promise<void>((resolve, reject) => { worker.once('error', reject).listen(socket, resolve); });
   process.env.PDF_WORKER_SOCKET = socket;
   const receipt = await validateEpubForPublication(bytes, 'journal-acceptance');
   assert.equal(receipt.valid, true);
@@ -25,6 +25,6 @@ try {
   assert.ok(rejected.codes.length > 0);
   console.log('Isolated EPUBCheck', receipt.version, 'accepted', receipt.sha256, 'and rejected the damaged rendition', rejected.codes);
 } finally {
-  await new Promise<void>(resolve => worker.close(() => resolve()));
+  await new Promise<void>(resolve => { worker.close(() => resolve()); });
   await rm(dir, { recursive: true, force: true });
 }

@@ -69,6 +69,10 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   const language = normalizeLanguage(context.locale);
   const issue = !!manuscript.extensions?.[OJS_ISSUE_ORIGIN];
   const targets = issue ? listOjsIssueTransferTargets(manuscript) : [];
+  const articles = new Map(targets.map(target => [target.rootSectionId, {
+    submissionId: target.submissionId, metadata: projectIssueStudyCitationMetadata(manuscript, target.rootSectionId, language),
+  }]));
+  const issueCitation = articles.values().next().value?.metadata;
   if (options.reviewedRanges) validatePrintedIssueRanges(targets, options.reviewedRanges);
   const study = getIssueStudyCitationMetadata(manuscript);
   const imported = manuscript.extensions?.[OJS_ARTICLE_METADATA] as { titles?: unknown; doi?: string } | undefined;
@@ -198,7 +202,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
         const root = manuscript.sections.find(item => item.id === target.rootSectionId)!;
         const section = document.getElementById('sec-' + htmlIdentifier(root.id));
         if (!section) throw new Error('Missing issue article boundary.');
-        const metadata = projectIssueStudyCitationMetadata(manuscript, root.id, language);
+        const metadata = articles.get(root.id)?.metadata;
         const articleLanguage = root.studyMetadata?.locale ?? language;
         section.setAttribute('xml:lang', normalizeLanguage(articleLanguage));
         const metadataBlock = element('div', '');
@@ -242,7 +246,9 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     const split = splitVolumeXhtml(xhtml, context.sections.map(section => {
       const chapter = chapters.find(item => item.rootSectionId === section.id);
       const citation = chapter ? projectOmpChapterCitation(manuscript, chapter.rootSectionId) : undefined;
-      return { id: 'sec-' + htmlIdentifier(section.id), title: section.title, doi: citation?.chapterDoi ?? (issue ? projectIssueStudyCitationMetadata(manuscript, section.id, language)?.articleDoi : undefined) };
+      const article = articles.get(section.id);
+      return { id: 'sec-' + htmlIdentifier(section.id), title: section.title, articleId: article?.submissionId,
+        doi: citation?.chapterDoi ?? article?.metadata?.articleDoi };
     }), language, context.title);
     documents = split.documents;
     for (const [id, href] of split.targets) targetDocuments.set(id, href);
@@ -279,7 +285,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   const metadataText = (tag: string, value: string | undefined) => value?.trim() ? '<dc:' + tag + '>' + escapeXml(value.trim()) + '</dc:' + tag + '>' : '';
   const bookIdentifiers = [matter?.isbn, matter?.electronicIsbn].filter((value): value is string => !!value && /^(?:97[89]\d{10}|\d{9}[\dX])$/i.test(value.replace(/[\s-]/g, '')));
   const nativeDoi = study?.articleDoi ?? (typeof imported?.doi === 'string' ? imported.doi : undefined);
-  const doi = (nativeDoi ?? matter?.doi)?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
+  const doi = (issue ? issueCitation?.issueDoi : study || imported ? nativeDoi : matter?.doi)?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
   const bookMetadata = [...new Set(bookIdentifiers.map(value => value.replace(/[\s-]/g, '').toUpperCase()))].map(value => metadataText('identifier', 'urn:isbn:' + value)).join('') +
     (doi && /^10\.\d{4,9}\/[^\s<>"']+$/u.test(doi) ? metadataText('identifier', 'https://doi.org/' + doi) : '') +
     metadataText('publisher', matter?.publisherName) + metadataText('description', context.abstract) +
@@ -288,9 +294,9 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     .map(([lang, value]) => '<dc:title xml:lang="' + escapeXml(lang) + '">' + escapeXml(value) + '</dc:title>').join('') +
     Object.entries(manuscript.abstracts ?? {}).filter(([lang, value]) => value && normalizeLanguage(lang) !== language)
       .map(([lang, value]) => '<dc:description xml:lang="' + escapeXml(normalizeLanguage(lang)) + '">' + escapeXml(value!) + '</dc:description>').join('') +
-    [study?.journalTitle, study?.issueDoi && 'https://doi.org/' + study.issueDoi,
-      (study?.printIssn || (issue && matter?.issn)) && 'ISSN (print) ' + (study?.printIssn ?? matter?.issn),
-      (study?.onlineIssn || (issue && matter?.eissn)) && 'ISSN (online) ' + (study?.onlineIssn ?? matter?.eissn),
+    [study?.journalTitle ?? manuscript.metadata?.publicationVenue?.name, study?.issueDoi && 'https://doi.org/' + study.issueDoi,
+      (study?.printIssn ?? issueCitation?.printIssn) && 'ISSN (print) ' + (study?.printIssn ?? issueCitation?.printIssn),
+      (study?.onlineIssn ?? issueCitation?.onlineIssn) && 'ISSN (online) ' + (study?.onlineIssn ?? issueCitation?.onlineIssn),
       study && [study.volume, study.issue, study.year].filter(Boolean).join(' / ')]
       .filter((value): value is string => !!value).map(value => metadataText('relation', value)).join('');
   const documentManifest = documents.map(item => '<item id="' + item.id + '" href="' + item.href + '" media-type="application/xhtml+xml"/>').join('');
@@ -382,7 +388,7 @@ function fileStem(manuscript: Pick<OmiManuscript, 'title' | 'id'>): string {
 /** Split only the direct semantic body sections. Preserve original note and
  * bibliography markup in back matter and resolve every internal fragment
  * against its actual owning XHTML document, including reciprocal note links. */
-export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; title: string; doi?: string }[], language: string, bookTitle: string) {
+export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; title: string; doi?: string; articleId?: number }[], language: string, bookTitle: string) {
   const parse = (value: string) => new DOMParser({ onError: (_level, message) => { throw new Error(message); } }).parseFromString(value, 'application/xhtml+xml');
   const serializer = new XMLSerializer();
   const original = parse(xhtml);
@@ -408,8 +414,11 @@ export function splitVolumeXhtml(xhtml: string, roots: readonly { id: string; ti
     '"><head><title>' + escapeXml(title) + '</title>' + (doi ? '<meta name="DC.identifier" content="' + escapeXml('https://doi.org/' + doi) + '"/>' : '') +
     '<link rel="stylesheet" type="text/css" href="styles.css"/></head><body><article>' + content + '</article></body></html>';
   const parts = [{ id: 'article', href: 'article.xhtml', xml: shell(bookTitle, serialize(direct.slice(0, position))) },
-    ...sections.map((node, index) => ({ id: 'chapter-' + (index + 1), href: 'chapter-' + (index + 1) + '.xhtml',
-      xml: shell(roots[index]!.title || bookTitle, serializer.serializeToString(node), roots[index]!.doi) }))];
+    ...sections.map((node, index) => {
+      const root = roots[index]!;
+      const id = root.articleId ? 'article-' + root.articleId : 'chapter-' + (index + 1);
+      return { id, href: id + '.xhtml', xml: shell(root.title || bookTitle, serializer.serializeToString(node), root.doi) };
+    })];
   if (position + 1 < direct.length) parts.push({ id: 'back', href: 'back.xhtml', xml: shell(bookTitle, serialize(direct.slice(position + 1))) });
   const parsed = parts.map(part => ({ ...part, doc: parse(part.xml) }));
   const targets = new Map<string, string>();

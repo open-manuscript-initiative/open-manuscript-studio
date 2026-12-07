@@ -322,10 +322,25 @@ test('journal EPUB keeps article identities, language variants and verified prin
   input.context.publicationMatter = { publisher: 'Journal publisher', editorialBoard: [{ role: { hu: 'Szerkesztő' }, members: [{ name: 'Editorial Person' }] }] };
   const issue = createJournalIssueFromOjsHandoff(input, 'hu');
   const roots = issue.sections.filter(section => !getParentSectionId(section));
+  const { createAssetMetadata } = await import('../src/model/assets.ts');
+  const { putAssetPayload } = await import('../src/services/assetRepository.ts');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
+  const asset = await createAssetMetadata(png, { id: 'journal-figure', fileName: 'figure.png', mediaType: 'image/png' });
+  issue.assets = [asset];
+  await putAssetPayload(issue.id, asset.id, png);
+  roots[0]!.blocks.push(
+    { id: 'reader-table', type: 'table', content: '', visual: { kind: 'table', caption: 'Values', cells: [['Year'], ['2026']], headerRows: 1 } },
+    { id: 'reader-figure', type: 'image', content: '', visual: { kind: 'image', assetId: asset.id, src: '', mediaType: 'image/png', alt: 'Journal figure' } },
+    { id: 'reader-reference', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'omiCitation', attrs: { citationId: 'reader-citation', anchorId: 'reader-citation-anchor', label: '[1]' } },
+    ] }] }) },
+  );
+  issue.bibliographicRecords = [{ id: 'reader-source', type: 'book', title: 'Journal source', contributors: [], identifiers: [], status: 'provisional' }];
+  issue.citations.push({ id: 'reader-citation', target: 'reader-source', anchorId: 'reader-citation-anchor', targetBlockId: 'reader-reference' });
   const ranges = roots.map((root, index) => ({ rootSectionId: root.id, firstPrintedPage: 21 + index * 10, lastPrintedPage: 30 + index * 10 }));
   const whole = await buildEpubPublicationExport(issue, issue.id, ranges);
   const study = projectIssueStudyForExport(issue, roots[0]!.id, { reviewedPrintedPages: ranges[0] });
-  const article = await preparePublicationArtifact(study, 'epub');
+  const article = await preparePublicationArtifact(study, 'epub', { assetOwnerId: issue.id });
   const xml = (book: Uint8Array, name: string) => new OdtZip(new Uint8Array(book).buffer).text('EPUB/' + name);
   const issueOpf = await xml(whole.bytes, 'package.opf'), articleOpf = await xml(article.bytes, 'package.opf');
   assert.doesNotMatch(issueOpf, /10\.1234\/first/);
@@ -335,10 +350,15 @@ test('journal EPUB keeps article identities, language variants and verified prin
   assert.match(articleOpf, /xml:lang="en">First study/);
   assert.match(articleOpf, /xml:lang="de">Deutsche Zusammenfassung/);
   assert.match(await xml(whole.bytes, 'article.xhtml'), /Editorial Person/);
-  assert.match(await xml(whole.bytes, 'chapter-1.xhtml'), /10\.1234\/first/);
-  assert.doesNotMatch(await xml(whole.bytes, 'chapter-2.xhtml'), /10\.1234\/first/);
-  assert.match(await xml(whole.bytes, 'nav.xhtml'), /chapter-1.xhtml#printed-page-21/);
-  assert.match(await xml(article.bytes, 'article.xhtml'), /role="doc-pagebreak"/);
+  assert.match(await xml(whole.bytes, 'article-7.xhtml'), /10\.1234\/first/);
+  assert.doesNotMatch(await xml(whole.bytes, 'article-8.xhtml'), /10\.1234\/first/);
+  assert.match(await xml(whole.bytes, 'nav.xhtml'), /article-7.xhtml#printed-page-21/);
+  const readerArticle = await xml(article.bytes, 'article.xhtml');
+  assert.match(readerArticle, /role="doc-pagebreak"/);
+  assert.match(readerArticle, /<th[^>]*>Year<\/th>/);
+  assert.match(readerArticle, /alt="Journal figure"/);
+  assert.match(readerArticle, /role="doc-biblioref"/);
+  assert.match(readerArticle, /Journal source/);
   const withoutPages = await buildEpubPublicationExport(issue);
   assert.doesNotMatch(await xml(withoutPages.bytes, 'nav.xhtml'), /page-list/);
   checkScholarlyEpub(article.bytes);

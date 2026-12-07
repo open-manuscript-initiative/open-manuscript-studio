@@ -171,8 +171,15 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
 
     if (data.action !== 'inspect' && data.format === 'epub') {
       let bytes: Buffer;
-      try { bytes = decodeEpubCheckInput(data.artifactBase64!, record(record(data.build?.output).digest).value); }
-      catch { response.status(422).json({ error: { message: 'EPUB bytes do not match the publication build.' } }); return; }
+      try {
+        const output = record(data.build?.output);
+        bytes = decodeEpubCheckInput(data.artifactBase64!, record(output.digest).value);
+        if (output.byteLength !== bytes.byteLength || output.format !== 'epub' ||
+            output.mediaType !== data.mediaType || output.fileName !== data.fileName) throw new Error('Unbound output.');
+      } catch {
+        response.status(422).json({ error: { message: 'EPUB bytes do not match the publication build.' } });
+        return;
+      }
       try {
         const checked = await validateEpubForPublication(bytes, request.authUserId!);
         if (!checked.valid) {

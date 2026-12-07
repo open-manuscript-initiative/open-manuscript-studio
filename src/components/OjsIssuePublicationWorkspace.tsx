@@ -41,6 +41,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [download, setDownload] = useState<{ source: OmiManuscript; warnings: string[] }>();
   const [result, setResult] = useState<IssueBatchResult>();
   const [needsReview, setNeedsReview] = useState(false);
   const lock = useRef(false);
@@ -170,15 +171,18 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     <h4>{copy.title}</h4><p>{copy.help}</p><p>{copy.excluded}</p>
     <button type="button" disabled={busy || pageBusy || pdfBusy} onClick={async () => {
       if (lock.current) return;
-      lock.current = true; setBusy(true); setError('');
+      lock.current = true; setBusy(true); setError(''); setDownload(undefined);
+      const key = layoutKey();
       try {
         const { buildEpubPublicationExport } = await import('../services/exportEpub');
         const result = await buildEpubPublicationExport(manuscript, manuscript.id, currentPageReview?.ranges);
-        if (useStudioStore.getState().manuscript !== manuscript || !latest.current.active) throw new Error(copy.stale);
+        if (useStudioStore.getState().manuscript !== manuscript || !latest.current.active || layoutKey() !== key) throw new Error(copy.stale);
         await saveExportBlob(result.blob, result.fileName);
+        setDownload({ source: manuscript, warnings: result.warnings });
       } catch (cause) { fail(cause); }
       finally { lock.current = false; setBusy(false); }
     }}>{journalEpubLabels(locale).downloadIssue} · EPUB 3 (Preview)</button>
+    {download?.source === manuscript && download.warnings.length > 0 && <ul role="status">{download.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     <fieldset disabled={busy || pageBusy || needsReview}>
       <IssuePdfRangeReviewPanel style={style} active={active && !busy && !pageBusy && !needsReview} onApproved={approvePdf} onBusyChange={value => { pdfLock.current = value; setPdfBusy(value); }} />
     </fieldset>
@@ -214,6 +218,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
             const artifact = prepared.artifacts.get(file.rootSectionId + ':' + file.format);
             if (artifact) void saveExportBlob(new Blob([new Uint8Array(artifact.bytes).buffer], { type: artifact.mediaType }), artifact.fileName).catch(fail);
           }}>{copy.save}</button>
+          {file.format === 'epub' && prepared.artifacts.get(file.rootSectionId + ':epub')?.warnings?.map(warning => <p key={warning}>{warning}</p>)}
         </li>)}</ul>
         {!preparedCurrent ? <p role="alert">{copy.stale}</p> : null}
         <label><input type="checkbox" checked={confirmed && preparedCurrent} disabled={!preparedCurrent} onChange={event => setConfirmed(event.target.checked)} /> {copy.confirm}</label>

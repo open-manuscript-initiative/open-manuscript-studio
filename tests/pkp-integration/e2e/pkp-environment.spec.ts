@@ -122,11 +122,15 @@ test('journal reader follows printed-page and reciprocal scholarly note links', 
     await page.getByRole('link', { name: '21', exact: true }).click();
     await expect(page.locator('[role="doc-pagebreak"]')).toHaveAttribute('aria-label', '21');
     await expect(page.getByText('Deutsche Zusammenfassung')).toHaveAttribute('xml:lang', 'de');
+    await expect(page.getByRole('columnheader', { name: 'Year' })).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Journal figure' })).toBeVisible();
     const reference = page.locator('[role="doc-noteref"]').first();
     await reference.click();
     await expect(page.locator(':target')).toContainText('Scholarly reader note');
     await page.locator(':target a[href*="#noteref-"]').click();
     await expect(page.locator(':target')).toHaveAttribute('role', 'doc-noteref');
+    await page.locator('[role="doc-biblioref"]').click();
+    await expect(page.locator(':target')).toContainText('Journal source');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
