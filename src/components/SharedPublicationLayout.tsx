@@ -17,6 +17,7 @@ const labels = {
     title: 'Shared publication layout',
     download: 'Download baseline revision with saved layout (.omi)',
     initialize: 'Start from the shared revision',
+    checkpoint: 'Save a manuscript version and retry once the shared copy has updated.',
     object: 'Layout object',
     property: 'Property',
     value: 'Value',
@@ -40,6 +41,7 @@ const labels = {
     title: 'Közös kiadványtördelés',
     download: 'Alapváltozat letöltése a mentett tördeléssel (.omi)',
     initialize: 'Kezdés a megosztott változatból',
+    checkpoint: 'Mentsd a kézirat változatát, és a megosztott példány frissülése után próbáld újra.',
     object: 'Tördelési elem',
     property: 'Tulajdonság',
     value: 'Érték',
@@ -63,6 +65,7 @@ const labels = {
     title: 'Gemeinsamer Publikationssatz',
     download: 'Basisrevision mit gespeichertem Satz herunterladen (.omi)',
     initialize: 'Mit geteilter Revision beginnen',
+    checkpoint: 'Speichere eine Manuskriptversion und versuche es nach Aktualisierung der geteilten Kopie erneut.',
     object: 'Satzobjekt',
     property: 'Eigenschaft',
     value: 'Wert',
@@ -200,7 +203,8 @@ export function SharedPublicationLayout({
       setDraft(null);
       setMissing(status === 404);
     }
-    setMessage(error instanceof Error ? error.message : String(error));
+    setMessage((error as {code?: string})?.code === 'PUBLICATION_SOURCE_CHANGED'
+      ? t.checkpoint : error instanceof Error ? error.message : String(error));
   }
   useEffect(() => {
     if (!open) return;

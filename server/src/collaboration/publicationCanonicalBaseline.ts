@@ -11,6 +11,7 @@ const specifications = {
 };
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
+export class PublicationSourceConflict extends Error {}
 const fail = (): never => { throw new Error('Publication baseline does not match the committed revision.'); };
 
 /** Mirror the existing portable snapshot transformation. Do not silently
@@ -61,7 +62,9 @@ export function derivePublicationBaseline(
   const committed = portableCommittedState(source.committedState);
   const canonical = canonicalRevisionState(committed);
   // Compare the entire normalized portable document, including all extensions.
-  if (canonical !== canonicalRevisionState(source.portableState)) return fail();
+  if (canonical !== canonicalRevisionState(source.portableState)) {
+    throw new PublicationSourceConflict('The shared package contains working changes. Save a manuscript version and retry.');
+  }
   const state: unknown = JSON.parse(canonical);
   if (!record(state) || state.id !== source.documentId) return fail();
   const before = canonicalRevisionJson(state);

@@ -100,6 +100,14 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
       initialState: encodeInitialCollaborationState(studies, buildSectionNumberMap(current.sections, current.sectionNumberingStyle)) });
     const { buildOmiContainer, OMI_CONTAINER_VERSION } = await import('/src/services/omiContainer.ts');
     const { publishSharedManuscriptPackage } = await import('/src/services/collaborationApi.ts');
+    const { requestStudioApi } = await import('/src/services/authApi.ts');
+    const pending = await buildOmiContainer({...useStudioStore.getState().manuscript, title:'Working title before checkpoint'});
+    await publishSharedManuscriptPackage({documentId:current.id, packageVersion:OMI_CONTAINER_VERSION, bytes:pending.bytes});
+    let rejected;
+    try {
+      await requestStudioApi('/api/collaboration/documents/'+current.id+'/publication-layout/baseline',{method:'POST',body:'{}'});
+    } catch (error) { rejected = error; }
+    if (rejected?.status !== 409 || rejected.code !== 'PUBLICATION_SOURCE_CHANGED') throw Error('A working package must request a checkpoint.');
     state.setTitle('Committed publication layout');
     state.checkpoint('manual');
     const committed = useStudioStore.getState().manuscript;
@@ -204,6 +212,9 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
     await panel(owner.page).getByRole('button',{name:'Save change',exact:true}).click();
     await expect(numeric(editor.page)).toHaveValue(value,{timeout:15000});
   }
+  const repeat = await owner.context.request.post(layoutUrl+'/baseline',{headers:{Origin:origin},data:{}});
+  assert.equal(repeat.status(),200);
+  assert.deepEqual(await repeat.json(),{created:false});
   const latest = await (await owner.context.request.get(layoutUrl)).json();
   assert.equal(latest.stateVersion,baseline.stateVersion+5);
   assert.equal(latest.layout.tables[0].table.cells[0][0],'Layout B');

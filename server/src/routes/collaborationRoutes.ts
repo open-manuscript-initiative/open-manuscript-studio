@@ -27,6 +27,7 @@ import {
 import { readPublicationAuthority } from '../services/publicationAuthorityService.js';
 
 import { accessPublicationLayout, publicationLayoutIsCurrent, readLayoutSourcePackage } from '../services/publicationLayoutService.js';
+import { PublicationSourceConflict } from '../collaboration/publicationCanonicalBaseline.js';
 import { provisionPublicationBaseline } from '../collaboration/publicationProvisioning.js';
 
 export const collaborationRouter = Router();
@@ -301,6 +302,10 @@ function parseId(value: string | string[] | undefined, label: string): string {
 }
 
 function sendError(response: Response, error: unknown, fallbackCode: string): void {
+  if (error instanceof PublicationSourceConflict) {
+    response.status(409).json({ error: { code: 'PUBLICATION_SOURCE_CHANGED', message: error.message } });
+    return;
+  }
   if (error instanceof CollaborationInvitationError) {
     const status = error.code === 'NOT_FOUND' ? 404
       : error.code === 'FORBIDDEN' ? 403
