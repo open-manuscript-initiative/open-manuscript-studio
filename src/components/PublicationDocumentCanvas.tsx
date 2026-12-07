@@ -1728,6 +1728,8 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
               <div className={`publication-document-body${sharing && sharedOwners && sharedOwners.length > 1 ? ' publication-document-body--shared-volume' : ''}`} aria-label={copy.body}>
                 {viewMode === 'html' ? (
                   <PublicationHtmlSectionsEditor
+                    documentOwner={!previewOnly && compatibleOwners && sharedOwners?.length === 1
+                      && sharedOwners[0]?.scope?.kind === 'document' ? sharedOwners[0] : null}
                     sharedOwners={htmlOwners}
                     sharedConfiguration={sharedConfiguration}
                     sections={manuscript.sections}

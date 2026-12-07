@@ -26,6 +26,9 @@ import {
 
 import { readPublicationAuthority } from '../services/publicationAuthorityService.js';
 
+import { accessPublicationLayout, publicationLayoutIsCurrent } from '../services/publicationLayoutService.js';
+import { provisionPublicationBaseline } from '../collaboration/publicationProvisioning.js';
+
 export const collaborationRouter = Router();
 
 const documentSchema = z.object({
@@ -108,6 +111,46 @@ collaborationRouter.get('/documents/:documentId/publication-authority', requireS
   } catch (error) {
     sendError(response, error, 'COLLABORATION_PUBLICATION_AUTHORITY_LOAD_FAILED');
   }
+});
+
+const layoutId = z.string().min(1).max(256);
+const property = z.string().min(1).max(64);
+const scalar = z.union([z.string().max(1000), z.number().finite(), z.boolean()]);
+const layoutWrite = z.object({
+  baselineDigest: z.string().regex(/^[0-9a-f]{64}$/), revisionId: layoutId, stateVersion: z.number().int().nonnegative(),
+  command: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('cell'), id: layoutId, row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), value: z.string().max(65536) }).strict(),
+    z.object({ kind: z.literal('frame'), id: layoutId, property, value: z.union([z.number().finite(), z.string().max(200)]) }).strict(),
+    z.object({ kind: z.literal('page'), id: layoutId, property, value: scalar }).strict(),
+    z.object({ kind: z.literal('style'), id: layoutId, property, value: scalar.nullable() }).strict(),
+  ]),
+}).strict();
+
+collaborationRouter.post('/documents/:documentId/publication-layout/baseline', requireSession, async (request: AuthenticatedRequest, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  try {
+    z.object({}).strict().parse(request.body);
+    const created = await provisionPublicationBaseline(requireUserId(request), parseId(request.params.documentId, 'document'));
+    response.status(created ? 201 : 200).json({ created });
+  } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_PROVISION_FAILED'); }
+});
+
+collaborationRouter.get('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  try {
+    const user = requireUserId(request), id = parseId(request.params.documentId, 'document');
+    if (typeof request.query.digest === 'string' && typeof request.query.version === 'string'
+      && await publicationLayoutIsCurrent(user, id, Number(request.query.version), request.query.digest)) {
+      response.json({ unchanged: true });
+    } else response.json(await accessPublicationLayout(user, id));
+  } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_READ_FAILED'); }
+});
+
+collaborationRouter.patch('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  try {
+    response.json(await accessPublicationLayout(requireUserId(request), parseId(request.params.documentId, 'document'), layoutWrite.parse(request.body)));
+  } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_WRITE_FAILED'); }
 });
 
 collaborationRouter.post('/documents/:documentId/connection-ticket', requireSession, async (request: AuthenticatedRequest, response) => {

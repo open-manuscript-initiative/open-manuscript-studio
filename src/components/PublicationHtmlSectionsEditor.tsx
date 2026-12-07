@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core';
-import { useMemo, type CSSProperties } from 'react';
+import { useId, useMemo, type CSSProperties } from 'react';
 
 import { stageContinuousDocumentChange } from '../app/continuousDocumentActions';
 import { useStudioStore } from '../app/useStudioStore';
@@ -15,6 +15,7 @@ import {
   DEFAULT_SECTION_COLUMN_GAP_MM,
   DEFAULT_TAB_INTERVAL_MM,
   normalizeColumnCount,
+  normalizeTabStops,
 } from '../model/sectionLayout';
 import type { OmiSection } from '../types/omi';
 import type { ProofingSelection } from '../model/proofing';
@@ -24,6 +25,7 @@ import type { SharedStudyConfiguration, SharedStudyOwner } from '../workspace/sh
 import { BlockEditor } from './BlockEditor';
 
 interface PublicationHtmlSectionsEditorProps {
+  documentOwner: SharedStudyOwner | null;
   sharedOwners: ReadonlyMap<string, SharedStudyOwner> | null;
   sharedConfiguration: SharedStudyConfiguration;
   sections: readonly OmiSection[];
@@ -36,7 +38,7 @@ interface PublicationHtmlSectionsEditorProps {
 }
 
 export function PublicationHtmlSectionsEditor({
-  sharedOwners, sharedConfiguration,
+  documentOwner, sharedOwners, sharedConfiguration,
   sections,
   sectionNumbers,
   paragraphStyleNextById,
@@ -46,8 +48,21 @@ export function PublicationHtmlSectionsEditor({
   onProofingSelection,
 }: PublicationHtmlSectionsEditorProps) {
   const surface = useSharedStudySurface();
+  const hostId = useId();
+  const continuous = Boolean(documentOwner && surface && sections.length > 1
+    && sections.every(section => normalizeColumnCount(section.layout?.columns) === 1));
+  const sectionCss = useMemo(() => {
+    if (!continuous) return '';
+    const root = '#' + CSS.escape(hostId) + ' .omi-continuous-tiptap-editor > ';
+    return sections.map((section, index) => {
+      const block = '[data-section-id="' + CSS.escape(section.id) + '"]';
+      const tab = normalizeTabStops(section.layout?.tabStopsMm)[0] ?? DEFAULT_TAB_INTERVAL_MM;
+      return root + block + '{--omi-section-tab-size:' + tab + 'mm;tab-size:' + tab + 'mm}' +
+        (index ? root + ':not(' + block + ') + ' + block + '{border-top:1px solid rgba(148,163,184,.24);padding-top:.2rem;margin-top:1.35rem}' : '');
+    }).join('\n');
+  }, [continuous, hostId, sections]);
   const documents = useMemo(() => {
-    if (surface && sharedOwners) return null;
+    if (continuous || (surface && sharedOwners)) return null;
     const document = buildContinuousManuscriptDocument(
       sections,
       sectionNumbers,
@@ -62,8 +77,14 @@ export function PublicationHtmlSectionsEditor({
       else bySection.set(id, [node]);
     }
     return bySection;
-  }, [defaultParagraphStyleId, paragraphStyleNextById, sectionNumbers, sections, sharedOwners, surface]);
+  }, [continuous, defaultParagraphStyleId, paragraphStyleNextById, sectionNumbers, sections, sharedOwners, surface]);
 
+  if (continuous && surface && documentOwner) {
+    return <div id={hostId} className="publication-html-section-editor" data-continuous-html-sections>
+      <style>{sectionCss}</style>
+      <SharedStudyProjectionSlot surface={surface} owner={documentOwner} configuration={sharedConfiguration} />
+    </div>;
+  }
   return (
     <div className="publication-html-sections-editor">
       {sections.map((section) => {

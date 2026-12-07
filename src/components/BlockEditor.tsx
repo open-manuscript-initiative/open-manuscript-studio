@@ -120,6 +120,7 @@ import { SelectionIntegrationDialog } from './SelectionIntegrationDialog';
 
 interface BlockEditorProps {
   shareDocumentSurface?: boolean;
+  parkSharedSurface?: boolean;
   sharedStudyRootSectionId?: string;
   blockId: string;
   blockType: string;
@@ -149,6 +150,7 @@ const EMPTY_PUBLICATION_FLOW_BREAKS: readonly OmiPublicationFlowBreak[] = [];
 
 function BlockEditorComponent({
   shareDocumentSurface = false,
+  parkSharedSurface = false,
   sharedStudyRootSectionId,
   blockId,
   blockType,
@@ -587,11 +589,11 @@ function BlockEditorComponent({
   });
 
   useLayoutEffect(() => {
-    if (!surface || !shareDocumentSurface || !editor || !transportHost || !home.current) return;
+    if (!surface || !shareDocumentSurface || parkSharedSurface || !editor || !transportHost || !home.current) return;
     transportHost.style.display = 'contents';
     return surface.register({ editor, blockId, home: home.current, host: transportHost,
       scope: sharedStudyRootSectionId ? { kind: 'study', rootSectionId: sharedStudyRootSectionId } : { kind: 'document' } });
-  }, [surface, shareDocumentSurface, editor, transportHost, blockId, sharedStudyRootSectionId]);
+  }, [surface, shareDocumentSurface, parkSharedSurface, editor, transportHost, blockId, sharedStudyRootSectionId]);
   useLayoutEffect(() => editor && projection ? setContinuousPublicationPolicy(editor, projection) : undefined,
     [editor, projection]);
 

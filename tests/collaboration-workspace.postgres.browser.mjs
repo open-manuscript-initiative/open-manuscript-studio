@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { fork } from 'node:child_process';
 import test from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
@@ -66,7 +67,18 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
     const { createNoteAnnotation } = await import('/src/model/notes.ts');
     const { createTableBlock } = await import('/src/model/visualBlocks.ts');
     const state = useStudioStore.getState();
-    const current = { ...state.manuscript, title: 'Two browser users',
+    const {createFrameLayout, RECTANGLE_POINTS, FRAME_LAYOUT_EXTENSION} = await import('/src/model/publicationFrames.ts');
+    const {clonePublicationStyleTemplate} = await import('/src/services/publicationStyleExport.ts');
+    const {capturePublicationPageStyle} = await import('/src/model/publicationPageStyles.ts');
+    const {PUBLICATION_TEMPLATE_EXTENSION} = await import('/src/model/publicationTemplates.ts');
+    const style = clonePublicationStyleTemplate();
+    style.pageStyles = {version:1,styles:[capturePublicationPageStyle(style,'main','Main page')],sections:[],pages:[]};
+    const frames = createFrameLayout();
+    frames.stories.push({id:'story',name:'Sample',text:'Proof'});
+    frames.frames.push({id:'proof-frame',name:'Proof frame',kind:'text',page:0,xMm:10,yMm:10,widthMm:35,heightMm:25,
+      rotation:0,shape:'rectangle',points:structuredClone(RECTANGLE_POINTS),styleId:'frame-style-default',storyId:'story'});
+    const current = { ...state.manuscript, title: 'Two browser users', extensions:{...state.manuscript.extensions,
+      [FRAME_LAYOUT_EXTENSION]:frames,[PUBLICATION_TEMPLATE_EXTENSION]:{id:'proof',name:'Proof',version:1,style}},
       sections: [{ id: 'shared-study', title: '', blocks: [
         { id: 'shared-text', type: 'paragraph', content: 'Shared text' },
         { id: 'shared-sources', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
@@ -78,8 +90,16 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
     const studies = [{ rootSectionId: 'shared-study', sections: current.sections }];
     await createCollaborationDocument({ documentId: current.id, title: current.title,
       initialState: encodeInitialCollaborationState(studies, buildSectionNumberMap(current.sections, current.sectionNumberingStyle)) });
+    const { buildOmiContainer, OMI_CONTAINER_VERSION } = await import('/src/services/omiContainer.ts');
+    const { publishSharedManuscriptPackage } = await import('/src/services/collaborationApi.ts');
+    state.setTitle('Committed publication layout');
+    state.checkpoint('manual');
+    const committed = useStudioStore.getState().manuscript;
+    const result = await buildOmiContainer(committed);
+    if (!result.validForExport) throw Error('Invalid shared fixture package: '+JSON.stringify(result.diagnostics));
+    await publishSharedManuscriptPackage({ documentId: committed.id, packageVersion: OMI_CONTAINER_VERSION, bytes: result.bytes });
     globalThis.dispatchEvent(new Event('omi:collaboration-access-changed'));
-    return current;
+    return committed;
   });
   // Fixture membership is scoped to the two real accounts. Both browsers obtain
   // their own connection tickets through the authenticated Studio HTTP endpoint.
@@ -140,9 +160,61 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
   await type(editor.page, ' after restart');
   await expect.poll(() => text(owner.page)).toBe(expected + ' after restart');
 
+  const layoutUrl = origin + '/api/collaboration/documents/' + manuscript.id + '/publication-layout';
+  const panel = page => page.locator('details').filter({ has: page.getByText('Shared publication layout', { exact: true }) });
+  for (const { page } of accounts) await page.getByText('Shared publication layout', {exact:true}).click();
+  await panel(owner.page).getByRole('button', {name:'Start from the shared revision'}).click();
+  const field = page => panel(page).getByRole('textbox',{name:'Value',exact:true});
+  for (const {page} of accounts) await panel(page).getByLabel('Layout object').selectOption('cell:shared-table');
+  await expect(field(owner.page)).toHaveValue('Author');
+  await expect(field(editor.page)).toHaveValue('Author', {timeout:15000});
+  const baseline = await (await editor.context.request.get(layoutUrl)).json();
+  await field(owner.page).fill('Layout A');
+  await panel(owner.page).getByRole('button',{name:'Save change',exact:true}).click();
+  await expect(field(editor.page)).toHaveValue('Layout A',{timeout:15000});
+  const stale = await editor.context.request.patch(layoutUrl,{headers:{Origin:origin},data:{
+    revisionId:baseline.revisionId,baselineDigest:baseline.baselineDigest,stateVersion:baseline.stateVersion,
+    command:{kind:'cell',id:'shared-table',row:0,column:0,value:'stale overwrite'}}});
+  assert.equal(stale.status(),409);
+  await field(editor.page).fill('Layout B');
+  await panel(editor.page).getByRole('button',{name:'Save change',exact:true}).click();
+  await expect(field(owner.page)).toHaveValue('Layout B',{timeout:15000});
+  const numeric = page => panel(page).getByRole('spinbutton',{name:'Value',exact:true});
+  for (const {page} of accounts) await panel(page).getByLabel('Layout object').selectOption('frame:proof-frame');
+  await numeric(editor.page).fill('18.5');
+  await panel(editor.page).getByRole('button',{name:'Save change',exact:true}).click();
+  await expect(numeric(owner.page)).toHaveValue('18.5',{timeout:15000});
+  const styleId = baseline.layout.styles.defaultStyleId;
+  for (const target of ['page:main','style:'+styleId]) {
+    for (const {page} of accounts) await panel(page).getByLabel('Layout object').selectOption(target);
+    const value = target==='page:main' ? '190' : '12.5';
+    await numeric(owner.page).fill(value);
+    await panel(owner.page).getByRole('button',{name:'Save change',exact:true}).click();
+    await expect(numeric(editor.page)).toHaveValue(value,{timeout:15000});
+  }
+  const latest = await (await owner.context.request.get(layoutUrl)).json();
+  assert.equal(latest.stateVersion,baseline.stateVersion+5);
+  assert.equal(latest.layout.tables[0].table.cells[0][0],'Layout B');
+  assert.equal(latest.layout.frames.frames[0].xMm,18.5);
+  assert.equal(latest.layout.pages.styles[0].page.width,190);
+  assert.equal(latest.layout.styles.items.find(style=>style.id===styleId).properties.fontSize,12.5);
+  // Read through a freshly started Studio API process with an independent DB pool.
+  const cold = fork(new URL('./support/publication-restart-api.mjs', import.meta.url), [], {execArgv:[]});
+  try {
+    const [port] = await once(cold,'message');
+    const restored = await owner.context.request.get('http://127.0.0.1:'+port+new URL(layoutUrl).pathname);
+    assert.equal(restored.status(),200);
+    assert.deepEqual((await restored.json()).layout,latest.layout);
+  } finally { const stopped = once(cold,'exit'); cold.kill(); await stopped; }
+
   const revoke = await owner.context.request.delete(origin + '/api/collaboration/documents/' + manuscript.id + '/members/' + editor.id,
     { headers: { Origin: origin } });
   assert.equal(revoke.ok(), true, 'owner can revoke the other account');
+  const denied = await editor.context.request.patch(layoutUrl,{headers:{Origin:origin},data:{
+    revisionId:latest.revisionId,baselineDigest:latest.baselineDigest,stateVersion:latest.stateVersion,
+    command:{kind:'cell',id:'shared-table',row:0,column:0,value:'revoked overwrite'}}});
+  assert.equal(denied.status(),403);
+  assert.equal((await (await owner.context.request.get(layoutUrl)).json()).stateVersion,latest.stateVersion);
   const ticket = await editor.context.request.post(origin + '/api/collaboration/documents/' + manuscript.id + '/connection-ticket',
     { data: {}, headers: { Origin: origin } });
   assert.equal(ticket.status(), 403);

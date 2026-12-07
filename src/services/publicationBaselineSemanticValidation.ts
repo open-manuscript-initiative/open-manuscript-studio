@@ -15,3 +15,4 @@ export function validatePublicationPortableState(value: unknown): boolean {
 }
 
 export { buildPublicationInitialState } from './publicationInitialState';
+export { projectStoredPublicationLayout } from './publicationLayoutCommand';

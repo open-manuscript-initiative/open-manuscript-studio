@@ -3,7 +3,9 @@ import { readPublicationRevisionSource } from './publicationRevisionSource.js';
 
 type Validator = (state: unknown) => boolean;
 type Initializer = (bytes: Uint8Array, documentId: string, revisionId: string, roots: readonly string[], digest: string) => Uint8Array;
-type Runtime = { validate: Validator; initialize: Initializer };
+type LayoutProjector = (bytes: Uint8Array, baseline: { manuscriptId: string; schema: string; baselineDigest: string; revisionId: string; studyRoots: readonly string[] },
+  stored: Uint8Array, command?: unknown) => { layout: unknown; state?: Uint8Array };
+type Runtime = { validate: Validator; initialize: Initializer; projectLayout: LayoutProjector };
 let pending: Promise<Runtime> | undefined;
 
 function loadValidator(): Promise<Runtime> {
@@ -14,11 +16,12 @@ function loadValidator(): Promise<Runtime> {
       if (!module || typeof module !== 'object'
         || !('validatePublicationPortableState' in module)
         || typeof module.validatePublicationPortableState !== 'function'
-        || !('buildPublicationInitialState' in module) || typeof module.buildPublicationInitialState !== 'function') {
+        || !('buildPublicationInitialState' in module) || typeof module.buildPublicationInitialState !== 'function'
+        || !('projectStoredPublicationLayout' in module) || typeof module.projectStoredPublicationLayout !== 'function') {
         throw new Error('Shared publication validator is unavailable.');
       }
       return { validate: module.validatePublicationPortableState as Validator,
-        initialize: module.buildPublicationInitialState as Initializer };
+        projectLayout: module.projectStoredPublicationLayout as LayoutProjector, initialize: module.buildPublicationInitialState as Initializer };
     });
   }
   return pending;
@@ -40,4 +43,8 @@ export async function initializeVerifiedPublicationState(bytes: Uint8Array, docu
   revisionId: string, roots: readonly string[], digest: string): Promise<Uint8Array> {
   const { initialize } = await loadValidator();
   return new Uint8Array(initialize(bytes, documentId, revisionId, roots, digest));
+}
+
+export async function readLayoutProjector() {
+  return (await loadValidator()).projectLayout;
 }
