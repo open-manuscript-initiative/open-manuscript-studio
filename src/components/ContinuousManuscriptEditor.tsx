@@ -48,7 +48,7 @@ import {
 } from '../model/currentStudyNotes';
 import { buildSectionNumberMap } from '../model/sectionNumbering';
 import { getDocumentStructureProfile } from '../model/documentProfile';
-import { createInitialCollaborationDocument } from '../editor/collaborationDocument';
+import { encodeInitialCollaborationState } from '../editor/collaborationDocument';
 import { collaborationTransportMessage, type CollaborationTransportPhase } from '../editor/collaborationTransportFeedback';
 import { registerCollaborativeAuthoring, registerExplicitAcceptanceOwner } from '../editor/publicationEditorActivity';
 import { CollaborationChat } from './CollaborationChat';
@@ -532,6 +532,18 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
       const document = new Y.Doc();
       let latestTicket = ticket;
       let authenticated = false;
+      const lockSession = () => {
+        if (!current() || !owned) return;
+        const document = owned.document;
+        setCollaborationSession(previous => previous?.document === document && previous.editable
+          ? { ...previous, editable: false } : previous);
+      };
+      const acceptSync = () => {
+        if (!current() || !owned || !authenticated || !owned.provider.synced) return;
+        setCollaborationSession({ ...owned, editable: !owned.explicitAcceptance && latestTicket.role !== 'VIEWER' });
+        stopDeadline();
+        reportTransport('synchronized');
+      };
       try {
         const provider = new HocuspocusProvider({
           url: collaborationWebSocketUrl(ticket.webSocketPath),
@@ -551,27 +563,34 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
             authenticated = true;
             reportTransport('synchronizing');
             startDeadline();
+            acceptSync();
           },
           onAuthenticationFailed: () => {
             authenticated = false;
             stopDeadline();
+            lockSession();
             reportTransport('denied');
+          },
+          onClose: () => {
+            if (!current() || !owned) return;
+            authenticated = false;
+            stopDeadline();
+            reportTransport('disconnected');
+            // A Hocuspocus document can close while its WebSocket stays open
+            // (server shutdown or access change). This provider owns a dedicated
+            // socket. Closing it triggers the normal fresh ticket + Yjs handshake.
+            const socket = owned.provider.configuration.websocketProvider.webSocket;
+            if (socket?.readyState === WebSocket.OPEN) {
+              lockSession();
+              socket.close();
+            }
           },
           onDisconnect: () => {
             authenticated = false;
             stopDeadline();
             reportTransport('disconnected');
           },
-          onSynced: ({ state }) => {
-            if (!current() || !owned) return;
-            if (state) {
-              setCollaborationSession({ ...owned });
-              if (authenticated) {
-                stopDeadline();
-                reportTransport('synchronized');
-              }
-            }
-          },
+          onSynced: ({ state }) => { if (state) acceptSync(); },
         });
         // Keep the new path opt-in and read-only until its acceptance UI and
         // semantic editing commands are coordinated. Existing sessions retain
@@ -584,13 +603,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                 role: latestTicket.role, expiresAt: Date.parse(latestTicket.expiresAt) },
                 { accountId: currentUser.id, tabId: collaborationTabId, manuscriptId: manuscript.id }) : null,
           user: { name: currentUser.profile.fullName || currentUser.email, color: collaborationColor(currentUser.id) } };
-        if (provider.synced && current()) {
-          setCollaborationSession(owned);
-          if (authenticated) {
-            stopDeadline();
-            reportTransport('synchronized');
-          }
-        }
+        acceptSync();
       } catch (error) {
         document.destroy();
         throw error;
@@ -656,18 +669,11 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
 
       let access = await getCollaborationAccess(current.id).catch(() => null);
       if (!access) {
-        const seeded = createInitialCollaborationDocument(studies, sectionNumbers);
-        const update = Y.encodeStateAsUpdate(seeded);
-        seeded.destroy();
-        let binary = '';
-        for (let offset = 0; offset < update.length; offset += 0x8000) {
-          binary += String.fromCharCode(...update.subarray(offset, offset + 0x8000));
-        }
         try {
           await createCollaborationDocument({
             documentId: current.id,
             title: current.title || 'Untitled manuscript',
-            initialState: btoa(binary),
+            initialState: encodeInitialCollaborationState(studies, sectionNumbers),
           });
         } catch (error) {
           access = await getCollaborationAccess(current.id).catch(() => null);
@@ -754,7 +760,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         </details>
       ) : null}
       {transportPhase && collaborationProbe?.scope === collaborationScope && collaborationProbe.kind !== 'local' && !suspended ? (
-        <p className="omi-collaboration-status" role="status" aria-live="polite">
+        <p className="omi-collaboration-status" role="status" aria-live="polite" data-collaboration-transport-phase={transportPhase}>
           {collaborationTransportMessage(transportPhase, locale)}
         </p>
       ) : null}

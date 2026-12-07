@@ -930,3 +930,17 @@ jobs:
         run: node --test tests/integration-state.postgres.test.mjs tests/server-registry.postgres.test.mjs tests/editorial-production.postgres.test.mjs tests/translation-migrations.postgres.test.mjs tests/institution-subscriptions.postgres.test.mjs tests/publication-baseline.postgres.test.mjs
       - name: Registry security and v1 compatibility
         run: node --test --experimental-test-module-mocks tests/server-registry-routes.test.mjs tests/server-registry-heartbeat.test.mjs tests/server-registry-local.test.mjs
+      - name: Install Studio browser test dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Exercise two authenticated Studio browsers across collaboration restart and revocation
+        env:
+          DATABASE_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_uws_test
+          IDENTITY_DATABASE_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_uws_identity_test
+        run: |
+          psql "$OMI_TEST_POSTGRES_URL" --set ON_ERROR_STOP=1 -c 'CREATE DATABASE omi_uws_test'
+          psql "$OMI_TEST_POSTGRES_URL" --set ON_ERROR_STOP=1 -c 'CREATE DATABASE omi_uws_identity_test'
+          npm --prefix server run prisma:migrate:deploy
+          npm --prefix server run prisma:migrate:identity:deploy
+          node --test tests/collaboration-workspace.postgres.browser.mjs

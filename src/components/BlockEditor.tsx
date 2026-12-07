@@ -277,6 +277,9 @@ function BlockEditorComponent({
   }, [activeCrossReferenceId, capabilities.editCrossReferences, crossReferences]);
 
   const editor = useEditor({
+    // Binding Yjs can project already-synced content during construction.
+    // Mount that owner after React commits before publishing store changes.
+    immediatelyRender: collaboration ? false : undefined,
     editable: effectiveEditable,
     extensions: [
       ...(surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration && isExperimentalVolumeHistoryEnabled() ? [Extension.create({
