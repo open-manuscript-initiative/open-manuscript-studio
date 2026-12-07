@@ -1,3 +1,4 @@
+import { getStudioPlatform } from '../../mobile/platform/platform';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { stageInsertBlocks, stageUpdateVisualBlock } from '../../app/visualBlockActions';
@@ -249,6 +250,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
           });
         } finally { parser.terminate(); worker.current = null; }
       } else {
+        if (/\.gephi$/i.test(file.name)) { setError(t.gephiHint); return; }
         const bytes = new Uint8Array(await file.arrayBuffer()),
           raw = decodeGedcom(bytes, encoding),
           result = parseGedcom(raw, file.name);
@@ -466,7 +468,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
             ref={input}
             type="file"
             multiple
-            accept=".ged,.gedcom,.json,.gexf,.graphml,.csv"
+            accept={getStudioPlatform() === 'android' ? '*/*' : '.ged,.gedcom,.json,.gexf,.graphml,.csv'}
             aria-label={t.import}
             onChange={(e) => {
               void importFiles(Array.from(e.target.files ?? []));

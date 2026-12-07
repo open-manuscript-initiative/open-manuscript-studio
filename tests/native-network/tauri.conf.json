@@ -1,0 +1,15 @@
+{
+  "build": {
+    "beforeBuildCommand": "npx vite build tests/native-network --outDir ../../dist-native-network --emptyOutDir",
+    "frontendDist": "../dist-native-network"
+  },
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        { "identifier": "network-test-title", "windows": ["main"], "permissions": ["core:window:allow-set-title"] }
+      ]
+    }
+  },
+  "bundle": { "active": false }
+}

@@ -1,0 +1,112 @@
+"""Choose the public GraphML fixture in a real file dialog and await the imported graph."""
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+fixture = pathlib.Path('tests/fixtures/gephi-917-mixed.graphml').resolve()
+ready, passed = 'Network picker ready', 'Network picker passed'
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, timeout=20).strip()
+
+
+def wait(probe, description, seconds=100):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = probe()
+        if value:
+            return value
+        time.sleep(1)
+    raise RuntimeError('Timed out waiting for ' + description)
+
+
+def windows_picker():
+    from pywinauto import Desktop
+    desktop = Desktop(backend='win32')
+    app = desktop.window(title=ready)
+    app.wait('visible', timeout=100)
+    app.set_focus()
+    app.type_keys('{SPACE}')
+    dialog = desktop.window(class_name='#32770', title_re='(?i).*open.*')
+    dialog.wait('visible', timeout=30)
+    dialog.child_window(class_name='Edit', found_index=0).set_edit_text(str(fixture))
+    dialog.type_keys('{ENTER}')
+    desktop.window(title=passed).wait('visible', timeout=100)
+
+
+def linux_picker():
+    def window(title):
+        result = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', title], capture_output=True, text=True)
+        return result.stdout.strip().splitlines()[-1] if result.returncode == 0 else None
+    app = wait(lambda: window('^' + ready + '$'), ready)
+    run('xdotool', 'windowfocus', '--sync', app)
+    run('xdotool', 'key', 'space')
+    picker = wait(lambda: window('(?i)open|Open|Select File|Choose File|File Chooser'.replace('(?i)', '')), 'GTK file chooser')
+    run('xdotool', 'windowfocus', '--sync', picker)
+    run('xdotool', 'key', 'ctrl+l')
+    time.sleep(0.5)
+    run('xdotool', 'type', '--clearmodifiers', str(fixture))
+    run('xdotool', 'key', 'Return')
+    wait(lambda: window('^' + passed + '$'), passed)
+
+
+def android_picker():
+    def snapshot():
+        run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
+        return ET.fromstring(run('adb', 'shell', 'cat', '/sdcard/network-window.xml'))
+
+    def find(label):
+        for node in snapshot().iter('node'):
+            if label in (node.get('text'), node.get('content-desc')):
+                return node
+        return None
+
+    def tap(node):
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
+        run('adb', 'shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+
+    run('adb', 'push', str(fixture), '/sdcard/Download/' + fixture.name)
+    run('adb', 'shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
+        '-d', 'file:///sdcard/Download/' + fixture.name)
+    run('adb', 'shell', 'monkey', '-p', 'org.openmanuscript.studio', '1')
+    wait(lambda: find(ready) is not None, ready)
+    width, height = map(int, re.findall(r'(\d+)x(\d+)', run('adb', 'shell', 'wm', 'size'))[-1])
+    run('adb', 'shell', 'input', 'tap', str(width//2), str(height//2))
+    def choose():
+        tree = snapshot()
+        nodes = list(tree.iter('node'))
+        file = next((n for n in nodes if fixture.name in (n.get('text'), n.get('content-desc'))), None)
+        if file is not None:
+            tap(file)
+            return True
+        for label in ('Downloads', 'Show roots', 'Show navigation drawer'):
+            target = next((n for n in nodes if label in (n.get('text'), n.get('content-desc')) and n.get('package','').endswith('documentsui')), None)
+            if target is not None:
+                tap(target)
+                break
+        return False
+    wait(choose, 'Android document selection')
+    def approved():
+        tree = snapshot()
+        for node in tree.iter('node'):
+            if passed in (node.get('text'), node.get('content-desc')):
+                return True
+            if node.get('text') in ('OPEN', 'SELECT') and node.get('package','').endswith('documentsui'):
+                tap(node)
+        return False
+    wait(approved, passed)
+
+
+if sys.argv[1] == 'android':
+    android_picker()
+else:
+    with subprocess.Popen([sys.argv[1]]) as process:
+        try:
+            windows_picker() if sys.platform == 'win32' else linux_picker()
+        finally:
+            process.terminate()
+print(passed, flush=True)
