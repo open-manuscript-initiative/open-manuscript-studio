@@ -12,6 +12,7 @@ export interface VivliostylePdfRenderResult {
 export async function renderPdfArtifact(
   html: string,
   fileName: string,
+  signal?: AbortSignal,
 ): Promise<VivliostylePdfRenderResult> {
   const native = isTauri();
   const apiBase = getStudioApiBaseUrl();
@@ -28,6 +29,7 @@ export async function renderPdfArtifact(
 
   const response = await fetch(`${apiBase}/api/publication/render/pdf`, {
     method: 'POST',
+    signal,
     credentials: 'include',
     headers,
     body: JSON.stringify({ html, fileName }),

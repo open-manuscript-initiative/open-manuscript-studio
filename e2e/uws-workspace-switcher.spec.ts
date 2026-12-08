@@ -36,6 +36,7 @@ test('compact workspace selector changes proofing presentation without remountin
   await expect(editor).toHaveAttribute('data-uws-editor-identity', 'same-editor');
 
   await trigger.press('ArrowUp');
+  await root.getByRole('menuitem', { name: 'Print preview' }).press('ArrowUp');
   await expect(publication).toBeFocused();
   await expect(publication).toHaveAttribute('aria-disabled', 'true');
   await expect(publication).toHaveAccessibleDescription('Not available in this session');

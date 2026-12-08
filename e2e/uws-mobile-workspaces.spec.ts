@@ -44,6 +44,7 @@ for (const runtime of ['android', 'mobile-web', 'tablet-desktop-agent'] as const
     await expect(page.locator('#omi-proofing-panel')).toBeVisible();
     await expect(editor).toHaveAttribute('data-mobile-owner', 'retained');
     await trigger.press('ArrowUp');
+    await switcher.getByRole('menuitem', { name: 'Print preview' }).press('ArrowUp');
     const publication = switcher.locator('[data-workspace-option="publication"]');
     await expect(publication).toBeFocused();
     await expect(publication).not.toHaveAttribute('aria-disabled', 'true');
