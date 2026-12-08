@@ -4,7 +4,7 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 
 **Open Manuscript Studio** is the open-source reference implementation of the **Open Manuscript Initiative (OMI)**: a structured, multilingual scholarly authoring environment for writing, reviewing, exchanging and preparing manuscripts for publication without locking the manuscript to one application, operating system or publishing platform.
 
-> **Current source version:** `1.0.0-rc.8`. Public distribution requires exact-build acceptance and owner approval.
+> **Current status:** `1.0.0-rc.8`. Public distribution requires exact-build acceptance and owner approval.
 >
 > RC8 adds a shared OJS/OMP publication template editor, journal EPUB proofs and editable Gephi network exchange. See the [RC8 release notes](docs/release/1.0.0-rc.8.md) for the application versions and acceptance procedure.
 
