@@ -50,7 +50,7 @@ export async function fetchPublicationAuthority(
   const current = () => !signal?.aborted && isCurrent() && origin === getStudioApiBaseUrl();
   if (!id(documentId, 128) || !accountId || !current()) return null;
   const payload = await requestStudioApi<unknown>(
-    '/api/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-authority',
+    '/api/v1/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-authority',
     { method: 'GET', cache: 'no-store', signal },
   );
   if (!current()) return null;

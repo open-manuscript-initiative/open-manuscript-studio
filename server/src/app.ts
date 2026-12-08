@@ -25,7 +25,7 @@ import { centralAdminRouter } from './routes/centralAdminRoutes.js';
 import { subscriptionRouter } from './routes/subscriptionRoutes.js';
 import { cloudOAuthRouter } from './routes/cloudOAuthRoutes.js';
 import { cloudRouter } from './routes/cloudRoutes.js';
-import { collaborationRouter } from './routes/collaborationRoutes.js';
+import { collaborationPublicationRouter, collaborationRouter } from './routes/collaborationRoutes.js';
 import { collaborationMessageRouter } from './routes/collaborationMessageRoutes.js';
 import { editorReviewOverviewRouter } from './routes/editorReviewOverviewRoutes.js';
 import { federatedAuthRouter } from './routes/federatedAuthRoutes.js';
@@ -164,6 +164,7 @@ app.get('/api/collaboration/status', (_request, response) => {
   response.status(200).json({ enabled: env.MANUSCRIPT_COLLABORATION_ENABLED });
 });
 if (env.MANUSCRIPT_COLLABORATION_ENABLED) {
+  app.use('/api/v1/collaboration', collaborationPublicationRouter);
   app.use('/api/collaboration', collaborationRouter);
   app.use('/api/collaboration/documents', collaborationMessageRouter);
 }

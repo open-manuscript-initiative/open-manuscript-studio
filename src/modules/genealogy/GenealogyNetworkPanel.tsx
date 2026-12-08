@@ -116,6 +116,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
     useGraphWorkspace(storageKey);
   const workspace = active?.graph ?? localGraph;
   const [embed, setEmbed] = useState(false);
+  const [embedApproved, setEmbedApproved] = useState(false);
   const [progress, setProgress] = useState<'reading' | 'parsing'>('reading');
   const worker = useRef<Worker | null>(null);
   useEffect(() => () => worker.current?.terminate(), []);
@@ -363,11 +364,13 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
     setDiagramReview({ svg, fingerprint: JSON.stringify({ storageKey, workspace, layout: layout.workspace }), manuscriptId: manuscript.id, sectionId: target.id });
     setDiagramSource(diagramSourceSuggestion(layout.workspace) || workspace.imports.map(item => item.fileName).join('; ').slice(0,20000));
     setEmbed(false);
+    setEmbedApproved(false);
     setDiagramOwn(false);
     setDiagramApproved(false);
     setError('');
   }
   function confirmDiagram() {
+    if (embed && !embedApproved) return;
     if (!diagramReview || !target || diagramReview.manuscriptId !== manuscript.id || diagramReview.sectionId !== target.id
       || diagramReview.fingerprint !== JSON.stringify({ storageKey, workspace, layout: layout.workspace })) {
       setDiagramApproved(false); setError(t.diagramChanged); return;
@@ -712,12 +715,13 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         <h3>{t.diagramReview}</h3>
         <img alt={t.diagramReview} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramReview.svg)}`} style={{ maxWidth: '100%' }} />
         <p>{embed ? t.embedNetwork : t.diagramSnapshot}</p>
-        {mode === 'network' && <label><input type="checkbox" checked={embed} onChange={event => { setEmbed(event.target.checked); setDiagramApproved(false); }} />{t.embedNetwork}</label>}
+        {mode === 'network' && <label><input type="checkbox" checked={embed} onChange={event => { setEmbed(event.target.checked); setEmbedApproved(false); setDiagramApproved(false); }} />{t.embedNetwork}</label>}
+        {embed && <label><input type="checkbox" checked={embedApproved} onChange={event => setEmbedApproved(event.target.checked)} />{t.embedNetworkSharingConfirmation}</label>}
         <label htmlFor={diagramSourceId}>{t.source}</label>
         <textarea id={diagramSourceId} maxLength={20000} value={diagramSource} onChange={e => { setDiagramSource(e.target.value); setDiagramApproved(false); }} />
         <label><input type="checkbox" checked={diagramOwn} onChange={e => { setDiagramOwn(e.target.checked); setDiagramApproved(false); }} />{t.diagramOwn}</label>
         <label><input type="checkbox" checked={diagramApproved} onChange={e => setDiagramApproved(e.target.checked)} />{t.diagramApprove}</label>
-        <button type="button" disabled={!diagramApproved || (!diagramOwn && !diagramSource.trim())} onClick={confirmDiagram}>{t.diagramConfirm}</button>
+        <button type="button" disabled={!diagramApproved || (embed && !embedApproved) || (!diagramOwn && !diagramSource.trim())} onClick={confirmDiagram}>{t.diagramConfirm}</button>
         <button type="button" onClick={() => { setDiagramReview(null); setDiagramApproved(false); }}>{t.cancel}</button>
       </section>}
       {draft && (

@@ -38,7 +38,10 @@ all relationships, record IDs, labels, dates, notes and source references.
 “Insert diagram into manuscript” offers a reviewed SVG snapshot by default.
 In the network view, select the editable-network checkbox to embed the complete
 graph, including notes, original import files and records outside the displayed
-view. After opening the manuscript, choose its figure under **Edit network in**.
+view. Sharing this OMI hands the recipient the embedded data; insertion requires a
+separate acknowledgement of that scope. Use the default SVG snapshot when
+sharing only the visible figure. After opening an editable manuscript, choose
+its figure under **Edit network in**.
 Edits update the figure and its embedded graph together. Each inserted figure has
 its own block identity and retains its manuscript dimensions.
 

@@ -76,7 +76,10 @@ for (const example of examples) {
       await network.getByRole('button', {name: 'Insert diagram into manuscript'}).click();
       await network.getByLabel(/^Include the editable network/).check();
       await network.getByLabel(/^I reviewed this exact diagram/).check();
-      await network.getByRole('button', {name: 'Confirm diagram insertion'}).click();
+      const confirm = network.getByRole('button', {name: 'Confirm diagram insertion'});
+      await expect(confirm).toBeDisabled();
+      await network.getByLabel(/^I checked the full network/).check();
+      await confirm.click();
       const scope = page.getByLabel('Edit network in', {exact: true});
       await scope.selectOption({index: 1});
       await network.getByLabel('Display name', {exact: true}).fill('Document-only revision');

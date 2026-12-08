@@ -105,7 +105,7 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
     await publishSharedManuscriptPackage({documentId:current.id, packageVersion:OMI_CONTAINER_VERSION, bytes:pending.bytes});
     let rejected;
     try {
-      await requestStudioApi('/api/collaboration/documents/'+current.id+'/publication-layout/baseline',{method:'POST',body:'{}'});
+      await requestStudioApi('/api/v1/collaboration/documents/'+current.id+'/publication-layout/baseline',{method:'POST',body:'{}'});
     } catch (error) { rejected = error; }
     if (rejected?.status !== 409 || rejected.code !== 'PUBLICATION_SOURCE_CHANGED') throw Error('A working package must request a checkpoint.');
     state.setTitle('Committed publication layout');
@@ -140,7 +140,7 @@ test('two signed-in Studio workspaces preserve shared text through mode changes,
   const status = page => page.locator('[data-collaboration-transport-phase]');
   await expect(status(owner.page)).toHaveAttribute('data-collaboration-transport-phase', 'synchronized');
   await expect(status(editor.page)).toHaveAttribute('data-collaboration-transport-phase', 'synchronized');
-  const layoutUrl = origin + '/api/collaboration/documents/' + manuscript.id + '/publication-layout';
+  const layoutUrl = origin + '/api/v1/collaboration/documents/' + manuscript.id + '/publication-layout';
   const panel = page => page.locator('details').filter({ has: page.getByText('Shared publication layout', { exact: true }) });
   // Freeze the committed package before either participant starts another working revision.
   await owner.page.getByText('Shared publication layout', {exact:true}).click();

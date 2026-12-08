@@ -17,6 +17,7 @@ const labels = {
   en: {
     title: 'Shared publication layout',
     download: 'Download baseline revision with saved layout (.omi)',
+    downloadScope: 'This file uses the displayed base revision. Later manuscript edits are not included.',
     initialize: 'Start from the shared revision',
     checkpoint: 'Save a manuscript version and retry once the shared copy has updated.',
     object: 'Layout object',
@@ -41,6 +42,7 @@ const labels = {
   hu: {
     title: 'Közös kiadványtördelés',
     download: 'Alapváltozat letöltése a mentett tördeléssel (.omi)',
+    downloadScope: 'A fájl a fent jelzett alapváltozatra épül. A kézirat későbbi módosításai nem kerülnek bele.',
     initialize: 'Kezdés a megosztott változatból',
     checkpoint: 'Mentsd a kézirat változatát, és a megosztott példány frissülése után próbáld újra.',
     object: 'Tördelési elem',
@@ -65,6 +67,7 @@ const labels = {
   de: {
     title: 'Gemeinsamer Publikationssatz',
     download: 'Basisrevision mit gespeichertem Satz herunterladen (.omi)',
+    downloadScope: 'Die Datei beruht auf der angezeigten Basisrevision. Spätere Änderungen am Manuskript sind nicht enthalten.',
     initialize: 'Mit geteilter Revision beginnen',
     checkpoint: 'Speichere eine Manuskriptversion und versuche es nach Aktualisierung der geteilten Kopie erneut.',
     object: 'Satzobjekt',
@@ -172,8 +175,9 @@ export function SharedPublicationLayout({
   owner: boolean;
   locale: string;
 }) {
-  const t = getCatalogSurface(locale, 'interface', 'sharedPublicationLayoutT') ?? (labels[locale === 'hu' || locale === 'de' ? locale : 'en']);
-  const url = '/api/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-layout';
+  const fallback = labels[locale === 'hu' || locale === 'de' ? locale : 'en'];
+  const t = { ...fallback, ...getCatalogSurface(locale, 'interface', 'sharedPublicationLayoutT') };
+  const url = '/api/v1/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-layout';
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const current = useRef<Snapshot | null>(null);
@@ -339,6 +343,7 @@ export function SharedPublicationLayout({
               <p>
                 {t.revision} {snapshot.revisionId} · {snapshot.stateVersion}
               </p>
+              <p>{t.downloadScope}</p>
               <button type="button" disabled={Boolean(draft)} onClick={() => void download()}>{t.download}</button>
               {objects.length ? (
                 <label>
