@@ -1,3 +1,4 @@
+import { installMockAndroidRuntime } from './support/mockAndroidRuntime';
 import { openPublicationWorkspace } from './support/publicationWorkspace';
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -895,3 +896,94 @@ if (process.env.OMI_LONG_PRESS_DRILL === '1') {
     console.log(JSON.stringify(evidence));
   });
 }
+
+for (const runtime of ['web', 'android'] as const) {
+  test(`workspace print preview fits the current page after rotation and resize in ${runtime}`, async ({page}) => {
+    if (runtime === 'android') {
+      await installMockAndroidRuntime(page);
+      await page.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }));
+    }
+    await page.setViewportSize({width:393, height:830});
+    await installMockStudioApi(page);
+    await signInToStudio(page);
+    await page.getByRole('button', {name:/^New OMI study/}).click();
+    await page.evaluate(async () => {
+      const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+      useStudioStore.getState().setTitle('Fit page specimen');
+    });
+    let requests = 0;
+    await page.route('**/api/publication/render/pdf', async route => {
+      expect(route.request().postDataJSON().html).toContain('Fit page specimen');
+      requests++;
+      await route.fulfill({ contentType:'application/pdf', body:previewPdf() });
+    });
+    const switcher = page.locator('.focus-workspace-switcher:visible');
+    const trigger = switcher.getByRole('button', {name:/^Workspace:/});
+    await trigger.click();
+    await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
+    const dialog = page.getByRole('dialog', {name:'Print preview'});
+    const canvas = dialog.locator('canvas[data-rendered="true"]');
+    async function checkFit() {
+      await expect.poll(() => canvas.evaluateAll(nodes => {
+        if (!nodes.length) return false;
+        const element = nodes[0], scroll = element.parentElement!, dialog = element.closest('dialog')!;
+        const box = element.getBoundingClientRect(), area = scroll.getBoundingClientRect(), full = dialog.getBoundingClientRect();
+        return Math.abs(full.width-innerWidth)<2 && Math.abs(full.height-innerHeight)<2 &&
+          box.width > 40 && box.height > 40 && box.left >= area.left && box.top >= area.top &&
+          box.right <= area.right+1 && box.bottom <= area.bottom+1 &&
+          (box.width > area.width-25 || box.height > area.height-25);
+      })).toBe(true);
+    }
+    await checkFit();
+    if (await page.evaluate(() => document.fullscreenEnabled))
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
+    await dialog.getByRole('button', {name:'Next page'}).click();
+    await expect(canvas).toHaveAttribute('data-rendered-page','2');
+    // Emulate device rotation without trying to resize the native fullscreen window.
+    const device = await page.context().newCDPSession(page);
+    for (const [width, height] of [[830, 393], [1440, 900]]) {
+      await device.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 2, mobile: false});
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await checkFit();
+    }
+    await device.detach();
+    expect(requests).toBe(1);
+    await dialog.getByRole('button', {name:'Close preview'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+    await expect(trigger).toBeFocused();
+    await expect(switcher).toHaveAttribute('data-workspace-switcher-mode','manuscript');
+  });
+}
+
+test('closing the workspace print preview cancels a pending render and keeps the selected workspace', async ({page}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name:/^New OMI study/}).click();
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Pending print preview');
+    const fetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (!String(input).endsWith('/api/publication/render/pdf')) return fetch(input, init);
+      return new Promise((_resolve, reject) => {
+        document.body.dataset.previewRequest = 'waiting';
+        init!.signal!.addEventListener('abort', () => {
+          document.body.dataset.previewRequest = 'aborted';
+          reject(new DOMException('Aborted', 'AbortError'));
+        }, {once:true});
+      });
+    };
+  });
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  const trigger = switcher.getByRole('button', {name:/^Workspace:/});
+  await trigger.click();
+  await switcher.getByRole('menuitemradio', {name:'Proofreading'}).click();
+  await trigger.click();
+  await switcher.getByRole('menuitem', {name:'Print preview'}).click();
+  await expect(page.locator('body')).toHaveAttribute('data-preview-request', 'waiting');
+  await page.getByRole('button', {name:'Close preview'}).click();
+  await expect(page.locator('body')).toHaveAttribute('data-preview-request', 'aborted');
+  await expect(switcher).toHaveAttribute('data-workspace-switcher-mode','proofreading');
+  await expect(trigger).toBeFocused();
+});

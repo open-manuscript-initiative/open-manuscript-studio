@@ -10,10 +10,12 @@ test('workspace switcher labels cover all interface locales and stable IDs', () 
     const copy = getWorkspaceSwitcherCopy(locale);
     assert.ok(copy.switcher.trim(), locale);
     assert.ok(copy.pending.trim(), locale);
+    assert.ok(copy.printPreview.trim(), locale);
     assert.deepEqual(Object.keys(copy.modes), [...workspaceIds]);
     assert.ok(workspaceIds.every(id => copy.modes[id].trim()), locale);
     assert.equal(new Set(Object.values(copy.modes)).size, workspaceIds.length, locale);
   }
+  assert.equal(getWorkspaceSwitcherCopy('hu-HU').printPreview, 'Nyomtatási előnézet');
   assert.equal(getWorkspaceSwitcherCopy('hu-HU').modes.proofreading, 'Korrektúra');
   assert.equal(getWorkspaceSwitcherCopy('de-DE').switcher, 'Arbeitsbereich');
   assert.deepEqual(getWorkspaceSwitcherCopy('unknown'), getWorkspaceSwitcherCopy('en'));

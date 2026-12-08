@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import { getPublicationMatterCopy } from '../i18n/publicationMatter';
 import { printProductionCopy } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressProcessInspector from './PressProcessInspector';
@@ -14,15 +15,19 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 /** Draw only the selected page from verified local bytes. No browser PDF plugin,
  * annotations, scripts, remote document URLs or unbounded page canvas list.
  */
-export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefaultThreshold = null }: { pdf: Blob; locale: string; proofBinding?: PressProofBinding; proofDefaultThreshold?: number | null }) {
+export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefaultThreshold = null, fitPageInitially = false }: { pdf: Blob; locale: string; proofBinding?: PressProofBinding; proofDefaultThreshold?: number | null; fitPageInitially?: boolean }) {
   const c = printProductionCopy(locale);
   const proofCopy = pressProofCopy(locale);
   const canvas = useRef<HTMLCanvasElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState<{ source: Blob; document: pdfjs.PDFDocumentProxy } | null>(null);
   const document = loaded?.source === pdf ? loaded.document : null;
-  const [page, setPage] = useState(1), [zoom, setZoom] = useState(1), [width, setWidth] = useState(600);
-  const [completed, setCompleted] = useState<{ document: pdfjs.PDFDocumentProxy; page: number; width: number; zoom: number } | null>(null);
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState<number | 'page'>(fitPageInitially ? 'page' : 1);
+  const [{ width, height }, setSize] = useState({ width: 600, height: 0 });
+  const fitHeight = zoom === 'page' ? height : 0;
+  const zoomFactor = zoom === 'page' ? 1 : zoom;
+  const [completed, setCompleted] = useState<{ document: pdfjs.PDFDocumentProxy; page: number; width: number; fitHeight: number; zoom: number | 'page' } | null>(null);
   const [error, setError] = useState('');
   const [proof, setProof] = useState<{ source: Blob; data: ImportedPressProof } | null>(null);
   const [comparison,setComparison] = useState<{source:Blob;data:ImportedOverprintComparison}|null>(null);
@@ -135,7 +140,7 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
   // Readiness describes the current render input, not a previous effect's
   // boolean. Navigation/resize/zoom invalidates it in the same React render.
   const rendered = document !== null && completed?.document === document && completed.page === page
-    && completed.width === width && completed.zoom === zoom;
+    && completed.width === width && completed.fitHeight === fitHeight && completed.zoom === zoom;
   useEffect(() => {
     let disposed = false, loading: pdfjs.PDFDocumentLoadingTask | undefined;
     setLoaded(null); setPage(1); setError(''); setCompleted(null);
@@ -154,13 +159,20 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
     const measure = () => {
       const style = getComputedStyle(target);
       const padding = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
-      setWidth(Math.max(1, Math.floor(target.clientWidth - padding)));
+      const verticalPadding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+      const width = Math.max(1, Math.floor(target.clientWidth - padding));
+      const height = fitPageInitially ? Math.max(1, Math.floor(target.clientHeight - verticalPadding)) : 0;
+      setSize(size => size.width === width && size.height === height ? size : { width, height });
     };
-    const resize = new ResizeObserver(measure);
+    let frame = 0;
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     measure();
     resize.observe(target);
-    return () => resize.disconnect();
-  }, []);
+    return () => { resize.disconnect(); cancelAnimationFrame(frame); };
+  }, [fitPageInitially]);
   useEffect(() => {
     if (!document || !canvas.current) return;
     const target = canvas.current;
@@ -169,7 +181,9 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
     void document.getPage(page).then(async pdfPage => {
       if (disposed) return;
       const base = pdfPage.getViewport({ scale: 1 });
-      const viewport = pdfPage.getViewport({ scale: width / base.width * zoom });
+      const scale = zoom === 'page' ? Math.min(width / base.width, Math.max(1, fitHeight) / base.height)
+        : width / base.width * zoom;
+      const viewport = pdfPage.getViewport({ scale });
       const ratio = Math.min(globalThis.devicePixelRatio || 1, 2,
         Math.sqrt(8_000_000 / (viewport.width * viewport.height)), 8192 / Math.max(viewport.width, viewport.height));
       target.width = Math.max(1, Math.floor(viewport.width * ratio));
@@ -180,18 +194,19 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       task = pdfPage.render({ canvas: target, canvasContext: context, viewport,
         transform: [ratio, 0, 0, ratio, 0, 0], annotationMode: pdfjs.AnnotationMode.DISABLE });
       await task.promise;
-      if (!disposed) setCompleted({ document, page, width, zoom });
+      if (!disposed) setCompleted({ document, page, width, fitHeight, zoom });
     }).catch(e => { if (!disposed) setError(e instanceof Error ? e.message : String(e)); });
     return () => { disposed = true; task?.cancel(); };
-  }, [document, page, width, zoom]);
-  return <div className="press-pdf-viewer">
+  }, [document, page, width, fitHeight, zoom]);
+  return <div className={fitPageInitially ? "press-pdf-viewer press-pdf-viewer--fullscreen" : "press-pdf-viewer"}>
     <div className="press-pdf-toolbar">
       <button type="button" disabled={!document || page <= 1} onClick={() => selectPage(page - 1)}>{c.previousPage}</button>
       <label>{c.pdfPage}<input type="number" min={1} max={document?.numPages ?? 1} value={page}
         disabled={!document} onChange={e => { const p = e.target.valueAsNumber; if (Number.isInteger(p) && p >= 1 && p <= (document?.numPages ?? 1)) selectPage(p); }} /></label>
       <span>/ {document?.numPages ?? '…'}</span>
       <button type="button" disabled={!document || page >= document.numPages} onClick={() => selectPage(page + 1)}>{c.nextPage}</button>
-      <label>{c.pdfZoom}<select aria-label={c.pdfZoom} value={zoom} onChange={e => setZoom(Number(e.target.value))}>
+      <label>{c.pdfZoom}<select aria-label={c.pdfZoom} value={zoom} onChange={e => setZoom(e.target.value === 'page' ? 'page' : Number(e.target.value))}>
+        {fitPageInitially && <option value="page">{getPublicationMatterCopy(locale).fitPage}</option>}
         <option value={.5}>50%</option><option value={1}>{c.fitWidth}</option><option value={1.5}>150%</option><option value={2}>200%</option>
       </select></label>
     </div>
@@ -243,9 +258,9 @@ export default function PressPdfViewer({ pdf, locale, proofBinding, proofDefault
       <canvas ref={canvas} role="img" aria-label={`${c.pdfPreview} — ${c.pdfPage} ${page}`}
         data-rendered={rendered ? 'true' : 'false'} data-rendered-page={rendered ? page : undefined}
         data-rendered-zoom={rendered ? zoom : undefined} style={{ display: proofImage || inspector || shownComparison ? 'none' : undefined, visibility: rendered ? 'visible' : 'hidden' }} />
-      {activeImageUrl && proofMode !== 'pdf' && proofMode !== 'process-inspector' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabel(proofMode)} style={{ width: width * zoom }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
-      {shownComparison && <PressOverprintComparison comparison={shownComparison} locale={locale} displayWidth={width * zoom} />}
-      {inspector && <PressProcessInspector proof={inspector} locale={locale} displayWidth={width * zoom} />}
+      {activeImageUrl && proofMode !== 'pdf' && proofMode !== 'process-inspector' && <img className="press-proof-image" src={activeImageUrl} alt={proofLabel(proofMode)} style={{ width: width * zoomFactor }} onError={() => { setProofMode('pdf'); setProofError(true); }} />}
+      {shownComparison && <PressOverprintComparison comparison={shownComparison} locale={locale} displayWidth={width * zoomFactor} />}
+      {inspector && <PressProcessInspector proof={inspector} locale={locale} displayWidth={width * zoomFactor} />}
     </div>
   </div>;
 }

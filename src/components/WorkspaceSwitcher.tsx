@@ -1,8 +1,10 @@
-import { Check, ChevronDown, FilePenLine, LayoutTemplate, SpellCheck } from 'lucide-react';
+import { Check, ChevronDown, FilePenLine, LayoutTemplate, Printer, SpellCheck } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from '../i18n';
 import { getWorkspaceSwitcherCopy } from '../i18n/workspaceSwitcher';
 import { workspaceIds, workspaceRegistry, type WorkspaceId } from '../workspace/registry';
+import { useStudioStore } from '../app/useStudioStore';
+import { WorkspacePrintPreview } from './WorkspacePrintPreview';
 import '../styles/workspace-switcher.css';
 
 const icons = { 'file-pen-line': FilePenLine, 'spell-check': SpellCheck, 'layout-template': LayoutTemplate } as const;
@@ -26,6 +28,27 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const initialIndex = useRef(0);
   const [open, setOpen] = useState(false);
+  const documentId = useStudioStore(state => state.hasOpenDocument ? state.manuscript.id : null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  useEffect(() => { setPreviewId(null); }, [documentId]);
+  const fullscreenRequest = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    const request = fullscreenRequest.current;
+    if (!previewId || !request) return;
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) setPreviewId(null);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      fullscreenRequest.current = null;
+      void request.then(() => {
+        if (!fullscreenRequest.current && document.fullscreenElement === document.documentElement)
+          return document.exitFullscreen();
+      }).catch(() => {});
+    };
+  }, [previewId]);
+  const itemCount = workspaceIds.length + 1;
   const ActiveIcon = icons[workspaceRegistry[active].icon];
 
   const openMenu = (index = workspaceIds.indexOf(active)) => {
@@ -53,9 +76,9 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
   }, [open]);
 
   function handleItemKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const last = workspaceIds.length - 1;
-    const target = event.key === 'ArrowDown' ? (index + 1) % workspaceIds.length
-      : event.key === 'ArrowUp' ? (index + last) % workspaceIds.length
+    const last = itemCount - 1;
+    const target = event.key === 'ArrowDown' ? (index + 1) % itemCount
+      : event.key === 'ArrowUp' ? (index + last) % itemCount
       : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
     if (target !== null) {
       event.preventDefault();
@@ -82,7 +105,7 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             event.stopPropagation();
-            const index = event.key === 'ArrowDown' ? 0 : workspaceIds.length - 1;
+            const index = event.key === 'ArrowDown' ? 0 : itemCount - 1;
             if (open) itemRefs.current[index]?.focus(); else openMenu(index);
           } else if (event.key === 'Escape' && open) {
             event.preventDefault();
@@ -119,8 +142,27 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
               </button>
             );
           })}
+          <button type="button" role="menuitem" tabIndex={-1} aria-disabled={!documentId || undefined}
+            ref={element => { itemRefs.current[workspaceIds.length] = element; }}
+            onKeyDown={event => handleItemKey(event, workspaceIds.length)}
+            onClick={() => {
+              if (!documentId) return;
+              closeMenu(true);
+              // Request native fullscreen in the click gesture. The dialog also
+              // fills the visual viewport on devices that do not grant it.
+              if (document.fullscreenEnabled && !document.fullscreenElement) {
+                const request = document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+                fullscreenRequest.current = request;
+                void request.catch(() => {});
+              }
+              setPreviewId(documentId);
+            }}>
+            <Printer size={17} aria-hidden="true" /><span>{copy.printPreview}</span>
+          </button>
         </div>
       ) : null}
+      {previewId && previewId === documentId &&
+        <WorkspacePrintPreview title={copy.printPreview} onClose={() => setPreviewId(null)} />}
     </div>
   );
 }
