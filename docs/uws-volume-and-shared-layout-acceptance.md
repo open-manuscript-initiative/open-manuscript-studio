@@ -6,6 +6,13 @@ In the HTML editor, single-column sections share a continuous view. For sections
 
 In a shared manuscript, a connected owner can initialize **Shared publication layout** from the committed shared revision. Owners and editors can save frame geometry, a named master’s dimensions, paragraph style font size, and text in plain table cells. Each save increments the shared layout version. When the version changes during an edit, review the new value before submitting the change again. The downloadable OMI contains the base revision, its assets and history, and a new revision with the saved layout. The working manuscript remains available for continued authoring. Changes made to its text after the layout baseline are independent.
 
+Canonical layout and publication-authority endpoints use
+`/api/v1/collaboration/documents/:documentId/`. The RC8 unversioned paths serve
+the same handlers for compatibility. Only these publication endpoints have
+been added to v1; manuscript collaboration and WebSocket routes are unchanged.
+The export panel identifies the base revision and explains that subsequent
+manuscript edits are outside the download. Export does not merge or publish.
+
 ## Physical Android acceptance
 
 Use the universal APK from the **Android universal APK** job for the PR commit under test. Record the commit, APK SHA-256, phone model, Android and WebView versions. Use a separate device profile or test phone if the installed app uses a different signing key.

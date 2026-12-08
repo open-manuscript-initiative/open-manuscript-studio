@@ -102,7 +102,10 @@ collaborationRouter.get('/documents/:documentId/package', requireSession, async 
   }
 });
 
-collaborationRouter.get('/documents/:documentId/publication-authority', requireSession, async (request: AuthenticatedRequest, response) => {
+// Keep the RC8 paths as a compatibility facade over the canonical API.
+export const collaborationPublicationRouter = Router();
+
+collaborationPublicationRouter.get('/documents/:documentId/publication-authority', requireSession, async (request: AuthenticatedRequest, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('Pragma', 'no-cache');
   try {
@@ -127,7 +130,7 @@ const layoutWrite = z.object({
   ]),
 }).strict();
 
-collaborationRouter.post('/documents/:documentId/publication-layout/baseline', requireSession, async (request: AuthenticatedRequest, response) => {
+collaborationPublicationRouter.post('/documents/:documentId/publication-layout/baseline', requireSession, async (request: AuthenticatedRequest, response) => {
   response.setHeader('Cache-Control', 'no-store');
   try {
     z.object({}).strict().parse(request.body);
@@ -136,7 +139,7 @@ collaborationRouter.post('/documents/:documentId/publication-layout/baseline', r
   } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_PROVISION_FAILED'); }
 });
 
-collaborationRouter.get('/documents/:documentId/publication-layout/source', requireSession, async (request: AuthenticatedRequest, response) => {
+collaborationPublicationRouter.get('/documents/:documentId/publication-layout/source', requireSession, async (request: AuthenticatedRequest, response) => {
   response.setHeader('Cache-Control', 'no-store');
   try {
     const packageBase64 = await readLayoutSourcePackage(requireUserId(request), parseId(request.params.documentId, 'document'));
@@ -144,7 +147,7 @@ collaborationRouter.get('/documents/:documentId/publication-layout/source', requ
   } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_SOURCE_FAILED'); }
 });
 
-collaborationRouter.get('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
+collaborationPublicationRouter.get('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
   response.setHeader('Cache-Control', 'no-store');
   try {
     const user = requireUserId(request), id = parseId(request.params.documentId, 'document');
@@ -155,12 +158,14 @@ collaborationRouter.get('/documents/:documentId/publication-layout', requireSess
   } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_READ_FAILED'); }
 });
 
-collaborationRouter.patch('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
+collaborationPublicationRouter.patch('/documents/:documentId/publication-layout', requireSession, async (request: AuthenticatedRequest, response) => {
   response.setHeader('Cache-Control', 'no-store');
   try {
     response.json(await accessPublicationLayout(requireUserId(request), parseId(request.params.documentId, 'document'), layoutWrite.parse(request.body)));
   } catch (error) { sendError(response, error, 'PUBLICATION_LAYOUT_WRITE_FAILED'); }
 });
+
+collaborationRouter.use(collaborationPublicationRouter);
 
 collaborationRouter.post('/documents/:documentId/connection-ticket', requireSession, async (request: AuthenticatedRequest, response) => {
   try {

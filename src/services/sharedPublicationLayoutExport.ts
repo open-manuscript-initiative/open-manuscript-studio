@@ -22,7 +22,7 @@ export async function exportSharedPublicationLayout(
   },
 ) {
   const { packageBase64 } = await requestStudioApi<{ packageBase64: string }>(
-    '/api/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-layout/source',
+    '/api/v1/collaboration/documents/' + encodeURIComponent(documentId) + '/publication-layout/source',
     { cache: 'no-store' },
   );
   const pkg = await inspectOmiContainer(

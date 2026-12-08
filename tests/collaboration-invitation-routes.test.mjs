@@ -78,10 +78,11 @@ mock.module(new URL('../server/dist/middleware/requireSession.js', import.meta.u
     next();
   },
 } });
-const { collaborationRouter } = await import('../server/dist/routes/collaborationRoutes.js');
+const { collaborationPublicationRouter, collaborationRouter } = await import('../server/dist/routes/collaborationRoutes.js');
 const app = express();
 app.use(express.json({ limit: '12mb' }));
 app.use('/api/collaboration', collaborationRouter);
+app.use('/api/v1/collaboration', collaborationPublicationRouter);
 const server = await new Promise((resolve) => {
   const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
 });
@@ -172,4 +173,17 @@ test('publication authority requires authentication, is document-scoped and neve
     authority: { accountId: owner, manuscriptId: 'ms-1' }, baselineBase64: 'YWJj',
   });
   assert.deepEqual(calls.at(-1), { action: 'publication-authority', userId: owner, documentId: 'ms-1' });
+});
+
+test('v1 publication authority preserves authentication, scope and the legacy response', async () => {
+  const path = '/documents/ms-1/publication-authority';
+  const base = `http://127.0.0.1:${server.address().port}/api/v1/collaboration`;
+  assert.equal((await fetch(base + path)).status, 401);
+  assert.equal((await fetch(base + path, { headers: { 'x-test-user': 'other-user' } })).status, 403);
+  const legacy = await fetchLocal(path, { userId: owner });
+  const canonical = await fetch(base + path, { headers: { 'x-test-user': owner } });
+  assert.equal(canonical.status, 200);
+  assert.equal(canonical.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await canonical.json(), await legacy.json());
+  assert.equal((await fetch(base + '/documents', { headers: { 'x-test-user': owner } })).status, 404);
 });

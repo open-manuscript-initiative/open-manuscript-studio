@@ -104,6 +104,7 @@ const en = {
   incompatible: "Values incompatible with their declared types",
   temporal: "Time-dependent values are retained in the original file. The editor displays a static view.",
   embedNetwork: "Include the editable network, all records, notes and original import files in this manuscript",
+  embedNetworkSharingConfirmation: 'I checked the full network, including hidden records, notes and original files. Anyone who receives this OMI file can access the embedded data.',
   editNetwork: "Edit network in",
   localNetwork: "Local research project",
   manuscriptNetwork: "Manuscript network",
@@ -270,6 +271,7 @@ const hu: typeof en = {
   incompatible: "A megadott típussal össze nem egyeztethető értékek",
   temporal: "Az eredeti fájl megőrzi az időfüggő értékeket. A szerkesztő statikus nézetet jelenít meg.",
   embedNetwork: "A szerkeszthető hálózat, az összes rekord, jegyzet és eredeti importfájl beágyazása a kéziratba",
+  embedNetworkSharingConfirmation: 'Ellenőriztem a teljes hálózatot, a nem látható rekordokat, jegyzeteket és eredeti fájlokat is. Az OMI-fájl címzettje hozzáférhet a beágyazott adatokhoz.',
   editNetwork: "Szerkesztendő hálózat",
   localNetwork: "Helyi kutatási projekt",
   manuscriptNetwork: "Kéziratba ágyazott hálózat",
@@ -438,6 +440,7 @@ const de: typeof en = {
   incompatible: "Werte mit inkompatiblem Datentyp",
   temporal: "Zeitabhängige Werte bleiben in der Originaldatei erhalten. Der Editor zeigt eine statische Ansicht.",
   embedNetwork: "Das bearbeitbare Netzwerk samt Datensätzen, Notizen und Originaldateien in das Manuskript einbetten",
+  embedNetworkSharingConfirmation: 'Ich habe das gesamte Netzwerk einschließlich ausgeblendeter Datensätze, Notizen und Originaldateien geprüft. Wer die OMI-Datei erhält, kann auf die eingebetteten Daten zugreifen.',
   editNetwork: "Netzwerk bearbeiten",
   localNetwork: "Lokales Forschungsprojekt",
   manuscriptNetwork: "Manuskriptnetzwerk",
@@ -502,14 +505,9 @@ const de: typeof en = {
 };
 export type GraphCopy = typeof en;
 export function graphCopy(locale: string): GraphCopy {
-  const catalogCopy = getCatalogSurface(locale, 'interface', 'genealogy');
-  if (catalogCopy) return catalogCopy;
-
-  return locale.toLowerCase().startsWith('hu')
-    ? hu
-    : locale.toLowerCase().startsWith('de')
-      ? de
-      : en;
+  const language = locale.toLowerCase();
+  const fallback = language.startsWith('hu') ? hu : language.startsWith('de') ? de : en;
+  return { ...fallback, ...getCatalogSurface(locale, 'interface', 'genealogy') };
 }
 export function nodeLabels(t: GraphCopy): Record<NodeKind, string> {
   return {
