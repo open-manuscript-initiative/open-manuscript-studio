@@ -15,6 +15,12 @@ Az alkalmazás lecseréli a célkiadvány formátumát és borító/címnegyed b
 
 A könyvsorozatok szövegei és beállításai ugyanígy megmaradnak. Az **Új kötet / folyóiratszám → Sorozat címe**, illetve a kötet **Címadatok → Sorozat címe** mezőjében megadható a sorozat neve; ez a sablon része, és a sorozati oldalon, valamint a `{{seriesTitle}}` helyőrzővel is használható. A sablon mentésekor megadott sorozatnév is kitölti ezt az adatot, ha még üres. A könyvek **ISBN-je és elektronikus ISBN-je nem öröklődik**: ezeket az új kötetnél kell megadni. Az új kötethez megadott ISBN-eket a sablon alkalmazása megőrzi. A kötet és folyóiratszám sablonjai külön jelennek meg; a rendszer nem alkalmaz eltérő típusú sablont.
 
+## Közös sablonszerkesztő OJS-hez és OMP-hez
+
+Asztali nézetben nyissa meg a lapszámot vagy kötetet, majd a szerkesztő munkaterület-váltójában válassza a kiadványszerkesztést. A kiadványsablonoknál válassza ki és nyissa meg a szerkeszteni kívánt sablont. Itt állíthatja be az oldalméretet, a páros és páratlan oldalak élőfejét, valamint a borító és a címnegyed kereteit. A beépített sablont saját példányként mentheti. Saját sablonnál választhat a frissítés és az új másolat között.
+
+Az *Egyháztörténeti Szemle* borítóján például a `[omi:journal]` és a `[omi:issue-identification]` az importált OJS-lapszám adatait jeleníti meg. OMP-kötet sorozati oldalán a `[omi:series]`, `[omi:series-number]` és `[omi:press]` használható. Ellenőrizze a mezőket az előnézetben, majd alkalmazza a mentett sablont a kiadványra.
+
 ## Változó adatok a borítón
 
 A borító és címnegyed szövegében használható a `{{title}}`, `{{subtitle}}`, illetve bármely címadatmező neve, például `{{publicationYear}}`, `{{isbn}}`, `{{electronicIsbn}}`, `{{doi}}`, `{{publisherName}}`. A helyőrző az alkalmazáskor kapja meg a célkiadvány aktuális értékét; az üres adat üres szöveget eredményez. A beépített sablonok impresszuma az összes aktuális azonosítót külön sorokban állítja elő.

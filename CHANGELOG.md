@@ -1,3 +1,9 @@
+## 1.0.0-rc.8 — 2026-12-08
+
+- Edit reusable OJS issue and OMP volume templates with live metadata fields. Open publication layout from the editor workspace switcher.
+- Prepare journal EPUB proofs for review and confirmed transfer to OJS. Exchange editable Gephi networks and preserve them through OMI round trips.
+- Update the Windows package identity to **1.0.7.0**, the Android direct APK code to **3500**, and the iOS/iPadOS build to **33**. See the [RC8 release notes](docs/release/1.0.0-rc.8.md).
+
 ## 1.0.0-rc.7 — 2026-12-02 (candidate builds; public release not yet approved)
 
 - Include merged #1148/#1149: verified native saves, SHA-256 external-edit detection, acknowledged recovery checkpoint, explicit stage recovery, safe desktop new copies and verified mobile provider copies.
