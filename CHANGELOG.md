@@ -1,3 +1,9 @@
+## 1.0.0-rc.9 — 2026-12-08
+
+- Open full-screen print preview from the workspace switcher on web, desktop and mobile.
+- Use the common RC9 source to test shared publication layouts and the preview across platforms. The tested installer for each platform is linked in its native job summary.
+- See the [RC9 release notes](docs/release/1.0.0-rc.9.md) for installer versions and device checks.
+
 ## 1.0.0-rc.8 — 2026-12-08
 
 - Edit reusable OJS issue and OMP volume templates with live metadata fields. Open publication layout from the editor workspace switcher.
