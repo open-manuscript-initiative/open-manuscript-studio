@@ -48,7 +48,7 @@ test('policy CLI and workflow gate retain the separate exact-source/manual relea
 
 test('each native build exposes its download independently and only reviewed releases skip rebuilding', () => {
   const workflow = readFileSync('.github/workflows/tauri-desktop.yml', 'utf8');
-  const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+  const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[\w-]+:\n/)[0];
   const save = job('safe-working-file-save');
   assert.match(save, /if: &build-current/);
   for (const condition of ["github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
@@ -59,7 +59,7 @@ test('each native build exposes its download independently and only reviewed rel
   for (const name of ['build-desktop', 'build-android']) {
     const build = job(name);
     assert.match(build, /if: \*build-current/);
-    assert.doesNotMatch(build, /\n    needs:/);
+    assert.ok(!build.includes('\n    needs:'));
     assert.match(build, /id: installers\n +uses: actions\/upload-artifact/);
     assert.match(build, /steps\.installers\.outputs\.artifact-url/);
   }
