@@ -82,8 +82,8 @@ on:
       - 'v*'
 
 concurrency:
-  group: tauri-release-${{ github.ref }}
-  cancel-in-progress: true
+  group: tauri-release-${{ github.ref }}-${{ inputs.release_build_run_id != '' && !inputs.candidate_only && 'reviewed' || 'build' }}
+  cancel-in-progress: ${{ inputs.release_build_run_id == '' || inputs.candidate_only == true }}
 
 jobs:
   publication-policy:
@@ -108,6 +108,11 @@ jobs:
         run: node scripts/release-publication-policy.mjs
 
   safe-working-file-save:
+    # A release dispatch with reviewed artifacts verifies their original run below.
+    if: &build-current >-
+      ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+            inputs.release_approval == 'APPROVE_1_0_RELEASE' && inputs.release_reviewed_sha == github.sha &&
+            inputs.release_tag != '' && inputs.release_build_run_id != '' && !inputs.candidate_only) }}
     name: Interrupted working-file Save (${{ matrix.platform }})
     runs-on: ${{ matrix.platform }}
     permissions:
@@ -136,6 +141,7 @@ jobs:
           done
 
   build-desktop:
+    if: *build-current
     name: Desktop (${{ matrix.artifact }})
     permissions:
       contents: read
@@ -313,6 +319,7 @@ jobs:
           Write-Host "Verified MSI install/uninstall and NSIS artifact: $($nsis.Name)"
 
       - name: Upload desktop installers
+        id: installers
         uses: actions/upload-artifact@v7
         with:
           name: open-manuscript-studio-${{ matrix.artifact }}
@@ -321,7 +328,15 @@ jobs:
             src-tauri/target/release/bundle/**
           if-no-files-found: error
 
+      - name: Link this platform's tested build
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.artifact }}
+          DOWNLOAD_URL: ${{ steps.installers.outputs.artifact-url }}
+        run: printf '[Download %s build](%s)\n' "$PLATFORM" "$DOWNLOAD_URL" >> "$GITHUB_STEP_SUMMARY"
+
   build-android:
+    if: *build-current
     name: Android universal APK
     runs-on: ubuntu-22.04
     permissions:
@@ -551,11 +566,19 @@ jobs:
           "$apksigner" verify --verbose "$apk"
 
       - name: Upload Android APK
+        id: installers
         uses: actions/upload-artifact@v7
         with:
           name: open-manuscript-studio-android
           path: android-artifact/Open-Manuscript-Studio-Android-universal.apk
           if-no-files-found: error
+
+      - name: Link this platform's tested build
+        shell: bash
+        env:
+          PLATFORM: Android
+          DOWNLOAD_URL: ${{ steps.installers.outputs.artifact-url }}
+        run: printf '[Download %s build](%s)\n' "$PLATFORM" "$DOWNLOAD_URL" >> "$GITHUB_STEP_SUMMARY"
 
   publish-release:
     name: Publish immutable downloadable builds
@@ -563,7 +586,12 @@ jobs:
       - publication-policy
       - build-desktop
       - build-android
-    if: ${{ needs.publication-policy.outputs.publish == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.publication-policy.result == 'success' &&
+          needs.publication-policy.outputs.publish == 'true' &&
+          ((needs.build-desktop.result == 'success' && needs.build-android.result == 'success') ||
+           (github.event_name == 'workflow_dispatch' && inputs.release_build_run_id != '' &&
+            !inputs.candidate_only && needs.build-desktop.result == 'skipped' && needs.build-android.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
