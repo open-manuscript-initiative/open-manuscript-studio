@@ -140,8 +140,12 @@ test('dragging and resizing remember the panel without losing the text selection
   await expect.poll(() => toolbar.boundingBox()).toEqual(resized);
 
   await page.reload();
-  await expect(editor).toBeVisible();
-  await selectText(editor);
+  const restoredText = 'Select these words to format them.';
+  const restoredParagraph = editor.locator('p').filter({ hasText: restoredText });
+  await restoredParagraph.click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+End');
+  await expect(toolbar).toHaveAttribute('data-selection-length', String(restoredText.length));
   await expect(toolbar).toHaveAttribute('data-pinned', 'true');
   await expect.poll(() => toolbar.boundingBox()).toEqual(resized);
 
