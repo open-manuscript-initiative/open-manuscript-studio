@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev -- --mode production",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build:web",
     "frontendDist": "../dist"
   },
   "app": {

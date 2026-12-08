@@ -1,3 +1,10 @@
+FROM node:24-bookworm-slim AS publication-validator
+WORKDIR /opt/omi-studio
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run prebuild && npm run build:publication-validator
+
 FROM node:24-bookworm-slim AS build
 WORKDIR /opt/omi-studio/server
 
@@ -24,6 +31,7 @@ COPY --from=build --chown=node:node /opt/omi-studio/server/package.json ./packag
 COPY --from=build --chown=node:node /opt/omi-studio/server/package-lock.json ./package-lock.json
 COPY --from=build --chown=node:node /opt/omi-studio/server/node_modules ./node_modules
 COPY --from=build --chown=node:node /opt/omi-studio/server/dist ./dist
+COPY --from=publication-validator --chown=node:node /opt/omi-studio/server/dist/publication-validator ./dist/publication-validator
 COPY --from=build --chown=node:node /opt/omi-studio/server/src/generated ./src/generated
 COPY --from=build --chown=node:node /opt/omi-studio/server/prisma ./prisma
 COPY --from=build --chown=node:node /opt/omi-studio/server/prisma.config.ts ./prisma.config.ts

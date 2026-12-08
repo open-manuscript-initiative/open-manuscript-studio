@@ -367,17 +367,11 @@
   color: #991b1b;
 }
 
-.studio-document-tree,
 .studio-menu-content .omi-properties-panel,
 .studio-menu-content .omi-history-panel {
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-
-.studio-document-tree {
-  padding: 0;
-  background: transparent;
 }
 
 .studio-menu-content .omi-properties-panel,
