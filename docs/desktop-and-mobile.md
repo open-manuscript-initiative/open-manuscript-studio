@@ -228,3 +228,13 @@ A Studio release may change without changing the OMI schema. The experimental pr
 
 
 See [OMI file-format boundary in Studio](./omi-file-format.md) for the exact schema URI, profiles, validation rules, and compatibility policy.
+
+### Adaptive Android workspaces
+
+The Play AAB serves phones, foldables, tablets and compatible Android desktop windows. The Android file picker and update channel still belong to the installed application, including when its WebView uses a desktop user agent.
+
+At 600 × 480 CSS pixels or larger, the current study's notes, outline or proofreading panel can sit beside the manuscript. A narrower split-screen window uses the compact controls again. Resizing changes the layout of the existing authoring editor.
+
+Publication opens in the lightweight reader. A reader with local layout-editing access offers the publication editor when the window is at least 1151 × 600 CSS pixels and a fine pointer is available. The editor opens only on request. An already-open layout switches to its compact preview on resize so that draft style settings survive until the user leaves that workspace. Collaborative manuscripts continue to use the reader.
+
+For device acceptance, fold and unfold with a selection and unsaved edits, rotate and enter split screen, and move the window to a monitor of a different density. On a Chromebook or external display, test keyboard editing, mouse scrolling, native save and reopening the same manuscript. The automated Android IPC and viewport tests cover app behavior in Chromium; physical-device checks also exercise Android activity and display transitions.

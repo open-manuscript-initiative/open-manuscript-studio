@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { AndroidLayoutEditingContext } from './androidDesktopLayout';
 import { getStudioPlatform, type StudioPlatform } from './platform';
 
 /** Device policy, not viewport width: landscape phones and iPad desktop-mode
@@ -12,7 +14,8 @@ export function isPublicationPresentationDevice(
 }
 
 export function useMobilePublicationPresentation(): boolean {
-  return isPublicationPresentationDevice(
+  const androidLayout = useContext(AndroidLayoutEditingContext);
+  return !androidLayout && isPublicationPresentationDevice(
     getStudioPlatform(), typeof navigator === 'undefined' ? '' : navigator.userAgent,
     typeof navigator === 'undefined' ? 0 : navigator.maxTouchPoints,
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,

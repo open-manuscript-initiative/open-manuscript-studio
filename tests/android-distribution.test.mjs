@@ -39,6 +39,7 @@ test('Play build isolates its manifest and environment; direct build retains upd
     let captured = JSON.parse(readFileSync(join(root, 'capture.json'), 'utf8'));
     assert.equal(captured.channel, 'play');
     assert.ok(captured.args.includes('--aab'));
+    assert.match(captured.manifest, /android.hardware.touchscreen" android:required="false"/);
     assert.match(captured.manifest, /REQUEST_INSTALL_PACKAGES" tools:node="remove"/);
     assert.equal(existsSync(join(root, overlay)), false);
 

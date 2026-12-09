@@ -1,4 +1,5 @@
-import { createContext, useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
+import { AndroidLayoutEditingContext } from '../mobile/platform/androidDesktopLayout';
 import { isMobileStudio } from '../mobile/platform/platform';
 
 export const PublicationPreviewContext = createContext(false);
@@ -11,5 +12,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function usePublicationPreview(): boolean {
-  return useSyncExternalStore(subscribe, () => isMobileStudio() || window.matchMedia(query).matches, () => false);
+  const androidLayout = useContext(AndroidLayoutEditingContext);
+  const preview = useSyncExternalStore(subscribe, () => isMobileStudio() || window.matchMedia(query).matches, () => false);
+  return androidLayout ? androidLayout === 'compact' : preview;
 }

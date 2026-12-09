@@ -478,3 +478,56 @@
   .mobile-header .mobile-header-title span { display: none; }
   .mobile-header .mobile-header-home { padding-inline: 2px; }
 }
+
+/* The authoring and notes editors stay mounted as the window folds or splits. */
+@media (min-width: 600px) and (min-height: 480px) {
+  .mobile-shell[data-native-platform="android"] .focus-workspace {
+    --android-side-pane: clamp(13rem, 32vw, 22rem);
+  }
+  .mobile-shell[data-native-platform="android"] .focus-workspace:is(.focus-workspace--outline, .focus-workspace--proofing) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--android-side-pane);
+    align-items: start;
+  }
+  .mobile-shell[data-native-platform="android"] .focus-workspace > :is(.desktop-document-outline, .proofing-panel) {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    inset: 0 auto auto;
+    width: 100%;
+    height: calc(100dvh - 8rem);
+    max-height: none;
+    box-sizing: border-box;
+    z-index: 1;
+  }
+  .mobile-shell[data-native-platform="android"] .focus-workspace > .focus-editor {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .mobile-shell[data-native-platform="android"] .focus-workspace:not(.focus-workspace--outline, .focus-workspace--proofing) .omi-document-canvas:has(> .omi-current-study-notes) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--android-side-pane);
+    align-items: start;
+    gap: .5rem;
+    overflow: visible;
+  }
+  .mobile-shell[data-native-platform="android"] .focus-workspace:not(.focus-workspace--outline, .focus-workspace--proofing) .omi-current-study-notes {
+    position: sticky;
+    inset: 0 auto auto;
+    width: 100%;
+    max-height: calc(100dvh - 8rem);
+    z-index: 1;
+  }
+}
+
+@media (min-width: 761px) and (max-height: 479px) {
+  .mobile-shell[data-native-platform="android"] .focus-workspace > :is(.desktop-document-outline, .proofing-panel) {
+    position: fixed;
+    inset: 6rem 0 0 auto;
+    height: auto;
+    max-width: 75vw;
+    z-index: 90;
+  }
+}

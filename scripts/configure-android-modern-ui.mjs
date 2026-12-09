@@ -349,6 +349,16 @@ function updateFile(path, transform) {
   return false;
 }
 
+// Tauri already handles size and orientation. Moving the same activity to a
+// monitor with a different density should keep its WebView and edit history.
+function patchDisplayDensity(source) {
+  return source.replace(/<activity\b[^>]*>/g, tag => {
+    if (!/android:name="(?:\.MainActivity|org\.openmanuscript\.studio\.MainActivity)"/.test(tag)) return tag;
+    return tag.replace(/android:configChanges="([^"]+)"/, (attribute, flags) =>
+      flags.split('|').includes('density') ? attribute : `android:configChanges="${flags}|density"`);
+  });
+}
+
 export function configureAndroidModernUi(root = resolve('src-tauri/gen/android')) {
   const changes = [];
   const wrapperProperties = resolve(root, 'gradle/wrapper/gradle-wrapper.properties');
@@ -356,6 +366,8 @@ export function configureAndroidModernUi(root = resolve('src-tauri/gen/android')
   const rootBuildGradle = resolve(root, 'build.gradle.kts');
   if (updateFile(rootBuildGradle, patchAndroidKotlinVersion)) changes.push('build.gradle.kts');
 
+  const manifest = 'app/src/main/AndroidManifest.xml';
+  if (updateFile(resolve(root, manifest), patchDisplayDensity)) changes.push(manifest);
   const activity = findGeneratedMainActivity(root);
   if (updateFile(activity, patchAndroidActivity)) changes.push('MainActivity.kt');
 

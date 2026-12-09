@@ -76,6 +76,10 @@ for module in modules:
             raise SystemExit("Wrong Play package identifier")
         if root.get(android + "versionCode") != expected_code:
             raise SystemExit("Unexpected Android versionCode")
+        if not any(feature.get(android + "name") == "android.hardware.touchscreen"
+                   and feature.get(android + "required") == "false"
+                   for feature in root.findall("uses-feature")):
+            raise SystemExit("Play AAB must support devices without a touchscreen")
         if not has_view_link(
             root, "https", host="app.openmanuscript.org",
             path_prefix="/auth/orcid", require_verified=True,
