@@ -204,6 +204,12 @@ test('unsubscribed user can explore every managed service without writes; scope 
  // of assuming a production-only count for the initial mount requests.
  const initialAccessReads=reads;
  expect(initialAccessReads).toBeGreaterThan(0);
+ const planFilter = preview.getByLabel('Show services included in');
+ for (const [plan, count] of [['journal', 2], ['publisher', 4], ['institutional', 8], ['enterprise', 8], ['', 8]] as const) {
+   await planFilter.selectOption(plan);
+   await expect(preview.locator('[data-service-feature]')).toHaveCount(count);
+   await expect(preview.locator('[data-service-state="inactive"]')).toHaveCount(count);
+ }
  const editorial=preview.locator('[data-service-feature="managed-editorial"]');
  await editorial.locator(':scope > summary').click();
  await expect(editorial).toHaveAttribute('open','');
