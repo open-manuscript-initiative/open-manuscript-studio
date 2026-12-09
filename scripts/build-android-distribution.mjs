@@ -22,6 +22,7 @@ try {
     writeFileSync(manifest, `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
     <application>
         <provider android:name="org.openmanuscript.studio.updater.OmiUpdateFileProvider" tools:node="remove" />

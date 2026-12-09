@@ -20,7 +20,8 @@ export function getStudioPlatform(): StudioPlatform {
   if (!native) return 'web';
 
   const ua = userAgent();
-  if (/Android/i.test(ua)) return 'android';
+  // The installed Android bundle may report a desktop UA on a large display.
+  if (import.meta.env?.VITE_ANDROID_DISTRIBUTION || /Android/i.test(ua)) return 'android';
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
   // iPadOS can request a desktop Macintosh user agent.
   if (/Macintosh/i.test(ua) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1) return 'ios';

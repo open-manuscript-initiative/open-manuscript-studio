@@ -29,7 +29,7 @@ const imageWarnings = {
 
 /** A separate, scriptless reader. No publication canvas, editor, pagination
  * observer, style mutation, checkpoint, or publication-transfer workspace. */
-export function MobilePublicationPresentation() {
+export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?: () => void } = {}) {
   const { locale } = useTranslation();
   const copy = getCatalogSurface(locale, 'interface', 'mobilePublicationPresentationLabels') ?? labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
   const current = useStudioStore(state => state.manuscript);
@@ -93,8 +93,9 @@ export function MobilePublicationPresentation() {
     }
   }
   return <section className="publication-style-editor publication-style-editor--preview mobile-publication-presentation" aria-labelledby="mobile-publication-title">
-    <header><h4 id="mobile-publication-title">{copy[0]}</h4><p className="publication-mobile-preview-note">{copy[1]}</p></header>
+    <header><h4 id="mobile-publication-title">{copy[0]}</h4>{!onEditLayout && <p className="publication-mobile-preview-note">{copy[1]}</p>}</header>
     <div className="mobile-publication-presentation-actions">
+      {onEditLayout && <button type="button" onClick={onEditLayout}>{copy[0]}</button>}
       <button type="button" disabled={!!busy} onClick={() => { setSource(current); setRefresh(value => value + 1); }}>{copy[2]}</button>
       <button type="button" disabled={!!busy || stale} onClick={() => void savePrint()}>{copy[3]}</button>
     </div>

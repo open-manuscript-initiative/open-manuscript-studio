@@ -9,8 +9,8 @@
 }
 .mobile-authoring-surface { display: contents; }
 .mobile-authoring-surface[hidden] { display: none !important; }
-.mobile-shell[data-publication-reader-active="true"] .mobile-action-bar,
-.mobile-shell[data-publication-reader-active="true"] .focus-header-formatting { display: none; }
+.mobile-shell[data-publication-active="true"] .mobile-action-bar,
+.mobile-shell[data-publication-active="true"] .focus-header-formatting { display: none; }
 .mobile-header > .focus-workspace-switcher {
   position: relative;
   display: inline-flex;

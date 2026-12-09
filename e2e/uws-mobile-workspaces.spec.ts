@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 import { installMockAndroidRuntime } from './support/mockAndroidRuntime';
 
@@ -115,4 +115,100 @@ test('native reader closes on account, tab, role and menu changes without reopen
   await expect(reader).toHaveCount(0);
   await trigger.click();
   await expect(switcher.locator('[data-workspace-option="publication"]')).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('Android keeps the caret and undo history when notes and proofing switch between one and two panes', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 850 });
+  await installMockAndroidRuntime(page);
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const notesButton = page.locator('.mobile-action-button:has(.mobile-notes-count)');
+  await notesButton.click();
+  const editor = page.locator('.omi-continuous-tiptap-editor[contenteditable=true]').first();
+  await editor.fill('Chapter one');
+  await editor.press('End');
+  await editor.press('ArrowLeft');
+  const caret = () => editor.evaluate(el => (el as HTMLElement & { editor: Editor }).editor.state.selection.from);
+  const position = await caret();
+  await editor.press('x');
+  await expect(editor).toContainText('Chapter onxe');
+  const notes = page.locator('#omi-current-study-notes');
+  const manuscript = page.locator('.omi-manuscript-page');
+  const besideManuscript = async (panel: Locator) => {
+    const [pageBox, panelBox] = await Promise.all([manuscript.boundingBox(), panel.boundingBox()]);
+    return !!pageBox && !!panelBox && pageBox.x + pageBox.width <= panelBox.x + 1;
+  };
+  for (const width of [673, 840, 1440]) {
+    await page.setViewportSize({ width, height: 840 });
+    await expect.poll(() => besideManuscript(notes)).toBe(true);
+    expect(await caret()).toBe(position + 1);
+  }
+  await page.setViewportSize({ width: 430, height: 800 });
+  await expect(notes).toHaveCSS('position', 'fixed');
+  await expect(editor).toBeFocused();
+  await editor.press('Control+z');
+  await expect(editor).not.toContainText('Chapter onxe');
+  await editor.press('Control+Shift+z');
+  await expect(editor).toContainText('Chapter onxe');
+  await notesButton.click();
+  const proofing = page.locator('#omi-proofing-panel');
+  await page.locator('.mobile-action-button[aria-controls="omi-proofing-panel"]').click();
+  await page.setViewportSize({ width: 673, height: 840 });
+  await expect(proofing).toHaveCSS('position', 'sticky');
+  await expect.poll(() => besideManuscript(proofing)).toBe(true);
+  await page.setViewportSize({ width: 430, height: 800 });
+  await expect(proofing).toHaveCSS('position', 'fixed');
+});
+
+test('Android desktop retains an explicitly opened layout when folded and falls back to the reader on access changes', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockAndroidRuntime(page);
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
+    const { createImageBlock } = await import('/src/model/visualBlocks.ts');
+    const store = useStudioStore.getState();
+    const figure = document.createElement('canvas');
+    const ctx = figure.getContext('2d')!;
+    ctx.fillRect(10, 10, 160, 80);
+    const sections = Array.from({ length: 5 }, (_, i) => ({
+      id: 'study-' + i, title: 'Study ' + i,
+      blocks: [...Array.from({ length: 60 }, (_, j) => ({ id: 'para-' + i + '-' + j, type: 'paragraph' as const,
+        content: ('Scholarly paragraph ' + i + '.' + j + '. ').repeat(12) })),
+        createImageBlock({ src: figure.toDataURL(), mediaType: 'image/png', alt: 'Illustration ' + i }, 'figure-' + i)],
+    }));
+    store.loadManuscript({ ...store.manuscript, title: 'Illustrated issue',
+      documentStructure: createDocumentStructureProfile('volume', 'edited-volume'), sections });
+  });
+  const switcher = page.locator('.focus-workspace-switcher');
+  await switcher.getByRole('button').click();
+  await switcher.locator('[data-workspace-option="publication"]').click();
+  const reader = page.locator('[data-publication-reader-workspace]');
+  const edit = reader.getByRole('button', { name: 'Publication editor', exact: true });
+  await expect(edit).toBeVisible();
+  const canvas = page.locator('.publication-document-canvas');
+  await expect(canvas).toHaveCount(0);
+  await edit.focus();
+  await edit.press('Enter');
+  await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true', { timeout: 60_000 });
+  await expect(page.locator('.publication-style-ribbon')).toBeVisible();
+  const layout = page.locator('[data-integrated-publication-workspace]');
+  await layout.evaluate(el => el.setAttribute('data-retained-layout', 'yes'));
+  await page.setViewportSize({ width: 393, height: 850 });
+  await expect(layout.locator('.publication-style-editor--preview')).toBeVisible();
+  await expect(layout).toHaveAttribute('data-retained-layout', 'yes');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(layout.locator('.publication-style-ribbon')).toBeVisible();
+  await expect(layout).toHaveAttribute('data-retained-layout', 'yes');
+  await page.evaluate(async () => {
+    const { registerCollaborativeAuthoring } = await import('/src/editor/publicationEditorActivity.ts');
+    registerCollaborativeAuthoring();
+  });
+  await expect(edit).toHaveCount(0);
+  await expect(reader).toBeVisible();
 });

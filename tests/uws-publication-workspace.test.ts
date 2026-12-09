@@ -56,9 +56,9 @@ test('publication routing keeps mobile read-only and desktop editing gated', asy
   assert.doesNotMatch(reader, /PublicationStyleEditor|PublicationDocumentCanvas|checkpoint\(|loadManuscript|new Editor/);
   assert.match(reader, /<MobilePublicationPresentation/);
   const native = source('src/mobile/navigation/MobileLayout.tsx');
-  assert.match(native, /readerKey === scopeKey && !menuOpen/);
+  assert.match(native, /publicationKey === scopeKey && !menuOpen/);
   assert.match(native, /activeTabId \?\? null, manuscript.id/);
-  assert.match(native, /hidden=\{readerActive\} inert=\{readerActive \|\| undefined\}/);
+  assert.match(native, /hidden=\{publicationActive\} inert=\{publicationActive \|\| undefined\}/);
 });
 
 test('authoring and publication use the same explicit non-membership evidence', () => {

@@ -245,6 +245,8 @@ test('Android modern UI configuration patches a generated project idempotently',
     writeFileSync(join(root, 'gradle/wrapper/gradle-wrapper.properties'),
       'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.6.1-bin.zip\nnetworkTimeout=10000\nvalidateDistributionUrl=true\n');
     writeFileSync(join(root, 'build.gradle.kts'), generatedRootBuildGradle);
+    const manifest = join(app, 'src/main/AndroidManifest.xml');
+    writeFileSync(manifest, '<manifest><application><activity android:name=".MainActivity" android:configChanges="orientation|screenSize"/></application></manifest>');
     writeFileSync(activityPath, generatedActivity);
     writeFileSync(join(app, 'build.gradle.kts'), generatedBuildGradle);
     writeFileSync(join(day, 'themes.xml'), generatedTheme);
@@ -259,6 +261,7 @@ test('Android modern UI configuration patches a generated project idempotently',
     configureAndroidModernUi(root);
 
     assert.equal(readFileSync(join(root, 'gradle/wrapper/gradle-wrapper.properties'), 'utf8'), wrapperOnce);
+    assert.match(readFileSync(manifest, 'utf8'), /android:configChanges="orientation\|screenSize\|density"/);
     assert.match(wrapperOnce, /^networkTimeout=60000$/m);
     assert.match(wrapperOnce, /^retries=3$/m);
     assert.match(wrapperOnce, /^retryBackOffMs=1000$/m);

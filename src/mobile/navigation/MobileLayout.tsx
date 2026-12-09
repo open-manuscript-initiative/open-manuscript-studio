@@ -1,6 +1,6 @@
 import { translateCatalog } from '../../i18n/translate';
 import { getCatalogSurface } from '../../i18n/catalogSurface';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -37,6 +37,12 @@ import { resolveWorkflowRole, isWorkflowTaskVisible, type ExternalWorkflowContex
 import { WorkspaceSwitcher } from '../../components/WorkspaceSwitcher';
 import { PublicationReaderWorkspace } from '../../components/PublicationReaderWorkspace';
 import { publicationSurface } from '../../workspace/publicationSurface';
+import { AndroidLayoutEditingContext, useAndroidDesktopWindow } from '../platform/androidDesktopLayout';
+import { getStudioPlatform } from '../platform/platform';
+import { usePublicationWorkspaceGate } from '../../workspace/usePublicationWorkspaceGate';
+import { useCollaborativeAuthoringActive } from '../../editor/publicationEditorActivity';
+import { IntegratedPublicationWorkspace } from '../../components/IntegratedPublicationWorkspace';
+import { SharedStudySurfaceProvider } from '../../workspace/sharedStudySurfaceContext';
 import '../styles/mobile.css';
 
 interface MobileLayoutProps {
@@ -69,10 +75,22 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
     taskVisible: isWorkflowTaskVisible(role.role, 'publication-editor'), presentationDevice: true,
     collaborativeOwner: false }) === 'reader';
   const scopeKey = JSON.stringify([user?.id ?? null, activeTabId ?? null, manuscript.id]);
-  const [readerKey, setReaderKey] = useState<string | null>(null);
-  const readerActive = readerAvailable && readerKey === scopeKey && !menuOpen;
-  useEffect(() => { setReaderKey(null); }, [scopeKey]);
-  useEffect(() => { if (!readerAvailable || menuOpen) setReaderKey(null); }, [readerAvailable, menuOpen]);
+  const [publicationKey, setPublicationKey] = useState<string | null>(null);
+  const publicationActive = readerAvailable && publicationKey === scopeKey && !menuOpen;
+  useEffect(() => { setPublicationKey(null); }, [scopeKey]);
+  useEffect(() => { if (!readerAvailable || menuOpen) setPublicationKey(null); }, [readerAvailable, menuOpen]);
+  const desktopWindow = useAndroidDesktopWindow();
+  const collaborative = useCollaborativeAuthoringActive();
+  const [layoutKey, setLayoutKey] = useState<string | null>(null);
+  const layoutRequested = layoutKey === scopeKey;
+  const probeLayout = publicationActive && !collaborative && (desktopWindow || layoutRequested);
+  const layoutAvailable = usePublicationWorkspaceGate(probeLayout ? scopeKey : null, manuscript.id);
+  const layoutActive = probeLayout && layoutAvailable && layoutRequested;
+  useEffect(() => {
+    if (!probeLayout || !layoutAvailable) setLayoutKey(null);
+  }, [scopeKey, probeLayout, layoutAvailable]);
+  const identity = useMemo(() => ({ accountId: user?.id, tabId: activeTabId ?? manuscript.id, manuscriptId: manuscript.id }),
+    [user?.id, activeTabId, manuscript.id]);
   const selectedSectionId = useStudioStore((state) => state.selectedSectionId);
   const pendingChanges = useStudioStore((state) => state.pendingChangeSet);
   const notesVisible = useStudioStore((state) => state.currentStudyNotesVisible);
@@ -106,20 +124,33 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
     };
   }, [outlineOpen, proofingOpen]);
 
+  const platform = getStudioPlatform();
+  const workspace = (<>
+    <div className="mobile-authoring-surface" hidden={publicationActive} inert={publicationActive || undefined}>{children}</div>
+    {layoutActive ? (
+      <AndroidLayoutEditingContext.Provider value={desktopWindow ? 'wide' : 'compact'}>
+        <IntegratedPublicationWorkspace key={scopeKey} onExit={() => setLayoutKey(null)} />
+      </AndroidLayoutEditingContext.Provider>
+    ) : publicationActive ? (
+      <PublicationReaderWorkspace key={scopeKey}
+        onEditLayout={desktopWindow && layoutAvailable && !collaborative ? () => setLayoutKey(scopeKey) : undefined} />
+    ) : null}
+  </>);
+
   return (
-    <div className={`mobile-shell${documentTabs ? ' mobile-shell--document-tabs' : ''}`} data-publication-reader-active={String(readerActive)}>
+    <div className={`mobile-shell${documentTabs ? ' mobile-shell--document-tabs' : ''}`} data-native-platform={platform} data-publication-active={String(publicationActive)}>
       <div className="mobile-editor-tools">
       <header className="mobile-header">
         <button
           type="button"
           className="mobile-icon-button"
-          onClick={() => { setReaderKey(null); onOpenMenu(); }}
+          onClick={() => { setPublicationKey(null); onOpenMenu(); }}
           aria-label={t('studio.menu')}
         >
           <Menu size={22} aria-hidden="true" />
         </button>
 
-        <WorkspaceSwitcher active={readerActive ? 'publication' : proofingOpen ? 'proofreading' : 'manuscript'}
+        <WorkspaceSwitcher active={publicationActive ? 'publication' : proofingOpen ? 'proofreading' : 'manuscript'}
           available={readerAvailable ? ['manuscript', 'proofreading', 'publication'] : ['manuscript', 'proofreading']}
           unavailableReason={translateCatalog(locale, "/interface/uiLabels/mobileLayout.not-available-in-this-session-8427ce1")}
           onSelect={mode => {
@@ -128,10 +159,10 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
               if (!readerAvailable) return;
               closeProofing();
               if (searchOpen) toggleSearchOverlay();
-              setReaderKey(scopeKey);
+              setPublicationKey(scopeKey);
               return;
             }
-            setReaderKey(null);
+            setPublicationKey(null);
             if (mode === 'proofreading' && !useStudioStore.getState().proofingPanelOpen) toggleProofing();
             if (mode === 'manuscript') closeProofing();
           }} />
@@ -140,7 +171,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
           type="button"
           className="mobile-header-title mobile-header-home"
           onClick={() => {
-            setReaderKey(null);
+            setPublicationKey(null);
             setOutlineOpen(false);
             closeProofing();
             if (searchOpen) toggleSearchOverlay();
@@ -222,7 +253,7 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
           </div>
         </div>
       </header>
-        {formattingOpen && !readerActive ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
+        {formattingOpen && !publicationActive ? <HeaderFormattingPanel manuscriptLanguage={manuscript.locale} /> : null}
         </div>
 
       {documentTabs ? (
@@ -230,14 +261,15 @@ export function MobileLayout({ children, documentTabs, onOpenMenu, onHome, activ
       ) : null}
 
       <main className="mobile-workspace">
-        <div className="mobile-authoring-surface" hidden={readerActive} inert={readerActive || undefined}>{children}</div>
-        {readerActive ? <PublicationReaderWorkspace key={scopeKey} /> : null}
+        {platform === 'android'
+          ? <SharedStudySurfaceProvider identity={identity}>{workspace}</SharedStudySurfaceProvider>
+          : workspace}
         <Footer />
       </main>
-      {!readerActive && !menuOpen && outlineOpen && outlineHost
+      {!publicationActive && !menuOpen && outlineOpen && outlineHost
         ? createPortal(<DesktopDocumentOutline onClose={() => setOutlineOpen(false)} />, outlineHost)
         : null}
-      {!readerActive && !menuOpen && proofingOpen && outlineHost
+      {!publicationActive && !menuOpen && proofingOpen && outlineHost
         ? createPortal(<ProofingPanel onClose={closeProofing} />, outlineHost)
         : null}
     </div>

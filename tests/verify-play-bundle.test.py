@@ -12,6 +12,7 @@ import zipfile
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/verify-play-bundle.py"
 GOOD = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.openmanuscript.studio" android:versionCode="1009">
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application>
       <activity android:name="org.openmanuscript.studio.MainActivity">
         <intent-filter android:autoVerify="true">
@@ -61,6 +62,10 @@ class PlayBundleTest(unittest.TestCase):
 
     def test_verified_bundle_is_preserved(self):
         self.verify({"base": GOOD})
+
+    def test_required_touchscreen_is_rejected(self):
+        self.verify({"base": GOOD.replace('android:required="false"', 'android:required="true"')},
+                    "without a touchscreen")
 
     def test_permission_in_base_is_rejected(self):
         self.verify({"base": BAD}, "Forbidden installation permission")
