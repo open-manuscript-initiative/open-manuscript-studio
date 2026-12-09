@@ -1,3 +1,8 @@
+## 1.0.0-rc.11 — 2026-12-09
+
+- Compare institutional service plans and inspect updated editorial, translation assignment and prepress previews (#1381).
+- Edit and review ordered translation paragraphs (#1380). See the [RC11 release notes](docs/release/1.0.0-rc.11.md) for the Google Play bundle and platform versions.
+
 ## 1.0.0-rc.10 — 2026-12-09
 
 - Android now adapts the manuscript and notes or proofreading panes to the available window on phones, foldables and tablets. Eligible desktop-sized Android windows can open the publication editor from the reader.
