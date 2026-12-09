@@ -1,3 +1,8 @@
+## 1.0.0-rc.10 — 2026-12-09
+
+- Android now adapts the manuscript and notes or proofreading panes to the available window on phones, foldables and tablets. Eligible desktop-sized Android windows can open the publication editor from the reader.
+- Rebuild web and native packages from the shared RC10 version. See the [RC10 release notes](docs/release/1.0.0-rc.10.md) for platform identifiers.
+
 ## 1.0.0-rc.9 — 2026-12-08
 
 - Open full-screen print preview from the workspace switcher on web, desktop and mobile.
