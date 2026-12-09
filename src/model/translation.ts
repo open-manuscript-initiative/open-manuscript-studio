@@ -6,7 +6,19 @@ import { sha256HexSync } from './stateDigest.ts';
 
 /** Experimental Studio profile; OMI-SPEC-170 is Draft, not a frozen wire contract. */
 export const TRANSLATION_EXTENSION = 'urn:omi:studio:translation:1' as const;
-export const TRANSLATION_PROFILE = 'studio-translation-0.1' as const;
+const LEGACY_TRANSLATION_PROFILE = 'studio-translation-0.1';
+export const TRANSLATION_PROFILE = 'studio-translation-0.2' as const;
+export function isKnownTranslationProfile(profile: unknown): boolean {
+  return profile === TRANSLATION_PROFILE || profile === LEGACY_TRANSLATION_PROFILE;
+}
+export interface TranslationTargetUnit { id: string; text: string }
+interface TranslationReview {
+  reviewedAt: string;
+  reviewedByAgentId?: string;
+  // Old single-text approvals have no sequence binding.
+  binding?: { sourceRevisionId: string; contextDigest: string; targetSequenceDigest: string };
+}
+export type TranslationEdit = Partial<Pick<TranslationAlignment, 'targetText' | 'targetUnits' | 'notes' | 'equivalence' | 'status'>>;
 export type TranslationScope = { kind: 'manuscript' | 'section' | 'block'; id: string };
 export type TranslationEquivalence = 'unassessed' | 'equivalent' | 'adapted';
 export type TranslationFreshness = 'current' | 'stale' | 'missing';
@@ -23,6 +35,8 @@ export interface TranslationAlignment {
   sourceText: string;
   sourceFingerprint: string;
   targetText: string;
+  targetUnits?: TranslationTargetUnit[];
+  reviews?: TranslationReview[];
   status: 'draft' | 'reviewed';
   equivalence: TranslationEquivalence;
   notes: string;
@@ -45,7 +59,7 @@ export interface ManuscriptTranslation {
   archivedAlignments: TranslationAlignment[];
 }
 export interface TranslationModel {
-  profile: typeof TRANSLATION_PROFILE;
+  profile: typeof TRANSLATION_PROFILE | typeof LEGACY_TRANSLATION_PROFILE;
   variants: ManuscriptTranslation[];
 }
 export interface TranslationUnit {
@@ -97,7 +111,8 @@ export function getTranslationModel(manuscript: OmiManuscript): TranslationModel
 
 export function withTranslationModel(manuscript: OmiManuscript, model: TranslationModel): OmiManuscript {
   validateTranslationModel(model, manuscript.id);
-  return { ...manuscript, extensions: { ...manuscript.extensions, [TRANSLATION_EXTENSION]: model } };
+  const current = { ...model, profile: TRANSLATION_PROFILE };
+  return { ...manuscript, extensions: { ...manuscript.extensions, [TRANSLATION_EXTENSION]: current } };
 }
 
 export function createManuscriptTranslation(
@@ -152,12 +167,47 @@ export function currentUnits(manuscript: OmiManuscript, variant: ManuscriptTrans
   catch { return new Map(); }
 }
 
+/** Legacy single-text rows have a stable first paragraph without rewriting old snapshots. */
+export function translationTargetUnits(alignment: TranslationAlignment): TranslationTargetUnit[] {
+  return alignment.targetUnits ?? [{ id: alignment.id, text: alignment.targetText }];
+}
+
+function targetSequenceDigest(units: TranslationTargetUnit[]): string {
+  return fingerprint(units.map(({ id, text }) => [id, text]));
+}
+
+function reviewContextDigest(variant: ManuscriptTranslation, item: TranslationAlignment): string {
+  return fingerprint([variant.sourceManuscriptId, variant.sourceLanguage, variant.id, variant.targetLanguage,
+    item.id, item.sourceAnchor, item.sourceObjectId, item.sourceFingerprint, item.sourceText, item.equivalence]);
+}
+
+export function translationReviewMatches(variant: ManuscriptTranslation, item: TranslationAlignment): boolean {
+  if (item.status !== 'reviewed') return false;
+  const last = item.reviews?.at(-1);
+  if (!last?.binding) return !item.targetUnits && !item.reviews;
+  return last.binding.contextDigest === reviewContextDigest(variant, item)
+    && last.binding.targetSequenceDigest === targetSequenceDigest(translationTargetUnits(item));
+}
+
+export function translationReviewHistory(item: TranslationAlignment): TranslationReview[] {
+  if (item.reviews) return item.reviews;
+  return item.reviewedAt ? [{reviewedAt: item.reviewedAt, reviewedByAgentId: item.reviewedByAgentId}] : [];
+}
+
+function invalidateTranslationReview(item: TranslationAlignment) {
+  const history = translationReviewHistory(item);
+  if (history.length) item.reviews = history;
+  item.status = 'draft';
+  delete item.reviewedAt;
+  delete item.reviewedByAgentId;
+}
+
 export function translationProgress(manuscript: OmiManuscript, variant: ManuscriptTranslation) {
   const units = currentUnits(manuscript, variant);
   const stale = variant.alignments.filter((item) => translationFreshness(manuscript, variant, item, units) !== 'current').length;
   const aligned = new Set(variant.alignments.map((item) => item.sourceAnchor));
   const added = [...units.keys()].filter((anchor) => !aligned.has(anchor)).length;
-  const reviewed = variant.alignments.filter((item) => item.status === 'reviewed' && item.targetText.trim()
+  const reviewed = variant.alignments.filter((item) => translationReviewMatches(variant, item) && translationTargetUnits(item).every(unit => unit.text.trim())
     && translationFreshness(manuscript, variant, item, units) === 'current').length;
   return { total: variant.alignments.length + added, reviewed, stale, added,
     ready: variant.alignments.length > 0 && stale === 0 && added === 0 && reviewed === variant.alignments.length };
@@ -167,28 +217,52 @@ export function editTranslationAlignment(
   manuscript: OmiManuscript,
   variant: ManuscriptTranslation,
   alignmentId: string,
-  input: Partial<Pick<TranslationAlignment, 'targetText' | 'notes' | 'equivalence' | 'status'>>,
+  input: TranslationEdit,
   actorAgentId?: string,
 ): ManuscriptTranslation {
   const alignment = variant.alignments.find((item) => item.id === alignmentId);
   if (!alignment) throw new Error('Unknown translation alignment.');
   const now = new Date().toISOString();
   const edited = { ...alignment, ...input, modifiedAt: now };
-  // A target edit always needs another human review, even if a caller also supplies reviewed.
-  if (input.targetText !== undefined && input.targetText !== alignment.targetText) edited.status = 'draft';
-  if (input.equivalence !== undefined && input.equivalence !== alignment.equivalence) edited.status = 'draft';
-  if (input.status !== 'reviewed' && translationFreshness(manuscript, variant, alignment) !== 'current') edited.status = 'draft';
-  if (edited.status === 'reviewed' && (!edited.targetText.trim() || edited.equivalence === 'unassessed'
-    || translationFreshness(manuscript, variant, alignment) !== 'current')) throw new Error('Only current, nonempty, assessed translations can be reviewed.');
+  const previousUnits = translationTargetUnits(alignment);
+  if (input.targetUnits !== undefined && input.targetText !== undefined) throw new Error('Supply one target representation.');
+  if (input.targetUnits !== undefined) {
+    if (!input.targetUnits.length || input.targetUnits.length > 256) throw new Error('Invalid target paragraph count.');
+    const occupied = new Set(variant.alignments.filter(item => item.id !== alignmentId)
+      .flatMap(item => translationTargetUnits(item).map(unit => unit.id)));
+    for (const unit of input.targetUnits) {
+      if (!unit.id.trim() || occupied.has(unit.id) || typeof unit.text !== 'string') throw new Error('Invalid target paragraph.');
+      occupied.add(unit.id);
+    }
+    edited.targetUnits = input.targetUnits.map(unit => ({...unit}));
+    edited.targetText = edited.targetUnits.map(unit => unit.text).join('\n\n');
+  } else if (input.targetText !== undefined && alignment.targetUnits && input.targetText !== alignment.targetText) {
+    if (previousUnits.length !== 1) throw new Error('Edit split translations by paragraph ID.');
+    edited.targetUnits = [{ id: previousUnits[0].id, text: input.targetText }];
+  }
+  const units = translationTargetUnits(edited);
+  const targetChanged = units.length !== previousUnits.length
+    || units.some((unit, i) => unit.id !== previousUnits[i].id || unit.text !== previousUnits[i].text);
+  if (!targetChanged && !alignment.targetUnits) delete edited.targetUnits;
+  const fresh = translationFreshness(manuscript, variant, alignment) === 'current';
+  if (targetChanged || edited.equivalence !== alignment.equivalence || (input.status !== 'reviewed' && !fresh)) edited.status = 'draft';
+  if (edited.status === 'reviewed' && (units.some(unit => !unit.text.trim()) || edited.equivalence === 'unassessed' || !fresh))
+    throw new Error('Only current, nonempty, assessed translations can be reviewed.');
   if (actorAgentId && !manuscript.agents.some((agent) => agent.id === actorAgentId)) throw new Error('Unknown translator agent.');
   if (actorAgentId) edited.lastEditorAgentId = actorAgentId;
   else delete edited.lastEditorAgentId;
-  if (input.status === 'reviewed') {
+  if (edited.status === 'draft') invalidateTranslationReview(edited);
+  else if (input.status === 'reviewed') {
+    edited.targetUnits = units;
+    edited.reviews = [...translationReviewHistory(alignment), {
+      reviewedAt: now, ...(actorAgentId && { reviewedByAgentId: actorAgentId }),
+      binding: { sourceRevisionId: manuscript.headRevisionId, contextDigest: reviewContextDigest(variant, edited),
+        targetSequenceDigest: targetSequenceDigest(units) },
+    }];
+    edited.reviewedAt = now;
     if (actorAgentId) edited.reviewedByAgentId = actorAgentId;
     else delete edited.reviewedByAgentId;
-    edited.reviewedAt = now;
   }
-  if (edited.status === 'draft') { delete edited.reviewedByAgentId; delete edited.reviewedAt; }
   return { ...variant, modifiedAt: now, alignments: variant.alignments.map((item) => item.id === alignmentId ? edited : item) };
 }
 
@@ -210,7 +284,7 @@ export function synchronizeTranslation(manuscript: OmiManuscript, variant: Manus
       unit.objectId === item.sourceObjectId && unit.text === item.sourceText)) return item;
     const rebased = { ...item, sourceText: unit.text, sourceFingerprint: unit.fingerprint, sourceObjectId: unit.objectId,
       status: 'draft' as const, equivalence: 'unassessed' as const, modifiedAt: now };
-    delete rebased.reviewedAt; delete rebased.reviewedByAgentId;
+    invalidateTranslationReview(rebased);
     return rebased;
   });
   for (const unit of units.values()) alignments.push({
@@ -231,7 +305,7 @@ export function archiveMissingTranslation(manuscript: OmiManuscript, variant: Ma
 
 /** Strictly validate the profile we own; unknown future profiles stay opaque. */
 export function validateTranslationModel(value: unknown, manuscriptId: string): void {
-  if (!record(value) || value.profile !== TRANSLATION_PROFILE || !Array.isArray(value.variants)) throw new Error('Unsupported or invalid Studio translation profile.');
+  if (!record(value) || !isKnownTranslationProfile(value.profile) || !Array.isArray(value.variants)) throw new Error('Unsupported or invalid Studio translation profile.');
   const ids = new Set<string>();
   function unique(value: unknown): void {
     if (typeof value !== 'string' || !value.trim() || ids.has(value)) throw new Error('Duplicate or empty translation identifier.');
@@ -248,6 +322,7 @@ export function validateTranslationModel(value: unknown, manuscriptId: string): 
       || requireLanguage(variant.sourceLanguage) !== variant.sourceLanguage || requireLanguage(variant.targetLanguage) !== variant.targetLanguage
       || variant.sourceLanguage === variant.targetLanguage) throw new Error('Translation languages must be distinct canonical BCP 47 tags.');
     const anchors = new Set<string>();
+    const activeTargetIds = new Set<string>();
     for (const [index, item] of [...variant.alignments, ...variant.archivedAlignments].entries()) {
       const active = index < variant.alignments.length;
       if (!record(item)) throw new Error('Invalid translation alignment.');
@@ -266,9 +341,36 @@ export function validateTranslationModel(value: unknown, manuscriptId: string): 
         || (item.reviewedByAgentId !== undefined && typeof item.reviewedByAgentId !== 'string')
         || (item.reviewedAt !== undefined && !validTime(item.reviewedAt))
         || (item.status === 'reviewed' && (!item.targetText.trim() || item.equivalence === 'unassessed'))) throw new Error('Invalid translation alignment fields.');
+      const targetIds = active ? activeTargetIds : new Set<string>();
+      if (item.targetUnits === undefined) {
+        if (targetIds.has(item.id as string)) throw new Error('Duplicate target paragraph ID.');
+        targetIds.add(item.id as string);
+      } else {
+        if (!Array.isArray(item.targetUnits) || !item.targetUnits.length || item.targetUnits.length > 256)
+          throw new Error('Invalid target paragraph count.');
+        for (const unit of item.targetUnits) {
+          if (!record(unit) || typeof unit.id !== 'string' || !unit.id.trim() || targetIds.has(unit.id) || typeof unit.text !== 'string')
+            throw new Error('Invalid target paragraph.');
+          targetIds.add(unit.id);
+        }
+        if (item.targetUnits.map(unit => unit.text).join('\n\n') !== item.targetText) throw new Error('Inconsistent target text projection.');
+      }
+      if (item.reviews !== undefined && (!Array.isArray(item.reviews) || !item.reviews.every(validReview))) {
+        throw new Error('Invalid translation review evidence.');
+      }
       if (active) anchors.add(item.sourceAnchor);
     }
   }
+}
+
+function validReview(value: unknown): boolean {
+  if (!record(value) || !validTime(value.reviewedAt) ||
+    (value.reviewedByAgentId !== undefined && typeof value.reviewedByAgentId !== 'string')) return false;
+  const binding = value.binding;
+  if (binding === undefined) return true;
+  const digest = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  return record(binding) && typeof binding.sourceRevisionId === 'string' && !!binding.sourceRevisionId
+    && digest(binding.contextDigest) && digest(binding.targetSequenceDigest);
 }
 
 function requireLanguage(value: string): string {

@@ -1,4 +1,4 @@
-import { getTranslationModel, translationProgress, type ManuscriptTranslation } from '../model/translation';
+import { getTranslationModel, translationProgress, translationTargetUnits, type ManuscriptTranslation } from '../model/translation';
 import type { OmiManuscript } from '../types/omi';
 import { buildStructuredTranslationPlan } from '../integrations/structuredExternalContent';
 import { isPublicPublicationNote } from '../model/publicationAnnotations';
@@ -33,7 +33,8 @@ export function renderTranslationHtml(manuscript: OmiManuscript, variantId: stri
   // Follow the live source order, including reorders since the translation was created.
   const rows = units.map((unit) => {
     const item = byAnchor.get(unit.id)!;
-    const target = `<div lang="${escape(variant.targetLanguage)}" dir="auto">${escape(item.targetText)}</div>`;
+    const paragraphs = translationTargetUnits(item).map(unit => `<p>${escape(unit.text)}</p>`).join('');
+    const target = `<div lang="${escape(variant.targetLanguage)}" dir="auto">${paragraphs}</div>`;
     return `<section class="alignment" data-source-anchor="${escape(item.sourceAnchor)}">${mode === 'parallel' ? `<div lang="${escape(variant.sourceLanguage)}" dir="auto">${escape(item.sourceText)}</div>` : ''}${target}</section>`;
   }).join('\n');
   return `<!doctype html>

@@ -8,7 +8,7 @@ import { collectCitationAnchors } from '../model/citationClusters';
 import { normalizeManuscriptLanguageTag } from '../model/manuscriptLanguage';
 import { isValidLinearRevisionHistory } from '../model/versioning';
 import { inspectRevisionHistoryIntegrity } from '../model/revisionIntegrity';
-import { getTranslationModel, TRANSLATION_EXTENSION, TRANSLATION_PROFILE, translationProgress } from '../model/translation';
+import { getTranslationModel, TRANSLATION_EXTENSION, isKnownTranslationProfile, translationProgress } from '../model/translation';
 import { resolvePublicationProfile, validateManuscriptForPublication } from '../model/publicationProfile';
 import { sha256HexSync } from '../model/stateDigest';
 import { toPortableOmiManuscript } from './omiPortableFormat';
@@ -175,7 +175,7 @@ function translations(source: OmiManuscript): ValidationCheckOutput {
   const value = source.extensions?.[TRANSLATION_EXTENSION];
   const path = `/extensions/${pointer(TRANSLATION_EXTENSION)}`;
   if (value === undefined) return { findings: [] };
-  if (value && typeof value === 'object' && 'profile' in value && value.profile !== TRANSLATION_PROFILE) {
+  if (value && typeof value === 'object' && 'profile' in value && !isKnownTranslationProfile(value.profile)) {
     return { skipped: true, findings: [{ code: 'unknown-translation-profile', severity: 'warning', path }] };
   }
   let model;
