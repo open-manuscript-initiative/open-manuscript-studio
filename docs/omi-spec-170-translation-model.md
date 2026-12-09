@@ -1,14 +1,10 @@
 # OMI-SPEC-170: Studio translation implementation profile
 
-Profile: **studio-translation-0.1**, extension namespace: **urn:omi:studio:translation:1**.
-Status: **experimental implementation proposal**, 2026-10-30.
-
-The upstream specification registry currently reserves OMI-SPEC-170 (Translation Model).
-There is no published normative 170 document or version to claim conformance against.
-This document defines Studio's executable profile and its limitations. It does not
-change the canonical OMI-SPEC-320@0.3.0 schema or declare an invented 170 version in
-`omi.specifications`. Adoption by a future canonical 170 model will require an explicit
-profile migration, with a separate interoperability review.
+Profile **studio-translation-0.2** stores translations under **urn:omi:studio:translation:1**.
+The Studio editor implements ordered target paragraphs and group review bindings from
+[OMI-SPEC-170 Draft 0.3.0](https://github.com/open-manuscript-initiative/omi/pull/367).
+Its portable manuscript extension includes the Studio source anchors, provenance and
+revision history. The upstream 0.2 translation snapshot has a separate wire format.
 
 ## Author workflow
 
@@ -25,6 +21,21 @@ text and equivalence edits invalidate that decision. A machine result is always 
 Account-linked scholarly agents are recorded for origin, editing and review when the
 account has a matching agent ID in the manuscript. Unlinked accounts stay unattributed;
 the implementation does not invent a scholarly identity from an account name.
+
+Place the caret in a target paragraph and choose **Add paragraph** to split it.
+The first part keeps its ID. The second receives a new one. **Move up** changes the
+order. An empty paragraph can be deleted. Save the changes before requesting review.
+Both HTML proofs render the saved targets as separate paragraphs in their stored order.
+
+A review binds the whole ordered group to its source and language variant.
+Editing, splitting or reordering targets requires another review. **History** retains
+the timestamps and available reviewer identities. Editing the shared source affects
+each translation that uses it. A change to one target language affects only that variant.
+
+Studio reads 0.1 files without updating them on open. The next translation command writes
+the 0.2 profile. A legacy single-text alignment uses its own ID for the first paragraph.
+Its recorded approval remains available as legacy evidence when superseded. Only an
+explicit new review creates a group binding.
 
 Source editing remains unrestricted. Source changes never rewrite target text. The panel
 calculates freshness from the current source, rather than persisting an easily outdated
@@ -77,7 +88,7 @@ and PO audits require all translation-workflow entries in every primary locale.
 | Variant | Unique `id`, `sourceManuscriptId`, `sourceRevisionId`, canonical `sourceLanguage` and `targetLanguage`, `scope`, creation/modification timestamps |
 | Scope | `kind`: `manuscript`, `section`, or `block`; source object `id` |
 | Collections | Active `alignments[]`, retained `archivedAlignments[]` |
-| Alignment | Unique `id`, `sourceAnchor`, `sourceObjectId`, `sourceText`, `sourceFingerprint`, editable `targetText`, `notes` |
+| Alignment | Unique `id`, `sourceAnchor`, `sourceObjectId`, `sourceText`, `sourceFingerprint`, ordered `targetUnits[]` with stable ID and text, a `targetText` projection joined by two line feeds, `notes` |
 | Workflow | `status`: `draft` or `reviewed`; `equivalence`: `unassessed`, `equivalent`, or `adapted` |
 | Provenance | Immutable generation `origin` with `method`: `human` or `machine`, timestamp, optional agent; machine origins require a provider name |
 | Editing/review | Modification time, optional `lastEditorAgentId`, `reviewedByAgentId` and `reviewedAt` |
@@ -142,7 +153,7 @@ The source remains fully editable. This is partial coverage of scholarly-object 
 the completion indicator applies to supported text units in the selected scope.
 
 Open work for canonical 170: independent language-manuscript identity and version graphs;
-many-to-many/split/merge alignments; text-range anchors independent of editor JSON paths;
+many-to-many and merged-source alignments; text-range anchors independent of editor JSON paths;
 cross-document synchronization; mixed source languages; complete structured target editing;
 translation-aware DOCX/PDF/JATS publication and actual parallel publication editions;
 assignment/permission enforcement through a normative collaboration profile. No automatic

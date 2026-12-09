@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { addManuscriptTranslation, archiveTranslationAlignment, removeManuscriptTranslation, saveTranslationAlignment, synchronizeManuscriptTranslation } from '../app/translationActions';
 import { translateCatalog, useTranslation } from '../i18n';
 import { getManuscriptLanguageOptions } from '../model/manuscriptLanguage';
-import { currentUnits, getTranslationModel, translationFreshness, translationProgress, type ManuscriptTranslation, type TranslationAlignment, type TranslationEquivalence } from '../model/translation';
+import { currentUnits, getTranslationModel, translationFreshness, translationProgress, translationTargetUnits, translationReviewHistory, translationReviewMatches, type TranslationEdit, type ManuscriptTranslation, type TranslationAlignment, type TranslationEquivalence } from '../model/translation';
 import { saveExportText } from '../services/exportFileDelivery';
 import { isPublicTranslationProofReady, renderTranslationHtml } from '../services/translationExport';
 import { DeepLTranslationWorkspace } from './DeepLTranslationWorkspace';
@@ -91,28 +91,65 @@ export function TranslationPanel({ active = true }: { active?: boolean }) {
 
 function AlignmentEditor({ variant, alignment, freshness, onSave, onArchive, copy }: {
   variant: ManuscriptTranslation; alignment: TranslationAlignment; freshness: string;
-  onSave: (input: Partial<Pick<TranslationAlignment, 'targetText' | 'notes' | 'equivalence' | 'status'>>) => void;
+  onSave: (input: TranslationEdit) => void;
   onArchive: () => void;
   copy: (key: string) => string;
 }) {
-  const [text, setText] = useState(alignment.targetText);
+  const { locale } = useTranslation();
+  const [paragraphs, setParagraphs] = useState(() => translationTargetUnits(alignment));
+  const fields = useRef(new Map<string, HTMLTextAreaElement>());
+  const initial = translationTargetUnits(alignment);
+  const targetChanged = initial.length !== paragraphs.length
+    || paragraphs.some((part, i) => part.id !== initial[i].id || part.text !== initial[i].text);
+  const history = translationReviewHistory(alignment);
+  const reviewed = freshness === 'current' && translationReviewMatches(variant, alignment);
+
+  function split(index: number) {
+    const part = paragraphs[index];
+    const cursor = fields.current.get(part.id)?.selectionStart ?? part.text.length;
+    const id = crypto.randomUUID();
+    setParagraphs([...paragraphs.slice(0, index), {...part, text: part.text.slice(0, cursor)},
+      { id, text: part.text.slice(cursor) }, ...paragraphs.slice(index + 1)]);
+    requestAnimationFrame(() => fields.current.get(id)?.focus());
+  }
   const [notes, setNotes] = useState(alignment.notes);
   const [equivalence, setEquivalence] = useState(alignment.equivalence);
-  const dirty = text !== alignment.targetText || notes !== alignment.notes || equivalence !== alignment.equivalence;
-  const canReview = !dirty && !!text.trim() && equivalence !== 'unassessed' && freshness === 'current';
+  const dirty = targetChanged || notes !== alignment.notes || equivalence !== alignment.equivalence;
+  const canReview = !dirty && paragraphs.every(part => part.text.trim()) && equivalence !== 'unassessed' && freshness === 'current';
   return <article className="omi-translation-alignment">
-    <p><strong>{copy(alignment.status)}</strong> · <span>{copy(freshness)}</span> · <span>{copy(alignment.origin.method)}</span>{alignment.origin.provider ? ` · ${alignment.origin.provider}` : ''}</p>
+    <p><strong>{copy(reviewed ? 'reviewed' : 'draft')}</strong> · <span>{copy(freshness)}</span> · <span>{copy(alignment.origin.method)}</span>{alignment.origin.provider ? ` · ${alignment.origin.provider}` : ''}</p>
     <div className="omi-translation-columns">
       <div><strong>{copy('sourceText')}</strong><p lang={variant.sourceLanguage} dir="auto">{alignment.sourceText}</p></div>
-      <label>{copy('targetText')}<textarea aria-label={copy('targetText')} lang={variant.targetLanguage} dir="auto" value={text} onChange={(event) => setText(event.target.value)} /></label>
+      <div className="omi-translation-paragraphs">{paragraphs.map((part, index) => {
+        const label = paragraphs.length === 1 ? copy('targetText') : `${copy('targetText')} ${index + 1}`;
+        return <div key={part.id}>
+          <label>{label}<textarea aria-label={label} lang={variant.targetLanguage} dir="auto" value={part.text}
+            ref={element => { if (element) fields.current.set(part.id, element); else fields.current.delete(part.id); }}
+            onChange={event => setParagraphs(paragraphs.map(unit => unit.id === part.id ? {...unit, text: event.target.value} : unit))} /></label>
+          <div className="omi-translation-controls">
+            <button type="button" disabled={paragraphs.length >= 256} onClick={() => split(index)}>{translateCatalog(locale, '/editor/addParagraph')}</button>
+            {index > 0 && <button type="button" onClick={() => setParagraphs([
+              ...paragraphs.slice(0, index - 1), part, paragraphs[index - 1], ...paragraphs.slice(index + 1),
+            ])}>{translateCatalog(locale, '/interface/workspaceLayoutControlsCopy/up')}</button>}
+            {paragraphs.length > 1 && part.text === '' && <button type="button" onClick={() => setParagraphs(paragraphs.filter(unit => unit.id !== part.id))}>{translateCatalog(locale, '/common/delete')}</button>}
+          </div>
+        </div>;
+      })}</div>
     </div>
+    {history.length > 0 && <details>
+      <summary>{translateCatalog(locale, '/studio/navigation/history')} ({history.length})</summary>
+      <ol>{history.map((review, i) => <li key={i}>
+        <time dateTime={review.reviewedAt}>{new Date(review.reviewedAt).toLocaleString(locale)}</time>
+        {review.reviewedByAgentId && ` · ${review.reviewedByAgentId}`}
+      </li>)}</ol>
+    </details>}
     <label>{copy('notes')}<textarea aria-label={copy('notes')} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
     <label>{copy('equivalence')}<select aria-label={copy('equivalence')} value={equivalence} onChange={(event) => setEquivalence(event.target.value as TranslationEquivalence)}>
       {(['unassessed', 'equivalent', 'adapted'] as const).map((value) => <option key={value} value={value}>{copy(value)}</option>)}
     </select></label>
     <div className="omi-translation-controls">
-      <button type="button" className="studio-menu-secondary-action" disabled={!dirty} onClick={() => onSave({ targetText: text, notes, equivalence })}>{copy('save')}</button>
-      <button type="button" className="studio-menu-secondary-action" disabled={!canReview || alignment.status === 'reviewed'} onClick={() => onSave({ status: 'reviewed' })}>{copy('markReviewed')}</button>
+      <button type="button" className="studio-menu-secondary-action" disabled={!dirty} onClick={() => onSave({ ...(targetChanged && { targetUnits: paragraphs }), notes, equivalence })}>{copy('save')}</button>
+      <button type="button" className="studio-menu-secondary-action" disabled={!canReview || reviewed} onClick={() => onSave({ status: 'reviewed' })}>{copy('markReviewed')}</button>
       {freshness === 'missing' ? <button type="button" className="studio-menu-secondary-action" onClick={onArchive}>{copy('archive')}</button> : null}
     </div>
   </article>;

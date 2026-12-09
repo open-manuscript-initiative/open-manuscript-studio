@@ -238,3 +238,76 @@ test('source rebase invalidates a reviewed record whose text and fingerprint evi
   assert.equal(fixed.reviewedAt, undefined);
   assert.equal(JSON.stringify(inconsistent), before);
 });
+
+test('split target IDs, order and proof paragraphs survive a portable reopen', () => {
+  const m = source();
+  let v = reviewed(m);
+  const alignment = v.alignments.find(a => a.sourceObjectId === 'block:one')!;
+  const parts = [{id: 'en-1', text: 'The letter arrived.'}, {id: 'en-2', text: 'The editor replied.'}];
+  v = editTranslationAlignment(m, v, alignment.id, {targetUnits: parts});
+  v = editTranslationAlignment(m, v, alignment.id, {status: 'reviewed'});
+  const reopened = parseOmiJson(JSON.stringify(toPortableOmiManuscript(attach(m, v))));
+  const item = getTranslationModel(reopened).variants[0]!.alignments.find(a => a.id === alignment.id)!;
+  assert.deepEqual(item.targetUnits, parts);
+  assert.equal(item.sourceAnchor, alignment.sourceAnchor);
+  assert.equal(item.reviews!.at(-1)!.binding!.targetSequenceDigest,
+    'eab59bad3d51012fce5743d1cc926c7d87f0490e4f81c362751c8fada8bb358d');
+  for (const mode of ['parallel', 'target'] as const) {
+    assert.match(renderTranslationHtml(reopened, v.id, mode), /<p>The letter arrived\.<\/p><p>The editor replied\.<\/p>/);
+  }
+  assert.throws(() => editTranslationAlignment(m, v, item.id, {targetText: 'Flattened'}));
+  assert.throws(() => editTranslationAlignment(m, v, item.id, {targetUnits: [parts[0], parts[0]]}));
+  const reordered = editTranslationAlignment(m, v, item.id, {targetUnits: [...parts].reverse()});
+  assert.equal(translationProgress(m, reordered).ready, false);
+});
+
+test('second-paragraph edit preserves the group approval and affects only its own language', () => {
+  const m = source();
+  let en = reviewed(m);
+  let de = createManuscriptTranslation(m, scope(m), 'de');
+  for (const a of de.alignments) {
+    de = editTranslationAlignment(m, de, a.id, {targetText: 'Deutsche Übersetzung', equivalence: 'equivalent'});
+    de = editTranslationAlignment(m, de, a.id, {status: 'reviewed'});
+  }
+  const i = en.alignments.findIndex(a => a.sourceObjectId === 'block:one');
+  const id = en.alignments[i].id;
+  const units = [{id: 'one', text: 'First.'}, {id: 'two', text: 'Second.'}];
+  en = editTranslationAlignment(m, en, id, {targetUnits: units});
+  en = editTranslationAlignment(m, en, id, {status: 'reviewed'});
+  const approvals = structuredClone(en.alignments[i].reviews);
+  en = editTranslationAlignment(m, en, id, {targetUnits: [units[0], {...units[1], text: 'Second, edited.'}]});
+  assert.deepEqual(en.alignments[i].reviews, approvals);
+  assert.equal(translationProgress(m, en).ready, false);
+  assert.equal(translationProgress(m, de).ready, true);
+  en = editTranslationAlignment(m, en, id, {status: 'reviewed'});
+  assert.equal(translationProgress(m, en).ready, true);
+  assert.equal(en.alignments[i].reviews!.length, approvals!.length + 1);
+  m.sections[0].blocks[0].content = 'Módosított közös forrás.';
+  for (const variant of [en, de]) {
+    const progress = translationProgress(m, variant);
+    assert.equal(progress.stale, 1);
+    assert.equal(progress.reviewed, progress.total - 1);
+    assert.equal(progress.ready, false);
+  }
+});
+
+test('a legacy single-text approval survives reopening and remains in history after splitting', () => {
+  const m = source();
+  const old = reviewed(m);
+  for (const a of old.alignments) { delete a.targetUnits; delete a.reviews; }
+  m.extensions = {[TRANSLATION_EXTENSION]: {profile: 'studio-translation-0.1', variants: [old]}};
+  const reopened = parseOmiJson(JSON.stringify(toPortableOmiManuscript(m)));
+  const model = getTranslationModel(reopened);
+  assert.equal(model.profile, 'studio-translation-0.1');
+  assert.equal(translationProgress(reopened, model.variants[0]).ready, true);
+  const a = old.alignments[0];
+  const next = editTranslationAlignment(reopened, old, a.id, {
+    targetUnits: [{id: a.id, text: 'First'}, {id: 'new-paragraph', text: 'Second'}],
+  });
+  assert.equal(next.alignments[0].status, 'draft');
+  assert.equal(next.alignments[0].reviews![0].reviewedAt, a.reviewedAt);
+  assert.equal(next.alignments[0].reviews![0].binding, undefined);
+  const saved = withTranslationModel(reopened, {...model, variants: [next]});
+  assert.equal(getTranslationModel(saved).profile, TRANSLATION_PROFILE);
+  assert.equal(getTranslationModel(reopened).profile, 'studio-translation-0.1');
+});
