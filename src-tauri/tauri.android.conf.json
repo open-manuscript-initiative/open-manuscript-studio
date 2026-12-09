@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OMI Studio",
-  "version": "1.0.0-rc.10",
+  "version": "1.0.0-rc.11",
   "bundle": {
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 4500
+      "versionCode": 5000
     },
     "fileAssociations": [
       {
