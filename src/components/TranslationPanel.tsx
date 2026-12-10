@@ -3,7 +3,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { addManuscriptTranslation, archiveTranslationAlignment, removeManuscriptTranslation, saveTranslationAlignment, synchronizeManuscriptTranslation } from '../app/translationActions';
 import { translateCatalog, useTranslation } from '../i18n';
 import { getManuscriptLanguageOptions } from '../model/manuscriptLanguage';
-import { currentUnits, getTranslationModel, translationFreshness, translationProgress, translationTargetUnits, translationReviewHistory, translationReviewMatches, type TranslationEdit, type ManuscriptTranslation, type TranslationAlignment, type TranslationEquivalence } from '../model/translation';
+import { currentUnits, getTranslationModel, translationFreshness, translationProgress, translationTargetUnits, translationReviewHistory, translationReviewMatches, type TranslationModel, type TranslationEdit, type ManuscriptTranslation, type TranslationAlignment, type TranslationEquivalence } from '../model/translation';
 import { saveExportText } from '../services/exportFileDelivery';
 import { isPublicTranslationProofReady, renderTranslationHtml } from '../services/translationExport';
 import { DeepLTranslationWorkspace } from './DeepLTranslationWorkspace';
@@ -79,7 +79,7 @@ export function TranslationPanel({ active = true }: { active?: boolean }) {
       </div>
       <p>{copy('syncHint')}</p>
       <p>{copy('archived')}: {variant.archivedAlignments.length}</p>
-      {variant.alignments.slice(currentPage * 20, (currentPage + 1) * 20).map((alignment) => <AlignmentEditor key={`${variant.id}:${alignment.id}:${alignment.modifiedAt}`} variant={variant} alignment={alignment} freshness={translationFreshness(manuscript, variant, alignment, units)} onSave={(input) => run(() => saveTranslationAlignment(variant.id, alignment.id, input))} onArchive={() => run(() => archiveTranslationAlignment(variant.id, alignment.id))} copy={copy} />)}
+      {variant.alignments.slice(currentPage * 20, (currentPage + 1) * 20).map((alignment) => <AlignmentEditor key={`${variant.id}:${alignment.id}:${alignment.modifiedAt}`} variant={variant} alignment={alignment} profile={result.model?.profile} freshness={translationFreshness(manuscript, variant, alignment, units)} onSave={(input) => run(() => saveTranslationAlignment(variant.id, alignment.id, input))} onArchive={() => run(() => archiveTranslationAlignment(variant.id, alignment.id))} copy={copy} />)}
       {totalPages > 1 ? <div className="omi-translation-controls">
         <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{copy('previous')}</button>
         <span>{currentPage + 1}/{totalPages}</span>
@@ -89,8 +89,9 @@ export function TranslationPanel({ active = true }: { active?: boolean }) {
   </section>;
 }
 
-function AlignmentEditor({ variant, alignment, freshness, onSave, onArchive, copy }: {
+function AlignmentEditor({ variant, alignment, profile, freshness, onSave, onArchive, copy }: {
   variant: ManuscriptTranslation; alignment: TranslationAlignment; freshness: string;
+  profile?: TranslationModel['profile'];
   onSave: (input: TranslationEdit) => void;
   onArchive: () => void;
   copy: (key: string) => string;
@@ -102,7 +103,7 @@ function AlignmentEditor({ variant, alignment, freshness, onSave, onArchive, cop
   const targetChanged = initial.length !== paragraphs.length
     || paragraphs.some((part, i) => part.id !== initial[i].id || part.text !== initial[i].text);
   const history = translationReviewHistory(alignment);
-  const reviewed = freshness === 'current' && translationReviewMatches(variant, alignment);
+  const reviewed = freshness === 'current' && translationReviewMatches(variant, alignment, profile);
 
   function split(index: number) {
     const part = paragraphs[index];

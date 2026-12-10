@@ -111,7 +111,21 @@ export function getTranslationModel(manuscript: OmiManuscript): TranslationModel
 
 export function withTranslationModel(manuscript: OmiManuscript, model: TranslationModel): OmiManuscript {
   validateTranslationModel(model, manuscript.id);
-  const current = { ...model, profile: TRANSLATION_PROFILE };
+  const current = {
+    ...model,
+    profile: TRANSLATION_PROFILE,
+    variants: model.variants.map(variant => ({
+      ...variant,
+      alignments: variant.alignments.map(item => {
+        // A single-text approval is historical under the ordered-target profile.
+        // Keep it in the ledger without inferring approval of a target group.
+        if (item.status !== 'reviewed' || item.reviews?.at(-1)?.binding) return item;
+        const draft = { ...item };
+        invalidateTranslationReview(draft);
+        return draft;
+      }),
+    })),
+  };
   return { ...manuscript, extensions: { ...manuscript.extensions, [TRANSLATION_EXTENSION]: current } };
 }
 
@@ -181,10 +195,10 @@ function reviewContextDigest(variant: ManuscriptTranslation, item: TranslationAl
     item.id, item.sourceAnchor, item.sourceObjectId, item.sourceFingerprint, item.sourceText, item.equivalence]);
 }
 
-export function translationReviewMatches(variant: ManuscriptTranslation, item: TranslationAlignment): boolean {
+export function translationReviewMatches(variant: ManuscriptTranslation, item: TranslationAlignment, profile?: TranslationModel['profile']): boolean {
   if (item.status !== 'reviewed') return false;
   const last = item.reviews?.at(-1);
-  if (!last?.binding) return !item.targetUnits && !item.reviews;
+  if (!last?.binding) return profile === LEGACY_TRANSLATION_PROFILE && !item.targetUnits && !item.reviews;
   return last.binding.contextDigest === reviewContextDigest(variant, item)
     && last.binding.targetSequenceDigest === targetSequenceDigest(translationTargetUnits(item));
 }
@@ -207,7 +221,8 @@ export function translationProgress(manuscript: OmiManuscript, variant: Manuscri
   const stale = variant.alignments.filter((item) => translationFreshness(manuscript, variant, item, units) !== 'current').length;
   const aligned = new Set(variant.alignments.map((item) => item.sourceAnchor));
   const added = [...units.keys()].filter((anchor) => !aligned.has(anchor)).length;
-  const reviewed = variant.alignments.filter((item) => translationReviewMatches(variant, item) && translationTargetUnits(item).every(unit => unit.text.trim())
+  const profile = (manuscript.extensions?.[TRANSLATION_EXTENSION] as TranslationModel | undefined)?.profile;
+  const reviewed = variant.alignments.filter((item) => translationReviewMatches(variant, item, profile) && translationTargetUnits(item).every(unit => unit.text.trim())
     && translationFreshness(manuscript, variant, item, units) === 'current').length;
   return { total: variant.alignments.length + added, reviewed, stale, added,
     ready: variant.alignments.length > 0 && stale === 0 && added === 0 && reviewed === variant.alignments.length };

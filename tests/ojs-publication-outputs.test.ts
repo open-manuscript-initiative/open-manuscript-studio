@@ -351,6 +351,7 @@ test('local content or style changes stop transfer; a mid-batch change preserves
   assert.equal(calls, 1);
   assert.equal(result.receipts.length, 1);
   assert.equal(result.failed?.format, 'pdf-print');
+  assert.equal(result.failed?.outcome, 'not-sent');
   changed = false;
   calls = 0;
   layout.style.page.width = 180;
@@ -393,17 +394,21 @@ test('lost response or mismatched receipt stops the batch without replay or losi
   assert.equal(calls, 2);
   assert.equal(partial.receipts.length, 1);
   assert.equal(partial.failed?.format, 'pdf-print');
-  calls = 0;
-  const mismatch = await transferOjsPublicationOutputs({
-    ...base,
-    send: async (request) => {
-      calls++;
-      return { receipt: { ...receipt(request), sha256: '0'.repeat(64) } };
-    },
-  });
-  assert.equal(calls, 1);
-  assert.equal(mismatch.receipts.length, 0);
-  assert.ok(mismatch.failed);
+  assert.equal(partial.failed?.outcome, 'unconfirmed');
+  for (const invalid of [{ sha256: '0'.repeat(64) }, { submissionFileId: 0 }, { artifactFileName: 'other.html' },
+    { mediaType: 'application/pdf' }, { issueId: 55 }, { unchanged: undefined }]) {
+    calls = 0;
+    const mismatch = await transferOjsPublicationOutputs({
+      ...base,
+      send: async (request) => {
+        calls++;
+        return { receipt: { ...receipt(request), ...invalid } as PublicationArtifactReceipt };
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(mismatch.receipts.length, 0);
+    assert.equal(mismatch.failed?.outcome, 'unconfirmed');
+  }
 });
 
 test('styled PDF retains registered SVG figures while HTML reports its existing raster-only limit', async () => {

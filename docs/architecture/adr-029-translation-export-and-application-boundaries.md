@@ -12,6 +12,13 @@ These proofs are public text exports, not anonymous review projections or peer-r
 
 ## Application ownership
 
+**2026-12-10 — ordered targets.** The current local writer is `studio-translation-0.2`
+under the same namespace. Keep 0.1 reads non-mutating and record the next translation
+write and migration in the same history event. Unbound old approvals remain history in
+0.2; only explicit review grants readiness for the current ordered group. The separate
+SPEC-170 Draft 0.3.0 snapshot review profile does not make Studio's Tiptap locators a
+portable anchor contract or give a translation review publication authority.
+
 `createTranslationCommands(TranslationSessionPort)` owns create/edit/synchronize/archive/remove and pending-change/checkpoint orchestration. The synchronous update port must atomically apply a transform; failed transforms commit nothing. `src/app/translationActions.ts` is a compatibility/composition adapter for Zustand, account→agent lookup and the existing checkpoint engine. No alternative store or revision engine is introduced. Tests exercise both the plain session port and the actual existing store, save/reopen and revision reversion.
 
 The existing `urn:omi:studio:translation:1`, `studio-translation-0.1` and `translation.model.set` remain experimental implementation contracts. JSON-path anchors are editor-adapter locators, not frozen OMI-SPEC-110 anchors or ContentCodec completion. Keep source fingerprints and shifted-path stale detection. Before a stable translation contract, define and test a versioned editor-independent mapping with explicit conversion; never silently reinterpret saved paths. Unknown future profiles remain opaque and noneditable in this workspace. No schema/container version bump or DB migration is required by this repair.
