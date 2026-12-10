@@ -12,7 +12,7 @@ export class RemoteError extends Error {
 export function nativeClient(baseUrl: string, apiKey?: string): RemoteRequest {
   return async (method, path, body) => {
     if (
-      !/^(omi-integration(?:\/(?:submission-options|publication-artifact|metadata|chapter-page-range|issue-page-range|issue-pdf|workflow-status\?submissionId=\d+))?|submissions(?:\/\d+(?:\/(?:files(?:\/\d+)?|submit|publications\/\d+(?:\/contributors(?:\/\d+)?)?))?)?)$/.test(
+      !/^(omi-integration(?:\/(?:submission-options|publication-artifact|metadata|chapter-page-range|issue-page-range|issue-pdf|issue-html|workflow-status\?submissionId=\d+))?|submissions(?:\/\d+(?:\/(?:files(?:\/\d+)?|submit|publications\/\d+(?:\/contributors(?:\/\d+)?)?))?)?)$/.test(
         path,
       )
     ) {
@@ -25,7 +25,7 @@ export function nativeClient(baseUrl: string, apiKey?: string): RemoteRequest {
     const headers = new Headers({ Accept: 'application/json' });
     if (apiKey) headers.set('Authorization', `Bearer ${apiKey}`);
     const timeoutMs =
-      ['omi-integration/publication-artifact', 'omi-integration/issue-pdf'].includes(path) ? 120000 : 30000;
+      ['omi-integration/publication-artifact', 'omi-integration/issue-pdf', 'omi-integration/issue-html'].includes(path) ? 120000 : 30000;
     const init: RequestInit = {
       method,
       headers,

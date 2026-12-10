@@ -15,7 +15,7 @@ import {
   inspectEditorialWorkflow,
   reconcileEditorialMetadata,
   reconcileOjsIssuePages,
-  transferIssuePdf,
+  transferIssueGalley,
   reconcileOmpChapterPages,
   reconcileOmpVolumeMetadata,
   inspectOmpEditorialWorkflow,
@@ -117,7 +117,9 @@ editorialConnectorRouter.post(
   handler((user, id, body) => inspectOmpEditorialWorkflow(user, id, workflowInspectionRequest.parse(body).submissionId)),
 );
 
-editorialConnectorRouter.post(
-  `${prefix}/issue-pdf`, versionedEditorialBoundary(''), requireSession,
-  handler((user, id, body) => transferIssuePdf(user, id, issuePdfRequest.parse(body))),
-);
+for (const format of ['pdf', 'html'] as const) {
+  editorialConnectorRouter.post(
+    `${prefix}/issue-${format}`, versionedEditorialBoundary(''), requireSession,
+    handler((user, id, body) => transferIssueGalley(user, id, issuePdfRequest.parse(body), format)),
+  );
+}

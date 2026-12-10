@@ -201,13 +201,13 @@ export async function inspectOmpEditorialWorkflow(userId: string, connectionId: 
   return parsed.data;
 }
 
-export async function transferIssuePdf(userId: string, connectionId: string, input: IssuePdfRequest) {
+export async function transferIssueGalley(userId: string, connectionId: string, input: IssuePdfRequest, format: 'pdf' | 'html') {
   const client = await connection(userId, connectionId);
-  if (client.provider !== 'ojs') throw new RemoteError(409, 'Issue PDFs require an OJS connection.');
-  const raw = await client.remote('POST', 'omi-integration/issue-pdf', input);
+  if (client.provider !== 'ojs') throw new RemoteError(409, 'Issue galleys require an OJS connection.');
+  const raw = await client.remote('POST', `omi-integration/issue-${format}`, input);
   try {
-    return verifyIssuePdfResponse(input, raw);
+    return verifyIssuePdfResponse(input, raw, format);
   } catch {
-    throw new RemoteError(502, 'OJS returned an incompatible issue PDF response. Inspect the issue before retrying.');
+    throw new RemoteError(502, 'OJS returned an incompatible issue galley response. Inspect the issue before retrying.');
   }
 }

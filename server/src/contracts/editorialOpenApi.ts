@@ -1,4 +1,4 @@
-import { issuePdfRequest, issuePdfResponse } from './ojsIssuePdfContract.js';
+import { issueHtmlResponse, issuePdfRequest, issuePdfResponse } from './ojsIssuePdfContract.js';
 import { z } from 'zod';
 import { ompMetadataRequest, ompMetadataResponse } from './ompMetadataContract.js';
 import { ompWorkflowInspectionResponse } from './ompWorkflowContract.js';
@@ -165,6 +165,10 @@ export function editorialOpenApi() {
         parameters: [parameter('connectionId')],
         post: operation('transferIssuePdf', 'OjsIssuePdfResponse', 'OjsIssuePdfRequest'),
       },
+      [`${connector}/issue-html`]: {
+        parameters: [parameter('connectionId')],
+        post: operation('transferIssueHtml', 'OjsIssueHtmlResponse', 'OjsIssuePdfRequest'),
+      },
       [`${connector}/issue-page-range`]: {
         parameters: [parameter('connectionId')],
         post: {
@@ -182,6 +186,7 @@ export function editorialOpenApi() {
         Object.entries({
           OjsIssuePdfRequest: issuePdfRequest,
           OjsIssuePdfResponse: issuePdfResponse,
+          OjsIssueHtmlResponse: issueHtmlResponse,
           ProductionCommand: productionCommandSchema,
           ProductionResponse: productionResponseSchema,
           ProductionTasks: productionTasksSchema,

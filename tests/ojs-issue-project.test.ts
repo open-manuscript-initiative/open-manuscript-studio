@@ -421,3 +421,54 @@ test('the common OJS template and a journal copy render the linked issue across 
   assert.equal(refreshOjsPublicationMatter({ ...manuscript, title: 'Edited title' }, changed).title, 'Edited title');
   assert.equal(publicationShortcodeValues(refreshed, 'en')['issue-title'], 'Special issue');
 });
+
+test('whole issue and per-article HTML expose independently readable text at their original destinations', async () => {
+  const { prepareFullIssueHtml } = await import('../src/app/ojsIssuePdfReturn.ts');
+  const { verifyIssuePdfResponse } = await import('../server/src/contracts/ojsIssuePdfContract.ts');
+  const { listOjsIssueTransferTargets } = await import('../src/model/ojsIssueTransferTargets.ts');
+  const { prepareIssueStudyPublication } = await import('../src/services/issueStudyPublication.ts');
+  const { clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
+  const { extractManuscriptState, createInitialVersioningEnvelope } = await import('../src/model/versioning.ts');
+  const state = extractManuscriptState(createJournalIssueFromOjsHandoff(fixture(), 'hu'));
+  const { createPublicationMatterFrame } = await import('../src/model/publicationMatterFrames.ts');
+  const matter = getPublicationMatter(state)!;
+  const titlePage = matter.pages.find(page => page.kind === 'title-page')!;
+  const frame = createPublicationMatterFrame('text', 105, 50);
+  frame.content = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Szerkesztőségi próba' }] }] });
+  titlePage.enabled = true;
+  titlePage.frames = [frame];
+  state.extensions![PUBLICATION_MATTER_EXTENSION] = matter;
+  const source = { ...state, ...createInitialVersioningEnvelope(state, { summary: 'Issue with title page', timestamp: state.updatedAt, completeness: 'complete' }) };
+  const targets = listOjsIssueTransferTargets(source);
+  const layout = { style: clonePublicationStyleTemplate(), identity: clonePublicationPublisherTemplate() };
+  const full = await prepareFullIssueHtml(source, layout, targets[0]!, 'hu', async input => {
+    assert.equal(input.issueId, 41);
+    assert.equal('submissionId' in input, false);
+    const target = { ...input, protocol: 'omi-issue-html/1', published: false };
+    if (input.action === 'inspect') {
+      const result = { ...target, state: 'f'.repeat(64) };
+      assert.throws(() => verifyIssuePdfResponse(input, result, 'pdf'));
+      return verifyIssuePdfResponse(input, result, 'html');
+    }
+    const html = Buffer.from(input.artifactBase64, 'base64').toString('utf8');
+    assert.match(html, /<html lang="hu"/);
+    assert.match(html, /Első tanulmány/);
+    assert.match(html, /Szerkesztőségi próba/);
+    assert.doesNotMatch(html, /<svg\b/);
+    assert.match(html, /Imported body 7/);
+    assert.match(html, /Imported body 8/);
+    assert.equal(input.build.output.format, 'html');
+    if (process.env.PKP_HTML_FIXTURE) (await import('node:fs')).writeFileSync(process.env.PKP_HTML_FIXTURE + '/issue.html', html);
+    return verifyIssuePdfResponse(input, { ...target, issueFileId: 31, issueGalleyId: 32, buildId: input.build.id,
+      sha256: input.build.output.digest.value }, 'html');
+  });
+  assert.equal((await full.transfer()).issueGalleyId, 32);
+  for (const target of targets) {
+    const { artifacts } = await prepareIssueStudyPublication(source, target.rootSectionId, ['html']);
+    const html = artifacts[0]!.previewText!;
+    assert.match(html, /<html lang="hu"/);
+    assert.ok(html.includes('Imported body ' + target.submissionId));
+    assert.ok(!html.includes('Imported body ' + (target.submissionId === 7 ? 8 : 7)));
+    if (process.env.PKP_HTML_FIXTURE) (await import('node:fs')).writeFileSync(process.env.PKP_HTML_FIXTURE + '/article-' + target.submissionId + '.html', html);
+  }
+});

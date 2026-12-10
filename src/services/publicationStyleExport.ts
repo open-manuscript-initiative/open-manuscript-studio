@@ -1071,6 +1071,7 @@ export async function renderStyleBasedHtml(
     ? applyPublicationCorrectionsForRendering(manuscript)
     : manuscript;
   const rendered = renderPublisherHtmlArticle(renderingManuscript, { ...profile, rules: { ...profile.rules, citations: publicationNoteCitationRules(style, profile.rules.citations) }, publicationStyle: style }, {
+    cssFrameShapes: target === 'html' && context?.embedAssets,
     noteLayout: target === 'print' ? 'paged' : undefined,
   });
   const fatal = rendered.diagnostics.filter(item => item.severity === 'error' && (target !== 'print' || item.code !== 'profile-does-not-support-html'));
