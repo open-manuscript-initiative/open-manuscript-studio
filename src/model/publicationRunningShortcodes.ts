@@ -1,9 +1,11 @@
+import { publicationDoi } from './publicationDoi';
+import { importedOjsIssueFields } from './ojsIssuePublication';
 import type { OmiManuscriptState } from '../types/omi';
 import { toRoman } from './sectionNumbering';
 import { collectPublicationContributors } from './publicationRendering';
 import { getDocumentStructureProfile } from './documentProfile';
 import { partitionManuscriptStudies } from './sectionStructure';
-import { getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata } from './issueStudyCitationMetadata';
+import { OJS_ARTICLE_METADATA, getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata } from './issueStudyCitationMetadata';
 
 export const RUNNING_STUDY_FIELDS = ['article-doi', 'article-title', 'short-article-title', 'article-authors'] as const;
 export type RunningStudyField = typeof RUNNING_STUDY_FIELDS[number];
@@ -23,6 +25,7 @@ export const RUNNING_HEADER_TOKENS = {
   'number': 'issue',
   'year': 'year',
   'roman-volume': 'romanVolume',
+  'issue-doi': 'issue-doi',
 } as const;
 export type RunningHeaderToken = keyof typeof RUNNING_HEADER_TOKENS;
 export function normalizeRunningShortcodes(text: string): string {
@@ -68,10 +71,18 @@ export function createRunningStudyFields(state: OmiManuscriptState) {
     }
     return { bySection: values, rootBySection, fallback: emptyRunningStudyValues() };
   }
-  const citation = getIssueStudyCitationMetadata(state);
-  const doi = citation?.articleDoi ?? (structure.kind === 'study' ? state.titleMatter?.doi ?? '' : '');
-  return { bySection: values, rootBySection, fallback: make(state.id, state.title, doi, authorNames(state.id)) };
+  return { bySection: values, rootBySection, fallback: make(state.id, state.title, documentArticleDoi(state) ?? '', authorNames(state.id)) };
 }
+
+export function documentArticleDoi(state: OmiManuscriptState): string | undefined {
+  const citation = getIssueStudyCitationMetadata(state);
+  if (citation) return publicationDoi(citation.articleDoi);
+  const imported = state.extensions?.[OJS_ARTICLE_METADATA];
+  if (imported && typeof imported === 'object' && 'doi' in imported) return publicationDoi(imported.doi);
+  if (getDocumentStructureProfile(state).kind === 'study') return publicationDoi(state.titleMatter?.doi);
+  return undefined;
+}
+
 export function runningStudyStringName(key: RunningStudyField) { return 'omi_running_' + key.replaceAll('-', '_'); }
 
 export const RUNNING_TITLES_EXTENSION = 'urn:omi:studio:running-titles';
@@ -96,4 +107,8 @@ export function withRunningTitle(state: OmiManuscriptState, id: string, value: s
 
 export function runningRomanVolume(volume: string): string {
   return /^\d{1,4}$/.test(volume) && Number(volume) >= 1 && Number(volume) <= 3999 ? toRoman(Number(volume)) : volume;
+}
+
+export function runningIssueDoi(state: Pick<OmiManuscriptState, 'extensions'>): string {
+  return publicationDoi(importedOjsIssueFields(state)?.doi ?? getIssueStudyCitationMetadata(state)?.issueDoi) ?? '';
 }

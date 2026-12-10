@@ -26,7 +26,7 @@ export function hiddenRunningBoxes(showHeader: boolean, showFooter: boolean): st
 
 /** Named pages and page-group selectors are consumed by the Vivliostyle PDF engine. */
 export function buildPublicationPageStylesCss(style: PublicationStyle, sections: readonly OmiSection[], title: string,
-  identity: PublicationPublisherIdentity, year: string, bodyPageOffset = 0, studyFields?: ReturnType<typeof createRunningStudyFields>): string {
+  identity: PublicationPublisherIdentity, year: string, bodyPageOffset = 0, studyFields?: ReturnType<typeof createRunningStudyFields>, issueDoi = ''): string {
   if (!style.pageStyles) return '';
   const result: string[] = ['.omi-scholarly-article{page:omi_body}'];
   const seen = new Set<string>();
@@ -34,7 +34,7 @@ export function buildPublicationPageStylesCss(style: PublicationStyle, sections:
   const visit = (items: readonly OmiSection[]) => { for (const item of items) { if (seen.has(item.id)) continue; seen.add(item.id); all.push(item); visit(item.children ?? []); } };
   visit(sections);
   const sectionNames = new Map(style.pageStyles.sections.map((rule, index) => [rule.sectionId, `omi_section_${index}`]));
-  const baseValues = { ...studyFields?.fallback, articleTitle: title, 'short-article-title': studyFields?.fallback['short-article-title'] ?? short(title), journalTitle: identity.journalTitle || style.name,
+  const baseValues = { ...studyFields?.fallback, 'issue-doi': issueDoi, articleTitle: title, 'short-article-title': studyFields?.fallback['short-article-title'] ?? short(title), journalTitle: identity.journalTitle || style.name,
     volume: identity.issue.volume, romanVolume: runningRomanVolume(identity.issue.volume), issue: identity.issue.number, year: identity.issue.year || year };
   const header = (master: PublicationPageStyle, values: Record<string, string>, selector: string, dynamicSection = false) => {
     const h = master.runningHeaders;
@@ -103,7 +103,7 @@ export function buildPublicationPageStylesCss(style: PublicationStyle, sections:
   if (opening?.enabled) {
     const family = `${cssStringLiteral(style.fonts.body.family)},${cssStringLiteral(style.fonts.body.fallback)}`;
     const addOpening = (selector: string, values: Record<string, string>) => {
-      const boxes = runningPositions.map(pos => `@bottom-${pos}{content:${openingFooterLines(opening.fields[pos] ?? '', values['article-doi'])
+      const boxes = runningPositions.map(pos => `@bottom-${pos}{content:${openingFooterLines(opening.fields[pos] ?? '', values['article-doi'], values['issue-doi'])
         .map(line => content(line, values, false, false)).map(part => part === 'none' ? '""' : part).join(' "\\a " ') || 'none'} !important;font-family:${family};font-size:${opening.fontSize ?? style.runningHeaders.fontSize}pt;white-space:pre-line;text-align:${pos};vertical-align:top;padding-top:1.5mm}`).join('');
       // Opening matter takes precedence over the recurring footer of a page assignment.
       for (const side of ['left', 'right']) result.push(`@page ${selector}:${side}{${boxes}}`);
@@ -129,6 +129,7 @@ function content(template: string, values: Record<string, string>, dynamicSectio
     const match = /^\{\{([a-zA-Z][a-zA-Z0-9-]*)\}\}$/.exec(token);
     if (!match) return cssStringLiteral(token);
     const key = match[1]!;
+    if (key === 'article-doi' || key === 'issue-doi') return runningDoiContent(key);
     if (key === 'pageNumber') return 'counter(page)';
     if (dynamicStudy && RUNNING_STUDY_FIELDS.includes(key as RunningStudyField)) return `string(${runningStudyStringName(key as RunningStudyField)}, first)`;
     if (dynamicSection && key === 'sectionTitle') return 'string(omi_section_title, first)';
@@ -136,4 +137,8 @@ function content(template: string, values: Record<string, string>, dynamicSectio
     return cssStringLiteral(Object.hasOwn(values, key) ? values[key]! : '');
   });
   return fragments.join(' ') || 'none';
+}
+
+export function runningDoiContent(key: 'article-doi' | 'issue-doi'): string {
+  return 'element(omi_' + key.replace('-', '_') + ', first)';
 }

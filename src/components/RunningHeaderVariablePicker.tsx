@@ -7,15 +7,15 @@ import type { PublicationStyle } from '../services/publicationStyleExport';
 const labels = {
   hu: { size: 'Betűméret (pt)', sample: 'A Szemle mintájának beillesztése (CC BY 4.0)', opening: 'Cikk nyitóoldalának lábléce', useOpening: 'Külön lábléc a cikk első oldalán', statement: 'Ide írható a folyóirat nyílt hozzáférési nyilatkozata. A DOI a mezőlistából illeszthető be.', title: 'Futó fej- és lábléc', side: 'Oldal', even: 'Bal oldal (páros)', odd: 'Jobb oldal (páratlan)', band: 'Terület', header: 'Fejléc', footer: 'Lábléc',
     positions: ['Balra', 'Középen', 'Jobbra'], enable: 'Lábléc megjelenítése', first: 'Lábléc a nyitóoldalon is', token: 'Beszúrható mező', insert: 'Mező hozzáfűzése',
-    tokens: ['Oldalszám', 'Cikk DOI-ja', 'Cikk teljes címe', 'Cikk rövid címe', 'Cikk szerzői', 'Szakaszcím', 'Rövid szakaszcím', 'Folyóirat címe', 'Évfolyam', 'Lapszám', 'Év', 'Évfolyam római számmal'],
+    tokens: ['Oldalszám', 'Cikk DOI-ja', 'Cikk teljes címe', 'Cikk rövid címe', 'Cikk szerzői', 'Szakaszcím', 'Rövid szakaszcím', 'Folyóirat címe', 'Évfolyam', 'Lapszám', 'Év', 'Évfolyam római számmal', 'Lapszám DOI-ja'],
     article: 'Cikk', short: 'Rövid cím a fej- és lábléchez', auto: 'Automatikus rövidítés' },
   en: { size: 'Font size (pt)', sample: 'Insert Szemle example (CC BY 4.0)', opening: 'Article opening footer', useOpening: 'Use a separate footer on the first page of each article', statement: 'Enter the journal’s open access statement here. Insert the article DOI from the field list.', title: 'Running headers and footers', side: 'Page', even: 'Left page (even)', odd: 'Right page (odd)', band: 'Area', header: 'Header', footer: 'Footer',
     positions: ['Left', 'Centre', 'Right'], enable: 'Show footer', first: 'Show footer on opening page', token: 'Field', insert: 'Append field',
-    tokens: ['Page number', 'Article DOI', 'Full article title', 'Short article title', 'Article authors', 'Section title', 'Short section title', 'Journal title', 'Volume', 'Issue number', 'Year', 'Volume in Roman numerals'],
+    tokens: ['Page number', 'Article DOI', 'Full article title', 'Short article title', 'Article authors', 'Section title', 'Short section title', 'Journal title', 'Volume', 'Issue number', 'Year', 'Volume in Roman numerals', 'Issue DOI'],
     article: 'Article', short: 'Short title for headers and footers', auto: 'Automatic shortening' },
   de: { size: 'Schriftgröße (pt)', sample: 'Szemle-Beispiel einfügen (CC BY 4.0)', opening: 'Fußzeile der Artikelanfangsseite', useOpening: 'Eigene Fußzeile auf der ersten Seite jedes Artikels', statement: 'Hier kann die Open-Access-Erklärung der Zeitschrift stehen. Die Artikel-DOI lässt sich aus der Feldliste einfügen.', title: 'Kopf- und Fußzeilen', side: 'Seite', even: 'Linke Seite (gerade)', odd: 'Rechte Seite (ungerade)', band: 'Bereich', header: 'Kopfzeile', footer: 'Fußzeile',
     positions: ['Links', 'Mitte', 'Rechts'], enable: 'Fußzeile anzeigen', first: 'Fußzeile auch auf der Anfangsseite', token: 'Feld', insert: 'Feld anhängen',
-    tokens: ['Seitenzahl', 'Artikel-DOI', 'Vollständiger Artikeltitel', 'Kurzer Artikeltitel', 'Autoren', 'Abschnittstitel', 'Kurzer Abschnittstitel', 'Zeitschrift', 'Band', 'Ausgabe', 'Jahr', 'Band in römischen Zahlen'],
+    tokens: ['Seitenzahl', 'Artikel-DOI', 'Vollständiger Artikeltitel', 'Kurzer Artikeltitel', 'Autoren', 'Abschnittstitel', 'Kurzer Abschnittstitel', 'Zeitschrift', 'Band', 'Ausgabe', 'Jahr', 'Band in römischen Zahlen', 'DOI der Ausgabe'],
     article: 'Artikel', short: 'Kurztitel für Kopf- und Fußzeilen', auto: 'Automatisch kürzen' },
 };
 

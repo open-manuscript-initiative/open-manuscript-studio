@@ -38,6 +38,9 @@ export function validateRunningSlots(fields: unknown): void {
 }
 
 /** A DOI label on its own line is optional when an article has no DOI. */
-export function openingFooterLines(template: string, doi?: string): string[] {
-  return template.split(/\r?\n/).filter(line => doi || !/^\s*DOI\s*:\s*\[omi:article-doi\]\s*$/i.test(line));
+export function openingFooterLines(template: string, doi?: string, issueDoi?: string): string[] {
+  return template.split(/\r?\n/).filter(line => {
+    const field = /^\s*DOI\s*:\s*\[omi:(article-doi|issue-doi)\]\s*$/i.exec(line)?.[1]?.toLowerCase();
+    return field === 'article-doi' ? !!doi : field === 'issue-doi' ? !!issueDoi : true;
+  });
 }

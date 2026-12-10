@@ -23,8 +23,8 @@ export type PdfContentMode = 'editorial' | 'publication';
  * presentation layer and applies a neutral manuscript stylesheet while keeping
  * the semantic article structure, notes, references and scholarly objects.
  *
- * PDF interaction mode is independent from content mode: print output removes
- * active hyperlinks, while interactive output retains them.
+ * Print and interactive publication output both retain DOI resolver links.
+ * Other hyperlinks are retained in interactive mode.
  */
 export function buildPdfPrintDocument(
   manuscript: OmiManuscript,
@@ -401,7 +401,8 @@ function stripEmbeddedProfileStyle(html: string): string {
 }
 
 function stripPdfHyperlinks(html: string): string {
-  return html.replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, '$1');
+  return html.replace(/(<a\b[^>]*>)([\s\S]*?)<\/a>/gi, (whole, tag: string, label: string) =>
+    /\shref="https:\/\/doi\.org\/10\.\d{4,9}\/[^">\s]+"/i.test(tag) ? whole : label);
 }
 
 function annotatePdfBody(

@@ -2912,3 +2912,5 @@
 .publication-document-running-header[data-single-left] span:first-child { max-width: 100%; }
 .publication-document-running-header[data-single-left] span:empty { display: none; }
 .publication-document-running-footer[data-opening] span { white-space: pre-line; overflow-wrap: anywhere; }
+
+.publication-document-running-header a { pointer-events: auto; color: inherit; }

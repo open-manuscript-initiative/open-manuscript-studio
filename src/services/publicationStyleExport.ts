@@ -1,12 +1,13 @@
+import { publicationDoiUrl } from '../model/publicationDoi';
 import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { importedOjsIssueFields } from '../model/ojsIssuePublication';
 import { validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
-import { createRunningStudyFields, runningRomanVolume, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
+import { runningIssueDoi, createRunningStudyFields, runningRomanVolume, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { normalizePublicationTableStyles, type PublicationTableStyles } from '../model/tableAppearancePresets';
 import { publicationFirstPageNumber } from '../model/publicationSpreads';
 import { inlinePublicationArtifactImages } from './publicationHtmlArtifact';
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
-import { buildPublicationPageStylesCss, hiddenRunningBoxes, runningMarginBoxes } from './publicationPageStyleCss';
+import { runningDoiContent, buildPublicationPageStylesCss, hiddenRunningBoxes, runningMarginBoxes } from './publicationPageStyleCss';
 import publisherJson from '../document/publicationStyles/egyhaztorteneti-szemle.publisher.json' with { type: 'json' };
 import templateJson from '../document/publicationStyles/egyhaztorteneti-szemle.json' with { type: 'json' };
 import {
@@ -969,10 +970,25 @@ export function withPrintRunningHeader(
   const headerCss = (['even', 'odd'] as const).map(side =>
     `@page:${side === 'even' ? 'left' : 'right'} {${runningMarginBoxes(style.runningHeaders, side, family, text => runningHeaderCssContent(text, values))}}`
   ).join('\n') + (firstPageRule ? `\n@page:first {${firstPageRule}}` : '');
-  return html.replace(
-    '</head>',
-    `  <style data-omi-print-running-headers>${headerCss}\n${buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, publicationFallbackYear(manuscript), bodyPageOffset, studyFields)}</style>\n</head>`,
-  );
+  const issueDoi = runningIssueDoi(manuscript);
+  const css = headerCss + '\n' + buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, publicationFallbackYear(manuscript), bodyPageOffset, studyFields, issueDoi);
+  const marker = (key: 'article-doi' | 'issue-doi', value = '') => {
+    const name = 'omi_' + key.replace('-', '_');
+    const href = publicationDoiUrl(value);
+    return href ? `<a class="omi-running-doi" style="position:running(${name})" href="${escapeHtml(href)}">${escapeHtml(value)}</a>`
+      : `<span class="omi-running-doi" style="position:running(${name})"></span>`;
+  };
+  let start = css.includes(runningDoiContent('issue-doi')) ? marker('issue-doi', issueDoi) : '';
+  if (css.includes(runningDoiContent('article-doi'))) {
+    if (studyFields?.rootBySection.size) {
+      const byRoot = new Map([...new Set(studyFields.rootBySection.values())].map(id =>
+        [escapeHtml(id).replaceAll("'", '&#39;'), marker('article-doi', studyFields.bySection.get(id)?.['article-doi'])]));
+      html = html.replace(/<section\b[^>]*\sdata-omi-section-id="([^"]*)"[^>]*>/g, (tag, id: string) => tag + (byRoot.get(id) ?? ''));
+    } else start += marker('article-doi', studyFields?.fallback['article-doi']);
+  }
+  if (start) html = html.replace(/<article class="omi-scholarly-article"[^>]*>/, tag => tag + start);
+  return html.replace('</head>', () => `  <style data-omi-print-running-headers>${css}
+.omi-running-doi { color:inherit; text-decoration:none; }</style>\n</head>`);
 }
 
 export function withPublisherIdentity(
@@ -1254,10 +1270,11 @@ function runningHeaderCssContent(
   values: Record<string, string>,
 ): string {
   const pageMarker = '\u0000omi-page-number\u0000';
+  const doiMarkers: Record<string, string> = { 'article-doi': '\u0000omi-article-doi\u0000', 'issue-doi': '\u0000omi-issue-doi\u0000' };
   const rendered = normalizeRunningShortcodes(template)
     .replace(
       /\{\{([a-zA-Z][a-zA-Z0-9-]*)\}\}/g,
-      (_match, key: string) => key === 'pageNumber' ? pageMarker : values[key] ?? '',
+      (_match, key: string) => key === 'pageNumber' ? pageMarker : Object.hasOwn(doiMarkers, key) ? doiMarkers[key] : values[key] ?? '',
     )
     .replace(/\s*\/\s*(?=\()/g, ' ')
     .replace(/\(\s*\)/g, '')
@@ -1265,13 +1282,12 @@ function runningHeaderCssContent(
     .trim();
   if (!rendered) return 'none';
 
-  const parts = rendered.split(pageMarker);
-  const content: string[] = [];
-  parts.forEach((part, index) => {
-    if (part) content.push(cssContentString(part));
-    if (index < parts.length - 1) content.push('counter(page)');
-  });
-  return content.join(' ') || 'none';
+  return rendered.split(new RegExp('(' + [pageMarker, ...Object.values(doiMarkers)].join('|') + ')')).filter(Boolean).map(part => {
+    if (part === pageMarker) return 'counter(page)';
+    if (part === doiMarkers['article-doi']) return runningDoiContent('article-doi');
+    if (part === doiMarkers['issue-doi']) return runningDoiContent('issue-doi');
+    return cssContentString(part);
+  }).join(' ');
 }
 
 function cssContentString(value: string): string {

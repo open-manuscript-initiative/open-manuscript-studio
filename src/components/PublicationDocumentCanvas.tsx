@@ -1,9 +1,10 @@
+import { publicationDoiUrl } from '../model/publicationDoi';
 import { openingFooterLines, runningPositions } from '../model/runningPageFields';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
 import { getDocumentStructureProfile } from '../model/documentProfile';
-import { runningRomanVolume, createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
+import { runningIssueDoi, runningRomanVolume, createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { SharedStudyProjectionSlot } from './SharedStudyProjectionSlot';
@@ -25,6 +26,7 @@ import type { JSONContent } from '@tiptap/core';
 import { createTextProjectionCache, editorMemoryPool } from '../model/derivedMemoryCache';
 import { FileCode2, FileText } from 'lucide-react';
 import {
+  Fragment,
   memo,
   useEffect,
   useCallback,
@@ -1308,6 +1310,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const headerSectionById = useMemo(() => new Map(manuscript.sections.map(section => [section.id, section])), [manuscript.sections]);
   const insertedPageByIndex = useMemo(() => new Map((pagination.insertedPages ?? []).map(item => [item.pageIndex, item.id])), [pagination.insertedPages]);
   const runningHeaderValues = {
+    'issue-doi': runningIssueDoi(manuscript),
     articleTitle: manuscript.title,
     journalTitle: publisherIdentity.journalTitle || style.name,
     volume: publisherIdentity.issue.volume, romanVolume: runningRomanVolume(publisherIdentity.issue.volume),
@@ -1656,7 +1659,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
                       data-center={fields.center ? true : undefined} data-opening={opening || undefined} data-single-left={fields.left && !fields.center && !fields.right ? true : undefined}
                       style={{ fontSize: (opening ? style.articleOpeningFooter?.fontSize ?? h.fontSize : h.fontSize) * PIXELS_PER_POINT * scale, borderBottomWidth: area === 'header' && h.rule.enabled ? h.rule.width * PIXELS_PER_POINT * scale : 0 }}>
                       {runningPositions.filter(pos => pos !== 'center' || fields.center).map(pos =>
-                        <span key={pos}>{(opening ? openingFooterLines(fields[pos] ?? '', headerValues['article-doi']) : (fields[pos] ?? '').split(/\r?\n/)).map(line => fillRunningHeaderTemplate(line, headerValues)).join('\n')}</span>)}
+                        <span key={pos}>{(opening ? openingFooterLines(fields[pos] ?? '', headerValues['article-doi'], headerValues['issue-doi']) : (fields[pos] ?? '').split(/\r?\n/)).map((line, i) => <Fragment key={i}>{i > 0 && '\n'}{renderRunningLine(line, headerValues)}</Fragment>)}</span>)}
                     </div>;
                   })}
                   {resolved.page.cropMarks ? (
@@ -1927,6 +1930,17 @@ function positive(value: number | undefined, fallback: number): number {
 
 function nonNegative(value: number | undefined, fallback: number): number {
   return Number.isFinite(value) && Number(value) >= 0 ? Number(value) : fallback;
+}
+
+function renderRunningLine(template: string, values: Record<string, string>) {
+  const tokens = normalizeRunningShortcodes(template).split(/(\{\{(?:article-doi|issue-doi)\}\})/);
+  if (tokens.length === 1) return fillRunningHeaderTemplate(template, values);
+  return tokens.map((part, i) => {
+    if (i % 2 === 0) return part.replace(/\{\{([a-zA-Z][a-zA-Z0-9-]*)\}\}/g, (_, key: string) => Object.hasOwn(values, key) ? values[key]! : '');
+    const id = values[part.slice(2, -2)] ?? '';
+    const href = publicationDoiUrl(id);
+    return href ? <a key={i} href={href} target="_blank" rel="noopener noreferrer">{id}</a> : id;
+  });
 }
 
 function fillRunningHeaderTemplate(

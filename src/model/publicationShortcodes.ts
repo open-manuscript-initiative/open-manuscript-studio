@@ -1,3 +1,4 @@
+import { publicationDoiUrl } from './publicationDoi';
 import { readOjsIssueOrigin } from './ojsIssueOrigin';
 import { readOmpVolumeOrigin } from './ompVolumeOrigin';
 import type { OmiManuscriptState } from '../types/omi';
@@ -109,7 +110,15 @@ export function resolvePublicationShortcodes(content: string, values: Record<Cod
         const selected = language ? valuesForLanguage?.(language) : values;
         const value = selected && Object.hasOwn(selected, key) ? selected[key as Code] : '';
         if (!value) { missing.add(language ? key + ':' + language : key); append(match[0]); }
-        else value.split(/\r?\n/).forEach((line, i) => { if (i) result.push({ type: 'hardBreak' }); append(line); });
+        else value.split(/\r?\n/).forEach((line, i) => {
+          if (i) result.push({ type: 'hardBreak' });
+          const identifier = key === 'doi' ? value : key === 'imprint' && selected && line === 'DOI ' + selected.doi ? selected.doi : '';
+          const href = publicationDoiUrl(identifier);
+          if (!href) { append(line); return; }
+          if (key === 'imprint') append('DOI ');
+          const marks = Array.isArray(node.marks) ? node.marks.filter(mark => mark?.type !== 'omiLink' && mark?.type !== 'link') : [];
+          result.push({ ...node, text: identifier, marks: [...marks, { type: 'omiLink', attrs: { href } }] });
+        });
         offset = index + match[0].length;
       }
       append(node.text.slice(offset));
