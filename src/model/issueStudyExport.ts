@@ -1,3 +1,4 @@
+import { getRunningTitle, withRunningTitle } from './publicationRunningShortcodes';
 import { createDocumentStructureProfile, getDocumentStructureProfile } from './documentProfile';
 import { partitionManuscriptStudies, validateSectionHierarchy } from './sectionStructure';
 import { walkManuscriptStructure } from './manuscriptTreeTraversal';
@@ -102,7 +103,8 @@ export function projectIssueStudyForExport(issue: OmiManuscript, rootSectionId: 
     extensions: chapterCitation ? { [OMP_CHAPTER_CITATION]: chapterCitation } : citationMetadata ? { [ISSUE_STUDY_CITATION]: citationMetadata } : undefined,
     tombstones: [], createdAt: issue.createdAt, updatedAt: issue.updatedAt,
   };
-  const cloned = structuredClone(state);
+  const runningTitle = getRunningTitle(issue, rootSectionId);
+  const cloned = structuredClone(runningTitle ? withRunningTitle(state, manuscriptId, runningTitle) : state);
   return ensureManuscriptRevisionStateDigests({
     ...cloned, ...createInitialVersioningEnvelope(cloned, { summary: 'Standalone study publication projection', timestamp: issue.updatedAt, completeness: 'complete' }),
   });

@@ -1,8 +1,10 @@
+import { publicationDoiUrl } from '../model/publicationDoi';
+import { openingFooterLines, runningPositions } from '../model/runningPageFields';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
 import { getDocumentStructureProfile } from '../model/documentProfile';
-import { createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
+import { runningIssueDoi, runningRomanVolume, createRunningStudyFields, normalizeRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { registerPublicationEditor } from '../editor/publicationEditorActivity';
 import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/sharedStudySurfaceContext';
 import { SharedStudyProjectionSlot } from './SharedStudyProjectionSlot';
@@ -14,7 +16,7 @@ import { assignPublicationThumbnailStyle, placePublicationEmptyPage, publication
 import { getStudyRootSectionId, partitionManuscriptStudies } from '../model/sectionStructure';
 import { stageMoveSectionToSibling } from '../app/sectionActions';
 import { arrangePublicationSheets, publicationFirstPageNumber, createPublicationVisiblePageIndex, groupPublicationItemsByKey, type PublicationSheetPosition } from '../model/publicationSpreads';
-import { createPublicationPageStyleResolver, PUBLICATION_BODY_START, publicationPageStyles, publicationSectionLayoutKey } from '../model/publicationPageStyles';
+import { withArticleOpeningPages, createPublicationPageStyleResolver, PUBLICATION_BODY_START, publicationPageStyles, publicationSectionLayoutKey } from '../model/publicationPageStyles';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { publicationPaginationCopy } from '../i18n/publicationPagination';
 import type { PublicationLayoutIssue, PublicationLayoutIssueReporter } from '../model/publicationLayoutDiagnostics';
@@ -24,6 +26,7 @@ import type { JSONContent } from '@tiptap/core';
 import { createTextProjectionCache, editorMemoryPool } from '../model/derivedMemoryCache';
 import { FileCode2, FileText } from 'lucide-react';
 import {
+  Fragment,
   memo,
   useEffect,
   useCallback,
@@ -263,10 +266,24 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   layoutSectionsRef.current = manuscript.sections;
   const sectionLayoutKey = publicationSectionLayoutKey(manuscript.sections);
   // The snapshot key identifies the hierarchy used by this prepared resolver.
-  const preparedPageStyles = useMemo(() => ({
-    ...createPublicationPageStyleResolver(style, layoutSectionsRef.current),
-    sectionLayoutKey,
-  }), [style, sectionLayoutKey]);
+  const runningStudyFields = useMemo(() => createRunningStudyFields(manuscript), [manuscript]);
+  const structure = getDocumentStructureProfile(manuscript);
+  const editedVolume = structure.kind === 'volume' && structure.volumeKind === 'edited-volume';
+  const preparedPageStyles = useMemo(() => {
+    const sections = layoutSectionsRef.current;
+    const studies = editedVolume ? partitionManuscriptStudies(sections) : [];
+    const rootBySection = new Map<string, string>();
+    const visit = (section: OmiSection, root: string) => {
+      if (rootBySection.has(section.id)) return;
+      rootBySection.set(section.id, root);
+      section.children?.forEach(child => visit(child, root));
+    };
+    for (const study of studies) study.sections.forEach(section => visit(section, study.rootSectionId));
+    return {
+      ...createPublicationPageStyleResolver(withArticleOpeningPages(style, studies.map(study => study.rootSectionId)), sections),
+      rootBySection, sectionLayoutKey,
+    };
+  }, [style, sectionLayoutKey, editedVolume]);
   const noteAnchorCacheRef = useRef(new Map<string, NoteAnchorCacheEntry>());
   const noteBodyCacheRef = useRef(new Map<string, NoteBodyCacheEntry>());
   const [stageWidth, setStageWidth] = useState(0);
@@ -343,6 +360,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
 
   const styledSheetLayout = useMemo(() => {
     const pages = [];
+    const seenStudies = new Set<string>();
     const seenHeaders = new Set<string | undefined>();
     // Keep first-match semantics even for repeated page indices.
     const insertedByIndex = groupPublicationItemsByKey(pagination.insertedPages ?? [], item => item.pageIndex);
@@ -354,11 +372,14 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       const geometry = canvasPageGeometry(resolved, scale);
       const firstSectionPage = !seenHeaders.has(resolved.headerSectionId);
       seenHeaders.add(resolved.headerSectionId);
-      pages.push({ ...geometry, resolved, sectionId, firstSectionPage });
+      const root = editedVolume ? preparedPageStyles.rootBySection.get(sectionId ?? '') : manuscriptId;
+      const articleOpening = !insertedPage && root !== undefined && !seenStudies.has(root);
+      if (articleOpening) seenStudies.add(root);
+      pages.push({ ...geometry, resolved, sectionId, firstSectionPage, articleOpening });
     }
     const arranged = arrangePublicationSheets(pages, facingPages, pageGap);
     return { ...arranged, pages: pages.map((page, index) => ({ ...page, ...arranged.pages[index]! })) };
-  }, [preparedPageStyles, pagination.pageSectionIds, pagination.insertedPages, pageCount, scale, pageGap, facingPages]);
+  }, [preparedPageStyles, pagination.pageSectionIds, pagination.insertedPages, pageCount, scale, pageGap, facingPages, editedVolume, manuscriptId]);
   const styledPages = styledSheetLayout.pages;
   const visiblePageIndex = useMemo(() => createPublicationVisiblePageIndex(styledPages), [styledPages]);
   const fitWarningCss = viewMode === 'print' ? (pagination.sectionWarnings ?? []).map((warning) =>
@@ -1285,14 +1306,14 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
     manuscript.sections,
     scale,
   );
-  const runningStudyFields = useMemo(() => createRunningStudyFields(manuscript), [manuscript]);
+
   const headerSectionById = useMemo(() => new Map(manuscript.sections.map(section => [section.id, section])), [manuscript.sections]);
   const insertedPageByIndex = useMemo(() => new Map((pagination.insertedPages ?? []).map(item => [item.pageIndex, item.id])), [pagination.insertedPages]);
   const runningHeaderValues = {
+    'issue-doi': runningIssueDoi(manuscript),
     articleTitle: manuscript.title,
-    shortArticleTitle: shorten(manuscript.title, 72),
     journalTitle: publisherIdentity.journalTitle || style.name,
-    volume: publisherIdentity.issue.volume,
+    volume: publisherIdentity.issue.volume, romanVolume: runningRomanVolume(publisherIdentity.issue.volume),
     issue: publisherIdentity.issue.number,
     year: publisherIdentity.issue.year || publicationFallbackYear(manuscript),
   };
@@ -1576,8 +1597,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
               const pageNumber = firstPageNumber + index;
               const geometry = styledPages[index]!;
               const resolved = geometry.resolved;
-              const header = pageNumber % 2 === 0 ? resolved.runningHeaders.even : resolved.runningHeaders.odd;
-              const showRunningHeader = resolved.runningHeaders.enabled && (!geometry.firstSectionPage || resolved.showFirstPage);
+              const side = pageNumber % 2 === 0 ? 'even' : 'odd';
               const headerSection = headerSectionById.get(resolved.headerSectionId ?? geometry.sectionId ?? '');
               const headerValues = { ...runningHeaderValues, ...(runningStudyFields.bySection.get(geometry.sectionId ?? '') ?? runningStudyFields.fallback), sectionTitle: headerSection?.title ?? '', shortSectionTitle: shorten(headerSection?.title ?? '', 72), pageNumber: String(pageNumber) };
 
@@ -1628,12 +1648,20 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
                   {displayOptions?.showAlignmentGuides && !presentation ? (
                     <span className="publication-document-alignment-guides" />
                   ) : null}
-                  {showRunningHeader ? (
-                    <div className="publication-document-running-header" style={{ fontSize: resolved.runningHeaders.fontSize * PIXELS_PER_POINT * scale, borderBottomWidth: resolved.runningHeaders.rule.enabled ? resolved.runningHeaders.rule.width * PIXELS_PER_POINT * scale : 0 }}>
-                      <span>{fillRunningHeaderTemplate(header.left, headerValues)}</span>
-                      <span>{fillRunningHeaderTemplate(header.right, headerValues)}</span>
-                    </div>
-                  ) : null}
+                  {(['header', 'footer'] as const).map(area => {
+                    const h = resolved.runningHeaders;
+                    const band = area === 'header' ? h : h.footer;
+                    const showFirst = area === 'header' ? resolved.showFirstPage : h.footer?.showFirstPage;
+                    const opening = area === 'footer' && geometry.articleOpening && style.articleOpeningFooter?.enabled;
+                    if (!opening && (!band?.enabled || (geometry.firstSectionPage && !showFirst))) return null;
+                    const fields = opening ? style.articleOpeningFooter!.fields : band![side];
+                    return <div key={area} className={`publication-document-running-header${area === 'footer' ? ' publication-document-running-footer' : ''}`}
+                      data-center={fields.center ? true : undefined} data-opening={opening || undefined} data-single-left={fields.left && !fields.center && !fields.right ? true : undefined}
+                      style={{ fontSize: (opening ? style.articleOpeningFooter?.fontSize ?? h.fontSize : h.fontSize) * PIXELS_PER_POINT * scale, borderBottomWidth: area === 'header' && h.rule.enabled ? h.rule.width * PIXELS_PER_POINT * scale : 0 }}>
+                      {runningPositions.filter(pos => pos !== 'center' || fields.center).map(pos =>
+                        <span key={pos}>{(opening ? openingFooterLines(fields[pos] ?? '', headerValues['article-doi'], headerValues['issue-doi']) : (fields[pos] ?? '').split(/\r?\n/)).map((line, i) => <Fragment key={i}>{i > 0 && '\n'}{renderRunningLine(line, headerValues)}</Fragment>)}</span>)}
+                    </div>;
+                  })}
                   {resolved.page.cropMarks ? (
                     <>
                       <i className="publication-document-crop-mark publication-document-crop-mark--top-left" />
@@ -1902,6 +1930,17 @@ function positive(value: number | undefined, fallback: number): number {
 
 function nonNegative(value: number | undefined, fallback: number): number {
   return Number.isFinite(value) && Number(value) >= 0 ? Number(value) : fallback;
+}
+
+function renderRunningLine(template: string, values: Record<string, string>) {
+  const tokens = normalizeRunningShortcodes(template).split(/(\{\{(?:article-doi|issue-doi)\}\})/);
+  if (tokens.length === 1) return fillRunningHeaderTemplate(template, values);
+  return tokens.map((part, i) => {
+    if (i % 2 === 0) return part.replace(/\{\{([a-zA-Z][a-zA-Z0-9-]*)\}\}/g, (_, key: string) => Object.hasOwn(values, key) ? values[key]! : '');
+    const id = values[part.slice(2, -2)] ?? '';
+    const href = publicationDoiUrl(id);
+    return href ? <a key={i} href={href} target="_blank" rel="noopener noreferrer">{id}</a> : id;
+  });
 }
 
 function fillRunningHeaderTemplate(

@@ -3,6 +3,8 @@ import type { OmiSection } from '../types/omi';
 import type { PublicationStyle } from '../services/publicationStyleExport';
 import { getParentSectionId } from './sectionStructure';
 
+import { validateRunningPageFields } from './runningPageFields';
+
 export interface PublicationPageStyle {
   id: string;
   name: string;
@@ -135,7 +137,7 @@ export function validatePublicationPageStyles(value: unknown): asserts value is 
   const header = (v: unknown) => {
     if (!record(v) || typeof v.enabled !== 'boolean' || !finite(v.fontSize, 1, 100) || v.font !== 'body'
       || !record(v.rule) || typeof v.rule.enabled !== 'boolean' || !finite(v.rule.width, 0, 20)) fail();
-    for (const fields of [v.even, v.odd]) if (!record(fields) || ![fields.left, fields.right].every((s) => typeof s === 'string' && s.length <= 1000)) fail();
+    validateRunningPageFields(v);
   };
   if (!record(value) || value.version !== 1 || !Array.isArray(value.styles) || value.styles.length > 100
     || !Array.isArray(value.sections) || value.sections.length > 5000 || !Array.isArray(value.pages) || value.pages.length > 5000) fail();
@@ -174,4 +176,18 @@ export function validatePublicationPageStyles(value: unknown): asserts value is 
       insertionIds.add(item.id as string);
     }
   }
+}
+
+/** Article-opening footers need a distinct page group per study in a collected issue. */
+export function withArticleOpeningPages(style: PublicationStyle, rootIds: Iterable<string>): PublicationStyle {
+  if (!style.articleOpeningFooter?.enabled) return style;
+  const collection = publicationPageStyles(style);
+  const rules = new Map(collection.sections.map(rule => [rule.sectionId, rule]));
+  for (const sectionId of rootIds) {
+    const rule = rules.get(sectionId);
+    if (!rule?.styleId && !rule?.runningHeaders) rules.set(sectionId, {
+      ...rule, sectionId, startNewPage: true, runningHeaders: style.runningHeaders,
+    });
+  }
+  return { ...style, pageStyles: { ...collection, sections: [...rules.values()] } };
 }

@@ -1,3 +1,5 @@
+import { canonicalIssueExtensions } from '../model/ojsIssueOrigin';
+import { withRunningTitle } from '../model/publicationRunningShortcodes';
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { refreshPublicationTables, renamePublicationTablePreset, renamePublicationTableBindings, normalizePublicationTableStyles } from '../model/tableAppearancePresets';
 import { useStudioStore } from './useStudioStore';
@@ -50,10 +52,18 @@ export function stageAppliedPublicationStyle(style: PublicationStyle,rename?:{fr
   }, 2500);
 }
 
+export function stagePublicationRunningTitle(id: string, title: string): void {
+  const store = useStudioStore.getState();
+  const state = extractManuscriptState(store.manuscript);
+  stageTemplateState(withRunningTitle(state, id, title), 'Changed article running title');
+  store.checkpoint('manual');
+}
+
 function stageTemplateState(next: OmiManuscriptState, summary: string): void {
   useStudioStore.setState((state) => {
     if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const previous = extractManuscriptState(state.manuscript);
+    if (next.extensions) next = { ...next, extensions: canonicalIssueExtensions(next.extensions) };
     const timestamp = new Date().toISOString();
     const keys = ['publicationProfile', 'embeddedPublicationProfile', 'sectionNumberingStyle', 'citationStyle', 'crossReferenceNumbering', 'sections', 'title', 'subtitle', 'motto', 'titleMatter', 'documentStructure', 'assets', 'extensions'] as const;
     const events = keys.filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(next[key])).map((key) => ({

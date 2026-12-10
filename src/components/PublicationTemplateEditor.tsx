@@ -11,7 +11,7 @@ import type { OmiManuscript } from '../types/omi';
 import { MatterNumber } from './PublicationMatterControls';
 import { PublicationMatterEditor } from './PublicationMatterEditor';
 import { PublicationMatterEditingContext, type PublicationMatterEditing } from './publicationMatterEditing';
-import { RunningHeaderVariablePicker } from './RunningHeaderVariablePicker';
+import { RunningHeaderVariablePicker, runningPageLabels } from './RunningHeaderVariablePicker';
 import type { PublicationStyle } from '../services/publicationStyleExport';
 
 export function PublicationTemplateEditor({ source, sourceName, manuscript, locale, onClose, onSaved }: {
@@ -89,15 +89,9 @@ export function PublicationTemplateEditor({ source, sourceName, manuscript, loca
         <label>{copy.association}<input value={draft.association} maxLength={256} onChange={event => edit({ association: event.target.value })} /></label>
         {(['width', 'height'] as const).map(key => <MatterNumber key={key} label={translateCatalog(locale, '/interface/printProduction/' + key)} min={20} max={1000} value={style.page[key]} disabled={busy} onCommit={value => setStyle({ page: { ...style.page, [key]: value } })} />)}
       </div>
-      <details><summary>{headers.headers}</summary>
+      <details><summary>{runningPageLabels(locale).title}</summary>
         <label><input type="checkbox" checked={style.runningHeaders.enabled} onChange={event => setStyle({ runningHeaders: { ...style.runningHeaders, enabled: event.target.checked } })} />{headers.enabled}</label>
-        <div className="publication-template-fields">{(['even', 'odd'] as const).flatMap(side => (['left', 'right'] as const).map(position => {
-          const label = { even: { left: headers.evenLeft, right: headers.evenRight }, odd: { left: headers.oddLeft, right: headers.oddRight } }[side][position];
-          return <label key={side + position}>{label}<input maxLength={512} value={style.runningHeaders[side][position]} onChange={event => setStyle({ runningHeaders: {
-            ...style.runningHeaders, [side]: { ...style.runningHeaders[side], [position]: event.target.value },
-          } })} /></label>;
-        }))}</div>
-        <RunningHeaderVariablePicker header={style.runningHeaders} onChange={runningHeaders => setStyle({ runningHeaders })} />
+        <RunningHeaderVariablePicker header={style.runningHeaders} opening={style.articleOpeningFooter} onOpeningChange={articleOpeningFooter => setStyle({ articleOpeningFooter })} onChange={runningHeaders => setStyle({ runningHeaders })} />
       </details>
       <PublicationMatterEditingContext.Provider value={editing}>
         <PublicationMatterEditor widthMm={style.page.width} heightMm={style.page.height} />

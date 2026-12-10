@@ -1,6 +1,7 @@
+import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { journalEpubLabels } from '../i18n/journalEpub';
 import { OJS_ARTICLE_METADATA, getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata, journalTitles } from '../model/issueStudyCitationMetadata';
-import { OJS_ISSUE_ORIGIN, ojsIssueSectionLabels } from '../model/ojsIssuePublication';
+import { ojsIssueSectionLabels } from '../model/ojsIssuePublication';
 import { listOjsIssueTransferTargets } from '../model/ojsIssueTransferTargets';
 import { validatePrintedIssueRanges, type PrintedPageRange } from '../model/ojsIssuePrintedPages';
 import { publicationShortcodeValues } from '../model/publicationShortcodes';
@@ -37,7 +38,7 @@ interface EpubCover { bytes: Uint8Array; mediaType: 'image/png' | 'image/jpeg' |
 
 /** Resolve only referenced, integrity-checked portable images; no remote fetch. */
 export async function buildEpubPublicationExport(manuscript: OmiManuscript, assetOwnerId = manuscript.id, reviewedRanges?: ReviewedRanges): Promise<EpubExportResult> {
-  const journalIssue = !!manuscript.extensions?.[OJS_ISSUE_ORIGIN];
+  const journalIssue = !!readOjsIssueOrigin(manuscript);
   const rendered = renderHtmlArticle(manuscript, undefined, { publicationMatter: journalIssue, inlineTitleMatter: journalIssue });
   if (!rendered.validForExport) throw new Error(rendered.diagnostics.filter(item => item.severity === 'error').map(item => item.message).join('\n'));
   const html = await inlinePublicationArtifactImages(rendered.html, manuscript, 32 * 1024 * 1024, false, assetOwnerId);
@@ -67,7 +68,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
   const timestamp = Number.isFinite(revisionDate.getTime()) ? revisionDate : new Date();
   const modified = timestamp.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const language = normalizeLanguage(context.locale);
-  const issue = !!manuscript.extensions?.[OJS_ISSUE_ORIGIN];
+  const issue = !!readOjsIssueOrigin(manuscript);
   const targets = issue ? listOjsIssueTransferTargets(manuscript) : [];
   const articles = new Map(targets.map(target => [target.rootSectionId, {
     submissionId: target.submissionId, metadata: projectIssueStudyCitationMetadata(manuscript, target.rootSectionId, language),

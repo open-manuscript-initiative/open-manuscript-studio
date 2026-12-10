@@ -356,3 +356,98 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
     assert.ok(artifact.bytes.byteLength > 500);
   });
 }
+
+if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
+  test('issue PDF resolves short article titles and opening-only DOI and open access footers', async t => {
+    const { createJournalIssueFromOjsHandoff } = await import('../src/integrations/ojs/importOjsIssue.ts');
+    const { createOjsIssueHandoffFixture } = await import('./fixtures/ojsIssueHandoff.ts');
+    const { withRunningTitle } = await import('../src/model/publicationRunningShortcodes.ts');
+    const { withPrintRunningHeader, clonePublicationStyleTemplate, clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { execFileSync } = await import('node:child_process');
+    const { applyPdfInteractionMode } = await import('../src/services/exportPdf.ts');
+    const { projectIssueStudyForExport } = await import('../src/model/issueStudyExport.ts');
+    const { renderHtmlArticle } = await import('../src/services/exportHtml.ts');
+    function annotationLinks(pdfPath: string) {
+      const table = execFileSync('pdfinfo', ['-url', pdfPath], { encoding: 'utf8' });
+      return Array.from(table.matchAll(/^\s*(\d+)[ \t]+Annotation[ \t]+(\S+)/gm),
+        ([, page, url]) => ({ page: Number(page), url }));
+    }
+    const input = createOjsIssueHandoffFixture();
+    input.issue.doi = '10.1234/issue';
+    for (const [index, section] of input.sections.entries()) {
+      const article = section.articles[0]!;
+      article.submission = { ...article.submission, publicationExternalId: article.publicationExternalId, citationMetadata: { doi: '10.1234/fig' + index } };
+    }
+    const original = createJournalIssueFromOjsHandoff(input, 'hu');
+    const roots = original.sections.filter(section => section.studyMetadata);
+    assert.equal(roots.length, 2);
+    const issue = { ...original, ...withRunningTitle(withRunningTitle(original, roots[0]!.id, 'ShortAlpha'), roots[1]!.id, 'ShortBeta') };
+    const style = clonePublicationStyleTemplate();
+    style.firstPage.showRunningHeader = false;
+    style.runningHeaders.even = { left: '[omi:page-number]', right: '[omi:journal] [omi:roman-volume]/[omi:number] ([omi:year])' };
+    style.runningHeaders.odd = { left: '[omi:short-article-title]', right: '[omi:page-number]' };
+    style.runningHeaders.footer = { enabled: true, showFirstPage: true, even: { left: '', center: 'Continued', right: '' }, odd: { left: '', center: 'Continued', right: '' } };
+    style.articleOpeningFooter = { enabled: true, fontSize: 7, fields: { left: 'DOI: [omi:article-doi]\nCopyright © [omi:year] [omi:article-authors]\nOpen access notice', right: '' } };
+    const body = roots.map((root, index) => `<section class="manuscript-section" data-omi-section-id="${root.id}"><p>Start${index}</p><p style="break-before:page">Next${index}</p><p style="break-before:page">Odd${index}</p><p style="break-before:page">End${index}</p></section>`).join('');
+    const html = withPrintRunningHeader(`<!doctype html><html><head><title>Articles</title></head><body><article class="omi-scholarly-article">${body}</article></body></html>`, issue, style, clonePublicationPublisherTemplate());
+    const dir = await mkdtemp(join(tmpdir(), 'omi-running-'));
+    try {
+      const pdf = await renderVivliostylePdf(applyPdfInteractionMode(html, 'print'));
+      const path = join(dir, 'issue.pdf'); await writeFile(path, pdf.bytes);
+      const pages = execFileSync('pdftotext', ['-layout', path, '-'], { encoding: 'utf8' }).trim().split('\f').filter(page => page.trim());
+      assert.equal(pages.length, 8, pages.join('\n'));
+      assert.deepEqual(annotationLinks(path), [
+        { page: 1, url: 'https://doi.org/10.1234/fig0' },
+        { page: 5, url: 'https://doi.org/10.1234/fig1' },
+      ]);
+      for (const index of [0, 1]) {
+        const opening = pages[index * 4]!, continuation = pages[index * 4 + 1]!, odd = pages[index * 4 + 2]!;
+        assert.ok(opening.includes('Start' + index) && !opening.includes(index ? 'ShortBeta' : 'ShortAlpha'), opening);
+        assert.ok(odd.includes('Odd' + index) && odd.includes(index ? 'ShortBeta' : 'ShortAlpha'), odd);
+        assert.match(opening, new RegExp('DOI:\\s*10\\.1234/fig' + index + '\\s*\n[^\n]*Copyright[^\n]*\n[^\n]*Open access notice'));
+        assert.ok(!opening.includes('Continued') && !opening.includes('10.1234/fig' + (1 - index)), opening);
+        assert.ok(continuation.includes('Next' + index) && continuation.includes('Continued'), continuation);
+        assert.match(continuation, new RegExp('^\\s*' + (index * 4 + 2) + '\\s+Folyóirat XXVI/4 \\(2026\\)'));
+        assert.doesNotMatch([continuation, odd, pages[index * 4 + 3]].join(' '), /10\.1234|Open access notice/);
+      }
+      const { spawnSync } = await import('node:child_process');
+      await t.test('the OJS page-range export retains only the selected article DOI', { skip: spawnSync('qpdf', ['--version']).status !== 0 }, async () => {
+        const { executeIssuePdfSlice, encodeIssuePdfSlice } = await import('../server/dist/services/issuePdfSlice.js');
+        const slice = await executeIssuePdfSlice(encodeIssuePdfSlice(pdf.bytes, 5, 8));
+        const slicedPath = join(dir, 'sliced.pdf'); await writeFile(slicedPath, slice);
+        assert.deepEqual(annotationLinks(slicedPath), [{ page: 1, url: 'https://doi.org/10.1234/fig1' }]);
+      });
+      await t.test('recurring DOI links switch at article boundaries and clear for missing metadata', async () => {
+        const second = input.sections[1]!.articles[0]!;
+        second.submission = { ...second.submission, citationMetadata: {} };
+        const revised = createJournalIssueFromOjsHandoff(input, 'hu');
+        const articles = revised.sections.filter(section => section.studyMetadata);
+        const headers = clonePublicationStyleTemplate();
+        headers.firstPage.showRunningHeader = true;
+        headers.runningHeaders.enabled = true;
+        headers.runningHeaders.odd = headers.runningHeaders.even = { left: '[omi:article-doi]', right: '[omi:issue-doi]' };
+        const sections = articles.map(s => `<section class="manuscript-section" data-omi-section-id="${s.id}" style="break-before:page"><p>Body</p></section>`).join('');
+        const html = withPrintRunningHeader(`<!doctype html><html><head><title>DOIs</title></head><body><article class="omi-scholarly-article">${sections}</article></body></html>`, revised, headers);
+        const repeated = await renderVivliostylePdf(html);
+        const path = join(dir, 'recurring.pdf'); await writeFile(path, repeated.bytes);
+        const links = annotationLinks(path);
+        assert.deepEqual(links.filter(link => link.page === 1).map(link => link.url).sort(), [
+          'https://doi.org/10.1234/fig0', 'https://doi.org/10.1234/issue',
+        ]);
+        assert.deepEqual(links.filter(link => link.page === 2).map(link => link.url), ['https://doi.org/10.1234/issue']);
+      });
+      const projected = projectIssueStudyForExport(issue, roots[1]!.id);
+      const articleWeb = renderHtmlArticle(projected).html;
+      assert.match(articleWeb, /<a href="https:\/\/doi\.org\/10\.1234\/fig1"[^>]*>10\.1234\/fig1<\/a>/);
+      const singleHtml = withPrintRunningHeader(renderHtmlArticle(projected, undefined, { noteLayout: 'paged' }).html, projected, style);
+      const single = await renderVivliostylePdf(applyPdfInteractionMode(singleHtml, 'interactive'));
+      const singlePath = join(dir, 'article.pdf'); await writeFile(singlePath, single.bytes);
+      const singleUrls = execFileSync('pdfinfo', ['-url', singlePath], { encoding: 'utf8' });
+      assert.match(singleUrls, /1\s+Annotation\s+https:\/\/doi\.org\/10\.1234\/fig1/);
+      assert.doesNotMatch(singleUrls, /fig0|10\.1234\/issue/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+}

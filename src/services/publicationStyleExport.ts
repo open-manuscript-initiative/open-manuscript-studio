@@ -1,11 +1,13 @@
-import { importedOjsIssueFields, OJS_ISSUE_ORIGIN } from '../model/ojsIssuePublication';
+import { publicationDoiUrl } from '../model/publicationDoi';
+import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
+import { importedOjsIssueFields } from '../model/ojsIssuePublication';
 import { validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
-import { createRunningStudyFields, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
+import { runningIssueDoi, createRunningStudyFields, runningRomanVolume, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { normalizePublicationTableStyles, type PublicationTableStyles } from '../model/tableAppearancePresets';
 import { publicationFirstPageNumber } from '../model/publicationSpreads';
 import { inlinePublicationArtifactImages } from './publicationHtmlArtifact';
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
-import { buildPublicationPageStylesCss } from './publicationPageStyleCss';
+import { runningDoiContent, buildPublicationPageStylesCss, hiddenRunningBoxes, runningMarginBoxes } from './publicationPageStyleCss';
 import publisherJson from '../document/publicationStyles/egyhaztorteneti-szemle.publisher.json' with { type: 'json' };
 import templateJson from '../document/publicationStyles/egyhaztorteneti-szemle.json' with { type: 'json' };
 import {
@@ -13,7 +15,7 @@ import {
   applyTextPublicationCorrections,
 } from '../model/proofing';
 import type { OmiPublicationProfile } from '../model/publicationProfile';
-import { PUBLICATION_BODY_START, type PublicationPageStyleCollection } from '../model/publicationPageStyles';
+import { PUBLICATION_BODY_START, withArticleOpeningPages, type PublicationPageStyleCollection } from '../model/publicationPageStyles';
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
 import type {
   OmiBlock,
@@ -34,8 +36,12 @@ import {
   type ResolvedPublicationParagraphStyle,
 } from '../model/publicationParagraphStyles';
 
+import { runningTemplates, type ArticleOpeningFooter, type RunningPageFields } from '../model/runningPageFields';
+
 type PublicationStyleTemplate = typeof templateJson;
-export type PublicationStyle = Omit<PublicationStyleTemplate, 'paragraphStyles' | 'page'> & {
+export type PublicationStyle = Omit<PublicationStyleTemplate, 'paragraphStyles' | 'page' | 'runningHeaders'> & {
+  runningHeaders: PublicationStyleTemplate['runningHeaders'] & RunningPageFields;
+  articleOpeningFooter?: ArticleOpeningFooter;
   page: PublicationStyleTemplate['page'] & { facingPages?: boolean };
   paragraphStyles: PublicationParagraphStyleCollection;
   noteCitationStyles?: { first?: OmiCitationStyleId; subsequent?: OmiCitationStyleId };
@@ -931,7 +937,7 @@ export function publicationIssueIdentity(manuscript: Pick<OmiManuscript, 'extens
 }
 
 export function publicationFallbackYear(manuscript: Pick<OmiManuscript, 'extensions' | 'updatedAt'>): string {
-  return manuscript.extensions?.[OJS_ISSUE_ORIGIN] ? '' : manuscript.updatedAt.slice(0, 4);
+  return readOjsIssueOrigin(manuscript) ? '' : manuscript.updatedAt.slice(0, 4);
 }
 
 export function withPrintRunningHeader(
@@ -940,49 +946,49 @@ export function withPrintRunningHeader(
   style: PublicationStyle,
   identity: PublicationPublisherIdentity = loadPublicationPublisherIdentity(),
 ): string {
-  if (!style.runningHeaders.enabled && !style.pageStyles) return html;
+  if (!style.runningHeaders.enabled && !style.runningHeaders.footer?.enabled && !style.pageStyles && !style.articleOpeningFooter?.enabled) return html;
   identity = publicationIssueIdentity(manuscript, identity);
   const studyFields = manuscript.id && manuscript.locale && manuscript.sections && manuscript.agents && manuscript.contributions ? createRunningStudyFields(manuscript as OmiManuscript) : undefined;
-  const dynamicStudy = !!studyFields && studyFields.bySection.size > 0 && [style.runningHeaders, ...(style.pageStyles?.styles.map(item => item.runningHeaders) ?? []), ...(style.pageStyles?.sections.flatMap(item => item.runningHeaders ? [item.runningHeaders] : []) ?? [])].some(header => [header.even.left, header.even.right, header.odd.left, header.odd.right].some(containsStudyRunningShortcodes));
-  const dynamicSection = style.runningHeaders.enabled && [style.runningHeaders.even.left, style.runningHeaders.even.right, style.runningHeaders.odd.left, style.runningHeaders.odd.right].some(containsSectionRunningShortcodes);
+  style = withArticleOpeningPages(style, new Set(studyFields?.rootBySection.values()));
+  const templates = runningTemplates(style.runningHeaders);
+  const dynamicStudy = !!studyFields?.bySection.size && templates.some(containsStudyRunningShortcodes);
+  const dynamicSection = templates.some(containsSectionRunningShortcodes);
   const effectiveStyle = (dynamicStudy || dynamicSection) && !style.pageStyles ? { ...style, pageStyles: { version: 1 as const, styles: [], sections: [], pages: [] } } : style;
   const values = {
     ...studyFields?.fallback,
     articleTitle: manuscript.title,
-    shortArticleTitle: shortenText(manuscript.title, 72),
+    'short-article-title': studyFields?.fallback['short-article-title'] ?? shortenText(manuscript.title, 72),
     journalTitle: identity.journalTitle || style.name,
-    volume: identity.issue.volume,
+    volume: identity.issue.volume, romanVolume: runningRomanVolume(identity.issue.volume),
     issue: identity.issue.number,
     year: identity.issue.year || publicationFallbackYear(manuscript),
   };
   const family = cssFontFamily(style.fonts.body.family, style.fonts.body.fallback);
-  const rule = style.runningHeaders.rule.enabled
-    ? `border-bottom: ${style.runningHeaders.rule.width}pt solid currentColor;`
-    : '';
-  const declarations = `font-family: ${family}; font-size: ${style.runningHeaders.fontSize}pt; vertical-align: bottom; padding-bottom: 1.5mm; ${rule}`;
-  const firstPageRule = style.firstPage.showRunningHeader
-    ? ''
-    : `
-@page:first {
-  @top-left { content: none; }
-  @top-right { content: none; }
-}`;
+  const firstPageRule = hiddenRunningBoxes(style.firstPage.showRunningHeader, style.runningHeaders.footer?.showFirstPage ?? true);
   const beforeBody = html.split('<article class="omi-scholarly-article"')[0] ?? '';
   const bodyPageOffset = (beforeBody.match(/<section class="omi-publication-matter-page"/g) ?? []).length;
-  const headerCss = `
-@page:left {
-  @top-left { content: ${style.runningHeaders.enabled ? runningHeaderCssContent(style.runningHeaders.even.left, values) : 'none'}; ${declarations} }
-  @top-right { content: ${style.runningHeaders.enabled ? runningHeaderCssContent(style.runningHeaders.even.right, values) : 'none'}; text-align: right; ${declarations} }
-}
-@page:right {
-  @top-left { content: ${style.runningHeaders.enabled ? runningHeaderCssContent(style.runningHeaders.odd.left, values) : 'none'}; ${declarations} }
-  @top-right { content: ${style.runningHeaders.enabled ? runningHeaderCssContent(style.runningHeaders.odd.right, values) : 'none'}; text-align: right; ${declarations} }
-}${firstPageRule}
-`;
-  return html.replace(
-    '</head>',
-    `  <style data-omi-print-running-headers>${headerCss}\n${buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, publicationFallbackYear(manuscript), bodyPageOffset, studyFields)}</style>\n</head>`,
-  );
+  const headerCss = (['even', 'odd'] as const).map(side =>
+    `@page:${side === 'even' ? 'left' : 'right'} {${runningMarginBoxes(style.runningHeaders, side, family, text => runningHeaderCssContent(text, values))}}`
+  ).join('\n') + (firstPageRule ? `\n@page:first {${firstPageRule}}` : '');
+  const issueDoi = runningIssueDoi(manuscript);
+  const css = headerCss + '\n' + buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, publicationFallbackYear(manuscript), bodyPageOffset, studyFields, issueDoi);
+  const marker = (key: 'article-doi' | 'issue-doi', value = '') => {
+    const name = 'omi_' + key.replace('-', '_');
+    const href = publicationDoiUrl(value);
+    return href ? `<a class="omi-running-doi" style="position:running(${name})" href="${escapeHtml(href)}">${escapeHtml(value)}</a>`
+      : `<span class="omi-running-doi" style="position:running(${name})"></span>`;
+  };
+  let start = css.includes(runningDoiContent('issue-doi')) ? marker('issue-doi', issueDoi) : '';
+  if (css.includes(runningDoiContent('article-doi'))) {
+    if (studyFields?.rootBySection.size) {
+      const byRoot = new Map([...new Set(studyFields.rootBySection.values())].map(id =>
+        [escapeHtml(id).replaceAll("'", '&#39;'), marker('article-doi', studyFields.bySection.get(id)?.['article-doi'])]));
+      html = html.replace(/<section\b[^>]*\sdata-omi-section-id="([^"]*)"[^>]*>/g, (tag, id: string) => tag + (byRoot.get(id) ?? ''));
+    } else start += marker('article-doi', studyFields?.fallback['article-doi']);
+  }
+  if (start) html = html.replace(/<article class="omi-scholarly-article"[^>]*>/, tag => tag + start);
+  return html.replace('</head>', () => `  <style data-omi-print-running-headers>${css}
+.omi-running-doi { color:inherit; text-decoration:none; }</style>\n</head>`);
 }
 
 export function withPublisherIdentity(
@@ -1264,10 +1270,11 @@ function runningHeaderCssContent(
   values: Record<string, string>,
 ): string {
   const pageMarker = '\u0000omi-page-number\u0000';
+  const doiMarkers: Record<string, string> = { 'article-doi': '\u0000omi-article-doi\u0000', 'issue-doi': '\u0000omi-issue-doi\u0000' };
   const rendered = normalizeRunningShortcodes(template)
     .replace(
       /\{\{([a-zA-Z][a-zA-Z0-9-]*)\}\}/g,
-      (_match, key: string) => key === 'pageNumber' ? pageMarker : values[key] ?? '',
+      (_match, key: string) => key === 'pageNumber' ? pageMarker : Object.hasOwn(doiMarkers, key) ? doiMarkers[key] : values[key] ?? '',
     )
     .replace(/\s*\/\s*(?=\()/g, ' ')
     .replace(/\(\s*\)/g, '')
@@ -1275,13 +1282,12 @@ function runningHeaderCssContent(
     .trim();
   if (!rendered) return 'none';
 
-  const parts = rendered.split(pageMarker);
-  const content: string[] = [];
-  parts.forEach((part, index) => {
-    if (part) content.push(cssContentString(part));
-    if (index < parts.length - 1) content.push('counter(page)');
-  });
-  return content.join(' ') || 'none';
+  return rendered.split(new RegExp('(' + [pageMarker, ...Object.values(doiMarkers)].join('|') + ')')).filter(Boolean).map(part => {
+    if (part === pageMarker) return 'counter(page)';
+    if (part === doiMarkers['article-doi']) return runningDoiContent('article-doi');
+    if (part === doiMarkers['issue-doi']) return runningDoiContent('issue-doi');
+    return cssContentString(part);
+  }).join(' ');
 }
 
 function cssContentString(value: string): string {

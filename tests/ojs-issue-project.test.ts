@@ -244,9 +244,9 @@ test('running fields use the current study DOI and real page counter', () => {
   style.runningHeaders.odd.left = '[omi:article-doi]';
   style.runningHeaders.odd.right = '[omi:page-number]';
   const html = withPrintRunningHeader(renderHtmlArticle(issue).html, issue, style);
-  assert.match(html, /string\(omi_running_article_doi, first\)/);
-  assert.match(html, /omi_running_article_doi "10\.1234\/article\.0"/);
-  assert.match(html, /omi_running_article_doi "10\.1234\/article\.1"/);
+  assert.match(html, /element\(omi_article_doi, first\)/);
+  assert.match(html, /href="https:\/\/doi\.org\/10\.1234\/article\.0"/);
+  assert.match(html, /href="https:\/\/doi\.org\/10\.1234\/article\.1"/);
   assert.match(html, /counter\(page\)/);
 });
 
@@ -372,7 +372,8 @@ test('the common OJS template and a journal copy render the linked issue across 
   assert.match(page('front-cover').content, /\[omi:journal\]/);
   assert.match(renderHtmlArticle(manuscript).html, /XXVI\. évfolyam, 4\. szám/);
   const imprint = resolvePublicationMatterText(page('imprint-page').content, manuscript);
-  assert.match(imprint.content, /DOI 10.1234\/issue-4/);
+  assert.match(imprint.content, /"href":"https:\/\/doi\.org\/10\.1234\/issue-4"/);
+  assert.match(renderHtmlArticle(manuscript).html, /DOI <a href="https:\/\/doi\.org\/10\.1234\/issue-4"[^>]*>10\.1234\/issue-4<\/a>/);
   const localIdentity = clonePublicationPublisherTemplate();
   Object.assign(localIdentity.issue, { volume: 'stale', number: 'stale', year: '1997' });
   const style = standard.profile.publicationStyle!;
@@ -472,4 +473,25 @@ test('each OJS issue article exports its own full text and passes the JATS4R pro
     const profile = validateJats4rProfile(rendered.xml);
     assert.equal(profile.valid, true, JSON.stringify(profile.diagnostics));
   }
+});
+
+test('DOI links preserve reserved suffix characters and never use the issue DOI for an unassigned article', async () => {
+  const { publicationDoiUrl } = await import('../src/model/publicationDoi.ts');
+  const { createManuscriptFromOjsLaunch } = await import('../src/integrations/ojs/importOjsLaunchLocalized.ts');
+  const launch = createOjsIssueHandoffFixture();
+  launch.issue.doi = '10.1234/issue';
+  const first = launch.sections[0]!.articles[0]!;
+  first.submission = { ...first.submission, publicationExternalId: first.publicationExternalId, citationMetadata: { doi: 'https://doi.org/10.1234/A%23B%3FC' } };
+  const expected = 'https://doi.org/10.1234/A%23B%3FC';
+  for (const value of ['doi:10.1234/A#B?C', expected]) assert.equal(publicationDoiUrl(value), expected);
+  for (const value of ['https://example.org/a', '10.1234/../other', 'javascript:example', '']) assert.equal(publicationDoiUrl(value), undefined);
+  const direct = createManuscriptFromOjsLaunch({ ...launch, submission: first.submission, sourceDocument: first.sourceDocument })!;
+  assert.ok(renderHtmlArticle(direct).html.includes('href="' + expected + '"'));
+  const issue = createJournalIssueFromOjsHandoff(launch, 'hu');
+  const roots = issue.sections.filter(section => section.studyMetadata);
+  const web = renderHtmlArticle(issue).html;
+  assert.ok(web.includes('href="' + expected + '"'));
+  assert.ok(web.includes('href="https://doi.org/10.1234/issue"'));
+  const empty = projectIssueStudyForExport(issue, roots[1]!.id);
+  assert.doesNotMatch(renderHtmlArticle(empty).html, /href="https:\/\/doi\.org\//);
 });

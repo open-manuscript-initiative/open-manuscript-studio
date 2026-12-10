@@ -1,3 +1,6 @@
+import { importedOjsIssueFields } from '../model/ojsIssuePublication';
+import { publicationDoi, publicationDoiUrl } from '../model/publicationDoi';
+import { documentArticleDoi } from '../model/publicationRunningShortcodes';
 import { listPresentation, normalizeListAttribute } from '../model/directListFormatting';
 import { paragraphFormattingCss } from '../model/directParagraphFormatting';
 import { DIRECT_FORMAT_NAMES, directFormattingCss, underlineCss, type DirectFormat } from '../model/directFormatting';
@@ -13,7 +16,7 @@ import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
 import { sourceAttributionLossDiagnostics } from '../model/sourceAttributionExport';
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
 import { getOmpChapterCitation } from '../model/ompChapterCitation';
-import { getIssueStudyCitationMetadata } from '../model/issueStudyCitationMetadata';
+import { getIssueStudyCitationMetadata, projectIssueStudyCitationMetadata } from '../model/issueStudyCitationMetadata';
 import {
   collectCrossReferenceTargets,
   formatCrossReferenceLabel,
@@ -104,6 +107,7 @@ interface RenderState {
   assetMap: Map<string, OmiAsset>;
   assetPrefix: string;
   pagedNotes: boolean;
+  ojsIssue?: ReturnType<typeof importedOjsIssueFields>;
   cssFrameShapes: boolean;
   emittedFootnotes: Set<string>;
   emittedLocalNotes: Set<string>;
@@ -165,6 +169,7 @@ export function renderHtmlArticle(
     assetMap: new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset])),
     assetPrefix: options.assetPrefix ?? '',
     pagedNotes: options.noteLayout === 'paged',
+    ojsIssue: options.noteLayout === 'paged' ? undefined : importedOjsIssueFields(manuscript),
     cssFrameShapes: options.cssFrameShapes === true,
     emittedFootnotes: new Set(),
     emittedLocalNotes: new Set(),
@@ -317,6 +322,11 @@ export function validateHtmlStructure(html: string): HtmlDiagnostic[] {
   return diagnostics;
 }
 
+function renderDoiLink(value?: string): string {
+  const doi = publicationDoi(value), url = publicationDoiUrl(doi);
+  return doi && url ? `<p class="publication-doi">DOI: <a href="${escapeAttribute(url)}" rel="external">${escapeHtml(doi)}</a></p>` : '';
+}
+
 function renderFront(
   state: RenderState,
   labels: ReturnType<typeof localizedLabels>,
@@ -361,6 +371,7 @@ function renderFront(
       subtitle,
       motto,
       contributors,
+      state.pagedNotes ? '' : renderDoiLink(state.ojsIssue?.doi ?? documentArticleDoi(state.manuscript)),
       fundingNote,
       abstract,
       keywords,
@@ -479,13 +490,14 @@ function renderSection(section: OmiRenderedSection, state: RenderState): string 
   const body = blocks
     ? `<div class="manuscript-section-body" data-omi-columns="${columns}"${tabStopsAttribute} style="column-count:${columns};column-gap:${columnGapMm}mm;tab-size:${tabIntervalMm}mm">\n${indent(blocks, 1)}\n</div>`
     : '';
+  const articleRoot = section.depth === 0 && state.manuscript.sections.some(item => item.id === section.id && item.studyMetadata);
   const content = [
     `<h${headingLevel}${ariaLevel}>${number}<span class="section-title">${escapeHtml(
       section.title,
     )}</span></h${headingLevel}>`,
     // Imported studies own their authors; never promote them to issue-level authors.
-    section.depth === 0 && state.manuscript.sections.some(item => item.id === section.id && item.studyMetadata)
-      ? renderContributors(state, section.id) : '',
+    articleRoot ? renderContributors(state, section.id) : '',
+    articleRoot && state.ojsIssue ? renderDoiLink(projectIssueStudyCitationMetadata(state.manuscript, section.id, state.context.locale)?.articleDoi) : '',
     body,
     children,
   ]

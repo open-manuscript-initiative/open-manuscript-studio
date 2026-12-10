@@ -47,13 +47,21 @@ test('section headers and individual page masters reflow, persist and feed PDF o
   await panel.getByRole('combobox', { name: 'Section page style', exact: true }).selectOption(styleId);
   await panel.getByRole('checkbox', { name: 'Use a section-specific running header', exact: true }).check();
   await panel.getByRole('checkbox', { name: 'Show header on the first page of this section', exact: true }).check();
-  await panel.getByRole('textbox', { name: 'Odd page — left', exact: true }).fill('Author A — {{sectionTitle}}');
-  await panel.getByRole('textbox', { name: 'Even page — left', exact: true }).fill('Author A — {{pageNumber}}');
+  const fields = panel.getByRole('group', { name: 'Section settings', exact: true })
+    .getByRole('group', { name: 'Running headers and footers', exact: true });
+  const side = fields.getByRole('combobox', { name: 'Page', exact: true });
+  const left = fields.getByRole('textbox', { name: 'Left', exact: true });
+  await side.selectOption('odd');
+  await left.fill('Author A — {{sectionTitle}}');
+  await side.selectOption('even');
+  await left.fill('Author A — {{pageNumber}}');
   await panel.getByRole('combobox', { name: 'Section', exact: true }).selectOption('article-1');
   await panel.getByRole('checkbox', { name: 'Use a section-specific running header', exact: true }).check();
   await panel.getByRole('checkbox', { name: 'Show header on the first page of this section', exact: true }).check();
-  await panel.getByRole('textbox', { name: 'Odd page — left', exact: true }).fill('Author B — {{sectionTitle}}');
-  await panel.getByRole('textbox', { name: 'Even page — left', exact: true }).fill('Author B — {{sectionTitle}}');
+  await side.selectOption('odd');
+  await left.fill('Author B — {{sectionTitle}}');
+  await side.selectOption('even');
+  await left.fill('Author B — {{sectionTitle}}');
   await toggle.click();
   const guides = editor.locator('.publication-document-page-guide');
   await editor.getByRole('button', { name: 'Page thumbnails', exact: true }).click();

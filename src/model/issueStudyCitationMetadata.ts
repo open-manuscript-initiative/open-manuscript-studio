@@ -1,3 +1,5 @@
+import { publicationDoi } from './publicationDoi';
+import { readOjsIssueOrigin } from './ojsIssueOrigin';
 import type { OmiManuscriptState } from '../types/omi';
 import { listOjsIssueTransferTargets } from './ojsIssueTransferTargets';
 import { printedPageLabel, type PrintedPageRange } from './ojsIssuePrintedPages';
@@ -54,10 +56,6 @@ export function journalTitles(value: unknown): Record<string, string> {
   }
   return result;
 }
-function doi(value: unknown): string | undefined {
-  const candidate = scalar(value)?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
-  return candidate && /^10\.\d{4,9}\/[^\s<>"']+$/u.test(candidate) ? candidate : undefined;
-}
 function issn(value: unknown): string | undefined {
   const candidate = scalar(value)?.replaceAll('-', '').toUpperCase();
   if (!candidate || !/^\d{7}[\dX]$/.test(candidate)) return undefined;
@@ -72,7 +70,7 @@ function issn(value: unknown): string | undefined {
 export function projectIssueStudyCitationMetadata(
   source: OmiManuscriptState, rootSectionId: string, locale: string, reviewedPages?: PrintedPageRange,
 ): IssueStudyCitationMetadata | undefined {
-  const origin = record(source.extensions?.['org.openmanuscript.ojs.issue']);
+  const origin = record(readOjsIssueOrigin(source));
   if (!origin) return undefined;
   const target = listOjsIssueTransferTargets(source).find(item => item.rootSectionId === rootSectionId);
   if (!target) return undefined;
@@ -99,8 +97,8 @@ export function projectIssueStudyCitationMetadata(
     throw new Error('Article DOI metadata lacks an exact publication identity.');
   }
   const year = scalar(issue.year);
-  const issueDoi = doi(issue.doi);
-  const articleDoi = doi(citation?.doi);
+  const issueDoi = publicationDoi(issue.doi);
+  const articleDoi = publicationDoi(citation?.doi);
   if (articleDoi && issueDoi && articleDoi.toLowerCase() === issueDoi.toLowerCase()) {
     throw new Error('Article DOI must differ from the issue DOI.');
   }
