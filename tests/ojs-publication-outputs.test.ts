@@ -577,3 +577,34 @@ test('uncertain issue transfer preserves confirmed receipts and does not send su
   assert.equal(fixture.requests.filter(r => r.action === 'transfer').length, 2);
   await assert.rejects(batch.execute(true), /replay/);
 });
+
+test('the issue galley receives the parent PDF and each article receives its own physical pages', async () => {
+  const { prepareFullIssuePdf } = await import('../src/app/ojsIssuePdfReturn.ts');
+  const { verifyIssuePdfResponse } = await import('../server/src/contracts/ojsIssuePdfContract.ts');
+  const { source, dependencies, requests } = issueBatchFixture();
+  const pdf = new Blob(['%PDF-1.7\nFull issue including cover\n%%EOF']);
+  const profile = resolvePublicationProfile(source);
+  const parentBuild = createPublicationBuildManifest({ manuscript: source, profile, artifact: new Uint8Array(await pdf.arrayBuffer()),
+    output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: 'issue.pdf' },
+    generator: { applicationVersion: '1', renderer: 'fixture', rendererVersion: '1' } });
+  const targets = listOjsIssueTransferTargets(source);
+  const issue = await prepareFullIssuePdf({ pdf, profile, parentBuild, source, layoutKey: 'layout', renderer: 'fixture',
+    rendererVersion: '1', pageCount: 3, proposals: [] }, targets[0]!, 'hu', async input => {
+    assert.equal('submissionId' in input, false);
+    assert.deepEqual([input.contextId, input.issueId, input.installationId], [5, 7, 'installation-one']);
+    const target = { ...input, protocol: 'omi-issue-pdf/1', published: false };
+    if (input.action === 'inspect') return verifyIssuePdfResponse(input, { ...target, state: 'a'.repeat(64) });
+    assert.equal(atob(input.artifactBase64), await pdf.text());
+    const receipt = { ...target, issueFileId: 31, issueGalleyId: 32, buildId: parentBuild.id, sha256: parentBuild.output.digest.value };
+    assert.throws(() => verifyIssuePdfResponse(input, { ...receipt, issueId: 8 }));
+    assert.throws(() => verifyIssuePdfResponse(input, { ...receipt, sha256: '0'.repeat(64) }));
+    return verifyIssuePdfResponse(input, receipt);
+  });
+  const batch = await prepareOjsIssueBatch(dependencies, targets.map(t => ({
+    rootSectionId: t.rootSectionId, formats: ['pdf-print'], locale: 'hu', genreId: 2,
+  })));
+  assert.equal((await batch.execute(true)).receipts.length, 2);
+  assert.deepEqual(requests.filter(r => r.action === 'transfer').map(r => [r.publicationId, atob(r.artifactBase64)]),
+    [[13, 'a:pdf-print'], [15, 'b:pdf-print']]);
+  assert.equal((await issue.transfer()).issueGalleyId, 32);
+});

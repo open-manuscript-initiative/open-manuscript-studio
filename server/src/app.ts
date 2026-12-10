@@ -103,6 +103,7 @@ app.use(cookieOriginGuard(allowedOrigins));
 // revision callback below uses its own authentication and is intentionally
 // excluded from this browser-session gate.
 app.use('/api/integrations/connections/:connectionId/direct-submission', requireSession, express.json({ limit: '25mb' }));
+app.use(['/api/v1/integrations/connections/:connectionId/issue-pdf', '/api/integrations/connections/:connectionId/issue-pdf'], requireSession, express.json({ limit: '48mb' }));
 app.use('/api/integrations/connections/:connectionId/publication-artifact', requireSession, express.json({ limit: '48mb' }));
 app.use(['/api/v1/native-editorial/production', '/api/native-editorial/production'], requireSession, express.json({ limit: '68mb' }));
 app.use('/api/native-editorial/submissions', requireSession, express.json({ limit: '68mb' }));

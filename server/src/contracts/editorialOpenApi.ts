@@ -1,3 +1,4 @@
+import { issuePdfRequest, issuePdfResponse } from './ojsIssuePdfContract.js';
 import { z } from 'zod';
 import { ompMetadataRequest, ompMetadataResponse } from './ompMetadataContract.js';
 import { ompWorkflowInspectionResponse } from './ompWorkflowContract.js';
@@ -160,6 +161,10 @@ export function editorialOpenApi() {
           description: 'OMP profile only. Inspect exact chapter identity before confirmed printed page-range writeback with expectedWorkflowToken. Native production permission and unpublished state remain required. No physical-screen page indices or publication approval.',
         },
       },
+      [`${connector}/issue-pdf`]: {
+        parameters: [parameter('connectionId')],
+        post: operation('transferIssuePdf', 'OjsIssuePdfResponse', 'OjsIssuePdfRequest'),
+      },
       [`${connector}/issue-page-range`]: {
         parameters: [parameter('connectionId')],
         post: {
@@ -175,6 +180,8 @@ export function editorialOpenApi() {
       },
       schemas: Object.fromEntries(
         Object.entries({
+          OjsIssuePdfRequest: issuePdfRequest,
+          OjsIssuePdfResponse: issuePdfResponse,
           ProductionCommand: productionCommandSchema,
           ProductionResponse: productionResponseSchema,
           ProductionTasks: productionTasksSchema,

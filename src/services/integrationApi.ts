@@ -568,3 +568,15 @@ export async function requestOmpEditorialWorkflow(connectionId: string, input: {
   if (!response.ok) throw new Error((await readErrorMessage(response)) ?? `OMP workflow request failed: HTTP ${response.status}.`);
   return parseJsonResponse<import('../../server/src/contracts/ompWorkflowContract').OmpWorkflowInspectionResponse>(response);
 }
+
+export async function requestIssuePdf(connectionId: string, input: import('../../server/src/contracts/ojsIssuePdfContract').IssuePdfRequest) {
+  const response = await studioApiFetch(
+    `/api/v1/integrations/connections/${encodeURIComponent(connectionId)}/issue-pdf`, {
+      method: 'POST', credentials: 'include', cache: 'no-store',
+      headers: integrationHeaders({ Accept: 'application/json', 'Content-Type': 'application/json' }),
+      body: JSON.stringify(input),
+    },
+  );
+  if (!response.ok) throw new Error((await readErrorMessage(response)) ?? `OJS issue PDF: HTTP ${response.status}.`);
+  return parseJsonResponse<import('../../server/src/contracts/ojsIssuePdfContract').IssuePdfResponse>(response);
+}

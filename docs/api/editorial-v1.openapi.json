@@ -1349,6 +1349,155 @@
         "description": "OMP profile only. Inspect exact chapter identity before confirmed printed page-range writeback with expectedWorkflowToken. Native production permission and unpublished state remain required. No physical-screen page indices or publication approval."
       }
     },
+    "/api/v1/integrations/connections/{connectionId}/issue-pdf": {
+      "parameters": [
+        {
+          "name": "connectionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "transferIssuePdf",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authorized projection. A workflow version is a CAS precondition, not a publication approval.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OjsIssuePdfResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version/token or unsupported connector capability; inspect current state, never blind retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OjsIssuePdfRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/integrations/connections/{connectionId}/issue-page-range": {
       "parameters": [
         {
@@ -1513,6 +1662,270 @@
       }
     },
     "schemas": {
+      "OjsIssuePdfRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "issueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "contextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "installationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "manuscriptId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "type": "string",
+                "const": "inspect"
+              }
+            },
+            "required": [
+              "issueId",
+              "contextId",
+              "installationId",
+              "locale",
+              "manuscriptId",
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "issueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "contextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "installationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "manuscriptId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "action": {
+                "type": "string",
+                "const": "transfer"
+              },
+              "expectedState": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "confirmed": {
+                "type": "boolean",
+                "const": true
+              },
+              "artifactBase64": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 44739244
+              },
+              "fileName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "build": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "output": {
+                    "type": "object",
+                    "properties": {
+                      "digest": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "digest"
+                    ],
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "id",
+                  "output"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "issueId",
+              "contextId",
+              "installationId",
+              "locale",
+              "manuscriptId",
+              "action",
+              "expectedState",
+              "confirmed",
+              "artifactBase64",
+              "fileName",
+              "build"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "OjsIssuePdfResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "issueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "contextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "installationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "protocol": {
+                "type": "string",
+                "const": "omi-issue-pdf/1"
+              },
+              "published": {
+                "type": "boolean",
+                "const": false
+              },
+              "state": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "issueId",
+              "contextId",
+              "installationId",
+              "locale",
+              "protocol",
+              "published",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "issueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "contextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "installationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "protocol": {
+                "type": "string",
+                "const": "omi-issue-pdf/1"
+              },
+              "published": {
+                "type": "boolean",
+                "const": false
+              },
+              "issueGalleyId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "issueFileId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "buildId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "issueId",
+              "contextId",
+              "installationId",
+              "locale",
+              "protocol",
+              "published",
+              "issueGalleyId",
+              "issueFileId",
+              "sha256",
+              "buildId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
       "ProductionCommand": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
