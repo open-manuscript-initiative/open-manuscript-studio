@@ -17,6 +17,12 @@ test('Play build isolates its manifest and environment; direct build retains upd
   try {
     mkdirSync(join(root, 'src-tauri/gen/android/app'), { recursive: true });
     writeFileSync(join(root, 'src-tauri/gen/android/app/build.gradle.kts'), '');
+    mkdirSync(join(root, 'locale/en'), { recursive: true });
+    writeFileSync(join(root, 'locale/en/studio.po'), [
+      'msgctxt "/common/save"',
+      'msgid "Save {name}"',
+      'msgstr "Save {name}"',
+    ].join('\n'));
     mkdirSync(join(root, 'bin'));
     const stub = join(root, 'npm-stub.cjs');
     writeFileSync(stub, `
@@ -39,6 +45,10 @@ test('Play build isolates its manifest and environment; direct build retains upd
     let captured = JSON.parse(readFileSync(join(root, 'capture.json'), 'utf8'));
     assert.equal(captured.channel, 'play');
     assert.ok(captured.args.includes('--aab'));
+    const res = join(root, 'src-tauri/gen/android/app/src/main/res/values');
+    assert.match(readFileSync(join(res, 'omi_play_strings.xml'), 'utf8'),
+      /name="omi_common_save">Save <xliff:g id="name">\{name\}/);
+    assert.match(readFileSync(join(res, 'omi_catalog.xml'), 'utf8'), /@string\/omi_common_save/);
     assert.match(captured.manifest, /android.hardware.touchscreen" android:required="false"/);
     assert.match(captured.manifest, /REQUEST_INSTALL_PACKAGES" tools:node="remove"/);
     assert.equal(existsSync(join(root, overlay)), false);
