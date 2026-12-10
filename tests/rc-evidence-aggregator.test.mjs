@@ -15,8 +15,8 @@ test('PKP workflow, readiness, E02 and manual acceptance cover the same declared
   const workflow = readFileSync('.github/workflows/pkp-integration-environment.yml', 'utf8');
   const readiness = JSON.parse(readFileSync('docs/release/readiness.config.json', 'utf8'));
   const spec = REQUIRED_WORKFLOWS.find(item => item.id === 'pkp-integration-environment.yml');
-  assert.equal(PKP_RELEASE_TARGETS.length, 6);
-  assert.deepEqual(PKP_MANUAL_GATES, ['ojs-3.5.0-4', 'ojs-3.5.0-5', 'ojs-3.5.0-6']);
+  assert.equal(PKP_RELEASE_TARGETS.length, 8);
+  assert.deepEqual(PKP_MANUAL_GATES, ['ojs-3.5.0-4', 'ojs-3.5.0-5', 'ojs-3.5.0-6', 'ojs-3.5.0-7']);
   assert.deepEqual(spec.jobs.slice(1), PKP_RELEASE_TARGETS.map(target => target.job));
   assert.deepEqual(spec.artifacts, PKP_RELEASE_TARGETS.map(target => target.artifact));
   const both = workflow.slice(workflow.indexOf('            both)'), workflow.indexOf('            *)'));
@@ -127,15 +127,15 @@ test('a skipped browser shard, vendor release or strict candidate cannot certify
   }
 });
 
-test('both 3.5.0-6 targets require successful jobs and attempt-bound evidence', () => {
-  for (const platform of ['ojs', 'omp']) {
+test('all PKP targets require successful jobs and attempt-bound evidence', () => {
+  for (const { platform, version } of PKP_RELEASE_TARGETS) {
     const workflows = complete();
     const target = workflows['pkp-integration-environment.yml'];
-    target.jobs.find(job => job.name.startsWith(platform + ' 3_5_0-6 ')).conclusion = 'skipped';
+    target.jobs.find(job => job.name.startsWith(platform + ' ' + version + ' ')).conclusion = 'skipped';
     assert.ok(failureCodes(assess(workflows)).includes('MISSING_OR_SKIPPED_JOB'));
     const missingArtifact = complete();
     const evidence = missingArtifact['pkp-integration-environment.yml'];
-    evidence.artifacts = evidence.artifacts.filter(item => !item.name.startsWith('pkp-' + platform + '-3_5_0-6-'));
+    evidence.artifacts = evidence.artifacts.filter(item => !item.name.startsWith('pkp-' + platform + '-' + version + '-'));
     assert.ok(failureCodes(assess(missingArtifact)).includes('MISSING_OR_DUPLICATE_ARTIFACT'));
   }
 });
@@ -205,5 +205,5 @@ test('the report contains only content-neutral run identifiers and archive check
   assert.equal(serialized.includes('GITHUB_TOKEN'), false);
   assert.equal(serialized.includes('manuscriptTitle'), false);
   assert.match(serialized, /sha256:[a-f0-9]{64}/);
-  assert.equal(report.workflows.find(w => w.workflow === 'pkp-integration-environment.yml').artifacts.length, 6);
+  assert.equal(report.workflows.find(w => w.workflow === 'pkp-integration-environment.yml').artifacts.length, 8);
 });

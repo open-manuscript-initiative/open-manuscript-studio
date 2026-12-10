@@ -38,7 +38,7 @@ test('configuration checks are independent of checkout line endings', () => {
 
 test('PKP integration environment supports the stable OJS matrix and preview OMP target', () => {
   assert.match(pkpDockerfileSource, /ARG PKP_PLATFORM=ojs/);
-  assert.match(pkpDockerfileSource, /ARG PKP_VERSION=3_5_0-6/);
+  assert.match(pkpDockerfileSource, /ARG PKP_VERSION=3_5_0-7/);
   assert.match(workflowSource, /"platform":"ojs","version":"3_5_0-4","release_tier":"stable"/);
   assert.match(workflowSource, /"platform":"ojs","version":"3_5_0-5","release_tier":"stable"/);
   assert.match(workflowSource, /"platform":"omp","version":"3_5_0-4","release_tier":"preview"/);

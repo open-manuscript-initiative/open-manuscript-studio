@@ -53,16 +53,16 @@ npm ci
 npm run playwright:install
 ```
 
-Start and install the OJS 3.5.0-6 Stable target:
+Start and install the OJS 3.5.0-7 Stable target:
 
 ```bash
-PKP_VERSION=3_5_0-6 npm run pkp:up -- ojs
-PKP_VERSION=3_5_0-6 npm run pkp:verify -- ojs
-PKP_VERSION=3_5_0-6 npm run pkp:test -- ojs
+PKP_VERSION=3_5_0-7 npm run pkp:up -- ojs
+PKP_VERSION=3_5_0-7 npm run pkp:verify -- ojs
+PKP_VERSION=3_5_0-7 npm run pkp:test -- ojs
 ```
 
 Repeat with `PKP_VERSION=3_5_0-5` for the second Stable OJS target.
-Use `omp` with `PKP_VERSION=3_5_0-6` for the Preview OMP target. The default endpoints are:
+Use `omp` with `PKP_VERSION=3_5_0-7` for the Preview OMP target. The default endpoints are:
 
 - PKP: `http://127.0.0.1:8080`
 - Studio API: `http://127.0.0.1:3001`
@@ -132,8 +132,8 @@ for relevant pull requests and pushes:
 
 - OJS 3.5.0-4 — **Stable**, release-blocking acceptance target;
 - OJS 3.5.0-5 — **Stable**, release-blocking acceptance target;
-- OJS 3.5.0-6 — **Stable**, release-blocking acceptance target;
-- OMP 3.5.0-4, 3.5.0-5 and 3.5.0-6 — **Preview**, each with its own compatibility job.
+- OJS 3.5.0-6 and 3.5.0-7 — **Stable**, release-blocking acceptance target;
+- OMP 3.5.0-4, 3.5.0-5, 3.5.0-6 and 3.5.0-7 — **Preview**, each with its own compatibility job.
 
 A manual run can select `ojs`, `omp` or `both`. CI always checks out the
 matching plugin's protected `main` branch; arbitrary plugin refs are
@@ -181,7 +181,7 @@ fixture metadata in the uploaded diagnostics artifact.
 ## 1.0 OJS Stable acceptance
 
 The release-level acceptance contract is documented in
-`docs/release/ojs-3.5-stable-acceptance.md`. The three OJS matrix jobs are
+`docs/release/ojs-3.5-stable-acceptance.md`. The four OJS matrix jobs are
 mandatory evidence for the Route A Stable claim. OMP remains Preview and does
 not inherit the OJS Stable label merely because it executes the same shared
 harness.
@@ -189,7 +189,7 @@ harness.
 
 ## 3.5.0-6 source/runtime distinction
 
-Local runs now default to 3.5.0-6. Older explicit `PKP_VERSION` targets remain available.
+Local runs default to the official 3.5.0-7 image for each platform. Older explicit `PKP_VERSION` targets remain available.
 OJS uses the official `pkpofficial/ojs:3_5_0-6` image. On 2026-11-07 the
 corresponding official OMP image tag returned 404, although the OMP source tag
 was already published. For OMP -6 the harness uses the -5 PHP/Apache image
@@ -204,6 +204,6 @@ candidate receipts and their manual gate IDs are not rewritten by this update.
 See [the source review](pkp-3.5.0-6-review.md).
 
 
-## Current release evidence policy — 2026-11-07
+## Current release evidence policy — 2026-12-10
 
-All six declared OJS/OMP jobs and their attempt-bound diagnostics are required E02 regression evidence, including Preview OMP. OJS 3.5.0-6 also has its own manual gate, `ojs-3.5.0-6`, bringing the current receipt to 14 gates. Historical 13-gate receipts retain their original scope and cannot approve this expanded matrix. See [ADR-033](architecture/adr-033-pkp-support-and-release-evidence.md).
+All eight declared OJS/OMP jobs and their attempt-bound diagnostics are required E02 regression evidence, including Preview OMP. OJS 3.5.0-7 also has its own manual gate, `ojs-3.5.0-7`, bringing the current receipt to 15 gates. Historical 13- and 14-gate receipts retain their original scope and cannot approve this expanded matrix. See [ADR-033](architecture/adr-033-pkp-support-and-release-evidence.md).
