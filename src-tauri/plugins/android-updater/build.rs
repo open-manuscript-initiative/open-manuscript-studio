@@ -1,4 +1,4 @@
-const COMMANDS: &[&str] = &["install_update", "open_play_store"];
+const COMMANDS: &[&str] = &["install_update", "open_play_store", "play_catalog"];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS)

@@ -35,7 +35,7 @@ GOOD = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
 BAD = GOOD.replace("</manifest>", '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/></manifest>')
 
 class PlayBundleTest(unittest.TestCase):
-    def verify(self, manifests, expected_error=None):
+    def verify(self, manifests, expected_error=None, include_string=True):
         with tempfile.TemporaryDirectory() as directory:
             previous = Path.cwd()
             os.chdir(directory)
@@ -47,7 +47,15 @@ class PlayBundleTest(unittest.TestCase):
                         archive.writestr(module + "/manifest/AndroidManifest.xml", b"fixture")
                 Path("src-tauri/tauri.android.conf.json").write_text(json.dumps({
                     "bundle": {"android": {"versionCode": 1009}}}))
+                values = Path("src-tauri/gen/android/app/src/main/res/values")
+                values.mkdir(parents=True)
+                (values / "omi_play_strings.xml").write_text('<resources><string name="omi_save">Save</string></resources>')
                 def dump(command, **kwargs):
+                    if "resources" in command:
+                        names = ["array/omi_catalog_keys", "array/omi_catalog_values"]
+                        if include_string:
+                            names.append("string/omi_save")
+                        return "\n".join(f"0x{i:08x} - {name}" for i, name in enumerate(names))
                     return manifests[command[-1].removeprefix("--module=")]
                 with patch("subprocess.check_output", side_effect=dump), patch("sys.argv", ["verify", "bundletool.jar"]), contextlib.redirect_stdout(io.StringIO()):
                     if expected_error:
@@ -62,6 +70,9 @@ class PlayBundleTest(unittest.TestCase):
 
     def test_verified_bundle_is_preserved(self):
         self.verify({"base": GOOD})
+
+    def test_shrunk_catalog_is_rejected(self):
+        self.verify({"base": GOOD}, "missing 1 resources", include_string=False)
 
     def test_required_touchscreen_is_rejected(self):
         self.verify({"base": GOOD.replace('android:required="false"', 'android:required="true"')},

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.res.Configuration
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -20,6 +21,8 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
+import kotlin.concurrent.thread
 
 @InvokeArg
 class InstallUpdateArgs {
@@ -27,8 +30,43 @@ class InstallUpdateArgs {
     lateinit var sha256: String
 }
 
+@InvokeArg
+class CatalogLocaleArgs {
+    lateinit var locale: String
+}
+
 @TauriPlugin
 class AndroidUpdaterPlugin(private val activity: Activity) : Plugin(activity) {
+    @Command
+    fun playCatalog(invoke: Invoke) {
+        val locale = Locale.forLanguageTag(invoke.parseArgs(CatalogLocaleArgs::class.java).locale)
+        thread(name = "omi-play-catalog") {
+            try {
+                fun resourcesFor(language: Locale) = activity.createConfigurationContext(
+                    Configuration(activity.resources.configuration).apply { setLocale(language) }
+                ).resources
+
+                val english = resourcesFor(Locale.ENGLISH)
+                val keysId = english.getIdentifier("omi_catalog_keys", "array", activity.packageName)
+                val valuesId = english.getIdentifier("omi_catalog_values", "array", activity.packageName)
+                val result = JSObject()
+                if (keysId != 0 && valuesId != 0 && locale.language.isNotEmpty()) {
+                    val keys = english.getStringArray(keysId)
+                    val sources = english.getStringArray(valuesId)
+                    val values = resourcesFor(locale).getStringArray(valuesId)
+                    for (i in keys.indices) {
+                        if (values[i].isNotBlank() && values[i] != sources[i]) {
+                            result.put(keys[i], values[i])
+                        }
+                    }
+                }
+                invoke.resolve(result)
+            } catch (error: Exception) {
+                invoke.reject(error.message ?: "Unable to load the Android string catalog.")
+            }
+        }
+    }
+
     /**
      * Open the installed application's listing directly in Google Play. When
      * Play is not installed, fall back to the HTTPS listing in a browser.

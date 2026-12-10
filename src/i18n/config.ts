@@ -1,3 +1,4 @@
+import { applyPlayCatalog } from './playCatalog';
 import { CATALOG_LOCALES } from './catalogLocales';
 import englishDictionaryJson from './locales/en/studio.json' with { type: 'json' };
 import {
@@ -14,9 +15,14 @@ export type LocaleDictionaryLoader = () => Promise<TranslationDictionary>;
 
 const jsonLocaleModules: Record<string, LocaleDictionaryLoader> = {};
 
+type PlatformCatalogLoader = (locale: SupportedLocale) => Promise<Record<string, string>>;
+let loadPlatformCatalog: PlatformCatalogLoader | undefined;
+
 export function registerTranslationDictionaryLoaders(
   loaders: Record<string, LocaleDictionaryLoader>,
+  platformCatalog?: PlatformCatalogLoader,
 ): void {
+  if (platformCatalog) loadPlatformCatalog = platformCatalog;
   Object.assign(jsonLocaleModules, loaders);
 }
 
@@ -72,8 +78,19 @@ export async function loadTranslationDictionary(
     const localized = canonicalLocales.has(locale)
       ? dictionary
       : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary, baseTranslations);
-    translations[locale] = localized;
-    return localized;
+    let result = localized;
+    if (loadPlatformCatalog) {
+      try {
+        const strings = await loadPlatformCatalog(locale);
+        if (Object.keys(strings).length) {
+          result = applyPlayCatalog(localized, englishDictionary, strings);
+        }
+      } catch (error) {
+        console.warn('Android translations unavailable for ' + locale, error);
+      }
+    }
+    translations[locale] = result;
+    return result;
   })().finally(() => {
     localeLoadPromises.delete(locale);
   });

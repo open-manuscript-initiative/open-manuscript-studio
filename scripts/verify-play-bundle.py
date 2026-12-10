@@ -89,6 +89,19 @@ for module in modules:
             raise SystemExit("Missing isolated custom-scheme fallback in Play AAB")
 print(f"Verified {bundle}: versionCode={expected_code}, no package installation permission")
 
+# Inspect the compiled resources after release resource shrinking.
+catalog = ET.parse("src-tauri/gen/android/app/src/main/res/values/omi_play_strings.xml")
+expected = {"string/" + item.attrib["name"] for item in catalog.findall("string")}
+expected.update({"array/omi_catalog_keys", "array/omi_catalog_values"})
+dump = subprocess.check_output([
+    "java", "-jar", sys.argv[1], "dump", "resources", "--bundle=" + str(bundle),
+], text=True)
+packaged = {line.split(" - ", 1)[1] for line in dump.splitlines() if line.startswith("0x") and " - " in line}
+missing = expected - packaged
+if missing:
+    raise SystemExit(f"Play AAB is missing {len(missing)} resources, including {sorted(missing)[:5]}")
+print(f"Verified {len(expected) - 2} Studio strings and both lookup arrays in {bundle}")
+
 # Preserve the verified AAB before a later APK build changes Gradle outputs.
 destination = Path("artifacts/play")
 destination.mkdir(parents=True, exist_ok=True)

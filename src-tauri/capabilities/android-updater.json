@@ -10,6 +10,7 @@
   ],
   "permissions": [
     "android-updater:allow-install-update",
-    "android-updater:allow-open-play-store"
+    "android-updater:allow-open-play-store",
+    "android-updater:allow-play-catalog"
   ]
 }
