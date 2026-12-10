@@ -231,3 +231,54 @@ test('both full-text OJS issue articles validate independently against the pinne
     assert.equal(validation.valid, true, JSON.stringify({ title: root.title, diagnostics: validation.diagnostics }));
   }
 });
+
+test('OJS illustration transfer isolates identically named figure files and revisions', async t => {
+  const { prepareIssueStudyPublication } = await import('../src/services/issueStudyPublication.ts');
+  const { createAssetMetadata } = await import('../src/model/assets.ts');
+  const { putAssetPayload } = await import('../src/services/assetRepository.ts');
+  const issue = createJournalIssueFromOjsHandoff(createOjsIssueHandoffFixture(), 'hu');
+  const roots = issue.sections.filter(section => !getParentSectionId(section));
+  const png = [
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC',
+  ];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const { xml } = JSON.parse(String(init.body));
+    return Response.json(await validateJats14ArticleAuthoring(xml));
+  });
+  async function figure(index: number, colour: number) {
+    const bytes = Buffer.from(png[colour]!, 'base64');
+    const asset = await createAssetMetadata(bytes, { fileName: 'abra.png', mediaType: 'image/png' });
+    (issue.assets ??= []).push(asset);
+    await putAssetPayload(issue.id, asset.id, bytes);
+    const root = roots[index]!;
+    root.blocks = [...root.blocks.filter(block => block.id !== 'illustration-' + index), {
+      id: 'illustration-' + index, type: 'figure', content: '', visual: {
+        kind: 'image', assetId: asset.id, src: '', mediaType: 'image/png', fileName: 'abra.png', alt: 'Színes ábra', caption: '1. ábra',
+      },
+    }];
+  }
+  async function prepare(index: number) {
+    const prefix = 'https://journal.example/index.php/sample/omiIntegration/jatsImage/' + (12 + index * 2) + '/' + (13 + index * 2) + '/';
+    const result = await prepareIssueStudyPublication(issue, roots[index]!.id, ['jats'], { jatsImageUrlTemplate: prefix + 'OMI_IMAGE_SHA256' });
+    const output = result.artifacts[0]!;
+    assert.equal(output.jatsImages?.length, 1);
+    const image = output.jatsImages![0]!;
+    assert.equal(image.fileName, 'abra.png');
+    assert.ok(output.previewText!.includes('xlink:href="' + prefix + image.sha256 + '"'));
+    assert.equal((await validateJats14ArticleAuthoring(output.previewText!)).valid, true);
+    return { image, xml: output.previewText! };
+  }
+  await figure(0, 0);
+  await figure(1, 1);
+  const a = await prepare(0), b = await prepare(1);
+  assert.notEqual(a.image.sha256, b.image.sha256);
+  assert.equal(a.image.contentBase64, png[0]);
+  assert.equal(b.image.contentBase64, png[1]);
+  await figure(0, 2);
+  assert.equal((await prepare(0)).image.contentBase64, png[2]);
+  const unchanged = await prepare(1);
+  assert.deepEqual(unchanged.image, b.image);
+  assert.ok(unchanged.xml.includes(b.image.sha256));
+});
