@@ -19,7 +19,7 @@ The boundary is intentional:
 
 | Service | Purpose |
 | --- | --- |
-| `pkp` | OJS 3.5.0-4/5/6 (Stable acceptance) or OMP 3.5.0-4/5/6 (Preview) with the matching OMI plugin source |
+| `pkp` | OJS 3.5.0-4/5/6/7 (Stable acceptance) or OMP 3.5.0-4/5/6/7 (Preview) with the matching OMI plugin source |
 | `pkp-db` | Isolated MariaDB for OJS/OMP |
 | `studio-api` | The real Open Manuscript Studio API after both Prisma migrations |
 | `studio-db` | Isolated PostgreSQL databases for Studio and OMI Identity |
