@@ -1,3 +1,4 @@
+import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { useEffect, useRef, useState } from 'react';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
@@ -230,7 +231,7 @@ export function OjsPublicationTransferPanel({
         {copy.style}: <strong>{style.name}</strong>
       </p>
       {!isStudy ? (
-        manuscript.extensions?.['org.openmanuscript.ojs.issue'] ? (
+        readOjsIssueOrigin(manuscript) ? (
           <OjsIssuePublicationWorkspace key={manuscript.id} style={style} active={active} connections={connections} />
         ) : <IssuePdfRangeReviewPanel key={manuscript.id} style={style} active={active} />
       ) : (

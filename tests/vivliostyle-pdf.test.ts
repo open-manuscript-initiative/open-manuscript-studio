@@ -356,3 +356,50 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
     assert.ok(artifact.bytes.byteLength > 500);
   });
 }
+
+if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
+  test('issue PDF resolves short article titles and opening-only DOI and open access footers', async () => {
+    const { createJournalIssueFromOjsHandoff } = await import('../src/integrations/ojs/importOjsIssue.ts');
+    const { createOjsIssueHandoffFixture } = await import('./fixtures/ojsIssueHandoff.ts');
+    const { withRunningTitle } = await import('../src/model/publicationRunningShortcodes.ts');
+    const { withPrintRunningHeader, clonePublicationStyleTemplate, clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { execFileSync } = await import('node:child_process');
+    const input = createOjsIssueHandoffFixture();
+    for (const [index, section] of input.sections.entries()) {
+      const article = section.articles[0]!;
+      article.submission = { ...article.submission, publicationExternalId: article.publicationExternalId, citationMetadata: { doi: '10.1234/fig' + index } };
+    }
+    const original = createJournalIssueFromOjsHandoff(input, 'hu');
+    const roots = original.sections.filter(section => section.studyMetadata);
+    assert.equal(roots.length, 2);
+    const issue = { ...original, ...withRunningTitle(withRunningTitle(original, roots[0]!.id, 'ShortAlpha'), roots[1]!.id, 'ShortBeta') };
+    const style = clonePublicationStyleTemplate();
+    style.firstPage.showRunningHeader = false;
+    style.runningHeaders.even = { left: '[omi:page-number]', right: '[omi:journal] [omi:roman-volume]/[omi:number] ([omi:year])' };
+    style.runningHeaders.odd = { left: '[omi:short-article-title]', right: '[omi:page-number]' };
+    style.runningHeaders.footer = { enabled: true, showFirstPage: true, even: { left: '', center: 'Continued', right: '' }, odd: { left: '', center: 'Continued', right: '' } };
+    style.articleOpeningFooter = { enabled: true, fontSize: 7, fields: { left: 'DOI: [omi:article-doi]\nCopyright © [omi:year] [omi:article-authors]\nOpen access notice', right: '' } };
+    const body = roots.map((root, index) => `<section class="manuscript-section" data-omi-section-id="${root.id}"><p>Start${index}</p><p style="break-before:page">Next${index}</p><p style="break-before:page">Odd${index}</p><p style="break-before:page">End${index}</p></section>`).join('');
+    const html = withPrintRunningHeader(`<!doctype html><html><head><title>Articles</title></head><body><article class="omi-scholarly-article">${body}</article></body></html>`, issue, style, clonePublicationPublisherTemplate());
+    const dir = await mkdtemp(join(tmpdir(), 'omi-running-'));
+    try {
+      const pdf = await renderVivliostylePdf(html);
+      const path = join(dir, 'issue.pdf'); await writeFile(path, pdf.bytes);
+      const pages = execFileSync('pdftotext', ['-layout', path, '-'], { encoding: 'utf8' }).trim().split('\f').filter(page => page.trim());
+      assert.equal(pages.length, 8, pages.join('\n'));
+      for (const index of [0, 1]) {
+        const opening = pages[index * 4]!, continuation = pages[index * 4 + 1]!, odd = pages[index * 4 + 2]!;
+        assert.ok(opening.includes('Start' + index) && !opening.includes(index ? 'ShortBeta' : 'ShortAlpha'), opening);
+        assert.ok(odd.includes('Odd' + index) && odd.includes(index ? 'ShortBeta' : 'ShortAlpha'), odd);
+        assert.match(opening, new RegExp('DOI: 10\\.1234/fig' + index + '\\s*\n[^\n]*Copyright[^\n]*\n[^\n]*Open access notice'));
+        assert.ok(!opening.includes('Continued') && !opening.includes('10.1234/fig' + (1 - index)), opening);
+        assert.ok(continuation.includes('Next' + index) && continuation.includes('Continued'), continuation);
+        assert.match(continuation, new RegExp('^\\s*' + (index * 4 + 2) + '\\s+Folyóirat XXVI/4 \\(2026\\)'));
+        assert.doesNotMatch([continuation, odd, pages[index * 4 + 3]].join(' '), /10\.1234|Open access notice/);
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+}

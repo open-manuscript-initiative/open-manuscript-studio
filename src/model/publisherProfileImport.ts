@@ -6,6 +6,8 @@ import styleTemplate from '../document/publicationStyles/egyhaztorteneti-szemle.
 import { validatePublicationTableStyles } from './tableAppearancePresets';
 import { validatePublicationPageStyles } from './publicationPageStyles';
 
+import { validateRunningPageFields, validateRunningSlots } from './runningPageFields';
+
 export async function readPublisherProfileBytes(bytes: Uint8Array, expectedSha256?: string) {
   if (bytes.byteLength > 2 * 1024 * 1024) throw new Error('Publisher profile exceeds 2 MB.');
   const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
@@ -85,6 +87,13 @@ export function validatePublisherProfile(value: unknown): ProtectablePublication
     const style = object(profile.publicationStyle, '/publicationStyle');
     const { paragraphStyles: _paragraphStyles, ...requiredStyle } = styleTemplate;
     shape(style, requiredStyle, '/publicationStyle');
+    validateRunningPageFields(style.runningHeaders);
+    if (style.articleOpeningFooter !== undefined) {
+      const opening = object(style.articleOpeningFooter, '/publicationStyle/articleOpeningFooter');
+      if (typeof opening.enabled !== 'boolean') fail('/publicationStyle/articleOpeningFooter/enabled');
+      if (opening.fontSize !== undefined && (typeof opening.fontSize !== 'number' || opening.fontSize < 1 || opening.fontSize > 100)) fail('/publicationStyle/articleOpeningFooter/fontSize');
+      validateRunningSlots(opening.fields);
+    }
     if (style.printProduction !== undefined) validatePrintProductionSettings(style.printProduction);
     const page = object(style.page, '/publicationStyle/page');
     if (page.facingPages !== undefined && typeof page.facingPages !== 'boolean') fail('/publicationStyle/page/facingPages');

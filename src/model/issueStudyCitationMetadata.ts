@@ -1,3 +1,4 @@
+import { readOjsIssueOrigin } from './ojsIssueOrigin';
 import type { OmiManuscriptState } from '../types/omi';
 import { listOjsIssueTransferTargets } from './ojsIssueTransferTargets';
 import { printedPageLabel, type PrintedPageRange } from './ojsIssuePrintedPages';
@@ -72,7 +73,7 @@ function issn(value: unknown): string | undefined {
 export function projectIssueStudyCitationMetadata(
   source: OmiManuscriptState, rootSectionId: string, locale: string, reviewedPages?: PrintedPageRange,
 ): IssueStudyCitationMetadata | undefined {
-  const origin = record(source.extensions?.['org.openmanuscript.ojs.issue']);
+  const origin = record(readOjsIssueOrigin(source));
   if (!origin) return undefined;
   const target = listOjsIssueTransferTargets(source).find(item => item.rootSectionId === rootSectionId);
   if (!target) return undefined;

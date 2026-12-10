@@ -1,7 +1,8 @@
+import { readOjsIssueOrigin } from './ojsIssueOrigin';
 import type { OmiManuscriptState } from '../types/omi';
 import type { PublicationTemplate } from './publicationTemplates';
 
-export const OJS_ISSUE_ORIGIN = 'org.openmanuscript.ojs.issue';
+export { OJS_ISSUE_ORIGIN } from './ojsIssueOrigin';
 export const OJS_ISSUE_TEMPLATE_ID = 'omi-ojs-journal-issue';
 type RecordValue = Record<string, unknown>;
 function record(value: unknown): RecordValue | undefined {
@@ -14,7 +15,7 @@ function issn(value: unknown): string {
   return /^\d{7}[\dX]$/.test(candidate) ? candidate : '';
 }
 function originOf(state: Pick<OmiManuscriptState, 'extensions'>): RecordValue | undefined {
-  const origin = record(state.extensions?.[OJS_ISSUE_ORIGIN]);
+  const origin = record(readOjsIssueOrigin(state));
   return origin?.version === 1 && Array.isArray(origin.sections) ? origin : undefined;
 }
 function localLabel(value: unknown, locale: string): string {

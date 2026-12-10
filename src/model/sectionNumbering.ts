@@ -213,7 +213,7 @@ function formatOrdinal(
   }
 }
 
-function toRoman(value: number): string {
+export function toRoman(value: number): string {
   if (!Number.isInteger(value) || value <= 0) {
     return '';
   }

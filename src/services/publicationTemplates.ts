@@ -40,6 +40,7 @@ export function builtinPublicationTemplates(): PublicationTemplate[] {
     style.id = id; style.name = volume ? 'Book series — A5' : 'Journal — 150 × 240 mm';
     if (ojs) {
       style.name = 'OJS · Journal — 150 × 240 mm';
+      style.runningHeaders.odd.left = '[omi:short-article-title]';
       style.runningHeaders.even.right = '[omi:journal] [omi:volume]/[omi:number] ([omi:year])';
     }
     if (omp) {

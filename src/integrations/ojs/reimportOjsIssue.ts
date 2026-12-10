@@ -1,3 +1,4 @@
+import { canonicalIssueExtensions, readOjsIssueOrigin } from '../../model/ojsIssueOrigin';
 import { normalizeTitleMatter } from '../../model/frontMatter';
 import type { OmiManuscript } from '../../types/omi';
 import { createOmiStudyImportBatch } from '../../model/studyImport';
@@ -30,7 +31,7 @@ interface Origin {
   importedAt: string;
 }
 function originOf(document: OmiManuscript): Origin | undefined {
-  const origin = document.extensions?.[OJS_ISSUE_ORIGIN] as Origin | undefined;
+  const origin = readOjsIssueOrigin(document) as Origin | undefined;
   return origin?.version === 1 && Array.isArray(origin.sections) ? origin : undefined;
 }
 export function isSameOjsIssue(document: OmiManuscript, launch: OjsIssueHandoff): boolean {
@@ -144,7 +145,7 @@ export function appendNewOjsStudies(document: OmiManuscript, launch: OjsIssueHan
     }
   }
   const state = batch.finish();
-  state.extensions = { ...state.extensions, [OJS_ISSUE_ORIGIN]: origin };
+  state.extensions = { ...canonicalIssueExtensions(state.extensions), [OJS_ISSUE_ORIGIN]: origin };
   return ensureManuscriptRevisionStateDigests(commitManuscriptRevision(document, state, {
     summary: 'Added new studies from OJS issue', timestamp, events,
   }));
@@ -167,9 +168,9 @@ export function refreshOjsPublicationMatter(document: OmiManuscript, launch: Ojs
   state.titleMatter = normalizeTitleMatter(titleMatter);
   if (state.title === old.title) state.title = next.title;
   const nextOrigin = { ...origin, context: structuredClone(context), issue: structuredClone(launch.issue) };
-  state.extensions = { ...state.extensions, [OJS_ISSUE_ORIGIN]: nextOrigin };
+  state.extensions = { ...canonicalIssueExtensions(state.extensions), [OJS_ISSUE_ORIGIN]: nextOrigin };
   const events: CreateChangeEventInput[] = [
-    { operation: 'manuscript.snapshot.create', targetId: document.id, path: '/extensions/' + OJS_ISSUE_ORIGIN, previousValue: origin, nextValue: nextOrigin },
+    { operation: 'manuscript.snapshot.create', targetId: document.id, path: '/extensions', previousValue: document.extensions, nextValue: state.extensions },
   ];
   for (const key of ['title', 'titleMatter'] as const) {
     if (canonical(document[key]) !== canonical(state[key])) events.push({

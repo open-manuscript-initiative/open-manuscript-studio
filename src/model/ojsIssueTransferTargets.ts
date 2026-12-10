@@ -1,8 +1,8 @@
+import { readOjsIssueOrigin } from './ojsIssueOrigin';
 import type { OmiManuscriptState } from '../types/omi';
 import { partitionManuscriptStudies } from './sectionStructure';
 import type { PublicationArtifactRequest, PublicationArtifactTarget } from '../services/publicationArtifact';
 
-const ORIGIN = 'org.openmanuscript.ojs.issue';
 type Data = Record<string, unknown>;
 function object(value: unknown): Data {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid OJS issue provenance.');
@@ -22,7 +22,7 @@ export interface OjsIssueTransferTarget {
   publicationId: number;
 }
 export function listOjsIssueTransferTargets(state: OmiManuscriptState): OjsIssueTransferTarget[] {
-  const raw = state.extensions?.[ORIGIN];
+  const raw = readOjsIssueOrigin(state);
   if (!raw) return [];
   const origin = object(raw);
   if (origin.version !== 1 || typeof origin.installationId !== 'string' || !origin.installationId.trim() ||

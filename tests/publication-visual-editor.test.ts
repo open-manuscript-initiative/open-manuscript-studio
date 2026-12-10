@@ -403,15 +403,17 @@ test('print-page controls cover trim size, binding, bleed and pagination', () =>
   assert.match(documentCanvas, /publication-document-page-guide--bleed/);
 });
 
-test('the same print-page values feed generated export CSS', () => {
+test('the same print-page values feed generated export CSS', async () => {
+  const { withPrintRunningHeader, clonePublicationStyleTemplate, clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
+  const output = withPrintRunningHeader('<html><head></head></html>', createTestManuscript(), clonePublicationStyleTemplate(), clonePublicationPublisherTemplate());
   assert.match(exportRenderer, /const gutter = nonNegative\(style\.page\.gutter/);
   assert.match(exportRenderer, /const bleed = nonNegative\(style\.page\.bleed/);
   assert.match(exportRenderer, /cropMarks \? 'marks: crop;'/);
   assert.match(exportRenderer, /margin-left: \$\{innerMargin\}mm/);
   assert.match(exportRenderer, /counter-reset: page/);
-  assert.match(exportRenderer, /@page:left \{[\s\S]*@top-left \{ content:/);
-  assert.match(exportRenderer, /@page:right \{[\s\S]*@top-right \{ content:/);
-  assert.match(exportRenderer, /@page:first \{[\s\S]*content: none/);
+  assert.match(output, /@page:left \{[\s\S]*@top-left \{ content:/);
+  assert.match(output, /@page:right \{[\s\S]*@top-right \{ content:/);
+  assert.match(output, /@page:first \{[\s\S]*content: none/);
   assert.match(exportRenderer, /runningHeaderCssContent/);
 });
 

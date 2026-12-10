@@ -1,3 +1,5 @@
+import { ArticleRunningTitleEditor } from './ArticleRunningTitleEditor';
+import { RunningHeaderVariablePicker } from './RunningHeaderVariablePicker';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
 import { PublicationStyleExportPanel } from './PublicationStyleExportPanel';
@@ -1508,6 +1510,8 @@ function PublicationStyleEditorWorkspace({ workspaceStorage }: { workspaceStorag
                   <span>{copy.firstPageHeader}</span>
                 </label>
               </div>
+              <RunningHeaderVariablePicker header={style.runningHeaders} opening={style.articleOpeningFooter} onOpeningChange={articleOpeningFooter => patchStyle(current => ({ ...current, articleOpeningFooter }))} onChange={runningHeaders => patchStyle(current => ({ ...current, runningHeaders }))} />
+              <ArticleRunningTitleEditor locale={locale} />
             </fieldset>
           </div>
         ) : null}

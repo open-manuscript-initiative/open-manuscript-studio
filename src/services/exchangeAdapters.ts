@@ -1,3 +1,4 @@
+import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { OJS_ARTICLE_METADATA } from '../model/issueStudyCitationMetadata';
 import type { OmiManuscript } from '../types/omi';
 import type { DocxImportOptions } from './docxImportStrategy';
@@ -33,7 +34,7 @@ const builders = {
   latex: async manuscript => (await import('./exportLatex')).buildLatexExport(manuscript),
   epub: async manuscript => {
     const renderer = await import('./exportEpub');
-    return manuscript.extensions?.['org.openmanuscript.ojs.issue'] || manuscript.extensions?.[OJS_ARTICLE_METADATA]
+    return readOjsIssueOrigin(manuscript) || manuscript.extensions?.[OJS_ARTICLE_METADATA]
       ? renderer.buildEpubPublicationExport(manuscript) : renderer.buildEpubExport(manuscript);
   },
 } satisfies Record<DirectExportFormat, DirectBuilder>;

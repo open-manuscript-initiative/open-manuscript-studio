@@ -12,7 +12,7 @@ import { capturePublicationPageStyle, publicationPageStyles, removePublicationPa
 import { publicationPageStylesCopy } from '../i18n/publicationPageStyles';
 import { usePublicationMeasurementUnit } from './PublicationMeasurementControls';
 import { MatterNumber } from './PublicationMatterControls';
-import { RunningHeaderVariablePicker } from './RunningHeaderVariablePicker';
+import { RunningHeaderVariablePicker, runningPageLabels } from './RunningHeaderVariablePicker';
 
 export function PublicationPageStylesPanel({ style, sections, locale, selectedSectionId, onChange, checker }: {
   style: PublicationStyle; sections: OmiSection[]; locale: string; selectedSectionId?: string | null; onChange: (style: PublicationStyle) => void; checker?: ReactNode;
@@ -58,10 +58,7 @@ export function PublicationPageStylesPanel({ style, sections, locale, selectedSe
     return <>
       <label className="publication-style-toggle"><input type="checkbox" checked={header.enabled} onChange={(e) => update({ ...header, enabled: e.target.checked }, showFirst)} /><span>{copy.enabled}</span></label>
       <label className="publication-style-toggle"><input type="checkbox" checked={showFirst} onChange={(e) => update(header, e.target.checked)} /><span>{copy.first}</span></label>
-      <div className="publication-style-grid">{(['even', 'odd'] as const).flatMap((side) => (['left', 'right'] as const).map((position) => {
-        const labels = { even: { left: copy.evenLeft, right: copy.evenRight }, odd: { left: copy.oddLeft, right: copy.oddRight } };
-        return <label key={`${side}-${position}`}><span>{labels[side][position]}</span><textarea aria-label={labels[side][position]} rows={2} maxLength={1000} value={header[side][position]} onChange={(e) => update({ ...header, [side]: { ...header[side], [position]: e.target.value } }, showFirst)} /></label>;
-      }))}
+      <div className="publication-style-grid">
       <label><span>{copy.fontSize}</span><input type="number" min={1} max={100} step={0.5} value={header.fontSize} onChange={(e) => { if (e.target.valueAsNumber >= 1 && e.target.valueAsNumber <= 100) update({ ...header, fontSize: e.target.valueAsNumber }, showFirst); }} /></label>
       <label><span>{copy.ruleWidth}</span><input type="number" min={0} max={20} step={0.1} value={header.rule.width} onChange={(e) => { if (e.target.valueAsNumber >= 0 && e.target.valueAsNumber <= 20) update({ ...header, rule: { ...header.rule, width: e.target.valueAsNumber } }, showFirst); }} /></label></div>
       <label className="publication-style-toggle"><input type="checkbox" checked={header.rule.enabled} onChange={(e) => update({ ...header, rule: { ...header.rule, enabled: e.target.checked } }, showFirst)} /><span>{copy.rule}</span></label>
@@ -100,7 +97,7 @@ export function PublicationPageStylesPanel({ style, sections, locale, selectedSe
         </div>
         <label className="publication-style-toggle"><input type="checkbox" checked={master.page.mirroredMargins} onChange={(e) => patchMaster({ page: { ...master.page, mirroredMargins: e.target.checked } })} /><span>{copy.mirror}</span></label>
         <label className="publication-style-toggle"><input type="checkbox" checked={master.page.cropMarks} onChange={(e) => patchMaster({ page: { ...master.page, cropMarks: e.target.checked } })} /><span>{copy.crop}</span></label>
-        <details><summary>{copy.headers}</summary>{headerFields(master.runningHeaders, master.showFirstPage, (runningHeaders, showFirstPage) => patchMaster({ runningHeaders, showFirstPage }))}</details>
+        <details><summary>{runningPageLabels(locale).title}</summary>{headerFields(master.runningHeaders, master.showFirstPage, (runningHeaders, showFirstPage) => patchMaster({ runningHeaders, showFirstPage }))}</details>
       </> : null}
     </fieldset>
     <fieldset><legend>{copy.sectionSettings}</legend>

@@ -66,7 +66,7 @@ export function buildPdfPrintDocument(
   );
 
   let output = styledHtml;
-  if (normalizedContentMode === 'publication' && profile.publicationStyle?.pageStyles) {
+  if (normalizedContentMode === 'publication' && profile.publicationStyle) {
     output = withPublicationStyleCss(output, profile.publicationStyle, 'print');
     const applied = getAppliedPublicationTemplate(manuscript);
     output = withPrintRunningHeader(output, manuscript, profile.publicationStyle,

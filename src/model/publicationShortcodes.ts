@@ -1,3 +1,4 @@
+import { readOjsIssueOrigin } from './ojsIssueOrigin';
 import { readOmpVolumeOrigin } from './ompVolumeOrigin';
 import type { OmiManuscriptState } from '../types/omi';
 import { collectPublicationContributors } from './publicationRendering';
@@ -21,7 +22,7 @@ function localized(value: unknown, locale: string, strict = false): string {
     .find((item): item is string => typeof item === 'string' && !!item.trim())?.trim() ?? '';
 }
 export function publicationShortcodeValues(state: OmiManuscriptState, requestedLocale?: string): Record<Code, string> {
-  const origin = record(state.extensions?.['org.openmanuscript.ojs.issue']);
+  const origin = record(readOjsIssueOrigin(state));
   const ompOrigin = record(readOmpVolumeOrigin(state));
   const ompMatter = record(ompOrigin.publicationMatter), ompSeries = record(ompMatter.series);
   const context = record(origin.context), issue = record(origin.issue), snapshot = record(context.publicationMatter);

@@ -184,6 +184,7 @@ test('DTP-20 header shortcode aliases use existing render semantics and keep unk
   const { normalizeRunningShortcodes, appendRunningHeaderToken, containsSectionRunningShortcodes } = await import('../src/model/publicationRunningShortcodes.ts');
   assert.equal(normalizeRunningShortcodes('[omi:page-number] [omi:section-title] [omi:short-section-title] [omi:journal] [omi:volume] [omi:number] [omi:year] [omi:unknown]'),
     '{{pageNumber}} {{sectionTitle}} {{shortSectionTitle}} {{journalTitle}} {{volume}} {{issue}} {{year}} [omi:unknown]');
+  assert.equal(normalizeRunningShortcodes('{{shortArticleTitle}}'), normalizeRunningShortcodes('[omi:short-article-title]'));
   assert.equal(appendRunningHeaderToken('Existing', 'page-number'), 'Existing [omi:page-number]');
   assert.equal(appendRunningHeaderToken('x'.repeat(1000), 'year'), undefined);
   assert.equal(containsSectionRunningShortcodes('[omi:section-title]'), true);
@@ -222,4 +223,23 @@ test('DTP-20 cross-reference inventory resolves current targets and detects inco
   assert.equal(missing.missingTarget, true);
   assert.equal(publicationReferenceInventory({ ...manuscript, crossReferences: [{ ...reference, anchorId: 'wrong' }] }, 'en')[0]!.anchorMismatch, true);
   assert.equal(publicationReferenceInventory({ ...manuscript, sections: [{ ...manuscript.sections[0]!, blocks: [] }, manuscript.sections[1]!] }, 'en')[0]!.anchorMismatch, true);
+});
+
+test('editorial running titles survive OMI save and article projection without affecting another article', async () => {
+  const { getRunningTitle, withRunningTitle, createRunningStudyFields } = await import('../src/model/publicationRunningShortcodes.ts');
+  const { createJournalIssueFromOjsHandoff } = await import('../src/integrations/ojs/importOjsIssue.ts');
+  const { createOjsIssueHandoffFixture } = await import('./fixtures/ojsIssueHandoff.ts');
+  const { projectIssueStudyForExport } = await import('../src/model/issueStudyExport.ts');
+  const issue = createJournalIssueFromOjsHandoff(createOjsIssueHandoffFixture(), 'hu');
+  const [a, b] = issue.sections.filter(section => section.studyMetadata);
+  const updated = { ...issue, ...withRunningTitle(issue, a!.id, 'Saját rövid cím') };
+  const saved = parseOmiJson(serializeOmiJson(updated));
+  assert.equal(getRunningTitle(saved, a!.id), 'Saját rövid cím');
+  const fields = createRunningStudyFields(saved);
+  assert.equal(fields.bySection.get(a!.id)?.['article-title'], a!.title);
+  assert.equal(fields.bySection.get(b!.id)?.['short-article-title'], b!.title);
+  const article = projectIssueStudyForExport(saved, a!.id);
+  assert.equal(article.title, a!.title);
+  assert.equal(createRunningStudyFields(article).fallback['short-article-title'], 'Saját rövid cím');
+  assert.equal(createRunningStudyFields(withRunningTitle(saved, a!.id, '')).bySection.get(a!.id)?.['short-article-title'], a!.title);
 });

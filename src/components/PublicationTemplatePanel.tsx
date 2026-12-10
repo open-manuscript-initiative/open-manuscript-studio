@@ -1,3 +1,4 @@
+import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { PublicationTemplateEditor } from './PublicationTemplateEditor';
 import { translateCatalog } from '../i18n/translate';
 import type { PublicationTemplate } from '../model/publicationTemplates';
@@ -7,7 +8,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { publicationTemplatesCopy } from '../i18n/publicationTemplates';
 import { getPublicationMatter } from '../model/publicationMatter';
 import { readOmpVolumeOrigin } from '../model/ompVolumeOrigin';
-import { OJS_ISSUE_ORIGIN, suggestOjsIssueTemplate } from '../model/ojsIssuePublication';
+import { suggestOjsIssueTemplate } from '../model/ojsIssuePublication';
 import { capturePublicationTemplate, OMP_VOLUME_TEMPLATE_ID, deletePublicationTemplate, importPublicationTemplate, isBuiltinPublicationTemplate, savePublicationTemplate } from '../services/publicationTemplates';
 import { saveExportText } from '../services/exportFileDelivery';
 import type { PublicationStyle } from '../services/publicationStyleExport';
@@ -53,7 +54,7 @@ export function PublicationTemplatePanel({ locale, style, onApplied }: { locale:
     <summary>{copy.title}</summary>
     <p>{copy.help}</p>
     <fieldset disabled={busy}>
-      <PublicationTemplateSelector ompVolume={ompVolume} ojsIssue={!!manuscript.extensions?.[OJS_ISSUE_ORIGIN]} templates={templates} locale={locale} kind={kind} value={selected?.id ?? ''} onChange={(template) => {
+      <PublicationTemplateSelector ompVolume={ompVolume} ojsIssue={!!readOjsIssueOrigin(manuscript)} templates={templates} locale={locale} kind={kind} value={selected?.id ?? ''} onChange={(template) => {
         setSelectedId(template?.id ?? ''); setMessage('');
         setName(template ? publicationTemplateName(template, locale) : ''); setAssociation(template?.association ?? '');
       }} />
