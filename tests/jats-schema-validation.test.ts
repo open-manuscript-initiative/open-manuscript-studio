@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { createOjsIssueHandoffFixture } from './fixtures/ojsIssueHandoff.ts';
+import { createJournalIssueFromOjsHandoff } from '../src/integrations/ojs/importOjsIssue.ts';
+import { projectIssueStudyForExport } from '../src/model/issueStudyExport.ts';
+import { getParentSectionId } from '../src/model/sectionStructure.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { createEquationBlock } from '../src/model/visualBlocks.ts';
 import { buildJatsPackage } from '../src/services/exportJatsPackage.ts';
@@ -214,4 +218,16 @@ test('validator rejects input-side entity declarations and internal subsets', as
   const internalSubset = await validateJats14ArticleAuthoring('<!DOCTYPE article [<!ELEMENT article ANY>]><article/>');
   assert.equal(internalSubset.valid, false);
   assert.equal(internalSubset.diagnostics[0]?.code, 'unsafe-xml');
+});
+
+test('both full-text OJS issue articles validate independently against the pinned JATS DTD', async () => {
+  const issue = createJournalIssueFromOjsHandoff(createOjsIssueHandoffFixture(), 'hu');
+  const roots = issue.sections.filter(section => !getParentSectionId(section));
+  assert.equal(roots.length, 2);
+  for (const root of roots) {
+    const article = projectIssueStudyForExport(issue, root.id);
+    const { xml } = renderJatsArticle(article);
+    const validation = await validateJats14ArticleAuthoring(xml);
+    assert.equal(validation.valid, true, JSON.stringify({ title: root.title, diagnostics: validation.diagnostics }));
+  }
 });

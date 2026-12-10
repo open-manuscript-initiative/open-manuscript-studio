@@ -1,3 +1,4 @@
+import { issuePdfRequest } from '../contracts/ojsIssuePdfContract.js';
 import { ompMetadataRequest } from '../contracts/ompMetadataContract.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -14,6 +15,7 @@ import {
   inspectEditorialWorkflow,
   reconcileEditorialMetadata,
   reconcileOjsIssuePages,
+  transferIssueGalley,
   reconcileOmpChapterPages,
   reconcileOmpVolumeMetadata,
   inspectOmpEditorialWorkflow,
@@ -114,3 +116,10 @@ editorialConnectorRouter.post(
   `${prefix}/omp-workflow-status`, versionedEditorialBoundary(''), requireSession,
   handler((user, id, body) => inspectOmpEditorialWorkflow(user, id, workflowInspectionRequest.parse(body).submissionId)),
 );
+
+for (const format of ['pdf', 'html'] as const) {
+  editorialConnectorRouter.post(
+    `${prefix}/issue-${format}`, versionedEditorialBoundary(''), requireSession,
+    handler((user, id, body) => transferIssueGalley(user, id, issuePdfRequest.parse(body), format)),
+  );
+}

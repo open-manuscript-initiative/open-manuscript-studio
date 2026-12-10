@@ -1,9 +1,11 @@
+import { createOjsIssueHandoffFixture } from './fixtures/ojsIssueHandoff.ts';
+import { validateJats4rProfile } from '../src/services/jats4rProfileValidator.ts';
 import { createRunningStudyFields, normalizeRunningShortcodes } from '../src/model/publicationRunningShortcodes.ts';
 import { withPrintRunningHeader, clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendNewOjsStudies, compareOjsIssue, isSameOjsIssue, refreshOjsPublicationMatter } from '../src/integrations/ojs/reimportOjsIssue.ts';
-import { createJournalIssueFromOjsHandoff, OJS_ISSUE_ORIGIN, type OjsIssueHandoff } from '../src/integrations/ojs/importOjsIssue.ts';
+import { createJournalIssueFromOjsHandoff, OJS_ISSUE_ORIGIN } from '../src/integrations/ojs/importOjsIssue.ts';
 import { getDocumentStructureProfile } from '../src/model/documentProfile.ts';
 import { createPublicationMatter, getPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/model/publicationMatter.ts';
 import { getParentSectionId } from '../src/model/sectionStructure.ts';
@@ -13,26 +15,8 @@ import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { publicationShortcodeValues, resolvePublicationShortcodes, resolvePublicationMatterText } from '../src/model/publicationShortcodes.ts';
 
-function fixture(): OjsIssueHandoff {
-  const article = (id: string, title: string, sequence: number) => ({
-    submissionExternalId: id, publicationExternalId: id, sequence,
-    submission: { externalId: id, title: { hu: title }, primaryLocale: 'hu', abstract: { hu: 'Összefoglaló' }, keywords: { hu: ['történelem'] } },
-    contributors: [{ name: { given: 'Ada', family: 'Author' } }],
-    sourceDocument: { kind: 'docx' as const, fileExternalId: id, paragraphs: [{ text: 'Imported body ' + id }] },
-  });
-  return {
-    protocol: 'omi-integration/1', profile: 'omi-integration/1/ojs', kind: 'issue',
-    installation: { installationId: 'journal-1' },
-    context: { externalId: '1', name: { hu: 'Folyóirat' } },
-    issue: { externalId: '41', published: false, volume: 26, number: 4, year: 2026, printIssn: '1234-5679', onlineIssn: '2049-3630' },
-    sections: [
-      { externalId: '2', title: { hu: 'Tanulmányok' }, sequence: 1, articles: [article('7', 'Első tanulmány', 1)] },
-      { externalId: '3', title: { hu: 'Recenziók' }, sequence: 2, articles: [article('8', 'Recenzió', 1)] },
-    ],
-  };
-}
 test('issue becomes one native journal issue with separate studies and OJS identities', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   const result = createJournalIssueFromOjsHandoff(input, 'hu');
   assert.equal(getPublicationMatter(result)?.publicationKind, 'journal-issue');
   assert.equal(getDocumentStructureProfile(result).noteNumberingScope, 'study');
@@ -52,17 +36,17 @@ test('issue becomes one native journal issue with separate studies and OJS ident
   assert.deepEqual(origin.sections.flatMap(section => section.articles.map(article => article.rootSectionId)), roots.map(section => section.id));
 });
 test('rejects duplicate submissions and missing sources instead of partial issue', () => {
-  const duplicate = fixture();
+  const duplicate = createOjsIssueHandoffFixture();
   duplicate.sections[1]!.articles[0] = duplicate.sections[0]!.articles[0]!;
   assert.throws(() => createJournalIssueFromOjsHandoff(duplicate, 'hu'));
-  const missing = fixture();
+  const missing = createOjsIssueHandoffFixture();
   delete missing.sections[1]!.articles[0]!.sourceDocument;
   assert.throws(() => createJournalIssueFromOjsHandoff(missing, 'hu'));
 });
 
 
 test('planned article exports preserve distinct citation identifiers, localized journal and reviewed pages', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   input.issue.doi = '10.1234/issue.26.4';
   const first = input.sections[0]!.articles[0]!;
   first.submission = { ...first.submission, externalId: first.submissionExternalId, publicationExternalId: first.publicationExternalId,
@@ -102,7 +86,7 @@ test('planned article exports preserve distinct citation identifiers, localized 
 });
 
 test('legacy plugin omits article DOI and old imported pagination instead of guessing', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   input.issue.doi = '10.1234/issue';
   const issue = createJournalIssueFromOjsHandoff(input, 'hu');
   const root = issue.sections.find(section => !getParentSectionId(section))!;
@@ -121,13 +105,13 @@ test('legacy plugin omits article DOI and old imported pagination instead of gue
 
 
 test('repeat import detects source changes, additions and removals, preserving local editing and revision identity', () => {
-  const original = fixture();
+  const original = createOjsIssueHandoffFixture();
   const document = createJournalIssueFromOjsHandoff(original, 'hu');
   const first = document.sections[0]!;
   first.title = 'Helyi szerkesztés';
   const originalSections = structuredClone(document.sections);
   assert.deepEqual(compareOjsIssue(document, original).items.map(item => item.status), ['unchanged', 'unchanged']);
-  const changed = fixture();
+  const changed = createOjsIssueHandoffFixture();
   changed.sections[0]!.articles[0]!.sourceDocument!.paragraphs![0]!.text = 'New OJS version';
   changed.sections[1]!.articles = [];
   const incoming = structuredClone(original.sections[1]!.articles[0]!);
@@ -147,7 +131,7 @@ test('repeat import detects source changes, additions and removals, preserving l
   assert.equal(isSameOjsIssue(next, { ...changed, installation: { installationId: 'another' } }), false);
 });
 test('removed local study is never silently reinserted', () => {
-  const launch = fixture();
+  const launch = createOjsIssueHandoffFixture();
   const document = createJournalIssueFromOjsHandoff(launch, 'hu');
   document.sections = document.sections.filter(item => item.id !== document.sections[0]!.id);
   assert.equal(compareOjsIssue(document, launch).items[0]?.status, 'locally-removed');
@@ -156,7 +140,7 @@ test('removed local study is never silently reinserted', () => {
 
 
 test('issue HTML displays public authors under the correct study, not at issue level', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   input.sections[0]!.articles[0]!.contributors = [{ name: { given: 'Ada', family: 'FirstAuthor' }, email: 'private-ada@example.test' }];
   input.sections[1]!.articles[0]!.contributors = [{ name: { given: 'Bela', family: 'SecondAuthor' } }];
   const issue = createJournalIssueFromOjsHandoff(input, 'hu');
@@ -176,7 +160,7 @@ test('issue HTML displays public authors under the correct study, not at issue l
 });
 
 test('publication matter shortcodes expand current issue metadata and public authors without mutating template', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   input.context.publicationMatter = { publisher: { hu: 'Kiadó & Társai' }, address: 'Sárospatak', editorialBoard: [{ role: 'Főszerkesztő', members: [{ name: 'Public Editor', email: 'private@example.test' }] }] };
   input.sections[0]!.articles[0]!.contributors = [{ name: { given: 'Ada', family: 'FirstAuthor' }, email: 'private-author@example.test' }];
   const issue = createJournalIssueFromOjsHandoff(input, 'hu');
@@ -200,9 +184,9 @@ test('publication matter shortcodes expand current issue metadata and public aut
 });
 
 test('refreshes only OJS imprint and masthead metadata on a previously imported issue', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   const issue = createJournalIssueFromOjsHandoff(input, 'hu');
-  const incoming = fixture();
+  const incoming = createOjsIssueHandoffFixture();
   incoming.context.publicationMatter = { publisher: 'New publisher' };
   const next = refreshOjsPublicationMatter(issue, incoming);
   assert.equal(publicationShortcodeValues(next).publisher, 'New publisher');
@@ -215,7 +199,7 @@ test('refreshes only OJS imprint and masthead metadata on a previously imported 
 });
 
 test('bilingual title matter resolves locale variants independently of document language', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   input.context.name = { hu_HU: 'Folyóirat', en_US: 'Journal' };
   input.context.publicationMatter = { publisher: { hu: 'Kiadó', en: 'Publisher' }, editorialBoard: [{ role: { hu: 'Főszerkesztő', en_US: 'Editor-in-chief' }, members: [{ name: 'Editor Name', affiliation: { hu: 'Egyetem', en: 'University' } }] }] };
   const article = input.sections[0]!.articles[0]!;
@@ -242,7 +226,7 @@ test('bilingual title matter resolves locale variants independently of document 
 });
 
 test('running fields use the current study DOI and real page counter', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   input.issue.doi = '10.1234/issue';
   for (const [index, section] of input.sections.entries()) {
     const article = section.articles[0]!;
@@ -267,7 +251,7 @@ test('running fields use the current study DOI and real page counter', () => {
 });
 
 test('planned issue preserves the full opening article title only once when OJS metadata is shorter', () => {
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   const article = input.sections[0]!.articles[0]!;
   const fullTitle = 'Első tanulmány. Hatástörténeti vizsgálat';
   article.sourceDocument!.paragraphs = [
@@ -285,7 +269,7 @@ test('planned issue preserves the full opening article title only once when OJS 
 });
 
 test('large planned issue preserves article ordering, separate identities and one complete initial revision',()=>{
-  const input=fixture();
+  const input=createOjsIssueHandoffFixture();
   const original=input.sections[0]!.articles[0]!;
   input.sections[0]!.articles=Array.from({length:40},(_,index)=>{
     const id=String(index+100);
@@ -311,7 +295,7 @@ test('journal EPUB keeps article identities, language variants and verified prin
   const { writeFileSync } = await import('node:fs');
   const { OdtZip } = await import('../src/services/odtZip.ts');
   const { checkScholarlyEpub } = await import('./checkScholarlyEpub.ts');
-  const input = fixture();
+  const input = createOjsIssueHandoffFixture();
   const first = input.sections[0]!.articles[0]!;
   first.sourceDocument = { kind: 'docx', fileExternalId: '7',
     paragraphs: [{ text: 'Article with a footnote', inline: [{ kind: 'text', text: 'Article with a footnote' }, { kind: 'footnoteReference', footnoteId: '1' }] }],
@@ -376,7 +360,7 @@ test('the common OJS template and a journal copy render the linked issue across 
   const { OJS_ISSUE_TEMPLATE_ID, suggestOjsIssueTemplate } = await import('../src/model/ojsIssuePublication.ts');
   const { builtinPublicationTemplates, prepareTemplatedPublication, capturePublicationTemplate } = await import('../src/services/publicationTemplates.ts');
   const { clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
-  const launch = fixture();
+  const launch = createOjsIssueHandoffFixture();
   launch.issue.identification = { hu: 'XXVI. évfolyam, 4. szám', en: 'Volume 26, number 4' };
   launch.issue.title = { hu: 'Tematikus szám', en: 'Special issue' };
   launch.issue.doi = '10.1234/issue-4';
@@ -402,7 +386,7 @@ test('the common OJS template and a journal copy render the linked issue across 
   assert.equal(template.defaults.publicationYear, undefined);
   assert.equal(template.textDefaults?.title, undefined);
   assert.equal(suggestOjsIssueTemplate(imported, [standard, template])?.id, template.id);
-  const nextLaunch = fixture();
+  const nextLaunch = createOjsIssueHandoffFixture();
   Object.assign(nextLaunch.issue, { externalId: '42', number: '1–2', year: 2027 });
   const next = createJournalIssueFromOjsHandoff(nextLaunch, 'hu');
   const applied = { ...next, ...await prepareTemplatedPublication(next, template) };
@@ -420,4 +404,72 @@ test('the common OJS template and a journal copy render the linked issue across 
   assert.equal(refreshOjsPublicationMatter(refreshed, changed), refreshed);
   assert.equal(refreshOjsPublicationMatter({ ...manuscript, title: 'Edited title' }, changed).title, 'Edited title');
   assert.equal(publicationShortcodeValues(refreshed, 'en')['issue-title'], 'Special issue');
+});
+
+test('whole issue and per-article HTML expose independently readable text at their original destinations', async () => {
+  const { prepareFullIssueHtml } = await import('../src/app/ojsIssuePdfReturn.ts');
+  const { verifyIssuePdfResponse } = await import('../server/src/contracts/ojsIssuePdfContract.ts');
+  const { listOjsIssueTransferTargets } = await import('../src/model/ojsIssueTransferTargets.ts');
+  const { prepareIssueStudyPublication } = await import('../src/services/issueStudyPublication.ts');
+  const { clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
+  const { extractManuscriptState, createInitialVersioningEnvelope } = await import('../src/model/versioning.ts');
+  const state = extractManuscriptState(createJournalIssueFromOjsHandoff(createOjsIssueHandoffFixture(), 'hu'));
+  const { createPublicationMatterFrame } = await import('../src/model/publicationMatterFrames.ts');
+  const matter = getPublicationMatter(state)!;
+  const titlePage = matter.pages.find(page => page.kind === 'title-page')!;
+  const frame = createPublicationMatterFrame('text', 105, 50);
+  frame.content = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Szerkesztőségi próba' }] }] });
+  titlePage.enabled = true;
+  titlePage.frames = [frame];
+  state.extensions![PUBLICATION_MATTER_EXTENSION] = matter;
+  const source = { ...state, ...createInitialVersioningEnvelope(state, { summary: 'Issue with title page', timestamp: state.updatedAt, completeness: 'complete' }) };
+  const targets = listOjsIssueTransferTargets(source);
+  const layout = { style: clonePublicationStyleTemplate(), identity: clonePublicationPublisherTemplate() };
+  const full = await prepareFullIssueHtml(source, layout, targets[0]!, 'hu', async input => {
+    assert.equal(input.issueId, 41);
+    assert.equal('submissionId' in input, false);
+    const target = { ...input, protocol: 'omi-issue-html/1', published: false };
+    if (input.action === 'inspect') {
+      const result = { ...target, state: 'f'.repeat(64) };
+      assert.throws(() => verifyIssuePdfResponse(input, result, 'pdf'));
+      return verifyIssuePdfResponse(input, result, 'html');
+    }
+    const html = Buffer.from(input.artifactBase64, 'base64').toString('utf8');
+    assert.match(html, /<html lang="hu"/);
+    assert.match(html, /Első tanulmány/);
+    assert.match(html, /Szerkesztőségi próba/);
+    assert.doesNotMatch(html, /<svg\b/);
+    assert.match(html, /Imported body 7/);
+    assert.match(html, /Imported body 8/);
+    assert.equal(input.build.output.format, 'html');
+    if (process.env.PKP_HTML_FIXTURE) (await import('node:fs')).writeFileSync(process.env.PKP_HTML_FIXTURE + '/issue.html', html);
+    return verifyIssuePdfResponse(input, { ...target, issueFileId: 31, issueGalleyId: 32, buildId: input.build.id,
+      sha256: input.build.output.digest.value }, 'html');
+  });
+  assert.equal((await full.transfer()).issueGalleyId, 32);
+  for (const target of targets) {
+    const { artifacts } = await prepareIssueStudyPublication(source, target.rootSectionId, ['html']);
+    const html = artifacts[0]!.previewText!;
+    assert.match(html, /<html lang="hu"/);
+    assert.ok(html.includes('Imported body ' + target.submissionId));
+    assert.ok(!html.includes('Imported body ' + (target.submissionId === 7 ? 8 : 7)));
+    if (process.env.PKP_HTML_FIXTURE) (await import('node:fs')).writeFileSync(process.env.PKP_HTML_FIXTURE + '/article-' + target.submissionId + '.html', html);
+  }
+});
+
+test('each OJS issue article exports its own full text and passes the JATS4R profile', () => {
+  const issue = createJournalIssueFromOjsHandoff(createOjsIssueHandoffFixture(), 'hu');
+  const roots = issue.sections.filter(section => !getParentSectionId(section));
+  assert.equal(roots.length, 2);
+  for (const [index, root] of roots.entries()) {
+    const article = projectIssueStudyForExport(issue, root.id);
+    const rendered = renderJatsArticle(article);
+    assert.equal(rendered.validForExport, true, JSON.stringify(rendered.diagnostics));
+    assert.ok(rendered.xml.includes('<article-title>' + root.title + '</article-title>'));
+    assert.ok(rendered.xml.includes('Imported body ' + (index + 7)));
+    assert.ok(!rendered.xml.includes('Imported body ' + (8 - index)));
+    assert.match(rendered.xml, /xml:lang="hu"/);
+    const profile = validateJats4rProfile(rendered.xml);
+    assert.equal(profile.valid, true, JSON.stringify(profile.diagnostics));
+  }
 });

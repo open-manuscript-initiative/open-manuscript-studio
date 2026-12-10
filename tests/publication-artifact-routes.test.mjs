@@ -18,6 +18,8 @@ let wrongCapabilityProfile = false;
 let legacyChapterInspection = false;
 
 let journalProof = false;
+let nativeJatsAvailable = false;
+let nativeJatsReceipt = false;
 let epubAvailable = true;
 let epubValid = true;
 const epubGate = new URL('../server/dist/services/epubCheckGate.js', import.meta.url).href;
@@ -216,9 +218,11 @@ mock.method(globalThis, 'fetch', async (url, init) => {
   }
   if (journalProof && body.action === 'inspect') {
     Object.assign(success, { contextId: 7, installationId: 'journal-a', issueId: 21, workflowToken: 'c'.repeat(64) });
+    if (nativeJatsAvailable) success.nativeJats = { locale: 'hu', genreIds: [2] };
     success.formats.push({ id: 'epub', available: epubAvailable, mediaType: 'application/epub+zip', maxBytes: 32 * 1024 * 1024 });
   }
   if (journalProof && body.action === 'transfer') {
+    if (nativeJatsReceipt && body.nativeJats) success.nativeJatsFileId = 29;
     Object.assign(success, { issueId: 21, mediaType: body.mediaType, artifactFileName: body.fileName,
       format: body.format, buildId: body.build.id, sha256: body.build.output.digest.value });
   }
@@ -584,4 +588,31 @@ test('journal EPUB gate binds bytes, capability and the complete native target b
     assert.equal((await request(proof)).status, 200);
     assert.deepEqual(calls.map(call => call.body.action), ['inspect', 'transfer']);
   } finally { journalProof = false; epubValid = true; epubAvailable = true; }
+});
+
+test('native JATS validates the XML and binds the primary article source before transfer', async () => {
+  provider = 'ojs'; enabled = true; remoteStatus = 200; trusted = true; journalProof = true;
+  const bytes = Buffer.from('<article dtd-version="1.4" xml:lang="hu"><front><article-meta><title-group><article-title>Cikk</article-title></title-group><contrib-group><contrib contrib-type="author"><name><surname>Minta</surname></name></contrib></contrib-group><abstract><p>Minta</p></abstract></article-meta></front><body><p>Szöveg.</p></body></article>');
+  const proof = { ...transfer, format: 'jats', mediaType: 'application/xml', fileName: 'article.xml', nativeJats: true,
+    expectedInstallationId: 'journal-a', expectedIssueId: 21, expectedWorkflowToken: 'c'.repeat(64),
+    artifactBase64: bytes.toString('base64'), build: { ...build, output: {
+      format: 'jats', fileName: 'article.xml', mediaType: 'application/xml', byteLength: bytes.length,
+      digest: { algorithm: 'sha256', value: createHash('sha256').update(bytes).digest('hex') },
+    } } };
+  try {
+    calls = [];
+    assert.equal((await request({ ...proof, artifactBase64: Buffer.from('<article/>').toString('base64') })).status, 422);
+    assert.equal(calls.length, 0);
+    assert.equal((await request(proof)).status, 409);
+    nativeJatsAvailable = true;
+    assert.equal((await request({ ...proof, genreId: 8 })).status, 409);
+    assert.ok(calls.every(call => call.body.action === 'inspect'));
+    assert.equal((await request(proof)).status, 502);
+    nativeJatsReceipt = true;
+    calls = [];
+    const result = await request(proof);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.receipt.nativeJatsFileId, 29);
+    assert.deepEqual(calls.map(call => call.body.action), ['inspect', 'transfer']);
+  } finally { journalProof = false; nativeJatsAvailable = false; nativeJatsReceipt = false; }
 });

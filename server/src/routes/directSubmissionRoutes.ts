@@ -1,3 +1,4 @@
+import { MAX_JATS_VALIDATION_BYTES, validateJats14ArticleAuthoring } from '../services/jatsValidator.js';
 import { nativeClient, RemoteError } from '../integrations/publishing/nativePublishingClient.js';
 import { decodeEpubCheckInput, validateEpubForPublication } from '../services/epubCheckGate.js';
 import { editorialConnectorRouter } from './editorialConnectorRoutes.js';
@@ -47,6 +48,7 @@ const publicationArtifactSchema = z.object({
   artifactBase64: z.string().max(46 * 1024 * 1024).optional(),
   build: z.record(z.string(), z.unknown()).optional(),
   confirmed: z.literal(true).optional(),
+  nativeJats: z.literal(true).optional(),
   expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   expectedJournalId: z.number().int().positive().optional(),
   expectedIssueId: z.number().int().positive().optional(),
@@ -67,6 +69,9 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   }
 
   const data = body.data;
+  if (data.nativeJats && (data.action !== 'transfer' || data.format !== 'jats' || !data.expectedIssueId)) {
+    response.status(400).json({ error: { message: 'A native JATS source requires an inspected article in a planned issue.' } }); return;
+  }
   const chapterScoped = data.chapterId !== undefined;
   if (chapterScoped ? (!data.expectedContextId || !data.expectedInstallationId || !data.publicationId ||
       data.expectedSourceChapterId === undefined || !data.chapterPublicationFormatId ||
@@ -191,22 +196,37 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         return;
       }
     }
-    if (journalEpub) {
+    if (data.nativeJats) {
+      const encoded = data.artifactBase64!;
+      if (encoded.length > Math.ceil(MAX_JATS_VALIDATION_BYTES / 3) * 4) {
+        response.status(422).json({ error: { message: 'JATS XML exceeds the validation size limit.' } }); return;
+      }
+      const bytes = Buffer.from(encoded, 'base64');
+      const xml = bytes.toString('utf8');
+      if (bytes.toString('base64') !== encoded || !Buffer.from(xml, 'utf8').equals(bytes) ||
+          !(await validateJats14ArticleAuthoring(xml)).valid) {
+        response.status(422).json({ error: { message: 'The native JATS source must be valid UTF-8 JATS 1.4 Article Authoring XML.' } }); return;
+      }
+    }
+    if (journalEpub || data.nativeJats) {
       const inspected = record(await nativeClient(baseUrl, credential.apiKey)('POST', 'omi-integration/publication-artifact', {
         action: 'inspect', manuscriptId: data.manuscriptId, submissionId: data.submissionId, publicationId: data.publicationId,
         expectedInstallationId: data.expectedInstallationId, expectedIssueId: data.expectedIssueId,
       }));
       const size = record(data.build?.output).byteLength;
+      const native = record(inspected.nativeJats);
       if (inspected.protocol !== 'omi-publication-artifact/1' || inspected.published !== false ||
-          inspected.contextId !== data.expectedJournalId || inspected.installationId !== data.expectedInstallationId ||
+          (journalEpub && inspected.contextId !== data.expectedJournalId) || inspected.installationId !== data.expectedInstallationId ||
           inspected.submissionId !== data.submissionId || inspected.publicationId !== data.publicationId ||
           inspected.issueId !== (data.expectedIssueId ?? null) || inspected.workflowToken !== data.expectedWorkflowToken ||
+          (data.nativeJats && (native.locale !== data.locale ||
+            !Array.isArray(native.genreIds) || !native.genreIds.includes(data.genreId))) ||
           !Array.isArray(inspected.formats) || !inspected.formats.some(value => {
             const cap = record(value);
-            return cap.id === 'epub' && cap.mediaType === 'application/epub+zip' && cap.available === true &&
+            return cap.id === data.format && cap.mediaType === (journalEpub ? 'application/epub+zip' : 'application/xml') && cap.available === true &&
               typeof cap.maxBytes === 'number' && typeof size === 'number' && cap.maxBytes >= size;
           })) {
-        response.status(409).json({ error: { message: 'OJS journal, publication, workflow or EPUB capability changed. Inspect again.' } });
+        response.status(409).json({ error: { message: 'OJS journal, publication, workflow or file capability changed. Inspect again.' } });
         return;
       }
     }
@@ -236,6 +256,9 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         data,
       ),
     );
+    if (data.nativeJats && (!Number.isSafeInteger(result.nativeJatsFileId) || Number(result.nativeJatsFileId) < 1)) {
+      throw new Error('OJS did not confirm the native JATS source. Inspect the publication before retrying.');
+    }
     if (!matchesChapter(result) || (chapterScoped && data.action === 'transfer' && result.publicationFormatId !== data.chapterPublicationFormatId)) {
       throw new Error('OMP returned an incompatible chapter proof destination. Inspect before retrying.');
     }

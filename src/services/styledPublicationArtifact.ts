@@ -41,6 +41,16 @@ export async function prepareStyledPublicationArtifact(
 ): Promise<StyledPublicationArtifact> {
   if (getDocumentStructureProfile(manuscript).kind !== 'study')
     throw new Error('OJS publication transfer requires a standalone study.');
+  return prepareStyledArtifact(manuscript, format, input, renderPdf);
+}
+
+export async function prepareStyledIssueHtml(manuscript: OmiManuscript, input: PublicationLayoutContext) {
+  if (getDocumentStructureProfile(manuscript).kind !== 'volume') throw new Error('Select a complete journal issue.');
+  return prepareStyledArtifact(manuscript, 'html', input, renderPdfArtifact);
+}
+
+async function prepareStyledArtifact(manuscript: OmiManuscript, format: StyledPublicationFormat,
+  input: PublicationLayoutContext, renderPdf: typeof renderPdfArtifact): Promise<StyledPublicationArtifact> {
   const context = structuredClone(input);
   const profile = {
     ...resolvePublicationProfile(manuscript),

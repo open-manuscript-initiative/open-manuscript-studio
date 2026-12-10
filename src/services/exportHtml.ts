@@ -72,6 +72,8 @@ export interface HtmlRenderOptions {
   noteLayout?: 'paged';
   publicationMatter?: boolean;
   inlineTitleMatter?: boolean;
+  /** Render frame decoration with CSS in self-contained browser galleys. */
+  cssFrameShapes?: boolean;
 }
 
 export interface HtmlExportResult {
@@ -102,6 +104,7 @@ interface RenderState {
   assetMap: Map<string, OmiAsset>;
   assetPrefix: string;
   pagedNotes: boolean;
+  cssFrameShapes: boolean;
   emittedFootnotes: Set<string>;
   emittedLocalNotes: Set<string>;
   noteHtmlBodies: Map<string, string>;
@@ -162,6 +165,7 @@ export function renderHtmlArticle(
     assetMap: new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset])),
     assetPrefix: options.assetPrefix ?? '',
     pagedNotes: options.noteLayout === 'paged',
+    cssFrameShapes: options.cssFrameShapes === true,
     emittedFootnotes: new Set(),
     emittedLocalNotes: new Set(),
     noteHtmlBodies: new Map(),
@@ -791,7 +795,12 @@ function renderPublicationMatterFrame(frame: PublicationMatterFrame, index: numb
     } else content = `<img class="omi-matter-frame-image" src="${escapeAttribute(state.assetPrefix + assetPath(asset))}" alt="${escapeAttribute(frame.image.alt)}" style="${escapeAttribute(inline(matterImageStyle(frame)))}">`;
   }
   const textStyle = frame.kind === 'text' ? `;display:flex;flex-direction:column;justify-content:${{ top: 'flex-start', center: 'center', bottom: 'flex-end' }[frame.vertical ?? 'top']};padding:${frame.style.paddingMm}mm;font-family:${cssStringLiteral(frame.style.fontFamily)},serif;font-size:${frame.style.fontSizePt}pt;line-height:${frame.style.lineHeightPt}pt;font-weight:${frame.style.fontWeight};font-style:${frame.style.fontStyle};color:${frame.style.color};text-align:${frame.style.alignment};hyphens:${frame.style.hyphenation === false ? 'none' : 'auto'}` : '';
-  return `<div class="omi-matter-frame" data-matter-frame-id="${escapeAttribute(frame.id)}" data-frame-kind="${frame.kind}" aria-label="${escapeAttribute(frame.name)}" style="${escapeAttribute(box)}">${frameShapeSvg(frame, { ...frame.style, strokeWidthMm: 0 })}<div class="omi-matter-frame-content"${frame.style.hyphenation === false ? ' data-omi-no-hyphenation="true"' : ''}${frame.style.language ? ` lang="${escapeAttribute(frame.style.language)}"` : ''} style="clip-path:${frameClipPath(frame)}${escapeAttribute(textStyle)}">${content}</div>${frame.style.strokeWidthMm > 0 ? frameShapeSvg(frame, { ...frame.style, fill: 'none' }) : ''}</div>`;
+  const shapeStyle = state.cssFrameShapes ? inline({
+    backgroundColor: frame.style.fill === 'none' ? 'transparent' : frame.style.fill,
+    border: `${frame.style.strokeWidthMm}mm solid ${frame.style.stroke === 'none' ? 'transparent' : frame.style.stroke}`,
+    borderRadius: frame.shape === 'ellipse' ? '50%' : '0', clipPath: frameClipPath(frame), boxSizing: 'border-box',
+  }) : '';
+  return `<div class="omi-matter-frame" data-matter-frame-id="${escapeAttribute(frame.id)}" data-frame-kind="${frame.kind}" aria-label="${escapeAttribute(frame.name)}" style="${escapeAttribute(shapeStyle ? box + ';' + shapeStyle : box)}">${state.cssFrameShapes ? '' : frameShapeSvg(frame, { ...frame.style, strokeWidthMm: 0 })}<div class="omi-matter-frame-content"${frame.style.hyphenation === false ? ' data-omi-no-hyphenation="true"' : ''}${frame.style.language ? ` lang="${escapeAttribute(frame.style.language)}"` : ''} style="clip-path:${frameClipPath(frame)}${escapeAttribute(textStyle)}">${content}</div>${!state.cssFrameShapes && frame.style.strokeWidthMm > 0 ? frameShapeSvg(frame, { ...frame.style, fill: 'none' }) : ''}</div>`;
 }
 
 function publicationMatterCss(profile: OmiPublicationProfile, spineWidth: number): string {

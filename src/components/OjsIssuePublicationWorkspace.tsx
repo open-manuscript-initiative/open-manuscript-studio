@@ -1,14 +1,16 @@
+import { issueFileLabels } from '../i18n/issuePdf';
+import { prepareFullIssueHtml, prepareFullIssuePdf } from '../app/ojsIssuePdfReturn';
 import { tCatalog } from '../i18n/translate';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { journalEpubLabels } from '../i18n/journalEpub';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
-import { prepareOjsIssueBatch, type IssueBatchFormat, type IssueBatchSelection, type PreparedIssueBatch, type IssueBatchResult } from '../app/ojsIssueBatchActions';
+import { issueArticleDefaults, prepareOjsIssueBatch, type IssueBatchFormat, type IssueBatchSelection, type PreparedIssueBatch, type IssueBatchResult } from '../app/ojsIssueBatchActions';
 import { assertOjsProductionTarget } from '../app/ojsPublicationActions';
 import { listOjsIssueTransferTargets, assertIssueArtifactTarget, issueArtifactInspectRequest, type OjsIssueTransferTarget } from '../model/ojsIssueTransferTargets';
 import { useTranslation } from '../i18n';
-import { requestPublicationArtifact, type IntegrationConnection } from '../services/integrationApi';
+import { requestIssueGalley, requestPublicationArtifact, type IntegrationConnection } from '../services/integrationApi';
 import type { PreparedPublicationArtifact, PublicationArtifactTarget } from '../services/publicationArtifact';
 import { prepareIssueStudyPublication } from '../services/issueStudyPublication';
 import { getStudioApiBaseUrl } from '../services/studioServer';
@@ -30,7 +32,7 @@ const translations = {
 
 interface Row { target: OjsIssueTransferTarget; remote: PublicationArtifactTarget; formats: IssueBatchFormat[]; locale: string; genre: string }
 interface Inspected { source: OmiManuscript; origin: string; connection: string; rows: Row[] }
-interface Prepared { source: OmiManuscript; key: string; origin: string; connection: string; pdf: ApprovedIssuePdfSet | null; batch: PreparedIssueBatch; artifacts: Map<string, PreparedPublicationArtifact> }
+interface Prepared { source: OmiManuscript; key: string; origin: string; connection: string; pdf: ApprovedIssuePdfSet | null; batch?: PreparedIssueBatch; issueFiles: Partial<Record<'pdf' | 'html', Awaited<ReturnType<typeof prepareFullIssuePdf>>>>; artifacts: Map<string, PreparedPublicationArtifact> }
 
 export function OjsIssuePublicationWorkspace({ style, active, connections }: { style: PublicationStyle; active: boolean; connections: readonly IntegrationConnection[] }) {
   const { locale } = useTranslation();
@@ -39,6 +41,11 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
   const [connection, setConnection] = useState('');
   const [inspected, setInspected] = useState<Inspected>();
   const [pdf, setPdf] = useState<ApprovedIssuePdfSet | null>(null);
+  const [includeIssuePdf, setIncludeIssuePdf] = useState(false);
+  const [includeIssueHtml, setIncludeIssueHtml] = useState(false);
+  const [issueLocale, setIssueLocale] = useState('');
+  const [issueReceipts, setIssueReceipts] = useState<{ format: 'pdf' | 'html'; issueId: number; issueGalleyId: number }[]>([]);
+  const issueLabels = { pdf: issueFileLabels(locale, 'PDF'), html: issueFileLabels(locale, 'HTML') };
   const [prepared, setPrepared] = useState<Prepared>();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,7 +73,8 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     prepared.origin === origin && prepared.key === layoutKey() && (!prepared.pdf || prepared.pdf === pdf) && inspectionCurrent;
   const rows = inspectionCurrent ? inspected.rows : [];
   const selected = rows.filter(row => row.formats.length);
-  const canPrepare = selected.length > 0 && selected.every(row => row.locale && row.genre &&
+  const canPrepare = (selected.length > 0 || includeIssuePdf || includeIssueHtml) && rows.length > 0 &&
+    (!includeIssuePdf || pdfCurrent) && (!(includeIssuePdf || includeIssueHtml) || rows[0]?.remote.locales.includes(issueLocale)) && selected.every(row => row.locale && row.genre &&
     (!row.formats.includes('pdf-print') || (pdfCurrent && pdf?.outputs.some(item => item.rootSectionId === row.target.rootSectionId))));
   const invalidate = () => { setPrepared(undefined); setConfirmed(false); };
   const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
@@ -101,10 +109,10 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
         assertDestination(connection, origin, source);
         if (!response.target || response.receipt) throw new Error(copy.stale);
         assertIssueArtifactTarget(target, response.target); assertOjsProductionTarget(response.target);
-        inspectedRows.push({ target, remote: response.target, formats: [],
-          locale: response.target.locales.includes(source.locale) ? source.locale : '',
-          genre: response.target.genres.length === 1 ? String(response.target.genres[0]!.id) : '' });
+        const articleLocale = source.sections.find(section => section.id === target.rootSectionId)?.studyMetadata?.locale ?? source.locale;
+        inspectedRows.push({ target, remote: response.target, ...issueArticleDefaults(response.target, articleLocale) });
       }
+      setIssueLocale(inspectedRows[0]?.remote.locales.includes(source.locale) ? source.locale : '');
       setInspected({ source, connection, origin, rows: inspectedRows });
     } catch (cause) { fail(cause); }
     finally { lock.current = false; setBusy(false); }
@@ -114,7 +122,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     lock.current = true; setBusy(true); setError(''); invalidate();
     try {
       const source = manuscript, key = layoutKey();
-      const selectedPdf = selected.some(row => row.formats.includes('pdf-print')) ? pdf : null;
+      const selectedPdf = includeIssuePdf || selected.some(row => row.formats.includes('pdf-print')) ? pdf : null;
       const assertCurrent = () => {
         assertDestination(connection, origin, source);
         if (layoutKey() !== key || (selectedPdf && latest.current.pdf !== selectedPdf)) throw new Error(copy.stale);
@@ -122,9 +130,15 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
       assertCurrent();
       const selections: IssueBatchSelection[] = selected.map(row => ({
         rootSectionId: row.target.rootSectionId, formats: row.formats, locale: row.locale, genreId: Number(row.genre),
+        nativeJats: row.formats.includes('jats') && row.locale === row.remote.nativeJats?.locale,
       }));
       const artifacts = new Map<string, PreparedPublicationArtifact>();
-      const batch = await prepareOjsIssueBatch({
+      const issuePdf = includeIssuePdf && selectedPdf ? await prepareFullIssuePdf(selectedPdf.plan, rows[0]!.target, issueLocale,
+        input => { assertCurrent(); return requestIssueGalley(connection, input, 'pdf'); }) : undefined;
+      const issueHtml = includeIssueHtml ? await prepareFullIssueHtml(source,
+        { style: latest.current.style, identity: loadPublicationPublisherIdentity() }, rows[0]!.target, issueLocale,
+        input => { assertCurrent(); return requestIssueGalley(connection, input, 'html'); }) : undefined;
+      const batch = selected.length ? await prepareOjsIssueBatch({
         source, layoutKey: key, connectionId: connection,
         currentSource: () => { assertCurrent(); return useStudioStore.getState().manuscript; },
         currentLayoutKey: layoutKey, currentConnectionId: () => latest.current.connection,
@@ -149,9 +163,9 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
           outputs.forEach(output => artifacts.set(target.rootSectionId + ':' + output.format, output));
           return outputs;
         },
-      }, selections);
+      }, selections) : undefined;
       assertCurrent();
-      setPrepared({ source, key, origin, connection, pdf: selectedPdf, batch, artifacts });
+      setPrepared({ source, key, origin, connection, pdf: selectedPdf, batch, issueFiles: { pdf: issuePdf, html: issueHtml }, artifacts });
     } catch (cause) { fail(cause); }
     finally { lock.current = false; setBusy(false); }
   }
@@ -160,9 +174,21 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     lock.current = true; setBusy(true); setError(''); setConfirmed(false);
     try {
       setFileEpoch(previous => previous + 1);
-      const outcome = await prepared.batch.execute(true);
-      setResult(previous => ({ ...outcome, receipts: [...(previous?.receipts ?? []), ...outcome.receipts] }));
-      if (outcome.failed) setNeedsReview(true);
+      setIssueReceipts([]);
+      const outcome = await prepared.batch?.execute(true);
+      if (outcome) setResult(previous => ({ ...outcome, receipts: [...(previous?.receipts ?? []), ...outcome.receipts] }));
+      if (outcome?.failed) { setNeedsReview(true); return; }
+      for (const format of ['pdf', 'html'] as const) {
+        const file = prepared.issueFiles[format];
+        if (!file) continue;
+        try {
+          const receipt = await file.transfer();
+          setIssueReceipts(previous => [...previous, { format, ...receipt }]);
+        } catch (cause) {
+          setNeedsReview(true);
+          throw cause;
+        }
+      }
     } catch (cause) { fail(cause); }
     finally { invalidate(); setInspected(undefined); lock.current = false; setBusy(false); }
   }
@@ -190,11 +216,30 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     </fieldset>
     <fieldset disabled={busy || pdfBusy || pageBusy || needsReview}>
       <label>{copy.connection}<select value={connection} onChange={event => {
-        latest.current.connection = event.target.value; setConnection(event.target.value); setPageReview(undefined); setInspected(undefined); invalidate();
+        latest.current.connection = event.target.value; setConnection(event.target.value); setIncludeIssuePdf(false); setIncludeIssueHtml(false); setPageReview(undefined); setInspected(undefined); invalidate();
       }}><option value="">{copy.choose}</option>{connections.map(item => <option key={item.id} value={item.id}>{item.displayName ?? item.connectionKey}</option>)}</select></label>
       {!connections.length ? <p>{copy.noConnection}</p> : null}
       <button type="button" disabled={!connection} onClick={() => void inspect()}>{copy.inspect}</button>
       {inspected && !inspectionCurrent ? <p role="alert">{copy.stale}</p> : null}
+      {rows.length > 0 && <>
+        {(['pdf', 'html'] as const).map(format => {
+          const articleFormat = format === 'pdf' ? 'pdf-print' : 'html';
+          const setIncluded = format === 'pdf' ? setIncludeIssuePdf : setIncludeIssueHtml;
+          return <div key={format}><button type="button" disabled={!rows.every(row =>
+            row.remote.formats.some(item => item.id === articleFormat && item.available))} onClick={() => {
+              invalidate(); setIncluded(true);
+              setInspected(previous => previous && ({ ...previous, rows: previous.rows.map(row => ({
+                ...row, formats: row.formats.includes(articleFormat) ? row.formats : [...row.formats, articleFormat],
+              })) }));
+            }}>{issueLabels[format][1]}</button>
+            <label><input type="checkbox" checked={format === 'pdf' ? includeIssuePdf : includeIssueHtml} onChange={event => {
+              setIncluded(event.target.checked); invalidate();
+            }} /> {issueLabels[format][0]} · OJS #{rows[0]!.target.issueId}</label></div>;
+        })}
+        {(includeIssuePdf || includeIssueHtml) && <label>{copy.language}<select value={issueLocale} onChange={event => {
+          setIssueLocale(event.target.value); invalidate();
+        }}><option value="">{copy.choose}</option>{rows[0]!.remote.locales.map(value => <option key={value}>{value}</option>)}</select></label>}
+      </>}
       {rows.map(row => <article key={row.target.rootSectionId} className="ojs-issue-workspace-row">
         <strong>{row.target.title}</strong><small>OJS #{row.target.submissionId} / {row.target.publicationId}</small>
         <div className="ojs-live-publication-fields">
@@ -210,11 +255,15 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
             onChange={event => changeRow(row.target.rootSectionId, old => ({ ...old, formats: event.target.checked ? [...old.formats, format] : old.formats.filter(item => item !== format) }))} /> {names[format]}
         </label>)}</div>
       </article>)}
-      {selected.some(row => row.formats.includes('pdf-print')) && !pdfCurrent ? <p>{copy.pdfHelp}</p> : null}
+      {(includeIssuePdf || selected.some(row => row.formats.includes('pdf-print'))) && !pdfCurrent ? <p>{copy.pdfHelp}</p> : null}
       <button type="button" disabled={!canPrepare} onClick={() => void prepare()}>{copy.prepare}</button>
       {prepared ? <>
         <h5>{copy.ready}</h5>
-        <ul>{prepared.batch.files.map(file => <li key={file.rootSectionId + ':' + file.format}>
+        <ul>{(['pdf', 'html'] as const).map(format => {
+          const file = prepared.issueFiles[format];
+          return file && <li key={format}>{issueLabels[format][0]} · OJS #{file.issueId} · {file.fileName}</li>;
+        })}
+          {prepared.batch?.files.map(file => <li key={file.rootSectionId + ':' + file.format}>
           {file.title} · {names[file.format]} · {file.fileName} · {Math.ceil(file.byteLength / 1024)} KB
           <button type="button" disabled={!preparedCurrent} onClick={() => {
             const artifact = prepared.artifacts.get(file.rootSectionId + ':' + file.format);
@@ -242,10 +291,11 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     />
     {busy ? <p role="status">{copy.busy}</p> : null}
     {error ? <p role="alert">{error}</p> : null}
-    {result ? <div role="status"><p>{result.failed ? copy.partial : copy.success}</p>
+    {issueReceipts.map(item => <p role="status" key={item.format}>{issueLabels[item.format][0]} · OJS #{item.issueId} · #{item.issueGalleyId} ✓</p>)}
+    {result ? <div role="status"><p>{result.failed || needsReview ? copy.partial : copy.success}</p>
       {result.failed ? <p>{result.failed.file.title} · {names[result.failed.file.format]}: {result.failed.message}</p> : null}
       <h5>{copy.receipts}</h5><ul>{result.receipts.map((item, index) => <li key={item.receipt.buildId + ':' + index}>
-        OJS #{item.receipt.submissionId} · {item.receipt.format} · #{item.receipt.galleyId} ✓
+        OJS #{item.receipt.submissionId} · {item.receipt.format} · #{item.receipt.galleyId}{item.receipt.nativeJatsFileId && ` · JATS #${item.receipt.nativeJatsFileId}`} ✓
       </li>)}</ul>
     </div> : null}
     {needsReview ? <><p role="alert">{copy.uncertain}</p><label><input type="checkbox" checked={false} onChange={event => { if (event.target.checked) setNeedsReview(false); }} /> {copy.reviewed}</label></> : null}

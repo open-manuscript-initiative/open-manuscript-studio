@@ -1,3 +1,4 @@
+import { verifyIssuePdfResponse, type IssuePdfRequest } from '../contracts/ojsIssuePdfContract.js';
 import { validateOmpMetadataResponse, type OmpMetadataRequest } from '../contracts/ompMetadataContract.js';
 import { ompWorkflowInspectionResponse } from '../contracts/ompWorkflowContract.js';
 import { validateOmpChapterPagesResponse, type OmpChapterPagesRequest } from '../contracts/ompChapterPagesContract.js';
@@ -198,4 +199,15 @@ export async function inspectOmpEditorialWorkflow(userId: string, connectionId: 
   if (!parsed.success || parsed.data.snapshot.submissionId !== submissionId)
     throw new RemoteError(502, 'Incompatible OMP workflow response.');
   return parsed.data;
+}
+
+export async function transferIssueGalley(userId: string, connectionId: string, input: IssuePdfRequest, format: 'pdf' | 'html') {
+  const client = await connection(userId, connectionId);
+  if (client.provider !== 'ojs') throw new RemoteError(409, 'Issue galleys require an OJS connection.');
+  const raw = await client.remote('POST', `omi-integration/issue-${format}`, input);
+  try {
+    return verifyIssuePdfResponse(input, raw, format);
+  } catch {
+    throw new RemoteError(502, 'OJS returned an incompatible issue galley response. Inspect the issue before retrying.');
+  }
 }
