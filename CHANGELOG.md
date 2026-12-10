@@ -1,3 +1,7 @@
+## 1.0.0-rc.12 — 2026-12-10
+
+- Generate Android string resources from the English PO catalog for each Android release. The Play build can use installed Play translations wherever the Studio interface still falls back to English. See the [RC12 release notes](docs/release/1.0.0-rc.12.md).
+
 ## 1.0.0-rc.11 — 2026-12-09
 
 - Compare institutional service plans and inspect updated editorial, translation assignment and prepress previews (#1381).

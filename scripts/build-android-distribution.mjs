@@ -2,6 +2,8 @@ import { mkdirSync, existsSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+import { writePlayStrings } from './android-play-strings.mjs';
+
 const channel = process.argv[2];
 if (!['play', 'direct'].includes(channel) || process.argv.length !== 3) {
   throw new Error('Usage: node scripts/build-android-distribution.mjs play|direct');
@@ -15,6 +17,8 @@ if (!existsSync(resolve('src-tauri/gen/android/app/build.gradle.kts'))) {
 if (existsSync(manifest)) {
   throw new Error('A release manifest already exists; inspect it before building.');
 }
+
+writePlayStrings(resolve('src-tauri/gen/android/app/src/main/res'));
 
 try {
   if (channel === 'play') {

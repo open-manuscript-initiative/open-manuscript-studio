@@ -9,4 +9,12 @@ const localeLoaders = import.meta.glob<TranslationDictionary>(
   { import: 'default' },
 );
 
-registerTranslationDictionaryLoaders(localeLoaders);
+registerTranslationDictionaryLoaders(
+  localeLoaders,
+  import.meta.env.VITE_ANDROID_DISTRIBUTION === 'play'
+    ? async (locale) => {
+        const { invoke } = await import('@tauri-apps/api/core');
+        return invoke<Record<string, string>>('plugin:android-updater|play_catalog', { locale });
+      }
+    : undefined,
+);

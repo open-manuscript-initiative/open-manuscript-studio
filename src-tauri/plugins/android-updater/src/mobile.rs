@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{
     plugin::{PluginApi, PluginHandle},
@@ -26,12 +27,24 @@ impl<R: Runtime> AndroidUpdater<R> {
         Ok(())
     }
 
+    pub async fn play_catalog(&self, locale: String) -> crate::Result<BTreeMap<String, String>> {
+        self.0
+            .run_mobile_plugin_async("playCatalog", CatalogLocale { locale })
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn install_update(&self, url: String, sha256: String) -> crate::Result<()> {
         self.0
             .run_mobile_plugin_async("installUpdate", InstallUpdatePayload { url, sha256 })
             .await
             .map_err(Into::into)
     }
+}
+
+#[derive(Serialize)]
+struct CatalogLocale {
+    locale: String,
 }
 
 #[derive(Serialize)]
