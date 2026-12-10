@@ -453,8 +453,15 @@ function renderBody(
 }
 
 function renderSection(section: OmiRenderedSection, state: RenderState): string {
-  const heading = `<title>${escapeXml(section.title)}</title>`;
-  const blocks = section.blocks
+  // Imported OJS studies can carry their section title as an editable first heading block.
+  const first = section.blocks[0];
+  const doc = first?.type === 'heading' && !first.visual && !first.children?.length ? parseStructuredContent(first.content) : undefined;
+  const titleNode = doc?.type === 'doc' && doc.content?.length === 1 ? doc.content[0] : doc;
+  const useFirstTitle = titleNode?.type === 'heading' && textContent(titleNode) === section.title;
+  const heading = useFirstTitle
+    ? `<title id="${xmlId('block', first!.id)}">${renderInlineChildren(titleNode.content ?? [], state)}</title>`
+    : `<title>${escapeXml(section.title)}</title>`;
+  const blocks = (useFirstTitle ? section.blocks.slice(1) : section.blocks)
     .map((block) => renderBlockTree(block, state))
     .filter(Boolean)
     .join('\n');

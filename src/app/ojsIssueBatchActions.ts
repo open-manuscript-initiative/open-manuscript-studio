@@ -20,6 +20,7 @@ export interface IssueBatchFile {
   format: IssueBatchFormat;
   fileName: string;
   byteLength: number;
+  imageBytes?: number;
   buildId: string;
 }
 export interface IssueBatchResult {
@@ -145,7 +146,12 @@ export async function prepareOjsIssueBatch(
       const bytes = new Uint8Array(a.bytes);
       const build = structuredClone(a.build);
       checkFormat(row.remote, format, bytes.byteLength);
-      totalBytes += bytes.byteLength;
+      if (a.jatsImages?.length && (format !== 'jats' || !row.selection.nativeJats || !row.remote.nativeJats?.imageUrlTemplate)) {
+        throw new Error('Update the OJS plugin and inspect the native JATS image destination again.');
+      }
+      const imageBytes = (a.jatsImages ?? []).reduce((size, image) =>
+        size + image.contentBase64.length * 3 / 4 - (image.contentBase64.match(/=*$/)?.[0].length ?? 0), 0);
+      totalBytes += bytes.byteLength + imageBytes;
       if (totalBytes > MAX_TOTAL_BYTES || !bytes.byteLength ||
           build.output.format !== format || build.output.fileName !== a.fileName ||
           build.output.mediaType !== a.mediaType || a.mediaType.split(';')[0]?.trim() !== mediaType(format) ||
@@ -157,12 +163,14 @@ export async function prepareOjsIssueBatch(
         rootSectionId: row.target.rootSectionId, title: row.target.title,
         submissionId: row.target.submissionId, publicationId: row.target.publicationId,
         format, fileName: a.fileName, byteLength: bytes.byteLength, buildId: build.id,
+        ...(a.jatsImages?.length ? { imageBytes } : {}),
       };
       staged.push({ file, request: {
         action: 'transfer', manuscriptId: build.manuscript.id,
         submissionId: row.target.submissionId, publicationId: row.target.publicationId,
         expectedIssueId: row.target.issueId, expectedInstallationId: row.target.installationId,
         ...(format === 'jats' && row.selection.nativeJats ? { nativeJats: true as const } : {}),
+        ...(a.jatsImages?.length ? { jatsImages: structuredClone(a.jatsImages) } : {}),
         ...(format === 'epub' ? { expectedJournalId: row.target.contextId } : {}),
         expectedWorkflowToken: row.remote.workflowToken!, locale: row.selection.locale,
         genreId: row.selection.genreId, format, mediaType: a.mediaType,
@@ -183,6 +191,9 @@ export async function prepareOjsIssueBatch(
         const remote = await inspect(row.target, row.selection);
         if (remote.workflowToken !== row.remote.workflowToken) throw new Error('OJS workflow changed after inspection.');
         for (const item of staged.filter(item => item.file.rootSectionId === row.target.rootSectionId)) {
+          if (item.request.jatsImages && remote.nativeJats?.imageUrlTemplate !== row.remote.nativeJats?.imageUrlTemplate) {
+            throw new Error('OJS JATS image destination changed. Prepare the article again.');
+          }
           checkFormat(remote, item.file.format, item.file.byteLength);
         }
       }
@@ -198,6 +209,7 @@ export async function prepareOjsIssueBatch(
               receipt.issueId !== item.request.expectedIssueId || receipt.format !== item.request.format ||
               receipt.sha256 !== item.request.build.output.digest.value || receipt.buildId !== item.request.build.id ||
               receipt.mediaType !== mediaType(item.file.format) || receipt.artifactFileName !== item.request.fileName || receipt.provenanceVerified !== true || receipt.published !== false ||
+              (item.request.jatsImages && JSON.stringify(receipt.jatsImageDigests) !== JSON.stringify(item.request.jatsImages.map(image => image.sha256))) ||
               (item.request.nativeJats && (!Number.isSafeInteger(receipt.nativeJatsFileId) || receipt.nativeJatsFileId! < 1)) ||
               !Number.isSafeInteger(receipt.galleyId) || receipt.galleyId! < 1 ||
               !Number.isSafeInteger(receipt.submissionFileId) || receipt.submissionFileId < 1) {
