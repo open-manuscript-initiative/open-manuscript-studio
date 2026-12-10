@@ -25,7 +25,7 @@ Studio MAY cache assignment-bound data required for editing, but MUST NOT invent
 
 | Area | Status | Current implementation | Remaining acceptance condition |
 | --- | --- | --- | --- |
-| OJS 3.5 generic plugin integration | ✅ Stable baseline | OMI plugin registers PKP plugin API controllers and launch hooks. | Versioned CI must stay green on OJS 3.5.0-4, 3.5.0-5 and 3.5.0-6. |
+| OJS 3.5 generic plugin integration | ✅ Stable baseline | OMI plugin registers PKP plugin API controllers and launch hooks. | Versioned CI must stay green on OJS 3.5.0-4, 3.5.0-5, 3.5.0-6 and 3.5.0-7. |
 | Signed OJS → Studio launch | ✅ Stable baseline | HMAC-signed launch assertion with bounded lifetime. | Covered by all Stable OJS matrix targets. |
 | Replay protection | ✅ Implemented | Studio persists launch nonces and rejects reuse. | Periodic cleanup of expired nonces must remain enabled. |
 | Trusted remote URL / SSRF boundary | ✅ Implemented | Studio validates OJS API URLs against configured installations. | Regression tests for redirect, origin and malformed URL cases. |

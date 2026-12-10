@@ -2,7 +2,7 @@
 
 Status: Route A release gate
 Target: Open Manuscript Studio 1.0
-Accepted OJS target matrix: 3.5.0-4, 3.5.0-5 and 3.5.0-6 (each requires passing evidence)
+Accepted OJS target matrix: 3.5.0-4, 3.5.0-5, 3.5.0-6 and 3.5.0-7 (each requires passing evidence)
 OMP status: Preview
 
 ## Purpose
@@ -25,8 +25,10 @@ branch:
 | OJS | `pkpofficial/ojs:3_5_0-4` | Stable | Blocking |
 | OJS | `pkpofficial/ojs:3_5_0-5` | Stable | Blocking |
 | OJS | `pkpofficial/ojs:3_5_0-6` | Stable | Blocking |
+| OJS | `pkpofficial/ojs:3_5_0-7` | Stable | Blocking |
 | OMP | `pkpofficial/omp:3_5_0-4` | Preview | Required E02 regression evidence; Preview feature tier |
 | OMP | `pkpofficial/omp:3_5_0-5` | Preview | Required E02 regression evidence; Preview feature tier |
+| OMP | `pkpofficial/omp:3_5_0-7` | Preview | Required E02 regression evidence |
 | OMP | pinned 3.5.0-6 source on -5 PHP/Apache runtime | Preview | Required E02 regression evidence; Preview feature tier |
 
 OMP remains visibly labelled Preview even though it uses the same harness.
@@ -107,12 +109,12 @@ release evidence.
 ## Release rule
 
 For `v1.0.0-rc.1` and `v1.0.0`, no OJS Stable matrix target may be
-waived because another target is green. A regression in 3.5.0-4, 3.5.0-5 or 3.5.0-6
+waived because another target is green. A regression in 3.5.0-4, 3.5.0-5, 3.5.0-6 or 3.5.0-7
 reopens the OJS Stable gate.
 
 The corresponding automation is
 `.github/workflows/pkp-integration-environment.yml`.
 
-## Acceptance policy — 7 November 2026
+## Acceptance policy — 10 December 2026
 
-All six OJS/OMP version jobs and attempt-bound archives are mandatory E02 regression evidence. This does not promote OMP from Preview. OJS -4/-5/-6 each additionally require their own exact-candidate manual gate; new receipts contain 14 gates, all pending until actual review. Historical 13-gate receipts remain unchanged and cannot approve the expanded scope. See [ADR-033](../architecture/adr-033-pkp-support-and-release-evidence.md).
+All eight OJS/OMP version jobs and attempt-bound archives are mandatory E02 regression evidence. This does not promote OMP from Preview. OJS -4/-5/-6/-7 each additionally require their own exact-candidate manual gate; new receipts contain 15 gates, all pending until actual review. Historical 13- and 14-gate receipts remain unchanged and cannot approve the expanded scope. See [ADR-033](../architecture/adr-033-pkp-support-and-release-evidence.md).

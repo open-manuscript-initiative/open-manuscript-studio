@@ -223,3 +223,31 @@ test('preserve a verified inbound cross-reference to an unchanged table from ano
   other.content = 'Missing marker';
   assert.equal(previewOmpChapter(doc, launch, '4').canAcceptIncoming, false);
 });
+
+test('chapter author order is independent of the book on import, append and text reimport', () => {
+  const launch = fixture();
+  launch.workType = 'authored-work';
+  launch.contributors = [
+    { externalId: '8', name: { family: 'Alfa' }, sequence: 1 },
+    { externalId: '9', name: { family: 'Beta' }, sequence: 2 },
+  ];
+  launch.chapters[0]!.contributorExternalIds = ['9', '8'];
+  const doc = createVolumeFromOmpHandoff(launch, 'hu');
+  function byline(volume: typeof doc, target: string) {
+    return volume.contributions.filter(row => row.targetId === target)
+      .sort((a, b) => a.order! - b.order!)
+      .map(row => volume.agents.find(agent => agent.id === row.agentId)?.names[0]?.familyName);
+  }
+  assert.deepEqual(byline(doc, doc.id), ['Alfa', 'Beta']);
+  assert.deepEqual(byline(doc, doc.sections[0]!.id), ['Beta', 'Alfa']);
+  launch.chapters.push({ ...launch.chapters[0]!, externalId: '6', sequence: 2 });
+  launch.sources.push({ chapterExternalId: '6', sourceDocument: { kind: 'docx', fileExternalId: '7', paragraphs: [{ text: 'New' }] } });
+  const appended = appendNewOmpChapters(doc, launch);
+  assert.deepEqual(byline(appended, appended.sections[doc.sections.length]!.id), ['Beta', 'Alfa']);
+  launch.sources[0]!.sourceDocument.paragraphs![0]!.text = 'Changed upstream';
+  const revised = acceptIncomingOmpChapter(appended, launch, '4');
+  assert.deepEqual(byline(revised, doc.sections[0]!.id), ['Beta', 'Alfa']);
+  launch.chapters[0]!.contributorExternalIds.reverse();
+  assert.equal(compareOmpVolume(revised, launch).items[0]?.status, 'changed');
+  assert.equal(previewOmpChapter(revised, launch, '4').canAcceptIncoming, false);
+});

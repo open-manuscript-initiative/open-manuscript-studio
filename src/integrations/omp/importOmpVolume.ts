@@ -88,6 +88,13 @@ export function isSameOmpVolume(manuscript: OmiManuscriptState, launch: OmpVolum
     && origin.contextExternalId === launch.context?.externalId
     && origin.submissionExternalId === launch.volume?.externalId;
 }
+export function chapterContributorsInOrder(ids: string[], byId: ReadonlyMap<string | undefined, Contributor>): Contributor[] {
+  return [...new Set(ids)].map((id, index) => {
+    const person = byId.get(id);
+    if (!person) throw new Error('Missing OMP chapter contributor.');
+    return { ...person, sequence: index + 1 };
+  });
+}
 export function importedSource(launch: OmpVolumeHandoff, submission: Submission, sourceDocument: OjsSourceDocument | undefined,
   contributors: Contributor[]): OmiManuscript {
   const locale = submission.primaryLocale || 'en';
@@ -170,7 +177,7 @@ export function createVolumeFromOmpHandoff(launch: OmpVolumeHandoff, fallbackLoc
   } else {
     for (const chapter of chapters) {
       const source = sourceByChapter.get(chapter.externalId)!;
-      const chapterContributors = [...new Set(chapter.contributorExternalIds)].map(key => contributorMap.get(key)!);
+      const chapterContributors = chapterContributorsInOrder(chapter.contributorExternalIds, contributorMap);
       if (!localized(chapter.title, locale)) throw new Error('An OMP chapter title is missing.');
       const imported = importedSource(launch, { externalId: chapter.externalId, primaryLocale: locale,
         title: localMap(chapter.title, locale), subtitle: localMap(chapter.subtitle, locale), abstract: localMap(chapter.abstract, locale) },

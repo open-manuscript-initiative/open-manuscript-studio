@@ -6,7 +6,7 @@ import type { OmiManuscriptState, OmiBlock, OmiSection, OmiAnnotation, OmiBiblio
 import { mergeOmiDocumentAsStudy } from '../../model/studyImport';
 import { commitManuscriptRevision, extractManuscriptState, type CreateChangeEventInput } from '../../model/versioning';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
-import { fingerprintOmpVolumeSource as fingerprint, importedSource, localMap, isSameOmpVolume, volumeTitleMatter, type OmpVolumeHandoff } from './importOmpVolume';
+import { fingerprintOmpVolumeSource as fingerprint, chapterContributorsInOrder, importedSource, localMap, isSameOmpVolume, volumeTitleMatter, type OmpVolumeHandoff } from './importOmpVolume';
 
 type Data = Record<string, unknown>;
 type Status = 'new' | 'changed' | 'unchanged' | 'unknown' | 'removed' | 'locally-removed';
@@ -156,12 +156,8 @@ export function appendNewOmpChapters(document: OmiManuscript, launch: OmpVolumeH
     if (!source || !/^[1-9][0-9]*$/.test(source.fileExternalId ?? '') || fileIds.has(source.fileExternalId!) ||
         !Number.isFinite(chapter.sequence) || !title(chapter.title, document.locale, '')) throw new Error('Invalid new OMP chapter source.');
     fileIds.add(source.fileExternalId!);
-    const contributors = [...new Set(chapter.contributorExternalIds)].map(id => {
-      const contributor = contributorMap.get(id);
-      if (!contributor) throw new Error('Missing OMP chapter contributor.');
-      usedContributorIds.add(id);
-      return contributor;
-    });
+    const contributors = chapterContributorsInOrder(chapter.contributorExternalIds, contributorMap);
+    for (const id of chapter.contributorExternalIds) usedContributorIds.add(id);
     const imported = importedSource(launch, { externalId: chapter.externalId, primaryLocale: document.locale,
       title: localMap(chapter.title, document.locale), subtitle: localMap(chapter.subtitle, document.locale),
       abstract: localMap(chapter.abstract, document.locale) }, source, contributors);
@@ -264,7 +260,7 @@ export function previewOmpChapter(document: OmiManuscript, launch: OmpVolumeHand
   const incoming = importedSource(launch, { externalId: id, primaryLocale: document.locale,
     title: localMap(chapter.title, document.locale), subtitle: localMap(chapter.subtitle, document.locale),
     abstract: localMap(chapter.abstract, document.locale) }, source,
-    launch.contributors.filter(person => chapter.contributorExternalIds.includes(person.externalId ?? '')));
+    chapterContributorsInOrder(chapter.contributorExternalIds, new Map(launch.contributors.map(person => [person.externalId, person]))));
   const sourceHash = str(mapping?.sourceFingerprint);
   const baseline = sourceHash ? document.revisionHistory.revisions.find(revision => {
     const snapshot = revision.snapshot.state;
@@ -584,7 +580,7 @@ export function acceptIncomingOmpChapter(document: OmiManuscript, launch: OmpVol
   const incoming = importedSource(launch, { externalId: id, primaryLocale: document.locale,
     title: localMap(chapter.title, document.locale), subtitle: localMap(chapter.subtitle, document.locale),
     abstract: localMap(chapter.abstract, document.locale) }, source,
-    launch.contributors.filter(person => chapter.contributorExternalIds.includes(person.externalId ?? '')));
+    chapterContributorsInOrder(chapter.contributorExternalIds, new Map(launch.contributors.map(person => [person.externalId, person]))));
   const replacements = planOmpChapterReplacement(document, launch, id, incoming, baseline);
   if (!replacements) throw new Error('Automatic replacement would risk local edits or scholarly object integrity.');
   const state = extractManuscriptState(document);

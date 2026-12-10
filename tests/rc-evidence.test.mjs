@@ -21,12 +21,12 @@ test('candidate evidence requires every manual gate, exact subject and actual ar
     x => { x.gates[0] = x.gates[1]; },
   ]) { const x = receipt(); mutate(x); assert.throws(() => validateRcEvidence(x, sha, artifacts)); }
 });
-test('OJS -6 requires its own exact-candidate observation; historical 13-gate receipts cannot approve the expanded scope', () => {
+test('OJS -7 requires its own exact-candidate observation; historical 14-gate receipts cannot approve the expanded scope', () => {
   const current = receipt();
-  assert.equal(current.gates.length, 14);
-  assert.ok(current.gates.some(gate => gate.id === 'ojs-3.5.0-6'));
+  assert.equal(current.gates.length, 15);
+  assert.ok(current.gates.some(gate => gate.id === 'ojs-3.5.0-7'));
   const historical = structuredClone(current);
-  historical.gates = historical.gates.filter(gate => gate.id !== 'ojs-3.5.0-6');
+  historical.gates = historical.gates.filter(gate => gate.id !== 'ojs-3.5.0-7');
   assert.throws(() => validateRcEvidence(historical, sha, artifacts), /GATES_INCOMPLETE/);
   for (const change of [
     gate => { gate.status = 'pending'; },
@@ -34,7 +34,7 @@ test('OJS -6 requires its own exact-candidate observation; historical 13-gate re
     gate => { gate.evidenceRef = ''; },
     gate => { gate.observedAt = ''; },
   ]) {
-    const invalid = receipt(); change(invalid.gates.find(gate => gate.id === 'ojs-3.5.0-6'));
+    const invalid = receipt(); change(invalid.gates.find(gate => gate.id === 'ojs-3.5.0-7'));
     assert.throws(() => validateRcEvidence(invalid, sha, artifacts), /MANUAL_GATE_NOT_PASSED/);
   }
   assert.doesNotThrow(() => validateRcEvidence(current, sha, artifacts));
