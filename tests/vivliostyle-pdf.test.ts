@@ -370,6 +370,11 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
     const { applyPdfInteractionMode } = await import('../src/services/exportPdf.ts');
     const { projectIssueStudyForExport } = await import('../src/model/issueStudyExport.ts');
     const { renderHtmlArticle } = await import('../src/services/exportHtml.ts');
+    function annotationLinks(pdfPath: string) {
+      const table = execFileSync('pdfinfo', ['-url', pdfPath], { encoding: 'utf8' });
+      return Array.from(table.matchAll(/^\s*(\d+)[ \t]+Annotation[ \t]+(\S+)/gm),
+        ([, page, url]) => ({ page: Number(page), url }));
+    }
     const input = createOjsIssueHandoffFixture();
     input.issue.doi = '10.1234/issue';
     for (const [index, section] of input.sections.entries()) {
@@ -394,9 +399,9 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
       const path = join(dir, 'issue.pdf'); await writeFile(path, pdf.bytes);
       const pages = execFileSync('pdftotext', ['-layout', path, '-'], { encoding: 'utf8' }).trim().split('\f').filter(page => page.trim());
       assert.equal(pages.length, 8, pages.join('\n'));
-      const annotations = execFileSync('pdfinfo', ['-url', path], { encoding: 'utf8' });
-      assert.deepEqual(annotations.split('\n').filter(line => line.includes('doi.org')).map(line => line.trim().split(/\s+/)), [
-        ['1', 'Annotation', 'https://doi.org/10.1234/fig0'], ['5', 'Annotation', 'https://doi.org/10.1234/fig1'],
+      assert.deepEqual(annotationLinks(path), [
+        { page: 1, url: 'https://doi.org/10.1234/fig0' },
+        { page: 5, url: 'https://doi.org/10.1234/fig1' },
       ]);
       for (const index of [0, 1]) {
         const opening = pages[index * 4]!, continuation = pages[index * 4 + 1]!, odd = pages[index * 4 + 2]!;
@@ -413,9 +418,7 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
         const { executeIssuePdfSlice, encodeIssuePdfSlice } = await import('../server/dist/services/issuePdfSlice.js');
         const slice = await executeIssuePdfSlice(encodeIssuePdfSlice(pdf.bytes, 5, 8));
         const slicedPath = join(dir, 'sliced.pdf'); await writeFile(slicedPath, slice);
-        const urls = execFileSync('pdfinfo', ['-url', slicedPath], { encoding: 'utf8' });
-        assert.deepEqual(urls.split('\n').filter(line => line.includes('doi.org')).map(line => line.trim().split(/\s+/)),
-          [['1', 'Annotation', 'https://doi.org/10.1234/fig1']]);
+        assert.deepEqual(annotationLinks(slicedPath), [{ page: 1, url: 'https://doi.org/10.1234/fig1' }]);
       });
       await t.test('recurring DOI links switch at article boundaries and clear for missing metadata', async () => {
         const second = input.sections[1]!.articles[0]!;
@@ -430,10 +433,11 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
         const html = withPrintRunningHeader(`<!doctype html><html><head><title>DOIs</title></head><body><article class="omi-scholarly-article">${sections}</article></body></html>`, revised, headers);
         const repeated = await renderVivliostylePdf(html);
         const path = join(dir, 'recurring.pdf'); await writeFile(path, repeated.bytes);
-        const urls = execFileSync('pdfinfo', ['-url', path], { encoding: 'utf8' }).split('\n').filter(line => line.includes('doi.org'));
-        assert.ok(urls.some(line => /1\s+Annotation.*\/fig0$/.test(line)));
-        assert.ok(!urls.some(line => /2\s+Annotation.*\/fig0$/.test(line)));
-        for (const n of [1, 2]) assert.ok(urls.some(line => new RegExp(n + '\\s+Annotation.*/issue$').test(line)), urls.join('\n'));
+        const links = annotationLinks(path);
+        assert.deepEqual(links.filter(link => link.page === 1).map(link => link.url).sort(), [
+          'https://doi.org/10.1234/fig0', 'https://doi.org/10.1234/issue',
+        ]);
+        assert.deepEqual(links.filter(link => link.page === 2).map(link => link.url), ['https://doi.org/10.1234/issue']);
       });
       const projected = projectIssueStudyForExport(issue, roots[1]!.id);
       const articleWeb = renderHtmlArticle(projected).html;
