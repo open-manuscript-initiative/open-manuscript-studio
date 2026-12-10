@@ -25,11 +25,13 @@ export function assertOmpPublicationReceipt(expected: OmpPublicationIdentity, ar
   if (receipt.protocol !== 'omi-publication-artifact/1' || receipt.installationId !== expected.installationId ||
       receipt.contextId !== expected.contextId || receipt.submissionId !== expected.submissionId ||
       receipt.publicationId !== expected.publicationId || receipt.published !== false ||
-      receipt.format !== artifact.format || receipt.mediaType.split(';')[0]?.trim() !== artifact.mediaType.split(';')[0]?.trim() ||
+      receipt.format !== artifact.format || typeof receipt.mediaType !== 'string' ||
+      receipt.mediaType.split(';')[0]?.trim().toLowerCase() !== artifact.mediaType.split(';')[0]?.trim().toLowerCase() ||
       receipt.artifactFileName !== artifact.fileName || receipt.buildId !== artifact.build.id ||
       receipt.sha256 !== artifact.build.output.digest.value || receipt.provenanceVerified !== true ||
       !Number.isSafeInteger(receipt.publicationFormatId) || Number(receipt.publicationFormatId) < 1 ||
       !Number.isSafeInteger(receipt.submissionFileId) || receipt.submissionFileId < 1 ||
+      typeof receipt.unchanged !== 'boolean' ||
       (receipt.unchanged !== true && (receipt.formatApproved !== false || receipt.formatAvailable !== false || receipt.proofViewable !== false))) {
     throw new Error('OMP returned an incompatible proof receipt. Inspect the destination before retrying.');
   }

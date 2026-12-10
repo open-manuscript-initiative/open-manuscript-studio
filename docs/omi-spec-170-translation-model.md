@@ -34,8 +34,10 @@ each translation that uses it. A change to one target language affects only that
 
 Studio reads 0.1 files without updating them on open. The next translation command writes
 the 0.2 profile. A legacy single-text alignment uses its own ID for the first paragraph.
-Its recorded approval remains available as legacy evidence when superseded. Only an
-explicit new review creates a group binding.
+Its recorded approval remains available in history. A still-0.1 document retains its
+original single-text proof behavior. In 0.2, a legacy approval cannot make an
+alignment ready for export, even if it is still marked reviewed in a file
+written by an earlier 0.2 build. Only an explicit new review creates a group binding.
 
 Source editing remains unrestricted. Source changes never rewrite target text. The panel
 calculates freshness from the current source, rather than persisting an easily outdated

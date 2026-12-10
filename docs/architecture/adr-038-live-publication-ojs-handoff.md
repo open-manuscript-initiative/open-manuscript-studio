@@ -23,3 +23,13 @@ Mandatory synthetic coverage: publisher style/profile and renderer-input binding
 Real acceptance needs distinct OJS editor accounts, an unpublished Production article, the configured PDF service/fonts, HTML reader, layout comparison, metadata/stage changes in another tab, interrupted second-file transfer and final native editorial publication. Do not promote capability or claim operational certification from unit/browser mocks.
 
 Revisit for frame-rendition handoff, native OJS production assignments, OMP parity, batch atomicity/outbox, receipt persistence or changed build/schema semantics. Retain the working source, style editor, renderer and native adapter on rollback; existing OJS files are not deleted by rolling back Studio.
+
+**2026-12-10 — PDF proof receipts.** The OJS live handoff also checks filename, media
+type, issue scope, native file ID and the boolean reuse flag. OMP's separate,
+capability-gated transfer uses a publication-format ID, not an OJS galley; a new
+proof is unapproved, unavailable and non-viewable. A matching reuse report does
+not prove durable sender idempotency or current publication authority. A lost
+or incompatible response leaves delivery unconfirmed; inspect the native
+destination before another explicit transfer. The bounded SPEC-230 receipt
+review and pinned native tests are supplemental evidence, not a new Studio
+release gate or an implementation of the Draft's durable delivery ledger.

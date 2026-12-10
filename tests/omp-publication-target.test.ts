@@ -26,7 +26,11 @@ test('OMP volume inspection rejects same numeric IDs on another installation or 
 test('OMP proof receipt must preserve exact identity, bytes and native approval authority', () => {
   assert.doesNotThrow(() => assertOmpPublicationReceipt(identity, artifact, receipt));
   for (const change of [{ installationId: 'press-b' }, { contextId: 4 }, { publicationId: 4 }, { sha256: 'c'.repeat(64) },
-    { buildId: 'wrong' }, { artifactFileName: 'wrong.pdf' }, { publicationFormatId: 0 }, { formatApproved: true }, { proofViewable: true }]) {
-    assert.throws(() => assertOmpPublicationReceipt(identity, artifact, { ...receipt, ...change }));
+    { buildId: 'wrong' }, { artifactFileName: 'wrong.pdf' }, { publicationFormatId: 0 }, { formatApproved: true },
+    { proofViewable: true }, { unchanged: undefined }, { mediaType: undefined }]) {
+    assert.throws(() => assertOmpPublicationReceipt(identity, artifact, { ...receipt, ...change } as PublicationArtifactReceipt));
   }
+  assert.doesNotThrow(() => assertOmpPublicationReceipt(identity, artifact, {
+    ...receipt, unchanged: true, formatApproved: true, formatAvailable: true, proofViewable: true,
+  }));
 });

@@ -1,7 +1,7 @@
 import {
   createManuscriptTranslation, editTranslationAlignment, getTranslationModel,
   archiveMissingTranslation, synchronizeTranslation, withTranslationModel, TRANSLATION_EXTENSION,
-  type ManuscriptTranslation, type TranslationEdit, TRANSLATION_PROFILE, type TranslationModel,
+  type ManuscriptTranslation, type TranslationEdit, type TranslationModel,
   type TranslationScope, type TranslationOrigin,
 } from '../model/translation';
 import { stagePendingChanges, type OmiPendingChangeSet } from '../model/workingState';
@@ -29,8 +29,8 @@ export function createTranslationCommands(session: TranslationSessionPort) {
   function mutate(transform: (source: OmiManuscript, model: TranslationModel) => TranslationModel): void {
     session.update((state) => {
       const previous = getTranslationModel(state.manuscript);
-      const next = { ...transform(state.manuscript, previous), profile: TRANSLATION_PROFILE };
-      const manuscript = withTranslationModel(state.manuscript, next);
+      const manuscript = withTranslationModel(state.manuscript, transform(state.manuscript, previous));
+      const next = getTranslationModel(manuscript);
       const timestamp = new Date().toISOString();
       return {
         manuscript: { ...manuscript, updatedAt: timestamp },

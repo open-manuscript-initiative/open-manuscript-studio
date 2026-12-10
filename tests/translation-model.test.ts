@@ -7,7 +7,7 @@ import { archiveMissingTranslation, collectTranslationUnits, createManuscriptTra
 import { commitManuscriptRevision, extractManuscriptState, revertManuscriptToRevision } from '../src/model/versioning.ts';
 import { calculateManuscriptStateDigestValue } from '../src/model/stateDigest.ts';
 import { parseOmiJson, toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
-import { renderTranslationHtml } from '../src/services/translationExport.ts';
+import { isPublicTranslationProofReady, renderTranslationHtml } from '../src/services/translationExport.ts';
 
 function source() {
   const manuscript = createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Forrás' });
@@ -310,4 +310,34 @@ test('a legacy single-text approval survives reopening and remains in history af
   const saved = withTranslationModel(reopened, {...model, variants: [next]});
   assert.equal(getTranslationModel(saved).profile, TRANSLATION_PROFILE);
   assert.equal(getTranslationModel(reopened).profile, 'studio-translation-0.1');
+});
+
+test('changing the writer profile preserves legacy approvals without letting them authorize a 0.2 proof', () => {
+  const m = source();
+  const old = reviewed(m);
+  for (const a of old.alignments) { delete a.targetUnits; delete a.reviews; }
+  m.extensions = {[TRANSLATION_EXTENSION]: {profile: 'studio-translation-0.1', variants: [old]}};
+  const before = structuredClone(m);
+  assert.equal(isPublicTranslationProofReady(m, old.id), true);
+
+  const mixed = { ...m, extensions: {[TRANSLATION_EXTENSION]: {profile: TRANSLATION_PROFILE, variants: [old]}} };
+  assert.equal(isPublicTranslationProofReady(mixed, old.id), false);
+  assert.throws(() => renderTranslationHtml(mixed, old.id, 'target'));
+
+  let edited = editTranslationAlignment(m, old, old.alignments[0].id, {notes: 'Notes-only change'});
+  const saved = withTranslationModel(m, {...getTranslationModel(m), variants: [edited]});
+  const reopened = parseOmiJson(JSON.stringify(toPortableOmiManuscript(saved)));
+  edited = getTranslationModel(reopened).variants[0]!;
+  for (const [i, a] of edited.alignments.entries()) {
+    assert.equal(a.targetText, old.alignments[i].targetText);
+    assert.equal(a.status, 'draft');
+    assert.equal(a.reviews?.[0]?.reviewedAt, old.alignments[i].reviewedAt);
+    assert.equal(a.reviews?.[0]?.binding, undefined);
+  }
+  assert.deepEqual(m, before);
+  assert.equal(isPublicTranslationProofReady(reopened, old.id), false);
+  for (const a of edited.alignments) {
+    edited = editTranslationAlignment(reopened, edited, a.id, {status: 'reviewed'});
+  }
+  assert.equal(isPublicTranslationProofReady(attach(reopened, edited), old.id), true);
 });

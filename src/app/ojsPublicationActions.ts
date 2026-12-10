@@ -75,8 +75,9 @@ export async function prepareOjsPublicationOutputs(
 }
 export interface OjsOutputTransferResult {
   receipts: PublicationArtifactReceipt[];
-  failed?: { format: StyledPublicationFormat; message: string };
+  failed?: { format: StyledPublicationFormat; outcome: 'not-sent' | 'unconfirmed'; message: string };
 }
+const mediaTypeEssence = (value: string) => value.split(';', 1)[0].trim().toLowerCase();
 /** Each native OJS file transfer is atomic; the multi-file batch is deliberately not. */
 export async function transferOjsPublicationOutputs(input: {
   source: OmiManuscript;
@@ -102,6 +103,7 @@ export async function transferOjsPublicationOutputs(input: {
     throw new Error('Choose an inspected OJS language and file genre.');
   const receipts: PublicationArtifactReceipt[] = [];
   for (const artifact of input.outputs) {
+    let sent = false;
     try {
       if (
         !input.isDestinationCurrent() ||
@@ -112,6 +114,7 @@ export async function transferOjsPublicationOutputs(input: {
         throw new Error(
           'The manuscript or publisher style changed. Prepare the outputs again.',
         );
+      sent = true;
       const result = await input.send({
         action: 'transfer',
         manuscriptId: input.source.id,
@@ -133,11 +136,18 @@ export async function transferOjsPublicationOutputs(input: {
         receipt.protocol !== 'omi-publication-artifact/1' ||
         receipt.submissionId !== input.target.submissionId ||
         receipt.publicationId !== input.target.publicationId ||
+        (receipt.issueId ?? null) !== (input.target.issueId ?? null) ||
         receipt.format !== artifact.format ||
+        receipt.artifactFileName !== artifact.fileName ||
+        typeof receipt.mediaType !== 'string' ||
+        mediaTypeEssence(receipt.mediaType) !== mediaTypeEssence(artifact.mediaType) ||
         receipt.sha256 !== artifact.build.output.digest.value ||
         receipt.buildId !== artifact.build.id ||
         receipt.provenanceVerified !== true ||
         receipt.published !== false ||
+        typeof receipt.unchanged !== 'boolean' ||
+        !Number.isSafeInteger(receipt.submissionFileId) ||
+        receipt.submissionFileId < 1 ||
         !Number.isSafeInteger(receipt.galleyId) ||
         receipt.galleyId! < 1
       )
@@ -151,6 +161,7 @@ export async function transferOjsPublicationOutputs(input: {
         receipts,
         failed: {
           format: artifact.format,
+          outcome: sent ? 'unconfirmed' : 'not-sent',
           message:
             error instanceof Error
               ? error.message

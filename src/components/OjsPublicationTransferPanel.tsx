@@ -201,7 +201,9 @@ export function OjsPublicationTransferPanel({
       });
       if (result.failed) {
         setError(
-          `${copy.partial} ${copy.failed}: ${result.failed.format}. ${result.failed.message}`,
+          result.failed.outcome === 'unconfirmed'
+            ? `${copy.partial} ${copy.failed}: ${result.failed.format}. ${result.failed.message}`
+            : `${result.failed.format}: ${result.failed.message}`,
         );
         setPrepared(undefined);
         setTarget(undefined);
