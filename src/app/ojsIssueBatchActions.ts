@@ -10,6 +10,7 @@ export interface IssueBatchSelection {
   formats: readonly IssueBatchFormat[];
   locale: string;
   genreId: number;
+  nativeJats?: boolean;
 }
 export interface IssueBatchFile {
   rootSectionId: string;
@@ -41,6 +42,15 @@ export interface IssueBatchDependencies {
 export interface PreparedIssueBatch {
   readonly files: readonly Readonly<IssueBatchFile>[];
   execute: (confirmed: true) => Promise<IssueBatchResult>;
+}
+
+export function issueArticleDefaults(remote: PublicationArtifactTarget, articleLocale: string) {
+  const locale = remote.locales.includes(articleLocale) ? articleLocale : '';
+  const native = remote.nativeJats;
+  const enable = !!locale && native?.locale === locale && native.genreIds.length > 0 &&
+    remote.formats.some(format => format.id === 'jats' && format.available);
+  const genreIds = enable ? native.genreIds : remote.genres.map(genre => genre.id);
+  return { locale, formats: enable ? ['jats' as const] : [], genre: genreIds.length === 1 ? String(genreIds[0]) : '' };
 }
 
 const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
@@ -109,6 +119,10 @@ export async function prepareOjsIssueBatch(
         !remote.genres.some(genre => genre.id === selection.genreId)) {
       throw new Error('Choose an inspected language and file component.');
     }
+    if (selection.nativeJats && (!selection.formats.includes('jats') || remote.nativeJats?.locale !== selection.locale ||
+        !remote.nativeJats.genreIds.includes(selection.genreId))) {
+      throw new Error('OJS requires a supported document component and the primary article language for the native JATS source.');
+    }
     selection.formats.forEach(format => checkFormat(remote, format));
     return structuredClone(remote);
   };
@@ -148,6 +162,7 @@ export async function prepareOjsIssueBatch(
         action: 'transfer', manuscriptId: build.manuscript.id,
         submissionId: row.target.submissionId, publicationId: row.target.publicationId,
         expectedIssueId: row.target.issueId, expectedInstallationId: row.target.installationId,
+        ...(format === 'jats' && row.selection.nativeJats ? { nativeJats: true as const } : {}),
         ...(format === 'epub' ? { expectedJournalId: row.target.contextId } : {}),
         expectedWorkflowToken: row.remote.workflowToken!, locale: row.selection.locale,
         genreId: row.selection.genreId, format, mediaType: a.mediaType,
@@ -183,6 +198,7 @@ export async function prepareOjsIssueBatch(
               receipt.issueId !== item.request.expectedIssueId || receipt.format !== item.request.format ||
               receipt.sha256 !== item.request.build.output.digest.value || receipt.buildId !== item.request.build.id ||
               receipt.mediaType !== mediaType(item.file.format) || receipt.artifactFileName !== item.request.fileName || receipt.provenanceVerified !== true || receipt.published !== false ||
+              (item.request.nativeJats && (!Number.isSafeInteger(receipt.nativeJatsFileId) || receipt.nativeJatsFileId! < 1)) ||
               !Number.isSafeInteger(receipt.galleyId) || receipt.galleyId! < 1 ||
               !Number.isSafeInteger(receipt.submissionFileId) || receipt.submissionFileId < 1) {
             throw new Error('OJS did not return a matching receipt. Inspect before retrying.');

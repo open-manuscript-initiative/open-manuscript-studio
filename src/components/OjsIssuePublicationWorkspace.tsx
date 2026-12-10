@@ -6,7 +6,7 @@ import { journalEpubLabels } from '../i18n/journalEpub';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
-import { prepareOjsIssueBatch, type IssueBatchFormat, type IssueBatchSelection, type PreparedIssueBatch, type IssueBatchResult } from '../app/ojsIssueBatchActions';
+import { issueArticleDefaults, prepareOjsIssueBatch, type IssueBatchFormat, type IssueBatchSelection, type PreparedIssueBatch, type IssueBatchResult } from '../app/ojsIssueBatchActions';
 import { assertOjsProductionTarget } from '../app/ojsPublicationActions';
 import { listOjsIssueTransferTargets, assertIssueArtifactTarget, issueArtifactInspectRequest, type OjsIssueTransferTarget } from '../model/ojsIssueTransferTargets';
 import { useTranslation } from '../i18n';
@@ -109,9 +109,8 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
         assertDestination(connection, origin, source);
         if (!response.target || response.receipt) throw new Error(copy.stale);
         assertIssueArtifactTarget(target, response.target); assertOjsProductionTarget(response.target);
-        inspectedRows.push({ target, remote: response.target, formats: [],
-          locale: response.target.locales.includes(source.locale) ? source.locale : '',
-          genre: response.target.genres.length === 1 ? String(response.target.genres[0]!.id) : '' });
+        const articleLocale = source.sections.find(section => section.id === target.rootSectionId)?.studyMetadata?.locale ?? source.locale;
+        inspectedRows.push({ target, remote: response.target, ...issueArticleDefaults(response.target, articleLocale) });
       }
       setIssueLocale(inspectedRows[0]?.remote.locales.includes(source.locale) ? source.locale : '');
       setInspected({ source, connection, origin, rows: inspectedRows });
@@ -131,6 +130,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
       assertCurrent();
       const selections: IssueBatchSelection[] = selected.map(row => ({
         rootSectionId: row.target.rootSectionId, formats: row.formats, locale: row.locale, genreId: Number(row.genre),
+        nativeJats: row.formats.includes('jats') && row.locale === row.remote.nativeJats?.locale,
       }));
       const artifacts = new Map<string, PreparedPublicationArtifact>();
       const issuePdf = includeIssuePdf && selectedPdf ? await prepareFullIssuePdf(selectedPdf.plan, rows[0]!.target, issueLocale,
@@ -295,7 +295,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     {result ? <div role="status"><p>{result.failed || needsReview ? copy.partial : copy.success}</p>
       {result.failed ? <p>{result.failed.file.title} · {names[result.failed.file.format]}: {result.failed.message}</p> : null}
       <h5>{copy.receipts}</h5><ul>{result.receipts.map((item, index) => <li key={item.receipt.buildId + ':' + index}>
-        OJS #{item.receipt.submissionId} · {item.receipt.format} · #{item.receipt.galleyId} ✓
+        OJS #{item.receipt.submissionId} · {item.receipt.format} · #{item.receipt.galleyId}{item.receipt.nativeJatsFileId && ` · JATS #${item.receipt.nativeJatsFileId}`} ✓
       </li>)}</ul>
     </div> : null}
     {needsReview ? <><p role="alert">{copy.uncertain}</p><label><input type="checkbox" checked={false} onChange={event => { if (event.target.checked) setNeedsReview(false); }} /> {copy.reviewed}</label></> : null}

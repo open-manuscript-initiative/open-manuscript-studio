@@ -3,7 +3,7 @@ import { putAssetPayload } from '../src/services/assetRepository.ts';
 import assert from 'node:assert/strict';
 import { listOjsIssueTransferTargets, issueArtifactInspectRequest, assertIssueArtifactTarget } from '../src/model/ojsIssueTransferTargets.ts';
 import test from 'node:test';
-import { prepareOjsIssueBatch, type IssueBatchDependencies, type IssueBatchSelection } from '../src/app/ojsIssueBatchActions.ts';
+import { issueArticleDefaults, prepareOjsIssueBatch, type IssueBatchDependencies, type IssueBatchSelection } from '../src/app/ojsIssueBatchActions.ts';
 import {
   createInitialVersioningEnvelope,
   extractManuscriptState,
@@ -518,8 +518,8 @@ function issueBatchFixture() {
       return { receipt: { ...receipt(request), issueId: 7, mediaType: request.mediaType.split(';')[0]! } };
     },
     prepare: async (item, formats) => formats.map(format => {
-      const fileName = item.rootSectionId + (format === 'pdf-print' ? '.pdf' : '.html');
-      const mediaType = format === 'pdf-print' ? 'application/pdf' : 'text/html;charset=utf-8';
+      const fileName = item.rootSectionId + (format === 'jats' ? '.xml' : format === 'pdf-print' ? '.pdf' : '.html');
+      const mediaType = format === 'jats' ? 'application/xml' : format === 'pdf-print' ? 'application/pdf' : 'text/html;charset=utf-8';
       const bytes = new TextEncoder().encode(item.rootSectionId + ':' + format);
       const build = createPublicationBuildManifest({ manuscript: source, profile: resolvePublicationProfile(source), artifact: bytes,
         output: { format, fileName, mediaType }, generator: { applicationVersion: '1', renderer: 'fixture', rendererVersion: '1' } });
@@ -607,4 +607,30 @@ test('the issue galley receives the parent PDF and each article receives its own
   assert.deepEqual(requests.filter(r => r.action === 'transfer').map(r => [r.publicationId, atob(r.artifactBase64)]),
     [[13, 'a:pdf-print'], [15, 'b:pdf-print']]);
   assert.equal((await issue.transfer()).issueGalleyId, 32);
+});
+
+test('native JATS is selected for matching articles and requires an explicit native receipt', async () => {
+  const { dependencies } = issueBatchFixture();
+  const baseSend = dependencies.send;
+  const xml = { ...target().formats[0]!, id: 'jats' as const, mediaType: 'application/xml' };
+  const supported = { ...target(), formats: [xml], nativeJats: { locale: 'hu', genreIds: [2] } };
+  assert.deepEqual(issueArticleDefaults(supported, 'hu'), { formats: ['jats'], locale: 'hu', genre: '2' });
+  assert.deepEqual(issueArticleDefaults(supported, 'en').formats, []);
+  assert.deepEqual(issueArticleDefaults({ ...supported, nativeJats: undefined }, 'hu').formats, []);
+  let nativeReceipt = true;
+  let supportsNative = true;
+  dependencies.send = async (id, request) => {
+    const result = await baseSend(id, request);
+    if (result.target) return { target: { ...result.target, formats: [xml], nativeJats: supportsNative ? supported.nativeJats : undefined } };
+    assert.equal(request.action === 'transfer' && request.nativeJats, true);
+    return { receipt: { ...result.receipt!, nativeJatsFileId: nativeReceipt ? 71 : undefined } };
+  };
+  const selections: IssueBatchSelection[] = [{ rootSectionId: 'a', formats: ['jats'], nativeJats: true, genreId: 2, locale: 'hu' }];
+  const run = () => prepareOjsIssueBatch(dependencies, selections);
+  assert.equal((await (await run()).execute(true)).receipts[0]?.receipt.nativeJatsFileId, 71);
+  nativeReceipt = false;
+  assert.equal((await (await run()).execute(true)).failed?.outcome, 'unconfirmed');
+  const prepared = await run();
+  supportsNative = false;
+  await assert.rejects(prepared.execute(true), /native JATS/);
 });

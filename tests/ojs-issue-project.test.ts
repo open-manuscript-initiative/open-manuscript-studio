@@ -472,3 +472,24 @@ test('whole issue and per-article HTML expose independently readable text at the
     if (process.env.PKP_HTML_FIXTURE) (await import('node:fs')).writeFileSync(process.env.PKP_HTML_FIXTURE + '/article-' + target.submissionId + '.html', html);
   }
 });
+
+test('each OJS issue article generates independently valid full-text JATS', async () => {
+  const { validateJats14ArticleAuthoring } = await import('../server/src/services/jatsValidator.ts');
+  const { validateJats4rProfile } = await import('../src/services/jats4rProfileValidator.ts');
+  const issue = createJournalIssueFromOjsHandoff(fixture(), 'hu');
+  const roots = issue.sections.filter(section => !getParentSectionId(section));
+  assert.equal(roots.length, 2);
+  for (const [index, root] of roots.entries()) {
+    const article = projectIssueStudyForExport(issue, root.id);
+    const rendered = renderJatsArticle(article);
+    assert.equal(rendered.validForExport, true, JSON.stringify(rendered.diagnostics));
+    assert.ok(rendered.xml.includes('<article-title>' + root.title + '</article-title>'));
+    assert.ok(rendered.xml.includes('Imported body ' + (index + 7)));
+    assert.ok(!rendered.xml.includes('Imported body ' + (8 - index)));
+    assert.match(rendered.xml, /xml:lang="hu"/);
+    const result = await validateJats14ArticleAuthoring(rendered.xml);
+    assert.equal(result.valid, true, JSON.stringify(result.diagnostics));
+    const profile = validateJats4rProfile(rendered.xml);
+    assert.equal(profile.valid, true, JSON.stringify(profile.diagnostics));
+  }
+});

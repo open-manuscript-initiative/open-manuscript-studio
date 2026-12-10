@@ -70,6 +70,7 @@ export interface PublicationArtifactTarget extends OmpChapterProofIdentity {
   contextId?: number;
   locales: string[];
   genres: { id: number; label: string }[];
+  nativeJats?: { locale: string; genreIds: number[] };
   formats: PublicationArtifactFormatCapability[];
   provenance: {
     required: true;
@@ -95,6 +96,7 @@ export interface PublicationArtifactReceipt extends OmpChapterProofIdentity {
   galleyId?: number;
   publicationFormatId?: number;
   submissionFileId: number;
+  nativeJatsFileId?: number;
   sha256: string;
   buildId: string;
   provenanceVerified: true;
@@ -138,6 +140,7 @@ export type PublicationArtifactRequest = {
     }
   | {
       action: 'transfer';
+      nativeJats?: true;
       publicationId: number;
       locale: string;
       genreId: number;
