@@ -20,6 +20,8 @@ let legacyChapterInspection = false;
 let journalProof = false;
 let nativeJatsAvailable = false;
 let nativeJatsReceipt = false;
+let nativeImageTemplate;
+let nativeImageDigests;
 let epubAvailable = true;
 let epubValid = true;
 const epubGate = new URL('../server/dist/services/epubCheckGate.js', import.meta.url).href;
@@ -218,11 +220,12 @@ mock.method(globalThis, 'fetch', async (url, init) => {
   }
   if (journalProof && body.action === 'inspect') {
     Object.assign(success, { contextId: 7, installationId: 'journal-a', issueId: 21, workflowToken: 'c'.repeat(64) });
-    if (nativeJatsAvailable) success.nativeJats = { locale: 'hu', genreIds: [2] };
+    if (nativeJatsAvailable) success.nativeJats = { locale: 'hu', genreIds: [2], imageUrlTemplate: nativeImageTemplate };
     success.formats.push({ id: 'epub', available: epubAvailable, mediaType: 'application/epub+zip', maxBytes: 32 * 1024 * 1024 });
   }
   if (journalProof && body.action === 'transfer') {
     if (nativeJatsReceipt && body.nativeJats) success.nativeJatsFileId = 29;
+    if (nativeImageDigests) success.jatsImageDigests = nativeImageDigests;
     Object.assign(success, { issueId: 21, mediaType: body.mediaType, artifactFileName: body.fileName,
       format: body.format, buildId: body.build.id, sha256: body.build.output.digest.value });
   }
@@ -614,5 +617,25 @@ test('native JATS validates the XML and binds the primary article source before 
     assert.equal(result.status, 200);
     assert.equal(result.body.receipt.nativeJatsFileId, 29);
     assert.deepEqual(calls.map(call => call.body.action), ['inspect', 'transfer']);
-  } finally { journalProof = false; nativeJatsAvailable = false; nativeJatsReceipt = false; }
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+    const sha256 = createHash('sha256').update(png).digest('hex');
+    const template = 'https://journal.example/omiIntegration/jatsImage/12/13/OMI_IMAGE_SHA256';
+    const jatsImages = [{ sha256, mediaType: 'image/png', fileName: 'abra.png', contentBase64: png.toString('base64') }];
+    const xml = Buffer.from(bytes.toString().replace('</body>', '<fig><graphic xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="' + template.replace('OMI_IMAGE_SHA256', sha256) + '"/></fig></body>'));
+    const illustrated = { ...proof, jatsImages, artifactBase64: xml.toString('base64'), build: { ...proof.build, output: {
+      ...proof.build.output, byteLength: xml.length, digest: { algorithm: 'sha256', value: createHash('sha256').update(xml).digest('hex') },
+    } } };
+    calls = [];
+    assert.equal((await request(illustrated)).status, 409);
+    assert.deepEqual(calls.map(call => call.body.action), ['inspect']);
+    nativeImageTemplate = template;
+    assert.equal((await request(illustrated)).status, 502);
+    nativeImageDigests = ['0'.repeat(64)];
+    assert.equal((await request(illustrated)).status, 502);
+    nativeImageDigests = [sha256];
+    const accepted = await request(illustrated);
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(accepted.body.receipt.jatsImageDigests, [sha256]);
+    assert.deepEqual(calls.at(-1).body.jatsImages, jatsImages);
+  } finally { journalProof = false; nativeJatsAvailable = false; nativeJatsReceipt = false; nativeImageTemplate = undefined; nativeImageDigests = undefined; }
 });

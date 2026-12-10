@@ -1,3 +1,6 @@
+import { getAssetPayload } from './assetRepository';
+import { decodeDataUrl, sha256Hex } from '../model/assets';
+import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { buildEpubPublicationExport, OMI_EPUB_PUBLICATION_RENDERER_VERSION } from './exportEpub';
 import type { OmiPublicationBuild } from '../model/publicationBuild';
 import { getDocumentStructureProfile } from '../model/documentProfile';
@@ -28,6 +31,12 @@ import { validateJatsSchema } from './jatsValidationApi';
 import { createPublicationBuildManifest } from './publicationBuildManifest';
 import { renderPdfArtifact } from './vivliostylePdfApi';
 
+export interface JatsImagePayload {
+  sha256: string;
+  fileName: string;
+  mediaType: string;
+  contentBase64: string;
+}
 export type PublicationArtifactProvider = 'ojs' | 'omp';
 
 export type PublicationArtifactFormat =
@@ -70,7 +79,7 @@ export interface PublicationArtifactTarget extends OmpChapterProofIdentity {
   contextId?: number;
   locales: string[];
   genres: { id: number; label: string }[];
-  nativeJats?: { locale: string; genreIds: number[] };
+  nativeJats?: { locale: string; genreIds: number[]; imageUrlTemplate?: string };
   formats: PublicationArtifactFormatCapability[];
   provenance: {
     required: true;
@@ -97,6 +106,7 @@ export interface PublicationArtifactReceipt extends OmpChapterProofIdentity {
   publicationFormatId?: number;
   submissionFileId: number;
   nativeJatsFileId?: number;
+  jatsImageDigests?: string[];
   sha256: string;
   buildId: string;
   provenanceVerified: true;
@@ -141,6 +151,7 @@ export type PublicationArtifactRequest = {
   | {
       action: 'transfer';
       nativeJats?: true;
+      jatsImages?: JatsImagePayload[];
       publicationId: number;
       locale: string;
       genreId: number;
@@ -175,6 +186,7 @@ export interface PreparedPublicationArtifact {
   build: OmiPublicationBuild;
   previewText?: string;
   warnings?: string[];
+  jatsImages?: JatsImagePayload[];
 }
 
 export function publicationArtifactFormatAvailableForDocument(
@@ -188,7 +200,7 @@ export function publicationArtifactFormatAvailableForDocument(
 export async function preparePublicationArtifact(
   manuscript: OmiManuscript,
   format: PublicationArtifactFormat,
-  options: { assetOwnerId?: string } = {},
+  options: { assetOwnerId?: string; jatsImageUrlTemplate?: string } = {},
 ): Promise<PreparedPublicationArtifact> {
   if (!publicationArtifactFormatAvailableForDocument(manuscript, format)) {
     throw new Error(
@@ -234,7 +246,10 @@ export async function preparePublicationArtifact(
   }
 
   if (format === 'jats') {
-    const rendered = renderJatsArticle(manuscript, profile);
+    const illustrated = options.jatsImageUrlTemplate
+      ? await prepareOjsJatsImages(manuscript, options.assetOwnerId ?? manuscript.id, options.jatsImageUrlTemplate)
+      : undefined;
+    const rendered = renderJatsArticle(illustrated?.study ?? manuscript, profile);
     const validation = await validateJatsSchema(rendered.xml);
     const jats4r = validateJats4rProfile(rendered.xml);
     const release = evaluateJatsPublicationRelease(
@@ -267,6 +282,7 @@ export async function preparePublicationArtifact(
         rendererVersion: OMI_JATS_RENDERER_VERSION,
       }),
       previewText: rendered.xml,
+      ...(illustrated?.images.length ? { jatsImages: illustrated.images } : {}),
     };
   }
 
@@ -304,6 +320,43 @@ export async function preparePublicationArtifact(
       },
     }),
   };
+}
+
+/** Render destination-bound references on a copy; issue imports store image bytes under the parent manuscript. */
+async function prepareOjsJatsImages(manuscript: OmiManuscript, ownerId: string, template: string) {
+  const url = new URL(template);
+  if (!['https:', 'http:'].includes(url.protocol) || template.split('OMI_IMAGE_SHA256').length !== 2) {
+    throw new Error('Invalid OJS JATS image URL from inspection.');
+  }
+  const study = { ...manuscript, sections: structuredClone(manuscript.sections) };
+  const assets = new Map(manuscript.assets?.map(asset => [asset.id, asset]));
+  const images = new Map<string, JatsImagePayload>();
+  let total = 0;
+  for (const item of walkManuscriptStructure(study.sections)) {
+    if (item.kind !== 'block' || item.block.visual?.kind !== 'image') continue;
+    const image = item.block.visual;
+    if (!image.assetId && /^https?:\/\//i.test(image.src)) continue;
+    const asset = image.assetId ? assets.get(image.assetId) : undefined;
+    const inline = image.assetId ? null : decodeDataUrl(image.src);
+    const bytes = asset ? await getAssetPayload(ownerId, asset.id) : inline?.bytes;
+    const fileName = (asset?.fileName || image.fileName || 'figure').split(/[\\/]/).pop() || 'figure';
+    const mediaType = asset?.mediaType ?? inline?.mediaType;
+    if (!bytes?.length || !mediaType) throw new Error('Missing JATS image: ' + fileName);
+    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp'].includes(mediaType)) {
+      throw new Error('Unsupported JATS image format: ' + mediaType + ' (' + fileName + ')');
+    }
+    const digest = await sha256Hex(bytes);
+    if (asset && (asset.size !== bytes.length || asset.checksum.value !== digest)) throw new Error('JATS image integrity mismatch: ' + fileName);
+    if (!images.has(digest)) {
+      total += bytes.byteLength;
+      if (images.size >= 100 || total > 24 * 1024 * 1024) throw new Error('JATS images exceed the article transfer limit.');
+      images.set(digest, { sha256: digest, fileName, mediaType, contentBase64: bytesToBase64(bytes) });
+    }
+    delete image.assetId;
+    image.src = template.replace('OMI_IMAGE_SHA256', digest);
+    image.mediaType = mediaType;
+  }
+  return { study, images: [...images.values()] };
 }
 
 export function assertJatsDirectTransferHasNoPackageLocalAssets(xml: string): void {

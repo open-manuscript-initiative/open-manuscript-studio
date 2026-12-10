@@ -49,6 +49,11 @@ const publicationArtifactSchema = z.object({
   build: z.record(z.string(), z.unknown()).optional(),
   confirmed: z.literal(true).optional(),
   nativeJats: z.literal(true).optional(),
+  jatsImages: z.array(z.object({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/), fileName: z.string().min(1).max(180),
+    mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp']),
+    contentBase64: z.string().min(4).max(32 * 1024 * 1024),
+  })).min(1).max(100).optional(),
   expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   expectedJournalId: z.number().int().positive().optional(),
   expectedIssueId: z.number().int().positive().optional(),
@@ -71,6 +76,9 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   const data = body.data;
   if (data.nativeJats && (data.action !== 'transfer' || data.format !== 'jats' || !data.expectedIssueId)) {
     response.status(400).json({ error: { message: 'A native JATS source requires an inspected article in a planned issue.' } }); return;
+  }
+  if (data.jatsImages && (!data.nativeJats || data.jatsImages.reduce((n, image) => n + image.contentBase64.length, 0) > 32 * 1024 * 1024 + 400)) {
+    response.status(400).json({ error: { message: 'Invalid native JATS image transfer.' } }); return;
   }
   const chapterScoped = data.chapterId !== undefined;
   if (chapterScoped ? (!data.expectedContextId || !data.expectedInstallationId || !data.publicationId ||
@@ -219,6 +227,7 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
           (journalEpub && inspected.contextId !== data.expectedJournalId) || inspected.installationId !== data.expectedInstallationId ||
           inspected.submissionId !== data.submissionId || inspected.publicationId !== data.publicationId ||
           inspected.issueId !== (data.expectedIssueId ?? null) || inspected.workflowToken !== data.expectedWorkflowToken ||
+          (data.jatsImages && typeof native.imageUrlTemplate !== 'string') ||
           (data.nativeJats && (native.locale !== data.locale ||
             !Array.isArray(native.genreIds) || !native.genreIds.includes(data.genreId))) ||
           !Array.isArray(inspected.formats) || !inspected.formats.some(value => {
@@ -256,6 +265,9 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         data,
       ),
     );
+    if (data.jatsImages && JSON.stringify(result.jatsImageDigests) !== JSON.stringify(data.jatsImages.map(image => image.sha256))) {
+      throw new Error('OJS did not confirm the expected JATS images.');
+    }
     if (data.nativeJats && (!Number.isSafeInteger(result.nativeJatsFileId) || Number(result.nativeJatsFileId) < 1)) {
       throw new Error('OJS did not confirm the native JATS source. Inspect the publication before retrying.');
     }

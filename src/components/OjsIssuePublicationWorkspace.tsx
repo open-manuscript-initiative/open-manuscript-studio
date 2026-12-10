@@ -151,6 +151,8 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
           const outputs: PreparedPublicationArtifact[] = [];
           const textual = wanted.filter((format): format is 'html' | 'jats' | 'epub' => format !== 'pdf-print');
           if (textual.length) outputs.push(...(await prepareIssueStudyPublication(source, target.rootSectionId, textual, {
+            jatsImageUrlTemplate: selected.find(row => row.target.rootSectionId === target.rootSectionId &&
+              row.locale === row.remote.nativeJats?.locale)?.remote.nativeJats?.imageUrlTemplate,
             reviewedPrintedPages: currentPageReview?.ranges.find(range => range.rootSectionId === target.rootSectionId),
           })).artifacts);
           if (wanted.includes('pdf-print')) {
@@ -264,7 +266,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
           return file && <li key={format}>{issueLabels[format][0]} · OJS #{file.issueId} · {file.fileName}</li>;
         })}
           {prepared.batch?.files.map(file => <li key={file.rootSectionId + ':' + file.format}>
-          {file.title} · {names[file.format]} · {file.fileName} · {Math.ceil(file.byteLength / 1024)} KB
+          {file.title} · {names[file.format]} · {file.fileName} · {Math.ceil((file.byteLength + (file.imageBytes ?? 0)) / 1024)} KB
           <button type="button" disabled={!preparedCurrent} onClick={() => {
             const artifact = prepared.artifacts.get(file.rootSectionId + ':' + file.format);
             if (artifact) void saveExportBlob(new Blob([new Uint8Array(artifact.bytes).buffer], { type: artifact.mediaType }), artifact.fileName).catch(fail);
