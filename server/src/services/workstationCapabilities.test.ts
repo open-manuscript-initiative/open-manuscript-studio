@@ -217,7 +217,7 @@ test('sustained CPU pressure blocks new jobs and recovers without automatic retr
   t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => { server.close(() => resolve()); }); });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
-  const send = (path: string, data?: Buffer, authorized = true) => new Promise<{status: number; body: string; resource?: string}>( (resolve, reject) => {
+  const send = (path: string, data?: Buffer, authorized = true) => new Promise<{status: number; body: string; resource: string | undefined}>( (resolve, reject) => {
     const req = request({ host: '127.0.0.1', port: address.port, path, method: data ? 'POST' : 'GET', headers: {
       host: '127.0.0.1:43871', origin, authorization: 'Bearer ' + (authorized ? code : 'wrong'),
       ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
