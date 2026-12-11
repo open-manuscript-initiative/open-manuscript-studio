@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -16,8 +16,9 @@ import {
 import { buildPdfWorkerEnvironment } from '../../security/pdfWorkerEnvironment.js';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask } from '../../security/pdfWorkerTransport.js';
 const execFileAsync = promisify(execFile);
-const MAX_PDF_BYTES = 100 * 1024 * 1024;
-const MAX_PAGES = 2_000;
+export const MAX_PDF_BYTES = 100 * 1024 * 1024;
+export const MAX_PAGES = 2_000;
+export const MAX_PDF_IMPORT_LAYOUT_BYTES = 128 * 1024 * 1024;
 const JOB_TTL_MS = 30 * 60 * 1000;
 
 export type PdfImportStatus = 'queued' | 'processing' | 'completed' | 'failed';
@@ -206,21 +207,14 @@ async function processJob(job: PdfImportJob, bytes: Buffer): Promise<void> {
       );
     }
 
+    if ((await stat(outputPath)).size > MAX_PDF_IMPORT_LAYOUT_BYTES) throw new Error('PDF layout exceeds the import limit.');
     const html = await readFile(outputPath, 'utf8');
-    const pages = parseBboxLayout(html);
-    if (pages.length === 0) {
-      throw new Error('The PDF contains no extractable text. OCR import is not enabled yet.');
-    }
-    if (pages.length > MAX_PAGES) {
-      throw new Error(`PDF import is limited to ${MAX_PAGES} pages per file.`);
-    }
-
-    job.pagesTotal = pages.length;
-    const allLines = pages.flatMap((page, index) => {
-      job.pagesProcessed = index + 1;
-      return orderPageLines(page.lines, page.width);
+    job.result = reconstructPdfFromBboxLayout(html, job.fileName, {
+      onProgress(done, total) {
+        job.pagesProcessed = done;
+        job.pagesTotal = total;
+      },
     });
-    job.result = reconstructDocument(job.fileName, pages.length, allLines);
     job.status = 'completed';
   } catch (error) {
     job.error = error instanceof Error ? error.message : 'PDF import failed.';
@@ -228,6 +222,34 @@ async function processJob(job: PdfImportJob, bytes: Buffer): Promise<void> {
   } finally {
     if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** Shared reconstruction for the hosted service and the local workstation.
+ * The layout must be generated from the exact PDF by the trusted extractor.
+ */
+export function reconstructPdfFromBboxLayout(
+  html: string,
+  fileName: string,
+  options: { expectedPageCount?: number; onProgress?: (done: number, total: number) => void } = {},
+): PdfImportResult {
+  if (Buffer.byteLength(html, 'utf8') > MAX_PDF_IMPORT_LAYOUT_BYTES) throw new Error('PDF layout exceeds the import limit.');
+  const pages = parseBboxLayout(html);
+  if (!pages.length || !pages.some(page => page.lines.length)) {
+    throw new Error('The PDF contains no extractable text. OCR import is not enabled yet.');
+  }
+  if (options.expectedPageCount !== undefined && pages.length !== options.expectedPageCount) {
+    throw new Error('Extracted layout does not match the physical PDF page count.');
+  }
+  const lines = pages.flatMap((page, index) => {
+    options.onProgress?.(index + 1, pages.length);
+    return orderPageLines(page.lines, page.width);
+  });
+  const result = reconstructDocument(sanitizeFileName(fileName), pages.length, lines);
+  if (pages.some(page => !page.lines.length)) {
+    result.source.kind = 'hybrid';
+    result.warnings.unshift({ code: 'pages-without-text', message: 'Some physical pages contain no extractable text. Review these pages; OCR and image reconstruction are not available.' });
+  }
+  return result;
 }
 
 function parseBboxLayout(html: string): Array<{ width: number; height: number; lines: LayoutLine[] }> {
@@ -238,6 +260,7 @@ function parseBboxLayout(html: string): Array<{ width: number; height: number; l
 
   while ((pageMatch = pagePattern.exec(html)) !== null) {
     pageNumber += 1;
+    if (pageNumber > MAX_PAGES) throw new Error(`PDF import is limited to ${MAX_PAGES} pages per file.`);
     const attrs = pageMatch[1] ?? '';
     const body = pageMatch[2] ?? '';
     const width = attrNumber(attrs, 'width');
