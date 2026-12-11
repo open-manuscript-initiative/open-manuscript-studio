@@ -90,6 +90,9 @@ jobs:
       - name: Test native workstation package IPC and platform boundary
         run: node --experimental-test-module-mocks --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/native-workstation-package.test.ts
 
+      - name: Test bounded local workstation queue and response lifetime
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/local-workstation-queue.test.ts
+
       - name: Validate GitHub Actions workflow YAML
         run: |
           ruby -rpsych -e 'Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |file| Psych.parse_file(file) or abort("Empty YAML: #{file}"); puts "Parsed #{file}" }'
