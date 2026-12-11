@@ -465,40 +465,64 @@ pub async fn check_native_workstation_catalog(webview: tauri::Webview, app: taur
 #[tauri::command]
 pub async fn install_native_workstation_online(webview: tauri::Webview, app: tauri::AppHandle,
     expected_high_water: u64, expected_current: Option<u64>, expected_sequence: u64,
-    expected_archive_sha256: String, language: String) -> Result<Option<package::PackageStatus>, String> {
+    expected_archive_sha256: String, language: String, operation_id: String) -> Result<Option<package::PackageStatus>, String> {
     if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = OnlinePackageGuard::acquire()?;
-        if !is_hex_digest(&expected_archive_sha256) || expected_sequence <= expected_high_water {
-            return Err("Invalid workstation package offer.".into());
-        }
-        let context = catalog_context(&app, expected_high_water, expected_current)?;
-        let offer = tauri::async_runtime::block_on(catalog::fetch_offer(
-            &context.key, &context.module_digest, expected_high_water))?
-            .ok_or("No newer compatible workstation package is available.")?;
-        if offer.entry.release_sequence != expected_sequence ||
-            offer.entry.archive_sha256 != expected_archive_sha256 {
-            return Err("The signed catalog offer changed. Check again before installing.".into());
-        }
-        let message = format!("{}: {}. {:.1} MiB. {}", package_message(&language,
-            "Download and install the verified signed workstation package generation",
-            "Az ellenőrzött aláírt feldolgozócsomag-generáció letöltése és telepítése",
-            "Geprüfte signierte Arbeitsplatzpaketgeneration herunterladen und installieren"),
-            offer.entry.release_sequence, offer.entry.bytes as f64 / (1024.0 * 1024.0),
-            package_message(&language,
-                "This transfers only the package from the configured HTTPS channel. It does not send documents or start the processor.",
-                "Csak a csomag töltődik le a beállított HTTPS-csatornáról. Dokumentum nem kerül feltöltésre, a feldolgozó nem indul el.",
-                "Nur das Paket wird vom konfigurierten HTTPS-Kanal geladen. Keine Dokumentübertragung und kein Prozessorstart."));
-        if !confirm_package(&app, &message) { return Ok(None); }
-        offer.ensure_fresh()?;
-        let archive = tauri::async_runtime::block_on(catalog::download(&offer, &context.parent,
-            || EXITING.load(Ordering::Acquire)))?;
-        manage_store(&app, |root, key, module| {
+        let session = catalog::DownloadSession::begin(operation_id)?;
+        let result = (|| -> Result<Option<package::PackageStatus>, String> {
+            if !is_hex_digest(&expected_archive_sha256) || expected_sequence <= expected_high_water {
+                return Err("Invalid workstation package offer.".into());
+            }
+            let context = catalog_context(&app, expected_high_water, expected_current)?;
+            let offer = tauri::async_runtime::block_on(catalog::fetch_offer(
+                &context.key, &context.module_digest, expected_high_water))?
+                .ok_or("No newer compatible workstation package is available.")?;
+            if offer.entry.release_sequence != expected_sequence ||
+                offer.entry.archive_sha256 != expected_archive_sha256 {
+                return Err("The signed catalog offer changed. Check again before installing.".into());
+            }
+            let message = format!("{}: {}. {:.1} MiB. {}", package_message(&language,
+                "Download and install the verified signed workstation package generation",
+                "Az ellenőrzött aláírt feldolgozócsomag-generáció letöltése és telepítése",
+                "Geprüfte signierte Arbeitsplatzpaketgeneration herunterladen und installieren"),
+                offer.entry.release_sequence, offer.entry.bytes as f64 / (1024.0 * 1024.0),
+                package_message(&language,
+                    "This transfers only the package from the configured HTTPS channel. It does not send documents or start the processor.",
+                    "Csak a csomag töltődik le a beállított HTTPS-csatornáról. Dokumentum nem kerül feltöltésre, a feldolgozó nem indul el.",
+                    "Nur das Paket wird vom konfigurierten HTTPS-Kanal geladen. Keine Dokumentübertragung und kein Prozessorstart."));
+            session.update(catalog::Phase::Confirming, 0, offer.entry.bytes, 0)?;
+            if !confirm_package(&app, &message) { return Ok(None); }
             offer.ensure_fresh()?;
-            package::install_archive_checked(root, &archive.path, key, module, expected_high_water,
-                expected_current, Some(offer.entry.expectation()))
-        }).map(Some)
+            if session.cancelled() || EXITING.load(Ordering::Acquire) { return Ok(None); }
+            let archive = tauri::async_runtime::block_on(catalog::download(&offer, &context.parent,
+                || session.cancelled() || EXITING.load(Ordering::Acquire),
+                |phase, received, total, attempt| session.update(phase, received, total, attempt)))?;
+            manage_store(&app, |root, key, module| {
+                offer.ensure_fresh()?;
+                // Atomically stop accepting cancellation at the transaction
+                // boundary; an accepted cancellation can never activate a slot.
+                session.begin_install(offer.entry.bytes)?;
+                package::install_archive_checked(root, &archive.path, key, module, expected_high_water,
+                    expected_current, Some(offer.entry.expectation()))
+            }).map(Some)
+        })();
+        if session.cancelled() { Ok(None) } else { result }
     }).await.map_err(|_| "Online workstation package installation failed.".to_string())?
+}
+
+#[tauri::command]
+pub fn native_workstation_download_progress(webview: tauri::Webview, operation_id: String)
+    -> Result<Option<catalog::DownloadProgress>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    catalog::progress(&operation_id)
+}
+
+#[tauri::command]
+pub fn cancel_native_workstation_download(webview: tauri::Webview, operation_id: String)
+    -> Result<bool, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    catalog::cancel(&operation_id)
 }
 
 pub fn shutdown() {

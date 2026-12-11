@@ -12,9 +12,11 @@ mock.module('@tauri-apps/api/core', { namedExports: {
 const {
   inspectWorkstationPackageStore, initializeWorkstationPackageStore,
   installWorkstationPackage, installWorkstationArchive, rollbackWorkstationPackage,
-  checkWorkstationCatalog, installOnlineWorkstationPackage,
+  checkWorkstationCatalog, installOnlineWorkstationPackage, newWorkstationDownloadId,
+  getWorkstationDownloadProgress, cancelWorkstationDownload,
 } = await import('../src/services/nativeWorkstation.ts');
 
+const operationId = '1'.repeat(32);
 const installed = { initialized: true, currentSequence: 4, previousSequence: 3, highWater: 5 };
 const offer = { target: 'linux-x64', sourceSha: 'a'.repeat(40), moduleSha256: 'b'.repeat(64),
   releaseSequence: 6, manifestSha256: 'c'.repeat(64), archiveSha256: 'd'.repeat(64), bytes: 4096, expiresAt: 1796990400 };
@@ -42,7 +44,9 @@ test('signed-store IPC is unavailable on web and mobile', async () => {
       await assert.rejects(installWorkstationArchive(installed, 'hu'), /unavailable/);
       await assert.rejects(rollbackWorkstationPackage(installed, 'hu'), /unavailable/);
       await assert.rejects(checkWorkstationCatalog(installed), /unavailable/);
-      await assert.rejects(installOnlineWorkstationPackage(installed, offer, 'hu'), /unavailable/);
+      await assert.rejects(installOnlineWorkstationPackage(installed, offer, 'hu', operationId), /unavailable/);
+      await assert.rejects(getWorkstationDownloadProgress(operationId), /unavailable/);
+      await assert.rejects(cancelWorkstationDownload(operationId), /unavailable/);
     } finally { restore(); }
   }
   assert.equal(calls.length, 0);
@@ -62,9 +66,16 @@ test('native management submits only fixed commands and confirmed sequence const
     result = offer;
     assert.deepEqual(await checkWorkstationCatalog(installed), offer);
     result = null;
-    assert.equal(await installOnlineWorkstationPackage(installed, offer, 'hu'), null);
-    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, releaseSequence: 5 }, 'hu'), /catalog/);
-    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, archiveSha256: 'bad' }, 'hu'), /catalog/);
+    assert.equal(await installOnlineWorkstationPackage(installed, offer, 'hu', operationId), null);
+    assert.equal(await getWorkstationDownloadProgress(operationId), null);
+    result = true;
+    assert.equal(await cancelWorkstationDownload(operationId), true);
+    await assert.rejects(cancelWorkstationDownload('not-id'), /identifier/);
+    await assert.rejects(getWorkstationDownloadProgress('not-id'), /identifier/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, offer, 'hu', 'not-id'), /identifier/);
+    assert.match(newWorkstationDownloadId(), /^[a-f0-9]{32}$/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, releaseSequence: 5 }, 'hu', operationId), /catalog/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, archiveSha256: 'bad' }, 'hu', operationId), /catalog/);
     await assert.rejects(installWorkstationPackage({ ...installed, initialized: false }, 'hu'), /Initialize/);
     await assert.rejects(installWorkstationArchive({ ...installed, initialized: false }, 'hu'), /Initialize/);
     await assert.rejects(rollbackWorkstationPackage({ ...installed, previousSequence: null }, 'hu'), /previous/);
@@ -82,8 +93,10 @@ test('native management submits only fixed commands and confirmed sequence const
       } },
       { command: 'check_native_workstation_catalog', args: { expectedHighWater: 5, expectedCurrent: 4 } },
       { command: 'install_native_workstation_online', args: {
-        expectedHighWater: 5, expectedCurrent: 4, expectedSequence: 6, expectedArchiveSha256: offer.archiveSha256, language: 'hu',
+        expectedHighWater: 5, expectedCurrent: 4, expectedSequence: 6, expectedArchiveSha256: offer.archiveSha256, language: 'hu', operationId,
       } },
+      { command: 'native_workstation_download_progress', args: { operationId } },
+      { command: 'cancel_native_workstation_download', args: { operationId } },
     ]);
   } finally { restore(); }
 });

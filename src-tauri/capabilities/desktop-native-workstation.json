@@ -21,6 +21,8 @@
     "allow-rollback-native-workstation-package",
     "allow-install-native-workstation-archive",
     "allow-check-native-workstation-catalog",
-    "allow-install-native-workstation-online"
+    "allow-install-native-workstation-online",
+    "allow-native-workstation-download-progress",
+    "allow-cancel-native-workstation-download"
   ]
 }

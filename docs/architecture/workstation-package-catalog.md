@@ -78,15 +78,36 @@ files. The activation pointer changes only on a successful transaction.
 The temporary archive is deleted on handled success or failure.
 There is no automatic start or hosted compute fallback.
 
-The user can cancel native confirmation. Once a transfer starts, the
-dialog shows a busy status; interactive transfer cancellation, progress
-percentage, resumable transfer, compression, proxy support and cleanup
-after abrupt process death remain future work. Shutdown flags prevent
-activation after closing and stop transfer at the next checked chunk;
-network stalls remain bounded by the request/read deadlines. Concurrent
-local operations cannot activate a stale selection. The network phase
-does not hold the store lock; the final install rejects changed state or
-a running processor.
+LCC-08l adds operation-scoped native transfer progress (phase, exact
+received/expected bytes and attempt), an explicit cancel action, and
+bounded automatic resume within the same confirmed operation. The UI
+polls only the opaque operation identifier; no path, URL, credentials or
+document data cross IPC. Cancellation is accepted before the atomic
+installation phase, and the native state transition rejects a pending
+cancellation. Once the verified install transaction begins, cancellation
+is refused rather than falsely reporting a stopped activation.
+
+After a transient network failure, the client can request the exact
+remaining range of the same content-addressed asset. Up to three requests
+share the original 20-minute overall deadline and original temporary file.
+A 206 must contain exactly the expected Content-Range and remaining
+length (if declared); 200 is a complete restart and truncates the partial
+file before writing. No retry on invalid response framing, oversized
+content, local write failure or final digest mismatch. All bytes, including
+the earlier prefix, participate in the final signed SHA-256 verification.
+The native installer independently verifies the same archive again.
+The progress percentage may decrease if the server ignores Range.
+
+Cancel or handled error drops the private temporary directory and
+requires a new explicit catalog check/confirmation. No partial data is
+reused across separate operations or application restarts. Cancellation
+is checked at response/chunk boundaries; network stalls remain bounded
+by connect/read/overall deadlines (not instantaneous cancellation).
+Shutdown flags prevent starting a new activation after closing. The
+network phase does not hold the store lock; final install rejects changed
+state or a running processor. Abrupt-crash cleanup, persistent resume,
+compression and proxy support remain separate future work. No arbitrary
+parent-directory cleanup or deletion of other processes' stages is added.
 
 ## Tests and release limitations
 
@@ -100,3 +121,7 @@ desktop Tauri tests run on each build runner. No production endpoint,
 production TLS smoke, production trust key, approved dependency bundle or
 online release is supplied. Full licensing/SBOM, vendor signatures and
 physical device / platform acceptance remain separate required work.
+
+The LCC-08l native regressions additionally exercise scoped cancellation and
+its installation boundary, actual loopback partial-response retry, exact
+206 resume, 200 restart, incorrect range refusal and complete digest checks.

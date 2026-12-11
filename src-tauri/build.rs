@@ -22,6 +22,7 @@ fn main() {
                 "native_workstation_package_status", "initialize_native_workstation_store",
                 "install_native_workstation_package", "install_native_workstation_archive", "rollback_native_workstation_package",
                 "check_native_workstation_catalog", "install_native_workstation_online",
+                "native_workstation_download_progress", "cancel_native_workstation_download",
             ]),
         ))
         .expect("failed to build desktop Studio permissions")

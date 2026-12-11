@@ -5,6 +5,7 @@ import {
   inspectNativeWorkstation, startNativeWorkstation, stopNativeWorkstation,
   inspectWorkstationPackageStore, initializeWorkstationPackageStore, installWorkstationPackage, installWorkstationArchive,
   rollbackWorkstationPackage, checkWorkstationCatalog, installOnlineWorkstationPackage,
+  newWorkstationDownloadId, getWorkstationDownloadProgress, cancelWorkstationDownload, type WorkstationDownloadProgress,
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
 } from '../services/nativeWorkstation';
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, invalidatePairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
@@ -43,6 +44,10 @@ const packageText = {
     notice: 'Only independently approved signed packages can be installed. Stop the local processor first. No automatic download or launch.',
     checkOnline: 'Check signed online catalog', installOnline: 'Download and install', noUpdate: 'No newer compatible package in the verified catalog.', offer: 'Available verified generation',
     onlineProgress: 'Checking the signed catalog or downloading and verifying the package…',
+    cancelDownload: 'Cancel download', stopped: 'Installation was not performed. Check the catalog again to retry.',
+    cancelling: 'Cancellation requested…', attempt: 'Transfer attempt',
+    phases: { checking: 'Checking signed catalog', confirming: 'Waiting for confirmation', downloading: 'Downloading package',
+      retrying: 'Resuming interrupted transfer', verifying: 'Verifying complete package', installing: 'Installing verified package (cannot cancel)' },
     progress: 'Checking package files or applying a local transaction…',
     failed: 'Package operation failed. Check the trusted build, signature, configured store, free disk space and whether another process is using it. Verify the store again.',
   },
@@ -53,6 +58,10 @@ const packageText = {
     notice: 'Csak jóváhagyott és aláírt csomag telepíthető. Előbb állítsd le a helyi feldolgozót. Nincs automatikus letöltés vagy indítás.',
     checkOnline: 'Aláírt online katalógus ellenőrzése', installOnline: 'Letöltés és telepítés', noUpdate: 'Az ellenőrzött katalógusban nincs újabb kompatibilis csomag.', offer: 'Elérhető ellenőrzött generáció',
     onlineProgress: 'Aláírt katalógus ellenőrzése vagy csomag letöltése és ellenőrzése…',
+    cancelDownload: 'Letöltés megszakítása', stopped: 'Nem történt telepítés. Az újrapróbálkozáshoz ellenőrizd a katalógust.',
+    cancelling: 'Megszakítás folyamatban…', attempt: 'Letöltési kísérlet',
+    phases: { checking: 'Aláírt katalógus ellenőrzése', confirming: 'Megerősítésre vár', downloading: 'Csomag letöltése',
+      retrying: 'Megszakadt letöltés folytatása', verifying: 'Teljes csomag ellenőrzése', installing: 'Ellenőrzött csomag telepítése (nem megszakítható)' },
     progress: 'Csomagfájlok ellenőrzése vagy helyi tranzakció végrehajtása…',
     failed: 'A csomagművelet sikertelen. Ellenőrizd a megbízható kiadást, az aláírást, a csomagtárat, a szabad lemezterületet és más futó folyamatokat. Ellenőrizd újra a csomagtárat.',
   },
@@ -63,6 +72,10 @@ const packageText = {
     notice: 'Nur freigegebene signierte Pakete können installiert werden. Prozessor zuerst stoppen. Kein automatischer Download oder Start.',
     checkOnline: 'Signierten Online-Katalog prüfen', installOnline: 'Herunterladen und installieren', noUpdate: 'Kein neueres kompatibles Paket im geprüften Katalog.', offer: 'Verfügbare geprüfte Generation',
     onlineProgress: 'Signierter Katalog oder Paketdownload wird geprüft…',
+    cancelDownload: 'Download abbrechen', stopped: 'Keine Installation durchgeführt. Katalog erneut prüfen.',
+    cancelling: 'Abbruch angefordert…', attempt: 'Downloadversuch',
+    phases: { checking: 'Signierten Katalog prüfen', confirming: 'Bestätigung ausstehend', downloading: 'Paket herunterladen',
+      retrying: 'Unterbrochenen Download fortsetzen', verifying: 'Vollständiges Paket prüfen', installing: 'Geprüftes Paket installieren (nicht abbrechbar)' },
     progress: 'Paketdateien werden geprüft oder eine lokale Transaktion ausgeführt…',
     failed: 'Paketvorgang fehlgeschlagen. Prüfe Build, Signatur, Speicher, freien Platz und andere Prozesse. Paketspeicher erneut prüfen.',
   },
@@ -124,6 +137,11 @@ function ProcessorChoice() {
   const [onlineOffer, setOnlineOffer] = useState<WorkstationPackageOffer | null>(null);
   const [catalogChecked, setCatalogChecked] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineOperationId, setOnlineOperationId] = useState<string | null>(null);
+  const onlineOperation = useRef<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<WorkstationDownloadProgress | null>(null);
+  const [cancelPending, setCancelPending] = useState(false);
+  const [onlineStopped, setOnlineStopped] = useState(false);
   const base = import.meta.env.BASE_URL + 'local-typesetter/';
   const dialog = useRef<HTMLDialogElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -133,13 +151,46 @@ function ProcessorChoice() {
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
-    return () => { controller.current?.abort(); element?.close(); };
+    return () => {
+      controller.current?.abort(); element?.close();
+      if (onlineOperation.current) void cancelWorkstationDownload(onlineOperation.current).catch(() => {});
+    };
   }, []);
   useEffect(() => {
     let current = true;
     void inspectNativeWorkstation().then(result => { if (current) setCapability(result); });
     return () => { current = false; };
   }, []);
+  useEffect(() => {
+    if (!onlineOperationId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await getWorkstationDownloadProgress(onlineOperationId!);
+        if (active && status?.operationId === onlineOperationId) setDownloadProgress(status);
+      } catch {
+        // Progress telemetry is optional; the native operation owns its state.
+      } finally {
+        if (active) timer = setTimeout(() => { void poll(); }, 350);
+      }
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [onlineOperationId]);
+
+  async function cancelDownload() {
+    const id = onlineOperation.current;
+    if (!id || cancelPending) return;
+    setCancelPending(true);
+    try {
+      const accepted = await cancelWorkstationDownload(id);
+      if (!accepted && onlineOperation.current === id) setCancelPending(false);
+    } catch {
+      if (onlineOperation.current === id) setCancelPending(false);
+    }
+  }
+
   async function startNative() {
     const request = new AbortController();
     controller.current = request;
@@ -171,6 +222,7 @@ function ProcessorChoice() {
     const online = action === 'catalog' || action === 'online';
     if (online && !capability.onlinePackageAvailable) return;
     setPackageBusy(true); setBusy(true); setPackageError(false); setOnlineBusy(online);
+    setOnlineStopped(false); setDownloadProgress(null); setCancelPending(false);
     setOnlineOffer(null); setCatalogChecked(false);
     setReport(null); setReportError(false);
     try {
@@ -184,7 +236,12 @@ function ProcessorChoice() {
       else if (action === 'initialize') result = await initializeWorkstationPackageStore(language);
       else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured, language);
       else if (action === 'archive' && captured?.initialized) result = await installWorkstationArchive(captured, language);
-      else if (action === 'online' && captured?.initialized && capturedOffer) result = await installOnlineWorkstationPackage(captured, capturedOffer, language);
+      else if (action === 'online' && captured?.initialized && capturedOffer) {
+        const id = newWorkstationDownloadId();
+        onlineOperation.current = id; setOnlineOperationId(id);
+        result = await installOnlineWorkstationPackage(captured, capturedOffer, language, id);
+        if (result === null) setOnlineStopped(true);
+      }
       else if (action === 'rollback' && captured?.previousSequence != null) result = await rollbackWorkstationPackage(captured, language);
       else throw new Error('Refresh package status first.');
       // A dismissed native dialog returns null, not a successful transaction.
@@ -196,6 +253,7 @@ function ProcessorChoice() {
       setPackageStatus(null); setPackageError(true);
     } finally {
       setCapability(await inspectNativeWorkstation());
+      onlineOperation.current = null; setOnlineOperationId(null); setDownloadProgress(null); setCancelPending(false);
       setBusy(false); setPackageBusy(false); setOnlineBusy(false);
     }
   }
@@ -271,7 +329,19 @@ function ProcessorChoice() {
           </>}
           {packageStatus.previousSequence != null && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('rollback'); }}>{packageLabels.rollback}</button>}
         </div>}
-        {packageBusy && <p role="status">{onlineBusy ? packageLabels.onlineProgress : packageLabels.progress}</p>}
+        {packageBusy && !downloadProgress && <p role="status">{onlineBusy ? packageLabels.onlineProgress : packageLabels.progress}</p>}
+        {packageBusy && downloadProgress && <div>
+          <p role="status">{packageLabels.phases[downloadProgress.phase]}{downloadProgress.attempt > 0 ? ' · ' + packageLabels.attempt + ' ' + downloadProgress.attempt + '/3' : ''}</p>
+          {downloadProgress.totalBytes > 0 && <>
+            <progress aria-label={packageLabels.phases[downloadProgress.phase]} value={downloadProgress.receivedBytes} max={downloadProgress.totalBytes}/>
+            <p>{(downloadProgress.receivedBytes / (1024 * 1024)).toFixed(1)} / {(downloadProgress.totalBytes / (1024 * 1024)).toFixed(1)} MiB · {Math.floor(100 * downloadProgress.receivedBytes / downloadProgress.totalBytes)}%</p>
+          </>}
+          {downloadProgress.phase !== 'installing' && downloadProgress.phase !== 'confirming' &&
+            <button type="button" disabled={cancelPending || downloadProgress.cancelRequested} onClick={() => { void cancelDownload(); }}>
+              {cancelPending || downloadProgress.cancelRequested ? packageLabels.cancelling : packageLabels.cancelDownload}
+            </button>}
+        </div>}
+        {onlineStopped && <p role="status">{packageLabels.stopped}</p>}
         {packageError && <p role="alert">{packageLabels.failed}</p>}
       </section>}
       {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && packageStatus != null && packageStatus.currentSequence == null)} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}

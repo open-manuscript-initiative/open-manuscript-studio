@@ -103,13 +103,36 @@ export function checkWorkstationCatalog(status: WorkstationPackageStatus): Promi
   });
 }
 export function installOnlineWorkstationPackage(status: WorkstationPackageStatus, offer: WorkstationPackageOffer,
-  language: string): Promise<WorkstationPackageStatus | null> {
+  language: string, operationId: string): Promise<WorkstationPackageStatus | null> {
+  if (!/^[a-f0-9]{32}$/.test(operationId)) return Promise.reject(new Error('Invalid download operation identifier.'));
   if (!status.initialized || !Number.isSafeInteger(offer.releaseSequence) || offer.releaseSequence <= status.highWater ||
       !/^[a-f0-9]{64}$/.test(offer.archiveSha256)) return Promise.reject(new Error('Check the signed catalog again.'));
   // Only sequence and digest expectations cross IPC. Rust fetches and verifies
   // the catalog again and constructs the URL from a compile-time base.
   return packageCommand('install_native_workstation_online', {
     expectedHighWater: status.highWater, expectedCurrent: status.currentSequence,
-    expectedSequence: offer.releaseSequence, expectedArchiveSha256: offer.archiveSha256, language,
+    expectedSequence: offer.releaseSequence, expectedArchiveSha256: offer.archiveSha256, language, operationId,
   });
+}
+
+
+export type WorkstationDownloadPhase = 'checking' | 'confirming' | 'downloading' | 'retrying' | 'verifying' | 'installing';
+export interface WorkstationDownloadProgress {
+  operationId: string;
+  phase: WorkstationDownloadPhase;
+  receivedBytes: number;
+  totalBytes: number;
+  attempt: number;
+  cancelRequested: boolean;
+}
+export function newWorkstationDownloadId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+export function getWorkstationDownloadProgress(operationId: string): Promise<WorkstationDownloadProgress | null> {
+  if (!/^[a-f0-9]{32}$/.test(operationId)) return Promise.reject(new Error('Invalid download operation identifier.'));
+  return packageCommand('native_workstation_download_progress', { operationId });
+}
+export function cancelWorkstationDownload(operationId: string): Promise<boolean> {
+  if (!/^[a-f0-9]{32}$/.test(operationId)) return Promise.reject(new Error('Invalid download operation identifier.'));
+  return packageCommand('cancel_native_workstation_download', { operationId });
 }

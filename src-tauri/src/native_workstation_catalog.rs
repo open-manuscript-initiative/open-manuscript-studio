@@ -7,9 +7,10 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
-    io::Write,
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use crate::native_workstation_package::{self as package, ArchiveExpectation};
 
@@ -19,6 +20,8 @@ const MAX_ENVELOPE: usize = MAX_CATALOG + 76;
 const MAX_ARCHIVE: u64 = 4 * 1024 * 1024 * 1024 + 16 * 1024 * 1024 + 76;
 const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 const MAX_TTL: u64 = 7 * 86400;
+const MAX_DOWNLOAD_ATTEMPTS: u8 = 3;
+const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(20 * 60);
 const TARGETS: [&str;4] = ["linux-x64", "windows-x64", "macos-x64", "macos-arm64"];
 
 fn invalid() -> String { "Signed workstation catalog or archive verification failed.".into() }
@@ -155,6 +158,95 @@ pub(super) async fn fetch_offer(key: &[u8;32], module_digest: &str, high_water: 
     Ok(select(verify_catalog(&bytes, key, now()?)?, target, module_digest, high_water))
 }
 
+// Content-free operation state. A WebView-generated random identifier is
+// used solely to correlate progress and cancellation, not to authorize a
+// package, origin or trust key. Only the single native online guard starts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Phase { Checking, Confirming, Downloading, Retrying, Verifying, Installing }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DownloadProgress {
+    operation_id: String,
+    phase: Phase,
+    received_bytes: u64,
+    total_bytes: u64,
+    attempt: u8,
+    cancel_requested: bool,
+}
+impl DownloadProgress {
+    fn new(id: String) -> Self {
+        Self { operation_id: id, phase: Phase::Checking, received_bytes: 0,
+            total_bytes: 0, attempt: 0, cancel_requested: false }
+    }
+    fn request_cancel(&mut self) -> bool {
+        if self.phase == Phase::Installing { return false; }
+        self.cancel_requested = true;
+        true
+    }
+    fn transition(&mut self, phase: Phase, received: u64, total: u64, attempt: u8)
+        -> Result<(), String> {
+        ensure(!self.cancel_requested && self.phase != Phase::Installing && received <= total &&
+            total <= MAX_ARCHIVE && attempt <= MAX_DOWNLOAD_ATTEMPTS)?;
+        self.phase = phase;
+        self.received_bytes = received;
+        self.total_bytes = total;
+        self.attempt = attempt;
+        Ok(())
+    }
+}
+static DOWNLOAD_PROGRESS: Mutex<Option<DownloadProgress>> = Mutex::new(None);
+
+pub(super) struct DownloadSession { id: String }
+impl DownloadSession {
+    pub(super) fn begin(id: String) -> Result<Self, String> {
+        ensure(hex(&id, 32))?;
+        let mut slot = DOWNLOAD_PROGRESS.lock().map_err(|_| invalid())?;
+        ensure(slot.is_none())?;
+        *slot = Some(DownloadProgress::new(id.clone()));
+        Ok(Self { id })
+    }
+    pub(super) fn cancelled(&self) -> bool {
+        DOWNLOAD_PROGRESS.lock().ok().and_then(|slot|
+            slot.as_ref().filter(|p| p.operation_id == self.id).map(|p| p.cancel_requested))
+            .unwrap_or(true)
+    }
+    pub(super) fn update(&self, phase: Phase, received: u64, total: u64, attempt: u8)
+        -> Result<(), String> {
+        let mut slot = DOWNLOAD_PROGRESS.lock().map_err(|_| invalid())?;
+        let progress = slot.as_mut().filter(|p| p.operation_id == self.id).ok_or_else(invalid)?;
+        progress.transition(phase, received, total, attempt)
+    }
+    pub(super) fn begin_install(&self, total: u64) -> Result<(), String> {
+        let mut slot = DOWNLOAD_PROGRESS.lock().map_err(|_| invalid())?;
+        let progress = slot.as_mut().filter(|p| p.operation_id == self.id).ok_or_else(invalid)?;
+        // This is the cancellation commit boundary. Once installing, a
+        // cancellation request cannot report success; native transactions
+        // retain their previous atomic-state semantics.
+        ensure(progress.phase == Phase::Verifying && progress.total_bytes == total &&
+            progress.received_bytes == total)?;
+        progress.transition(Phase::Installing, total, total, progress.attempt)
+    }
+}
+impl Drop for DownloadSession {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = DOWNLOAD_PROGRESS.lock() {
+            if slot.as_ref().is_some_and(|p| p.operation_id == self.id) { *slot = None; }
+        }
+    }
+}
+pub(super) fn progress(id: &str) -> Result<Option<DownloadProgress>, String> {
+    ensure(hex(id, 32))?;
+    let slot = DOWNLOAD_PROGRESS.lock().map_err(|_| invalid())?;
+    Ok(slot.as_ref().filter(|p| p.operation_id == id).cloned())
+}
+pub(super) fn cancel(id: &str) -> Result<bool, String> {
+    ensure(hex(id, 32))?;
+    let mut slot = DOWNLOAD_PROGRESS.lock().map_err(|_| invalid())?;
+    Ok(slot.as_mut().filter(|p| p.operation_id == id).is_some_and(DownloadProgress::request_cancel))
+}
+
 /// The exact archive bound includes framing, original signed manifest and
 /// every file byte. A transport digest is also checked in the native installer
 /// while copying the same file handle into the private stage.
@@ -186,26 +278,118 @@ pub(super) struct DownloadedArchive {
     pub(super) path: PathBuf,
 }
 
-pub(super) async fn download(offer: &Offer, parent: &Path, cancelled: impl Fn() -> bool)
-    -> Result<DownloadedArchive, String> {
+impl Transfer<File> {
+    fn restart(&mut self) -> Result<(), String> {
+        self.output.set_len(0).map_err(|_| invalid())?;
+        self.output.seek(SeekFrom::Start(0)).map_err(|_| invalid())?;
+        self.hash = Sha256::new();
+        self.received = 0;
+        Ok(())
+    }
+}
+
+fn identity_encoding(response: &Response) -> bool {
+    response.headers().get_all(reqwest::header::CONTENT_ENCODING).iter()
+        .all(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"))
+}
+
+/// Validate a complete response or an exact remaining byte range. A server
+/// ignoring Range may return a complete 200; it must replace, not append to,
+/// the previous partial bytes. Never accept multipart or an arbitrary 206.
+fn response_offset(response: &Response, offset: u64, total: u64) -> Result<u64, String> {
+    ensure(identity_encoding(response) && offset < total)?;
+    let ranges = response.headers().get_all(reqwest::header::CONTENT_RANGE);
+    if response.status() == reqwest::StatusCode::OK {
+        ensure(ranges.iter().count() == 0 &&
+            response.content_length().is_none_or(|length| length == total))?;
+        return Ok(0);
+    }
+    ensure(offset > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT)?;
+    let expected = format!("bytes {offset}-{}/{total}", total - 1);
+    ensure(ranges.iter().count() == 1 &&
+        ranges.iter().next().is_some_and(|value| value.as_bytes() == expected.as_bytes()) &&
+        response.content_length().is_none_or(|length| length == total - offset))?;
+    Ok(offset)
+}
+
+#[derive(Clone, Copy)]
+enum AttemptFailure { Network, Invalid, Cancelled }
+
+async fn receive_attempt(client: &Client, url: &Url, transfer: &mut Transfer<File>,
+    deadline: Duration, cancelled: &impl Fn() -> bool,
+    report: &impl Fn(Phase, u64, u64, u8) -> Result<(), String>, attempt: u8)
+    -> Result<(), AttemptFailure> {
+    if cancelled() { return Err(AttemptFailure::Cancelled); }
+    let offset = transfer.received;
+    let mut request = client.get(url.clone()).header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .timeout(deadline);
+    if offset != 0 { request = request.header(reqwest::header::RANGE, format!("bytes={offset}-")); }
+    let mut response = request.send().await.map_err(|_| AttemptFailure::Network)?;
+    if cancelled() { return Err(AttemptFailure::Cancelled); }
+    let start = response_offset(&response, offset, transfer.expected)
+        .map_err(|_| AttemptFailure::Invalid)?;
+    if start == 0 && offset != 0 {
+        transfer.restart().map_err(|_| AttemptFailure::Invalid)?;
+    }
+    report(Phase::Downloading, transfer.received, transfer.expected, attempt)
+        .map_err(|_| AttemptFailure::Cancelled)?;
+    loop {
+        if cancelled() { return Err(AttemptFailure::Cancelled); }
+        let chunk = response.chunk().await.map_err(|_| AttemptFailure::Network)?;
+        if cancelled() { return Err(AttemptFailure::Cancelled); }
+        let Some(chunk) = chunk else { break; };
+        transfer.chunk(&chunk).map_err(|_| AttemptFailure::Invalid)?;
+        report(Phase::Downloading, transfer.received, transfer.expected, attempt)
+            .map_err(|_| AttemptFailure::Cancelled)?;
+    }
+    if transfer.received != transfer.expected { return Err(AttemptFailure::Network); }
+    Ok(())
+}
+
+async fn transfer_archive(client: &Client, url: &Url, file: File, entry: &Entry,
+    budget: Duration, cancelled: &impl Fn() -> bool,
+    report: &impl Fn(Phase, u64, u64, u8) -> Result<(), String>) -> Result<File, String> {
+    let mut transfer = Transfer::new(file, entry.bytes)?;
+    let started = Instant::now();
+    for attempt in 1..=MAX_DOWNLOAD_ATTEMPTS {
+        ensure(!cancelled())?;
+        let remaining = budget.checked_sub(started.elapsed()).filter(|d| !d.is_zero())
+            .ok_or("Workstation package download timed out.")?;
+        report(if attempt == 1 { Phase::Downloading } else { Phase::Retrying },
+            transfer.received, entry.bytes, attempt)?;
+        match receive_attempt(client, url, &mut transfer, remaining, cancelled, report, attempt).await {
+            Ok(()) => {
+                report(Phase::Verifying, transfer.received, entry.bytes, attempt)?;
+                ensure(!cancelled())?;
+                return transfer.finish(&entry.archive_sha256);
+            }
+            Err(AttemptFailure::Network) if attempt < MAX_DOWNLOAD_ATTEMPTS &&
+                transfer.received < transfer.expected && !cancelled() => {
+                // Resume only transient transport failures. No retry for
+                // invalid headers, bounds, local write failure or bad digest.
+                // All requests share the same absolute elapsed-time budget.
+            }
+            Err(AttemptFailure::Cancelled) => return Err("Workstation package download cancelled.".into()),
+            _ => return Err("Workstation package transfer failed verification or ended prematurely.".into()),
+        }
+    }
+    Err(invalid())
+}
+
+pub(super) async fn download(offer: &Offer, parent: &Path, cancelled: impl Fn() -> bool,
+    report: impl Fn(Phase, u64, u64, u8) -> Result<(), String>) -> Result<DownloadedArchive, String> {
     offer.ensure_fresh()?;
     ensure(offer.entry.valid() && !cancelled() && parent.is_absolute())?;
-    // Parent is the canonical operator store's existing private parent;
-    // a separate sibling avoids mutating the store during network transfer.
+    // The owner retains this private temporary sibling for the entire
+    // confirmed operation, including bounded Range retries. Handled failure
+    // or user cancellation drops it; no path-based orphan scavenger.
     let directory = tempfile::Builder::new().prefix(".omi-download-").tempdir_in(parent)
         .map_err(|_| "Cannot stage workstation package download.")?;
     let path = directory.path().join("package.omi-workstation");
     let file: File = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_| invalid())?;
-    let mut transfer = Transfer::new(file, offer.entry.bytes)?;
     let url = base()?.join(&offer.entry.asset_name()).map_err(|_| invalid())?;
-    let mut response = get(&client()?, url, Duration::from_secs(20 * 60)).await?;
-    ensure(response.content_length().is_none_or(|length| length == offer.entry.bytes))?;
-    while let Some(chunk) = response.chunk().await.map_err(|_| invalid())? {
-        ensure(!cancelled())?;
-        transfer.chunk(&chunk)?;
-    }
+    let file = transfer_archive(&client()?, &url, file, &offer.entry, DOWNLOAD_DEADLINE, &cancelled, &report).await?;
     ensure(!cancelled())?;
-    let file = transfer.finish(&offer.entry.archive_sha256)?;
     file.sync_all().map_err(|_| invalid())?;
     drop(file);
     offer.ensure_fresh()?;
@@ -281,6 +465,141 @@ mod tests {
         assert!(large.chunk(&[0;101]).is_err()); assert!(large.output.is_empty());
         let mut wrong = Transfer::new(Vec::new(), 100).unwrap();
         wrong.chunk(&bytes).unwrap(); assert!(wrong.finish(&"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn cancellation_and_commit_boundary_are_operation_scoped() {
+        let id = "a".repeat(32);
+        let other = "b".repeat(32);
+        let session = DownloadSession::begin(id.clone()).unwrap();
+        assert!(DownloadSession::begin(other.clone()).is_err());
+        assert!(progress(&other).unwrap().is_none());
+        assert!(!cancel(&other).unwrap());
+        session.update(Phase::Downloading, 10, 100, 1).unwrap();
+        assert_eq!(progress(&id).unwrap().unwrap().received_bytes, 10);
+        assert!(cancel(&id).unwrap());
+        assert!(session.cancelled());
+        assert!(session.update(Phase::Verifying, 100, 100, 1).is_err());
+        assert!(session.begin_install(100).is_err());
+        drop(session);
+        assert!(progress(&id).unwrap().is_none());
+        let next = DownloadSession::begin(other.clone()).unwrap();
+        next.update(Phase::Verifying, 100, 100, 2).unwrap();
+        next.begin_install(100).unwrap();
+        assert!(!cancel(&other).unwrap());
+        assert_eq!(progress(&other).unwrap().unwrap().phase, Phase::Installing);
+        assert!(!next.cancelled());
+        drop(next);
+        assert!(progress(&other).unwrap().is_none());
+    }
+
+    fn range_fixture(responses: Vec<(Option<String>, Vec<u8>)>) -> (Url, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let join = thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            for (expected, response) in responses {
+                let started = Instant::now();
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(started.elapsed() < Duration::from_secs(10), "Expected range retry");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(err) => panic!("Fixture accept failed: {err}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") && request.len() < 8192 {
+                    let mut byte = [0;1]; socket.read_exact(&mut byte).unwrap(); request.push(byte[0]);
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let range = request.lines().find_map(|line| line.strip_prefix("range: ")).map(str::to_owned);
+                assert_eq!(range, expected);
+                assert!(request.starts_with("get /package.omi-workstation "));
+                socket.write_all(&response).unwrap();
+                let _ = socket.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        (Url::parse(&format!("http://{addr}/package.omi-workstation")).unwrap(), join)
+    }
+
+    fn response_bytes(headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut bytes = headers.as_bytes().to_vec(); bytes.extend_from_slice(body); bytes
+    }
+    fn fixture_client() -> Client {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5)).build().unwrap()
+    }
+    fn fixture_entry(bytes: &[u8]) -> Entry {
+        Entry { target: "linux-x64".into(), source_sha: "a".repeat(40),
+            module_sha256: "b".repeat(64), release_sequence: 2,
+            manifest_sha256: "c".repeat(64), archive_sha256: package::digest(bytes),
+            bytes: bytes.len() as u64 }
+    }
+
+    #[test]
+    fn actual_transfer_resumes_exact_range_or_safely_restarts_full_response() {
+        tauri::async_runtime::block_on(async {
+            let client = fixture_client();
+            let bytes: Vec<u8> = (0..100).collect();
+            let entry = fixture_entry(&bytes);
+            for restart in [false, true] {
+                let partial = response_bytes("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n", &bytes[..40]);
+                let rest = if restart {
+                    response_bytes("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n", &bytes)
+                } else {
+                    response_bytes("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 40-99/100\r\nContent-Length: 60\r\nConnection: close\r\n\r\n", &bytes[40..])
+                };
+                let (url, server) = range_fixture(vec![(None, partial), (Some("bytes=40-".into()), rest)]);
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("download");
+                let file = File::create(&path).unwrap();
+                let updates = Mutex::new(Vec::new());
+                let output = transfer_archive(&client, &url, file, &entry, Duration::from_secs(10),
+                    &|| false, &|phase, received, total, attempt| {
+                        updates.lock().unwrap().push((phase, received, total, attempt)); Ok(())
+                    }).await.unwrap();
+                output.sync_all().unwrap(); drop(output);
+                server.join().unwrap();
+                assert_eq!(fs::read(path).unwrap(), bytes);
+                assert!(updates.lock().unwrap().contains(&(Phase::Retrying, 40, 100, 2)));
+            }
+        });
+    }
+
+    #[test]
+    fn invalid_resume_range_and_cancelled_transfer_fail_closed() {
+        tauri::async_runtime::block_on(async {
+            let client = fixture_client();
+            let bytes = vec![3;100];
+            let entry = fixture_entry(&bytes);
+            let partial = response_bytes("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n", &bytes[..40]);
+            let wrong = response_bytes("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 39-98/100\r\nContent-Length: 60\r\nConnection: close\r\n\r\n", &bytes[40..]);
+            let (url, server) = range_fixture(vec![(None, partial), (Some("bytes=40-".into()), wrong)]);
+            let dir = tempfile::tempdir().unwrap();
+            let file = File::create(dir.path().join("download")).unwrap();
+            assert!(transfer_archive(&client, &url, file, &entry, Duration::from_secs(10),
+                &|| false, &|_,_,_,_| Ok(())).await.is_err());
+            server.join().unwrap();
+            assert_eq!(fs::metadata(dir.path().join("download")).unwrap().len(), 40);
+
+            let response = response_bytes("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n", &bytes);
+            let (url, server) = range_fixture(vec![(None, response)]);
+            let cancelled = std::sync::atomic::AtomicBool::new(false);
+            let file = File::create(dir.path().join("cancelled")).unwrap();
+            assert!(transfer_archive(&client, &url, file, &entry, Duration::from_secs(10),
+                &|| cancelled.load(std::sync::atomic::Ordering::Acquire),
+                &|_, received, _, _| {
+                    if received > 0 { cancelled.store(true, std::sync::atomic::Ordering::Release); }
+                    Ok(())
+                }).await.is_err());
+            server.join().unwrap();
+        });
     }
 
     // Test the actual HTTP response gate using a disposable loopback HTTP
