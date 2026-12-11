@@ -987,6 +987,66 @@ test('closing the workspace print preview cancels a pending render and keeps the
   await expect(trigger).toBeFocused();
 });
 
+test('local preview isolates pagination attempts, cancels and retries without remote processing', async ({page}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name: /^New OMI study/}).click();
+  let requests = 0;
+  let loads = 0;
+  await page.route('**/api/publication/render/**', route => { requests++; return route.abort(); });
+  // Exercise the real sandbox/MessageChannel lifecycle with a controlled viewer.
+  // Existing real-Vivliostyle tests below cover pagination fidelity.
+  await page.route('**/local-typesetter/viewer.js', route => {
+    const attempt = ++loads;
+    const script = `
+      window.addEventListener('message', event => {
+        if (event.source !== parent || event.data !== 'omi-typesetter/1') return;
+        const port = event.ports[0];
+        port.onmessage = ({data}) => {
+          if (data.type !== 'open') return;
+          const state = {type:'state', current:1, ready:true, last:false, printable:false, total:null};
+          if (!data.preparePrint) port.postMessage(state);
+          else if (${attempt} === 2) port.postMessage(state);
+          else if (${attempt} === 4) {
+            port.postMessage({type:'error'});
+            // A late completion must not revive the failed attempt.
+            port.postMessage({...state, printable:true, total:3});
+          } else port.postMessage({...state, printable:true, total:3});
+        };
+        port.postMessage({type:'connected'});
+      }, {once:true});
+    `;
+    return route.fulfill({ contentType:'text/javascript', body:script });
+  });
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  await switcher.getByRole('button', {name:/^Workspace:/}).click();
+  await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
+  const dialog = page.getByRole('dialog', {name:'Print preview'});
+  const prepare = dialog.getByRole('button', {name:'Prepare all pages for printing'});
+  const print = dialog.getByRole('button', {name:'Print / Save as PDF'});
+  const cancel = dialog.getByRole('button', {name:'Cancel full pagination'});
+  await expect(prepare).toBeEnabled();
+  await prepare.click();
+  await expect.poll(() => loads).toBe(2);
+  await expect(cancel).toBeVisible();
+  await expect(prepare).toBeDisabled();
+  await expect(print).toHaveCount(0);
+  await cancel.click();
+  await expect(prepare).toBeEnabled();
+  await expect.poll(() => loads).toBe(3);
+  await prepare.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(print).toHaveCount(0);
+  await expect(dialog.locator('iframe.local-publication-pages')).toHaveCount(0);
+  await dialog.getByRole('button', {name:'Retry local preview'}).click();
+  await expect(print).toBeEnabled();
+  await expect(dialog.getByLabel('PDF page')).toHaveText('1 / 3');
+  await expect.poll(() => loads).toBe(5);
+  expect(requests).toBe(0);
+  await dialog.getByRole('button', {name:'Close preview'}).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('the whole issue paginates locally and keeps each opening DOI on its own physical page', async ({page}) => {
   test.setTimeout(120_000);
   const { createLongRunningIssueFixture } = await import('../tests/fixtures/ojsIssueHandoff');
@@ -1021,6 +1081,11 @@ test('the whole issue paginates locally and keeps each opening DOI on its own ph
     links: [...el.querySelectorAll('[data-vivliostyle-page-margin-box] a')].map(a => a.getAttribute('href')),
   })));
   expect(evidence.length).toBeGreaterThan(32);
+  await expect(dialog.getByLabel('PDF page')).toHaveText('1 / ' + evidence.length);
+  await dialog.getByRole('button', {name:'Next page', exact:true}).click();
+  await expect(dialog.getByLabel('PDF page')).toHaveText('2 / ' + evidence.length);
+  await dialog.getByRole('button', {name:'Previous page', exact:true}).click();
+  await expect(dialog.getByLabel('PDF page')).toHaveText('1 / ' + evidence.length);
   const openings = evidence.filter(row => row.links.length);
   expect(openings).toHaveLength(8);
   openings.forEach((row, i) => {
