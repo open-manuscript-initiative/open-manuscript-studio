@@ -23,6 +23,7 @@ interface Entry {
   scope: object;
   artifact: Readonly<VivliostylePdfRenderResult>;
   createdAt: number;
+  createdMonotonic: number;
 }
 
 /**
@@ -54,10 +55,13 @@ export class LocalPdfRenderReuse {
     const eligible = request.enabled && scope !== undefined &&
       request.html.length <= LOCAL_RENDER_REUSE_MAX_SOURCE_CHARS && request.fileName.length <= 512;
     const now = Date.now();
+    const monotonicNow = performance.now();
     const entry = this.entry;
     if (eligible && entry && entry.scope === scope && entry.source === request.source &&
         entry.fileName === request.fileName && entry.html === request.html &&
-        now >= entry.createdAt && now - entry.createdAt < LOCAL_RENDER_REUSE_TTL_MS) {
+        now >= entry.createdAt && now - entry.createdAt < LOCAL_RENDER_REUSE_TTL_MS &&
+        monotonicNow >= entry.createdMonotonic &&
+        monotonicNow - entry.createdMonotonic < LOCAL_RENDER_REUSE_TTL_MS) {
       // Return the same immutable Blob, but never let a caller mutate the
       // stored metadata. TTL is measured from the first render, not the hit.
       return { artifact: { ...entry.artifact }, reused: true };
@@ -78,7 +82,7 @@ export class LocalPdfRenderReuse {
       assertCurrent();
       if (generation === this.generation) {
         this.entry = { source: request.source, html: request.html, fileName: request.fileName,
-          scope, artifact: Object.freeze({ ...artifact }), createdAt: Date.now() };
+          scope, artifact: Object.freeze({ ...artifact }), createdAt: Date.now(), createdMonotonic: performance.now() };
         this.timer = setTimeout(this.clear, LOCAL_RENDER_REUSE_TTL_MS);
       }
     }
