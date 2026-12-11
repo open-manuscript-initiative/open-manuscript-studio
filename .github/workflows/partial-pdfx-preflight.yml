@@ -72,7 +72,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install system test ICC profile
-        run: sudo apt-get update && sudo apt-get install -y ghostscript
+        run: |
+          # Ghostscript comes from Ubuntu; unrelated preconfigured third-party
+          # sources must not gate this test (Microsoft's endpoint returned 403).
+          test -r /etc/apt/sources.list.d/ubuntu.sources
+          apt_options=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_options[@]}" install -y ghostscript
       - name: Install independent PDF parser
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r scripts/pdfx-preflight-requirements.lock
@@ -112,12 +118,22 @@ jobs:
           sudo chmod go-w /opt
           stat -c '%n owner=%u group=%g mode=%a' /opt
       - name: Install tools into isolated prefix
-        run: sudo bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --install
+        run: |
+          # Limit only this CI invocation to Ubuntu's existing signed sources.
+          # Keep the production installer and the runner's sources unchanged.
+          test -r /etc/apt/sources.list.d/ubuntu.sources
+          apt_config="$RUNNER_TEMP/omi-preflight-apt.conf"
+          printf '%s\n' \
+            'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' \
+            'Dir::Etc::sourceparts "-";' \
+            'Acquire::Retries "3";' \
+            'APT::Update::Error-Mode "any";' > "$apt_config"
+          sudo env APT_CONFIG="$apt_config" bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --install
       - name: Check installed launchers as unprivileged user
         run: bash scripts/prepare-pdfx-preflight-ubuntu2404.sh --check
       - name: Exercise installed Python environment
         run: |
-          sudo apt-get install -y --no-install-recommends ghostscript
+          sudo env APT_CONFIG="$RUNNER_TEMP/omi-preflight-apt.conf" apt-get install -y --no-install-recommends ghostscript
           /opt/omi-print/preflight/venv/bin/python scripts/test-partial-pdfx-preflight.py
           /opt/omi-print/preflight/venv/bin/python scripts/test-press-separation-proof.py
           /usr/bin/python3 scripts/test-callas-pdfx-validator.py
