@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir workstation-review-input
-          cp local-typesetter/workstation.package.json workstation-review-input/package.json
+          git show HEAD:local-typesetter/workstation.package.json > workstation-review-input/package.json
           cd workstation-review-input
           npm install --package-lock-only --ignore-scripts --include=optional --no-audit --no-fund
           cd ..
@@ -82,7 +82,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmp local-typesetter/workstation.package.json workstation-review-input/package.json
+          git show HEAD:local-typesetter/workstation.package.json > workstation-review-recipe.json
+          cmp workstation-review-recipe.json workstation-review-input/package.json
           node scripts/workstation-dependency-evidence.mjs check-lock workstation-review-input
           cp workstation-review-input/package-lock.json workstation-review-input/package-lock.original
           cd workstation-review-input
