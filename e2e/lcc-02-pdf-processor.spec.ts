@@ -1,0 +1,120 @@
+import { expect, test, type Page } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { createOjsIssueHandoffFixture } from '../tests/fixtures/ojsIssueHandoff';
+
+const endpoint = 'http://127.0.0.1:43871';
+const code = 'a'.repeat(64);
+// Transport fixtures only. The real qpdf and Vivliostyle acceptance remains in
+// the worker/print-production suites.
+const fullPdf = '%PDF-1.7\nSynthetic complete issue\n%%EOF\n';
+
+async function setup(page: Page) {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  let remotePosts = 0;
+  await page.route('**/api/publication/**', route => {
+    if (route.request().method() === 'POST') remotePosts++;
+    return route.abort();
+  });
+  const headers = {
+    'Access-Control-Allow-Origin': new URL(page.url()).origin,
+    'Access-Control-Allow-Headers': 'authorization,content-type',
+    'Access-Control-Allow-Methods': 'POST,GET,OPTIONS',
+    'Access-Control-Allow-Private-Network': 'true',
+    'Access-Control-Expose-Headers': 'X-OMI-PDF-Renderer,X-OMI-PDF-Renderer-Version',
+  };
+  return { headers, remotePosts: () => remotePosts };
+}
+
+test('LCC-02: complete OJS issue uses one local processor and never uploads slices after destination changes', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const localJobs: string[] = [];
+  await page.route(endpoint + '/**', async route => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({status:204, headers});
+    expect(request.headers().authorization).toBe('Bearer ' + code);
+    expect(request.headers().cookie).toBeUndefined();
+    const url = new URL(request.url());
+    if (url.pathname === '/capability') return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+    localJobs.push(url.pathname + url.search);
+    if (url.pathname === '/render/pdf') {
+      expect(request.postDataJSON().html).toContain('Imported body 7');
+      return route.fulfill({headers:{...headers, 'X-OMI-PDF-Renderer':'test-local', 'X-OMI-PDF-Renderer-Version':'1'},
+        contentType:'application/pdf', body:fullPdf});
+    }
+    expect(request.postDataBuffer()?.toString()).toBe(fullPdf);
+    if (url.pathname === '/inspect/pdf-pages') {
+      return route.fulfill({headers, json:{pageCount:2, pages:['Első tanulmány Imported body 7','Recenzió Imported body 8']}});
+    }
+    expect(url.pathname).toBe('/slice/pdf');
+    return route.fulfill({headers, contentType:'application/pdf',
+      body:'%PDF-1.7\nSynthetic slice ' + url.searchParams.get('firstPage') + '\n%%EOF\n'});
+  });
+  const result = await page.evaluate(async ({handoff, code}) => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    const {createJournalIssueFromOjsHandoff} = await import('/src/integrations/ojs/importOjsIssue.ts');
+    const {loadPublicationStyle, loadPublicationPublisherIdentity} = await import('/src/services/publicationStyleExport.ts');
+    const {prepareIssuePdfRangePlan, extractReviewedIssuePdfRanges} = await import('/src/services/issuePdfRangePlanning.ts');
+    const {connectWorkstation, selectServerProcessor} = await import('/src/services/publicationProcessor.ts');
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    useStudioStore.getState().loadManuscript(createJournalIssueFromOjsHandoff(handoff, 'hu'));
+    useStudioStore.getState().checkpoint('export');
+    const source = useStudioStore.getState().manuscript;
+    const context = {style:loadPublicationStyle(source), identity:loadPublicationPublisherIdentity()};
+    const plan = await prepareIssuePdfRangePlan(source, context);
+    const ranges = plan.proposals.map((proposal, index) => ({rootSectionId:proposal.rootSectionId, firstPage:index+1, lastPage:index+1}));
+    const review = {confirmed:true as const, currentSource:() => source, currentLayoutKey:() => plan.layoutKey};
+    const slices = await extractReviewedIssuePdfRanges(plan, ranges, review);
+    selectServerProcessor();
+    let rejected = false;
+    try { await extractReviewedIssuePdfRanges(plan, ranges, review); }
+    catch (error) { rejected = error instanceof Error && error.message.includes('destination changed'); }
+    return {
+      kind:plan.processor.kind, renderer:plan.renderer, version:plan.rendererVersion, pages:plan.pageCount,
+      slices:slices.map(slice => ({first:slice.derivation.firstPhysicalPage, last:slice.derivation.lastPhysicalPage,
+        parentMatches:slice.derivation.parentPdfSha256 === plan.parentBuild.output.digest.value})),
+      rejected,
+    };
+  }, {handoff:createOjsIssueHandoffFixture(), code});
+  expect(result).toEqual({kind:'workstation', renderer:'test-local', version:'1', pages:2,
+    slices:[{first:1,last:1,parentMatches:true},{first:2,last:2,parentMatches:true}], rejected:true});
+  expect(localJobs).toEqual(['/render/pdf','/inspect/pdf-pages','/slice/pdf?firstPage=1&lastPage=1','/slice/pdf?firstPage=2&lastPage=2']);
+  expect(remotePosts()).toBe(0);
+});
+
+test('LCC-02: malformed PDF and inconsistent page evidence fail locally without retries', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const jobs: string[] = [];
+  await page.route(endpoint + '/**', async route => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({status:204, headers});
+    const path = new URL(request.url()).pathname;
+    if (path === '/capability') return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+    jobs.push(path);
+    if (path === '/inspect/pdf-pages') return route.fulfill({headers, json:{pageCount:3,pages:['one','two']}});
+    return route.fulfill({headers, contentType:'application/pdf', body:'Not a PDF'});
+  });
+  const failures = await page.evaluate(async ({code, fullPdf}) => {
+    const {connectWorkstation, capturePublicationProcessor} = await import('/src/services/publicationProcessor.ts');
+    const {renderPdfArtifact, inspectRenderedIssuePages, sliceRenderedIssuePdf} = await import('/src/services/vivliostylePdfApi.ts');
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    const processor = await capturePublicationProcessor();
+    const pdf = new Blob([fullPdf], {type:'application/pdf'});
+    const bad = new Blob(['not a PDF'], {type:'application/pdf'});
+    const attempts = [
+      () => renderPdfArtifact('<p>source</p>', 'test.pdf', undefined, processor),
+      () => inspectRenderedIssuePages(pdf, processor),
+      () => sliceRenderedIssuePdf(pdf, 1, 1, processor),
+      () => inspectRenderedIssuePages(bad, processor),
+      () => sliceRenderedIssuePdf(bad, 1, 1, processor),
+    ];
+    const rejected: boolean[] = [];
+    for (const attempt of attempts) {
+      try { await attempt(); rejected.push(false); } catch { rejected.push(true); }
+    }
+    return rejected;
+  }, {code,fullPdf});
+  expect(failures).toEqual([true,true,true,true,true]);
+  expect(jobs).toEqual(['/render/pdf','/inspect/pdf-pages','/slice/pdf']);
+  expect(remotePosts()).toBe(0);
+});
