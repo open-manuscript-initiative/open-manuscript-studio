@@ -440,18 +440,17 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
         } else if !package_manager_available {
             "unavailable"
         } else {
-            match &selected {
-                Ok(None) => "empty",
-                Ok(Some(root)) if !package::path_present(root).unwrap_or(true) => "empty",
-                Ok(Some(root)) => match package::build_key().ok().and_then(|key| package::inspect_selection(root, &key, asset.bytes()).ok()) {
-                    Some(selection) => {
+            match (&root, package::build_key()) {
+                (Ok(root), Ok(key)) => match package::inspect_metadata(root, &key, asset.bytes()) {
+                    Ok(Some(selection)) => {
                         selected_package_sequence = selection.current();
                         previous_package_sequence = selection.previous();
                         if selected_package_sequence.is_some() { "selected" } else { "empty" }
                     }
-                    None => "invalid-or-locked",
+                    Ok(None) => "empty",
+                    Err(issue) => issue.summary(),
                 },
-                Err(_) => "invalid-or-locked",
+                _ => "invalid",
             }
         };
         let configured = match &selected {
