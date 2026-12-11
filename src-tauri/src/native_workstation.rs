@@ -70,22 +70,60 @@ fn group_snapshot(processes: u32, ticks: u128, divisor: u128, bytes: u64)
     let cpu_ms = u64::try_from(ticks / divisor)
         .map_err(|_| io::Error::other("Process group accounting overflow"))?;
     Ok(ProcessResources { protocol: "omi-workstation-process-resources/1",
-        scope: "unix-group-snapshot", active_processes: processes, cpu_ms,
+        scope: "unix-tree-snapshot", active_processes: processes, cpu_ms,
         memory_mib: mib_ceil(bytes) })
 }
 
+// Live ancestry plus inherited process group: PDF tool subprocesses may
+// create their own sessions. Include those still descended from our leader.
+// Orphans reparented outside this tree and exited processes are not counted.
+#[cfg(unix)]
+struct ProcessSample { pid: u32, parent: u32, group: u32, start: u128, ticks: u128, bytes: u64 }
+
+#[cfg(unix)]
+fn aggregate_samples(samples: Vec<ProcessSample>, leader: u32, numerator: u128, divisor: u128)
+    -> io::Result<ProcessResources> {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    let by_pid: BTreeMap<u32, ProcessSample> = samples.into_iter().map(|s| (s.pid, s)).collect();
+    let root = by_pid.get(&leader).ok_or_else(|| io::Error::other("Workstation leader not measurable"))?;
+    if root.group != leader { return Err(io::Error::other("Workstation group changed")); }
+    let mut children = BTreeMap::<u32, Vec<u32>>::new();
+    let mut queue = VecDeque::new();
+    for sample in by_pid.values() {
+        // A parent cannot have started after its child. This rejects a
+        // common PID reuse race in non-atomic process table snapshots.
+        if sample.start >= root.start && sample.group == leader { queue.push_back(sample.pid); }
+        if by_pid.get(&sample.parent).is_some_and(|parent| parent.start <= sample.start) {
+            children.entry(sample.parent).or_default().push(sample.pid);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut ticks = 0u128;
+    let mut bytes = 0u64;
+    while let Some(pid) = queue.pop_front() {
+        if !seen.insert(pid) { continue; }
+        let sample = &by_pid[&pid];
+        ticks = ticks.checked_add(sample.ticks).ok_or_else(|| io::Error::other("CPU overflow"))?;
+        bytes = bytes.checked_add(sample.bytes).ok_or_else(|| io::Error::other("RSS overflow"))?;
+        if let Some(descendants) = children.get(&pid) { queue.extend(descendants.iter().copied()); }
+    }
+    group_snapshot(seen.len() as u32, ticks.checked_mul(numerator)
+        .ok_or_else(|| io::Error::other("CPU overflow"))?, divisor, bytes)
+}
+
 #[cfg(target_os = "linux")]
-fn linux_stat(data: &str, group: u32) -> Option<(u64, u64)> {
+fn linux_stat(data: &str, pid: u32, page_bytes: u64) -> Option<ProcessSample> {
     // comm can contain spaces and closing parentheses. Everything after
     // the final ')' is the numbered stat field sequence starting at field 3.
     let (_, fields) = data.rsplit_once(')')?;
     let fields: Vec<&str> = fields.split_whitespace().take(22).collect();
-    if fields.len() != 22 || fields[2].parse::<u32>().ok()? != group
-        || matches!(fields[0], "Z" | "X" | "x") { return None; }
-    let user = fields[11].parse::<u64>().ok()?;
-    let system = fields[12].parse::<u64>().ok()?;
-    let rss = fields[21].parse::<i64>().ok()?.max(0) as u64;
-    Some((user.checked_add(system)?, rss))
+    if fields.len() != 22 || matches!(fields[0], "Z" | "X" | "x") { return None; }
+    Some(ProcessSample {
+        pid, parent: fields[1].parse().ok()?, group: fields[2].parse().ok()?,
+        start: fields[19].parse().ok()?,
+        ticks: u128::from(fields[11].parse::<u64>().ok()?) + u128::from(fields[12].parse::<u64>().ok()?),
+        bytes: (fields[21].parse::<i64>().ok()?.max(0) as u64).checked_mul(page_bytes)?,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -93,68 +131,58 @@ fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
     let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     let page_bytes = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     if ticks_per_sec <= 0 || page_bytes <= 0 { return Err(io::Error::other("Invalid OS accounting units")); }
-    let mut processes = 0u32;
-    let mut ticks = 0u128;
-    let mut bytes = 0u64;
-    let mut leader_seen = false;
+    let mut samples = Vec::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     // Bound enumeration and each stat record. Processes may vanish during
     // this best-effort snapshot; no attempt to infer exited descendants.
     for (index, entry) in fs::read_dir("/proc")?.enumerate() {
         if index >= 65536 || std::time::Instant::now() >= deadline {
-            return Err(io::Error::other("Process group scan limit"));
+            return Err(io::Error::other("Process table scan limit"));
         }
         let entry = entry?;
         let name = entry.file_name();
         let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else { continue; };
         let Ok(file) = File::open(entry.path().join("stat")) else { continue; };
-        let mut data = String::new();
-        if file.take(8193).read_to_string(&mut data).is_err() || data.len() > 8192 { continue; }
-        let Some((cpu, rss)) = linux_stat(&data, group) else { continue; };
-        leader_seen |= pid == group;
-        processes += 1;
-        ticks += u128::from(cpu);
-        bytes = bytes.checked_add(rss.checked_mul(page_bytes as u64)
-            .ok_or_else(|| io::Error::other("RSS overflow"))?)
-            .ok_or_else(|| io::Error::other("RSS overflow"))?;
+        let mut data = Vec::new();
+        if file.take(8193).read_to_end(&mut data).is_err() || data.len() > 8192 { continue; }
+        if let Some(sample) = linux_stat(&String::from_utf8_lossy(&data), pid, page_bytes as u64) {
+            samples.push(sample);
+        }
     }
-    if !leader_seen { return Err(io::Error::other("Workstation leader not measurable")); }
-    group_snapshot(processes, ticks * 1000, ticks_per_sec as u128, bytes)
+    aggregate_samples(samples, group, 1000, ticks_per_sec as u128)
 }
 
 #[cfg(target_os = "macos")]
 fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
-    // libproc enumerates the owned process group directly. Fixed capacity
-    // avoids unbounded allocation; a full buffer is not a complete report.
+    // Fixed capacity, no arbitrary command invocation. Full buffers are
+    // rejected rather than silently presenting a truncated table.
     let mut pids = vec![0 as libc::pid_t; 16384];
     let capacity = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
-    let count = unsafe { libc::proc_listpgrppids(group as libc::pid_t, pids.as_mut_ptr().cast(), capacity) };
-    if count <= 0 || count as usize >= pids.len() { return Err(io::Error::other("Process group unavailable")); }
-    let mut timebase: libc::mach_timebase_info_data_t = unsafe { std::mem::zeroed() };
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), capacity) };
+    if count <= 0 || count as usize >= pids.len() { return Err(io::Error::other("Process table unavailable")); }
+    let mut timebase: libc::mach_timebase_info = unsafe { std::mem::zeroed() };
     if unsafe { libc::mach_timebase_info(&mut timebase) } != 0 || timebase.denom == 0 || timebase.numer == 0 {
         return Err(io::Error::other("Mach accounting units unavailable"));
     }
-    let mut processes = 0u32;
-    let mut ticks = 0u128;
-    let mut bytes = 0u64;
-    let mut leader_seen = false;
+    let mut samples = Vec::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     for &pid in &pids[..count as usize] {
-        if std::time::Instant::now() >= deadline { return Err(io::Error::other("Process group scan limit")); }
-        if pid <= 0 || unsafe { libc::getpgid(pid) } != group as libc::pid_t { continue; }
-        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        if std::time::Instant::now() >= deadline { return Err(io::Error::other("Process table scan limit")); }
+        if pid <= 0 { continue; }
+        let mut info: libc::proc_taskallinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of_val(&info) as libc::c_int;
-        let result = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0,
-            (&mut info as *mut libc::proc_taskinfo).cast(), size) };
-        if result != size || unsafe { libc::getpgid(pid) } != group as libc::pid_t { continue; }
-        leader_seen |= pid as u32 == group;
-        processes += 1;
-        ticks += u128::from(info.pti_total_user) + u128::from(info.pti_total_system);
-        bytes = bytes.checked_add(info.pti_resident_size).ok_or_else(|| io::Error::other("RSS overflow"))?;
+        let result = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKALLINFO, 0,
+            (&mut info as *mut libc::proc_taskallinfo).cast(), size) };
+        if result != size || info.pbsd.pbi_pid != pid as u32 || info.ptinfo.pti_threadnum <= 0 { continue; }
+        samples.push(ProcessSample {
+            pid: pid as u32, parent: info.pbsd.pbi_ppid, group: info.pbsd.pbi_pgid,
+            start: u128::from(info.pbsd.pbi_start_tvsec) * 1_000_000 + u128::from(info.pbsd.pbi_start_tvusec),
+            ticks: u128::from(info.ptinfo.pti_total_user) + u128::from(info.ptinfo.pti_total_system),
+            bytes: info.ptinfo.pti_resident_size,
+        });
     }
-    if !leader_seen { return Err(io::Error::other("Workstation leader not measurable")); }
-    group_snapshot(processes, ticks * u128::from(timebase.numer),
-        u128::from(timebase.denom) * 1_000_000, bytes)
+    aggregate_samples(samples, group, u128::from(timebase.numer),
+        u128::from(timebase.denom) * 1_000_000)
 }
 
 struct Config {
