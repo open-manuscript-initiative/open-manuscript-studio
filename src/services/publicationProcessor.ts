@@ -5,6 +5,7 @@ const endpoint = 'http://127.0.0.1:43871';
 const remoteKey = 'omi.publication.processor.server';
 type Processor = { kind: 'workstation'; code: string } | { kind: 'server' };
 let workstation: Processor | undefined;
+let selectionEpoch = 0;
 const listeners = new Set<() => void>();
 const waiting = new Set<(value: Processor | null) => void>();
 
@@ -44,29 +45,77 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
 }
 export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
 function selectProcessor(processor: Processor) {
+  selectionEpoch++;
   workstation = processor.kind === 'workstation' ? processor : undefined;
   if (processor.kind === 'server') sessionStorage.setItem(remoteKey, getStudioApiBaseUrl());
   else sessionStorage.removeItem(remoteKey);
   [...waiting].forEach(finish => finish(processor));
 }
 
+/** An in-memory processing lease; provider credentials never enter build manifests. */
+export interface PublicationProcessorSession {
+  readonly kind: Processor['kind'];
+  assertCurrent(): void;
+  post(path: string, contentType: string, accept: string, body: BodyInit, signal?: AbortSignal): Promise<Response>;
+}
+
+function selectedProcessor(api: string): Processor | undefined {
+  return workstation ?? (typeof window === 'undefined' || sessionStorage.getItem(remoteKey) === api
+    ? { kind: 'server' } : undefined);
+}
+
+/** Capture one explicit processing destination for an entire multi-step PDF job.
+ * Reconfiguration invalidates existing leases instead of uploading an existing
+ * local PDF to a newly selected server. No lease retries on a different provider.
+ */
+export async function capturePublicationProcessor(signal?: AbortSignal): Promise<PublicationProcessorSession> {
+  const api = getStudioApiBaseUrl();
+  const processor = selectedProcessor(api) ?? await choose(signal);
+  signal?.throwIfAborted();
+  const epoch = selectionEpoch;
+  function assertCurrent() {
+    const current = selectedProcessor(api);
+    if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || current?.kind !== processor.kind ||
+        (processor.kind === 'workstation' && (current.kind !== 'workstation' || current.code !== processor.code))) {
+      throw new Error('PDF processing destination changed. Prepare the PDF again with the selected processor.');
+    }
+  }
+  assertCurrent();
+  return Object.freeze({
+    kind: processor.kind,
+    assertCurrent,
+    async post(path: string, contentType: string, accept: string, body: BodyInit, jobSignal?: AbortSignal) {
+      jobSignal?.throwIfAborted();
+      assertCurrent();
+      const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
+      let response: Response;
+      if (processor.kind === 'workstation') {
+        headers.set('Authorization', 'Bearer ' + processor.code);
+        response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
+          referrerPolicy: 'no-referrer', cache: 'no-store', headers, body, signal: jobSignal });
+      } else {
+        if (isTauri()) {
+          headers.set('X-OMI-Native-Client', '1');
+          const token = globalThis.localStorage?.getItem('omi_native_session_token');
+          if (token) headers.set('Authorization', 'Bearer ' + token);
+        }
+        response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
+          cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
+      }
+      try {
+        jobSignal?.throwIfAborted();
+        assertCurrent();
+      } catch (error) {
+        void response.body?.cancel().catch(() => {});
+        throw error;
+      }
+      return response;
+    },
+  });
+}
+
 /** Binary publication operations use one explicit destination. Preview never calls this transport. */
 export async function postPublicationJob(path: string, contentType: string, accept: string, body: BodyInit, signal?: AbortSignal) {
-  const api = getStudioApiBaseUrl();
-  const processor = workstation ?? (typeof window === 'undefined' || sessionStorage.getItem(remoteKey) === api
-    ? { kind: 'server' } as const : await choose(signal));
-  signal?.throwIfAborted();
-  if (api !== getStudioApiBaseUrl()) throw new Error('Studio server changed.');
-  const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
-  if (processor.kind === 'workstation') {
-    headers.set('Authorization', 'Bearer ' + processor.code);
-    return fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-      cache: 'no-store', headers, body, signal });
-  }
-  if (isTauri()) {
-    headers.set('X-OMI-Native-Client', '1');
-    const token = globalThis.localStorage?.getItem('omi_native_session_token');
-    if (token) headers.set('Authorization', 'Bearer ' + token);
-  }
-  return fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include', cache: 'no-store', headers, body, signal });
+  const processor = await capturePublicationProcessor(signal);
+  return processor.post(path, contentType, accept, body, signal);
 }
