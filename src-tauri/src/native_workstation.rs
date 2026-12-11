@@ -580,12 +580,13 @@ pub async fn install_native_workstation_online(webview: tauri::Webview, app: tau
             if !confirm_package(&app, &message) { return Ok(None); }
             offer.ensure_fresh()?;
             if session.cancelled() || EXITING.load(Ordering::Acquire) { return Ok(None); }
-            let parent = manage_store(&app, true, |root, _, _| {
+            let download_root = manage_store(&app, true, |root, _, _| {
                 let parent = root.parent().ok_or("Workstation store parent is unavailable.")?;
                 package::directory(parent)?;
-                fs::canonicalize(parent).map_err(|_| "Workstation store parent is unavailable.".into())
+                let parent = fs::canonicalize(parent).map_err(|_| "Workstation store parent is unavailable.")?;
+                Ok(parent.join(root.file_name().ok_or("Workstation store name is unavailable.")?))
             })?;
-            let archive = tauri::async_runtime::block_on(catalog::download(&offer, &parent,
+            let archive = tauri::async_runtime::block_on(catalog::download(&offer, &download_root,
                 || session.cancelled() || EXITING.load(Ordering::Acquire),
                 |phase, received, total, attempt| session.update(phase, received, total, attempt)))?;
             manage_store(&app, true, |root, key, module| {
