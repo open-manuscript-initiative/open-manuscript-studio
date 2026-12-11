@@ -66,6 +66,7 @@ pub fn run() {
         atomic_new_copy::save_atomic_new_copy,
         native_manuscript_save::save_manuscript_atomically,
         native_workstation::native_workstation_capability,
+        native_workstation::native_workstation_process_resources,
         native_workstation::start_native_workstation,
         native_workstation::stop_native_workstation,
         native_workstation::native_workstation_package_status,
