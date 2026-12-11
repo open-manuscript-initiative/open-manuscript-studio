@@ -153,6 +153,7 @@ fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)] // Mach timebase is needed for libproc CPU accounting units.
 fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
     // Fixed capacity, no arbitrary command invocation. Full buffers are
     // rejected rather than silently presenting a truncated table.
@@ -1038,6 +1039,40 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn native_accounting_includes_detached_live_descendants_without_double_counting() {
+        let sample = |pid, parent, group, start| ProcessSample {
+            pid, parent, group, start, ticks: 10, bytes: 1024 * 1024,
+        };
+        let report = aggregate_samples(vec![
+            sample(100, 1, 100, 10), // owned leader
+            sample(101, 100, 100, 11), // both group member and child
+            sample(102, 101, 102, 12), // detached PDF tool
+            sample(103, 102, 102, 13), // tool descendant
+            sample(104, 1, 100, 14), // still in owned group
+            sample(105, 1, 105, 15), // unrelated process
+            sample(106, 102, 106, 9), // reused parent ID: impossible ancestry
+            sample(107, 1, 100, 8), // impossible older member
+        ], 100, 1000, 100).unwrap();
+        assert_eq!(report.scope, "unix-tree-snapshot");
+        assert_eq!(report.active_processes, 5);
+        assert_eq!(report.cpu_ms, 500);
+        assert_eq!(report.memory_mib, 5);
+        assert!(aggregate_samples(Vec::new(), 100, 1000, 100).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_linux_stat_handles_process_names_and_correct_field_indices() {
+        let stat = "12 (tool ) name) S 10 12 12 0 -1 0 0 0 0 0 20 30 0 0 0 0 1 0 123 0 256";
+        let sample = linux_stat(stat, 12, 4096).unwrap();
+        assert_eq!((sample.pid, sample.parent, sample.group), (12, 10, 12));
+        assert_eq!((sample.start, sample.ticks, sample.bytes), (123, 50, 1048576));
+        assert!(linux_stat("invalid", 12, 4096).is_none());
+        assert!(linux_stat(&stat.replace(") S ", ") Z "), 12, 4096).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn parent_pipe_eof_and_normal_stop_terminate_inherited_process_group() {
         use std::net::{TcpStream, SocketAddr};
         use std::time::Instant;
@@ -1065,6 +1100,9 @@ setInterval(()=>{},1000);
             let port: u16 = fs::read_to_string(&port_path).unwrap().parse().unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], port));
             assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
+            let resources = child.resources().unwrap();
+            assert_eq!(resources.scope, "unix-tree-snapshot");
+            assert!(resources.active_processes >= 2 && resources.memory_mib > 0);
             if parent_death {
                 drop(child.parent_pipe.take());
                 let deadline = Instant::now() + Duration::from_secs(5);
@@ -1140,6 +1178,9 @@ setInterval(()=>{},1000);
             let port: u16 = fs::read_to_string(&port_path).unwrap().parse().unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], port));
             assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
+            let resources = child.resources().unwrap();
+            assert_eq!(resources.scope, "windows-job-lifetime");
+            assert!(resources.active_processes >= 2 && resources.memory_mib > 0);
             if close_job {
                 // Simulate OS closing the last job handle on parent death.
                 drop(child.job.take());
