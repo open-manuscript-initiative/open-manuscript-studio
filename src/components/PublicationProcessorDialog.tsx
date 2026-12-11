@@ -3,9 +3,9 @@ import { useTranslation } from '../i18n';
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 const text = {
-  en: ['PDF processing', 'To generate a PDF on this computer, start the workstation processor and enter its session code.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
-  hu: ['PDF-feldolgozás', 'A PDF helyi előállításához indítsd el a munkaállomás PDF-feldolgozóját, majd add meg a munkamenet kódját.', 'Párosítási kód', 'Feldolgozás ezen a gépen', 'A Studio szerverének használata ezen a lapon', 'Mégse', 'Nem sikerült kapcsolódni. Ellenőrizd a kódot, a Studio címét és a helyi hálózat elérhetőségét.'],
-  de: ['PDF-Verarbeitung', 'Starte den lokalen PDF-Prozessor und gib seinen Sitzungscode ein.', 'Kopplungscode', 'Auf diesem Computer verarbeiten', 'Studio-Server für diesen Tab verwenden', 'Abbrechen', 'Verbindung fehlgeschlagen. Prüfe Code, Studio-Adresse und lokalen Netzwerkzugriff.'],
+  en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
+  hu: ['PDF-feldolgozás', 'Helyi PDF-feldolgozáshoz, importáláshoz vagy kiadványvalidáláshoz indítsd el a munkaállomás-feldolgozót, majd add meg a munkamenet kódját. A szerver választása az ezen a lapon támogatott központi feldolgozást engedélyezi.', 'Párosítási kód', 'Feldolgozás ezen a gépen', 'A Studio szerverének használata ezen a lapon', 'Mégse', 'Nem sikerült kapcsolódni. Ellenőrizd a kódot, a Studio címét és a helyi hálózat elérhetőségét.'],
+  de: ['PDF-Verarbeitung', 'Starte für lokale PDF-Verarbeitung, Import oder Publikationsvalidierung den Arbeitsplatz-Prozessor und gib seinen Sitzungscode ein. Die Serverauswahl erlaubt unterstützte zentrale Verarbeitung für diesen Tab.', 'Kopplungscode', 'Auf diesem Computer verarbeiten', 'Studio-Server für diesen Tab verwenden', 'Abbrechen', 'Verbindung fehlgeschlagen. Prüfe Code, Studio-Adresse und lokalen Netzwerkzugriff.'],
 };
 function useLabels() {
   const { locale } = useTranslation();
