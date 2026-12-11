@@ -1,3 +1,4 @@
+import { verifyWorkstationCleanup } from '../security/workstationCancellation.js';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { performance } from 'node:perf_hooks';
@@ -420,7 +421,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       ? ` ghostscriptElapsedMs=${Date.now() - ghostscriptStarted}` : '';
     console.warn(`[press-worker] conversion stage failed: ${stage} reason=${reason} elapsedMs=${elapsedMs}${ghostscriptElapsedMs}`);
     throw pressStageFailure(stage, error);
-  } finally { if (cleanupDirectory) await rm(cleanupDirectory, { recursive: true, force: true }); }
+  } finally { if (cleanupDirectory) await verifyWorkstationCleanup(() => rm(cleanupDirectory!, { recursive: true, force: true })); }
 }
 
 export async function executePressPdf(input: Buffer): Promise<Buffer> {
@@ -744,7 +745,7 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
     if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
     return await encodeProofArtifacts(directory, report, expected);
   } finally {
-    try { if (directory) await rm(directory, { recursive: true, force: true }); }
+    try { if (directory) await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true })); }
     finally { if (comparing) comparisonRunning = false; if(monitoring) monitorRunning=false; if(gamutMapping)gamutMapRunning=false; }
   }
 }
