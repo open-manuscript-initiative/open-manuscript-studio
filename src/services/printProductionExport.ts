@@ -1,4 +1,15 @@
-import { postPublicationJob } from './publicationProcessor';
+import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
+
+// Bind only the verified, immutable Blob identities produced by this module.
+// Never persist the processing lease or provider credentials with the document.
+const pressArtifactProcessors = new WeakMap<Blob, PublicationProcessorSession>();
+
+export function pressArtifactProcessor(pdf: Blob): PublicationProcessorSession {
+  const processor = pressArtifactProcessors.get(pdf);
+  if (!processor) throw new Error('PRESS_PROCESSOR_UNBOUND');
+  processor.assertCurrent();
+  return processor;
+}
 import { createStoreZipBlob } from './simpleZip';
 import { getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION } from '../model/publicationTemplates';
 import { canonicalPrintSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
@@ -245,13 +256,15 @@ export async function decodeSourceGamutMap(report:Pick<PressOutputReport,'source
 
 export interface RetainedGamutSource {pdf:Blob; sourcePdfSha256:string; iccSha256:string;}
 export interface PreparedPressPackage {
+  readonly processorKind: PublicationProcessorSession['kind'];
   pdf: Blob; validationPdf: Blob; report: PressOutputReport; sourceGamutMapPreview?:SourceGamutMapPreview; gamutSource?:RetainedGamutSource; jobTicket: ReturnType<typeof buildPrintJobTicket>; rendererVersion: string;
   buildArchive(signal?: AbortSignal): Promise<Blob>;
 }
 export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal, sourceGamutPage=1, retainGamutSource=false): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
   if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
-  const response = await postPublicationJob('/render/press', 'application/json', 'application/json',
+  const processor = await capturePublicationProcessor(signal);
+  const response = await processor.post('/render/press', 'application/json', 'application/json',
     JSON.stringify({ html, settings, ...(sourceGamutPage === 1 ? {} : { sourceGamutPage }), ...(retainGamutSource ? { retainGamutSource: true } : {}) }), signal);
   if (!response.ok) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
@@ -268,8 +281,37 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     }
     throw new Error(`PRESS_HTTP_${response.status}`);
   }
-  const result = await response.json() as { pdf: string; gamutSourcePdf?:unknown; report: PressOutputReport & {sourceGamutMapPreview?:unknown} };
-  if (typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
+  // 64 MiB final PDF + optional 16 MiB source PDF, both base64-encoded,
+  // plus the bounded report and raster evidence. Cap even chunked responses.
+  const limit = 112 * 1024 * 1024;
+  if (!response.body || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+      Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Invalid press response.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const chunks: string[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      signal?.throwIfAborted();
+      processor.assertCurrent();
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new Error('Press response exceeds limit.');
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally { reader.releaseLock(); }
+  signal?.throwIfAborted();
+  processor.assertCurrent();
+  const result = JSON.parse(chunks.join('')) as { pdf: string; gamutSourcePdf?:unknown; report: PressOutputReport & {sourceGamutMapPreview?:unknown} };
+  if (!result || typeof result.pdf !== 'string' || result.pdf.length > 90 * 1024 * 1024
     || result.report?.protocol !== 'omi-press-pdf/1' || result.report.standard !== settings.standard
     || result.report.structuralChecks !== 'passed' || !['not-run', 'passed'].includes(result.report.independentPdfXValidation)
     || !/^[a-f0-9]{64}$/.test(result.report.iccSha256)
@@ -320,6 +362,10 @@ export async function requestPressPackage(html: string, settings: PrintProductio
     textEntry('print-job.txt', printJobTicketText(jobTicket)),
     textEntry('README.txt', 'OMI press delivery\npublication.pdf: generated PDF/X target.\nprint-report.json: exact settings, ICC/PDF SHA-256 and structural inspection.\nprint-validation.pdf: English advisory summary, not a certificate.\nprinter-checks.json: printer-defined advisory observations.\nprint-job.json and print-job.txt: requested printer/RIP screening setup; not applied to the PDF.\nSee print-report.json for independent PDF/X validation status. Printer approval, image TAC, resolution and trapping checks remain necessary.\n'),
   ];
-  return { pdf, validationPdf, report: result.report, sourceGamutMapPreview, gamutSource, jobTicket, rendererVersion: result.report.engine.version,
+  signal?.throwIfAborted();
+  processor.assertCurrent();
+  pressArtifactProcessors.set(pdf, processor);
+  if (gamutSource) pressArtifactProcessors.set(gamutSource.pdf, processor);
+  return { processorKind: processor.kind, pdf, validationPdf, report: result.report, sourceGamutMapPreview, gamutSource, jobTicket, rendererVersion: result.report.engine.version,
     buildArchive: signal => createStoreZipBlob(entries, signal) };
 }
