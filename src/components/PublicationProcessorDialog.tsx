@@ -9,9 +9,9 @@ import {
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
   workstationStoreIssue, type WorkstationStoreIssue,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, WorkstationLowMemoryError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
-import { workstationOperations, type WorkstationCapabilities } from '../services/workstationCapabilities';
+import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -144,6 +144,41 @@ const reportText = {
     recipe: 'Liste festgelegter npm-Abhängigkeiten',
   },
 };
+const resourceText = {
+  en: {
+    check: 'Check local resource usage', failed: 'Local resource report unavailable. Check the pairing code or update the local processor.',
+    intro: 'Snapshot only. Node CPU time and resident memory exclude Chromium, Java and other child processes. No background collection or server upload.',
+    profile: 'Admission profile', reserve: 'Memory reserve', available: 'Available memory (admission estimate)',
+    parallelism: 'Available logical parallelism', rss: 'Current Node resident memory', state: 'Processor state',
+    busy: 'Busy', idle: 'Idle', last: 'Last completed attempt (including failed attempts)',
+    document: 'Document operation', 'dependency-check': 'Dependency check', elapsed: 'Elapsed time',
+    cpu: 'Node CPU time', endRss: 'Node resident memory at end', none: 'No completed attempt yet.',
+    profiles: { conservative: 'Conservative', balanced: 'Balanced', compact: 'Compact', custom: 'Custom' },
+    settings: 'The local administrator selects the profile before launch; all profiles permit one processing job at a time.',
+  },
+  hu: {
+    check: 'Helyi erőforrás-használat ellenőrzése', failed: 'A helyi erőforrásjelentés nem érhető el. Ellenőrizd a párosítási kódot vagy frissítsd a helyi feldolgozót.',
+    intro: 'Pillanatfelvétel. A Node CPU-ideje és rezidens memóriája nem tartalmazza a Chromium, Java és más gyermekfolyamatok terhelését. Nincs háttérbeli adatgyűjtés vagy szerveres feltöltés.',
+    profile: 'Terhelési profil', reserve: 'Memóriatartalék', available: 'Elérhető memória (terhelési becslés)',
+    parallelism: 'Elérhető logikai párhuzamosság', rss: 'A Node aktuális rezidens memóriája', state: 'Feldolgozó állapota',
+    busy: 'Foglalt', idle: 'Szabad', last: 'Utolsó befejezett műveleti kísérlet (a sikerteleneket is beleértve)',
+    document: 'Dokumentumművelet', 'dependency-check': 'Függőségellenőrzés', elapsed: 'Eltelt idő',
+    cpu: 'Node CPU-idő', endRss: 'A Node rezidens memóriája a művelet végén', none: 'Még nincs befejezett kísérlet.',
+    profiles: { conservative: 'Kímélő', balanced: 'Kiegyensúlyozott', compact: 'Kis memóriatartalékú', custom: 'Egyéni' },
+    settings: 'A profilt a helyi rendszergazda indítás előtt állítja be. Minden profil egyszerre egy feldolgozási feladatot enged.',
+  },
+  de: {
+    check: 'Lokale Ressourcennutzung prüfen', failed: 'Lokaler Ressourcenbericht nicht verfügbar. Kopplungscode prüfen oder lokalen Prozessor aktualisieren.',
+    intro: 'Momentaufnahme. Node-CPU-Zeit und residenter Speicher schließen Chromium, Java und andere Kindprozesse aus. Keine Hintergrundsammlung oder Serverübertragung.',
+    profile: 'Zulassungsprofil', reserve: 'Speicherreserve', available: 'Verfügbarer Speicher (Zulassungsschätzung)',
+    parallelism: 'Verfügbare logische Parallelität', rss: 'Aktueller residenter Node-Speicher', state: 'Prozessorzustand',
+    busy: 'Beschäftigt', idle: 'Bereit', last: 'Letzter abgeschlossener Versuch (auch fehlgeschlagene Versuche)',
+    document: 'Dokumentvorgang', 'dependency-check': 'Abhängigkeitsprüfung', elapsed: 'Verstrichene Zeit',
+    cpu: 'Node-CPU-Zeit', endRss: 'Residenter Node-Speicher am Ende', none: 'Noch kein abgeschlossener Versuch.',
+    profiles: { conservative: 'Konservativ', balanced: 'Ausgewogen', compact: 'Kleine Speicherreserve', custom: 'Benutzerdefiniert' },
+    settings: 'Das Profil wird vor dem Start lokal administriert. Alle Profile erlauben jeweils einen Verarbeitungsvorgang.',
+  },
+};
 function useLabels() {
   const { locale } = useTranslation();
   return text[locale.split('-')[0] as keyof typeof text] ?? text.en;
@@ -165,6 +200,9 @@ function ProcessorChoice() {
   const packageLabels = packageText[language as keyof typeof packageText] ?? packageText.en;
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
+  const resourceLabels = resourceText[language as keyof typeof resourceText] ?? resourceText.en;
+  const [resources, setResources] = useState<WorkstationResourceReport | null>(null);
+  const [resourceError, setResourceError] = useState(false);
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
   const [reportError, setReportError] = useState<boolean | 'low-memory'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
@@ -252,7 +290,7 @@ function ProcessorChoice() {
   }
   async function stopNative() {
     setBusy(true); setNativeError(false);
-    setReport(null); setReportError(false);
+    setReport(null); setReportError(false); setResources(null); setResourceError(false);
     try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setInspectionIssue(null); setOnlineOffer(null); setCatalogChecked(false); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
@@ -268,7 +306,7 @@ function ProcessorChoice() {
     setPackageBusy(true); setBusy(true); setPackageError(false); setOnlineBusy(online);
     setOnlineStopped(false); setDownloadProgress(null); setCancelPending(false);
     setOnlineOffer(null); setCatalogChecked(false);
-    setReport(null); setReportError(false);
+    setReport(null); setReportError(false); setResources(null); setResourceError(false);
     try {
       if (action === 'catalog' && captured) {
         setOnlineOffer(await checkWorkstationCatalog(captured));
@@ -304,6 +342,17 @@ function ProcessorChoice() {
       setBusy(false); setPackageBusy(false); setOnlineBusy(false);
     }
   }
+  async function checkResources() {
+    const request = new AbortController();
+    controller.current = request;
+    setBusy(true); setResources(null); setResourceError(false);
+    try {
+      const result = await inspectWorkstationResources(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(10000)]));
+      if (!request.signal.aborted) setResources(result);
+    } catch {
+      if (!request.signal.aborted) setResourceError(true);
+    } finally { if (!request.signal.aborted) setBusy(false); }
+  }
   async function checkDependencies() {
     const request = new AbortController();
     controller.current = request;
@@ -327,7 +376,7 @@ function ProcessorChoice() {
       <h2 id="publication-processor-title">{labels[0]}</h2><p>{labels[1]}</p>
       <p><a download="workstation.mjs" href={base + 'workstation.mjs'}>workstation.mjs</a> · <a target="_blank" rel="noreferrer" href={base + 'workstation.md'}>README</a> · <a download="package.json" href={base + 'workstation.package.json'}>{reportLabels.recipe}</a></p>
       <p><code>node workstation.mjs {window.location.origin}</code></p>
-      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); }} /></label>
+      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); setResources(null); setResourceError(false); }} /></label>
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
@@ -341,6 +390,27 @@ function ProcessorChoice() {
           <dt>{reportLabels.operations[index]}</dt><dd>{reportLabels.states[report.operations[operation]]}</dd>
         </div>)}
       </dl>
+    </section>}
+    <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkResources(); }}>{resourceLabels.check}</button>
+    {resourceError && <p role="alert">{resourceLabels.failed}</p>}
+    {resources && <section aria-label={resourceLabels.check} aria-live="polite">
+      <p>{resourceLabels.intro}</p>
+      <dl>
+        <dt>{resourceLabels.profile}</dt><dd>{resourceLabels.profiles[resources.profile]}</dd>
+        <dt>{resourceLabels.reserve}</dt><dd>{resources.reserveMiB.toLocaleString(locale)} MiB</dd>
+        <dt>{resourceLabels.available}</dt><dd>{resources.availableMiB.toLocaleString(locale)} MiB</dd>
+        <dt>{resourceLabels.parallelism}</dt><dd>{resources.logicalParallelism.toLocaleString(locale)}</dd>
+        <dt>{resourceLabels.rss}</dt><dd>{resources.nodeRssMiB.toLocaleString(locale)} MiB</dd>
+        <dt>{resourceLabels.state}</dt><dd>{resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
+      </dl>
+      <p>{resourceLabels.settings}</p>
+      <h3>{resourceLabels.last}</h3>
+      {resources.lastAttempt ? <dl>
+        <dt>{resourceLabels.state}</dt><dd>{resourceLabels[resources.lastAttempt.kind]}</dd>
+        <dt>{resourceLabels.elapsed}</dt><dd>{resources.lastAttempt.elapsedMs.toLocaleString(locale)} ms</dd>
+        <dt>{resourceLabels.cpu}</dt><dd>{resources.lastAttempt.nodeCpuMs.toLocaleString(locale)} ms</dd>
+        <dt>{resourceLabels.endRss}</dt><dd>{resources.lastAttempt.nodeRssMiB.toLocaleString(locale)} MiB</dd>
+      </dl> : <p>{resourceLabels.none}</p>}
     </section>}
     {platform === 'desktop' && <section aria-label={nativeLabels[1]}>
       {capability?.signedStore ? <>
