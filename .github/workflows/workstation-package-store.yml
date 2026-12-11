@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/workstation-package-store.mjs'
+      - 'scripts/workstation-package-catalog.mjs'
+      - 'tests/workstation-package-catalog.test.mjs'
       - 'tests/workstation-package-store.test.mjs'
       - '.github/workflows/workstation-package-store.yml'
   workflow_dispatch:
@@ -34,4 +36,4 @@ jobs:
           node-version: '24.24.0'
           package-manager-cache: false
       - name: Test signed generation admission, update and rollback
-        run: node --test tests/workstation-package-store.test.mjs
+        run: node --test tests/workstation-package-store.test.mjs tests/workstation-package-catalog.test.mjs

@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { mock, test } from 'node:test';
+
+const calls: Array<{command: string; args: unknown}> = [];
+let result: unknown = null;
+mock.module('@tauri-apps/api/core', { namedExports: {
+  invoke: async (command: string, args: unknown) => {
+    calls.push({ command, args });
+    return result;
+  },
+} });
+const {
+  inspectWorkstationPackageStore, initializeWorkstationPackageStore,
+  installWorkstationPackage, installWorkstationArchive, rollbackWorkstationPackage,
+  checkWorkstationCatalog, installOnlineWorkstationPackage, newWorkstationDownloadId,
+  getWorkstationDownloadProgress, cancelWorkstationDownload,
+} = await import('../src/services/nativeWorkstation.ts');
+
+const operationId = '1'.repeat(32);
+const installed = { initialized: true, currentSequence: 4, previousSequence: 3, highWater: 5 };
+const offer = { target: 'linux-x64', sourceSha: 'a'.repeat(40), moduleSha256: 'b'.repeat(64),
+  releaseSequence: 6, manifestSha256: 'c'.repeat(64), archiveSha256: 'd'.repeat(64), bytes: 4096, expiresAt: 1796990400 };
+function platform(ua: string, native: boolean) {
+  const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'window', { value: native ? { __TAURI_INTERNALS__: {} } : {}, configurable: true });
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua }, configurable: true });
+  return () => {
+    if (priorWindow) Object.defineProperty(globalThis, 'window', priorWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+    if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  };
+}
+
+test('signed-store IPC is unavailable on web and mobile', async () => {
+  calls.length = 0;
+  for (const [ua, native] of [['Desktop browser', false], ['Android', true], ['iPhone', true]] as const) {
+    const restore = platform(ua, native);
+    try {
+      await assert.rejects(inspectWorkstationPackageStore(), /unavailable/);
+      await assert.rejects(initializeWorkstationPackageStore('hu'), /unavailable/);
+      await assert.rejects(installWorkstationPackage(installed, 'hu'), /unavailable/);
+      await assert.rejects(installWorkstationArchive(installed, 'hu'), /unavailable/);
+      await assert.rejects(rollbackWorkstationPackage(installed, 'hu'), /unavailable/);
+      await assert.rejects(checkWorkstationCatalog(installed), /unavailable/);
+      await assert.rejects(installOnlineWorkstationPackage(installed, offer, 'hu', operationId), /unavailable/);
+      await assert.rejects(getWorkstationDownloadProgress(operationId), /unavailable/);
+      await assert.rejects(cancelWorkstationDownload(operationId), /unavailable/);
+    } finally { restore(); }
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('native management submits only fixed commands and confirmed sequence constraints', async () => {
+  calls.length = 0;
+  const restore = platform('Desktop Studio', true);
+  try {
+    result = installed;
+    assert.deepEqual(await inspectWorkstationPackageStore(), installed);
+    result = null;
+    assert.equal(await initializeWorkstationPackageStore('hu'), null);
+    assert.equal(await installWorkstationPackage(installed, 'hu'), null);
+    assert.equal(await installWorkstationArchive(installed, 'hu'), null);
+    assert.equal(await rollbackWorkstationPackage(installed, 'hu'), null);
+    result = offer;
+    assert.deepEqual(await checkWorkstationCatalog(installed), offer);
+    result = null;
+    assert.equal(await installOnlineWorkstationPackage(installed, offer, 'hu', operationId), null);
+    assert.equal(await getWorkstationDownloadProgress(operationId), null);
+    result = true;
+    assert.equal(await cancelWorkstationDownload(operationId), true);
+    await assert.rejects(cancelWorkstationDownload('not-id'), /identifier/);
+    await assert.rejects(getWorkstationDownloadProgress('not-id'), /identifier/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, offer, 'hu', 'not-id'), /identifier/);
+    assert.match(newWorkstationDownloadId(), /^[a-f0-9]{32}$/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, releaseSequence: 5 }, 'hu', operationId), /catalog/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, archiveSha256: 'bad' }, 'hu', operationId), /catalog/);
+    await assert.rejects(installWorkstationPackage({ ...installed, initialized: false }, 'hu'), /Initialize/);
+    await assert.rejects(installWorkstationArchive({ ...installed, initialized: false }, 'hu'), /Initialize/);
+    await assert.rejects(rollbackWorkstationPackage({ ...installed, previousSequence: null }, 'hu'), /previous/);
+    assert.deepEqual(calls, [
+      { command: 'native_workstation_package_status', args: undefined },
+      { command: 'initialize_native_workstation_store', args: { language: 'hu' } },
+      { command: 'install_native_workstation_package', args: {
+        expectedHighWater: 5, expectedCurrent: 4, language: 'hu',
+      } },
+      { command: 'install_native_workstation_archive', args: {
+        expectedHighWater: 5, expectedCurrent: 4, language: 'hu',
+      } },
+      { command: 'rollback_native_workstation_package', args: {
+        expectedCurrent: 4, expectedPrevious: 3, expectedHighWater: 5, language: 'hu',
+      } },
+      { command: 'check_native_workstation_catalog', args: { expectedHighWater: 5, expectedCurrent: 4 } },
+      { command: 'install_native_workstation_online', args: {
+        expectedHighWater: 5, expectedCurrent: 4, expectedSequence: 6, expectedArchiveSha256: offer.archiveSha256, language: 'hu', operationId,
+      } },
+      { command: 'native_workstation_download_progress', args: { operationId } },
+      { command: 'cancel_native_workstation_download', args: { operationId } },
+    ]);
+  } finally { restore(); }
+});
+
+
+test('a verified absent store can install its first package without empty initialization', async () => {
+  calls.length = 0;
+  const restore = platform('Desktop Studio', true);
+  try {
+    const empty = { initialized: false, currentSequence: null, previousSequence: null, highWater: 0 };
+    result = null;
+    await installWorkstationPackage(empty, 'hu');
+    await installWorkstationArchive(empty, 'hu');
+    await checkWorkstationCatalog(empty);
+    await installOnlineWorkstationPackage(empty, offer, 'hu', operationId);
+    assert.deepEqual(calls, [
+      { command: 'install_native_workstation_package', args: { expectedHighWater: 0, expectedCurrent: null, language: 'hu' } },
+      { command: 'install_native_workstation_archive', args: { expectedHighWater: 0, expectedCurrent: null, language: 'hu' } },
+      { command: 'check_native_workstation_catalog', args: { expectedHighWater: 0, expectedCurrent: null } },
+      { command: 'install_native_workstation_online', args: {
+        expectedHighWater: 0, expectedCurrent: null, expectedSequence: 6,
+        expectedArchiveSha256: offer.archiveSha256, language: 'hu', operationId,
+      } },
+    ]);
+  } finally { restore(); }
+});

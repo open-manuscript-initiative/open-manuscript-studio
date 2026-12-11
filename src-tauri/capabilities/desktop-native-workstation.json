@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-native-workstation",
-  "description": "Only the local main WebView may inspect, start or stop the operator-configured workstation process. No generic shell or remote IPC.",
+  "description": "Only local main WebView fixed workstation and signed-package commands, with explicit confirmed online installation when provisioned. No arbitrary URL, path, trust key, generic shell or remote IPC.",
   "local": true,
   "webviews": [
     "main"
@@ -14,6 +14,15 @@
   "permissions": [
     "allow-native-workstation-capability",
     "allow-start-native-workstation",
-    "allow-stop-native-workstation"
+    "allow-stop-native-workstation",
+    "allow-native-workstation-package-status",
+    "allow-initialize-native-workstation-store",
+    "allow-install-native-workstation-package",
+    "allow-rollback-native-workstation-package",
+    "allow-install-native-workstation-archive",
+    "allow-check-native-workstation-catalog",
+    "allow-install-native-workstation-online",
+    "allow-native-workstation-download-progress",
+    "allow-cancel-native-workstation-download"
   ]
 }

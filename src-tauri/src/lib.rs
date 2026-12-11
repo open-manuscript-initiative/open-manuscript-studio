@@ -13,6 +13,9 @@ mod native_workstation;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod native_workstation_package;
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod native_workstation_catalog;
+
 #[cfg(target_os = "android")]
 mod opened_documents;
 
@@ -65,6 +68,15 @@ pub fn run() {
         native_workstation::native_workstation_capability,
         native_workstation::start_native_workstation,
         native_workstation::stop_native_workstation,
+        native_workstation::native_workstation_package_status,
+        native_workstation::initialize_native_workstation_store,
+        native_workstation::install_native_workstation_package,
+        native_workstation::install_native_workstation_archive,
+        native_workstation::rollback_native_workstation_package,
+        native_workstation::check_native_workstation_catalog,
+        native_workstation::install_native_workstation_online,
+        native_workstation::native_workstation_download_progress,
+        native_workstation::cancel_native_workstation_download,
     ]);
 
     builder

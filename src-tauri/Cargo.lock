@@ -2506,6 +2506,7 @@ name = "open-manuscript-studio"
 version = "1.0.0-rc.12"
 dependencies = [
  "libc",
+ "reqwest",
  "ring",
  "rustls",
  "serde",

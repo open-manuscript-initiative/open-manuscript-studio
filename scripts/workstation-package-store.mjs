@@ -183,7 +183,7 @@ async function writeExclusive(path, bytes) {
   finally { await handle.close(); }
 }
 
-async function transfer(source, entry, destination, installed = false) {
+async function transfer(source, entry, destination, installed = false, archive = null) {
   const { handle, info } = await regular(source);
   let output;
   try {
@@ -205,6 +205,7 @@ async function transfer(source, entry, destination, installed = false) {
       const chunk = buffer.subarray(0, bytesRead);
       hash.update(chunk);
       if (output) await output.writeFile(chunk);
+      if (archive) await archive.writeFile(chunk);
     }
     requireCondition(count === entry.bytes && hash.digest('hex') === entry.sha256,
       'Signed payload digest mismatch.');
@@ -226,6 +227,46 @@ async function verifyPackage(root, trust, installed = false) {
     await transfer(join(payload, ...entry.path.split('/')), entry, undefined, installed);
   }
   return index;
+}
+
+/** Build a single-file transport of an already approved signed directory.
+ * The signature binds manifest order, lengths, file hashes and modes.
+ * No signing, approval, compression, package execution or upload occurs.
+ */
+export async function packSignedPackage(source, destination, trust) {
+  await directory(source);
+  const input = await realpath(source);
+  const output = join(await realpath(dirname(resolve(destination))), resolve(destination).split(sep).at(-1));
+  requireCondition(!inside(input, output), 'Archive output must be outside the signed package.');
+  const index = await readManifest(input, trust);
+  await scanPayload(join(input, 'payload'), index);
+  const header = Buffer.alloc(12);
+  header.write('OMIWS001', 0, 'ascii');
+  header.writeUInt32BE(index.bytes.length, 8);
+  const handle = await open(output, 'wx', 0o600);
+  const hash = createHash('sha256');
+  const writer = { async writeFile(bytes) { await handle.writeFile(bytes); hash.update(bytes); } };
+  try {
+    await writer.writeFile(header);
+    await writer.writeFile(index.bytes);
+    await writer.writeFile(index.signature);
+    for (const entry of index.files.values()) {
+      await transfer(join(input, 'payload', ...entry.path.split('/')), entry, undefined, false, writer);
+    }
+    await handle.sync();
+    const length = (await handle.stat()).size;
+    const expected = 12 + index.bytes.length + 64 +
+      [...index.files.values()].reduce((total, entry) => total + entry.bytes, 0);
+    requireCondition(length === expected, 'Unexpected archive length.');
+    await handle.close();
+    return { format: 'omi-workstation-archive/1', target: index.manifest.target,
+      sourceSha: index.manifest.sourceSha, moduleSha256: index.manifest.moduleSha256,
+      releaseSequence: index.manifest.releaseSequence, manifestSha256: index.id, archiveSha256: hash.digest('hex'), bytes: length };
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await rm(output, { force: true });
+    throw error;
+  }
 }
 
 function initialState(trust) {
@@ -371,6 +412,18 @@ export async function inspectStore(root, trust) {
 }
 
 async function main(args) {
+  if (args[0] === 'pack') {
+    requireCondition(args.length === 6,
+      'Usage: workstation-package-store.mjs pack <signed-directory> <trusted-key.pem> <trusted-workstation.mjs> <target> <new-archive>');
+    const [, sourceArg, keyArg, moduleArg, target, destination] = args;
+    const source = await realpath(sourceArg), keyPath = await realpath(keyArg), modulePath = await realpath(moduleArg);
+    requireCondition(!inside(source, keyPath) && !inside(source, modulePath),
+      'Trusted key and expected module must be external to the package.');
+    const trust = createPackageTrust(await boundedRead(keyPath, 16 * 1024),
+      sha(await boundedRead(modulePath, MAX_MODULE)), target);
+    console.log(JSON.stringify(await packSignedPackage(source, destination, trust), null, 2));
+    return;
+  }
   const [command, rootArg, keyArg, moduleArg, packageArg] = args;
   requireCondition(['init','install','inspect','rollback'].includes(command) &&
     args.length === (command === 'install' ? 5 : 4),

@@ -47,6 +47,15 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
 }
 export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
 
+/** A stopped/replaced local process must not retain an obsolete in-memory code
+ * or a captured PDF processing lease. Do not select or authorize the server. */
+export function invalidatePairedWorkstation() {
+  if (workstation?.kind === 'workstation') {
+    workstation = undefined;
+    selectionEpoch++;
+  }
+}
+
 /** Explicit content-free discovery; an older processor may not implement it.
  * Do not change the selected processor, transmit a manuscript or retry remotely.
  */
@@ -65,6 +74,13 @@ export async function inspectWorkstationCapabilities(code: string, signal: Abort
   return result;
 }
 export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
+/** A confirmed local package change invalidates every prior job lease and
+ * shared-server consent. Pending requests still require an explicit choice. */
+export function clearPublicationProcessorSelection() {
+  selectionEpoch++;
+  workstation = undefined;
+  globalThis.sessionStorage?.removeItem(remoteKey);
+}
 function selectProcessor(processor: Processor) {
   selectionEpoch++;
   workstation = processor.kind === 'workstation' ? processor : undefined;
