@@ -175,9 +175,9 @@ The separate [LCC-08c dependency review workflow](https://github.com/open-manusc
 
 The local processor admits one job at a time, including the authenticated
 capability probe and bounded response delivery. Dependency checks are serial.
-Before accepting a document body it checks the smaller of the OS-reported
-free memory and Node's available memory against a reserve plus twice the
-body length. Before allocating the contiguous copy it checks again against
+Before accepting a document body it checks Node's OS-aware available memory
+estimate against a reserve plus twice the body length. The estimate can include
+reclaimable memory where the runtime supports it. Before allocating the contiguous copy it checks again against
 the reserve plus the body length. Existing operation-specific input limits
 and subprocess deadlines still apply. Response delivery has a 120-second
 limit; that limit is not a rendering deadline. Pairing itself remains
