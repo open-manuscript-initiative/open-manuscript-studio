@@ -68,10 +68,14 @@ function selectedProcessor(api: string): Processor | undefined {
  * Reconfiguration invalidates existing leases instead of uploading an existing
  * local PDF to a newly selected server. No lease retries on a different provider.
  */
-export async function capturePublicationProcessor(signal?: AbortSignal): Promise<PublicationProcessorSession> {
+export async function capturePublicationProcessor(signal?: AbortSignal, requiredKind?: Processor['kind']): Promise<PublicationProcessorSession> {
   const api = getStudioApiBaseUrl();
-  const processor = selectedProcessor(api) ?? await choose(signal);
+  const selected = selectedProcessor(api);
+  // A local-only import must never inherit an earlier shared-server choice.
+  const processor = selected && (!requiredKind || selected.kind === requiredKind)
+    ? selected : await choose(signal);
   signal?.throwIfAborted();
+  if (requiredKind && processor.kind !== requiredKind) throw new Error('This operation requires the selected local workstation. No file was uploaded.');
   const epoch = selectionEpoch;
   function assertCurrent() {
     const current = selectedProcessor(api);
