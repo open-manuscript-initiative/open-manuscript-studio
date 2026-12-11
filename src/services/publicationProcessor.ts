@@ -75,7 +75,7 @@ export async function capturePublicationProcessor(signal?: AbortSignal): Promise
   const epoch = selectionEpoch;
   function assertCurrent() {
     const current = selectedProcessor(api);
-    if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || current?.kind !== processor.kind ||
+    if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || !current || current.kind !== processor.kind ||
         (processor.kind === 'workstation' && (current.kind !== 'workstation' || current.code !== processor.code))) {
       throw new Error('PDF processing destination changed. Prepare the PDF again with the selected processor.');
     }
