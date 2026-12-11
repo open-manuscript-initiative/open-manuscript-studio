@@ -85,7 +85,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_workstation_*candidate.py'
 
       - name: Test signed workstation package admission and rollback
-        run: node --test tests/workstation-package-store.test.mjs
+        run: node --test tests/workstation-package-store.test.mjs tests/workstation-package-catalog.test.mjs
 
       - name: Test native workstation package IPC and platform boundary
         run: node --experimental-test-module-mocks --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/native-workstation-package.test.ts

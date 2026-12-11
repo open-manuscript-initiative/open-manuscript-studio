@@ -12,9 +12,12 @@ mock.module('@tauri-apps/api/core', { namedExports: {
 const {
   inspectWorkstationPackageStore, initializeWorkstationPackageStore,
   installWorkstationPackage, installWorkstationArchive, rollbackWorkstationPackage,
+  checkWorkstationCatalog, installOnlineWorkstationPackage,
 } = await import('../src/services/nativeWorkstation.ts');
 
 const installed = { initialized: true, currentSequence: 4, previousSequence: 3, highWater: 5 };
+const offer = { target: 'linux-x64', sourceSha: 'a'.repeat(40), moduleSha256: 'b'.repeat(64),
+  releaseSequence: 6, manifestSha256: 'c'.repeat(64), archiveSha256: 'd'.repeat(64), bytes: 4096, expiresAt: 1796990400 };
 function platform(ua: string, native: boolean) {
   const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -38,6 +41,8 @@ test('signed-store IPC is unavailable on web and mobile', async () => {
       await assert.rejects(installWorkstationPackage(installed, 'hu'), /unavailable/);
       await assert.rejects(installWorkstationArchive(installed, 'hu'), /unavailable/);
       await assert.rejects(rollbackWorkstationPackage(installed, 'hu'), /unavailable/);
+      await assert.rejects(checkWorkstationCatalog(installed), /unavailable/);
+      await assert.rejects(installOnlineWorkstationPackage(installed, offer, 'hu'), /unavailable/);
     } finally { restore(); }
   }
   assert.equal(calls.length, 0);
@@ -54,6 +59,12 @@ test('native management submits only fixed commands and confirmed sequence const
     assert.equal(await installWorkstationPackage(installed, 'hu'), null);
     assert.equal(await installWorkstationArchive(installed, 'hu'), null);
     assert.equal(await rollbackWorkstationPackage(installed, 'hu'), null);
+    result = offer;
+    assert.deepEqual(await checkWorkstationCatalog(installed), offer);
+    result = null;
+    assert.equal(await installOnlineWorkstationPackage(installed, offer, 'hu'), null);
+    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, releaseSequence: 5 }, 'hu'), /catalog/);
+    await assert.rejects(installOnlineWorkstationPackage(installed, { ...offer, archiveSha256: 'bad' }, 'hu'), /catalog/);
     await assert.rejects(installWorkstationPackage({ ...installed, initialized: false }, 'hu'), /Initialize/);
     await assert.rejects(installWorkstationArchive({ ...installed, initialized: false }, 'hu'), /Initialize/);
     await assert.rejects(rollbackWorkstationPackage({ ...installed, previousSequence: null }, 'hu'), /previous/);
@@ -68,6 +79,10 @@ test('native management submits only fixed commands and confirmed sequence const
       } },
       { command: 'rollback_native_workstation_package', args: {
         expectedCurrent: 4, expectedPrevious: 3, expectedHighWater: 5, language: 'hu',
+      } },
+      { command: 'check_native_workstation_catalog', args: { expectedHighWater: 5, expectedCurrent: 4 } },
+      { command: 'install_native_workstation_online', args: {
+        expectedHighWater: 5, expectedCurrent: 4, expectedSequence: 6, expectedArchiveSha256: offer.archiveSha256, language: 'hu',
       } },
     ]);
   } finally { restore(); }

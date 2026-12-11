@@ -4,7 +4,8 @@ import { getStudioPlatform } from '../mobile/platform/platform';
 import {
   inspectNativeWorkstation, startNativeWorkstation, stopNativeWorkstation,
   inspectWorkstationPackageStore, initializeWorkstationPackageStore, installWorkstationPackage, installWorkstationArchive,
-  rollbackWorkstationPackage, type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus,
+  rollbackWorkstationPackage, checkWorkstationCatalog, installOnlineWorkstationPackage,
+  type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
 } from '../services/nativeWorkstation';
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, invalidatePairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
@@ -39,7 +40,9 @@ const packageText = {
     title: 'Local signed package manager', inspect: 'Verify installed packages', initialize: 'Initialize local store',
     install: 'Install or update from a folder', archive: 'Install or update from a package file', rollback: 'Restore previous generation', current: 'Verified active generation',
     previous: 'Verified previous generation', highWater: 'Highest accepted generation', none: 'None', newStore: 'Store not initialized.',
-    notice: 'Only locally available, independently approved signed packages can be installed. Stop the local processor first. No automatic download or launch.',
+    notice: 'Only independently approved signed packages can be installed. Stop the local processor first. No automatic download or launch.',
+    checkOnline: 'Check signed online catalog', installOnline: 'Download and install', noUpdate: 'No newer compatible package in the verified catalog.', offer: 'Available verified generation',
+    onlineProgress: 'Checking the signed catalog or downloading and verifying the package…',
     progress: 'Checking package files or applying a local transaction…',
     failed: 'Package operation failed. Check the trusted build, signature, configured store, free disk space and whether another process is using it. Verify the store again.',
   },
@@ -47,7 +50,9 @@ const packageText = {
     title: 'Helyi aláírt csomagkezelő', inspect: 'Telepített csomagok ellenőrzése', initialize: 'Helyi csomagtár létrehozása',
     install: 'Telepítés vagy frissítés mappából', archive: 'Telepítés vagy frissítés csomagfájlból', rollback: 'Korábbi generáció visszaállítása', current: 'Ellenőrzött aktív generáció',
     previous: 'Ellenőrzött korábbi generáció', highWater: 'Legmagasabb elfogadott generáció', none: 'Nincs', newStore: 'A csomagtár még nincs létrehozva.',
-    notice: 'Csak helyben rendelkezésre álló, jóváhagyott és aláírt csomag telepíthető. Előbb állítsd le a helyi feldolgozót. Nincs automatikus letöltés vagy indítás.',
+    notice: 'Csak jóváhagyott és aláírt csomag telepíthető. Előbb állítsd le a helyi feldolgozót. Nincs automatikus letöltés vagy indítás.',
+    checkOnline: 'Aláírt online katalógus ellenőrzése', installOnline: 'Letöltés és telepítés', noUpdate: 'Az ellenőrzött katalógusban nincs újabb kompatibilis csomag.', offer: 'Elérhető ellenőrzött generáció',
+    onlineProgress: 'Aláírt katalógus ellenőrzése vagy csomag letöltése és ellenőrzése…',
     progress: 'Csomagfájlok ellenőrzése vagy helyi tranzakció végrehajtása…',
     failed: 'A csomagművelet sikertelen. Ellenőrizd a megbízható kiadást, az aláírást, a csomagtárat, a szabad lemezterületet és más futó folyamatokat. Ellenőrizd újra a csomagtárat.',
   },
@@ -55,7 +60,9 @@ const packageText = {
     title: 'Lokale signierte Paketverwaltung', inspect: 'Installierte Pakete prüfen', initialize: 'Lokalen Paketspeicher erstellen',
     install: 'Aus Ordner installieren oder aktualisieren', archive: 'Aus Paketdatei installieren oder aktualisieren', rollback: 'Vorherige Generation wiederherstellen', current: 'Geprüfte aktive Generation',
     previous: 'Geprüfte vorherige Generation', highWater: 'Höchste akzeptierte Generation', none: 'Keine', newStore: 'Paketspeicher nicht initialisiert.',
-    notice: 'Nur lokal verfügbare, freigegebene signierte Pakete können installiert werden. Prozessor zuerst stoppen. Kein automatischer Download oder Start.',
+    notice: 'Nur freigegebene signierte Pakete können installiert werden. Prozessor zuerst stoppen. Kein automatischer Download oder Start.',
+    checkOnline: 'Signierten Online-Katalog prüfen', installOnline: 'Herunterladen und installieren', noUpdate: 'Kein neueres kompatibles Paket im geprüften Katalog.', offer: 'Verfügbare geprüfte Generation',
+    onlineProgress: 'Signierter Katalog oder Paketdownload wird geprüft…',
     progress: 'Paketdateien werden geprüft oder eine lokale Transaktion ausgeführt…',
     failed: 'Paketvorgang fehlgeschlagen. Prüfe Build, Signatur, Speicher, freien Platz und andere Prozesse. Paketspeicher erneut prüfen.',
   },
@@ -114,6 +121,9 @@ function ProcessorChoice() {
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
   const [packageError, setPackageError] = useState(false);
+  const [onlineOffer, setOnlineOffer] = useState<WorkstationPackageOffer | null>(null);
+  const [catalogChecked, setCatalogChecked] = useState(false);
+  const [onlineBusy, setOnlineBusy] = useState(false);
   const base = import.meta.env.BASE_URL + 'local-typesetter/';
   const dialog = useRef<HTMLDialogElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -150,21 +160,31 @@ function ProcessorChoice() {
   async function stopNative() {
     setBusy(true); setNativeError(false);
     setReport(null); setReportError(false);
-    try { await stopNativeWorkstation(); invalidatePairedWorkstation(); setPackageStatus(null); }
+    try { await stopNativeWorkstation(); invalidatePairedWorkstation(); setPackageStatus(null); setOnlineOffer(null); setCatalogChecked(false); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
   }
-  async function managePackage(action: 'inspect' | 'initialize' | 'install' | 'archive' | 'rollback') {
+  async function managePackage(action: 'inspect' | 'initialize' | 'install' | 'archive' | 'rollback' | 'catalog' | 'online') {
     if (!capability?.packageManagerAvailable || capability.running || busy || packageBusy) return;
     const captured = packageStatus;
-    setPackageBusy(true); setBusy(true); setPackageError(false);
+    const capturedOffer = onlineOffer;
+    const online = action === 'catalog' || action === 'online';
+    if (online && !capability.onlinePackageAvailable) return;
+    setPackageBusy(true); setBusy(true); setPackageError(false); setOnlineBusy(online);
+    setOnlineOffer(null); setCatalogChecked(false);
     setReport(null); setReportError(false);
     try {
+      if (action === 'catalog' && captured?.initialized) {
+        setOnlineOffer(await checkWorkstationCatalog(captured));
+        setCatalogChecked(true);
+        return;
+      }
       let result: WorkstationPackageStatus | null;
       if (action === 'inspect') result = await inspectWorkstationPackageStore();
       else if (action === 'initialize') result = await initializeWorkstationPackageStore(language);
       else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured, language);
       else if (action === 'archive' && captured?.initialized) result = await installWorkstationArchive(captured, language);
+      else if (action === 'online' && captured?.initialized && capturedOffer) result = await installOnlineWorkstationPackage(captured, capturedOffer, language);
       else if (action === 'rollback' && captured?.previousSequence != null) result = await rollbackWorkstationPackage(captured, language);
       else throw new Error('Refresh package status first.');
       // A dismissed native dialog returns null, not a successful transaction.
@@ -176,7 +196,7 @@ function ProcessorChoice() {
       setPackageStatus(null); setPackageError(true);
     } finally {
       setCapability(await inspectNativeWorkstation());
-      setBusy(false); setPackageBusy(false);
+      setBusy(false); setPackageBusy(false); setOnlineBusy(false);
     }
   }
   async function checkDependencies() {
@@ -241,9 +261,17 @@ function ProcessorChoice() {
           {!packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('initialize'); }}>{packageLabels.initialize}</button>}
           {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('archive'); }}>{packageLabels.archive}</button>}
           {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('install'); }}>{packageLabels.install}</button>}
+          {capability.onlinePackageAvailable && packageStatus.initialized && <>
+            <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('catalog'); }}>{packageLabels.checkOnline}</button>
+            {catalogChecked && !onlineOffer && <p role="status">{packageLabels.noUpdate}</p>}
+            {onlineOffer && <div>
+              <p>{packageLabels.offer}: {onlineOffer.releaseSequence} · {(onlineOffer.bytes / (1024 * 1024)).toFixed(1)} MiB · {onlineOffer.target}</p>
+              <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('online'); }}>{packageLabels.installOnline}</button>
+            </div>}
+          </>}
           {packageStatus.previousSequence != null && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('rollback'); }}>{packageLabels.rollback}</button>}
         </div>}
-        {packageBusy && <p role="status">{packageLabels.progress}</p>}
+        {packageBusy && <p role="status">{onlineBusy ? packageLabels.onlineProgress : packageLabels.progress}</p>}
         {packageError && <p role="alert">{packageLabels.failed}</p>}
       </section>}
       {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && packageStatus != null && packageStatus.currentSequence == null)} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}

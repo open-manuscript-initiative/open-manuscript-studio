@@ -78,3 +78,5 @@ provisioned. The existing candidate evidence is still not redistribution
 approval. Independent license/SBOM, vendor signatures and physical
 acceptance remain necessary. Next: signed platform catalog, explicit
 download selection and bounded transfer with exact archive identity.
+
+LCC-08k adds the [signed catalog and explicit online installation](workstation-package-catalog.md), using the complete transport digest and the same signed store transaction. No production channel is configured.

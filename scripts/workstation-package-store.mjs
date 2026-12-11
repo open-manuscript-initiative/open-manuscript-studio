@@ -244,12 +244,14 @@ export async function packSignedPackage(source, destination, trust) {
   header.write('OMIWS001', 0, 'ascii');
   header.writeUInt32BE(index.bytes.length, 8);
   const handle = await open(output, 'wx', 0o600);
+  const hash = createHash('sha256');
+  const writer = { async writeFile(bytes) { await handle.writeFile(bytes); hash.update(bytes); } };
   try {
-    await handle.writeFile(header);
-    await handle.writeFile(index.bytes);
-    await handle.writeFile(index.signature);
+    await writer.writeFile(header);
+    await writer.writeFile(index.bytes);
+    await writer.writeFile(index.signature);
     for (const entry of index.files.values()) {
-      await transfer(join(input, 'payload', ...entry.path.split('/')), entry, undefined, false, handle);
+      await transfer(join(input, 'payload', ...entry.path.split('/')), entry, undefined, false, writer);
     }
     await handle.sync();
     const length = (await handle.stat()).size;
@@ -259,7 +261,7 @@ export async function packSignedPackage(source, destination, trust) {
     await handle.close();
     return { format: 'omi-workstation-archive/1', target: index.manifest.target,
       sourceSha: index.manifest.sourceSha, moduleSha256: index.manifest.moduleSha256,
-      releaseSequence: index.manifest.releaseSequence, manifestSha256: index.id, bytes: length };
+      releaseSequence: index.manifest.releaseSequence, manifestSha256: index.id, archiveSha256: hash.digest('hex'), bytes: length };
   } catch (error) {
     await handle.close().catch(() => {});
     await rm(output, { force: true });

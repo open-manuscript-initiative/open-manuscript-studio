@@ -47,6 +47,8 @@ on:
       - 'src-tauri/src/native_manuscript_save.rs'
       - 'src-tauri/src/native_workstation.rs'
       - 'src-tauri/src/native_workstation_package.rs'
+      - 'src-tauri/src/native_workstation_catalog.rs'
+      - 'scripts/workstation-package-catalog.mjs'
       - 'tests/fixtures/native-workstation-package.mjs'
       - 'scripts/workstation-package-store.mjs'
       - 'src/services/nativeWorkstation.ts'

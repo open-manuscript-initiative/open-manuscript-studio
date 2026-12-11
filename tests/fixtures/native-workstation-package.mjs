@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, writeFile, copyFile, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createPackageTrust, desktopTarget, initializeStore, installPackage, packSignedPackage } from '../../scripts/workstation-package-store.mjs';
+import { prepareCatalog, sealCatalog } from '../../scripts/workstation-package-catalog.mjs';
 
 const root = resolve(process.argv[2]);
 const realNode = process.argv[3] === 'real-node';
@@ -45,6 +46,7 @@ await installPackage(store, source, trust);
 if (!realNode) {
   // Native transaction tests reuse the same ephemeral signer for two more
   // sequences; no secret is written to disk.
+  const receipts = [];
   for (const sequence of [2, 3]) {
     const next = join(root, 'package-' + sequence);
     for (const entry of entries) {
@@ -57,7 +59,10 @@ if (!realNode) {
     const bytes = Buffer.from(JSON.stringify(value));
     await writeFile(join(next, 'manifest.json'), bytes, { flag: 'wx' });
     await writeFile(join(next, 'manifest.sig'), sign(null, bytes, privateKey), { flag: 'wx' });
-    await packSignedPackage(next, join(root, 'package-' + sequence + '.omi-workstation'), trust);
+    receipts.push(await packSignedPackage(next, join(root, 'package-' + sequence + '.omi-workstation'), trust));
   }
+  const now = Math.floor(Date.now() / 1000);
+  const catalog = prepareCatalog(receipts, now - 60, now + 3600, now);
+  await writeFile(join(root, 'catalog.omi-catalog'), sealCatalog(catalog, sign(null, catalog, privateKey), pem, now), { flag: 'wx' });
 }
 console.log(der.subarray(-32).toString('hex'));

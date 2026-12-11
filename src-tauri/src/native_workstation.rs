@@ -3,6 +3,7 @@
 use sha2::{Digest, Sha256};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use crate::native_workstation_package::{self as package, StoreLease};
+use crate::native_workstation_catalog as catalog;
 use std::{
     env, fs::{self, File}, io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf}, process::{Child, Command, Stdio},
@@ -16,6 +17,7 @@ const MODULE: &str = "workstation.mjs";
 const MODULE_ASSET: &str = "local-typesetter/workstation.mjs";
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static EXITING: AtomicBool = AtomicBool::new(false);
+static ONLINE_PACKAGE_BUSY: AtomicBool = AtomicBool::new(false);
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +32,7 @@ pub struct Capability {
     signed_store_trust_configured: bool,
     running_package_sequence: Option<u64>,
     package_manager_available: bool,
+    online_package_available: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -230,6 +233,7 @@ pub async fn native_workstation_capability(webview: tauri::Webview) -> Result<Ca
             signed_store_trust_configured,
             running_package_sequence: slot.as_ref().and_then(|running| running.package_sequence),
             package_manager_available: signed_store && signed_store_trust_configured && signed_store_root().is_ok(),
+            online_package_available: signed_store && signed_store_trust_configured && signed_store_root().is_ok() && catalog::available(),
         })
     }).await.map_err(|_| "Workstation capability check failed.".to_string())?
 }
@@ -413,6 +417,88 @@ pub async fn rollback_native_workstation_package(webview: tauri::Webview, app: t
         manage_store(&app, |root, key, module|
             package::rollback_store(root, key, module, expected_current, expected_previous, expected_high_water)).map(Some)
     }).await.map_err(|_| "Workstation package rollback failed.".to_string())?
+}
+
+// Online operations do not hold the in-process workstation mutex during
+// HTTP transfer or human confirmation. The final transaction rechecks the
+// exact verified store state and takes the cooperative lifetime lock.
+struct OnlinePackageGuard;
+impl OnlinePackageGuard {
+    fn acquire() -> Result<Self, String> {
+        if EXITING.load(Ordering::Acquire) ||
+            ONLINE_PACKAGE_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return Err("Workstation distribution is busy or Studio is closing.".into());
+        }
+        Ok(Self)
+    }
+}
+impl Drop for OnlinePackageGuard {
+    fn drop(&mut self) { ONLINE_PACKAGE_BUSY.store(false, Ordering::Release); }
+}
+struct CatalogContext { key: [u8;32], module_digest: String, parent: PathBuf }
+fn catalog_context(app: &tauri::AppHandle, expected_high_water: u64,
+    expected_current: Option<u64>) -> Result<CatalogContext, String> {
+    if !catalog::available() { return Err("No workstation distribution channel is enabled.".into()); }
+    manage_store(app, |root, key, module| {
+        let state = package::inspect_store(root, key, module)?;
+        if !state.initialized || state.high_water != expected_high_water ||
+            state.current_sequence != expected_current {
+            return Err("Verify the current workstation package state again.".into());
+        }
+        let root = fs::canonicalize(root).map_err(|_| "Workstation store is unavailable.")?;
+        let parent = root.parent().ok_or("Workstation store parent is unavailable.")?.to_path_buf();
+        Ok(CatalogContext { key: *key, module_digest: package::digest(module), parent })
+    })
+}
+
+#[tauri::command]
+pub async fn check_native_workstation_catalog(webview: tauri::Webview, app: tauri::AppHandle,
+    expected_high_water: u64, expected_current: Option<u64>) -> Result<Option<catalog::Offer>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = OnlinePackageGuard::acquire()?;
+        let context = catalog_context(&app, expected_high_water, expected_current)?;
+        tauri::async_runtime::block_on(catalog::fetch_offer(&context.key, &context.module_digest, expected_high_water))
+    }).await.map_err(|_| "Workstation catalog check failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn install_native_workstation_online(webview: tauri::Webview, app: tauri::AppHandle,
+    expected_high_water: u64, expected_current: Option<u64>, expected_sequence: u64,
+    expected_archive_sha256: String, language: String) -> Result<Option<package::PackageStatus>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = OnlinePackageGuard::acquire()?;
+        if !is_hex_digest(&expected_archive_sha256) || expected_sequence <= expected_high_water {
+            return Err("Invalid workstation package offer.".into());
+        }
+        let context = catalog_context(&app, expected_high_water, expected_current)?;
+        let offer = tauri::async_runtime::block_on(catalog::fetch_offer(
+            &context.key, &context.module_digest, expected_high_water))?
+            .ok_or("No newer compatible workstation package is available.")?;
+        if offer.entry.release_sequence != expected_sequence ||
+            offer.entry.archive_sha256 != expected_archive_sha256 {
+            return Err("The signed catalog offer changed. Check again before installing.".into());
+        }
+        let message = format!("{}: {}. {:.1} MiB. {}", package_message(&language,
+            "Download and install the verified signed workstation package generation",
+            "Az ellenőrzött aláírt feldolgozócsomag-generáció letöltése és telepítése",
+            "Geprüfte signierte Arbeitsplatzpaketgeneration herunterladen und installieren"),
+            offer.entry.release_sequence, offer.entry.bytes as f64 / (1024.0 * 1024.0),
+            package_message(&language,
+                "This transfers only the package from the configured HTTPS channel. It does not send documents or start the processor.",
+                "Csak a csomag töltődik le a beállított HTTPS-csatornáról. Dokumentum nem kerül feltöltésre, a feldolgozó nem indul el.",
+                "Nur das Paket wird vom konfigurierten HTTPS-Kanal geladen. Keine Dokumentübertragung und kein Prozessorstart."));
+        if !confirm_package(&app, &message) { return Ok(None); }
+        offer.ensure_fresh()?;
+        let archive = tauri::async_runtime::block_on(catalog::download(&offer, &context.parent,
+            || EXITING.load(Ordering::Acquire)))?;
+        manage_store(&app, |root, key, module| {
+            offer.ensure_fresh()?;
+            package::install_archive_checked(root, &archive.path, key, module, expected_high_water,
+                expected_current, Some(offer.entry.expectation()))
+        }).map(Some)
+    }).await.map_err(|_| "Online workstation package installation failed.".to_string())?
 }
 
 pub fn shutdown() {

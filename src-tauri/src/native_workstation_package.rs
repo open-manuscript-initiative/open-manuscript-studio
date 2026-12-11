@@ -49,7 +49,7 @@ fn key_fingerprint(key: &[u8; 32]) -> String {
     digest(&der)
 }
 
-fn target() -> Result<&'static str, String> {
+pub(super) fn target() -> Result<&'static str, String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Ok("linux-x64"),
         ("windows", "x86_64") => Ok("windows-x64"),
@@ -524,7 +524,14 @@ fn read_archive(source: &Path, key: &[u8;32], module_digest: &str, expected_targ
 }
 
 fn stage_archive(mut input: File, stage: &Path, signed: &SignedManifest, key: &[u8;32],
-    module_digest: &str, expected_target: &str) -> Result<(), String> {
+    module_digest: &str, expected_target: &str, expected_archive_sha: Option<&str>) -> Result<(), String> {
+    // Bind the entire transport to the independently signed catalog while
+    // copying from the same open handle used to read its signed manifest.
+    let mut transport = Sha256::new();
+    transport.update(ARCHIVE_MAGIC);
+    transport.update((signed.bytes.len() as u32).to_be_bytes());
+    transport.update(&signed.bytes);
+    transport.update(&signed.signature);
     write_new(&stage.join("manifest.json"), &signed.bytes)?;
     write_new(&stage.join("manifest.sig"), &signed.signature)?;
     let payload = stage.join("payload");
@@ -541,6 +548,7 @@ fn stage_archive(mut input: File, stage: &Path, signed: &SignedManifest, key: &[
             let count = remaining.min(buffer.len() as u64) as usize;
             input.read_exact(&mut buffer[..count]).map_err(|_| invalid())?;
             hash.update(&buffer[..count]);
+            transport.update(&buffer[..count]);
             output.write_all(&buffer[..count]).map_err(|_| invalid())?;
             remaining -= count as u64;
         }
@@ -556,6 +564,10 @@ fn stage_archive(mut input: File, stage: &Path, signed: &SignedManifest, key: &[
     }
     // Reject even a single appended byte, including growth during transfer.
     ensure(input.read(&mut buffer[..1]).map_err(|_| invalid())? == 0)?;
+    if let Some(expected) = expected_archive_sha {
+        let actual: String = transport.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        ensure(actual == expected)?;
+    }
     let checked = read_signed_manifest(stage, key, module_digest, expected_target)?;
     ensure(checked.id == signed.id)?;
     transfer_payload(&payload, &checked.manifest, runtime_name(), module_digest, None)
@@ -564,6 +576,20 @@ fn stage_archive(mut input: File, stage: &Path, signed: &SignedManifest, key: &[
 /// Explicit single-file installation; no auto-download and no execution.
 pub(super) fn install_archive(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
     expected_high_water: u64, expected_current: Option<u64>) -> Result<PackageStatus, String> {
+    install_archive_checked(root, source, key, module, expected_high_water, expected_current, None)
+}
+
+pub(super) struct ArchiveExpectation<'a> {
+    pub(super) manifest_sha256: &'a str,
+    pub(super) archive_sha256: &'a str,
+    pub(super) source_sha: &'a str,
+    pub(super) release_sequence: u64,
+    pub(super) bytes: u64,
+}
+
+pub(super) fn install_archive_checked(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
+    expected_high_water: u64, expected_current: Option<u64>, expected: Option<ArchiveExpectation<'_>>)
+    -> Result<PackageStatus, String> {
     let (expected_target, module_digest) = binding(module)?;
     let root = canonical_directory(root)?;
     ensure(source.is_absolute())?;
@@ -576,8 +602,15 @@ pub(super) fn install_archive(root: &Path, source: &Path, key: &[u8;32], module:
     ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
     verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
     let (input, signed) = read_archive(&source, key, &module_digest, expected_target)?;
+    if let Some(expected) = &expected {
+        ensure(signed.id == expected.manifest_sha256 &&
+            signed.manifest.source_sha == expected.source_sha &&
+            signed.manifest.release_sequence == expected.release_sequence &&
+            input.metadata().map_err(|_| invalid())?.len() == expected.bytes)?;
+    }
     commit_package(&root, &mut state, &signed, key, &module_digest, expected_target,
-        |stage| stage_archive(input, stage, &signed, key, &module_digest, expected_target))
+        |stage| stage_archive(input, stage, &signed, key, &module_digest, expected_target,
+            expected.as_ref().map(|e| e.archive_sha256)))
 }
 
 fn commit_package(root: &Path, state: &mut State, signed: &SignedManifest, key: &[u8;32],

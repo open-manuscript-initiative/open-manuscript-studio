@@ -11,6 +11,7 @@ export interface NativeWorkstationCapability {
   signedStoreTrustConfigured?: boolean;
   runningPackageSequence?: number | null;
   packageManagerAvailable?: boolean;
+  onlinePackageAvailable?: boolean;
 }
 
 export interface NativeWorkstationLaunch {
@@ -80,5 +81,35 @@ export function rollbackWorkstationPackage(status: WorkstationPackageStatus, lan
   return packageCommand('rollback_native_workstation_package', {
     expectedCurrent: status.currentSequence, expectedPrevious: status.previousSequence,
     expectedHighWater: status.highWater, language,
+  });
+}
+
+
+export interface WorkstationPackageOffer {
+  target: string;
+  sourceSha: string;
+  moduleSha256: string;
+  releaseSequence: number;
+  manifestSha256: string;
+  archiveSha256: string;
+  bytes: number;
+  expiresAt: number;
+}
+
+export function checkWorkstationCatalog(status: WorkstationPackageStatus): Promise<WorkstationPackageOffer | null> {
+  if (!status.initialized) return Promise.reject(new Error('Initialize the package store first.'));
+  return packageCommand('check_native_workstation_catalog', {
+    expectedHighWater: status.highWater, expectedCurrent: status.currentSequence,
+  });
+}
+export function installOnlineWorkstationPackage(status: WorkstationPackageStatus, offer: WorkstationPackageOffer,
+  language: string): Promise<WorkstationPackageStatus | null> {
+  if (!status.initialized || !Number.isSafeInteger(offer.releaseSequence) || offer.releaseSequence <= status.highWater ||
+      !/^[a-f0-9]{64}$/.test(offer.archiveSha256)) return Promise.reject(new Error('Check the signed catalog again.'));
+  // Only sequence and digest expectations cross IPC. Rust fetches and verifies
+  // the catalog again and constructs the URL from a compile-time base.
+  return packageCommand('install_native_workstation_online', {
+    expectedHighWater: status.highWater, expectedCurrent: status.currentSequence,
+    expectedSequence: offer.releaseSequence, expectedArchiveSha256: offer.archiveSha256, language,
   });
 }

@@ -191,6 +191,7 @@ test('single-file transport preserves exact signed manifest, signature and order
     readFile(join(candidate.source, 'payload', ...entry.path.split('/')))));
   assert.deepEqual(bytes.subarray(12 + manifest.length + 64), Buffer.concat(files));
   assert.equal(result.manifestSha256, sha(manifest));
+  assert.equal(result.archiveSha256, sha(bytes));
   assert.equal(result.bytes, bytes.length);
   assert.equal(result.releaseSequence, 2);
   await assert.rejects(packSignedPackage(candidate.source, output, trust), /EEXIST/);
