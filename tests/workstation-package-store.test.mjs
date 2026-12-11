@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, cp, symlink } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  createPackageTrust, desktopTarget, initializeStore, installPackage, inspectStore, rollbackPackage,
+  createPackageTrust, desktopTarget, initializeStore, installPackage, inspectStore, rollbackPackage, packSignedPackage,
 } from '../scripts/workstation-package-store.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -172,4 +172,44 @@ test('store trust cannot silently change and a missing state cannot reset the co
   await rm(join(store, 'state.json'));
   await assert.rejects(installPackage(store, (await make(2)).source, trust), /ENOENT/);
   await assert.rejects(initializeStore(store, trust), /EEXIST/);
+});
+
+
+test('single-file transport preserves exact signed manifest, signature and ordered payload', async t => {
+  const { root, trust, make } = await fixture(t);
+  const candidate = await make(2);
+  const output = join(root, 'runtime.omi-workstation');
+  const result = await packSignedPackage(candidate.source, output, trust);
+  const bytes = await readFile(output);
+  const manifest = await readFile(join(candidate.source, 'manifest.json'));
+  const signature = await readFile(join(candidate.source, 'manifest.sig'));
+  assert.equal(bytes.subarray(0, 8).toString('ascii'), 'OMIWS001');
+  assert.equal(bytes.readUInt32BE(8), manifest.length);
+  assert.deepEqual(bytes.subarray(12, 12 + manifest.length), manifest);
+  assert.deepEqual(bytes.subarray(12 + manifest.length, 12 + manifest.length + 64), signature);
+  const files = await Promise.all(candidate.manifest.files.map(entry =>
+    readFile(join(candidate.source, 'payload', ...entry.path.split('/')))));
+  assert.deepEqual(bytes.subarray(12 + manifest.length + 64), Buffer.concat(files));
+  assert.equal(result.manifestSha256, sha(manifest));
+  assert.equal(result.bytes, bytes.length);
+  assert.equal(result.releaseSequence, 2);
+  await assert.rejects(packSignedPackage(candidate.source, output, trust), /EEXIST/);
+  assert.deepEqual(await readFile(output), bytes);
+  await assert.rejects(packSignedPackage(candidate.source, join(candidate.source, 'bad.omi-workstation'), trust), /outside/);
+});
+
+test('transport publisher refuses untrusted signatures, extra files and changed payload without leaving an archive', async t => {
+  const { root, trust, make } = await fixture(t);
+  const out = join(root, 'rejected.omi-workstation');
+  const pending = await make(2, { approval: 'pending' });
+  await assert.rejects(packSignedPackage(pending.source, out, trust), /approval/);
+  const wrong = await make(2, {}, generateKeyPairSync('ed25519').privateKey);
+  await assert.rejects(packSignedPackage(wrong.source, out, trust), /signature/);
+  const extra = await make(2);
+  await writeFile(join(extra.source, 'payload', 'extra'), 'extra');
+  await assert.rejects(packSignedPackage(extra.source, out, trust), /Unexpected/);
+  const changed = await make(2);
+  await writeFile(join(changed.source, 'payload', runtime), 'tampered runtime 2');
+  await assert.rejects(packSignedPackage(changed.source, out, trust), /mismatch/);
+  await assert.rejects(readFile(out), /ENOENT/);
 });

@@ -68,6 +68,7 @@ pub fn run() {
         native_workstation::native_workstation_package_status,
         native_workstation::initialize_native_workstation_store,
         native_workstation::install_native_workstation_package,
+        native_workstation::install_native_workstation_archive,
         native_workstation::rollback_native_workstation_package,
     ]);
 

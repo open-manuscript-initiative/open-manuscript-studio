@@ -398,7 +398,11 @@ fn read_signed_manifest(root: &Path, key: &[u8;32], module_digest: &str, expecte
     ensure(names(root)? == BTreeSet::from(["manifest.json".into(), "manifest.sig".into(), "payload".into()]))?;
     let bytes = read_bounded(&root.join("manifest.json"), MAX_MANIFEST)?;
     let signature = read_bounded(&root.join("manifest.sig"), 64)?;
-    ensure(signature.len() == 64)?;
+    parse_signed_manifest(bytes, signature, key, module_digest, expected_target)
+}
+fn parse_signed_manifest(bytes: Vec<u8>, signature: Vec<u8>, key: &[u8;32], module_digest: &str,
+    expected_target: &str) -> Result<SignedManifest, String> {
+    ensure(!bytes.is_empty() && bytes.len() as u64 <= MAX_MANIFEST && signature.len() == 64)?;
     UnparsedPublicKey::new(&ED25519, key).verify(&bytes, &signature).map_err(|_| invalid())?;
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     ensure(manifest.format == PACKAGE_FORMAT && manifest.approval == "approved-for-distribution" &&
@@ -487,26 +491,110 @@ pub(super) fn install_package(root: &Path, source: &Path, key: &[u8;32], module:
     ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
     verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
     let signed = read_signed_manifest(&source, key, &module_digest, expected_target)?;
+    commit_package(&root, &mut state, &signed, key, &module_digest, expected_target,
+        |stage| stage_package(&source, stage, &signed, key, &module_digest, expected_target))
+}
+
+const ARCHIVE_MAGIC: &[u8;8] = b"OMIWS001";
+const ARCHIVE_HEADER: u64 = 12;
+const SIGNATURE_BYTES: u64 = 64;
+
+/// The transport contains no independently supplied paths or compression.
+/// Verify the existing signed manifest before allocating or copying payload.
+fn read_archive(source: &Path, key: &[u8;32], module_digest: &str, expected_target: &str)
+    -> Result<(File, SignedManifest), String> {
+    let (mut file, meta) = open_regular(source)?;
+    ensure(meta.len() >= ARCHIVE_HEADER + SIGNATURE_BYTES + 1 &&
+        meta.len() <= ARCHIVE_HEADER + SIGNATURE_BYTES + MAX_MANIFEST + MAX_TOTAL)?;
+    let mut header = [0u8;12];
+    file.read_exact(&mut header).map_err(|_| invalid())?;
+    ensure(&header[..8] == ARCHIVE_MAGIC)?;
+    let len = u32::from_be_bytes(header[8..12].try_into().map_err(|_| invalid())?) as u64;
+    ensure(len > 0 && len <= MAX_MANIFEST &&
+        ARCHIVE_HEADER + len + SIGNATURE_BYTES <= meta.len())?;
+    let mut bytes = vec![0; len as usize];
+    let mut signature = vec![0; SIGNATURE_BYTES as usize];
+    file.read_exact(&mut bytes).map_err(|_| invalid())?;
+    file.read_exact(&mut signature).map_err(|_| invalid())?;
+    let signed = parse_signed_manifest(bytes, signature, key, module_digest, expected_target)?;
+    let total = signed.manifest.files.iter().try_fold(0u64, |sum, entry| sum.checked_add(entry.bytes))
+        .ok_or_else(invalid)?;
+    ensure(total <= MAX_TOTAL && meta.len() == ARCHIVE_HEADER + len + SIGNATURE_BYTES + total)?;
+    Ok((file, signed))
+}
+
+fn stage_archive(mut input: File, stage: &Path, signed: &SignedManifest, key: &[u8;32],
+    module_digest: &str, expected_target: &str) -> Result<(), String> {
+    write_new(&stage.join("manifest.json"), &signed.bytes)?;
+    write_new(&stage.join("manifest.sig"), &signed.signature)?;
+    let payload = stage.join("payload");
+    private_directory(&payload, false)?;
+    let mut buffer = [0u8; 64*1024];
+    // Paths, lengths and order all come from the already verified manifest.
+    for entry in &signed.manifest.files {
+        let path = payload.join(&entry.path);
+        private_directory(path.parent().ok_or_else(invalid)?, true)?;
+        let mut output = new_file(&path)?;
+        let mut remaining = entry.bytes;
+        let mut hash = Sha256::new();
+        while remaining != 0 {
+            let count = remaining.min(buffer.len() as u64) as usize;
+            input.read_exact(&mut buffer[..count]).map_err(|_| invalid())?;
+            hash.update(&buffer[..count]);
+            output.write_all(&buffer[..count]).map_err(|_| invalid())?;
+            remaining -= count as u64;
+        }
+        let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        ensure(actual == entry.sha256)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            output.set_permissions(fs::Permissions::from_mode(if entry.executable { 0o700 } else { 0o600 }))
+                .map_err(|_| invalid())?;
+        }
+        output.sync_all().map_err(|_| invalid())?;
+    }
+    // Reject even a single appended byte, including growth during transfer.
+    ensure(input.read(&mut buffer[..1]).map_err(|_| invalid())? == 0)?;
+    let checked = read_signed_manifest(stage, key, module_digest, expected_target)?;
+    ensure(checked.id == signed.id)?;
+    transfer_payload(&payload, &checked.manifest, runtime_name(), module_digest, None)
+}
+
+/// Explicit single-file installation; no auto-download and no execution.
+pub(super) fn install_archive(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
+    expected_high_water: u64, expected_current: Option<u64>) -> Result<PackageStatus, String> {
+    let (expected_target, module_digest) = binding(module)?;
+    let root = canonical_directory(root)?;
+    ensure(source.is_absolute())?;
+    let meta = fs::symlink_metadata(source).map_err(|_| invalid())?;
+    ensure(ordinary(&meta) && meta.is_file())?;
+    let source = fs::canonicalize(source).map_err(|_| invalid())?;
+    ensure(!source.starts_with(&root))?;
+    let _lease = StoreLease::acquire(&root)?;
+    let mut state = read_state(&root, key, &module_digest, expected_target)?;
+    ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
+    verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
+    let (input, signed) = read_archive(&source, key, &module_digest, expected_target)?;
+    commit_package(&root, &mut state, &signed, key, &module_digest, expected_target,
+        |stage| stage_archive(input, stage, &signed, key, &module_digest, expected_target))
+}
+
+fn commit_package(root: &Path, state: &mut State, signed: &SignedManifest, key: &[u8;32],
+    module_digest: &str, expected_target: &str, stage_input: impl FnOnce(&Path) -> Result<(), String>)
+    -> Result<PackageStatus, String> {
     let generation = Generation { id: signed.id.clone(), sequence: signed.manifest.release_sequence };
     if generation.sequence <= state.high_water {
         return Err("Workstation package is not newer than the local high-water mark.".into());
     }
     let packages = root.join("packages");
     let slot = packages.join(&generation.id);
+    // Always verify the chosen input, even when reusing an existing orphan.
+    let stage = tempfile::Builder::new().prefix(".stage-").tempdir_in(&packages).map_err(|_| invalid())?;
+    stage_input(stage.path())?;
     match fs::symlink_metadata(&slot) {
-        Ok(_) => {
-            // Validate both the selected source and the already-present orphan.
-            // Source modes need not survive a download; copy into a fresh stage
-            // below rather than trusting source mode. Here check source bytes in
-            // a temporary private tree as well.
-            let stage = tempfile::Builder::new().prefix(".stage-").tempdir_in(&packages).map_err(|_| invalid())?;
-            stage_package(&source, stage.path(), &signed, key, &module_digest, expected_target)?;
-            verify_generation(&root, &generation, key, &module_digest, expected_target)?;
-        }
+        Ok(_) => { verify_generation(root, &generation, key, module_digest, expected_target)?; }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let stage = tempfile::Builder::new().prefix(".stage-").tempdir_in(&packages).map_err(|_| invalid())?;
-            stage_package(&source, stage.path(), &signed, key, &module_digest, expected_target)?;
-            // No competing cooperating writer can create the slot under our lease.
             fs::rename(stage.path(), &slot).map_err(|_| invalid())?;
         }
         Err(_) => return Err(invalid()),
@@ -514,8 +602,8 @@ pub(super) fn install_package(root: &Path, source: &Path, key: &[u8;32], module:
     state.high_water = generation.sequence;
     state.previous = state.current.take();
     state.current = Some(generation);
-    publish_state(&root, &state)?;
-    Ok(status(&state))
+    publish_state(root, state)?;
+    Ok(status(state))
 }
 fn stage_package(source: &Path, stage: &Path, signed: &SignedManifest, key: &[u8;32],
     module_digest: &str, expected_target: &str) -> Result<(), String> {
@@ -589,6 +677,52 @@ mod tests {
         assert!(portable_path("node_modules/@omi/sample/index.mjs"));
         assert!(decode_key(&"a".repeat(64)).is_ok());
         assert!(decode_key(&"A".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn native_archive_install_interoperates_and_rejects_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, store) = fixture(dir.path(), false);
+        let second = dir.path().join("package-2.omi-workstation");
+        let third = dir.path().join("package-3.omi-workstation");
+        let before = fs::read(store.join("state.json")).unwrap();
+        let active = open_active(&store, &key, &module).unwrap();
+        assert!(install_archive(&store, &second, &key, &module, 1, Some(1)).is_err());
+        drop(active);
+        assert!(install_archive(&store, &second, &key, b"wrong Studio build", 1, Some(1)).is_err());
+        assert!(install_archive(&store, &second, &key, &module, 0, None).is_err());
+        let original = fs::read(&second).unwrap();
+        for variant in ["magic", "manifest-length", "signature", "payload", "truncate", "trailing"] {
+            let mut damaged = original.clone();
+            match variant {
+                "magic" => damaged[0] ^= 1,
+                "manifest-length" => damaged[8..12].copy_from_slice(&u32::MAX.to_be_bytes()),
+                "signature" => {
+                    let len = u32::from_be_bytes(damaged[8..12].try_into().unwrap()) as usize;
+                    damaged[12+len] ^= 1;
+                }
+                "payload" => { let last = damaged.len()-1; damaged[last] ^= 1; }
+                "truncate" => { damaged.pop(); }
+                "trailing" => damaged.push(0),
+                _ => unreachable!(),
+            }
+            let bad = dir.path().join(format!("{variant}.omi-workstation"));
+            fs::write(&bad, damaged).unwrap();
+            assert!(install_archive(&store, &bad, &key, &module, 1, Some(1)).is_err(), "{variant}");
+            assert_eq!(fs::read(store.join("state.json")).unwrap(), before);
+            assert!(!store.join(".transaction.lock").exists());
+        }
+        let state = install_archive(&store, &second, &key, &module, 1, Some(1)).unwrap();
+        assert_eq!(state.current_sequence, Some(2));
+        assert_eq!(state.previous_sequence, Some(1));
+        assert!(install_archive(&store, &second, &key, &module, 2, Some(2)).is_err());
+        assert_eq!(open_active(&store, &key, &module).unwrap().sequence, 2);
+        let back = rollback_store(&store, &key, &module, 2, 1, 2).unwrap();
+        assert_eq!(back.current_sequence, Some(1));
+        assert_eq!(back.high_water, 2);
+        assert!(install_archive(&store, &third, &key, &module, 2, Some(2)).is_err());
+        assert_eq!(install_archive(&store, &third, &key, &module, 2, Some(1)).unwrap().current_sequence, Some(3));
+        assert_eq!(open_active(&store, &key, &module).unwrap().sequence, 3);
     }
 
     #[test]

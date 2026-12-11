@@ -3,7 +3,7 @@ import { useTranslation } from '../i18n';
 import { getStudioPlatform } from '../mobile/platform/platform';
 import {
   inspectNativeWorkstation, startNativeWorkstation, stopNativeWorkstation,
-  inspectWorkstationPackageStore, initializeWorkstationPackageStore, installWorkstationPackage,
+  inspectWorkstationPackageStore, initializeWorkstationPackageStore, installWorkstationPackage, installWorkstationArchive,
   rollbackWorkstationPackage, type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus,
 } from '../services/nativeWorkstation';
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, invalidatePairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
@@ -37,7 +37,7 @@ const signedStoreText = {
 const packageText = {
   en: {
     title: 'Local signed package manager', inspect: 'Verify installed packages', initialize: 'Initialize local store',
-    install: 'Install or update from a folder', rollback: 'Restore previous generation', current: 'Verified active generation',
+    install: 'Install or update from a folder', archive: 'Install or update from a package file', rollback: 'Restore previous generation', current: 'Verified active generation',
     previous: 'Verified previous generation', highWater: 'Highest accepted generation', none: 'None', newStore: 'Store not initialized.',
     notice: 'Only locally available, independently approved signed packages can be installed. Stop the local processor first. No automatic download or launch.',
     progress: 'Checking package files or applying a local transaction…',
@@ -45,7 +45,7 @@ const packageText = {
   },
   hu: {
     title: 'Helyi aláírt csomagkezelő', inspect: 'Telepített csomagok ellenőrzése', initialize: 'Helyi csomagtár létrehozása',
-    install: 'Telepítés vagy frissítés mappából', rollback: 'Korábbi generáció visszaállítása', current: 'Ellenőrzött aktív generáció',
+    install: 'Telepítés vagy frissítés mappából', archive: 'Telepítés vagy frissítés csomagfájlból', rollback: 'Korábbi generáció visszaállítása', current: 'Ellenőrzött aktív generáció',
     previous: 'Ellenőrzött korábbi generáció', highWater: 'Legmagasabb elfogadott generáció', none: 'Nincs', newStore: 'A csomagtár még nincs létrehozva.',
     notice: 'Csak helyben rendelkezésre álló, jóváhagyott és aláírt csomag telepíthető. Előbb állítsd le a helyi feldolgozót. Nincs automatikus letöltés vagy indítás.',
     progress: 'Csomagfájlok ellenőrzése vagy helyi tranzakció végrehajtása…',
@@ -53,7 +53,7 @@ const packageText = {
   },
   de: {
     title: 'Lokale signierte Paketverwaltung', inspect: 'Installierte Pakete prüfen', initialize: 'Lokalen Paketspeicher erstellen',
-    install: 'Aus Ordner installieren oder aktualisieren', rollback: 'Vorherige Generation wiederherstellen', current: 'Geprüfte aktive Generation',
+    install: 'Aus Ordner installieren oder aktualisieren', archive: 'Aus Paketdatei installieren oder aktualisieren', rollback: 'Vorherige Generation wiederherstellen', current: 'Geprüfte aktive Generation',
     previous: 'Geprüfte vorherige Generation', highWater: 'Höchste akzeptierte Generation', none: 'Keine', newStore: 'Paketspeicher nicht initialisiert.',
     notice: 'Nur lokal verfügbare, freigegebene signierte Pakete können installiert werden. Prozessor zuerst stoppen. Kein automatischer Download oder Start.',
     progress: 'Paketdateien werden geprüft oder eine lokale Transaktion ausgeführt…',
@@ -154,7 +154,7 @@ function ProcessorChoice() {
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
   }
-  async function managePackage(action: 'inspect' | 'initialize' | 'install' | 'rollback') {
+  async function managePackage(action: 'inspect' | 'initialize' | 'install' | 'archive' | 'rollback') {
     if (!capability?.packageManagerAvailable || capability.running || busy || packageBusy) return;
     const captured = packageStatus;
     setPackageBusy(true); setBusy(true); setPackageError(false);
@@ -164,6 +164,7 @@ function ProcessorChoice() {
       if (action === 'inspect') result = await inspectWorkstationPackageStore();
       else if (action === 'initialize') result = await initializeWorkstationPackageStore(language);
       else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured, language);
+      else if (action === 'archive' && captured?.initialized) result = await installWorkstationArchive(captured, language);
       else if (action === 'rollback' && captured?.previousSequence != null) result = await rollbackWorkstationPackage(captured, language);
       else throw new Error('Refresh package status first.');
       // A dismissed native dialog returns null, not a successful transaction.
@@ -238,6 +239,7 @@ function ProcessorChoice() {
             <dt>{packageLabels.highWater}</dt><dd>{packageStatus.highWater}</dd>
           </dl> : <p>{packageLabels.newStore}</p>}
           {!packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('initialize'); }}>{packageLabels.initialize}</button>}
+          {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('archive'); }}>{packageLabels.archive}</button>}
           {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('install'); }}>{packageLabels.install}</button>}
           {packageStatus.previousSequence != null && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('rollback'); }}>{packageLabels.rollback}</button>}
         </div>}

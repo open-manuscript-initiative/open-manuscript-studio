@@ -69,3 +69,5 @@ vendor signatures, complete license/SBOM review, production trust key,
 actual signed packages, OS policy and physical device acceptance remain
 open. No production deployment or release; existing application
 release gates and manual workstation mode remain unchanged.
+
+LCC-08j adds [single-file signed package transport](workstation-package-archive.md) as an alternative to directory selection, using the same offline approval and store transaction.

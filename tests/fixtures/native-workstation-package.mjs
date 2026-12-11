@@ -2,7 +2,7 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, writeFile, copyFile, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { createPackageTrust, desktopTarget, initializeStore, installPackage } from '../../scripts/workstation-package-store.mjs';
+import { createPackageTrust, desktopTarget, initializeStore, installPackage, packSignedPackage } from '../../scripts/workstation-package-store.mjs';
 
 const root = resolve(process.argv[2]);
 const realNode = process.argv[3] === 'real-node';
@@ -57,6 +57,7 @@ if (!realNode) {
     const bytes = Buffer.from(JSON.stringify(value));
     await writeFile(join(next, 'manifest.json'), bytes, { flag: 'wx' });
     await writeFile(join(next, 'manifest.sig'), sign(null, bytes, privateKey), { flag: 'wx' });
+    await packSignedPackage(next, join(root, 'package-' + sequence + '.omi-workstation'), trust);
   }
 }
 console.log(der.subarray(-32).toString('hex'));

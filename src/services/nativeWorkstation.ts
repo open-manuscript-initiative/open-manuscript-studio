@@ -67,6 +67,12 @@ export function installWorkstationPackage(status: WorkstationPackageStatus, lang
     expectedHighWater: status.highWater, expectedCurrent: status.currentSequence, language,
   });
 }
+export function installWorkstationArchive(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
+  if (!status.initialized) return Promise.reject(new Error('Initialize the package store first.'));
+  return packageCommand('install_native_workstation_archive', {
+    expectedHighWater: status.highWater, expectedCurrent: status.currentSequence, language,
+  });
+}
 export function rollbackWorkstationPackage(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
   if (status.currentSequence == null || status.previousSequence == null) {
     return Promise.reject(new Error('No verified previous package.'));

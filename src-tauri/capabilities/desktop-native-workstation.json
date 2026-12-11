@@ -18,6 +18,7 @@
     "allow-native-workstation-package-status",
     "allow-initialize-native-workstation-store",
     "allow-install-native-workstation-package",
-    "allow-rollback-native-workstation-package"
+    "allow-rollback-native-workstation-package",
+    "allow-install-native-workstation-archive"
   ]
 }

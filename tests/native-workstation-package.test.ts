@@ -11,7 +11,7 @@ mock.module('@tauri-apps/api/core', { namedExports: {
 } });
 const {
   inspectWorkstationPackageStore, initializeWorkstationPackageStore,
-  installWorkstationPackage, rollbackWorkstationPackage,
+  installWorkstationPackage, installWorkstationArchive, rollbackWorkstationPackage,
 } = await import('../src/services/nativeWorkstation.ts');
 
 const installed = { initialized: true, currentSequence: 4, previousSequence: 3, highWater: 5 };
@@ -36,6 +36,7 @@ test('signed-store IPC is unavailable on web and mobile', async () => {
       await assert.rejects(inspectWorkstationPackageStore(), /unavailable/);
       await assert.rejects(initializeWorkstationPackageStore('hu'), /unavailable/);
       await assert.rejects(installWorkstationPackage(installed, 'hu'), /unavailable/);
+      await assert.rejects(installWorkstationArchive(installed, 'hu'), /unavailable/);
       await assert.rejects(rollbackWorkstationPackage(installed, 'hu'), /unavailable/);
     } finally { restore(); }
   }
@@ -51,13 +52,18 @@ test('native management submits only fixed commands and confirmed sequence const
     result = null;
     assert.equal(await initializeWorkstationPackageStore('hu'), null);
     assert.equal(await installWorkstationPackage(installed, 'hu'), null);
+    assert.equal(await installWorkstationArchive(installed, 'hu'), null);
     assert.equal(await rollbackWorkstationPackage(installed, 'hu'), null);
     await assert.rejects(installWorkstationPackage({ ...installed, initialized: false }, 'hu'), /Initialize/);
+    await assert.rejects(installWorkstationArchive({ ...installed, initialized: false }, 'hu'), /Initialize/);
     await assert.rejects(rollbackWorkstationPackage({ ...installed, previousSequence: null }, 'hu'), /previous/);
     assert.deepEqual(calls, [
       { command: 'native_workstation_package_status', args: undefined },
       { command: 'initialize_native_workstation_store', args: { language: 'hu' } },
       { command: 'install_native_workstation_package', args: {
+        expectedHighWater: 5, expectedCurrent: 4, language: 'hu',
+      } },
+      { command: 'install_native_workstation_archive', args: {
         expectedHighWater: 5, expectedCurrent: 4, language: 'hu',
       } },
       { command: 'rollback_native_workstation_package', args: {

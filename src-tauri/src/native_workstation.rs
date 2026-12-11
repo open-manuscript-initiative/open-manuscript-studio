@@ -370,6 +370,32 @@ pub async fn install_native_workstation_package(webview: tauri::Webview, app: ta
 }
 
 #[tauri::command]
+pub async fn install_native_workstation_archive(webview: tauri::Webview, app: tauri::AppHandle,
+    expected_high_water: u64, expected_current: Option<u64>, language: String) -> Result<Option<package::PackageStatus>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        management_allowed()?;
+        let title = package_message(&language,
+            "Select a signed workstation package file",
+            "Aláírt helyi feldolgozócsomag-fájl kiválasztása",
+            "Signierte Arbeitsplatzpaketdatei auswählen");
+        let Some(selected) = app.dialog().file().set_title(title)
+            .add_filter("OMI Workstation", &["omi-workstation"]).blocking_pick_file() else {
+            return Ok(None);
+        };
+        let source = selected.into_path().map_err(|_| "Select a local package file.")?;
+        if !confirm_package(&app, package_message(&language,
+            "Install the selected signed package file? All files are verified before activation. Nothing is downloaded or started.",
+            "Telepíted a kiválasztott aláírt csomagfájlt? Aktiválás előtt minden fájl ellenőrzésre kerül. Nem történik letöltés vagy indítás.",
+            "Ausgewählte signierte Paketdatei installieren? Alle Dateien werden vor Aktivierung geprüft. Kein Download oder Start.")) {
+            return Ok(None);
+        }
+        manage_store(&app, |root, key, module|
+            package::install_archive(root, &source, key, module, expected_high_water, expected_current)).map(Some)
+    }).await.map_err(|_| "Workstation package installation failed.".to_string())?
+}
+
+#[tauri::command]
 pub async fn rollback_native_workstation_package(webview: tauri::Webview, app: tauri::AppHandle,
     expected_current: u64, expected_previous: u64, expected_high_water: u64, language: String)
     -> Result<Option<package::PackageStatus>, String> {
