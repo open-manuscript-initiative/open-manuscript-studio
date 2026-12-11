@@ -12,12 +12,21 @@ export class WorkstationLowMemoryError extends Error {
   }
 }
 
+export class WorkstationCpuPressureError extends Error {
+  constructor() {
+    super('Local CPU is busy. Retry when the computer is less busy. No server fallback.');
+    this.name = 'WorkstationCpuPressureError';
+  }
+}
+
 // Only interpret the fixed status on a response from the paired local
 // workstation. Do not parse arbitrary diagnostics or change destinations.
 function requireLocalResources(response: Response) {
-  if (response.status === 503 && response.headers.get('X-OMI-Workstation-Status') === 'low-memory') {
+  if (response.status !== 503) return;
+  const status = response.headers.get('X-OMI-Workstation-Status');
+  if (status === 'low-memory' || status === 'cpu-pressure') {
     void response.body?.cancel().catch(() => {});
-    throw new WorkstationLowMemoryError();
+    throw status === 'low-memory' ? new WorkstationLowMemoryError() : new WorkstationCpuPressureError();
   }
 }
 const remoteKey = 'omi.publication.processor.server';
