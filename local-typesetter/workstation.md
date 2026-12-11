@@ -175,9 +175,9 @@ The separate [LCC-08c dependency review workflow](https://github.com/open-manusc
 
 The local processor admits one job at a time, including the authenticated
 capability probe and bounded response delivery. Dependency checks are serial.
-Before accepting a document body it checks the smaller of the OS-reported
-free memory and Node's available memory against a reserve plus twice the
-body length. Before allocating the contiguous copy it checks again against
+Before accepting a document body it checks Node's OS-aware available memory
+estimate against a reserve plus twice the body length. The estimate can include
+reclaimable memory where the runtime supports it. Before allocating the contiguous copy it checks again against
 the reserve plus the body length. Existing operation-specific input limits
 and subprocess deadlines still apply. Response delivery has a 120-second
 limit; that limit is not a rendering deadline. Pairing itself remains
@@ -228,3 +228,42 @@ bounds; compact reduces the admission reserve, not actual memory use.
 Invalid values fail startup. No WebView or remote server can set the policy.
 The resource report does not authorize shared processing. No automatic
 server fallback is added.
+
+
+## Adaptive local scheduling (LCC-08u)
+
+Before starting an admitted document operation or dependency check, the
+workstation samples aggregate OS CPU idle/total counters over 250 ms.
+Two consecutive samples at or above the local threshold reject the new
+operation with HTTP 503 and the fixed `WORKSTATION_CPU_PRESSURE` status.
+A short spike alone does not reject the operation. Memory is rechecked
+after sampling before allocating the contiguous body or starting tools.
+One request retains the existing admission slot while sampling; no
+background job, indefinite queue or automatic retry is created.
+Pairing and explicit resource reporting remain available during pressure.
+
+The default CPU admission thresholds are 75% (conservative), 90%
+(balanced or custom memory reserve) and 95% (compact).
+`OMI_WORKSTATION_CPU_BUSY_PERCENT` overrides the threshold with a local
+integer from 50 through 100. Exactly 100 disables only CPU admission;
+memory checks and all existing hard request limits remain active.
+Restart the local processor to change settings. If OS CPU counters are
+unavailable or inconsistent, CPU sampling is advisory and does not
+block processing; mandatory memory admission still applies.
+
+The standalone workstation entry point also attempts to lower its own
+OS scheduling priority to below-normal (low for conservative), never
+raising an already lower priority. The authenticated resource snapshot
+reports the configured CPU threshold and whether the Node priority
+change was verified. The shared server and importing tests are not
+reprioritized. This is not a CPU quota or a guarantee about external tool
+priorities or editor latency. Already running jobs are not interrupted
+because CPU pressure rises, and no server processing is authorized.
+Actual responsiveness, macOS reclaimable memory behavior, and inherited
+tool scheduling require platform validation.
+
+The functional candidate smoke explicitly disables CPU admission to avoid
+unrelated hosted-runner contention. Deterministic policy tests cover
+sustained and transient CPU pressure, memory rechecks and explicit local
+recovery. Artifact tests still require memory admission and distinguish
+resource rejection from source validation.
