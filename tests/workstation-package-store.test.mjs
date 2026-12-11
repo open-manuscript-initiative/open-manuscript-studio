@@ -132,24 +132,29 @@ test('rejects nonportable paths, collisions and linked payload directories', asy
 });
 
 test('cooperative lock, safe orphan reuse and tampered rollback refusal', async t => {
-  const { store, trust, make } = await fixture(t);
+  const { root, store, trust, make } = await fixture(t);
   await initializeStore(store, trust);
-  const first = await make(1), second = await make(2);
+  const first = await make(1), second = await make(2), third = await make(3);
   await writeFile(join(store, '.transaction.lock'), 'interrupted');
   await assert.rejects(installPackage(store, first.source, trust), /EEXIST/);
   await rm(join(store, '.transaction.lock'));
-  // An unreferenced slot may remain after a crash before pointer publication.
   await installPackage(store, first.source, trust);
-  const slot = join(store, 'packages', first.id);
-  await installPackage(store, second.source, trust);
-  const third = await make(3);
-  // A copied source is not an installed slot unless executable modes match.
-  const orphan = join(store, 'packages', third.id);
-  await cp(third.source, orphan, { recursive: true });
-  // Orphan content cannot overwrite an existing selected slot.
-  await writeFile(join(orphan, 'payload', 'workstation.mjs'), 'changed');
-  await assert.rejects(installPackage(store, third.source, trust), /mismatch/);
+  // Simulate an interrupted transaction with a fully verified orphan slot:
+  // stage an identical generation using another private test store.
+  const staging = join(root, 'staging-store');
+  await initializeStore(staging, trust);
+  await installPackage(staging, second.source, trust);
+  const orphan = join(store, 'packages', second.id);
+  await cp(join(staging, 'packages', second.id), orphan, { recursive: true });
+  assert.equal((await installPackage(store, second.source, trust)).current.id, second.id);
+  await installPackage(staging, third.source, trust);
+  const corrupt = join(store, 'packages', third.id);
+  await cp(join(staging, 'packages', third.id), corrupt, { recursive: true });
+  await writeFile(join(corrupt, 'payload', 'workstation.mjs'), 'changed');
   const before = await readFile(join(store, 'state.json'));
+  await assert.rejects(installPackage(store, third.source, trust), /mismatch/);
+  assert.deepEqual(await readFile(join(store, 'state.json')), before);
+  const slot = join(store, 'packages', first.id);
   await writeFile(join(slot, 'payload', 'workstation.mjs'), 'tampered prior module');
   await assert.rejects(rollbackPackage(store, trust), /mismatch/);
   assert.deepEqual(await readFile(join(store, 'state.json')), before);
