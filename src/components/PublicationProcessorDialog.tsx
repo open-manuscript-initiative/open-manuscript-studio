@@ -9,9 +9,10 @@ import {
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
   workstationStoreIssue, type WorkstationStoreIssue, inspectNativeProcessResources, type NativeProcessResources,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, WorkstationCleanupUnverifiedError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
+import { localWorkstationQueue } from '../services/localWorkstationQueue';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -120,6 +121,7 @@ const reportText = {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
     lowMemory: 'Not enough available memory. Close other applications and retry locally. No server fallback.',
     cpuPressure: 'The local CPU is busy. Retry when the computer is less busy. No server fallback.',
+    recovery: 'Local cleanup could not be verified. No new local job is allowed. Stop the processor and have an administrator verify that its tools have stopped and temporary files are safe before restarting. No server fallback.',
     intro: 'Detected prerequisites only; Chromium, fonts, exact print profiles and actual output are not verified.',
     runtime: 'Node.js runtime', node24: '24.x detected', unsupported: 'Unsupported Node.js major version',
     states: { detected: 'Prerequisites detected', 'missing-or-incompatible': 'Missing or incompatible', 'not-checked': 'Not checked' },
@@ -130,6 +132,7 @@ const reportText = {
     check: 'Helyi függőségek ellenőrzése', failed: 'A helyi függőségjelentés nem érhető el. Ellenőrizd a kódot, a feldolgozó verzióját vagy foglaltságát.',
     lowMemory: 'Nincs elegendő szabad memória. Zárj be más alkalmazásokat, majd próbáld újra helyben. Nem történt szerveres tartalékfeldolgozás.',
     cpuPressure: 'A helyi processzor túlterhelt. Próbáld újra kisebb terhelés mellett. Nem történt szerveres tartalékfeldolgozás.',
+    recovery: 'A helyi takarítás nem igazolható. Új helyi feladat nem indítható. Állítsd le a feldolgozót, és újraindítás előtt rendszergazda ellenőrizze a feldolgozóeszközök leállását és az ideiglenes fájlok állapotát. Nem történt szerveres tartalékfeldolgozás.',
     intro: 'Az észlelt előfeltételek állapota. A Chromium, a betűkészletek, a pontos nyomdai profilok és a tényleges kimenet nincsenek ellenőrizve.',
     runtime: 'Node.js futtatókörnyezet', node24: '24.x észlelve', unsupported: 'Nem támogatott Node.js főverzió',
     states: { detected: 'Előfeltételek észlelve', 'missing-or-incompatible': 'Hiányzik vagy nem kompatibilis', 'not-checked': 'Nincs ellenőrizve' },
@@ -140,6 +143,7 @@ const reportText = {
     check: 'Lokale Abhängigkeiten prüfen', failed: 'Lokaler Abhängigkeitsbericht nicht verfügbar. Prüfe Kopplungscode, Prozessorversion oder Auslastung.',
     lowMemory: 'Nicht genügend verfügbarer Speicher. Andere Anwendungen schließen und lokal erneut versuchen. Kein Server-Fallback.',
     cpuPressure: 'Die lokale CPU ist ausgelastet. Bei geringerer Auslastung erneut versuchen. Kein Server-Fallback.',
+    recovery: 'Die lokale Bereinigung ist nicht bestätigt. Keine neuen lokalen Aufgaben. Prozessor stoppen und vor einem Neustart durch einen Administrator den Stillstand der Werkzeuge und die temporären Dateien prüfen lassen. Kein Server-Fallback.',
     intro: 'Nur erkannte Voraussetzungen; Chromium, Schriften, genaue Druckprofile und tatsächliche Ausgaben sind nicht geprüft.',
     runtime: 'Node.js-Laufzeit', node24: '24.x erkannt', unsupported: 'Nicht unterstützte Node.js-Hauptversion',
     states: { detected: 'Voraussetzungen erkannt', 'missing-or-incompatible': 'Fehlt oder inkompatibel', 'not-checked': 'Nicht geprüft' },
@@ -217,6 +221,65 @@ const processResourceText = {
     unix: 'Näherungsweise Unix-Prozessbaum- und Gruppenmomentaufnahme. Beendete, unzugängliche oder umgehängte Prozesse können fehlen. Keine Lebenszeitsumme.',
   },
 };
+const queueText = {
+  en: {
+    title: 'Local processing queue', enabled: 'Allow local waiting queue', paused: 'Paused',
+    pause: 'Pause new jobs', resume: 'Resume queue', cancelAll: 'Cancel waiting jobs',
+    admission: 'Waiting for workstation permit', cancelAdmission: 'Cancel permit wait', sharedWaiting: 'Workstation waiting requests', sharedReserved: 'Unused admission permit', yes: 'Yes', no: 'No',
+    cancelActive: 'Cancel active operation', cancellationRequested: 'Cancellation requested', draining: 'Cancellation pending: the current stage is draining', cancellationNote: 'Cancellation stops the transfer. Compatible workers stop at the next safe stage boundary; an external tool may still be running.',
+    cancel: 'Cancel', high: 'High priority', normal: 'Normal priority', active: 'Active transfer',
+    waiting: 'Waiting', none: 'None', intro: 'This tab only. Up to four waiting jobs, 128 MiB total, and 90 seconds of waiting per job. Priority affects only waiting jobs. Compatible processors coordinate tabs with a body-free FIFO reservation. Older processors retain tab-only scheduling. Resource pressure may still reject a request.',
+    operations: { render: 'PDF rendering', press: 'Press PDF', proof: 'Press proof', inspect: 'Page inspection', slice: 'PDF extraction', import: 'PDF import', jats: 'JATS validation', epub: 'EPUB validation', other: 'Local operation' },
+  },
+  hu: {
+    title: 'Helyi feldolgozási feladatsor', enabled: 'Helyi várakozási sor engedélyezése', paused: 'Szünetel',
+    pause: 'Új feladatok szüneteltetése', resume: 'Feladatsor folytatása', cancelAll: 'Várakozók megszakítása',
+    admission: 'Várakozás a munkaállomás engedélyére', cancelAdmission: 'Engedélyre várakozás megszakítása', sharedWaiting: 'Várakozók a munkaállomáson', sharedReserved: 'Fel nem használt engedély', yes: 'Igen', no: 'Nem',
+    cancelActive: 'Aktív művelet megszakítása', cancellationRequested: 'Megszakítás kérve', draining: 'Megszakítás folyamatban: az aktuális szakasz befejezésére vár', cancellationNote: 'A megszakítás leállítja az adatátvitelt. A kompatibilis feldolgozó a következő biztonságos szakaszhatáron áll meg; egy külső eszköz még futhat.',
+    cancel: 'Mégse', high: 'Magas prioritás', normal: 'Normál prioritás', active: 'Aktív adatátvitel',
+    waiting: 'Várakozik', none: 'Nincs', intro: 'Csak ezen a lapon. Legfeljebb négy várakozó feladat, összesen 128 MiB és feladatonként 90 másodperc várakozás. A prioritás csak a várakozókra vonatkozik. Kompatibilis feldolgozóknál a lapok közötti sorrendet adatmentes FIFO-foglalás biztosítja. Régebbi feldolgozóknál csak az adott lap ütemez. Erőforráshiány miatt a kérés továbbra is elutasítható.',
+    operations: { render: 'PDF-előállítás', press: 'Nyomdai PDF', proof: 'Nyomdai próba', inspect: 'Oldalvizsgálat', slice: 'PDF-kivágás', import: 'PDF-import', jats: 'JATS-validálás', epub: 'EPUB-validálás', other: 'Helyi művelet' },
+  },
+  de: {
+    title: 'Lokale Verarbeitungswarteschlange', enabled: 'Lokale Warteschlange zulassen', paused: 'Pausiert',
+    pause: 'Neue Aufgaben pausieren', resume: 'Warteschlange fortsetzen', cancelAll: 'Wartende Aufgaben abbrechen',
+    admission: 'Warten auf Arbeitsplatzfreigabe', cancelAdmission: 'Freigabewartezeit abbrechen', sharedWaiting: 'Wartende Anfragen am Arbeitsplatz', sharedReserved: 'Ungenutzte Freigabe', yes: 'Ja', no: 'Nein',
+    cancelActive: 'Aktiven Vorgang abbrechen', cancellationRequested: 'Abbruch angefordert', draining: 'Abbruch ausstehend: laufende Phase wird beendet', cancellationNote: 'Der Abbruch stoppt die Übertragung. Kompatible Prozessoren stoppen an der nächsten sicheren Phasengrenze; ein externes Werkzeug kann noch laufen.',
+    cancel: 'Abbrechen', high: 'Hohe Priorität', normal: 'Normale Priorität', active: 'Aktive Übertragung',
+    waiting: 'Wartend', none: 'Keine', intro: 'Nur dieser Tab. Höchstens vier wartende Aufgaben, insgesamt 128 MiB und 90 Sekunden Wartezeit je Aufgabe. Priorität gilt nur für wartende Aufgaben. Kompatible Prozessoren koordinieren Tabs über eine datenfreie FIFO-Reservierung. Ältere Prozessoren planen nur im Tab. Ressourcenmangel kann Anfragen weiterhin ablehnen.',
+    operations: { render: 'PDF-Erstellung', press: 'Druck-PDF', proof: 'Druckproof', inspect: 'Seitenprüfung', slice: 'PDF-Extraktion', import: 'PDF-Import', jats: 'JATS-Validierung', epub: 'EPUB-Validierung', other: 'Lokaler Vorgang' },
+  },
+};
+
+export function LocalWorkstationQueueControls() {
+  const { locale } = useTranslation();
+  const copy = queueText[locale.split('-')[0] as keyof typeof queueText] ?? queueText.en;
+  const queue = useSyncExternalStore(localWorkstationQueue.subscribe, localWorkstationQueue.getSnapshot, localWorkstationQueue.getSnapshot);
+  return <details>
+    <summary>{copy.title} ({queue.waiting.length}){queue.paused ? ' · ' + copy.paused : ''}</summary>
+    <p>{copy.intro}</p>
+    <label><input type="checkbox" checked={queue.enabled} onChange={event => localWorkstationQueue.setEnabled(event.target.checked)} /> {copy.enabled}</label>
+    <p role="status">{copy.active}: {queue.active ? copy.operations[queue.active] : copy.none} · {copy.waiting}: {queue.waiting.length}</p>
+    {queue.activeCancellable && <div>
+      <button type="button" onClick={() => localWorkstationQueue.cancelActiveTransfer()}>{copy.cancelActive}</button>
+      <p>{copy.cancellationNote}</p>
+    </div>}
+    {queue.activeCancellationRequested && <p role="status">{copy.cancellationRequested}</p>}
+    {queue.enabled && <>
+      <button type="button" onClick={() => localWorkstationQueue.setPaused(!queue.paused)}>{queue.paused ? copy.resume : copy.pause}</button>
+      {queue.awaitingAdmission && <p role="status">{copy.admission}{' '}
+        <button type="button" onClick={() => localWorkstationQueue.cancelAdmission()}>{copy.cancelAdmission}</button></p>}
+      <button type="button" disabled={!queue.waiting.length && !queue.awaitingAdmission} onClick={() => localWorkstationQueue.cancelWaiting()}>{copy.cancelAll}</button>
+      {queue.waiting.length > 0 && <ol>
+        {[...queue.waiting].sort((a, b) => Number(b.priority === 'high') - Number(a.priority === 'high')).map(job => <li key={job.id}>
+          {copy.operations[job.operation]} · {job.priority === 'high' ? copy.high : copy.normal}{' '}
+          <button type="button" onClick={() => localWorkstationQueue.setPriority(job.id, job.priority === 'high' ? 'normal' : 'high')}>{job.priority === 'high' ? copy.normal : copy.high}</button>{' '}
+          <button type="button" onClick={() => localWorkstationQueue.cancel(job.id)}>{copy.cancel}</button>
+        </li>)}
+      </ol>}
+    </>}
+  </details>;
+}
 function useLabels() {
   const { locale } = useTranslation();
   return text[locale.split('-')[0] as keyof typeof text] ?? text.en;
@@ -239,13 +302,14 @@ function ProcessorChoice() {
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
   const resourceLabels = resourceText[language as keyof typeof resourceText] ?? resourceText.en;
+  const sharedQueueLabels = queueText[language as keyof typeof queueText] ?? queueText.en;
   const [resources, setResources] = useState<WorkstationResourceReport | null>(null);
   const [resourceError, setResourceError] = useState(false);
   const processResourceLabels = processResourceText[language as keyof typeof processResourceText] ?? processResourceText.en;
   const [processResources, setProcessResources] = useState<NativeProcessResources | null | undefined>(undefined);
   const [processResourceError, setProcessResourceError] = useState(false);
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
-  const [reportError, setReportError] = useState<boolean | 'low-memory' | 'cpu-pressure'>(false);
+  const [reportError, setReportError] = useState<boolean | 'low-memory' | 'cpu-pressure' | 'cleanup-unverified'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
@@ -312,6 +376,7 @@ function ProcessorChoice() {
   }
 
   async function startNative() {
+    if (capability?.cleanupRequired) return;
     if (capability?.signedStore && !capability.running && storeIssue) return;
     const request = new AbortController();
     controller.current = request;
@@ -413,7 +478,7 @@ function ProcessorChoice() {
       const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(90000)]));
       if (!request.signal.aborted) setReport(result);
     } catch (failure) {
-      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : failure instanceof WorkstationCpuPressureError ? 'cpu-pressure' : true);
+      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : failure instanceof WorkstationCpuPressureError ? 'cpu-pressure' : failure instanceof WorkstationCleanupUnverifiedError ? 'cleanup-unverified' : true);
     } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function connect() {
@@ -432,8 +497,9 @@ function ProcessorChoice() {
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
+    <LocalWorkstationQueueControls />
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
-    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportLabels.failed}</p>}
+    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportError === 'cleanup-unverified' ? reportLabels.recovery : reportLabels.failed}</p>}
     {report && <section aria-label={reportLabels.check} aria-live="polite">
       <p>{reportLabels.intro}</p>
       <dl>
@@ -455,8 +521,13 @@ function ProcessorChoice() {
         {resources.cpuBusyPercent !== undefined && <><dt>{resourceLabels.cpuThreshold}</dt><dd>{resources.cpuBusyPercent === 100 ? resourceLabels.disabled : resources.cpuBusyPercent.toLocaleString(locale) + ' %'}</dd></>}
         {resources.priority !== undefined && <><dt>{resourceLabels.priority}</dt><dd>{resourceLabels[resources.priority]}</dd></>}
         <dt>{resourceLabels.rss}</dt><dd>{resources.nodeRssMiB.toLocaleString(locale)} MiB</dd>
-        <dt>{resourceLabels.state}</dt><dd>{resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
+        <dt>{resourceLabels.state}</dt><dd>{resources.cancellationPending ? sharedQueueLabels.draining : resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
+        {resources.queueWaiting !== undefined && <>
+          <dt>{sharedQueueLabels.sharedWaiting}</dt><dd>{resources.queueWaiting}</dd>
+          <dt>{sharedQueueLabels.sharedReserved}</dt><dd>{resources.queueReserved ? sharedQueueLabels.yes : sharedQueueLabels.no}</dd>
+        </>}
       </dl>
+      {resources.recoveryRequired && <p role="alert">{reportLabels.recovery}</p>}
       <p>{resourceLabels.settings}</p>
       <h3>{resourceLabels.last}</h3>
       {resources.lastAttempt ? <dl>
@@ -533,7 +604,8 @@ function ProcessorChoice() {
         {onlineStopped && <p role="status">{packageLabels.stopped}</p>}
         {packageError && <p role="alert">{packageLabels.failed}</p>}
       </section>}
-      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && (storeIssue != null || (packageStatus != null && packageStatus.currentSequence == null)))} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
+      {capability?.cleanupRequired && <p role="alert">{reportLabels.recovery}</p>}
+      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || capability.cleanupRequired || (capability.signedStore && !capability.running && (storeIssue != null || (packageStatus != null && packageStatus.currentSequence == null)))} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
       {capability?.running && <button type="button" disabled={busy} onClick={() => { void stopNative(); }}>{nativeLabels[2]}</button>}
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}
     </section>}

@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { markWorkstationCleanupUnverified, workstationCancellationCheckpoint } from './workstationCancellation.js';
+import { workstationSubprocessEnvironment } from './workstationWorkspace.js';
 
 const MAX_TERMINATION_WAIT_MS = 5_000;
 
@@ -47,6 +49,9 @@ export function runPdfSubprocess(
   args: readonly string[],
   options: PdfSubprocessOptions,
 ): Promise<PdfSubprocessResult> {
+  // For a local job, cancellation prevents any new tool from starting.
+  // Already-started tools retain their existing bounded termination path.
+  workstationCancellationCheckpoint();
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0
     || !Number.isSafeInteger(options.maxOutputChars) || options.maxOutputChars < 1) {
     throw new Error('Invalid PDF subprocess limits.');
@@ -68,7 +73,7 @@ export function runPdfSubprocess(
       // setsid() on POSIX; direct and descendant processes share this PGID
       // unless they deliberately create their own session.
       detached: process.platform !== 'win32',
-      env: options.env,
+      env: workstationSubprocessEnvironment(options.env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -84,6 +89,9 @@ export function runPdfSubprocess(
 
     const timeout = setTimeout(() => {
       timedOut = true;
+      // A timeout cannot prove that detached descendants have stopped.
+      // Mark local admission unsafe before an outer stage can swallow the error.
+      markWorkstationCleanupUnverified();
       terminatePdfProcessTree(child);
       // An escaped descendant may keep stdout/stderr pipes open. Bound the
       // post-SIGKILL wait instead of allowing one request to hang forever.
@@ -99,6 +107,7 @@ export function runPdfSubprocess(
       stderr = appendBounded(stderr, chunk.toString('utf8'));
     });
     child.once('error', (error: NodeJS.ErrnoException) => {
+      if (child.pid !== undefined) markWorkstationCleanupUnverified();
       terminatePdfProcessTree(child);
       finish(error);
     });
@@ -113,5 +122,10 @@ export function runPdfSubprocess(
       if (timedOut) finish(new PdfSubprocessTimeoutError());
       else finish(undefined, { exitCode: exitCode ?? 1, stdout, stderr });
     });
+  }).then(result => {
+    // Do not race the child with an abort promise: 'close' (or the existing
+    // timeout cleanup boundary) must settle before the next stage.
+    workstationCancellationCheckpoint();
+    return result;
   });
 }

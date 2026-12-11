@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { request } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WorkstationAdmissionQueue, WORKSTATION_QUEUE_MAX } from '../workers/workstationAdmissionQueue.js';
+import { workstationCancellationCheckpoint, verifyWorkstationCleanup } from '../security/workstationCancellation.js';
+import { createPublicationStageDirectory } from '../security/workstationWorkspace.js';
+import { dirname, join } from 'node:path';
+import { stat, rm, writeFile, readFile } from 'node:fs/promises';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
 import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile, workstationCpuBusy, workstationCpuThreshold } from '../workers/workstationPdf.js';
 
@@ -251,4 +257,343 @@ test('sustained CPU pressure blocks new jobs and recovers without automatic retr
   samples = [10];
   assert.equal((await send('/capabilities')).status, 200);
   assert.equal(calls, 2);
+});
+
+
+test('workstation admission FIFO bounds, cancellation, single-use grant and expiry', async () => {
+  let busy = true;
+  const queue = new WorkstationAdmissionQueue(() => busy, 1000, 30);
+  const grants: string[] = [];
+  const tokens: string[] = [];
+  const enqueue = (name: string) => queue.enqueue(token => { grants.push(name); tokens.push(token); }, () => {});
+  try {
+    const cancelFirst = enqueue('cancelled')!;
+    for (let i = 1; i < WORKSTATION_QUEUE_MAX; i++) assert.ok(enqueue(String(i)));
+    assert.equal(enqueue('overflow'), null);
+    cancelFirst();
+    assert.ok(enqueue('last'));
+    assert.equal(queue.waitingCount, WORKSTATION_QUEUE_MAX);
+    busy = false; queue.pump();
+    assert.deepEqual(grants, ['1']);
+    assert.match(tokens[0]!, /^[a-f0-9]{64}$/);
+    assert.equal(queue.consume('wrong'), false);
+    assert.equal(queue.blocksDirect, true);
+    busy = true;
+    assert.equal(queue.consume(tokens[0]!), true);
+    assert.equal(queue.consume(tokens[0]!), false);
+    busy = false; queue.pump();
+    assert.deepEqual(grants, ['1','2']);
+    assert.equal(queue.release(tokens[1]!), true);
+    assert.deepEqual(grants, ['1','2','3']);
+    await delay(45);
+    assert.ok(grants.includes('4'));
+    assert.equal(queue.matches(tokens[2]), false);
+  } finally { queue.close(); }
+  assert.equal(queue.waitingCount, 0);
+  assert.equal(queue.reserved, false);
+
+  const expired = new WorkstationAdmissionQueue(() => true, 10, 10);
+  let timedOut = false;
+  expired.enqueue(() => assert.fail('busy'), () => { timedOut = true; });
+  await delay(30);
+  assert.equal(timedOut, true);
+  assert.equal(expired.waitingCount, 0);
+  expired.close();
+});
+
+test('authenticated body-free permits serialize independent clients and cannot be replayed', async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let entered!: () => void;
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const server = createWorkstationProcessor(origin, code, async () => {
+    entered(); await held; return collectWorkstationCapabilities(fixture);
+  }, {reserveBytes:reserve, availableBytes: () => reserve * 2});
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => { release(); server.closeAllConnections(); return new Promise<void>(resolve => { server.close(() => resolve()); }); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const testPort = address.port;
+  function send(path: string, method = 'GET', token?: string, data?: Buffer, authorized = true) {
+    return new Promise<{status: number; body: string; support: string | undefined}>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port: testPort, path, method, headers: {
+        host: '127.0.0.1:43871', origin, authorization: 'Bearer ' + (authorized ? code : 'wrong'),
+        ...(token ? {'x-omi-workstation-permit':token} : {}),
+        ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+      } }, res => {
+        let body = ''; res.setEncoding('utf8'); res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({status:res.statusCode ?? 0,body,support:res.headers['x-omi-workstation-queue'] as string | undefined}));
+      });
+      req.on('error', reject); req.end(data);
+    });
+  }
+  async function waitCount(count: number) {
+    for (let i = 0; i < 100; i++) {
+      const info = JSON.parse((await send('/resources')).body);
+      if (info.queueWaiting === count) return;
+      await delay(10);
+    }
+    assert.fail('queue count not observed');
+  }
+  assert.equal((await send('/capability')).support, '1');
+  assert.equal((await send('/queue/reserve','POST',undefined,undefined,false)).status,401);
+  assert.equal((await send('/queue/reserve','POST',undefined,Buffer.from('x'))).status,400);
+  const active = send('/capabilities');
+  await running;
+  const first = send('/queue/reserve','POST');
+  await waitCount(1);
+  const second = send('/queue/reserve','POST');
+  await waitCount(2);
+  assert.equal((await send('/render/pdf','POST',undefined,Buffer.from('{}'))).status,429);
+  release();
+  assert.equal((await active).status,200);
+  const firstResponse = await first;
+  assert.equal(firstResponse.status,200);
+  const permit = JSON.parse(firstResponse.body).permit as string;
+  assert.match(permit,/^[a-f0-9]{64}$/);
+  assert.equal((await send('/render/pdf','POST','b'.repeat(64),Buffer.from('{}'))).status,409);
+  assert.equal((await send('/render/pdf','POST',undefined,Buffer.from('{}'))).status,429);
+  // Invalid synthetic JSON reaches the processor only with the valid permit.
+  const admitted = await send('/render/pdf','POST',permit,Buffer.from('not JSON'));
+  assert.equal(admitted.status,503);
+  assert.equal(JSON.parse(admitted.body).error.code,'WORKSTATION_PDF_FAILED');
+  const secondResponse = await second;
+  assert.equal(secondResponse.status,200);
+  const next = JSON.parse(secondResponse.body).permit as string;
+  assert.notEqual(next,permit);
+  assert.equal((await send('/render/pdf','POST',permit,Buffer.from('{}'))).status,409);
+  assert.equal((await send('/queue/release','POST',next)).status,204);
+  assert.equal(JSON.parse((await send('/resources')).body).queueReserved,false);
+});
+
+
+test('disconnected local job holds admission through cooperative cancellation and cleanup', {timeout:15_000}, async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let entered!: () => void, releaseStage!: () => void, cleanupEntered!: () => void, releaseCleanup!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { releaseStage = resolve; });
+  const cleaning = new Promise<void>(resolve => { cleanupEntered = resolve; });
+  const cleanup = new Promise<void>(resolve => { releaseCleanup = resolve; });
+  let calls = 0, laterStage = 0;
+  const server = createWorkstationProcessor(origin, code, async () => collectWorkstationCapabilities(fixture),
+    {reserveBytes:reserve, availableBytes: () => reserve * 2}, async () => {
+      calls++;
+      if (calls === 1) {
+        try {
+          entered(); await held;
+          workstationCancellationCheckpoint();
+          laterStage++;
+        } finally { cleanupEntered(); await cleanup; }
+      }
+      return {type:'application/json',body:Buffer.from('{}')};
+    });
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => {
+    releaseStage(); releaseCleanup(); server.closeAllConnections();
+    return new Promise<void>(resolve => { server.close(() => resolve()); });
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const port = address.port;
+  const headers = {host:'127.0.0.1:43871', origin, authorization:'Bearer ' + code};
+  function send(path: string, method='GET', permit?: string, data?: Buffer) {
+    return new Promise<{status:number;body:string}>((resolve,reject) => {
+      const req = request({host:'127.0.0.1',port,path,method,headers:{
+        ...headers, ...(permit ? {'x-omi-workstation-permit':permit} : {}),
+        ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+      }},res => {
+        let body=''; res.setEncoding('utf8'); res.on('data',chunk => {body+=chunk;});
+        res.on('end',() => resolve({status:res.statusCode ?? 0,body}));
+        res.on('error',reject);
+      });
+      req.on('error',reject); req.end(data);
+    });
+  }
+  async function waitReport(predicate: (value: {busy:boolean;cancellationPending:boolean;queueWaiting:number}) => boolean) {
+    for(let i=0;i<200;i++) {
+      const result = await send('/resources');
+      assert.equal(result.status,200);
+      const value = JSON.parse(result.body);
+      if(predicate(value)) return value;
+      await delay(10);
+    }
+    assert.fail('workstation state not observed');
+  }
+  const input = Buffer.from('{}');
+  const disconnected = request({host:'127.0.0.1',port,path:'/render/pdf',method:'POST',
+    headers:{...headers,'content-type':'application/json','content-length':input.length}});
+  disconnected.on('error',() => {});
+  disconnected.end(input);
+  await running;
+  disconnected.destroy();
+  await waitReport(v => v.busy && v.cancellationPending);
+  const next = send('/queue/reserve','POST');
+  // Ensure the pending promise is observed if the test fails before it resolves.
+  void next.catch(() => {});
+  await waitReport(v => v.queueWaiting === 1);
+  assert.equal((await send('/render/pdf','POST',undefined,input)).status,429);
+  releaseStage(); await cleaning;
+  await waitReport(v => v.busy && v.cancellationPending && v.queueWaiting === 1);
+  assert.equal(laterStage,0);
+  assert.equal(calls,1);
+  releaseCleanup();
+  const reserved = await next;
+  assert.equal(reserved.status,200);
+  const permit = JSON.parse(reserved.body).permit as string;
+  assert.equal((await send('/render/pdf','POST',permit,input)).status,200);
+  assert.equal(calls,2);
+  await waitReport(v => !v.busy && !v.cancellationPending);
+});
+
+
+test('uncertain cleanup revokes waiting reservations and blocks all future local jobs', {timeout:15_000}, async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let entered!: () => void, release!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  let retainedRoot: string | undefined;
+  let retainedFile: string | undefined;
+  const server = createWorkstationProcessor(origin, code, async () => collectWorkstationCapabilities(fixture),
+    {reserveBytes:reserve, availableBytes: () => reserve * 2}, async () => {
+      calls++;
+      const stage = await createPublicationStageDirectory('omi-test-uncertain-');
+      retainedRoot = dirname(stage);
+      retainedFile = join(stage,'retained');
+      await writeFile(retainedFile,'synthetic fixture');
+      entered(); await held;
+      try { await verifyWorkstationCleanup(async () => { throw new Error('test cleanup failure'); }); }
+      catch { /* Optional evidence must not hide an uncertain cleanup. */ }
+      return {type:'application/json',body:Buffer.from('{}')};
+    });
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(async () => {
+    release(); server.closeAllConnections();
+    await new Promise<void>(resolve => { server.close(() => resolve()); });
+    if (retainedRoot) await rm(retainedRoot,{recursive:true,force:true});
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const port = address.port;
+  const headers = {host:'127.0.0.1:43871', origin, authorization:'Bearer ' + code};
+  function send(path:string, method='GET', permit?:string, data?:Buffer) {
+    return new Promise<{status:number;body:string;diagnostic:string|undefined}>((resolve,reject) => {
+      const req = request({host:'127.0.0.1',port,path,method,headers:{
+        ...headers, ...(permit ? {'x-omi-workstation-permit':permit} : {}),
+        ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+      }},res => {
+        let body=''; res.setEncoding('utf8'); res.on('data',chunk => {body+=chunk;});
+        res.on('end',() => resolve({status:res.statusCode ?? 0,body,
+          diagnostic:typeof res.headers['x-omi-workstation-status'] === 'string' ? res.headers['x-omi-workstation-status'] : undefined}));
+        res.on('error',reject);
+      });
+      req.on('error',reject); req.end(data);
+    });
+  }
+  async function waitReport(predicate: (value:{busy:boolean;recoveryRequired:boolean;queueWaiting:number;queueReserved:boolean}) => boolean) {
+    for(let i=0;i<200;i++) {
+      const response=await send('/resources');
+      assert.equal(response.status,200);
+      const value=JSON.parse(response.body);
+      if(predicate(value)) return value;
+      await delay(10);
+    }
+    assert.fail('workstation recovery state not observed');
+  }
+  const input=Buffer.from('{}');
+  const active=send('/render/pdf','POST',undefined,input);
+  void active.catch(() => {});
+  await running;
+  const queued=send('/queue/reserve','POST');
+  void queued.catch(() => {});
+  await waitReport(v => v.busy && !v.recoveryRequired && v.queueWaiting===1);
+  release();
+  for(const response of [await active,await queued]) {
+    assert.equal(response.status,503);
+    assert.equal(response.diagnostic,'cleanup-unverified');
+    assert.equal(JSON.parse(response.body).error.code,'WORKSTATION_CLEANUP_UNVERIFIED');
+  }
+  await waitReport(v => !v.busy && v.recoveryRequired && !v.queueReserved && v.queueWaiting===0);
+  for(const response of [
+    await send('/queue/reserve','POST'),
+    await send('/render/pdf','POST',undefined,input),
+    await send('/render/pdf','POST','b'.repeat(64),input),
+    await send('/capabilities'),
+  ]) {
+    assert.equal(response.status,503);
+    assert.equal(response.diagnostic,'cleanup-unverified');
+  }
+  // Release and handshake cannot reset the safety latch.
+  assert.equal((await send('/queue/release','POST','b'.repeat(64))).status,204);
+  assert.equal((await send('/capability')).status,200);
+  assert.equal((await send('/queue/reserve','POST')).status,503);
+  assert.equal(calls,1);
+  assert.equal(await readFile(retainedFile!,'utf8'),'synthetic fixture');
+});
+
+
+test('admitted HTTP attempts remove their workspaces before granting the next permit', {timeout:15_000}, async t => {
+  const origin='https://studio.example.test', code='a'.repeat(64), reserve=256*1024*1024;
+  let entered!:()=>void, release!:()=>void;
+  const running=new Promise<void>(resolve=>{entered=resolve;});
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const roots:string[]=[];
+  const server=createWorkstationProcessor(origin,code,async()=>collectWorkstationCapabilities(fixture),
+    {reserveBytes:reserve,availableBytes:()=>reserve*2},async()=>{
+      const stage=await createPublicationStageDirectory('omi-test-http-');
+      roots.push(dirname(stage));
+      await writeFile(join(stage,'fixture'),'synthetic');
+      if(roots.length===1){entered();await held;}
+      return {type:'application/json',body:Buffer.from('{}')};
+    });
+  await new Promise<void>(resolve=>{server.listen(0,'127.0.0.1',resolve);});
+  t.after(async()=>{
+    release();server.closeAllConnections();
+    await new Promise<void>(resolve=>{server.close(()=>resolve());});
+    for(const root of roots) await rm(root,{recursive:true,force:true});
+  });
+  const address=server.address();
+  assert.ok(address&&typeof address==='object');
+  const port=address.port;
+  function send(path:string,method='GET',permit?:string,data?:Buffer){
+    return new Promise<{status:number;body:string}>((resolve,reject)=>{
+      const req=request({host:'127.0.0.1',port,path,method,headers:{
+        host:'127.0.0.1:43871',origin,authorization:'Bearer '+code,
+        ...(permit?{'x-omi-workstation-permit':permit}:{}),
+        ...(data?{'content-type':'application/json','content-length':data.length}:{}),
+      }},res=>{
+        let body='';res.setEncoding('utf8');res.on('data',chunk=>{body+=chunk;});
+        res.on('end',()=>resolve({status:res.statusCode??0,body}));
+        res.on('error',reject);
+      });
+      req.on('error',reject);req.end(data);
+    });
+  }
+  const input=Buffer.from('{}');
+  const active=send('/render/pdf','POST',undefined,input);
+  void active.catch(()=>{});
+  await running;
+  const pending=send('/queue/reserve','POST');
+  void pending.catch(()=>{});
+  let waiting=false;
+  for(let i=0;i<200;i++){
+    const response=await send('/resources');
+    if(JSON.parse(response.body).queueWaiting===1){waiting=true;break;}
+    await delay(10);
+  }
+  assert.equal(waiting,true);
+  assert.ok((await stat(roots[0]!)).isDirectory());
+  release();
+  assert.equal((await active).status,200);
+  const grant=await pending;
+  assert.equal(grant.status,200);
+  await assert.rejects(stat(roots[0]!),{code:'ENOENT'});
+  assert.equal((await send('/render/pdf','POST',JSON.parse(grant.body).permit,input)).status,200);
+  assert.equal(roots.length,2);
+  assert.notEqual(roots[0],roots[1]);
+  await assert.rejects(stat(roots[1]!),{code:'ENOENT'});
 });

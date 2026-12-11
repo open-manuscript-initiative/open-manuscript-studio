@@ -1,5 +1,5 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { createPublicationStageDirectory, removePublicationStageDirectory } from '../security/workstationWorkspace.js';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
@@ -29,7 +29,7 @@ export function decodeIssuePdfSlice(input: Buffer): { firstPage: number; lastPag
 /** Called only inside the sandbox worker. Physical pages are copied, never reflowed. */
 export async function executeIssuePdfSlice(input: Buffer): Promise<Buffer> {
   const { firstPage, lastPage, pdf } = decodeIssuePdfSlice(input);
-  const directory = await mkdtemp(join(tmpdir(), 'omi-issue-slice-'));
+  const directory = await createPublicationStageDirectory('omi-issue-slice-');
   const source = join(directory, 'issue.pdf');
   const output = join(directory, 'article.pdf');
   try {
@@ -52,7 +52,7 @@ export async function executeIssuePdfSlice(input: Buffer): Promise<Buffer> {
     if (bytes.length > MAX_ISSUE_PDF_BYTES || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid extracted PDF.');
     return bytes;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await removePublicationStageDirectory(directory);
   }
 }
 
@@ -71,7 +71,7 @@ export function parseIssuePageText(text: string, expectedPages: number): string[
 /** Extract page evidence only inside the isolated worker; never infer page numbers from text. */
 export async function executeIssuePdfPageText(pdf: Buffer): Promise<Buffer> {
   if (pdf.length < 5 || pdf.length > MAX_ISSUE_PDF_BYTES || pdf.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid issue PDF.');
-  const directory = await mkdtemp(join(tmpdir(), 'omi-issue-pages-'));
+  const directory = await createPublicationStageDirectory('omi-issue-pages-');
   const source = join(directory, 'issue.pdf');
   const output = join(directory, 'pages.txt');
   try {
@@ -91,6 +91,6 @@ export async function executeIssuePdfPageText(pdf: Buffer): Promise<Buffer> {
     if (json.length > MAX_ISSUE_PAGE_TEXT_BYTES) throw new Error('PDF page evidence exceeds limit.');
     return json;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await removePublicationStageDirectory(directory);
   }
 }

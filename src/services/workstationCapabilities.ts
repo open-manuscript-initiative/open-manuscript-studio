@@ -46,6 +46,10 @@ export interface WorkstationResourceReport {
   busy: boolean;
   cpuBusyPercent?: number;
   priority?: 'lowered' | 'unavailable';
+  queueWaiting?: number;
+  queueReserved?: boolean;
+  cancellationPending?: boolean;
+  recoveryRequired?: boolean;
   lastAttempt: null | {
     kind: 'document' | 'dependency-check';
     elapsedMs: number;
@@ -75,6 +79,16 @@ export function parseWorkstationResources(value: unknown): WorkstationResourceRe
       (value.priority !== undefined && value.priority !== 'lowered' && value.priority !== 'unavailable')) {
     throw new Error('Invalid workstation scheduling report.');
   }
+  if ((value.queueWaiting !== undefined || value.queueReserved !== undefined) &&
+      (!boundedInteger(value.queueWaiting, 0, 8) || typeof value.queueReserved !== 'boolean')) {
+    throw new Error('Invalid workstation queue report.');
+  }
+  if (value.cancellationPending !== undefined && (typeof value.cancellationPending !== 'boolean' || (value.cancellationPending && !value.busy))) {
+    throw new Error('Invalid workstation cancellation report.');
+  }
+  if (value.recoveryRequired !== undefined && typeof value.recoveryRequired !== 'boolean') {
+    throw new Error('Invalid workstation recovery report.');
+  }
   let lastAttempt: WorkstationResourceReport['lastAttempt'] = null;
   if (value.lastAttempt !== null) {
     const attempt = value.lastAttempt;
@@ -89,5 +103,9 @@ export function parseWorkstationResources(value: unknown): WorkstationResourceRe
     availableMiB: value.availableMiB, logicalParallelism: value.logicalParallelism,
     nodeRssMiB: value.nodeRssMiB, busy: value.busy, lastAttempt,
     ...(value.cpuBusyPercent !== undefined ? { cpuBusyPercent: value.cpuBusyPercent } : {}),
-    ...(value.priority !== undefined ? { priority: value.priority } : {}) };
+    ...(value.priority !== undefined ? { priority: value.priority } : {}),
+    ...(typeof value.cancellationPending === 'boolean' ? { cancellationPending: value.cancellationPending } : {}),
+    ...(typeof value.recoveryRequired === 'boolean' ? { recoveryRequired: value.recoveryRequired } : {}),
+    ...(value.queueWaiting !== undefined && typeof value.queueReserved === 'boolean'
+      ? { queueWaiting: value.queueWaiting as number, queueReserved: value.queueReserved } : {}) };
 }

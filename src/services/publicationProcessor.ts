@@ -3,7 +3,10 @@ import { getStudioApiBaseUrl } from './studioServer';
 import { readValidationResponse } from './validationResponse';
 import { parseWorkstationCapabilities, type WorkstationCapabilities, parseWorkstationResources, type WorkstationResourceReport } from './workstationCapabilities';
 
+import { localWorkstationQueue, localOperation, localQueueBody, holdLocalResponse } from './localWorkstationQueue';
+
 const endpoint = 'http://127.0.0.1:43871';
+const destinationChanged = () => new Error('PDF processing destination changed. Prepare the PDF again with the selected processor.');
 
 export class WorkstationLowMemoryError extends Error {
   constructor() {
@@ -19,18 +22,29 @@ export class WorkstationCpuPressureError extends Error {
   }
 }
 
+export class WorkstationCleanupUnverifiedError extends Error {
+  constructor() {
+    super('Local cleanup could not be verified. Stop the local processor and verify recovery before restarting. No server fallback.');
+    this.name = 'WorkstationCleanupUnverifiedError';
+  }
+}
+
 // Only interpret the fixed status on a response from the paired local
 // workstation. Do not parse arbitrary diagnostics or change destinations.
 function requireLocalResources(response: Response) {
   if (response.status !== 503) return;
   const status = response.headers.get('X-OMI-Workstation-Status');
+  if (status === 'cleanup-unverified') {
+    void response.body?.cancel().catch(() => {});
+    throw new WorkstationCleanupUnverifiedError();
+  }
   if (status === 'low-memory' || status === 'cpu-pressure') {
     void response.body?.cancel().catch(() => {});
     throw status === 'low-memory' ? new WorkstationLowMemoryError() : new WorkstationCpuPressureError();
   }
 }
 const remoteKey = 'omi.publication.processor.server';
-type Processor = { kind: 'workstation'; code: string } | { kind: 'server' };
+type Processor = { kind: 'workstation'; code: string; queueSupported: boolean } | { kind: 'server' };
 let workstation: Processor | undefined;
 let selectionEpoch = 0;
 const listeners = new Set<() => void>();
@@ -68,9 +82,40 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
   });
   if (!response.ok || await response.text() !== 'omi-workstation-pdf/1') throw new Error('Connection failed');
   signal.throwIfAborted();
-  selectProcessor({ kind: 'workstation', code });
+  selectProcessor({ kind: 'workstation', code, queueSupported: response.headers.get('X-OMI-Workstation-Queue') === '1' });
 }
 export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
+
+// Body-free negotiation with the exact paired loopback worker. Older workers
+// advertise no support and retain immediate/per-tab scheduling.
+async function reserveWorkstation(code: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(endpoint + '/queue/reserve', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + code, Accept: 'application/json' },
+    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
+  });
+  requireLocalResources(response);
+  const result = await readValidationResponse(response, 1024, signal);
+  if (!result || typeof result !== 'object' ||
+      (result as { protocol?: unknown }).protocol !== 'omi-workstation-admission/1') {
+    throw new Error('Invalid local admission permit.');
+  }
+  const permit = (result as { permit?: unknown }).permit;
+  if (typeof permit !== 'string' || !/^[a-f0-9]{64}$/.test(permit)) {
+    throw new Error('Invalid local admission permit.');
+  }
+  return permit;
+}
+
+async function releaseWorkstationPermit(code: string, permit: string): Promise<void> {
+  try {
+    const response = await fetch(endpoint + '/queue/release', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + code, 'X-OMI-Workstation-Permit': permit },
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+      signal: AbortSignal.timeout(2000),
+    });
+    await response.body?.cancel().catch(() => {});
+  } catch { /* The unconsumed grant expires on the workstation. */ }
+}
 
 /** A stopped/replaced local process must not retain an obsolete in-memory code
  * or a captured PDF processing lease. Do not select or authorize the server. */
@@ -78,6 +123,7 @@ export function invalidatePairedWorkstation() {
   if (workstation?.kind === 'workstation') {
     workstation = undefined;
     selectionEpoch++;
+    localWorkstationQueue.cancelWaiting(destinationChanged());
   }
 }
 
@@ -121,11 +167,13 @@ export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
 export function clearPublicationProcessorSelection() {
   selectionEpoch++;
   workstation = undefined;
+  localWorkstationQueue.cancelWaiting(destinationChanged());
   globalThis.sessionStorage?.removeItem(remoteKey);
 }
 function selectProcessor(processor: Processor) {
   selectionEpoch++;
   workstation = processor.kind === 'workstation' ? processor : undefined;
+  localWorkstationQueue.cancelWaiting(destinationChanged());
   if (processor.kind === 'server') sessionStorage.setItem(remoteKey, getStudioApiBaseUrl());
   else sessionStorage.removeItem(remoteKey);
   [...waiting].forEach(finish => finish(processor));
@@ -160,7 +208,7 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
     const current = selectedProcessor(api);
     if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || !current || current.kind !== processor.kind ||
         (processor.kind === 'workstation' && (current.kind !== 'workstation' || current.code !== processor.code))) {
-      throw new Error('PDF processing destination changed. Prepare the PDF again with the selected processor.');
+      throw destinationChanged();
     }
   }
   assertCurrent();
@@ -171,20 +219,54 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
       jobSignal?.throwIfAborted();
       assertCurrent();
       const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
-      let response: Response;
       if (processor.kind === 'workstation') {
-        headers.set('Authorization', 'Bearer ' + processor.code);
-        response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
-          referrerPolicy: 'no-referrer', cache: 'no-store', headers, body, signal: jobSignal });
-      } else {
-        if (isTauri()) {
-          headers.set('X-OMI-Native-Client', '1');
-          const token = globalThis.localStorage?.getItem('omi_native_session_token');
-          if (token) headers.set('Authorization', 'Bearer ' + token);
+        const captured = localQueueBody(body);
+        const release = await localWorkstationQueue.acquire(localOperation(path), captured.bytes, jobSignal);
+        let response: Response | undefined;
+        let permit: string | undefined;
+        try {
+          // A queued job is bound to the exact original selection epoch,
+          // including a re-pair to the same code. Never upload after a change.
+          jobSignal?.throwIfAborted();
+          assertCurrent();
+          headers.set('Authorization', 'Bearer ' + processor.code);
+          if (processor.queueSupported && localWorkstationQueue.getSnapshot().enabled) {
+            const wait = localWorkstationQueue.beginAdmission();
+            try {
+              const signal = AbortSignal.any([wait.signal, AbortSignal.timeout(95_000), ...(jobSignal ? [jobSignal] : [])]);
+              permit = await reserveWorkstation(processor.code, signal);
+              signal.throwIfAborted();
+              assertCurrent();
+              headers.set('X-OMI-Workstation-Permit', permit);
+            } finally { wait.finish(); }
+          }
+          jobSignal?.throwIfAborted();
+          assertCurrent();
+          const ownSignal = localWorkstationQueue.beginTransfer();
+          const transferSignal = jobSignal ? AbortSignal.any([ownSignal, jobSignal]) : ownSignal;
+          transferSignal.throwIfAborted();
+          response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
+            referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: transferSignal });
+          transferSignal.throwIfAborted();
+          assertCurrent();
+          requireLocalResources(response);
+          return holdLocalResponse(response, release, transferSignal);
+        } catch (error) {
+          void response?.body?.cancel().catch(() => {});
+          release();
+          throw error;
+        } finally {
+          if (permit) void releaseWorkstationPermit(processor.code, permit);
         }
-        response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
-          cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
       }
+      // Shared-server requests are unchanged and never join the local queue.
+      if (isTauri()) {
+        headers.set('X-OMI-Native-Client', '1');
+        const token = globalThis.localStorage?.getItem('omi_native_session_token');
+        if (token) headers.set('Authorization', 'Bearer ' + token);
+      }
+      const response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
+        cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
       try {
         jobSignal?.throwIfAborted();
         assertCurrent();
@@ -192,7 +274,6 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
         void response.body?.cancel().catch(() => {});
         throw error;
       }
-      if (processor.kind === 'workstation') requireLocalResources(response);
       return response;
     },
   });

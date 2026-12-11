@@ -1,6 +1,6 @@
+import { createPublicationStageDirectory, removePublicationStageDirectory } from '../security/workstationWorkspace.js';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile, stat, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, stat, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
@@ -14,7 +14,7 @@ interface LocalEpubCheckTools { java: string; jar: string }
 export async function executeEpubCheck(bytes: Buffer, local?: LocalEpubCheckTools): Promise<Buffer> {
   if (bytes.length < 4 || bytes.length > MAX_EPUB_CHECK_BYTES || bytes.readUInt32LE(0) !== 0x04034b50)
     throw new Error('Invalid EPUB envelope.');
-  const directory = await mkdtemp(join(tmpdir(), 'omi-epubcheck-'));
+  const directory = await createPublicationStageDirectory('omi-epubcheck-');
   try {
     const input = join(directory, 'input.epub'), report = join(directory, 'report.json');
     await writeFile(input, bytes, { flag: 'wx', mode: 0o600 });
@@ -27,7 +27,7 @@ export async function executeEpubCheck(bytes: Buffer, local?: LocalEpubCheckTool
     const info = await stat(report);
     if (!info.isFile() || info.size < 1 || info.size > 4 * 1024 * 1024) throw new Error('Invalid EPUBCheck report.');
     return parseEpubCheckReport(JSON.parse(await readFile(report, 'utf8')), bytes, result.exitCode);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removePublicationStageDirectory(directory); }
 }
 
 export const WORKSTATION_EPUBCHECK_VERSION = '5.3.0';

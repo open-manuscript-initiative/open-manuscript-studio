@@ -267,7 +267,10 @@ export async function requestPressPackage(html: string, settings: PrintProductio
   const response = await processor.post('/render/press', 'application/json', 'application/json',
     JSON.stringify({ html, settings, ...(sourceGamutPage === 1 ? {} : { sourceGamutPage }), ...(retainGamutSource ? { retainGamutSource: true } : {}) }), signal);
   if (!response.ok) {
-    if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('PRESS_SESSION_REQUIRED');
+    }
     if (response.status === 503) {
       const failure = await response.json().catch(() => null) as { error?: { code?: string } } | null;
       const code = failure?.error?.code;
@@ -279,6 +282,7 @@ export async function requestPressPackage(html: string, settings: PrintProductio
       ].includes(code)) throw new Error(code);
       throw new Error('PRESS_WORKER_UNAVAILABLE');
     }
+    await response.body?.cancel().catch(() => {});
     throw new Error(`PRESS_HTTP_${response.status}`);
   }
   // 64 MiB final PDF + optional 16 MiB source PDF, both base64-encoded,

@@ -158,3 +158,149 @@ test('LCC-08i: local package selection changes invalidate previous local and sha
   expect(localPosts).toBe(0);
   expect(remotePosts()).toBe(0);
 });
+
+
+test('LCC-08v: paused local queue preserves destination, priority and cancellation before transmission', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const localJobs: string[] = [];
+  await page.route(endpoint + '/**', route => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204, headers});
+    expect(req.headers().authorization).toBe('Bearer ' + code);
+    const path = new URL(req.url()).pathname;
+    if (path === '/capability') return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+    localJobs.push(path);
+    return route.fulfill({headers, body:'test result'});
+  });
+  const result = await page.evaluate(async code => {
+    const {connectWorkstation, capturePublicationProcessor, selectServerProcessor} = await import('/src/services/publicationProcessor.ts');
+    const {localWorkstationQueue: queue} = await import('/src/services/localWorkstationQueue.ts');
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    queue.setEnabled(true);
+    queue.setPaused(true);
+    const first = await capturePublicationProcessor();
+    const stale = first.post('/render/pdf', 'application/json', 'application/pdf', '{}')
+      .then(() => false, error => error instanceof Error && error.message.includes('destination changed'));
+    const queuedBeforeSwitch = queue.getSnapshot().waiting.length;
+    selectServerProcessor();
+    const staleRejected = await stale;
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    const local = await capturePublicationProcessor();
+    const run = async (path: string) => {
+      const response = await local.post(path, 'application/json', 'application/json', '{}');
+      return response.text();
+    };
+    const normal = run('/validate/jats');
+    const high = run('/render/pdf');
+    const cancelled = run('/slice/pdf?private=not-transmitted')
+      .then(() => false, error => error instanceof DOMException && error.name === 'AbortError');
+    const jobs = queue.getSnapshot().waiting;
+    queue.setPriority(jobs[1]!.id, 'high');
+    queue.cancel(jobs[2]!.id);
+    const cancelledBeforeSend = await cancelled;
+    const queuedBeforeResume = queue.getSnapshot().waiting.length;
+    queue.setPaused(false);
+    const delivered = await Promise.all([normal, high]);
+    queue.setEnabled(false);
+    return {queuedBeforeSwitch, staleRejected, cancelledBeforeSend, queuedBeforeResume, delivered,
+      remaining:queue.getSnapshot().waiting.length};
+  }, code);
+  expect(result).toEqual({queuedBeforeSwitch:1, staleRejected:true, cancelledBeforeSend:true,
+    queuedBeforeResume:2, delivered:['test result','test result'], remaining:0});
+  expect(localJobs).toEqual(['/render/pdf','/validate/jats']);
+  expect(remotePosts()).toBe(0);
+});
+
+
+test('LCC-08w: compatible local worker receives no document until a one-use permit arrives', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const permit = 'c'.repeat(64);
+  const cors = {...headers,
+    'Access-Control-Allow-Headers':'authorization,content-type,x-omi-workstation-permit',
+    'Access-Control-Expose-Headers':'X-OMI-Workstation-Queue'};
+  let reserveCount = 0, documentCount = 0;
+  let grant!: () => void;
+  const gate = new Promise<void>(resolve => { grant = resolve; });
+  await page.route(endpoint + '/**', async route => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204, headers:cors});
+    expect(req.headers().authorization).toBe('Bearer ' + code);
+    const path = new URL(req.url()).pathname;
+    if (path === '/capability') return route.fulfill({headers:{...cors,'X-OMI-Workstation-Queue':'1'},body:'omi-workstation-pdf/1'});
+    if (path === '/queue/reserve') {
+      reserveCount++;
+      expect(req.postData()).toBeNull();
+      await gate;
+      return route.fulfill({headers:cors,json:{protocol:'omi-workstation-admission/1',permit}});
+    }
+    if (path === '/queue/release') {
+      expect(req.headers()['x-omi-workstation-permit']).toBe(permit);
+      expect(req.postData()).toBeNull();
+      return route.fulfill({headers:cors,status:204});
+    }
+    expect(path).toBe('/render/pdf');
+    expect(req.headers()['x-omi-workstation-permit']).toBe(permit);
+    expect(req.postData()).toBe('{"html":"private specimen"}');
+    documentCount++;
+    return route.fulfill({headers:cors,body:'test result'});
+  });
+  const result = page.evaluate(async code => {
+    const {connectWorkstation,capturePublicationProcessor} = await import('/src/services/publicationProcessor.ts');
+    const {localWorkstationQueue:queue} = await import('/src/services/localWorkstationQueue.ts');
+    await connectWorkstation(code,AbortSignal.timeout(10000));
+    queue.setEnabled(true);
+    const local = await capturePublicationProcessor();
+    const response = await local.post('/render/pdf','application/json','application/pdf','{"html":"private specimen"}',AbortSignal.timeout(15000));
+    const body = await response.text();
+    queue.setEnabled(false);
+    return body;
+  },code);
+  try {
+    await expect.poll(() => reserveCount).toBe(1);
+    expect(documentCount).toBe(0);
+  } finally { grant(); }
+  expect(await result).toBe('test result');
+  expect(documentCount).toBe(1);
+  expect(remotePosts()).toBe(0);
+});
+
+
+test('LCC-08y: recovery-required admission rejection never transmits a document or falls back', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const cors = {...headers,
+    'Access-Control-Allow-Headers':'authorization,content-type,x-omi-workstation-permit',
+    'Access-Control-Expose-Headers':'X-OMI-Workstation-Queue,X-OMI-Workstation-Status'};
+  let reserves=0, documents=0;
+  await page.route(endpoint + '/**', async route => {
+    const req=route.request();
+    if(req.method()==='OPTIONS') return route.fulfill({status:204,headers:cors});
+    expect(req.headers().authorization).toBe('Bearer ' + code);
+    const path=new URL(req.url()).pathname;
+    if(path==='/capability') return route.fulfill({headers:{...cors,'X-OMI-Workstation-Queue':'1'},body:'omi-workstation-pdf/1'});
+    if(path==='/queue/reserve'){
+      reserves++;
+      expect(req.postData()).toBeNull();
+      return route.fulfill({status:503,headers:{...cors,'X-OMI-Workstation-Status':'cleanup-unverified'},
+        json:{error:{code:'WORKSTATION_CLEANUP_UNVERIFIED'}}});
+    }
+    documents++;
+    return route.fulfill({status:500,headers:cors,body:'unexpected request'});
+  });
+  const result=await page.evaluate(async code=>{
+    const {connectWorkstation,capturePublicationProcessor,WorkstationCleanupUnverifiedError}=await import('/src/services/publicationProcessor.ts');
+    const {localWorkstationQueue:queue}=await import('/src/services/localWorkstationQueue.ts');
+    await connectWorkstation(code,AbortSignal.timeout(10000));
+    queue.setEnabled(true);
+    const local=await capturePublicationProcessor();
+    try {
+      await local.post('/render/pdf','application/json','application/pdf','{"html":"private specimen"}',AbortSignal.timeout(15000));
+      return false;
+    } catch(error) {
+      return error instanceof WorkstationCleanupUnverifiedError;
+    } finally {queue.setEnabled(false);}
+  },code);
+  expect(result).toBe(true);
+  expect(reserves).toBe(1);
+  expect(documents).toBe(0);
+  expect(remotePosts()).toBe(0);
+});

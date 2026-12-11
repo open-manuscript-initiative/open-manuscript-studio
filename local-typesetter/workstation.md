@@ -267,3 +267,197 @@ unrelated hosted-runner contention. Deterministic policy tests cover
 sustained and transient CPU pressure, memory rechecks and explicit local
 recovery. Artifact tests still require memory admission and distinguish
 resource rejection from source validation.
+
+
+## Opt-in local queue and user priorities (LCC-08v)
+
+The publication export panel and PDF processing dialog offer **Local
+processing queue**. Enable it explicitly in the current Studio tab.
+Disabled by default, it keeps the original immediate-or-busy behavior.
+The queue can pause new starts, resume, elevate an individual waiting
+operation, cancel one waiting request or cancel all waiting requests.
+High-priority waiting operations run first, FIFO within each priority.
+Pausing or changing priority does not interrupt an active operation.
+
+The queue accepts at most four waiting operations, at most 128 MiB of
+estimated request bytes in total and at most 90 seconds of waiting per
+operation (an existing caller deadline may expire earlier). Strings are
+budgeted conservatively; mutable buffer inputs are copied within the
+bound. Unbounded streaming or opaque inputs are not queued. The
+scheduler itself stores only fixed operation categories, local sequence
+numbers, priorities and byte counts, never request bodies, credentials
+or file names. Waiting callers retain their already prepared input in
+the tab's memory. Nothing is transmitted until admission.
+
+Each local transfer retains its slot through response stream completion,
+cancellation, or a 120-second response-delivery timeout starting at
+response headers. The underlying workstation still independently
+enforces one job at a time, memory admission, CPU pressure checks and
+operation deadlines. A transport release is not proof that external
+tools have stopped. Cancellation of a waiting operation prevents its
+transmission; cancelling waiting operations does not terminate an
+already running processor or its external tools.
+
+A changed processor selection or package generation cancels waiting
+requests and invalidates their captured leases. Requests are checked
+again immediately before transmission. No request is retried or
+transferred to the server automatically. Shared-server operations do
+not use this queue. A second tab, another client or a previously
+aborted transport may still occupy the workstation; a busy or
+resource-pressure rejection is not automatically queued/replayed.
+The queue is not persisted and is not shared across tabs or devices.
+No background polling, disk spooling or remote scheduler is added.
+
+Regression coverage includes queue limits, priority and pause ordering,
+cancellation, stale destination, immutable request capture, stream
+completion/abandonment and browser transport no-upload boundaries.
+
+
+## Workstation-wide admission reservations (LCC-08w)
+
+A compatible paired processor advertises the optional queue protocol in
+the existing v1 handshake. When the user enables the local waiting queue,
+the tab's next transfer first sends an authenticated, body-free reservation
+request to the same loopback processor. No document, filename, operation
+path, or remote destination is included in this request. The processor
+coordinates paired clients across tabs and Studio instances sharing its
+origin and session. It retains at most eight waiting reservation requests,
+in FIFO order, for up to 90 seconds each. Per-tab high/normal priority
+remains local; it does not let a tab jump ahead of another client's
+already submitted reservation.
+
+A free slot grants a random, single-use permit for ten seconds. Only the
+paired caller bearing that permit may take the reserved slot. Direct
+legacy requests and dependency checks cannot bypass pending reservations.
+The publication POST retains the existing route, media type, size,
+memory/CPU and job deadline checks. The processor consumes the permit
+before starting the admitted operation; replayed and expired permits
+are rejected. An unused permit may be explicitly released and expires
+even if a tab or network connection disappears. Pending disconnected
+requests are removed. A failed operation is not replayed.
+
+The tab retains its existing four-item/128 MiB/90-second local wait
+bounds; waiting for the shared permit is a separate bounded phase.
+Existing caller deadlines can expire earlier. Cancel one/all waiting
+jobs, cancel a permit wait, disable the queue, or change the destination
+to abort the unadmitted request. Once the document has been submitted,
+queue cancellation does not kill a running tool. Pause applies to new
+tab dispatches, not a reservation already submitted to the workstation.
+The resource report optionally includes only aggregate waiting count
+and whether an unused permit exists, not tokens or identities.
+
+Older processors without the advertised extension use the existing
+per-tab scheduling. Shared-server operations do not use either local
+queue. No persistent spool, background polling, automatic fallback or
+new remote compute authority is introduced. This is not a distributed
+queue across separate workstations or unrelated Studio origins.
+
+The previous press-proof regression is fixed by cancelling rejected
+response bodies so that the local tab slot is released on error, not
+held until delivery timeout. CI includes the existing proof transport
+regressions, workstation reservation protocol tests and the browser
+negotiation test.
+
+
+## Active local operation cancellation (LCC-08x)
+
+The local queue controls now expose **Cancel active operation** separately
+from **Cancel waiting jobs** and **Cancel permit wait**. It aborts only the
+current tab's document HTTP request or response stream. This does not change
+the selected destination, cancel another client's job, or authorize a
+server-side retry. The per-tab transfer may be released as soon as its
+transport ends; the workstation's single-job admission remains authoritative.
+
+On a compatible workstation, premature response close requests cooperative
+cancellation scoped to that admitted attempt. The worker prevents subsequent
+PDF subprocess stages, subsequent dependency probes, and entry into the JATS
+validation stage after cancellation is observed. An already-running tool
+is allowed to drain within its existing completion/timeout policy. Its
+enclosing asynchronous cleanup must settle before the workstation grants
+the next reservation. A cancelled attempt does not deliver a successful
+publication result. The authenticated resource snapshot reports
+`cancellationPending` while the slot is still occupied by a cancelled
+attempt. There is no global cancellation by PID or document name.
+
+A synchronous WASM/JavaScript operation may not observe cancellation until
+it yields to the event loop. This is not a new process-tree kill mechanism:
+the existing subprocess timeout behavior and its platform-specific limits
+are unchanged. In particular, detached descendants or a timed-out tool
+whose cleanup is unverified cannot be certified stopped by this feature.
+An older workstation may continue processing after the client disconnects.
+No automatic retry, remote fallback, persistent cancellation history or
+new shared-server cancellation policy is introduced.
+
+Regression tests exercise a real subprocess draining to completion, the
+prevention of subsequent stages, retained HTTP admission through asynchronous
+cleanup, and isolated tab-transfer cancellation with a subsequent job.
+
+
+## Cleanup verification and recovery gate (LCC-08y)
+
+The local processor now latches a recovery-required state if an external
+tool times out, a child reports a post-spawn error, or removal of a
+temporary publication directory fails. The latch is independent of the
+outer stage's error translation: swallowing an optional proof or probe
+error cannot convert uncertain cleanup into success. It stops subsequent
+tool stages, revokes outstanding admission grants, rejects pending
+reservation requests and refuses new local jobs and dependency probes.
+The running attempt still awaits its existing cleanup path. Pairing and
+read-only resource diagnostics remain available, including the fixed
+`recoveryRequired` flag. Clients receive HTTP 503 with
+`WORKSTATION_CLEANUP_UNVERIFIED`; no remote retry is authorized.
+
+An ordinary cooperative cancellation with successful stage completion
+and cleanup does not set this latch. The latch belongs to the current
+worker lifetime and cannot be reset via HTTP. Restarting is not proof
+that abandoned children or files were cleaned up: an operator must
+verify that all relevant tools have stopped and that temporary files
+can safely be removed before restarting. No guessed PID termination,
+automatic restart, persistent spool, or blanket temporary-directory
+deletion is performed. Shared server invocations do not acquire this
+local recovery latch.
+
+The native desktop adapter also waits for confirmed quiescence of its
+owned Windows Job Object or its Unix process group before treating
+shutdown as complete. A failed native stop retains the owned handle and
+signed-store lease for retry; losing a handle without confirmed cleanup
+blocks subsequent starts in that Studio session. Unix process-group
+verification is not proof of containment of detached/reparented children.
+Per-job kernel containment and physical multi-platform termination
+acceptance remain separate release gates.
+
+
+## Per-attempt execution workspace (LCC-08z)
+
+Each admitted local publication operation or dependency check receives a
+new private temporary directory with its own `tmp` and `cache` children.
+PDF rendering, press conversion/proofs, PDF import/page operations and
+EPUB validation create their stage directories inside this workspace.
+The same in-memory admission/cancellation scope owns the workspace.
+The root is removed before successful response delivery or the next
+admission; normal cancellation follows the same awaited cleanup path.
+
+Child tools inherit the existing environment allowlist and installed
+runtime/font discovery, but TMP, TEMP, TMPDIR and XDG_CACHE_HOME are
+scoped to the current attempt. An explicitly configured stage-local
+TMPDIR is preserved only when it is an owned stage of that attempt.
+The Studio process environment and working directory are not changed.
+Tools may ignore those variables or access other files as the same
+OS user: this is filesystem and environment separation, not a kernel
+sandbox, per-job process containment or a network policy. Font/cache
+rebuilding may have a performance cost and needs platform acceptance.
+
+When tool termination or cleanup cannot be verified, the remaining
+owned workspace is retained, potentially including manuscript data.
+No other jobs are admitted in that processor lifetime. An operator must
+verify that relevant tools have stopped before inspecting and safely
+removing abandoned `omi-workstation-job-*` directories in the local
+OS temporary location. The worker does not sweep existing directories,
+accept cleanup paths from manuscripts, or delete uncertain remnants
+automatically. No workspace path or contents are included in resource
+reports. Hosted/isolated worker calls outside the local attempt scope
+keep their existing stage locations and environment.
+
+Regression tests exercise distinct roots, real subprocess environments,
+ordinary completion and cancellation, unowned-path rejection, retention
+after uncertain cleanup and cleanup before the next HTTP permit.

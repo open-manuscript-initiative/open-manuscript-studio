@@ -17,6 +17,7 @@ async function requestProofBytes(pdf: Blob, binding: PressProofBinding,
   const response = await processor.post('/render/press-proof', 'application/octet-stream', 'application/octet-stream',
     new Blob([prefix, metadata, pdf, ...(monitor ? [monitor.bytes] : [])]), signal);
   if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('application/octet-stream')) {
+    await response.body?.cancel().catch(() => {});
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
     // Do not display arbitrary remote error messages.
     throw new Error('PRESS_PROOF_UNAVAILABLE');

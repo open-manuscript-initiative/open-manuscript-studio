@@ -19,6 +19,9 @@ const MODULE_ASSET: &str = "local-typesetter/workstation.mjs";
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static EXITING: AtomicBool = AtomicBool::new(false);
 static ONLINE_PACKAGE_BUSY: AtomicBool = AtomicBool::new(false);
+// An owned handle was lost without confirmed cleanup (including manual mode).
+// Never automatically restart or mutate packages in this Studio session.
+static NATIVE_CLEANUP_UNVERIFIED: AtomicBool = AtomicBool::new(false);
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +30,7 @@ pub struct Capability {
     architecture: &'static str,
     configured: bool,
     running: bool,
+    cleanup_required: bool,
     // This build does not distribute Node or optional publishing tools.
     bundled_runtime: bool,
     signed_store: bool,
@@ -187,6 +191,46 @@ fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
         u128::from(timebase.denom) * 1_000_000)
 }
 
+// Linux group membership verification, not the best-effort resource
+// accounting snapshot. Unreadable records for live group members are errors.
+// The caller retains the unreaped owned leader throughout this scan.
+#[cfg(target_os = "linux")]
+fn linux_group_quiescent(group: libc::pid_t) -> io::Result<bool> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    for (index, entry) in fs::read_dir("/proc")?.enumerate() {
+        if index >= 65536 || std::time::Instant::now() >= deadline {
+            return Err(io::Error::other("Process group scan limit"));
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<libc::pid_t>().ok()) else { continue; };
+        if pid <= 0 || pid == group { continue; }
+        let actual = unsafe { libc::getpgid(pid) };
+        if actual < 0 {
+            if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { continue; }
+            return Err(io::Error::last_os_error());
+        }
+        if actual != group { continue; }
+        let mut data = Vec::new();
+        let read = File::open(entry.path().join("stat")).and_then(|file| file.take(8193).read_to_end(&mut data));
+        if read.is_err() || data.len() > 8192 {
+            let actual = unsafe { libc::getpgid(pid) };
+            if actual >= 0 && actual != group { continue; }
+            if actual < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { continue; }
+            return Err(io::Error::other("Cannot verify process group member"));
+        }
+        let stat = String::from_utf8_lossy(&data);
+        let (_, fields) = stat.rsplit_once(')').ok_or_else(|| io::Error::other("Invalid process group record"))?;
+        let mut fields = fields.split_whitespace();
+        let state = fields.next().ok_or_else(|| io::Error::other("Missing process state"))?;
+        let recorded_group = fields.nth(1).and_then(|v| v.parse::<libc::pid_t>().ok())
+            .ok_or_else(|| io::Error::other("Missing process group"))?;
+        if recorded_group != group { return Ok(false); }
+        if !matches!(state, "Z" | "X" | "x") { return Ok(false); }
+    }
+    Ok(true)
+}
+
 // Darwin may return EPERM when signalling a group containing only exited
 // members. Do not equate that error with successful termination: confirm
 // group membership via the OS while the owned leader remains unreaped.
@@ -322,6 +366,7 @@ struct OwnedChild {
     parent_pipe: Option<std::process::ChildStdin>,
     store_lease: Option<StoreLease>,
     stopped: bool,
+    stop_requested: bool,
 }
 impl OwnedChild {
     #[cfg(unix)]
@@ -360,6 +405,7 @@ impl OwnedChild {
 
     fn stop(&mut self) -> io::Result<()> {
         if self.stopped { return Ok(()); }
+        self.stop_requested = true;
         #[cfg(unix)]
         {
             // Validate that the leader is still ours even if it has exited.
@@ -381,6 +427,22 @@ impl OwnedChild {
                 // No live group (or no such group): still reap the leader.
             }
             drop(self.parent_pipe.take());
+            // SIGKILL delivery is not evidence that every member exited.
+            // Keep the leader unreaped and its group identity anchored.
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                if self.exited()? {
+                    #[cfg(target_os = "linux")]
+                    let quiescent = linux_group_quiescent(pgid)?;
+                    #[cfg(target_os = "macos")]
+                    let quiescent = macos_group_quiescent(pgid);
+                    if quiescent { break; }
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "Cannot verify workstation group shutdown"));
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
         }
         #[cfg(target_os = "windows")]
         if let Some(job) = &self.job {
@@ -397,6 +459,7 @@ impl OwnedChild {
 impl Drop for OwnedChild {
     fn drop(&mut self) {
         if self.stop().is_err() {
+            NATIVE_CLEANUP_UNVERIFIED.store(true, Ordering::Release);
             if let Some(lease) = self.store_lease.take() { lease.retain_on_disk(); }
         }
         // On successful stop, the lease drops only after the leader is reaped.
@@ -576,7 +639,7 @@ fn launch_process(mut command: Command, store_lease: Option<StoreLease>) -> Resu
     #[cfg(target_os = "windows")]
     let mut gate = child.stdin.take();
     let mut child = OwnedChild { child, #[cfg(unix)] parent_pipe,
-        #[cfg(target_os = "windows")] job: None, store_lease, stopped: false };
+        #[cfg(target_os = "windows")] job: None, store_lease, stopped: false, stop_requested: false };
     #[cfg(target_os = "windows")]
     {
         use std::io::Write;
@@ -600,9 +663,11 @@ fn launch_process(mut command: Command, store_lease: Option<StoreLease>) -> Resu
 }
 
 fn clean_finished(slot: &mut Option<Running>) {
-    if slot.as_mut().is_some_and(|running| matches!(running.child.exited(), Ok(true))) {
+    if slot.as_mut().is_some_and(|running| matches!(running.child.exited(), Ok(true)) && running.child.stop().is_ok()) {
         *slot = None;
     }
+    // Keep an unverified owned handle and its lease available for explicit
+    // stop retry. Do not silently drop it and report an empty slot.
 }
 
 fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
@@ -653,7 +718,9 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
         let running_package_sequence = slot.as_ref().and_then(|running| running.package_sequence);
         let mut selected_package_sequence = running_package_sequence;
         let mut previous_package_sequence = None;
-        let package_manager_available = signed_store_trust_configured && root.is_ok();
+        let cleanup_required = NATIVE_CLEANUP_UNVERIFIED.load(Ordering::Acquire)
+            || slot.as_ref().is_some_and(|running| running.child.stop_requested && !running.child.stopped);
+        let package_manager_available = signed_store_trust_configured && root.is_ok() && !cleanup_required;
         let package_store_status = if running_package_sequence.is_some() {
             "running"
         } else if ONLINE_PACKAGE_BUSY.load(Ordering::Acquire) {
@@ -681,7 +748,7 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
         };
         Ok(Capability {
             platform: env::consts::OS, architecture: env::consts::ARCH,
-            configured, running: slot.is_some(), bundled_runtime: false, signed_store,
+            configured, running: slot.is_some(), cleanup_required, bundled_runtime: false, signed_store,
             signed_store_trust_configured, running_package_sequence, package_manager_available,
             online_package_available: package_manager_available && catalog::available(),
             external_store: signed_store_requested(), package_store_status,
@@ -719,7 +786,11 @@ pub async fn start_native_workstation(
         if EXITING.load(Ordering::Acquire) { return Err("Studio is closing.".into()); }
         if ONLINE_PACKAGE_BUSY.load(Ordering::Acquire) { return Err("Local package management is in progress.".into()); }
         clean_finished(&mut slot);
-        if let Some(running) = slot.as_ref() {
+        if NATIVE_CLEANUP_UNVERIFIED.load(Ordering::Acquire) { return Err("Cannot verify prior workstation shutdown. Operator recovery required.".into()); }
+        if let Some(running) = slot.as_mut() {
+            if running.child.stop_requested || !matches!(running.child.exited(), Ok(false)) {
+                return Err("Cannot verify prior workstation shutdown. Stop the workstation before retrying.".into());
+            }
             if running.origin != origin { return Err("Stop the existing workstation first.".into()); }
             return Ok(Launch { code: running.code.clone(), started: false });
         }
@@ -766,6 +837,7 @@ pub async fn stop_native_workstation(webview: tauri::Webview, expected_code: Opt
 // The only writable store is the explicitly configured operator root. Neither
 // a path, trust key, arbitrary command nor manifest is accepted from WebView IPC.
 fn management_allowed() -> Result<(), String> {
+    if NATIVE_CLEANUP_UNVERIFIED.load(Ordering::Acquire) { return Err("Cannot verify prior workstation shutdown. Operator recovery required.".into()); }
     if !signed_store_allowed() || package::build_key().is_err() || package::target().is_err() {
         return Err("Signed workstation package management is not enabled.".into());
     }
@@ -1146,6 +1218,12 @@ setInterval(()=>{},1000);
             let resources = child.resources().unwrap();
             assert_eq!(resources.scope, "unix-tree-snapshot");
             assert!(resources.active_processes >= 2 && resources.memory_mib > 0);
+            // The verification must distinguish a live inherited member from
+            // an exited member while the original group identity is anchored.
+            #[cfg(target_os = "linux")]
+            assert!(!linux_group_quiescent(child.child.id() as libc::pid_t).unwrap());
+            #[cfg(target_os = "macos")]
+            assert!(!macos_group_quiescent(child.child.id() as libc::pid_t));
             if parent_death {
                 drop(child.parent_pipe.take());
                 let deadline = Instant::now() + Duration::from_secs(5);

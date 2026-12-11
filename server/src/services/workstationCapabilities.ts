@@ -1,4 +1,5 @@
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
+import { workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { resolveRendererVersion } from './vivliostylePdfRenderer.js';
 import { verifyWorkstationJatsDependencies } from './workstationPublicationValidation.js';
@@ -50,7 +51,13 @@ const defaultProbes: WorkstationProbes = {
 };
 
 async function detected(check: () => Promise<boolean>): Promise<boolean> {
-  try { return await check(); } catch { return false; }
+  workstationCancellationCheckpoint();
+  let result: boolean;
+  try { result = await check(); } catch { result = false; }
+  // An aborted check must not turn into a missing-dependency report or
+  // start another probe. Non-cancelled tool failures retain old behavior.
+  workstationCancellationCheckpoint();
+  return result;
 }
 const state = (ok: boolean): DependencyStatus => ok ? 'detected' : 'missing-or-incompatible';
 

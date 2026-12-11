@@ -6,6 +6,7 @@ export interface NativeWorkstationCapability {
   architecture: string;
   configured: boolean;
   running: boolean;
+  cleanupRequired?: boolean;
   bundledRuntime: boolean;
   signedStore?: boolean;
   signedStoreTrustConfigured?: boolean;
