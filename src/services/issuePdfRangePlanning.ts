@@ -12,9 +12,11 @@ import { applyPdfInteractionMode, pdfFileName } from './exportPdf';
 import { renderStyleBasedHtml } from './publicationStyleExport';
 import { publicationLayoutKey, type PublicationLayoutContext } from './styledPublicationArtifact';
 import { inspectRenderedIssuePages, renderPdfArtifact, sliceRenderedIssuePdf } from './vivliostylePdfApi';
+import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
 
 export interface IssuePdfRangePlan {
   readonly pdf: Blob;
+  readonly processor: PublicationProcessorSession;
   readonly scope?: 'omp-chapters';
   readonly parentBuild: OmiPublicationBuild;
   readonly profile: OmiPublicationProfile;
@@ -68,15 +70,17 @@ export async function prepareIssuePdfRangePlan(
   const rendererInput = applyPdfInteractionMode(html, 'print', 'publication');
   const anchors = extractIssueStudyAnchors(rendererInput, source);
   if (!anchors.length) throw new Error('No studies to export.');
-  const rendered = await renderPdfArtifact(rendererInput, pdfFileName(source, 'print'));
-  const pages = await inspectRenderedIssuePages(rendered.blob);
+  const processor = await capturePublicationProcessor();
+  const rendered = await renderPdfArtifact(rendererInput, pdfFileName(source, 'print'), undefined, processor);
+  const pages = await inspectRenderedIssuePages(rendered.blob, processor);
   const parentBuild = createPublicationBuildManifest({
     manuscript: source, profile, artifact: new Uint8Array(await rendered.blob.arrayBuffer()),
     rendererInput: { value: rendererInput, mediaType: 'text/html;charset=utf-8' },
     output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: pdfFileName(source, 'print') },
     generator: { applicationVersion: BUILD_INFO.version, renderer: rendered.renderer, rendererVersion: rendered.rendererVersion },
   });
-  return { pdf: rendered.blob, ...(scope ? { scope } : {}), parentBuild, profile, source, layoutKey: publicationLayoutKey(snapshot),
+  processor.assertCurrent();
+  return { pdf: rendered.blob, processor, ...(scope ? { scope } : {}), parentBuild, profile, source, layoutKey: publicationLayoutKey(snapshot),
     renderer: rendered.renderer, rendererVersion: rendered.rendererVersion,
     pageCount: pages.length, proposals: proposeIssuePdfRanges(pages, anchors) };
 }
@@ -96,6 +100,7 @@ export async function extractReviewedIssuePdfRanges(
   options: { confirmed: true; currentSource: () => OmiManuscript; currentLayoutKey: () => string },
 ): Promise<ReviewedIssuePdfArtifact[]> {
   const assertCurrent = () => {
+    plan.processor.assertCurrent();
     if (options.confirmed !== true || options.currentSource() !== plan.source || options.currentLayoutKey() !== plan.layoutKey) {
       throw new Error('Confirm the ranges for the current unchanged issue and layout.');
     }
@@ -106,7 +111,7 @@ export async function extractReviewedIssuePdfRanges(
   const result: ReviewedIssuePdfArtifact[] = [];
   for (const range of ranges) {
     assertCurrent();
-    const pdf = await sliceRenderedIssuePdf(plan.pdf, range.firstPage, range.lastPage);
+    const pdf = await sliceRenderedIssuePdf(plan.pdf, range.firstPage, range.lastPage, plan.processor);
     assertCurrent();
     const chapter = chapterTargets?.find(item => item.rootSectionId === range.rootSectionId);
     if (chapterTargets && !chapter) throw new Error('Unmapped OMP chapter.');
