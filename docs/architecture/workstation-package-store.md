@@ -90,3 +90,5 @@ acceptance. The currently staged LCC-08d–f test candidates remain unsigned,
 not approved distributable packages.
 
 LCC-08h adds [native signed-store launch verification](native-workstation-signed-launch.md) with a compile-time key and cooperative lifetime lock. Installation and rollback still use the offline operator commands with Studio stopped.
+
+LCC-08i adds [native in-app transactions](native-workstation-package-management.md) interoperable with this store schema. The offline commands remain available for operator-managed stores.

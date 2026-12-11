@@ -65,6 +65,13 @@ export async function inspectWorkstationCapabilities(code: string, signal: Abort
   return result;
 }
 export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
+/** A confirmed local package change invalidates every prior job lease and
+ * shared-server consent. Pending requests still require an explicit choice. */
+export function clearPublicationProcessorSelection() {
+  selectionEpoch++;
+  workstation = undefined;
+  globalThis.sessionStorage?.removeItem(remoteKey);
+}
 function selectProcessor(processor: Processor) {
   selectionEpoch++;
   workstation = processor.kind === 'workstation' ? processor : undefined;

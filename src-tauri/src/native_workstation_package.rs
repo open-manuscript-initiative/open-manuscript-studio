@@ -1,11 +1,11 @@
 //! Independent desktop verification of the offline operator package store.
 //! No WebView-controlled trust key or executable path; no package execution here.
 use ring::signature::{UnparsedPublicKey, ED25519};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, Metadata, OpenOptions},
+    fs::{self, DirBuilder, File, Metadata, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -69,7 +69,7 @@ fn ordinary(metadata: &Metadata) -> bool {
     }
     true
 }
-fn directory(path: &Path) -> Result<(), String> {
+pub(super) fn directory(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|_| invalid())?;
     ensure(ordinary(&metadata) && metadata.is_dir())
 }
@@ -130,7 +130,7 @@ fn names(path: &Path) -> Result<BTreeSet<String>, String> {
     Ok(result)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Generation { id: String, sequence: u64 }
 
@@ -138,7 +138,7 @@ fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where D: serde::Deserializer<'de>, T: Deserialize<'de> {
     Option::<T>::deserialize(deserializer)
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct State {
     format: String, target: String, module_sha256: String, key_sha256: String, high_water: u64,
@@ -207,14 +207,69 @@ fn index(manifest: &Manifest, runtime: &str, module_digest: &str) -> Result<(BTr
     Ok((files, dirs))
 }
 
-fn verify_entry(path: &Path, entry: &Entry) -> Result<(), String> {
+pub(super) fn path_present(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(invalid()),
+    }
+}
+
+fn private_directory(path: &Path) -> Result<(), String> {
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path).map_err(|_| invalid())
+}
+
+pub(super) fn ensure_store_parent(path: &Path) -> Result<(), String> {
+    if !path_present(path)? {
+        // Concurrent creation by another Studio instance is harmless, provided
+        // the resulting directory is ordinary. Never follow a reparse point.
+        match private_directory(path) {
+            Ok(()) => (),
+            Err(_) if path_present(path)? => (),
+            Err(error) => return Err(error),
+        }
+    }
+    directory(path)
+}
+
+fn create_file(path: &Path) -> Result<File, String> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|_| invalid())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = create_file(path)?;
+    file.write_all(bytes).map_err(|_| invalid())?;
+    file.sync_all().map_err(|_| invalid())
+}
+
+fn verify_entry(path: &Path, entry: &Entry, destination: Option<&Path>, installed: bool) -> Result<(), String> {
     let (file, metadata) = open_regular(path)?;
     ensure(metadata.len() == entry.bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        ensure((metadata.permissions().mode() & 0o111 != 0) == entry.executable)?;
+        if installed {
+            ensure((metadata.permissions().mode() & 0o111 != 0) == entry.executable)?;
+        }
     }
+    // A folder selected by the user may have lost its executable bits during
+    // unpacking. Apply only the authenticated signed modes to the private copy.
+    #[cfg(not(unix))]
+    let _ = installed;
+    let mut output = destination.map(create_file).transpose()?;
     let mut reader = file.take(entry.bytes + 1);
     let mut count = 0u64;
     let mut buffer = [0u8; 64 * 1024];
@@ -225,12 +280,26 @@ fn verify_entry(path: &Path, entry: &Entry) -> Result<(), String> {
         count += n as u64;
         ensure(count <= entry.bytes)?;
         hash.update(&buffer[..n]);
+        if let Some(output) = output.as_mut() {
+            output.write_all(&buffer[..n]).map_err(|_| invalid())?;
+        }
     }
     let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    ensure(count == entry.bytes && actual == entry.sha256)
+    ensure(count == entry.bytes && actual == entry.sha256)?;
+    if let Some(output) = output {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            output.set_permissions(fs::Permissions::from_mode(if entry.executable { 0o700 } else { 0o600 }))
+                .map_err(|_| invalid())?;
+        }
+        output.sync_all().map_err(|_| invalid())?;
+    }
+    Ok(())
 }
 
-fn verify_payload(payload: &Path, manifest: &Manifest, runtime: &str, module_digest: &str) -> Result<(), String> {
+fn verify_payload(payload: &Path, manifest: &Manifest, runtime: &str, module_digest: &str,
+                  destination: Option<&Path>, installed: bool) -> Result<(), String> {
     let (files, dirs) = index(manifest, runtime, module_digest)?;
     directory(payload)?;
     let mut pending = vec![(payload.to_path_buf(), String::new())];
@@ -242,13 +311,15 @@ fn verify_payload(payload: &Path, manifest: &Manifest, runtime: &str, module_dig
             let full = base.join(name);
             let meta = fs::symlink_metadata(&full).map_err(|_| invalid())?;
             ensure(ordinary(&meta))?;
+            let copy = destination.map(|root| root.join(&path));
             if meta.is_dir() {
                 ensure(dirs.contains(&path) && seen_dirs.insert(path.clone()))?;
+                if let Some(copy) = copy.as_ref() { private_directory(copy)?; }
                 pending.push((full, path));
             } else {
                 ensure(meta.is_file() && seen_files.insert(path.clone()))?;
                 let entry = files.get(&path).ok_or_else(invalid)?;
-                verify_entry(&full, &manifest.files[*entry])?;
+                verify_entry(&full, &manifest.files[*entry], copy.as_deref(), installed)?;
             }
         }
     }
@@ -293,46 +364,202 @@ pub(super) struct VerifiedPackage {
     pub(super) lease: StoreLease,
 }
 
-/// No caller-supplied key in production. The caller supplies the compile-time
-/// public key and embedded module bytes; tests inject ephemeral fixture keys.
-pub(super) fn open_active(root: &Path, key: &[u8;32], module: &[u8]) -> Result<VerifiedPackage, String> {
-    ensure(root.is_absolute() && !module.is_empty() && module.len() as u64 <= MAX_MODULE)?;
-    directory(root)?;
-    let root = fs::canonicalize(root).map_err(|_| invalid())?;
-    let lease = StoreLease::acquire(&root)?;
-    let expected_target = target()?;
-    let module_digest = digest(module);
+fn runtime_name() -> &'static str { if cfg!(target_os = "windows") { "node.exe" } else { "node" } }
+
+fn trusted_digest(module: &[u8]) -> Result<String, String> {
+    ensure(!module.is_empty() && module.len() as u64 <= MAX_MODULE)?;
+    Ok(digest(module))
+}
+
+fn read_state(root: &Path, key: &[u8;32], module_digest: &str) -> Result<State, String> {
+    directory(&root.join("packages"))?;
     let state: State = serde_json::from_slice(&read_bounded(&root.join("state.json"), 64*1024)?)
         .map_err(|_| invalid())?;
-    ensure(state.format == STATE_FORMAT && state.target == expected_target &&
+    ensure(state.format == STATE_FORMAT && state.target == target()? &&
         state.module_sha256 == module_digest && state.key_sha256 == key_fingerprint(key) &&
         state.high_water <= MAX_SEQUENCE)?;
-    let current = state.current.ok_or("No active signed workstation package.")?;
-    ensure(hex(&current.id, 64) && sequence(current.sequence) && current.sequence <= state.high_water)?;
-    if let Some(previous) = state.previous {
-        ensure(hex(&previous.id, 64) && sequence(previous.sequence) &&
-            previous.sequence < current.sequence && previous.id != current.id)?;
+    if let Some(current) = &state.current {
+        ensure(hex(&current.id, 64) && sequence(current.sequence) && current.sequence <= state.high_water)?;
+        if let Some(previous) = &state.previous {
+            ensure(hex(&previous.id, 64) && sequence(previous.sequence) &&
+                previous.sequence < current.sequence && previous.id != current.id)?;
+        }
+    } else {
+        ensure(state.high_water == 0 && state.previous.is_none())?;
     }
-    // Previous generation is verified by the operator rollback transaction,
-    // not used as a fallback if the selected generation fails at startup.
-    let packages = root.join("packages");
-    directory(&packages)?;
-    let slot = packages.join(&current.id);
-    ensure(names(&slot)? == BTreeSet::from(["manifest.json".into(), "manifest.sig".into(), "payload".into()]))?;
-    let bytes = read_bounded(&slot.join("manifest.json"), MAX_MANIFEST)?;
-    let signature = read_bounded(&slot.join("manifest.sig"), 64)?;
-    ensure(signature.len() == 64 && digest(&bytes) == current.id)?;
+    Ok(state)
+}
+
+struct SignedPackage { bytes: Vec<u8>, signature: Vec<u8>, manifest: Manifest, id: String }
+
+fn read_signed(root: &Path, key: &[u8;32], module_digest: &str) -> Result<SignedPackage, String> {
+    ensure(names(root)? == BTreeSet::from(["manifest.json".into(), "manifest.sig".into(), "payload".into()]))?;
+    let bytes = read_bounded(&root.join("manifest.json"), MAX_MANIFEST)?;
+    let signature = read_bounded(&root.join("manifest.sig"), 64)?;
+    ensure(signature.len() == 64)?;
     UnparsedPublicKey::new(&ED25519, key).verify(&bytes, &signature).map_err(|_| invalid())?;
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     ensure(manifest.format == PACKAGE_FORMAT && manifest.approval == "approved-for-distribution" &&
-        hex(&manifest.source_sha, 40) && manifest.target == expected_target &&
-        manifest.module_sha256 == module_digest && manifest.release_sequence == current.sequence)?;
-    let runtime = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
-    let home = slot.join("payload");
-    verify_payload(&home, &manifest, runtime, &module_digest)?;
-    let node_entry = manifest.files.iter().find(|e| e.path == runtime).ok_or_else(invalid)?;
+        hex(&manifest.source_sha, 40) && manifest.target == target()? &&
+        manifest.module_sha256 == module_digest && sequence(manifest.release_sequence))?;
+    index(&manifest, runtime_name(), module_digest)?;
+    let id = digest(&bytes);
+    Ok(SignedPackage { bytes, signature, manifest, id })
+}
+
+fn check_generation(root: &Path, generation: &Generation, key: &[u8;32], module_digest: &str) -> Result<SignedPackage, String> {
+    let slot = root.join("packages").join(&generation.id);
+    let signed = read_signed(&slot, key, module_digest)?;
+    ensure(signed.id == generation.id && signed.manifest.release_sequence == generation.sequence)?;
+    verify_payload(&slot.join("payload"), &signed.manifest, runtime_name(), module_digest, None, true)?;
+    Ok(signed)
+}
+
+/// No caller-supplied key in production. The caller supplies the compile-time
+/// public key and embedded module bytes; tests inject ephemeral fixture keys.
+pub(super) fn open_active(root: &Path, key: &[u8;32], module: &[u8]) -> Result<VerifiedPackage, String> {
+    ensure(root.is_absolute())?;
+    let module_digest = trusted_digest(module)?;
+    directory(root)?;
+    let root = fs::canonicalize(root).map_err(|_| invalid())?;
+    let lease = StoreLease::acquire(&root)?;
+    let state = read_state(&root, key, &module_digest)?;
+    let current = state.current.ok_or("No active signed workstation package.")?;
+    // Previous generation is verified by an explicit rollback transaction,
+    // not used as a fallback if the selected generation fails at startup.
+    let signed = check_generation(&root, &current, key, &module_digest)?;
+    let home = root.join("packages").join(&current.id).join("payload");
+    let runtime = runtime_name();
+    let node_entry = signed.manifest.files.iter().find(|e| e.path == runtime).ok_or_else(invalid)?;
     Ok(VerifiedPackage { node: home.join(runtime), home, node_sha256: node_entry.sha256.clone(),
         sequence: current.sequence, lease })
+}
+
+/// A signed manifest offer is metadata only; bytes are copied and verified
+/// after native user confirmation, and the same exact manifest must match.
+pub(super) struct InstallOffer { id: String, pub(super) sequence: u64, pub(super) bytes: u64 }
+pub(super) fn review_candidate(source: &Path, key: &[u8;32], module: &[u8]) -> Result<InstallOffer, String> {
+    ensure(source.is_absolute())?;
+    let signed = read_signed(source, key, &trusted_digest(module)?)?;
+    Ok(InstallOffer { id: signed.id, sequence: signed.manifest.release_sequence,
+        bytes: signed.manifest.files.iter().map(|entry| entry.bytes).sum() })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Selection {
+    current: Option<Generation>,
+    previous: Option<Generation>,
+    high_water: u64,
+}
+impl Selection {
+    pub(super) fn current(&self) -> Option<u64> { self.current.as_ref().map(|g| g.sequence) }
+    pub(super) fn previous(&self) -> Option<u64> { self.previous.as_ref().map(|g| g.sequence) }
+}
+fn selection(state: &State) -> Selection {
+    Selection { current: state.current.clone(), previous: state.previous.clone(), high_water: state.high_water }
+}
+/// Read a selection pointer under the common lease; not a claim that every
+/// byte has already been checked. Full verification precedes launch/rollback.
+pub(super) fn inspect_selection(root: &Path, key: &[u8;32], module: &[u8]) -> Result<Selection, String> {
+    let _lease = StoreLease::acquire(root)?;
+    Ok(selection(&read_state(root, key, &trusted_digest(module)?)?))
+}
+
+fn publish_state(root: &Path, state: &State) -> Result<(), String> {
+    // tempfile::persist performs same-filesystem replacement without deleting
+    // the old pointer first, including on Windows. Do not report power-loss
+    // durability: the directory commit may not survive a physical outage.
+    let mut stage = tempfile::NamedTempFile::new_in(root).map_err(|_| invalid())?;
+    serde_json::to_writer(stage.as_file_mut(), state).map_err(|_| invalid())?;
+    stage.as_file_mut().write_all(b"\n").map_err(|_| invalid())?;
+    stage.as_file().sync_all().map_err(|_| invalid())?;
+    stage.persist(root.join("state.json")).map_err(|_| invalid())?;
+    Ok(())
+}
+
+fn install_under_lease(root: &Path, source: &Path, key: &[u8;32], module_digest: &str,
+                       offer: &InstallOffer) -> Result<Selection, String> {
+    let mut state = read_state(root, key, module_digest)?;
+    for generation in [&state.current, &state.previous].into_iter().flatten() {
+        check_generation(root, generation, key, module_digest)?;
+    }
+    let signed = read_signed(source, key, module_digest)?;
+    ensure(signed.id == offer.id && signed.manifest.release_sequence == offer.sequence)?;
+    if offer.sequence <= state.high_water { return Err("Workstation package is not newer than the local release counter.".into()); }
+    let packages = root.join("packages");
+    let stage = tempfile::Builder::new().prefix(".stage-").tempdir_in(&packages).map_err(|_| invalid())?;
+    write_new(&stage.path().join("manifest.json"), &signed.bytes)?;
+    write_new(&stage.path().join("manifest.sig"), &signed.signature)?;
+    let payload = stage.path().join("payload");
+    private_directory(&payload)?;
+    verify_payload(&source.join("payload"), &signed.manifest, runtime_name(), module_digest, Some(&payload), false)?;
+    let copied = read_signed(stage.path(), key, module_digest)?;
+    ensure(copied.id == offer.id)?;
+    verify_payload(&payload, &copied.manifest, runtime_name(), module_digest, None, true)?;
+    let next = Generation { id: signed.id, sequence: offer.sequence };
+    let slot = packages.join(&next.id);
+    if path_present(&slot)? {
+        // Only a fully verified orphan from an interrupted transaction may
+        // be reused. No selected or unselected slot is overwritten.
+        check_generation(root, &next, key, module_digest)?;
+    } else {
+        fs::rename(stage.path(), &slot).map_err(|_| invalid())?;
+    }
+    state.high_water = next.sequence;
+    state.previous = state.current.take();
+    state.current = Some(next);
+    publish_state(root, &state)?;
+    Ok(selection(&state))
+}
+
+/// The first install builds an entire store out of sight and publishes it
+/// only after the selected package is complete. Subsequent installs use
+/// the existing store lease. A corrupt/missing state is never reinitialized.
+pub(super) fn install_selected(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
+                               offer: &InstallOffer) -> Result<Selection, String> {
+    ensure(root.is_absolute() && source.is_absolute())?;
+    directory(source)?;
+    let source = fs::canonicalize(source).map_err(|_| invalid())?;
+    let parent = root.parent().ok_or_else(invalid)?;
+    directory(parent)?;
+    let parent = fs::canonicalize(parent).map_err(|_| invalid())?;
+    let root = parent.join(root.file_name().ok_or_else(invalid)?);
+    ensure(!source.starts_with(&root) && !root.starts_with(&source))?;
+    let module_digest = trusted_digest(module)?;
+    if path_present(&root)? {
+        let _lease = StoreLease::acquire(&root)?;
+        return install_under_lease(&root, &source, key, &module_digest, offer);
+    }
+    // Serialize cooperating first-install operations with a separate parent
+    // lease. The final store name is absent until the complete transaction.
+    let _initialization = StoreLease::acquire(&parent)?;
+    if path_present(&root)? { return Err("Workstation store appeared during installation. Reopen package settings.".into()); }
+    let stage = tempfile::Builder::new().prefix(".initial-").tempdir_in(&parent).map_err(|_| invalid())?;
+    private_directory(&stage.path().join("packages"))?;
+    let state = State { format: STATE_FORMAT.into(), target: target()?.into(),
+        module_sha256: module_digest.clone(), key_sha256: key_fingerprint(key), high_water: 0,
+        current: None, previous: None };
+    publish_state(stage.path(), &state)?;
+    let selected = install_under_lease(stage.path(), &source, key, &module_digest, offer)?;
+    ensure(!path_present(&root)?)?;
+    fs::rename(stage.path(), &root).map_err(|_| invalid())?;
+    Ok(selected)
+}
+
+pub(super) fn rollback_selected(root: &Path, key: &[u8;32], module: &[u8], offer: &Selection) -> Result<Selection, String> {
+    let _lease = StoreLease::acquire(root)?;
+    let module_digest = trusted_digest(module)?;
+    let mut state = read_state(root, key, &module_digest)?;
+    // Bind native confirmation to the exact current and previous IDs and
+    // release counter, not to whichever selection happens to exist later.
+    ensure(selection(&state) == *offer)?;
+    let current = state.current.as_ref().ok_or_else(invalid)?;
+    let previous = state.previous.as_ref().ok_or("No previous workstation package to restore.")?;
+    check_generation(root, current, key, &module_digest)?;
+    check_generation(root, previous, key, &module_digest)?;
+    state.current = state.previous.take();
+    publish_state(root, &state)?;
+    Ok(selection(&state))
 }
 
 #[cfg(test)]
@@ -351,6 +578,49 @@ pub(super) fn fixture(root: &Path, real_node: bool) -> ([u8;32], Vec<u8>, PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_install_update_and_rollback_interoperate_with_js_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, _) = fixture(dir.path(), false);
+        let source = dir.path().join("package");
+        let second = dir.path().join("package-2");
+        let managed = dir.path().join("managed");
+        let first = review_candidate(&source, &key, &module).unwrap();
+        let next = review_candidate(&second, &key, &module).unwrap();
+        let payload = source.join("payload/node_modules/@omi/sample/index.mjs");
+        let original = fs::read(&payload).unwrap();
+        fs::write(&payload, b"tampered").unwrap();
+        assert!(install_selected(&managed, &source, &key, &module, &first).is_err());
+        assert!(!managed.exists(), "failed first install must not select a store");
+        fs::write(&payload, original).unwrap();
+        assert!(install_selected(&managed, &second, &key, &module, &first).is_err());
+        assert!(!managed.exists(), "confirmation must bind exact manifest");
+        assert_eq!(install_selected(&managed, &source, &key, &module, &first).unwrap().current(), Some(1));
+        let running = open_active(&managed, &key, &module).unwrap();
+        assert!(install_selected(&managed, &second, &key, &module, &next).is_err());
+        drop(running);
+        let before = inspect_selection(&managed, &key, &module).unwrap();
+        let updated = install_selected(&managed, &second, &key, &module, &next).unwrap();
+        assert_eq!(updated.current(), Some(2));
+        assert_eq!(updated.previous(), Some(1));
+        assert!(rollback_selected(&managed, &key, &module, &before).is_err());
+        let restored = rollback_selected(&managed, &key, &module, &updated).unwrap();
+        assert_eq!(restored.current(), Some(1));
+        assert_eq!(restored.previous(), None);
+        assert!(install_selected(&managed, &second, &key, &module, &next).is_err());
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/workstation-package-store.mjs");
+        let output = std::process::Command::new("node").arg(script).arg("inspect")
+            .arg(&managed).arg(dir.path().join("trusted-key.pem")).arg(dir.path().join("trusted-workstation.mjs"))
+            .output().unwrap();
+        assert!(output.status.success(), "JS inspection failed: {}", String::from_utf8_lossy(&output.stderr));
+        let state: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(state["highWater"], 2);
+        assert_eq!(state["current"]["sequence"], 1);
+        fs::remove_file(managed.join("state.json")).unwrap();
+        assert!(install_selected(&managed, &second, &key, &module, &next).is_err());
+    }
+
     #[test]
     fn rejects_nonportable_paths_and_keys() {
         for path in ["../outside", "/absolute", "a/..", "a\\b", "AUX.txt", "a/COM1.bin", "a/b.", "a/b ", "a//b"] {

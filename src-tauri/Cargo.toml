@@ -40,8 +40,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 [target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
 # Already locked through the mobile TLS provider. Native package manifest Ed25519 verification.
 ring = "=0.17.14"
-
-[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dev-dependencies]
+# Existing locked tempfile implementation provides same-volume state replacement.
 tempfile = "=3.27.0"
 
 [target.'cfg(target_os = "android")'.dependencies]

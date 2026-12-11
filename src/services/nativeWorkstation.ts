@@ -10,6 +10,10 @@ export interface NativeWorkstationCapability {
   signedStore?: boolean;
   signedStoreTrustConfigured?: boolean;
   runningPackageSequence?: number | null;
+  packageManagementEnabled?: boolean;
+  packageStoreStatus?: 'external' | 'running' | 'busy' | 'unavailable' | 'empty' | 'selected' | 'invalid-or-locked';
+  selectedPackageSequence?: number | null;
+  previousPackageSequence?: number | null;
 }
 
 export interface NativeWorkstationLaunch {
@@ -39,4 +43,15 @@ export function startNativeWorkstation(): Promise<NativeWorkstationLaunch> {
 export function stopNativeWorkstation(expectedCode?: string): Promise<void> {
   if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native workstation unavailable.'));
   return invoke('stop_native_workstation', { expectedCode: expectedCode ?? null });
+}
+
+/** Native OS folder selection and confirmation; no executable path or key is sent. */
+export function installNativeWorkstationPackage(locale: string): Promise<boolean> {
+  if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native workstation unavailable.'));
+  return invoke<boolean>('install_native_workstation_package', { locale });
+}
+
+export function rollbackNativeWorkstationPackage(locale: string): Promise<boolean> {
+  if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native workstation unavailable.'));
+  return invoke<boolean>('rollback_native_workstation_package', { locale });
 }

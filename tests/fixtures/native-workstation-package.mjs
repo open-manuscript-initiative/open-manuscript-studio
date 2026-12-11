@@ -1,6 +1,6 @@
 // Native Rust interop test fixture. Never signs a production package.
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, writeFile, copyFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, copyFile, readFile, cp } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createPackageTrust, desktopTarget, initializeStore, installPackage } from '../../scripts/workstation-package-store.mjs';
 
@@ -40,6 +40,13 @@ const manifest = Buffer.from(JSON.stringify({
 }));
 await writeFile(join(source, 'manifest.json'), manifest, { flag: 'wx' });
 await writeFile(join(source, 'manifest.sig'), sign(null, manifest, privateKey), { flag: 'wx' });
+const second = join(root, 'package-2');
+if (!realNode) {
+  await cp(join(source, 'payload'), join(second, 'payload'), { recursive: true });
+  const next = Buffer.from(JSON.stringify({ ...JSON.parse(manifest.toString('utf8')), releaseSequence: 2 }));
+  await writeFile(join(second, 'manifest.json'), next, { flag: 'wx' });
+  await writeFile(join(second, 'manifest.sig'), sign(null, next, privateKey), { flag: 'wx' });
+}
 await initializeStore(store, trust);
 await installPackage(store, source, trust);
 console.log(der.subarray(-32).toString('hex'));
