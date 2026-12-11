@@ -131,14 +131,22 @@ function findIdentifier(
 function normalizeContributionOrder(
   contributions: OmiContribution[],
 ): OmiContribution[] {
-  return [...contributions]
-    .sort(
-      (left, right) =>
-        (left.order ?? Number.MAX_SAFE_INTEGER) -
-        (right.order ?? Number.MAX_SAFE_INTEGER),
-    )
-    .map((contribution, index) => ({
-      ...contribution,
-      order: index + 1,
-    }));
+  // Order is local to each manuscript or section target, not the whole volume.
+  // Keep the collection's existing array order (part of the revision digest).
+  const grouped = new Map<string, OmiContribution[]>();
+  for (const contribution of contributions) {
+    const target = grouped.get(contribution.targetId) ?? [];
+    target.push(contribution);
+    grouped.set(contribution.targetId, target);
+  }
+  const orderById = new Map<string, number>();
+  for (const target of grouped.values()) {
+    target.sort((left, right) =>
+      (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER))
+      .forEach((contribution, index) => orderById.set(contribution.id, index + 1));
+  }
+  return contributions.map(contribution => ({
+    ...contribution,
+    order: orderById.get(contribution.id) ?? contribution.order,
+  }));
 }
