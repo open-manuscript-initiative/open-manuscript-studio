@@ -13,7 +13,7 @@ const {
   inspectWorkstationPackageStore, initializeWorkstationPackageStore,
   installWorkstationPackage, installWorkstationArchive, rollbackWorkstationPackage,
   checkWorkstationCatalog, installOnlineWorkstationPackage, newWorkstationDownloadId,
-  getWorkstationDownloadProgress, cancelWorkstationDownload,
+  getWorkstationDownloadProgress, cancelWorkstationDownload, workstationStoreIssue,
 } = await import('../src/services/nativeWorkstation.ts');
 
 const operationId = '1'.repeat(32);
@@ -122,4 +122,15 @@ test('a verified absent store can install its first package without empty initia
       } },
     ]);
   } finally { restore(); }
+});
+
+
+test('store diagnostic mapping exposes only fixed categories, never raw native errors', () => {
+  assert.equal(workstationStoreIssue('WORKSTATION_STORE_LOCKED'), 'locked');
+  assert.equal(workstationStoreIssue('WORKSTATION_STORE_PARENT_LOCKED'), 'parent-locked');
+  assert.equal(workstationStoreIssue('WORKSTATION_STORE_INVALID'), 'invalid');
+  assert.equal(workstationStoreIssue('WORKSTATION_STORE_INTEGRITY_FAILED'), 'integrity-failed');
+  for (const error of [null, new Error('private path'), '/private/path', { code: 'WORKSTATION_STORE_LOCKED' }]) {
+    assert.equal(workstationStoreIssue(error), 'invalid-or-locked');
+  }
 });
