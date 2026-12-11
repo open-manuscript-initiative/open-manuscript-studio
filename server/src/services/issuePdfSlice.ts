@@ -1,3 +1,4 @@
+import { verifyWorkstationCleanup } from '../security/workstationCancellation.js';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,7 +53,7 @@ export async function executeIssuePdfSlice(input: Buffer): Promise<Buffer> {
     if (bytes.length > MAX_ISSUE_PDF_BYTES || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid extracted PDF.');
     return bytes;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true }));
   }
 }
 
@@ -91,6 +92,6 @@ export async function executeIssuePdfPageText(pdf: Buffer): Promise<Buffer> {
     if (json.length > MAX_ISSUE_PAGE_TEXT_BYTES) throw new Error('PDF page evidence exceeds limit.');
     return json;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true }));
   }
 }
