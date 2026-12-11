@@ -326,7 +326,7 @@ fn transfer_payload(payload: &Path, manifest: &Manifest, runtime: &str, module_d
 /// Cooperates with the offline JS store. The lock is held from before reading
 /// state until the owned Node child has been killed and reaped. A crash leaves
 /// an explicit operator recovery lock rather than permitting an unsafe update.
-pub(super) struct StoreLease { path: PathBuf, file: Option<File> }
+pub(super) struct StoreLease { path: PathBuf, file: Option<File>, remove_on_drop: bool }
 impl StoreLease {
     fn acquire(root: &Path) -> Result<Self, String> {
         directory(root)?;
@@ -339,17 +339,20 @@ impl StoreLease {
             options.mode(0o600);
         }
         let file = options.open(&path).map_err(|_| "Workstation package store is busy or unavailable.")?;
-        let mut lease = Self { path, file: Some(file) };
+        let mut lease = Self { path, file: Some(file), remove_on_drop: true };
         let handle = lease.file.as_mut().ok_or_else(invalid)?;
         handle.write_all(b"omi-native-workstation-running\n").map_err(|_| invalid())?;
         handle.sync_all().map_err(|_| invalid())?;
         Ok(lease)
     }
+    // A failed process shutdown is not evidence that the store is idle.
+    // Close our handle but leave the persistent marker for operator review.
+    pub(super) fn retain_on_disk(mut self) { self.remove_on_drop = false; }
 }
 impl Drop for StoreLease {
     fn drop(&mut self) {
         drop(self.file.take());
-        let _ = fs::remove_file(&self.path);
+        if self.remove_on_drop { let _ = fs::remove_file(&self.path); }
     }
 }
 
