@@ -517,7 +517,7 @@ function ProcessorChoice() {
         {resources.cpuBusyPercent !== undefined && <><dt>{resourceLabels.cpuThreshold}</dt><dd>{resources.cpuBusyPercent === 100 ? resourceLabels.disabled : resources.cpuBusyPercent.toLocaleString(locale) + ' %'}</dd></>}
         {resources.priority !== undefined && <><dt>{resourceLabels.priority}</dt><dd>{resourceLabels[resources.priority]}</dd></>}
         <dt>{resourceLabels.rss}</dt><dd>{resources.nodeRssMiB.toLocaleString(locale)} MiB</dd>
-        <dt>{resourceLabels.state}</dt><dd>{resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
+        <dt>{resourceLabels.state}</dt><dd>{resources.cancellationPending ? sharedQueueLabels.draining : resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
         {resources.queueWaiting !== undefined && <>
           <dt>{sharedQueueLabels.sharedWaiting}</dt><dd>{resources.queueWaiting}</dd>
           <dt>{sharedQueueLabels.sharedReserved}</dt><dd>{resources.queueReserved ? sharedQueueLabels.yes : sharedQueueLabels.no}</dd>
