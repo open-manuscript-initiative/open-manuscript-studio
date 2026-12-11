@@ -126,7 +126,38 @@ def summarize(receipt):
             for field in ("sampledPeakSummedRssBytes", "sampledPeakWorkspaceAllocatedBytes"):
                 values = [v.get(field) for v in samples]
                 row[field] = max(values) if all(v is not None for v in values) else None
+        batch = run.get("batchComparison")
+        if batch is not None:
+            require(isinstance(batch, dict) and batch.get("descriptiveOnly") is True,
+                    "Invalid batch comparison.")
+            extraction = validate_operation(batch.get("extraction"), sampled)
+            checked = batch.get("articles")
+            require(extraction["requestBodyBytes"] == render["responseBodyBytes"] and
+                    isinstance(checked, list) and len(checked) == len(RANGES),
+                    "Invalid batch input or article count.")
+            output_size = 0
+            for index, (item, (first, last)) in enumerate(zip(checked, RANGES), 1):
+                require(isinstance(item, dict) and
+                        (item.get("article"), item.get("firstPage"), item.get("lastPage")) == (index, first, last)
+                        and digest(item.get("pdfSha256")), "Invalid verified batch range.")
+                check = validate_operation(item.get("inspect"), sampled)
+                output_size += check["requestBodyBytes"]
+            require(extraction["responseBodyBytes"] == output_size + 48 + 44 * len(RANGES),
+                    "Batch response size does not reconcile.")
+            expected = {
+                "legacySliceRequestBodyBytes": row["repeatedSliceInputBytes"],
+                "batchSliceRequestBodyBytes": extraction["requestBodyBytes"],
+                "avoidedSliceRequestBodyBytes": row["avoidableSliceInputBytesIfOneUpload"],
+                "legacySliceElapsedMs": row["sliceElapsedMs"],
+                "batchSliceElapsedMs": extraction["elapsedMs"],
+            }
+            require(all(integer(batch.get(k)) and batch[k] == value for k, value in expected.items()),
+                    "Batch comparison totals do not reconcile.")
+            row.update({"batchSliceElapsedMs": extraction["elapsedMs"],
+                        "batchSliceInputBytes": extraction["requestBodyBytes"],
+                        "measuredAvoidedSliceInputBytes": batch["avoidedSliceRequestBodyBytes"]})
         rows.append(row)
+    require(all(row.keys() == rows[0].keys() for row in rows), "Mixed batch coverage.")
     medians = {k: median([row[k] for row in rows]) if all(row[k] is not None for row in rows) else None
                for k in rows[0]}
     return {
