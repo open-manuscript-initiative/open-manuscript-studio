@@ -14,6 +14,8 @@ export interface LocalQueueSnapshot {
   paused: boolean;
   active: LocalOperation | null;
   awaitingAdmission: boolean;
+  activeCancellable: boolean;
+  activeCancellationRequested: boolean;
   waiting: readonly Readonly<Job>[];
   waitingBytes: number;
 }
@@ -66,10 +68,12 @@ export class LocalWorkstationQueue {
   private paused = false;
   private active: Job | null = null;
   private admission: AbortController | null = null;
+  private transfer: AbortController | null = null;
   private nextId = 0;
   private pending: Pending[] = [];
   private listeners = new Set<() => void>();
   private snapshot: LocalQueueSnapshot = Object.freeze({ enabled: false, paused: false, active: null, awaitingAdmission: false,
+    activeCancellable: false, activeCancellationRequested: false,
     waiting: Object.freeze([]), waitingBytes: 0 });
 
   private readonly waitMs: number;
@@ -84,6 +88,8 @@ export class LocalWorkstationQueue {
   private publish() {
     this.snapshot = Object.freeze({ enabled: this.enabled, paused: this.paused,
       active: this.active?.operation ?? null, awaitingAdmission: this.admission !== null,
+      activeCancellable: this.transfer !== null && !this.transfer.signal.aborted,
+      activeCancellationRequested: this.transfer?.signal.aborted ?? false,
       waiting: Object.freeze(this.pending.map(p => Object.freeze({ ...p.job }))),
       waitingBytes: this.pending.reduce((sum, p) => sum + p.job.bytes, 0) });
     this.listeners.forEach(listener => listener());
@@ -95,7 +101,7 @@ export class LocalWorkstationQueue {
     return () => {
       if (released) return;
       released = true;
-      if (this.active === job) this.active = null;
+      if (this.active === job) { this.active = null; this.transfer = null; }
       this.pump();
       this.publish();
     };
@@ -148,6 +154,19 @@ export class LocalWorkstationQueue {
   }
   cancelAdmission(reason: unknown = cancelled()) {
     this.admission?.abort(reason);
+  }
+
+  /** Cancel only this tab's current transfer, never another client's job.
+   * The workstation retains its own admission until the tool drains. */
+  beginTransfer(): AbortSignal {
+    if (!this.active || this.admission || this.transfer) throw new Error('Invalid local transfer state.');
+    this.transfer = new AbortController();
+    this.publish();
+    return this.transfer.signal;
+  }
+  cancelActiveTransfer() {
+    this.transfer?.abort(new DOMException('Local processing cancellation requested.', 'AbortError'));
+    this.publish();
   }
 
   cancel(id: number) { this.remove(id, cancelled()); }
