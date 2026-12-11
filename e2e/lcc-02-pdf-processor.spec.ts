@@ -263,3 +263,44 @@ test('LCC-08w: compatible local worker receives no document until a one-use perm
   expect(documentCount).toBe(1);
   expect(remotePosts()).toBe(0);
 });
+
+
+test('LCC-08y: recovery-required admission rejection never transmits a document or falls back', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const cors = {...headers,
+    'Access-Control-Allow-Headers':'authorization,content-type,x-omi-workstation-permit',
+    'Access-Control-Expose-Headers':'X-OMI-Workstation-Queue,X-OMI-Workstation-Status'};
+  let reserves=0, documents=0;
+  await page.route(endpoint + '/**', async route => {
+    const req=route.request();
+    if(req.method()==='OPTIONS') return route.fulfill({status:204,headers:cors});
+    expect(req.headers().authorization).toBe('Bearer ' + code);
+    const path=new URL(req.url()).pathname;
+    if(path==='/capability') return route.fulfill({headers:{...cors,'X-OMI-Workstation-Queue':'1'},body:'omi-workstation-pdf/1'});
+    if(path==='/queue/reserve'){
+      reserves++;
+      expect(req.postData()).toBeNull();
+      return route.fulfill({status:503,headers:{...cors,'X-OMI-Workstation-Status':'cleanup-unverified'},
+        json:{error:{code:'WORKSTATION_CLEANUP_UNVERIFIED'}}});
+    }
+    documents++;
+    return route.fulfill({status:500,headers:cors,body:'unexpected request'});
+  });
+  const result=await page.evaluate(async code=>{
+    const {connectWorkstation,capturePublicationProcessor,WorkstationCleanupUnverifiedError}=await import('/src/services/publicationProcessor.ts');
+    const {localWorkstationQueue:queue}=await import('/src/services/localWorkstationQueue.ts');
+    await connectWorkstation(code,AbortSignal.timeout(10000));
+    queue.setEnabled(true);
+    const local=await capturePublicationProcessor();
+    try {
+      await local.post('/render/pdf','application/json','application/pdf','{"html":"private specimen"}',AbortSignal.timeout(15000));
+      return false;
+    } catch(error) {
+      return error instanceof WorkstationCleanupUnverifiedError;
+    } finally {queue.setEnabled(false);}
+  },code);
+  expect(result).toBe(true);
+  expect(reserves).toBe(1);
+  expect(documents).toBe(0);
+  expect(remotePosts()).toBe(0);
+});
