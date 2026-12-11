@@ -12,6 +12,7 @@ import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 import { WorkstationAdmissionQueue } from './workstationAdmissionQueue.js';
+import { withWorkstationCancellation, workstationCancellationCheckpoint, workstationCancelled } from '../security/workstationCancellation.js';
 
 const MIB = 1024 * 1024;
 const DEFAULT_RESERVE_MIB = 256;
@@ -202,6 +203,7 @@ const routes = new Map<string, readonly [number, string]>([
 ] as const);
 
 async function processJob(path: string, query: URLSearchParams, input: Buffer) {
+  workstationCancellationCheckpoint();
   switch (path) {
     case '/render/pdf': {
       const job = JSON.parse(input.toString());
@@ -211,24 +213,29 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
     }
     case '/render/press': {
       const { executePressPdf } = await import('../services/pressPdf.js');
+      workstationCancellationCheckpoint();
       return { type: 'application/json', body: await executePressPdf(input) };
     }
     case '/render/press-proof': {
       const { executePressProof } = await import('../services/pressPdf.js');
+      workstationCancellationCheckpoint();
       return { type: 'application/octet-stream', body: await executePressProof(input) };
     }
     case '/import/pdf': {
       const fileName = query.get('fileName') ?? 'document.pdf';
       if (fileName.length > 240) throw new Error('Invalid PDF import file name.');
       const { executeWorkstationPdfImport } = await import('../import/pdf/workstationPdfImport.js');
+      workstationCancellationCheckpoint();
       return { type: 'application/json', body: await executeWorkstationPdfImport(input, fileName) };
     }
     case '/validate/jats': {
       const { executeWorkstationJatsValidation } = await import('../services/workstationPublicationValidation.js');
+      workstationCancellationCheckpoint();
       return { type: 'application/json', body: await executeWorkstationJatsValidation(input) };
     }
     case '/validate/epub': {
       const { executeWorkstationEpubCheck } = await import('../services/epubCheckExecutor.js');
+      workstationCancellationCheckpoint();
       return { type: 'application/json', body: await executeWorkstationEpubCheck(input) };
     }
     case '/inspect/pdf-pages': return { type: 'application/json', body: await executeIssuePdfPageText(input) };
@@ -241,11 +248,37 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
 // This is an opt-in, single-user workstation application. The systemd worker
 // remains a separate service with a Unix socket and never listens on TCP.
 export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities,
-  resources: ResourcePolicy = localResourcePolicy()) {
+  resources: ResourcePolicy = localResourcePolicy(), execute: typeof processJob = processJob) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
   const admission = new WorkstationAdmissionQueue(() => busy);
   let lastAttempt: AttemptMeasurement | null = null;
+  let activeCancellation: AbortController | null = null;
+
+  // A disconnected HTTP client requests cancellation, not early admission
+  // release. Keep the workstation busy until the operation and its awaited
+  // cleanup have settled. Never cancel a later request via an old response.
+  function beginAttempt(res: ServerResponse, kind: AttemptKind) {
+    busy = true;
+    const controller = new AbortController();
+    activeCancellation = controller;
+    const disconnect = () => {
+      if (!res.writableFinished) controller.abort(workstationCancelled());
+    };
+    res.once('close', disconnect);
+    if (res.destroyed) disconnect();
+    const measure = measureAttempt(kind);
+    return {
+      signal: controller.signal,
+      finish() {
+        res.removeListener('close', disconnect);
+        lastAttempt = measure();
+        activeCancellation = null;
+        busy = false;
+        admission.pump();
+      },
+    };
+  }
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.headers.host !== host + ':' + port || req.headers.origin !== origin) {
@@ -306,7 +339,8 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         res.writeHead(400, { Connection: 'close' }).end(); return;
       }
       try {
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...resourceSnapshot(resources, busy, lastAttempt), queueWaiting: admission.waitingCount, queueReserved: admission.reserved }));
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...resourceSnapshot(resources, busy, lastAttempt), queueWaiting: admission.waitingCount, queueReserved: admission.reserved,
+          cancellationPending: activeCancellation?.signal.aborted ?? false }));
       } catch {
         if (!res.headersSent) res.writeHead(503).end();
         else res.destroy();
@@ -319,20 +353,19 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       }
       if (busy || admission.blocksDirect) { res.writeHead(429, { Connection: 'close' }).end(); return; }
       if (!admits(resources, 0)) { rejectResource(res); return; }
-      busy = true;
-      const finish = measureAttempt('dependency-check');
+      const attempt = beginAttempt(res, 'dependency-check');
       try {
         if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
-        if (res.destroyed) return;
+        if (res.destroyed || attempt.signal.aborted) return;
         if (!admits(resources, 0)) { rejectResource(res); return; }
-        const report = await discover();
+        const report = await withWorkstationCancellation(attempt.signal, () => discover());
         if (!res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           await sendResult(res, JSON.stringify(report));
         }
       } catch {
         if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
-      } finally { lastAttempt = finish(); busy = false; admission.pump(); }
+      } finally { attempt.finish(); }
       return;
     }
     const [path = '', search = ''] = (req.url ?? '').split('?');
@@ -353,9 +386,8 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     // Budget the incoming buffers plus their concatenated copy, on top of
     // the local reserve. This is admission only, not a renderer memory bound.
     if (!admits(resources, length * 2)) { rejectResource(res); return; }
-    busy = true;
+    const attempt = beginAttempt(res, 'document');
     if (permit) admission.consume(permit);
-    const finish = measureAttempt('document');
     try {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -364,17 +396,17 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         if (size > length) { res.writeHead(413).end(); return; }
         chunks.push(chunk);
       }
-      if (size !== length || res.destroyed) return;
+      if (size !== length || res.destroyed || attempt.signal.aborted) return;
       // Memory may have fallen while receiving the request. Recheck before
       // allocating the contiguous copy and invoking any publication tool.
       if (!admits(resources, size)) { rejectResource(res); return; }
       if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
-      if (res.destroyed) return;
+      if (res.destroyed || attempt.signal.aborted) return;
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
-      const result = await processJob(path, query, input);
-      if (res.destroyed) return;
+      const result = await withWorkstationCancellation(attempt.signal, () => execute(path, query, input));
+      if (res.destroyed || attempt.signal.aborted) return;
       if (result.renderer) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
@@ -392,7 +424,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
             ? 'Local PDF import failed. Check qpdf, Poppler, PDF permissions and text availability. OCR is not supported.'
             : 'Local PDF processing failed. Check the workstation tools and settings.' },
       }));
-    } finally { lastAttempt = finish(); busy = false; admission.pump(); }
+    } finally { attempt.finish(); }
   });
   server.once('close', () => admission.close());
   server.requestTimeout = 120_000; // Receiving the body only. Renderers enforce their own job deadlines.
