@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { request } from 'node:http';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
-import { createWorkstationProcessor, workstationMemoryReserve } from '../workers/workstationPdf.js';
+import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile } from '../workers/workstationPdf.js';
 
 const yes = async () => true;
 const no = async () => false;
@@ -69,14 +69,30 @@ test('dependency discovery is authenticated, uses the single job slot and preser
   assert.equal((await get('/capabilities', bearer, 'https://other.example.test')).status, 403);
   assert.equal((await get('/capabilities', bearer, origin, 'other.example.test')).status, 403);
   assert.equal((await get('/capability', bearer)).body, 'omi-workstation-pdf/1');
+  assert.equal((await get('/resources', 'Bearer wrong')).status, 401);
+  assert.equal((await get('/resources', bearer, 'https://other.example.test')).status, 403);
+  const initial = JSON.parse((await get('/resources', bearer)).body);
+  assert.equal(initial.protocol, 'omi-workstation-resources/1');
+  assert.equal(initial.lastAttempt, null);
+  assert.equal(initial.busy, false);
+  assert.equal(initial.reserveMiB, 256);
+  assert.equal(initial.availableMiB, 1024);
   assert.equal(calls, 0);
   const pending = get('/capabilities', bearer);
   await running;
   assert.equal((await get('/capabilities', bearer)).status, 429);
+  assert.equal(JSON.parse((await get('/resources', bearer)).body).busy, true);
   release();
   const result = await pending;
   assert.equal(result.status, 200);
   assert.equal(JSON.parse(result.body).operations.slicePdf, 'detected');
+  const final = JSON.parse((await get('/resources', bearer)).body);
+  assert.equal(final.busy, false);
+  assert.equal(final.lastAttempt.kind, 'dependency-check');
+  for (const n of [final.lastAttempt.elapsedMs, final.lastAttempt.nodeCpuMs, final.lastAttempt.nodeRssMiB]) {
+    assert.ok(Number.isSafeInteger(n) && n >= 0);
+  }
+  assert.deepEqual(Object.keys(final.lastAttempt).sort(), ['elapsedMs','kind','nodeCpuMs','nodeRssMiB']);
   assert.equal(calls, 1);
 });
 
@@ -158,4 +174,15 @@ test('authenticated local memory admission rejects before probes and before proc
   assert.equal(JSON.parse(admitted.body).error.code, 'WORKSTATION_PDF_FAILED');
   assert.equal((await send('/capabilities')).status, 200);
   assert.equal(probes, 1);
+});
+
+
+test('resource profiles preserve defaults and apply an explicit bounded override', () => {
+  const mib = 1024 * 1024;
+  assert.deepEqual(workstationResourceProfile(undefined, undefined), { profile: 'balanced', reserveBytes: 256 * mib });
+  assert.deepEqual(workstationResourceProfile('conservative', undefined), { profile: 'conservative', reserveBytes: 512 * mib });
+  assert.deepEqual(workstationResourceProfile('compact', undefined), { profile: 'compact', reserveBytes: 128 * mib });
+  assert.deepEqual(workstationResourceProfile('balanced', '768'), { profile: 'custom', reserveBytes: 768 * mib });
+  assert.throws(() => workstationResourceProfile('unknown', '768'), /PROFILE/);
+  assert.throws(() => workstationResourceProfile('compact', '127'), /MIN_AVAILABLE/);
 });
