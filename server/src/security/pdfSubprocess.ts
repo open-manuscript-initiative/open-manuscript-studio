@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { markWorkstationCleanupUnverified, workstationCancellationCheckpoint } from './workstationCancellation.js';
+import { workstationSubprocessEnvironment } from './workstationWorkspace.js';
 
 const MAX_TERMINATION_WAIT_MS = 5_000;
 
@@ -72,7 +73,7 @@ export function runPdfSubprocess(
       // setsid() on POSIX; direct and descendant processes share this PGID
       // unless they deliberately create their own session.
       detached: process.platform !== 'win32',
-      env: options.env,
+      env: workstationSubprocessEnvironment(options.env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
