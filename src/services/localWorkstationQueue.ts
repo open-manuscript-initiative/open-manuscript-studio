@@ -13,6 +13,7 @@ export interface LocalQueueSnapshot {
   enabled: boolean;
   paused: boolean;
   active: LocalOperation | null;
+  awaitingAdmission: boolean;
   waiting: readonly Readonly<Job>[];
   waitingBytes: number;
 }
@@ -64,10 +65,11 @@ export class LocalWorkstationQueue {
   private enabled = false;
   private paused = false;
   private active: Job | null = null;
+  private admission: AbortController | null = null;
   private nextId = 0;
   private pending: Pending[] = [];
   private listeners = new Set<() => void>();
-  private snapshot: LocalQueueSnapshot = Object.freeze({ enabled: false, paused: false, active: null,
+  private snapshot: LocalQueueSnapshot = Object.freeze({ enabled: false, paused: false, active: null, awaitingAdmission: false,
     waiting: Object.freeze([]), waitingBytes: 0 });
 
   private readonly waitMs: number;
@@ -81,7 +83,7 @@ export class LocalWorkstationQueue {
 
   private publish() {
     this.snapshot = Object.freeze({ enabled: this.enabled, paused: this.paused,
-      active: this.active?.operation ?? null,
+      active: this.active?.operation ?? null, awaitingAdmission: this.admission !== null,
       waiting: Object.freeze(this.pending.map(p => Object.freeze({ ...p.job }))),
       waitingBytes: this.pending.reduce((sum, p) => sum + p.job.bytes, 0) });
     this.listeners.forEach(listener => listener());
@@ -133,8 +135,24 @@ export class LocalWorkstationQueue {
     pending.job.priority = priority;
     this.publish();
   }
+  /** The tab's active transfer may still be waiting for a workstation
+   * permit. Only that body-free wait is cancellable here, not a running job. */
+  beginAdmission(): { signal: AbortSignal; finish: () => void } {
+    if (!this.active || this.admission) throw new Error('Invalid local admission state.');
+    const controller = new AbortController();
+    this.admission = controller;
+    this.publish();
+    return { signal: controller.signal, finish: () => {
+      if (this.admission === controller) { this.admission = null; this.publish(); }
+    } };
+  }
+  cancelAdmission(reason: unknown = cancelled()) {
+    this.admission?.abort(reason);
+  }
+
   cancel(id: number) { this.remove(id, cancelled()); }
   cancelWaiting(reason: unknown = cancelled()) {
+    this.cancelAdmission(reason);
     const pending = this.pending.splice(0);
     for (const p of pending) { p.dispose(); p.reject(reason); }
     this.publish();
