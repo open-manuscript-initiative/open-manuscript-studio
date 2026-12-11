@@ -415,10 +415,13 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
       }
       const { spawnSync } = await import('node:child_process');
       await t.test('the OJS page-range export retains only the selected article DOI', { skip: spawnSync('qpdf', ['--version']).status !== 0 }, async () => {
-        const { executeIssuePdfSlice, encodeIssuePdfSlice } = await import('../server/dist/services/issuePdfSlice.js');
+        const { executeIssuePdfSlice, executeIssuePdfSliceRange, encodeIssuePdfSlice } = await import('../server/dist/services/issuePdfSlice.js');
         const slice = await executeIssuePdfSlice(encodeIssuePdfSlice(pdf.bytes, 5, 8));
         const slicedPath = join(dir, 'sliced.pdf'); await writeFile(slicedPath, slice);
         assert.deepEqual(annotationLinks(slicedPath), [{ page: 1, url: 'https://doi.org/10.1234/fig1' }]);
+        const direct = await executeIssuePdfSliceRange(Buffer.from(pdf.bytes), 5, 8);
+        const directPath = join(dir, 'direct-sliced.pdf'); await writeFile(directPath, direct);
+        assert.deepEqual(annotationLinks(directPath), annotationLinks(slicedPath));
       });
       await t.test('recurring DOI links switch at article boundaries and clear for missing metadata', async () => {
         const second = input.sections[1]!.articles[0]!;
