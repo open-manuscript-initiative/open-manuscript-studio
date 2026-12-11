@@ -38,7 +38,11 @@ test('LCC-02: complete OJS issue uses one local processor and never uploads slic
     if (url.pathname === '/capability') return route.fulfill({headers, body:'omi-workstation-pdf/1'});
     localJobs.push(url.pathname + url.search);
     if (url.pathname === '/render/pdf') {
-      expect(request.postDataJSON().html).toContain('Imported body 7');
+      // Print hyphenation deliberately inserts discretionary soft hyphens.
+      // Assert that both source articles survive without requiring identical HTML spelling.
+      const html = String(request.postDataJSON().html).replaceAll('\u00ad', '');
+      expect(html).toContain('Imported body 7');
+      expect(html).toContain('Imported body 8');
       return route.fulfill({headers:{...headers, 'X-OMI-PDF-Renderer':'test-local', 'X-OMI-PDF-Renderer-Version':'1'},
         contentType:'application/pdf', body:fullPdf});
     }
