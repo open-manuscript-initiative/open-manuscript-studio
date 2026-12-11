@@ -1,5 +1,6 @@
 import { sha256HexSync } from '../../model/stateDigest';
 import { createBlankManuscript } from '../../document/createBlankManuscript';
+import { migrateIdentityModel } from '../../document/migrateIdentityModel';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
 import { mergeOmiDocumentAsStudy } from '../../model/studyImport';
 import { createInitialVersioningEnvelope, extractManuscriptState } from '../../model/versioning';
@@ -213,6 +214,9 @@ export function createVolumeFromOmpHandoff(launch: OmpVolumeHandoff, fallbackLoc
       fullSourceFingerprint: sourceByChapter.has(null) ? fingerprintOmpVolumeSource(sourceByChapter.get(null)) : undefined,
       importedAt: blank.createdAt },
   } };
-  return ensureManuscriptRevisionStateDigests({ ...state,
-    ...createInitialVersioningEnvelope(state, { summary: 'Imported OMP volume', timestamp: blank.createdAt, completeness: 'complete' }) });
+  // Normalize the assembled volume before sealing its first revision.
+  // Loading the committed document must not silently change its state digest.
+  const normalized = migrateIdentityModel({ ...state, updatedAt: blank.createdAt });
+  return ensureManuscriptRevisionStateDigests({ ...normalized,
+    ...createInitialVersioningEnvelope(normalized, { summary: 'Imported OMP volume', timestamp: blank.createdAt, completeness: 'complete' }) });
 }
