@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from './pdfSubprocess.js';
+import { withWorkstationCancellation, workstationCancelled } from './workstationCancellation.js';
 
 const options = (cwd: string, timeoutMs = 2_000) => ({
   cwd,
@@ -101,4 +102,46 @@ test('normal CLI exit also cleans up a background Linux grandchild', async (t) =
   const grandchildPid = Number(await readFile(marker, 'utf8'));
   assert.ok(grandchildPid > 1);
   await waitForStopped(grandchildPid);
+});
+
+
+test('workstation cancellation drains the current subprocess and prevents the next stage', {timeout: 15_000}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'omi-pdf-cancel-'));
+  const started = join(directory, 'started');
+  const release = join(directory, 'release');
+  const completed = join(directory, 'completed');
+  const skipped = join(directory, 'skipped');
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const controller = new AbortController();
+  const script = [
+    "const fs=require('node:fs');",
+    "const [started,release,completed]=process.argv.slice(1);",
+    "fs.writeFileSync(started,'yes');",
+    "const timer=setInterval(()=>{if(fs.existsSync(release)){",
+    "clearInterval(timer);fs.writeFileSync(completed,'yes');}},10);",
+  ].join('');
+  let settled = false;
+  const job = withWorkstationCancellation(controller.signal, async () => {
+    await runPdfSubprocess(process.execPath, ['-e', script, started, release, completed], options(directory, 10_000));
+    await runPdfSubprocess(process.execPath,
+      ['-e', "require('node:fs').writeFileSync(process.argv[1],'unexpected')", skipped], options(directory));
+  });
+  const result = assert.rejects(job, {name:'AbortError'}).finally(() => { settled = true; });
+  try {
+    let entered = false;
+    for (let i = 0; i < 400; i++) {
+      if (await readFile(started, 'utf8').catch(() => null) === 'yes') { entered = true; break; }
+      await pause(10);
+    }
+    assert.equal(entered, true);
+    controller.abort(workstationCancelled());
+    await pause(30);
+    assert.equal(settled, false, 'a running tool must not be abandoned on cancellation');
+  } finally { await writeFile(release, 'yes'); }
+  await result;
+  assert.equal(await readFile(completed, 'utf8'), 'yes');
+  await assert.rejects(readFile(skipped), {code:'ENOENT'});
+  // The cancelled scope must not poison the next independent operation.
+  const recovered = await runPdfSubprocess(process.execPath, ['-e','process.stdout.write("recovered")'], options(directory));
+  assert.equal(recovered.stdout, 'recovered');
 });
