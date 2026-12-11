@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from './pdfSubprocess.js';
-import { withWorkstationCancellation, workstationCancelled } from './workstationCancellation.js';
+import { withWorkstationCancellation, workstationCancelled, workstationCancellationCheckpoint, verifyWorkstationCleanup, WorkstationCleanupUnverifiedError } from './workstationCancellation.js';
 
 const options = (cwd: string, timeoutMs = 2_000) => ({
   cwd,
@@ -144,4 +144,41 @@ test('workstation cancellation drains the current subprocess and prevents the ne
   // The cancelled scope must not poison the next independent operation.
   const recovered = await runPdfSubprocess(process.execPath, ['-e','process.stdout.write("recovered")'], options(directory));
   assert.equal(recovered.stdout, 'recovered');
+});
+
+
+test('local timeout marks cleanup unverified even if a publication stage catches the error', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'omi-pdf-uncertain-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let recovery = 0;
+  let continued = false;
+  await assert.rejects(withWorkstationCancellation(new AbortController().signal, async () => {
+    try {
+      await runPdfSubprocess(process.execPath, ['-e', 'setInterval(()=>{},10000)'], options(directory, 300));
+    } catch (error) {
+      assert.ok(error instanceof PdfSubprocessTimeoutError);
+    }
+    workstationCancellationCheckpoint();
+    continued = true;
+  }, () => { recovery++; }), WorkstationCleanupUnverifiedError);
+  assert.equal(continued, false);
+  assert.equal(recovery, 1);
+  // A shared/server-side call outside this local scope retains its own behavior.
+  workstationCancellationCheckpoint();
+  const next = await runPdfSubprocess(process.execPath, ['-e', 'process.stdout.write("ok")'], options(directory));
+  assert.equal(next.stdout, 'ok');
+});
+
+test('failed local temporary-file cleanup cannot be translated into a successful result', async () => {
+  let recovery = 0;
+  const controller = new AbortController();
+  await assert.rejects(withWorkstationCancellation(controller.signal, async () => {
+    try { await verifyWorkstationCleanup(async () => { throw new Error('test removal failure'); }); }
+    catch { /* Simulate an optional evidence stage swallowing its failure. */ }
+    return 'must not escape as success';
+  }, () => { recovery++; }), WorkstationCleanupUnverifiedError);
+  assert.equal(recovery, 1);
+  // The cleanup wrapper never blocks unrelated work outside a local scope.
+  await assert.rejects(verifyWorkstationCleanup(async () => { throw new Error('ordinary failure'); }), /ordinary failure/);
+  assert.equal(await verifyWorkstationCleanup(async () => 42), 42);
 });
