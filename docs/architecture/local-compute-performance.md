@@ -77,3 +77,47 @@ fonts and visual fidelity. The local workload does not measure Studio
 server load; the controlled 20/50/100 user server/client comparison
 belongs to LCC-12. Neither this evidence nor an isolated CI result closes
 LCC-08 physical release acceptance, LCC-09 or LCC-12.
+
+
+## LCC-09b — Linux process-tree and temporary-storage sampling
+
+The long-issue smoke now creates a private harness-owned temporary parent
+and directs the candidate's TMP, TEMP and TMPDIR there before launch.
+The existing per-attempt workspaces and recovery policy remain intact.
+After reaping the worker, the harness attempts to remove only the empty
+parent and records the result; it never sweeps retained files.
+
+Each HTTP operation has a separate `samples` receipt
+(`omi-linux-workstation-samples/1`). The observer samples Linux procfs
+and the private temporary parent before the request, every 50 ms plus
+scan time, and after the response and idle check. It uses bounded scans,
+PID/start-time identities, ancestry and previously observed reparented
+descendants. It never signals a process. Recorded measurements include:
+
+- Sampled peak summed RSS and observed process count.
+- Observed CPU tick deltas and lower-bound mean CPU core-equivalent
+  utilization (1000 permille means one logical core).
+- Sampled peak apparent and allocated regular-file bytes under the
+  temporary parent. Hard links are counted once; symlinks are not
+  traversed. File contents are not read.
+- Sampling window, target interval, sample and partial/unavailable
+  scan counts, and sample-limit status. Unavailable metrics are null.
+
+Request latency is measured separately; the sampling window also
+includes the initial/final scans and idle check. Compare like-for-like
+runs because the observer itself adds overhead. Short-lived or
+unobserved detached processes and activity between samples can be
+missed. RSS counts shared pages repeatedly. CPU deltas omit execution
+before first and after last observation; they are not kernel lifetime
+accounting. Allocated bytes are file block counts, not volume-level
+usage, deleted-open file usage, directory metadata or write amplification.
+Noncooperating tools writing outside the parent are not measured.
+
+The existing Linux CI candidate runs the sampler automatically. This
+supplements the Node-process metrics, without adding production runtime
+telemetry, dependencies, remote fallback, performance pass thresholds
+or changes to admission policy. Windows/macOS physical-device measurement,
+true process-tree peak accounting and server load comparisons remain
+outstanding. Regression tests cover PID reuse, reparented children,
+partial scans, bounded symlink-safe disk enumeration, a real child
+process and integration with per-operation measurement.
