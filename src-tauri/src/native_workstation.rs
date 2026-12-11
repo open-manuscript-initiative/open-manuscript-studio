@@ -56,6 +56,7 @@ pub struct ProcessResources {
     scope: &'static str,
     active_processes: u32,
     cpu_ms: u64,
+    #[serde(rename = "memoryMiB")]
     memory_mib: u64,
 }
 
