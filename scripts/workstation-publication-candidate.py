@@ -20,6 +20,7 @@ import subprocess
 import stat
 import tempfile
 import threading
+import time
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
@@ -142,7 +143,7 @@ def successful(response, media):
     status, headers, body = response
     # Only disclose known fixed policy codes, never arbitrary tool output.
     policy = headers.get("x-omi-workstation-status")
-    detail = f", {policy}" if policy in ("low-memory", "cpu-pressure") else ""
+    detail = f", {policy}" if policy in ("low-memory", "cpu-pressure", "cleanup-unverified") else ""
     require(status == 200 and headers.get("content-type", "").split(";")[0] == media,
             f"Local {media} request failed (HTTP {status}{detail}).")
     return headers, body
@@ -189,6 +190,145 @@ def verify_pdf_pages(headers, pdf):
             "pdfImport": "passed", "physicalPageCount": 2,
             "extractedPdfSha256": hashlib.sha256(extracted).hexdigest()}
 
+
+# A fixed-size transport workload, deliberately separate from the real
+# manuscript-pagination and footnote-layout acceptance fixture.
+LONG_ISSUE_PAGE_COUNTS = (10, 10, 9, 9, 9, 9, 9, 9)
+LONG_ISSUE_PAGES = sum(LONG_ISSUE_PAGE_COUNTS)
+LONG_ISSUE_NOTE_MARKERS = 152
+LONG_ISSUE_FORMAT = "omi-workstation-long-issue-performance/1"
+
+
+def long_issue_fixture():
+    pages = []
+    ranges = []
+    note_count = 0
+    for article, count in enumerate(LONG_ISSUE_PAGE_COUNTS, 1):
+        first = len(pages) + 1
+        for offset in range(count):
+            number = len(pages) + 1
+            marker = f"OMIPAGE{number:03d}"
+            notes = []
+            for _ in range(3 if number <= 4 else 2):
+                note_count += 1
+                notes.append(f"<p>OMINOTE{note_count:03d} Synthetic reference note.</p>")
+            heading = (f'<h2>Study {article}</h2><p><a href="https://doi.org/10.1234/omi-benchmark-{article}">'
+                       f'Synthetic DOI {article}</a></p>' if offset == 0 else "")
+            paragraphs = "".join(
+                "<p>" + ("This synthetic editorial paragraph measures local publication processing. " * 3) + "</p>"
+                for _ in range(4))
+            pages.append(f'<section><h1>{marker}</h1>{heading}{paragraphs}'
+                         f'<div class="notes">{"".join(notes)}</div></section>')
+        ranges.append({"article": article, "firstPage": first, "lastPage": len(pages)})
+    require(len(pages) == 74 and note_count == LONG_ISSUE_NOTE_MARKERS, "Invalid benchmark fixture.")
+    html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><style>'
+            '@page { size: A5; margin: 15mm; } body { margin: 0; font-family: serif; font-size: 10pt; }'
+            'h1 { font-size: 13pt; } h2 { font-size: 12pt; } p { margin: 0 0 4pt; }'
+            'section + section { break-before: page; } .notes { font-size: 8pt; }'
+            '</style></head><body>' + "".join(pages) + '</body></html>')
+    return html.encode("utf-8"), ranges
+
+
+def verify_long_issue_pages(data, first, last):
+    evidence = json.loads(data)
+    pages = evidence.get("pages")
+    require(evidence.get("pageCount") == last - first + 1 and isinstance(pages, list) and
+            len(pages) == last - first + 1 and all(isinstance(page, str) for page in pages),
+            "Long issue physical page count mismatch.")
+    for number, page in enumerate(pages, first):
+        require(re.findall(r"OMIPAGE\d{3}", page) == [f"OMIPAGE{number:03d}"],
+                "Long issue physical page marker mismatch.")
+        # Numbered synthetic reference markers detect loss, duplication and
+        # reordering; they do not prove semantic footnote layout.
+        begin = 2 * (number - 1) + min(number - 1, 4) + 1
+        expected = [f"OMINOTE{i:03d}" for i in range(begin, begin + (3 if number <= 4 else 2))]
+        require(re.findall(r"OMINOTE\d{3}", page) == expected,
+                "Long issue reference marker mismatch.")
+
+
+def benchmark_resource_snapshot(headers, *, idle_timeout=5):
+    deadline = time.monotonic() + idle_timeout
+    while True:
+        _, body = successful(request("/resources", headers, timeout=5), "application/json")
+        value = json.loads(body)
+        require(value.get("protocol") == "omi-workstation-resources/1" and
+                type(value.get("busy")) is bool and value.get("recoveryRequired") is False,
+                "Benchmark resource report unavailable or recovery required.")
+        if not value["busy"]:
+            break
+        require(time.monotonic() < deadline, "Benchmark processor did not become idle.")
+        time.sleep(0.05)
+    for name in ("reserveMiB", "availableMiB", "logicalParallelism", "nodeRssMiB"):
+        require(type(value.get(name)) is int and 0 <= value[name] <= 2**31,
+                "Invalid benchmark resource measurement.")
+    require(value["logicalParallelism"] > 0 and value["cpuBusyPercent"] == 100,
+            "Unexpected benchmark resource policy.")
+    return value
+
+
+def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, timeout=160):
+    before = benchmark_resource_snapshot(headers)
+    started = time.perf_counter_ns()
+    response_headers, result = successful(request(path, headers, body, media, limit=limit,
+                                                  timeout=timeout), accept)
+    elapsed = (time.perf_counter_ns() - started) // 1_000_000
+    after = benchmark_resource_snapshot(headers)
+    attempt = after.get("lastAttempt")
+    require(isinstance(attempt, dict) and attempt.get("kind") == "document",
+            "Missing completed benchmark attempt.")
+    for key in ("elapsedMs", "nodeCpuMs", "nodeRssMiB"):
+        require(type(attempt.get(key)) is int and 0 <= attempt[key] <= 2**53-1,
+                "Invalid benchmark attempt measurement.")
+    # These are process snapshots, not aggregate tool-tree or peak RSS.
+    return response_headers, result, {
+        "elapsedMs": elapsed, "requestBodyBytes": len(body), "responseBodyBytes": len(result),
+        "responseSha256": hashlib.sha256(result).hexdigest(),
+        "workerElapsedMs": attempt["elapsedMs"], "workerNodeCpuMs": attempt["nodeCpuMs"],
+        "workerNodeRssMiBAtEnd": attempt["nodeRssMiB"],
+        "availableMiBBefore": before["availableMiB"], "availableMiBAfter": after["availableMiB"],
+    }
+
+
+def benchmark_long_issue(headers, runs=1):
+    require(type(runs) is int and 1 <= runs <= 3, "Benchmark run count must be 1–3.")
+    html, ranges = long_issue_fixture()
+    job = json.dumps({"html": html.decode("utf-8")}, ensure_ascii=False).encode("utf-8")
+    initial = benchmark_resource_snapshot(headers)
+    measurements = []
+    for index in range(runs):
+        metadata, pdf, render = benchmark_operation(headers, "/render/pdf", job,
+            "application/json", "application/pdf", limit=MAX_PDF)
+        require(pdf.startswith(b"%PDF-") and metadata.get("x-omi-pdf-renderer") == "vivliostyle-cli" and
+                metadata.get("x-omi-pdf-renderer-version") == "11.0.4", "Invalid benchmark PDF.")
+        _, evidence, inspect = benchmark_operation(headers, "/inspect/pdf-pages", pdf,
+            "application/pdf", "application/json")
+        verify_long_issue_pages(evidence, 1, LONG_ISSUE_PAGES)
+        extracts = []
+        for article in ranges:
+            first, last = article["firstPage"], article["lastPage"]
+            _, sliced, extract = benchmark_operation(headers,
+                f"/slice/pdf?firstPage={first}&lastPage={last}", pdf,
+                "application/pdf", "application/pdf", limit=MAX_PDF)
+            require(sliced.startswith(b"%PDF-"), "Invalid benchmark slice.")
+            _, evidence, inspect_slice = benchmark_operation(headers, "/inspect/pdf-pages", sliced,
+                "application/pdf", "application/json")
+            verify_long_issue_pages(evidence, first, last)
+            extracts.append({**article, "slice": extract, "inspect": inspect_slice})
+        operations = [render, inspect] + [stage for article in extracts
+                                         for stage in (article["slice"], article["inspect"])]
+        measurements.append({"run": index + 1, "render": render, "inspect": inspect,
+                             "articles": extracts,
+                             "totalRequestBodyBytes": sum(op["requestBodyBytes"] for op in operations),
+                             "totalResponseBodyBytes": sum(op["responseBodyBytes"] for op in operations),
+                             "totalOperationElapsedMs": sum(op["elapsedMs"] for op in operations)})
+    return {"format": LONG_ISSUE_FORMAT, "fixture": "synthetic-fixed-layout-v1",
+            "htmlSha256": hashlib.sha256(html).hexdigest(), "jobSha256": hashlib.sha256(job).hexdigest(),
+            "physicalPages": LONG_ISSUE_PAGES, "articleCount": len(ranges),
+            "syntheticNoteMarkers": LONG_ISSUE_NOTE_MARKERS, "logicalParallelism": initial["logicalParallelism"],
+            "memoryReserveMiB": initial["reserveMiB"], "cpuAdmissionDisabled": True,
+            "scope": "loopback-only-client-timing-and-node-snapshots",
+            "measurements": measurements, "physicalDeviceAcceptance": False,
+            "semanticFootnoteLayoutTested": False, "peakProcessTreeMemoryTested": False}
 
 
 EPUBCHECK_VERSION = "5.3.0"
@@ -445,7 +585,9 @@ def verify_press(headers, tool_info, standard, preflight_python):
 
 
 def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, evidence,
-          epub_home=None, press_icc=None, preflight_python=None):
+          epub_home=None, press_icc=None, preflight_python=None, long_issue_runs=0):
+    require(type(long_issue_runs) is int and 0 <= long_issue_runs <= 3 and
+            (not long_issue_runs or target == "linux-x64"), "Long issue benchmark requires Linux PDF tools.")
     manifest, node = verify_candidate(bootstrap, dependencies, directory, target, source_sha)
     # Bind this test to the exact candidate dependency review, not merely the
     # fact that npm completed. The npm inventory is still unsigned evidence.
@@ -518,7 +660,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         rejected = json.dumps({"html": '<img src="https://invalid.example.test/private.png">'}).encode()
         rejection = request("/render/pdf", headers, rejected, "application/json")
         require(rejection[0] == 503 and
-                rejection[1].get("x-omi-workstation-status") not in ("low-memory", "cpu-pressure"),
+                rejection[1].get("x-omi-workstation-status") not in ("low-memory", "cpu-pressure", "cleanup-unverified"),
                 "Unsafe non-embedded PDF source was not rejected by source validation.")
         pages = verify_pdf_pages(headers, pdf) if target == "linux-x64" else {
             "pdfPageInspection": "not-tested", "pdfPageExtraction": "not-tested", "pdfImport": "not-tested"}
@@ -527,6 +669,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             epub_receipt = {"epubValidationTested": True, "epubcheck": epub_tools,
                             "validEpubSha256": validate_epub(headers, epub_specimen(True), True),
                             "invalidEpubSha256": validate_epub(headers, epub_specimen(False), False)}
+        long_issue_receipt = {"longIssueBenchmark": benchmark_long_issue(headers, long_issue_runs)} if long_issue_runs else {}
         press_receipt = {"pressProductionTested": False, "pdfxConformanceTested": False,
                          "pressProofTested": False}
         if press_tools is not None:
@@ -547,7 +690,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             "pdfRendering": "passed", "pdfSha256": hashlib.sha256(pdf).hexdigest(),
             "unsafePdfSource": "rejected", "jatsValidation": "passed",
             "validJatsSha256": valid_sha, "invalidJatsSha256": invalid_sha, "unsafeJatsSha256": unsafe_sha,
-            **pages, **epub_receipt, **press_receipt,
+            **pages, **epub_receipt, **press_receipt, **long_issue_receipt,
             "ownedProcessReaped": True, "distributionReady": False}
 
 
@@ -575,6 +718,8 @@ def main():
     parser.add_argument("--epub-home", type=Path)
     parser.add_argument("--press-icc", type=Path)
     parser.add_argument("--preflight-python", type=Path)
+    parser.add_argument("--long-issue-runs", type=int, choices=range(1, 4), default=0,
+                        help="Measure the synthetic 74-page issue on a staged Linux workstation.")
     args = parser.parse_args()
     if args.command == "stage":
         stage(args.bootstrap, args.dependencies, args.directory, args.target, args.source_sha)
@@ -584,7 +729,7 @@ def main():
         require(not args.receipt.exists() and not args.receipt.is_symlink(), "Receipt already exists.")
         receipt = smoke(args.bootstrap, args.dependencies, args.directory, args.target,
                         args.source_sha, args.browser_info, args.evidence,
-                        args.epub_home, args.press_icc, args.preflight_python)
+                        args.epub_home, args.press_icc, args.preflight_python, args.long_issue_runs)
         write_json(args.receipt, receipt)
         print("Synthetic local publication smoke passed; distribution approval remains pending.")
 
