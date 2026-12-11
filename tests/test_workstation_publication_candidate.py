@@ -287,7 +287,7 @@ class PublicationCandidateTest(unittest.TestCase):
         result = sampler.report()
         self.assertEqual(result["observedProcessIdentities"], 4)
         self.assertEqual(result["sampledPeakSummedRssBytes"], 26 * 4096)
-        self.assertEqual(result["sampledPeakLiveProcesses"], 3)
+        self.assertEqual(result["sampledPeakObservedProcesses"], 3)
         self.assertEqual(result["observedCpuDeltaMsLowerBound"], 170)
         self.assertEqual(result["partialOrUnavailableProcessScans"], 1)
         sampler.add({10: (10, 1, 999, 2000, 1000)}, True)
@@ -337,7 +337,7 @@ class PublicationCandidateTest(unittest.TestCase):
                 self.assertTrue((workspace / "data").exists())
             result = sampler.report()
             self.assertGreaterEqual(result["processSamples"], 2)
-            self.assertGreaterEqual(result["sampledPeakLiveProcesses"], 2)
+            self.assertGreaterEqual(result["sampledPeakObservedProcesses"], 2)
             self.assertGreaterEqual(result["sampledPeakWorkspaceApparentBytes"], 16384)
         finally:
             child.terminate()
