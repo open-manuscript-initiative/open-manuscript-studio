@@ -1,3 +1,4 @@
+import { verifyWorkstationCleanup } from '../security/workstationCancellation.js';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -171,7 +172,7 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
       rendererVersion,
     };
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true }));
   }
 }
 
