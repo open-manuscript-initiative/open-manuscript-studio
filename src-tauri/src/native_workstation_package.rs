@@ -493,6 +493,54 @@ fn empty_state(key: &[u8;32], module_digest: &str, target: &str) -> State {
         key_sha256: key_fingerprint(key), high_water: 0, current: None, previous: None }
 }
 
+// The native tempfile and JS mkdtemp stages share a six-character
+// alphanumeric suffix. Restrict cleanup to the reserved transaction names;
+// do not touch unknown entries, content-addressed slots, or links.
+fn temporary_name(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|suffix|
+        suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn state_temporary_name(name: &str) -> bool {
+    if temporary_name(name, ".state-") { return true; }
+    // The offline JS writer uses a lowercase random UUID followed by .tmp.
+    let Some(uuid) = name.strip_prefix(".state-").and_then(|s| s.strip_suffix(".tmp")) else {
+        return false;
+    };
+    uuid.len() == 36 && uuid.bytes().enumerate().all(|(i, b)|
+        if [8, 13, 18, 23].contains(&i) { b == b'-' }
+        else { b.is_ascii_digit() || (b'a'..=b'f').contains(&b) })
+}
+
+/// Called only after taking the cooperating store lease and verifying the
+/// state and both referenced generations. Never recovers a stale lock, resets
+/// state, promotes an orphan slot, or touches a sibling store/download.
+fn clean_interrupted_transaction(root: &Path) -> Result<(), String> {
+    let packages = root.join("packages");
+    for (parent, stages) in [(root, false), (packages.as_path(), true)] {
+        directory(parent)?;
+        for entry in fs::read_dir(parent).map_err(|_| invalid())? {
+            let entry = entry.map_err(|_| invalid())?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue; };
+            let candidate = if stages { temporary_name(name, ".stage-") }
+                else { state_temporary_name(name) };
+            if !candidate { continue; }
+            let metadata = fs::symlink_metadata(entry.path()).map_err(|_| invalid())?;
+            if !ordinary(&metadata) { continue; }
+            // remove_dir_all does not follow directory symlinks. As with all
+            // store transactions, hostile same-user filesystem races are
+            // outside the private-store/cooperative-lock trust boundary.
+            if stages && metadata.is_dir() {
+                fs::remove_dir_all(entry.path()).map_err(|_| invalid())?;
+            } else if !stages && metadata.is_file() {
+                fs::remove_file(entry.path()).map_err(|_| invalid())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Both directory and single-file first installs publish a whole verified
 /// store only on success. A preexisting damaged store is never reset.
 fn with_install_root(root: &Path, key: &[u8;32], module_digest: &str, target: &str,
@@ -507,6 +555,7 @@ fn with_install_root(root: &Path, key: &[u8;32], module_digest: &str, target: &s
         let mut state = read_state(&root, key, module_digest, target)?;
         ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
         verify_state_generations(&root, &state, key, module_digest, target)?;
+        clean_interrupted_transaction(&root)?;
         return action(&root, &mut state);
     }
     ensure(expected_high_water == 0 && expected_current.is_none())?;
@@ -782,6 +831,7 @@ pub(super) fn rollback_selected(root: &Path, key: &[u8;32], module: &[u8], offer
     let mut state = read_state(&root, key, &module_digest, expected_target)?;
     ensure(selection(&state) == *offer && state.current.is_some() && state.previous.is_some())?;
     verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
+    clean_interrupted_transaction(&root)?;
     state.current = state.previous.take();
     // high_water intentionally remains unchanged.
     publish_state(&root, &state)?;
@@ -877,6 +927,81 @@ mod tests {
         assert!(!archive_root.exists());
         assert_eq!(install_archive_confirmed(&archive_root, &archive, &key, &module, 0, None, &offer).unwrap().current_sequence, Some(2));
         assert_eq!(open_active(&archive_root, &key, &module).unwrap().sequence, 2);
+    }
+
+    #[test]
+    fn interrupted_store_cleanup_preserves_verified_state_and_unrelated_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, _) = fixture(dir.path(), false);
+        let root = dir.path().join("managed");
+        let first = dir.path().join("package");
+        let second = dir.path().join("package-2");
+        install_package(&root, &first, &key, &module, 0, None).unwrap();
+        install_package(&root, &second, &key, &module, 1, Some(1)).unwrap();
+        let snapshot = inspect_selection(&root, &key, &module).unwrap();
+        let stage = root.join("packages/.stage-a1B2c3");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("partial"), b"incomplete").unwrap();
+        let temporary = root.join(".state-abc123");
+        let js_temporary = root.join(".state-12345678-1234-1234-1234-123456789abc.tmp");
+        fs::write(&temporary, b"partial state").unwrap();
+        fs::write(&js_temporary, b"partial state").unwrap();
+        let unknown = root.join("packages/.stage-not-a-temp");
+        fs::create_dir(&unknown).unwrap();
+        let wrong_type = root.join("packages/.stage-123456");
+        fs::write(&wrong_type, b"not a directory").unwrap();
+        let orphan = root.join("packages").join("a".repeat(64));
+        fs::create_dir(&orphan).unwrap();
+        let sibling = dir.path().join(".initial-abcdef");
+        fs::create_dir(&sibling).unwrap();
+
+        // Inspection does not mutate debris, and a live (or abandoned)
+        // lock is never removed by recovery.
+        assert_eq!(inspect_store(&root, &key, &module).unwrap().high_water, 2);
+        let lease = StoreLease::acquire(&root).unwrap();
+        assert!(rollback_selected(&root, &key, &module, &snapshot).is_err());
+        assert!(stage.exists() && temporary.exists());
+        drop(lease);
+
+        // A corrupt state must not authorize any deletion.
+        let state_path = root.join("state.json");
+        let original = fs::read(&state_path).unwrap();
+        fs::write(&state_path, b"invalid").unwrap();
+        assert!(rollback_selected(&root, &key, &module, &snapshot).is_err());
+        assert!(stage.exists() && temporary.exists());
+        fs::write(&state_path, original).unwrap();
+
+        let status = rollback_selected(&root, &key, &module, &snapshot).unwrap();
+        assert_eq!(status.current_sequence, Some(1));
+        assert_eq!(status.high_water, 2);
+        assert!(!stage.exists() && !temporary.exists() && !js_temporary.exists());
+        assert!(unknown.exists() && wrong_type.exists() && orphan.exists() && sibling.exists());
+        assert_eq!(open_active(&root, &key, &module).unwrap().sequence, 1);
+        assert!(install_package(&root, &second, &key, &module, 2, Some(1)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interrupted_cleanup_never_follows_candidate_links() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        fs::create_dir_all(root.join("packages")).unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"keep").unwrap();
+        let link = root.join("packages/.stage-abcdef");
+        symlink(&outside, &link).unwrap();
+        let stage = root.join("packages/.stage-123abc");
+        fs::create_dir(&stage).unwrap();
+        symlink(&outside, stage.join("nested")).unwrap();
+        let state_link = root.join(".state-abcdef");
+        symlink(outside.join("keep"), &state_link).unwrap();
+        let _lease = StoreLease::acquire(&root).unwrap();
+        clean_interrupted_transaction(&root).unwrap();
+        assert!(link.is_symlink() && state_link.is_symlink());
+        assert!(!stage.exists());
+        assert_eq!(fs::read(outside.join("keep")).unwrap(), b"keep");
     }
 
     #[test]
