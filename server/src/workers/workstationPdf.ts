@@ -7,7 +7,7 @@ import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../services/vivliostylePdfRenderer.js';
+import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, VivliostylePdfError } from '../services/vivliostylePdfRenderer.js';
 import { executeIssuePdfSliceRange, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
@@ -438,7 +438,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     } catch (error) {
       if (recoveryRequired) rejectUnverifiedCleanup(res);
       else if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
+        error: { code: error instanceof PressStageError || error instanceof VivliostylePdfError ? error.code : 'WORKSTATION_PDF_FAILED',
           message: path === '/validate/jats'
             ? 'Local JATS validation unavailable. Install the pinned libxml2-wasm and @jats4r/dtds packages.'
             : path === '/validate/epub'
