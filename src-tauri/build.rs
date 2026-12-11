@@ -16,6 +16,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "desktop_updates_managed",
                 "check_for_update", "install_update", "save_atomic_new_copy", "save_manuscript_atomically",
+                "native_workstation_capability", "start_native_workstation", "stop_native_workstation",
             ]),
         ))
         .expect("failed to build desktop Studio permissions")
