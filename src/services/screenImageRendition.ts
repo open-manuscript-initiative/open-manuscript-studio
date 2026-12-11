@@ -1,4 +1,10 @@
 import { inspectRasterHeader, RASTER_HEADER_BUDGET } from './rasterHeaderEvidence';
+import { renderScreenImageOffThread } from './screenImageWorkerClient';
+import {
+  SCREEN_IMAGE_MAX_PREVIEW_PIXELS as MAX_PREVIEW_PIXELS,
+  SCREEN_IMAGE_MAX_SOURCE_PIXELS as MAX_SOURCE_PIXELS,
+  SCREEN_IMAGE_MAX_SOURCE_BYTES as MAX_SOURCE_BYTES,
+} from './screenImageWorkerProtocol';
 
 /**
  * Screen-only raster rendition used by the publication presentation.
@@ -62,9 +68,6 @@ export function screenImageBudget(viewportWidth: number, viewportHeight: number,
   return Math.max(640, Math.min(4096, Math.ceil(cssEdge * density)));
 }
 
-const MAX_PREVIEW_PIXELS = 8_500_000;
-const MAX_SOURCE_PIXELS = 40_000_000;
-const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
 const MAX_PENDING_RENDITIONS = 12;
 const MAX_PENDING_BYTES = 64 * 1024 * 1024;
 
@@ -130,6 +133,8 @@ export interface ScreenImageResult {
   blob: Blob;
   originalDimensions?: RasterSize;
   previewUnavailable?: 'source-limit' | 'rendition-unavailable';
+  /** Transient diagnostic only; not part of portable or print metadata. */
+  backend?: 'worker' | 'main-thread';
 }
 
 export async function screenImageRendition(
@@ -170,8 +175,7 @@ export async function screenImageRendition(
   // PNG's EXIF presence is only evidence from its bounded initial metadata;
   // the original remains the authoritative artwork in all cases.
   if (metadata.animation !== 'not-detected' || metadata.exif === 'present' ||
-      (mime !== 'image/png' && metadata.exif === 'unknown') ||
-      typeof createImageBitmap !== 'function') return fallback();
+      (mime !== 'image/png' && metadata.exif === 'unknown')) return fallback();
 
   const release = await acquireDecode(bytes.byteLength, signal);
   if (!release) return fallback();
@@ -180,6 +184,20 @@ export async function screenImageRendition(
   try {
     signal?.throwIfAborted();
     const source = original().blob;
+    if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function') {
+      const outcome = await renderScreenImageOffThread(source, target.width, target.height, signal);
+      signal?.throwIfAborted();
+      if (outcome.status !== 'completed') return fallback();
+      const reply = outcome.value;
+      if (reply.status === 'completed') {
+        return await validRendition(reply.blob, target, signal)
+          ? { blob: reply.blob, originalDimensions, backend: 'worker' } : fallback();
+      }
+      // Only a capability refusal before decoding permits the compatibility
+      // path. Do not repeat timed-out or failed worker decoding on the UI thread.
+      if (reply.status !== 'unsupported') return fallback();
+    }
+    if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return fallback();
     bitmap = await createImageBitmap(source, { resizeWidth: target.width, resizeHeight: target.height, resizeQuality: 'medium' });
     signal?.throwIfAborted();
     canvas = document.createElement('canvas');
@@ -192,8 +210,8 @@ export async function screenImageRendition(
       canvas!.toBlob(resolve, 'image/webp', 0.86);
     });
     signal?.throwIfAborted();
-    return screenBlob && screenBlob.size > 0 && screenBlob.size <= MAX_SOURCE_BYTES
-      ? { blob: screenBlob, originalDimensions } : fallback();
+    return screenBlob && await validRendition(screenBlob, target, signal)
+      ? { blob: screenBlob, originalDimensions, backend: 'main-thread' } : fallback();
   } catch {
     signal?.throwIfAborted();
     return fallback();
@@ -202,4 +220,15 @@ export async function screenImageRendition(
     if (canvas) { canvas.width = 0; canvas.height = 0; }
     release();
   }
+}
+
+
+/** Check actual output dimensions and its declared format without decoding again. */
+async function validRendition(blob: Blob, target: RasterSize, signal?: AbortSignal): Promise<boolean> {
+  if (!blob.size || blob.size > MAX_SOURCE_BYTES || !['image/png', 'image/webp'].includes(blob.type)) return false;
+  const header = new Uint8Array(await blob.slice(0, 64 * 1024).arrayBuffer());
+  signal?.throwIfAborted();
+  const measured = imageSize(header);
+  const detected = inspectRasterHeader(header);
+  return detected?.mediaType === blob.type && measured?.width === target.width && measured.height === target.height;
 }
