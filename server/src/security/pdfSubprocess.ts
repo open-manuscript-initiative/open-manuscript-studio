@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { workstationCancellationCheckpoint } from './workstationCancellation.js';
+import { markWorkstationCleanupUnverified, workstationCancellationCheckpoint } from './workstationCancellation.js';
 
 const MAX_TERMINATION_WAIT_MS = 5_000;
 
@@ -88,6 +88,9 @@ export function runPdfSubprocess(
 
     const timeout = setTimeout(() => {
       timedOut = true;
+      // A timeout cannot prove that detached descendants have stopped.
+      // Mark local admission unsafe before an outer stage can swallow the error.
+      markWorkstationCleanupUnverified();
       terminatePdfProcessTree(child);
       // An escaped descendant may keep stdout/stderr pipes open. Bound the
       // post-SIGKILL wait instead of allowing one request to hang forever.
@@ -103,6 +106,7 @@ export function runPdfSubprocess(
       stderr = appendBounded(stderr, chunk.toString('utf8'));
     });
     child.once('error', (error: NodeJS.ErrnoException) => {
+      if (child.pid !== undefined) markWorkstationCleanupUnverified();
       terminatePdfProcessTree(child);
       finish(error);
     });
