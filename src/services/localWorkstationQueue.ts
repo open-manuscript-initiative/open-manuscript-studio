@@ -51,9 +51,9 @@ export function localOperation(path: string): LocalOperation {
 export function localQueueBody(body: BodyInit): { body: BodyInit; bytes: number | null } {
   if (typeof body === 'string') return { body, bytes: body.length * 3 };
   if (body instanceof Blob) return { body, bytes: body.size };
-  if (body instanceof ArrayBuffer) return { body: body.slice(0), bytes: body.byteLength };
+  if (body instanceof ArrayBuffer) return { body: body.byteLength <= LOCAL_QUEUE_MAX_BYTES ? body.slice(0) : body, bytes: body.byteLength };
   if (ArrayBuffer.isView(body)) {
-    return { body: new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice(), bytes: body.byteLength };
+    return { body: body.byteLength <= LOCAL_QUEUE_MAX_BYTES ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice() : body, bytes: body.byteLength };
   }
   // Existing immediate requests remain supported, but opaque or streaming
   // inputs cannot be queued with a trustworthy byte bound.
@@ -70,7 +70,8 @@ export class LocalWorkstationQueue {
   private snapshot: LocalQueueSnapshot = Object.freeze({ enabled: false, paused: false, active: null,
     waiting: Object.freeze([]), waitingBytes: 0 });
 
-  constructor(private readonly waitMs = LOCAL_QUEUE_WAIT_MS) {}
+  private readonly waitMs: number;
+  constructor(waitMs = LOCAL_QUEUE_WAIT_MS) { this.waitMs = waitMs; }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -177,7 +178,7 @@ export function holdLocalResponse(response: Response, release: Release, signal?:
   const reader = response.body.getReader();
   let settled = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let streamController: ReadableStreamDefaultController<Uint8Array>;
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
   const complete = () => {
     if (settled) return false;
     settled = true;
@@ -187,11 +188,11 @@ export function holdLocalResponse(response: Response, release: Release, signal?:
     return true;
   };
   const cancelReader = (reason: unknown) => {
-    void reader.cancel(reason).catch(() => {}).finally(() => reader.releaseLock());
+    void reader.cancel(reason).catch(() => {}).finally(() => reader.releaseLock()).catch(() => {});
   };
   const fail = (reason: unknown) => {
     if (!complete()) return;
-    streamController.error(reason);
+    streamController?.error(reason);
     cancelReader(reason);
   };
   const abort = () => fail(signal?.reason ?? cancelled());
@@ -218,5 +219,10 @@ export function holdLocalResponse(response: Response, release: Release, signal?:
       if (complete()) cancelReader(reason);
     },
   });
-  return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+  try {
+    return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+  } catch (error) {
+    fail(error);
+    throw error;
+  }
 }
