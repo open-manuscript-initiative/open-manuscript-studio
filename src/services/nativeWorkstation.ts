@@ -61,8 +61,11 @@ export function inspectWorkstationPackageStore(): Promise<WorkstationPackageStat
 export function initializeWorkstationPackageStore(language: string): Promise<WorkstationPackageStatus | null> {
   return packageCommand('initialize_native_workstation_store', { language });
 }
-export function installWorkstationPackage(expectedHighWater: number, language: string): Promise<WorkstationPackageStatus | null> {
-  return packageCommand('install_native_workstation_package', { expectedHighWater, language });
+export function installWorkstationPackage(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
+  if (!status.initialized) return Promise.reject(new Error('Initialize the package store first.'));
+  return packageCommand('install_native_workstation_package', {
+    expectedHighWater: status.highWater, expectedCurrent: status.currentSequence, language,
+  });
 }
 export function rollbackWorkstationPackage(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
   if (status.currentSequence == null || status.previousSequence == null) {

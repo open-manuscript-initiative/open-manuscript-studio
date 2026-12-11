@@ -163,7 +163,7 @@ function ProcessorChoice() {
       let result: WorkstationPackageStatus | null;
       if (action === 'inspect') result = await inspectWorkstationPackageStore();
       else if (action === 'initialize') result = await initializeWorkstationPackageStore(language);
-      else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured.highWater, language);
+      else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured, language);
       else if (action === 'rollback' && captured?.previousSequence != null) result = await rollbackWorkstationPackage(captured, language);
       else throw new Error('Refresh package status first.');
       // A dismissed native dialog returns null, not a successful transaction.

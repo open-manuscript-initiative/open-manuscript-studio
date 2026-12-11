@@ -346,7 +346,7 @@ pub async fn initialize_native_workstation_store(webview: tauri::Webview, app: t
 
 #[tauri::command]
 pub async fn install_native_workstation_package(webview: tauri::Webview, app: tauri::AppHandle,
-    expected_high_water: u64, language: String) -> Result<Option<package::PackageStatus>, String> {
+    expected_high_water: u64, expected_current: Option<u64>, language: String) -> Result<Option<package::PackageStatus>, String> {
     if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
     tauri::async_runtime::spawn_blocking(move || {
         management_allowed()?;
@@ -365,7 +365,7 @@ pub async fn install_native_workstation_package(webview: tauri::Webview, app: ta
             return Ok(None);
         }
         manage_store(&app, |root, key, module|
-            package::install_package(root, &source, key, module, expected_high_water)).map(Some)
+            package::install_package(root, &source, key, module, expected_high_water, expected_current)).map(Some)
     }).await.map_err(|_| "Workstation package installation failed.".to_string())?
 }
 

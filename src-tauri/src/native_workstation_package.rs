@@ -477,14 +477,14 @@ fn publish_state(root: &Path, state: &State) -> Result<(), String> {
 /// are ignored, executable modes come only from the verified signed manifest.
 /// No network, archive extraction, package hooks or subprocesses.
 pub(super) fn install_package(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
-    expected_high_water: u64) -> Result<PackageStatus, String> {
+    expected_high_water: u64, expected_current: Option<u64>) -> Result<PackageStatus, String> {
     let (expected_target, module_digest) = binding(module)?;
     let root = canonical_directory(root)?;
     let source = canonical_directory(source)?;
     ensure(!source.starts_with(&root) && !root.starts_with(&source))?;
     let _lease = StoreLease::acquire(&root)?;
     let mut state = read_state(&root, key, &module_digest, expected_target)?;
-    ensure(state.high_water == expected_high_water)?;
+    ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
     verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
     let signed = read_signed_manifest(&source, key, &module_digest, expected_target)?;
     let generation = Generation { id: signed.id.clone(), sequence: signed.manifest.release_sequence };
@@ -602,13 +602,13 @@ mod tests {
         let first = dir.path().join("package");
         let second = dir.path().join("package-2");
         let third = dir.path().join("package-3");
-        let state = install_package(&store, &first, &key, &module, 0).unwrap();
+        let state = install_package(&store, &first, &key, &module, 0, None).unwrap();
         assert_eq!(state.current_sequence, Some(1));
-        assert!(install_package(&store, &second, &key, &module, 0).is_err());
+        assert!(install_package(&store, &second, &key, &module, 0, None).is_err());
         let active = open_active(&store, &key, &module).unwrap();
-        assert!(install_package(&store, &second, &key, &module, 1).is_err());
+        assert!(install_package(&store, &second, &key, &module, 1, Some(1)).is_err());
         drop(active);
-        let state = install_package(&store, &second, &key, &module, 1).unwrap();
+        let state = install_package(&store, &second, &key, &module, 1, Some(1)).unwrap();
         assert_eq!(state.previous_sequence, Some(1));
         assert_eq!(state.current_sequence, Some(2));
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/workstation-package-store.mjs");
@@ -622,15 +622,16 @@ mod tests {
         let before = fs::read(store.join("state.json")).unwrap();
         assert!(rollback_store(&store, &key, &module, 3, 1, 2).is_err());
         fs::write(third.join("payload/workstation.mjs"), b"tampered").unwrap();
-        assert!(install_package(&store, &third, &key, &module, 2).is_err());
+        assert!(install_package(&store, &third, &key, &module, 2, Some(2)).is_err());
         assert_eq!(fs::read(store.join("state.json")).unwrap(), before);
         let back = rollback_store(&store, &key, &module, 2, 1, 2).unwrap();
         assert_eq!(back.current_sequence, Some(1));
         assert_eq!(back.high_water, 2);
         assert!(back.previous_sequence.is_none());
-        assert!(install_package(&store, &second, &key, &module, 2).is_err());
+        assert!(install_package(&store, &second, &key, &module, 2, Some(2)).is_err());
+        assert!(install_package(&store, &second, &key, &module, 2, Some(1)).is_err());
         // Also update the store originally created by the JS transaction tool.
-        assert_eq!(install_package(&js_store, &second, &key, &module, 1).unwrap().current_sequence, Some(2));
+        assert_eq!(install_package(&js_store, &second, &key, &module, 1, Some(1)).unwrap().current_sequence, Some(2));
         let checked = open_active(&js_store, &key, &module).unwrap();
         drop(checked);
         fs::remove_file(store.join("state.json")).unwrap();

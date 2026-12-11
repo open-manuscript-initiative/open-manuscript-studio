@@ -87,6 +87,9 @@ jobs:
       - name: Test signed workstation package admission and rollback
         run: node --test tests/workstation-package-store.test.mjs
 
+      - name: Test native workstation package IPC and platform boundary
+        run: node --experimental-test-module-mocks --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/native-workstation-package.test.ts
+
       - name: Validate GitHub Actions workflow YAML
         run: |
           ruby -rpsych -e 'Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |file| Psych.parse_file(file) or abort("Empty YAML: #{file}"); puts "Parsed #{file}" }'
