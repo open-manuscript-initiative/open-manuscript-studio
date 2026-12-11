@@ -11,6 +11,7 @@ import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../serv
 import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
+import { WorkstationAdmissionQueue } from './workstationAdmissionQueue.js';
 
 const MIB = 1024 * 1024;
 const DEFAULT_RESERVE_MIB = 256;
@@ -243,6 +244,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
   resources: ResourcePolicy = localResourcePolicy()) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
+  const admission = new WorkstationAdmissionQueue(() => busy);
   let lastAttempt: AttemptMeasurement | null = null;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -251,10 +253,10 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Workstation-Status');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Workstation-Status, X-OMI-Workstation-Queue');
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-OMI-Workstation-Permit');
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
       res.writeHead(204).end(); return;
     }
@@ -263,7 +265,39 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       res.writeHead(401).end(); return;
     }
     if (req.method === 'GET' && req.url === '/capability') {
-      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('omi-workstation-pdf/1'); return;
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-OMI-Workstation-Queue': '1' }).end('omi-workstation-pdf/1'); return;
+    }
+    // Reserve only admission, never a document. The single-use permit is
+    // valid for one subsequent publication POST on this paired processor.
+    if (req.method === 'POST' && (req.url === '/queue/reserve' || req.url === '/queue/release')) {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
+        res.writeHead(400, { Connection: 'close' }).end(); return;
+      }
+      if (req.url === '/queue/release') {
+        const token = req.headers['x-omi-workstation-permit'];
+        if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) {
+          res.writeHead(400).end(); return;
+        }
+        admission.release(token);
+        res.writeHead(204).end(); return;
+      }
+      let granted: string | undefined;
+      const cancel = admission.enqueue(token => {
+        if (res.destroyed) { admission.release(token); return; }
+        granted = token;
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+          protocol: 'omi-workstation-admission/1', permit: token,
+        }));
+      }, () => {
+        if (!res.destroyed && !res.headersSent) res.writeHead(408, { Connection: 'close' }).end();
+      });
+      if (!cancel) { res.writeHead(429, { Connection: 'close' }).end(); return; }
+      res.once('close', () => {
+        cancel();
+        if (granted && !res.writableFinished) admission.release(granted);
+      });
+      admission.pump();
+      return;
     }
     // An explicit authenticated, content-free snapshot works even while a
     // job is busy or memory admission is blocked. No timer or telemetry sink.
@@ -272,7 +306,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         res.writeHead(400, { Connection: 'close' }).end(); return;
       }
       try {
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(resourceSnapshot(resources, busy, lastAttempt)));
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...resourceSnapshot(resources, busy, lastAttempt), queueWaiting: admission.waitingCount, queueReserved: admission.reserved }));
       } catch {
         if (!res.headersSent) res.writeHead(503).end();
         else res.destroy();
@@ -283,7 +317,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
         res.writeHead(400).end(); return;
       }
-      if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
+      if (busy || admission.blocksDirect) { res.writeHead(429, { Connection: 'close' }).end(); return; }
       if (!admits(resources, 0)) { rejectResource(res); return; }
       busy = true;
       const finish = measureAttempt('dependency-check');
@@ -298,7 +332,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         }
       } catch {
         if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
-      } finally { lastAttempt = finish(); busy = false; }
+      } finally { lastAttempt = finish(); busy = false; admission.pump(); }
       return;
     }
     const [path = '', search = ''] = (req.url ?? '').split('?');
@@ -306,13 +340,21 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     const config = routes.get(path);
     if (req.method !== 'POST' || !config) { res.writeHead(404).end(); return; }
     if (req.headers['content-type']?.split(';')[0] !== config[1]) { res.writeHead(415).end(); return; }
-    if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
+    const rawPermit = req.headers['x-omi-workstation-permit'];
+    const permit = typeof rawPermit === 'string' && /^[a-f0-9]{64}$/.test(rawPermit) ? rawPermit : undefined;
+    if (rawPermit !== undefined && !admission.matches(permit)) {
+      res.writeHead(409, { Connection: 'close' }).end(); return;
+    }
+    if (busy || (admission.blocksDirect && !admission.matches(permit))) {
+      res.writeHead(429, { Connection: 'close' }).end(); return;
+    }
     const length = Number(req.headers['content-length']);
     if (!Number.isSafeInteger(length) || length < 1 || length > config[0]) { res.writeHead(413, { Connection: 'close' }).end(); return; }
     // Budget the incoming buffers plus their concatenated copy, on top of
     // the local reserve. This is admission only, not a renderer memory bound.
     if (!admits(resources, length * 2)) { rejectResource(res); return; }
     busy = true;
+    if (permit) admission.consume(permit);
     const finish = measureAttempt('document');
     try {
       const chunks: Buffer[] = [];
@@ -350,8 +392,9 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
             ? 'Local PDF import failed. Check qpdf, Poppler, PDF permissions and text availability. OCR is not supported.'
             : 'Local PDF processing failed. Check the workstation tools and settings.' },
       }));
-    } finally { lastAttempt = finish(); busy = false; }
+    } finally { lastAttempt = finish(); busy = false; admission.pump(); }
   });
+  server.once('close', () => admission.close());
   server.requestTimeout = 120_000; // Receiving the body only. Renderers enforce their own job deadlines.
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 5_000;
