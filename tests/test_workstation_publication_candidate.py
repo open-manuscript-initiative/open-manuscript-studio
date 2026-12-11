@@ -490,5 +490,45 @@ class PublicationCandidateTest(unittest.TestCase):
             comparison.summarize(receipt)
 
 
+    @staticmethod
+    def render_timing_fixture(**overrides):
+        return {"protocol":"omi-render-phases/1","validationMs":1,"versionCheckMs":0,
+                "inputStagingMs":1,"cliBuildMs":6,"outputReadMs":1,"cleanupMs":1,
+                "totalMs":10,"versionPromiseReused":True,**overrides}
+
+    def test_renderer_phase_timing_is_bounded_reconciled_and_content_free(self):
+        timing = self.render_timing_fixture()
+        raw = json.dumps({**timing,"privatePath":"/private/test"})
+        self.assertEqual(publication.parse_render_timing({"x-omi-render-timing":raw}), timing)
+        for changes in ({"protocol":"wrong"},{"cliBuildMs":-1},{"totalMs":1000},
+                        {"versionPromiseReused":"yes"},{"cleanupMs":True}):
+            with self.assertRaises(ValueError):
+                publication.parse_render_timing({"x-omi-render-timing":
+                    json.dumps(self.render_timing_fixture(**changes))})
+        with self.assertRaises(ValueError):
+            publication.parse_render_timing({})
+        with self.assertRaises(ValueError):
+            publication.parse_render_timing({"x-omi-render-timing":"x"*1025})
+
+    def test_render_phase_timing_is_collected_and_summarized_separately(self):
+        timing = self.render_timing_fixture()
+        headers = {"content-type":"application/pdf","x-omi-render-timing":json.dumps(timing)}
+        with patch.object(publication,"benchmark_resource_snapshot",return_value=self.benchmark_resources()):
+            with patch.object(publication,"request",return_value=(200,headers,b"%PDF-1.7 fixture")):
+                _,_,result=publication.benchmark_operation({}, "/render/pdf", b"{}", "application/json", "application/pdf")
+        self.assertEqual(result["renderTiming"],timing)
+        old=self.comparison_receipt()
+        new=self.comparison_receipt()
+        new["longIssueBenchmark"]["measurements"][0]["render"]["renderTiming"]=timing
+        summary=comparison.summarize(new)
+        self.assertEqual(summary["medians"]["renderCliBuildMs"],6)
+        self.assertEqual(summary["medians"]["renderProfileTotalMs"],10)
+        self.assertIn("renderPhaseCoverageDiffers",comparison.compare(old,new)["comparisonLimitations"])
+        self.assertFalse(comparison.compare(old,new)["speedupEstablished"])
+        timing["cliBuildMs"]=1000
+        with self.assertRaisesRegex(ValueError,"does not reconcile"):
+            comparison.summarize(new)
+
+
 if __name__ == "__main__":
     unittest.main()
