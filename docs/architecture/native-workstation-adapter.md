@@ -78,3 +78,5 @@ See [LCC-08c dependency review candidates](workstation-dependency-evidence.md) f
 See [LCC-08d native bootstrap candidates](workstation-runtime-candidate.md) for verified official Node archive staging and real loopback bootstrap tests. No production native runtime is bundled yet.
 
 See [LCC-08g signed package store](workstation-package-store.md) for the offline operator transaction core. The native app does not yet consume or launch these packages.
+
+See [LCC-08h native signed launch](native-workstation-signed-launch.md) for opt-in independently verified signed-store launch and the shared lifetime lock. Builds without a compiled distribution key retain the existing manual mode.

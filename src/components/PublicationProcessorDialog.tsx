@@ -16,6 +16,20 @@ const nativeText = {
   hu: ['Az asztali alkalmazás a rendszergazda által telepített, SHA-256 lenyomattal rögzített futtatókörnyezetet használja. A kiadványszerkesztő eszközök nincsenek beépítve.', 'Helyi feldolgozó indítása és párosítása', 'A Studio által indított feldolgozó leállítása', 'Az asztali feldolgozó nincs konfigurálva vagy ebben a kiadásban nem érhető el. A kézi párosítás továbbra is használható.', 'Mobilon nincs beépített natív kiadványfeldolgozó. A böngészős előnézet helyi; a további műveletekhez támogatott feldolgozó kell.', 'A helyi feldolgozó indítása vagy párosítása sikertelen. Ellenőrizd a telepítést, a lenyomatot és a helyi portot. Nem történt szerveres tartalékfeldolgozás.', 'Konfigurált asztali futtatókörnyezet (ellenőrzés indításkor).', 'A Studio által indított feldolgozó fut.'],
   de: ['Diese Desktop-Version verwendet eine lokal installierte, per SHA-256 fixierte Laufzeit. Publikationswerkzeuge sind nicht enthalten.', 'Lokalen Prozessor starten und koppeln', 'Von Studio gestarteten Prozessor stoppen', 'Der Desktop-Prozessor ist nicht konfiguriert oder nicht verfügbar. Manuelle Kopplung bleibt möglich.', 'Auf Mobilgeräten ist kein nativer Publikationsprozessor enthalten. Die Browser-Vorschau ist lokal; andere Vorgänge benötigen einen unterstützten Prozessor.', 'Start oder Kopplung fehlgeschlagen. Prüfe Installation, Prüfsumme und lokalen Port. Kein Server-Fallback.', 'Konfigurierte Desktop-Laufzeit (Prüfung beim Start).', 'Der von Studio gestartete Prozessor läuft.'],
 };
+const signedStoreText = {
+  en: ['Operator-installed signed package store. All signed files are checked before startup; other configured OS tools remain external.',
+    'This distribution has no enabled signed-package trust key. No native package fallback.',
+    'Signed store configured; signature and payload verification are required at startup.',
+    'Signed package generation', 'No active verified package is running.'],
+  hu: ['Rendszergazda által telepített, aláírt csomagtár. Indításkor minden aláírt fájl ellenőrzésre kerül; a külön beállított rendszereszközök külső függőségek maradnak.',
+    'Ebben a kiadásban nincs engedélyezett csomag-aláírási bizalmi kulcs. Nincs automatikus helyettesítő feldolgozó.',
+    'Aláírt csomagtár konfigurálva; az aláírás és a csomagtartalom ellenőrzése indításkor kötelező.',
+    'Aláírt csomaggeneráció', 'Nem fut ellenőrzött csomaggeneráció.'],
+  de: ['Administrierter signierter Paketspeicher. Alle signierten Dateien werden beim Start geprüft; separat konfigurierte Systemwerkzeuge bleiben extern.',
+    'Für diese Distribution ist kein Paket-Vertrauensschlüssel aktiviert. Kein automatischer Ersatzprozessor.',
+    'Signierter Paketspeicher konfiguriert; Signatur und Paketinhalt werden beim Start geprüft.',
+    'Signierte Paketgeneration', 'Keine geprüfte Paketgeneration läuft.'],
+};
 const reportText = {
   en: {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
@@ -59,6 +73,7 @@ function ProcessorChoice() {
   const { locale } = useTranslation();
   const nativeLabels = nativeText[locale.split('-')[0] as keyof typeof nativeText] ?? nativeText.en;
   const platform = getStudioPlatform();
+  const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
   const [reportError, setReportError] = useState(false);
@@ -143,8 +158,16 @@ function ProcessorChoice() {
       </dl>
     </section>}
     {platform === 'desktop' && <section aria-label={nativeLabels[1]}>
-      <p>{nativeLabels[0]}</p>
-      <p>{capability?.running ? nativeLabels[7] : capability?.configured ? nativeLabels[6] : nativeLabels[3]}</p>
+      {capability?.signedStore ? <>
+        <p>{signedLabels[0]}</p>
+        <p>{!capability.signedStoreTrustConfigured ? signedLabels[1] :
+          capability.runningPackageSequence != null ? signedLabels[3] + ': ' + capability.runningPackageSequence :
+          capability.configured ? signedLabels[2] : nativeLabels[3]}</p>
+        {capability.runningPackageSequence == null && <p>{signedLabels[4]}</p>}
+      </> : <>
+        <p>{nativeLabels[0]}</p>
+        <p>{capability?.running ? nativeLabels[7] : capability?.configured ? nativeLabels[6] : nativeLabels[3]}</p>
+      </>}
       {(capability?.configured || capability?.running) && <button type="button" disabled={busy} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
       {capability?.running && <button type="button" disabled={busy} onClick={() => { void stopNative(); }}>{nativeLabels[2]}</button>}
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}

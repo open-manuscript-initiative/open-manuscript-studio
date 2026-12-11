@@ -7,6 +7,9 @@ export interface NativeWorkstationCapability {
   configured: boolean;
   running: boolean;
   bundledRuntime: boolean;
+  signedStore?: boolean;
+  signedStoreTrustConfigured?: boolean;
+  runningPackageSequence?: number | null;
 }
 
 export interface NativeWorkstationLaunch {
