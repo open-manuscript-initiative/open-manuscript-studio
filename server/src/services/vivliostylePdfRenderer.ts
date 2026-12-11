@@ -142,7 +142,7 @@ export async function renderVivliostylePdfLocally(html: string, options: LocalRe
   const outputPath = join(directory, 'article.pdf');
 
   let artifact: VivliostylePdfArtifact;
-  let staged = 0, built = 0, read = 0;
+  let staged: number, built: number, read: number;
   try {
     await writeOfflinePdfSource(inputPath, html);
     staged = performance.now();
