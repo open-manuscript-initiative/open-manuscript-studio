@@ -1,56 +1,135 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { printProductionCopy } from '../i18n/printProduction';
 
 const labels = {
-  en: ['Prepare all pages for printing', 'Print / Save as PDF'],
-  hu: ['Az összes oldal előkészítése nyomtatásra', 'Nyomtatás / Mentés PDF-ként'],
-  de: ['Alle Seiten zum Drucken vorbereiten', 'Drucken / Als PDF speichern'],
+  en: { prepare: 'Prepare all pages for printing', print: 'Print / Save as PDF', retry: 'Retry local preview', cancel: 'Cancel full pagination', timeout: 'Local pagination timed out.', local: 'Processing on this device' },
+  hu: { prepare: 'Az összes oldal előkészítése nyomtatásra', print: 'Nyomtatás / Mentés PDF-ként', retry: 'Helyi előnézet újrapróbálása', cancel: 'Teljes tördelés megszakítása', timeout: 'A helyi tördelés túllépte az időkorlátot.', local: 'Feldolgozás ezen az eszközön' },
+  de: { prepare: 'Alle Seiten zum Drucken vorbereiten', print: 'Drucken / Als PDF speichern', retry: 'Lokale Vorschau erneut versuchen', cancel: 'Vollständige Paginierung abbrechen', timeout: 'Zeitüberschreitung bei der lokalen Paginierung.', local: 'Verarbeitung auf diesem Gerät' },
 };
 
-export function LocalPublicationPages({ html, title, locale, preparePrint = false }: { html: string; title: string; locale: string; preparePrint?: boolean }) {
+type PreviewState = { current: number; ready: boolean; printable: boolean; last: boolean; total: number | null };
+type Phase = 'loading' | 'connecting' | 'rendering' | 'ready' | 'failed';
+type Props = { html: string; title: string; locale: string; preparePrint?: boolean };
+const initialState: PreviewState = { current: 1, ready: false, printable: false, last: false, total: null };
+const STARTUP_TIMEOUT_MS = 15_000;
+const FIRST_PAGE_TIMEOUT_MS = 90_000;
+const FULL_PAGINATION_TIMEOUT_MS = 180_000;
+
+function readState(value: unknown, all: boolean): PreviewState | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as Record<string, unknown>;
+  if (data.type !== 'state' || typeof data.current !== 'number' || !Number.isSafeInteger(data.current) || data.current < 1 ||
+      typeof data.ready !== 'boolean' || typeof data.last !== 'boolean' || typeof data.printable !== 'boolean') return null;
+  const total = data.total;
+  if (total !== null && (typeof total !== 'number' || !Number.isSafeInteger(total) || total < data.current)) return null;
+  if (data.printable !== (all && data.ready && total !== null) || (!all && total !== null)) return null;
+  return { current: data.current, ready: data.ready, last: data.last, printable: data.printable, total };
+}
+
+// The source is an immutable preview snapshot. Each attempt owns its own iframe,
+// message channel and deadline; an old on-demand viewer cannot authorize printing.
+export function LocalPublicationPages({ html, title, locale, preparePrint = false }: Props) {
+  const [all, setAll] = useState(preparePrint);
+  const [attempt, setAttempt] = useState(0);
+  return <LocalPublicationSession key={String(all) + ':' + attempt} html={html} title={title} locale={locale}
+    all={all} onPrepare={() => setAll(true)} onCancel={() => setAll(false)}
+    onRetry={() => setAttempt(value => value + 1)} />;
+}
+
+function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel, onRetry }: Omit<Props, 'preparePrint'> & {
+  all: boolean; onPrepare: () => void; onCancel: () => void; onRetry: () => void;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<MessagePort | null>(null);
-  const startupTimer = useRef<number | undefined>(undefined);
-  const [state, setState] = useState({ current: 1, ready: false, printable: false, last: false });
-  const [preparing, setPreparing] = useState(preparePrint);
-  const [failed, setFailed] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const phase = useRef<Phase>('loading');
+  const [state, setState] = useState<PreviewState>(initialState);
+  const [failure, setFailure] = useState<'error' | 'timeout' | null>(null);
   const copy = printProductionCopy(locale);
-  const label = labels[locale.split('-')[0] as keyof typeof labels] ?? labels.en;
-  useEffect(() => () => {
-    window.clearTimeout(startupTimer.current);
+  const label = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+
+  const dispose = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
     channel.current?.close();
+    channel.current = null;
   }, []);
+  const fail = useCallback((reason: 'error' | 'timeout') => {
+    if (phase.current === 'failed') return;
+    phase.current = 'failed';
+    dispose();
+    setFailure(reason);
+    setState(initialState);
+  }, [dispose]);
+  const armDeadline = useCallback((milliseconds: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => fail('timeout'), milliseconds);
+  }, [fail]);
+  useEffect(() => {
+    phase.current = 'loading';
+    armDeadline(STARTUP_TIMEOUT_MS);
+    return dispose;
+  }, [armDeadline, dispose]);
+
   function connect() {
-    channel.current?.close();
+    if (phase.current !== 'loading') {
+      // Unexpected navigation/reload must not inherit the previous viewer state.
+      fail('error');
+      return;
+    }
+    const target = frame.current?.contentWindow;
+    if (!target) { fail('error'); return; }
+    phase.current = 'connecting';
     const { port1, port2 } = new MessageChannel();
     channel.current = port1;
-    window.clearTimeout(startupTimer.current);
-    startupTimer.current = window.setTimeout(() => setFailed(true), 15_000);
+    armDeadline(STARTUP_TIMEOUT_MS);
+    port1.onmessageerror = () => fail('error');
     port1.onmessage = ({ data }) => {
-      if (data.type === 'connected') { window.clearTimeout(startupTimer.current); setFailed(false); }
-      else if (data.type === 'error') setFailed(true);
-      else if (data.type === 'state') setState(data);
+      if (channel.current !== port1 || phase.current === 'failed') return;
+      if (data?.type === 'connected' && phase.current === 'connecting') {
+        phase.current = 'rendering';
+        armDeadline(all ? FULL_PAGINATION_TIMEOUT_MS : FIRST_PAGE_TIMEOUT_MS);
+        port1.postMessage({ type: 'open', html, preparePrint: all });
+      } else if (data?.type === 'error') {
+        fail('error');
+      } else if (data?.type === 'state' && (phase.current === 'rendering' || phase.current === 'ready')) {
+        const next = readState(data, all);
+        if (!next) { fail('error'); return; }
+        if (all ? next.printable : next.ready) {
+          phase.current = 'ready';
+          window.clearTimeout(timer.current);
+          timer.current = undefined;
+        }
+        setState(next);
+      }
     };
     // Opaque sandbox origins can only receive the initial port with target "*".
-    frame.current?.contentWindow?.postMessage('omi-typesetter/1', '*', [port2]);
-    port1.postMessage({ type: 'open', html, preparePrint });
+    try { target.postMessage('omi-typesetter/1', '*', [port2]); }
+    catch { port2.close(); fail('error'); }
   }
-  function send(type: string) { channel.current?.postMessage({ type }); }
+
+  const busy = !state.ready || (all && !state.printable);
+  function send(type: 'previous' | 'next' | 'print') {
+    if (phase.current === 'ready') channel.current?.postMessage({ type });
+  }
   return <>
     <div className="press-pdf-toolbar">
-      <button type="button" disabled={!state.ready || state.current <= 1} onClick={() => send('previous')}>{copy.previousPage}</button>
-      <output aria-label={copy.pdfPage}>{state.current}</output>
-      <button type="button" disabled={!state.ready || state.last} onClick={() => send('next')}>{copy.nextPage}</button>
-      <button type="button" disabled={!state.ready || (preparing && !state.printable)} onClick={() => {
+      <button type="button" disabled={busy || state.current <= 1} onClick={() => send('previous')}>{copy.previousPage}</button>
+      <output aria-label={copy.pdfPage}>{state.current}{state.total !== null ? ' / ' + state.total : ''}</output>
+      <button type="button" disabled={busy || state.last} onClick={() => send('next')}>{copy.nextPage}</button>
+      <button type="button" disabled={busy || failure !== null} onClick={() => {
         if (state.printable) send('print');
-        else { setPreparing(true); send('paginate'); }
-      }}>{state.printable ? label[1] : label[0]}</button>
+        else onPrepare();
+      }}>{state.printable ? label.print : label.prepare}</button>
+      {all && busy && <button type="button" onClick={onCancel}>{label.cancel}</button>}
+      {failure && <button type="button" onClick={onRetry}>{label.retry}</button>}
+      <span>{label.local}</span>
       <a href={import.meta.env.BASE_URL + 'local-typesetter/source.html'} target="_blank" rel="noreferrer">Vivliostyle</a>
     </div>
-    {failed ? <p role="alert">{copy.previewFailed}</p> :
-      (!state.ready || (preparing && !state.printable)) && <p role="status">{copy.preparingSource}</p>}
-    <iframe ref={frame} className="local-publication-pages" title={title} referrerPolicy="no-referrer"
+    {failure ? <p role="alert">{failure === 'timeout' ? label.timeout : copy.previewFailed}</p> :
+      busy && <p role="status">{copy.preparingSource}</p>}
+    {!failure && <iframe ref={frame} className="local-publication-pages" title={title} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox"
-      src={import.meta.env.BASE_URL + 'local-typesetter/index.html'} onLoad={connect} />
+      src={import.meta.env.BASE_URL + 'local-typesetter/index.html'} onLoad={connect} />}
   </>;
 }
