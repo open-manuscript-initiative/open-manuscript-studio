@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { request } from 'node:http';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
-import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile } from '../workers/workstationPdf.js';
+import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile, workstationCpuBusy, workstationCpuThreshold } from '../workers/workstationPdf.js';
 
 const yes = async () => true;
 const no = async () => false;
@@ -185,4 +185,70 @@ test('resource profiles preserve defaults and apply an explicit bounded override
   assert.deepEqual(workstationResourceProfile('balanced', '768'), { profile: 'custom', reserveBytes: 768 * mib });
   assert.throws(() => workstationResourceProfile('unknown', '768'), /PROFILE/);
   assert.throws(() => workstationResourceProfile('compact', '127'), /MIN_AVAILABLE/);
+});
+
+
+test('CPU pressure uses two valid consecutive samples and bounded profile thresholds', () => {
+  assert.equal(workstationCpuThreshold('conservative', undefined), 75);
+  assert.equal(workstationCpuThreshold('balanced', undefined), 90);
+  assert.equal(workstationCpuThreshold('compact', undefined), 95);
+  assert.equal(workstationCpuThreshold('custom', undefined), 90);
+  assert.equal(workstationCpuThreshold('balanced', '100'), 100);
+  for (const bad of ['', '49', '101', '90.5', ' 90', '9e1']) {
+    assert.throws(() => workstationCpuThreshold('balanced', bad), /CPU_BUSY_PERCENT/);
+  }
+  assert.equal(workstationCpuBusy({total:100,idle:50,count:2},{total:200,idle:55,count:2}), 95);
+  assert.equal(workstationCpuBusy({total:100,idle:50,count:2},{total:200,idle:55,count:3}), null);
+  assert.equal(workstationCpuBusy({total:100,idle:50,count:2},{total:100,idle:50,count:2}), null);
+  assert.equal(workstationCpuBusy({total:100,idle:50,count:2},{total:200,idle:160,count:2}), null);
+});
+
+test('sustained CPU pressure blocks new jobs and recovers without automatic retry', async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let samples: Array<number | null> = [];
+  let memory: number[] = [];
+  let sampleCount = 0, calls = 0;
+  const server = createWorkstationProcessor(origin, code, async () => {
+    calls++; return collectWorkstationCapabilities(fixture);
+  }, {reserveBytes:reserve, availableBytes: () => memory.shift() ?? reserve * 2,
+    cpuBusyPercent:90, sampleCpu: async () => {sampleCount++; return samples.shift() ?? null; }});
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => { server.close(() => resolve()); }); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const send = (path: string, data?: Buffer, authorized = true) => new Promise<{status: number; body: string; resource?: string}>( (resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: address.port, path, method: data ? 'POST' : 'GET', headers: {
+      host: '127.0.0.1:43871', origin, authorization: 'Bearer ' + (authorized ? code : 'wrong'),
+      ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+    } }, res => {
+      let body = ''; res.setEncoding('utf8'); res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({status:res.statusCode ?? 0,body,resource:res.headers['x-omi-workstation-status'] as string | undefined}));
+    });
+    req.on('error', reject); req.end(data);
+  });
+  assert.equal((await send('/capability')).status, 200);
+  assert.equal((await send('/capabilities', undefined, false)).status, 401);
+  assert.equal(sampleCount, 0);
+  assert.equal(JSON.parse((await send('/resources')).body).cpuBusyPercent, 90);
+  samples = [94,96];
+  const denied = await send('/capabilities');
+  assert.equal(denied.status, 503);
+  assert.equal(denied.resource, 'cpu-pressure');
+  assert.equal(JSON.parse(denied.body).error.code, 'WORKSTATION_CPU_PRESSURE');
+  assert.equal(calls, 0);
+  samples = [99,20];
+  assert.equal((await send('/capabilities')).status, 200);
+  assert.equal(calls, 1);
+  samples = [100,100];
+  const invalid = Buffer.from('not JSON');
+  assert.equal((await send('/render/pdf', invalid)).resource, 'cpu-pressure');
+  samples = [null];
+  assert.equal(JSON.parse((await send('/render/pdf',invalid)).body).error.code, 'WORKSTATION_PDF_FAILED');
+  samples = [5];
+  memory = [reserve * 2, reserve * 2, 0];
+  assert.equal((await send('/render/pdf',invalid)).resource, 'low-memory');
+  samples = [10];
+  assert.equal((await send('/capabilities')).status, 200);
+  assert.equal(calls, 2);
 });
