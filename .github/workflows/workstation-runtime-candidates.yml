@@ -10,6 +10,8 @@ on:
       - 'scripts/workstation-dependency-evidence.mjs'
       - 'scripts/workstation-publication-candidate.py'
       - 'scripts/workstation-benchmark-sampling.py'
+      - 'scripts/compare-workstation-benchmarks.py'
+      - 'server/src/services/issuePdfSlice.ts'
       - 'scripts/prepare-workstation-browser.mjs'
       - 'tests/test_workstation_publication_candidate.py'
       - 'local-typesetter/build.ts'
@@ -184,6 +186,9 @@ jobs:
             set -- --long-issue-runs 1
           fi
           python scripts/workstation-publication-candidate.py smoke "$TARGET" workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json --epub-home workstation-epubcheck "$@"
+          if [ "$TARGET" = linux-x64 ]; then
+            python scripts/compare-workstation-benchmarks.py runtime-evidence/publication/smoke.json > runtime-evidence/publication/benchmark-summary.json
+          fi
           cp workstation-publication-candidate/publication-manifest.json runtime-evidence/publication/manifest.json
       # Until actual license, signature and release approval, never upload the
       # staged executable or install it into the released Tauri bundle.
