@@ -251,9 +251,24 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
   resources: ResourcePolicy = localResourcePolicy(), execute: typeof processJob = processJob) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
-  const admission = new WorkstationAdmissionQueue(() => busy);
+  let recoveryRequired = false;
+  const admission = new WorkstationAdmissionQueue(() => busy || recoveryRequired);
   let lastAttempt: AttemptMeasurement | null = null;
   let activeCancellation: AbortController | null = null;
+
+  function rejectUnverifiedCleanup(res: ServerResponse) {
+    if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close',
+      'X-OMI-Workstation-Status': 'cleanup-unverified' }).end(JSON.stringify({
+        error: { code: 'WORKSTATION_CLEANUP_UNVERIFIED', message: 'Local cleanup could not be verified. Stop the local processor and verify recovery before restarting. No server fallback.' },
+      }));
+  }
+  function requireRecovery() {
+    if (recoveryRequired) return;
+    recoveryRequired = true;
+    // Invalidate every outstanding grant and reject waiters. The running
+    // operation still owns its slot until its finally blocks settle.
+    admission.close();
+  }
 
   // A disconnected HTTP client requests cancellation, not early admission
   // release. Keep the workstation busy until the operation and its awaited
@@ -270,6 +285,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     const measure = measureAttempt(kind);
     return {
       signal: controller.signal,
+      requireRecovery,
       finish() {
         res.removeListener('close', disconnect);
         lastAttempt = measure();
@@ -314,6 +330,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         admission.release(token);
         res.writeHead(204).end(); return;
       }
+      if (recoveryRequired) { rejectUnverifiedCleanup(res); return; }
       let granted: string | undefined;
       const cancel = admission.enqueue(token => {
         if (res.destroyed) { admission.release(token); return; }
@@ -322,7 +339,8 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
           protocol: 'omi-workstation-admission/1', permit: token,
         }));
       }, () => {
-        if (!res.destroyed && !res.headersSent) res.writeHead(408, { Connection: 'close' }).end();
+        if (recoveryRequired) rejectUnverifiedCleanup(res);
+        else if (!res.destroyed && !res.headersSent) res.writeHead(408, { Connection: 'close' }).end();
       });
       if (!cancel) { res.writeHead(429, { Connection: 'close' }).end(); return; }
       res.once('close', () => {
@@ -340,7 +358,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       }
       try {
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ...resourceSnapshot(resources, busy, lastAttempt), queueWaiting: admission.waitingCount, queueReserved: admission.reserved,
-          cancellationPending: activeCancellation?.signal.aborted ?? false }));
+          cancellationPending: activeCancellation?.signal.aborted ?? false, recoveryRequired }));
       } catch {
         if (!res.headersSent) res.writeHead(503).end();
         else res.destroy();
@@ -351,6 +369,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
         res.writeHead(400).end(); return;
       }
+      if (recoveryRequired) { rejectUnverifiedCleanup(res); return; }
       if (busy || admission.blocksDirect) { res.writeHead(429, { Connection: 'close' }).end(); return; }
       if (!admits(resources, 0)) { rejectResource(res); return; }
       const attempt = beginAttempt(res, 'dependency-check');
@@ -358,13 +377,14 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
         if (res.destroyed || attempt.signal.aborted) return;
         if (!admits(resources, 0)) { rejectResource(res); return; }
-        const report = await withWorkstationCancellation(attempt.signal, () => discover());
+        const report = await withWorkstationCancellation(attempt.signal, () => discover(), attempt.requireRecovery);
         if (!res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           await sendResult(res, JSON.stringify(report));
         }
       } catch {
-        if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
+        if (recoveryRequired) rejectUnverifiedCleanup(res);
+        else if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
       } finally { attempt.finish(); }
       return;
     }
@@ -373,6 +393,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     const config = routes.get(path);
     if (req.method !== 'POST' || !config) { res.writeHead(404).end(); return; }
     if (req.headers['content-type']?.split(';')[0] !== config[1]) { res.writeHead(415).end(); return; }
+    if (recoveryRequired) { rejectUnverifiedCleanup(res); return; }
     const rawPermit = req.headers['x-omi-workstation-permit'];
     const permit = typeof rawPermit === 'string' && /^[a-f0-9]{64}$/.test(rawPermit) ? rawPermit : undefined;
     if (rawPermit !== undefined && !admission.matches(permit)) {
@@ -405,7 +426,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
-      const result = await withWorkstationCancellation(attempt.signal, () => execute(path, query, input));
+      const result = await withWorkstationCancellation(attempt.signal, () => execute(path, query, input), attempt.requireRecovery);
       if (res.destroyed || attempt.signal.aborted) return;
       if (result.renderer) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
@@ -414,7 +435,8 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       res.writeHead(200, { 'Content-Type': result.type });
       await sendResult(res, result.body);
     } catch (error) {
-      if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      if (recoveryRequired) rejectUnverifiedCleanup(res);
+      else if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
           message: path === '/validate/jats'
             ? 'Local JATS validation unavailable. Install the pinned libxml2-wasm and @jats4r/dtds packages.'
