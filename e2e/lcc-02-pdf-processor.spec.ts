@@ -122,3 +122,39 @@ test('LCC-02: malformed PDF and inconsistent page evidence fail locally without 
   expect(jobs).toEqual(['/render/pdf','/inspect/pdf-pages','/slice/pdf']);
   expect(remotePosts()).toBe(0);
 });
+
+test('LCC-08i: local package selection changes invalidate previous local and shared-server leases', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  let localPosts = 0;
+  await page.route(endpoint + '/**', route => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({status:204, headers});
+    if (request.method() === 'POST') localPosts++;
+    return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+  });
+  const result = await page.evaluate(async code => {
+    const {connectWorkstation, capturePublicationProcessor, selectServerProcessor,
+      clearPublicationProcessorSelection, hasPairedWorkstation} = await import('/src/services/publicationProcessor.ts');
+    async function rejects(lease: Awaited<ReturnType<typeof capturePublicationProcessor>>) {
+      try {
+        await lease.post('/render/pdf', 'application/json', 'application/pdf', '{}');
+        return false;
+      } catch (error) {
+        return error instanceof Error && error.message.includes('destination changed');
+      }
+    }
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    const local = await capturePublicationProcessor();
+    clearPublicationProcessorSelection();
+    const localRejected = await rejects(local);
+    const paired = hasPairedWorkstation();
+    selectServerProcessor();
+    const shared = await capturePublicationProcessor();
+    clearPublicationProcessorSelection();
+    const sharedRejected = await rejects(shared);
+    return {localRejected, sharedRejected, paired, serverConsent:sessionStorage.getItem('omi.publication.processor.server')};
+  }, code);
+  expect(result).toEqual({localRejected:true, sharedRejected:true, paired:false, serverConsent:null});
+  expect(localPosts).toBe(0);
+  expect(remotePosts()).toBe(0);
+});

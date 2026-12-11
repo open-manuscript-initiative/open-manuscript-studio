@@ -49,7 +49,7 @@ fn key_fingerprint(key: &[u8; 32]) -> String {
     digest(&der)
 }
 
-fn target() -> Result<&'static str, String> {
+pub(super) fn target() -> Result<&'static str, String> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Ok("linux-x64"),
         ("windows", "x86_64") => Ok("windows-x64"),
@@ -601,10 +601,26 @@ mod tests {
         assert!(install_selected(&managed, &second, &key, &module, &next).is_err());
         drop(running);
         let before = inspect_selection(&managed, &key, &module).unwrap();
+        let second_payload = second.join("payload/node_modules/@omi/sample/index.mjs");
+        let original = fs::read(&second_payload).unwrap();
+        fs::write(&second_payload, b"tampered update").unwrap();
+        let state_bytes = fs::read(managed.join("state.json")).unwrap();
+        assert!(install_selected(&managed, &second, &key, &module, &next).is_err());
+        assert_eq!(fs::read(managed.join("state.json")).unwrap(), state_bytes);
+        assert_eq!(inspect_selection(&managed, &key, &module).unwrap(), before);
+        fs::write(&second_payload, original).unwrap();
         let updated = install_selected(&managed, &second, &key, &module, &next).unwrap();
         assert_eq!(updated.current(), Some(2));
         assert_eq!(updated.previous(), Some(1));
         assert!(rollback_selected(&managed, &key, &module, &before).is_err());
+        let prior = managed.join("packages").join(&updated.previous.as_ref().unwrap().id)
+            .join("payload/node_modules/@omi/sample/index.mjs");
+        let original = fs::read(&prior).unwrap();
+        fs::write(&prior, b"tampered previous").unwrap();
+        let state_bytes = fs::read(managed.join("state.json")).unwrap();
+        assert!(rollback_selected(&managed, &key, &module, &updated).is_err());
+        assert_eq!(fs::read(managed.join("state.json")).unwrap(), state_bytes);
+        fs::write(&prior, original).unwrap();
         let restored = rollback_selected(&managed, &key, &module, &updated).unwrap();
         assert_eq!(restored.current(), Some(1));
         assert_eq!(restored.previous(), None);

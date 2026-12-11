@@ -129,7 +129,7 @@ fn selected_store(app: &tauri::AppHandle, module: &[u8]) -> Result<Option<PathBu
 }
 
 fn management_enabled() -> bool {
-    !external_store_requested() && signed_store_allowed() && package::build_key().is_ok()
+    !external_store_requested() && signed_store_allowed() && package::build_key().is_ok() && package::target().is_ok()
 }
 
 fn prepare_managed_root(app: &tauri::AppHandle, module: &[u8]) -> Result<PathBuf, String> {
@@ -342,7 +342,7 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
         let mut slot = RUNNING.lock().map_err(|_| "Workstation state unavailable.")?;
         clean_finished(&mut slot);
         let key = package::build_key();
-        let signed_store_trust_configured = key.is_ok() && signed_store_allowed();
+        let signed_store_trust_configured = key.is_ok() && signed_store_allowed() && package::target().is_ok();
         let package_management_enabled = management_enabled();
         let asset = app.asset_resolver().get(MODULE_ASSET.to_string())
             .ok_or("This Studio build does not contain its workstation module.")?;
