@@ -7,11 +7,15 @@ import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 export const MAX_ISSUE_PDF_BYTES = 96 * 1024 * 1024;
 export const MAX_ISSUE_PDF_PAGES = 2000;
 
-export function encodeIssuePdfSlice(pdf: Uint8Array, firstPage: number, lastPage: number): Buffer {
+function assertIssuePdfSliceInput(pdf: Uint8Array, firstPage: number, lastPage: number): void {
   if (!Number.isSafeInteger(firstPage) || !Number.isSafeInteger(lastPage) ||
       firstPage < 1 || lastPage < firstPage || lastPage > MAX_ISSUE_PDF_PAGES ||
       pdf.byteLength < 5 || pdf.byteLength > MAX_ISSUE_PDF_BYTES ||
       Buffer.from(pdf.subarray(0, 5)).toString('ascii') !== '%PDF-') throw new Error('Invalid PDF page range or input.');
+}
+
+export function encodeIssuePdfSlice(pdf: Uint8Array, firstPage: number, lastPage: number): Buffer {
+  assertIssuePdfSliceInput(pdf, firstPage, lastPage);
   const header = Buffer.alloc(8);
   header.writeUInt32BE(firstPage, 0);
   header.writeUInt32BE(lastPage, 4);
@@ -21,14 +25,22 @@ export function encodeIssuePdfSlice(pdf: Uint8Array, firstPage: number, lastPage
 export function decodeIssuePdfSlice(input: Buffer): { firstPage: number; lastPage: number; pdf: Buffer } {
   if (input.length < 13) throw new Error('Invalid PDF slice request.');
   const firstPage = input.readUInt32BE(0), lastPage = input.readUInt32BE(4), pdf = input.subarray(8);
-  if (firstPage < 1 || lastPage < firstPage || lastPage > MAX_ISSUE_PDF_PAGES ||
-      pdf.length > MAX_ISSUE_PDF_BYTES || pdf.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid PDF slice request.');
+  assertIssuePdfSliceInput(pdf, firstPage, lastPage);
   return { firstPage, lastPage, pdf };
 }
 
 /** Called only inside the sandbox worker. Physical pages are copied, never reflowed. */
 export async function executeIssuePdfSlice(input: Buffer): Promise<Buffer> {
   const { firstPage, lastPage, pdf } = decodeIssuePdfSlice(input);
+  return executeIssuePdfSliceRange(pdf, firstPage, lastPage);
+}
+
+/** Direct local invocation: use the already admitted immutable request buffer.
+ * Do not allocate a second complete PDF merely to encode an IPC envelope.
+ * The hosted Unix socket worker retains its existing binary protocol.
+ */
+export async function executeIssuePdfSliceRange(pdf: Buffer, firstPage: number, lastPage: number): Promise<Buffer> {
+  assertIssuePdfSliceInput(pdf, firstPage, lastPage);
   const directory = await createPublicationStageDirectory('omi-issue-slice-');
   const source = join(directory, 'issue.pdf');
   const output = join(directory, 'article.pdf');
@@ -48,6 +60,8 @@ export async function executeIssuePdfSlice(input: Buffer): Promise<Buffer> {
     if (pageCount > MAX_ISSUE_PDF_PAGES || lastPage > pageCount) throw new Error('PDF range exceeds actual rendered issue.');
     const result = await run(['--empty', '--pages', source, `${firstPage}-${lastPage}`, '--', output]);
     if (result.exitCode !== 0 || await count(output) !== lastPage - firstPage + 1) throw new Error('PDF extraction failed.');
+    const info = await stat(output);
+    if (!info.isFile() || info.size < 5 || info.size > MAX_ISSUE_PDF_BYTES) throw new Error('Invalid extracted PDF size.');
     const bytes = await readFile(output);
     if (bytes.length > MAX_ISSUE_PDF_BYTES || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid extracted PDF.');
     return bytes;
