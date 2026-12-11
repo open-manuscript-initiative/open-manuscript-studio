@@ -254,7 +254,8 @@ jobs:
           cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
 
       - name: Test native workstation runtime pin, readiness and owned child lifecycle
-        run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib native_workstation::
+        run: |
+          cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib native_workstation::
 
       - name: Package macOS DMG with bounded contention retries
         if: startsWith(matrix.platform, 'macos')
