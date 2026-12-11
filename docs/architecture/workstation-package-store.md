@@ -74,7 +74,8 @@ filesystem mutation. Do not edit the store or run install during processing.
 If the process crashes, inspect the lock, state and slots with Studio stopped
 before manually removing an abandoned lock. There is no automatic stale-lock
 expiry, automatic garbage collection, cross-build rollback or network
-recovery. Same-volume rename provides the state transition; actual power-loss
+recovery. LCC-08m adds bounded native transaction-debris cleanup as described below.
+Same-volume rename provides the state transition; actual power-loss
 durability, Windows junction/reparse behavior on physical systems, ACLs,
 process-tree containment and installer/update integration still need acceptance.
 
@@ -94,3 +95,32 @@ LCC-08h adds [native signed-store launch verification](native-workstation-signed
 The [LCC-08i native transaction interface](native-workstation-package-management.md) is interoperable with the offline tool. Do not run competing transactions while Studio owns the store lease.
 
 See [LCC-08j single-file transport](workstation-package-archive.md) for packing already approved signed directory packages and direct native file installation.
+
+
+## LCC-08m — Interrupted existing-store transactions
+
+Before a confirmed native install/update or rollback on an existing store,
+Studio acquires the same cooperative lease as the offline operator tool and
+verifies the state binding and both referenced generations. Only then does it
+remove reserved incomplete staging directories (`.stage-` plus six ASCII
+alphanumeric characters) in `packages/` and temporary state files (native
+six-character suffix or offline JS UUID plus `.tmp`) in the store root.
+Ordinary directory/file types must match; top-level links, reparse points,
+unknown names, all content-addressed slots and sibling paths are untouched.
+Inspection remains non-mutating apart from its temporary lease. Cleanup
+failure blocks the transaction without rewriting the active state.
+
+The active selection and high-water counter are never reconstructed from
+staging data. An abandoned lock still requires a trusted operator to verify
+that every Studio and processor instance has stopped before removing it.
+Do not remove a lock merely because it is old. Then inspect the signed store
+and use the usual explicit confirmed action. Missing or corrupt state still
+fails closed. No automatic rollback, launch or remote compute fallback.
+
+The regression tests simulate incomplete staging files, live locks, corrupt
+state, preservation of unknown/orphan slots and sibling directories, rollback
+without counter reset, and (Unix) link safety. They do not simulate actual
+power loss. First-install sibling stages and download directories have a
+different ownership/concurrency boundary and are not automatically cleaned
+by this increment. Physical filesystem/ACL and process containment acceptance
+remain required.
