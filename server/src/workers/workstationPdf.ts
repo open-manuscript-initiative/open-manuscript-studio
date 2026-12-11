@@ -210,12 +210,12 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer, c
     case '/render/pdf': {
       const job = JSON.parse(input.toString());
       if (typeof job.html !== 'string') throw new Error('Invalid source');
-      let timing: VivliostyleRenderTiming | undefined;
-      const pdf = await renderVivliostylePdfLocally(job.html, { canAllocate, recordTiming: value => { timing = value; } });
+      const profile: { timing?: VivliostyleRenderTiming } = {};
+      const pdf = await renderVivliostylePdfLocally(job.html, { canAllocate, recordTiming: value => { profile.timing = value; } });
       // The artifact owns a dedicated, completed buffer; do not copy it
       // merely to change the Uint8Array view into a Buffer for transport.
       return { type: 'application/pdf', body: Buffer.from(pdf.bytes.buffer, pdf.bytes.byteOffset, pdf.bytes.byteLength),
-        renderer: pdf.renderer, version: pdf.rendererVersion, timing };
+        renderer: pdf.renderer, version: pdf.rendererVersion, ...profile };
     }
     case '/render/press': {
       const { executePressPdf } = await import('../services/pressPdf.js');
