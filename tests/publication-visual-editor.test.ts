@@ -12,6 +12,8 @@ import { createPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/mo
 import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
+import { inspectRasterHeader } from '../src/services/rasterHeaderEvidence.ts';
+import { inspectLocalPublicationAsset } from '../src/services/publicationResourceEvidence.ts';
 
 import { coalescePublicationTextLines, paginatePublicationBlocks, createIncrementalPublicationPaginator, type PublicationFlowBlock } from '../src/components/publicationPageLayout.ts';
 import {
@@ -1225,4 +1227,74 @@ test('DTP-17 shortcut assignment rejects conflicts, invalid keys and unsafe even
   assert.deepEqual(readPublicationShortcuts(storage), {});
   values.set(PUBLICATION_SHORTCUTS_KEY, '{"version":99}');
   assert.deepEqual(readPublicationShortcuts(storage), initial);
+});
+
+
+test('LCC-06: original raster metadata is bounded and distinguishes declarations from unknown evidence', () => {
+  const pngChunk = (name: string, data: Uint8Array) => {
+    const bytes = Buffer.alloc(12 + data.length);
+    bytes.writeUInt32BE(data.length, 0); bytes.write(name, 4, 'ascii'); bytes.set(data, 8);
+    return bytes;
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(1200, 0); ihdr.writeUInt32BE(600, 4);
+  const png = Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), pngChunk('IHDR', ihdr),
+    pngChunk('iCCP', Buffer.from([97,0,0,120])), pngChunk('acTL', Buffer.alloc(8)), pngChunk('IDAT', Buffer.alloc(0))]);
+  // Synthetic metadata-only fixtures; neither profile nor pixels are validated.
+  assert.deepEqual(inspectRasterHeader(png), {mediaType:'image/png',icc:'present',exif:'unknown',animation:'present'});
+  assert.equal(inspectRasterHeader(png.subarray(0, 24))?.icc, 'unknown');
+  const jpegSegment = (kind: number, data: Buffer) => {
+    const bytes = Buffer.alloc(4 + data.length);
+    bytes[0] = 255; bytes[1] = kind; bytes.writeUInt16BE(data.length + 2, 2); data.copy(bytes, 4);
+    return bytes;
+  };
+  const jpeg = Buffer.concat([Buffer.from([255,216]), jpegSegment(0xe2, Buffer.from('ICC_PROFILE\0\x01\x01abc')),
+    jpegSegment(0xe1, Buffer.from('Exif\0\0data')), jpegSegment(0xda, Buffer.from([1,1,0,0,63,0]))]);
+  assert.deepEqual(inspectRasterHeader(jpeg), {mediaType:'image/jpeg',icc:'present',exif:'present',animation:'not-detected'});
+  const webp = Buffer.alloc(30);
+  webp.write('RIFF',0); webp.writeUInt32LE(22,4); webp.write('WEBPVP8X',8); webp.writeUInt32LE(10,16); webp[20]=0x2a;
+  assert.deepEqual(inspectRasterHeader(webp), {mediaType:'image/webp',icc:'present',exif:'present',animation:'present'});
+  assert.equal(inspectRasterHeader(webp.subarray(0, 25))?.animation,'unknown');
+  assert.equal(inspectRasterHeader(Buffer.from('not an image')),undefined);
+});
+
+test('LCC-06: local asset inspection verifies exact original bytes and does not infer a valid ICC profile', async () => {
+  const png = Buffer.alloc(24);
+  png.set([137,80,78,71,13,10,26,10]); png.write('IHDR',12); png.writeUInt32BE(1200,16); png.writeUInt32BE(600,20);
+  const original = Buffer.from(png);
+  const asset = await createAssetMetadata(png, {id:'image-1',mediaType:'image/png',fileName:'figure.png'});
+  const read = async (doc: string, id: string) => {
+    assert.equal(doc,'document-1'); assert.equal(id,'image-1'); return png;
+  };
+  const evidence = await inspectLocalPublicationAsset('document-1','image-1',asset,read);
+  assert.equal(evidence.status,'verified');
+  assert.ok('sha256' in evidence);
+  assert.equal(evidence.sha256, asset.checksum.value);
+  assert.deepEqual(evidence.pixels,{width:1200,height:600});
+  assert.equal(evidence.raster?.icc,'unknown');
+  assert.equal(evidence.mediaTypeMismatch,false);
+  assert.deepEqual(png,original);
+  const wrongFormat = await inspectLocalPublicationAsset('document-1','image-1',{...asset,mediaType:'image/jpeg'},read);
+  assert.ok('sha256' in wrongFormat && wrongFormat.mediaTypeMismatch);
+  png[23] ^= 1;
+  assert.equal((await inspectLocalPublicationAsset('document-1','image-1',asset,read)).status,'mismatch');
+  assert.equal((await inspectLocalPublicationAsset('document-1','image-1',undefined,read)).status,'unverified');
+  assert.equal((await inspectLocalPublicationAsset('document-1','image-1',asset,async () => undefined)).status,'missing');
+});
+
+test('LCC-06: bounded screen mode refuses oversized raster sources without replacing their bytes', async () => {
+  const png = Buffer.alloc(24);
+  png.set([137,80,78,71,13,10,26,10]); png.write('IHDR',12); png.writeUInt32BE(100_000,16); png.writeUInt32BE(100_000,20);
+  const original = Buffer.from(png);
+  const result = await screenImageRendition(png,'image/png',640);
+  assert.equal(result.previewUnavailable,'source-limit');
+  assert.equal(result.blob.size,0);
+  assert.deepEqual(result.originalDimensions,{width:100_000,height:100_000});
+  assert.deepEqual(png,original);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(screenImageRendition(png,'image/png',640,undefined,controller.signal), {name:'AbortError'});
+  const size = screenRenditionSize({width:8000,height:8000},Infinity);
+  assert.deepEqual(size,{width:640,height:640});
+  const large = screenRenditionSize({width:8000,height:8000},4096);
+  assert.ok(large.width * large.height <= 8_500_000);
 });
