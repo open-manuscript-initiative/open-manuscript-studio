@@ -1,5 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core';
-import { getStudioApiBaseUrl } from './studioServer';
+import { postPublicationJob } from './publicationProcessor';
 import { decodeSourceGamutMap, type RetainedGamutSource, type SourceGamutMapReport } from './printProductionExport';
 import { decodeAutomaticPressProof, decodeAutomaticOverprintComparison, decodeAutomaticMonitorProof, type MonitorProfile, MAX_AUTOMATIC_PROOF_BYTES, MAX_AUTOMATIC_PROOF_PDF_BYTES, type PressProofBinding } from './pressProofImport';
 
@@ -15,15 +14,8 @@ async function requestProofBytes(pdf: Blob, binding: PressProofBinding,
   if (metadata.byteLength > 4092) throw new Error('INVALID_PRESS_PROOF_REQUEST');
   const prefix = new ArrayBuffer(4);
   new DataView(prefix).setUint32(0, metadata.byteLength);
-  const headers = new Headers({ 'Content-Type': 'application/octet-stream', Accept: 'application/octet-stream' });
-  if (isTauri()) {
-    headers.set('X-OMI-Native-Client', '1');
-    const token = globalThis.localStorage?.getItem('omi_native_session_token');
-    if (token) headers.set('Authorization', 'Bearer ' + token);
-  }
-  const response = await fetch(getStudioApiBaseUrl() + '/api/publication/render/press-proof', {
-    method: 'POST', credentials: 'include', headers, signal, body: new Blob([prefix, metadata, pdf,...(monitor?[monitor.bytes]:[])]),
-  });
+  const response = await postPublicationJob('/render/press-proof', 'application/octet-stream', 'application/octet-stream',
+    new Blob([prefix, metadata, pdf, ...(monitor ? [monitor.bytes] : [])]), signal);
   if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('application/octet-stream')) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
     // Do not display arbitrary remote error messages.

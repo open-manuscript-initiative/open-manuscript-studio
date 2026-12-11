@@ -179,12 +179,15 @@
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "@vitejs/plugin-react": "latest",
+    "@vivliostyle/core": "2.43.2",
+    "esbuild": "0.28.2",
     "eslint": "latest",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.12.0",
     "typescript": "latest",
     "typescript-eslint": "latest",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "zod": "4.6.6"
   },
   "overrides": {
     "minimatch": "^11.0.10"

@@ -1,3 +1,7 @@
+import { LocalPublicationPages } from './LocalPublicationPages';
+import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
+import { printProductionCopy } from '../i18n/printProduction';
+import { PublicationProcessorSettings } from './PublicationProcessorDialog';
 import { PrintProductionPanel } from './PrintProductionPanel';
 import { preparePublicationHandoff, type PublicationHandoff } from '../services/publicationHandoff';
 import { stageAppliedPublicationStyle } from '../app/publicationTemplateActions';
@@ -52,6 +56,7 @@ export function PublicationStyleExportPanel() {
   const [handoff, setHandoff] = useState<PublicationHandoff | null>(null);
   const handoffCopy = handoffLabels[locale] ?? handoffLabels.en!;
   const currentHandoff = handoff?.manuscriptId === manuscriptId ? handoff : null;
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
   const [pdfMode, setPdfMode] = useState<PdfExportMode>('print');
   const [htmlPackaging, setHtmlPackaging] = useState<HtmlExportPackaging>('standalone');
@@ -170,7 +175,7 @@ export function PublicationStyleExportPanel() {
     }
   }
 
-  async function exportPdf(): Promise<void> {
+  async function exportPdf(preview = false): Promise<void> {
     if (busy) return;
     setBusy('pdf');
     setMessage('');
@@ -193,6 +198,7 @@ export function PublicationStyleExportPanel() {
             pdfMode,
             'editorial',
           );
+      if (preview) { setPreviewHtml(html); return; }
       const fileName = pdfFileName(committed, pdfMode);
       const artifact = await renderPdfArtifact(html, fileName);
       await deliverPublication({
@@ -223,6 +229,7 @@ export function PublicationStyleExportPanel() {
           <h4 id="publication-style-export-title">{copy.title}</h4>
           <p>{copy.description}</p>
         </div>
+        <PublicationProcessorSettings />
         <Printer size={20} aria-hidden="true" />
       </div>
 
@@ -251,6 +258,10 @@ export function PublicationStyleExportPanel() {
             <p className="studio-settings-hint" data-pdf-content={pdfContentMode}>{selectedContentDescription}</p>
             <p className="studio-settings-hint" data-pdf-mode={pdfMode}>{selectedModeDescription}</p>
           </div>
+          <button type="button" disabled={busy !== null} onClick={() => void exportPdf(true)}><Printer size={16} aria-hidden="true" />{copy.print}</button>
+          {previewHtml && <PrintProductionPreviewDialog title={copy.print} closeLabel={printProductionCopy(locale).closePreview} onClose={() => setPreviewHtml(null)}>
+            <LocalPublicationPages title={copy.print} html={previewHtml} locale={locale} preparePrint />
+          </PrintProductionPreviewDialog>}
           <button type="button" className="studio-menu-primary-action" disabled={busy !== null} onClick={() => void exportPdf()}>
             <Download size={16} aria-hidden="true" />
             {busy === 'pdf' ? copy.preparing : copy.exportPdf}

@@ -79,6 +79,8 @@ export async function installMockStudioApi(
     }>;
   } = {},
 ): Promise<MockStudioApi> {
+  // This fixture exercises the explicitly selected Studio-server transport.
+  await page.addInitScript(() => sessionStorage.setItem('omi.publication.processor.server', ''));
   const user = { ...TEST_USER, preferences: { ...TEST_USER.preferences, workflowRole: options.workflowRole ?? 'general' } };
   let authenticated = options.authenticated ?? false;
   const loginRequests: Array<Record<string, unknown>> = [];

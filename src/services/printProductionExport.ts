@@ -1,5 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core';
-import { getStudioApiBaseUrl } from './studioServer';
+import { postPublicationJob } from './publicationProcessor';
 import { createStoreZipBlob } from './simpleZip';
 import { getAppliedPublicationTemplate, PUBLICATION_TEMPLATE_EXTENSION } from '../model/publicationTemplates';
 import { canonicalPrintSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
@@ -252,15 +251,8 @@ export interface PreparedPressPackage {
 export async function requestPressPackage(html: string, settings: PrintProductionSettings, signal?: AbortSignal, sourceGamutPage=1, retainGamutSource=false): Promise<PreparedPressPackage> {
   validatePrintProductionSettings(settings);
   if(!Number.isInteger(sourceGamutPage)||sourceGamutPage<1||sourceGamutPage>2000) throw new Error('Invalid source gamut page.');
-  const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'application/json' });
-  if (isTauri()) {
-    headers.set('X-OMI-Native-Client', '1');
-    const token = globalThis.localStorage?.getItem('omi_native_session_token');
-    if (token) headers.set('Authorization', `Bearer ${token}`);
-  }
-  const response = await fetch(`${getStudioApiBaseUrl()}/api/publication/render/press`, {
-    method: 'POST', headers, credentials: 'include', signal, body: JSON.stringify({ html, settings, ...(sourceGamutPage===1?{}:{sourceGamutPage}), ...(retainGamutSource?{retainGamutSource:true}:{}) }),
-  });
+  const response = await postPublicationJob('/render/press', 'application/json', 'application/json',
+    JSON.stringify({ html, settings, ...(sourceGamutPage === 1 ? {} : { sourceGamutPage }), ...(retainGamutSource ? { retainGamutSource: true } : {}) }), signal);
   if (!response.ok) {
     if (response.status === 401) throw new Error('PRESS_SESSION_REQUIRED');
     if (response.status === 503) {

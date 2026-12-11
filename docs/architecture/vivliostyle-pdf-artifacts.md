@@ -1,7 +1,8 @@
 # Vivliostyle PDF artifacts
 
-Open Manuscript Studio can produce a real paginated PDF artifact instead of
-delegating PDF creation to the browser print dialog.
+Studio paginates the workspace print preview on the reader's device. The sandboxed viewer receives the self-contained print document through a private message port, lays out pages on demand, and completes pagination before printing. Saving from the system print dialog needs no PDF service.
+
+For byte-exact publication builds, the operator chooses a paired local workstation or the configured Studio server. The downloaded workstation module supports PDF, press conversion, proofing, page inspection and slicing. The existing OJS/OMP integration transfers the resulting artifacts. See [Workstation PDF processing](../../local-typesetter/workstation.md).
 
 This is the second publication-output step built on the reproducible
 publication-build foundation:
@@ -22,7 +23,7 @@ The Studio client:
 1. creates an export checkpoint;
 2. renders the selected publication or neutral editorial view as semantic HTML;
 3. inlines referenced manuscript assets as data URLs;
-4. sends the self-contained HTML to the authenticated Studio API;
+4. sends the self-contained HTML to the selected processor;
 5. receives the generated PDF bytes;
 6. saves the PDF through the normal browser or native-app file delivery path.
 
@@ -31,10 +32,10 @@ directory. The renderer version is pinned to **11.0.4**. Its identifier and
 version are returned in response headers and are recorded in the exported
 publication-build sidecar.
 
-## Server requirement
+## Optional server processing
 
 Vivliostyle CLI is deliberately not linked into the Studio npm dependency
-graph. Install the pinned renderer separately on each API host:
+graph. Install the pinned renderer on the processing machine:
 
 ```bash
 npm install --global @vivliostyle/cli@11.0.4

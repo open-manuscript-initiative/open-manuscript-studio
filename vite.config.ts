@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { localTypesetter } from './local-typesetter/build.ts';
 
 const tauriDevHost = process.env.TAURI_DEV_HOST;
 process.env.VITE_DEPENDENCY_DIGEST = createHash('sha256').update(readFileSync(new URL('./package-lock.json', import.meta.url))).digest('hex');
@@ -63,7 +64,7 @@ process.env.VITE_BUILD_DATE =
   (process.env.GITHUB_ACTIONS ? new Date().toISOString() : '-');
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), localTypesetter()],
   clearScreen: false,
   server: {
     port: 5173,

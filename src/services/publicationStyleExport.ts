@@ -972,6 +972,9 @@ export function withPrintRunningHeader(
   ).join('\n') + (firstPageRule ? `\n@page:first {${firstPageRule}}` : '');
   const issueDoi = runningIssueDoi(manuscript);
   const css = headerCss + '\n' + buildPublicationPageStylesCss(effectiveStyle, manuscript.sections ?? [], manuscript.title, identity, publicationFallbackYear(manuscript), bodyPageOffset, studyFields, issueDoi);
+  // At a forced break, indentation before a section can make the paged engine
+  // select the shared article-body wrapper as the start of the named page group.
+  html = html.replace(/>\s+(?=<section\b[^>]*\sclass="manuscript-section")/g, '>');
   const marker = (key: 'article-doi' | 'issue-doi', value = '') => {
     const name = 'omi_' + key.replace('-', '_');
     const href = publicationDoiUrl(value);

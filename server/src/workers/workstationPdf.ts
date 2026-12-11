@@ -1,0 +1,120 @@
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../services/vivliostylePdfRenderer.js';
+import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
+import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
+
+const port = 43871;
+const host = '127.0.0.1';
+const routes = new Map<string, readonly [number, string]>([
+  ['/render/pdf', [MAX_VIVLIOSTYLE_HTML_BYTES * 2, 'application/json']],
+  ['/render/press', [MAX_VIVLIOSTYLE_HTML_BYTES * 2, 'application/json']],
+  ['/render/press-proof', [MAX_PRESS_PROOF_INPUT_BYTES, 'application/octet-stream']],
+  ['/inspect/pdf-pages', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
+  ['/slice/pdf', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
+] as const);
+
+async function processJob(path: string, query: URLSearchParams, input: Buffer) {
+  switch (path) {
+    case '/render/pdf': {
+      const job = JSON.parse(input.toString());
+      if (typeof job.html !== 'string') throw new Error('Invalid source');
+      const pdf = await renderVivliostylePdfLocally(job.html);
+      return { type: 'application/pdf', body: Buffer.from(pdf.bytes), renderer: pdf.renderer, version: pdf.rendererVersion };
+    }
+    case '/render/press': {
+      const { executePressPdf } = await import('../services/pressPdf.js');
+      return { type: 'application/json', body: await executePressPdf(input) };
+    }
+    case '/render/press-proof': {
+      const { executePressProof } = await import('../services/pressPdf.js');
+      return { type: 'application/octet-stream', body: await executePressProof(input) };
+    }
+    case '/inspect/pdf-pages': return { type: 'application/json', body: await executeIssuePdfPageText(input) };
+    case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSlice(
+      encodeIssuePdfSlice(input, Number(query.get('firstPage')), Number(query.get('lastPage')))) };
+    default: throw new Error('Unknown operation');
+  }
+}
+
+// This is an opt-in, single-user workstation application. The systemd worker
+// remains a separate service with a Unix socket and never listens on TCP.
+export function createWorkstationProcessor(origin: string, secret: string) {
+  const credential = Buffer.from('Bearer ' + secret);
+  let busy = false;
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers.host !== host + ':' + port || req.headers.origin !== origin) {
+      res.writeHead(403).end(); return;
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+      res.writeHead(204).end(); return;
+    }
+    const received = Buffer.from(req.headers.authorization ?? '');
+    if (received.length !== credential.length || !timingSafeEqual(received, credential)) {
+      res.writeHead(401).end(); return;
+    }
+    if (req.method === 'GET' && req.url === '/capability') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('omi-workstation-pdf/1'); return;
+    }
+    const [path = '', search = ''] = (req.url ?? '').split('?');
+    const query = new URLSearchParams(search);
+    const config = routes.get(path);
+    if (req.method !== 'POST' || !config) { res.writeHead(404).end(); return; }
+    if (req.headers['content-type']?.split(';')[0] !== config[1]) { res.writeHead(415).end(); return; }
+    if (busy) { res.writeHead(429).end(); return; }
+    const length = Number(req.headers['content-length']);
+    if (!Number.isSafeInteger(length) || length < 1 || length > config[0]) { res.writeHead(413).end(); return; }
+    busy = true;
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > length) { res.writeHead(413).end(); return; }
+        chunks.push(chunk);
+      }
+      if (size !== length || res.destroyed) return;
+      const result = await processJob(path, query, Buffer.concat(chunks, size));
+      if (res.destroyed) return;
+      if (result.renderer) {
+        res.setHeader('X-OMI-PDF-Renderer', result.renderer);
+        res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
+      }
+      res.writeHead(200, { 'Content-Type': result.type }).end(result.body);
+    } catch (error) {
+      if (!res.destroyed) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
+          message: 'Local PDF processing failed. Check the workstation tools and settings.' },
+      }));
+    } finally { busy = false; }
+  });
+  server.requestTimeout = 120_000; // Receiving the body only. Renderers enforce their own job deadlines.
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const supplied = process.argv[2] ?? 'https://studio.openmanuscript.org';
+  const address = new URL(supplied);
+  const native = supplied === 'tauri://localhost';
+  if (!native && (address.origin === 'null' || address.username || address.password ||
+      (address.protocol !== 'https:' && !(address.protocol === 'http:' && ['localhost', '127.0.0.1', 'tauri.localhost'].includes(address.hostname))))) {
+    throw new Error('Use the trusted HTTPS Studio origin or a local Studio origin.');
+  }
+  const origin = native ? supplied : address.origin;
+  const entry = resolve('node_modules/@vivliostyle/cli/dist/cli.js');
+  if (!process.env.VIVLIOSTYLE_BIN && !process.env.VIVLIOSTYLE_CLI_JS && existsSync(entry)) process.env.VIVLIOSTYLE_CLI_JS = entry;
+  const secret = randomBytes(32).toString('hex');
+  createWorkstationProcessor(origin, secret).listen(port, host, () => {
+    console.info('Workstation PDF processor for %s\nSession pairing code: %s\nStop with Ctrl+C.', origin, secret);
+  });
+}
