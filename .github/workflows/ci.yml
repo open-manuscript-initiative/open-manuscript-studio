@@ -184,7 +184,7 @@ jobs:
 
       - name: Test real local workstation PDF import
         working-directory: server
-        run: node --import tsx --test src/import/pdf/workstationPdfImport.test.ts
+        run: node --import tsx --test src/import/pdf/workstationPdfImport.test.ts src/services/workstationCapabilities.test.ts
 
       - name: Install pinned Vivliostyle renderer
         shell: bash

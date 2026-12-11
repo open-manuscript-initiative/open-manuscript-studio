@@ -1,0 +1,14 @@
+{
+  "name": "omi-workstation-local-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Operator-managed direct dependency pins for Studio workstation; review generated lock and licenses before installation",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "dependencies": {
+    "@vivliostyle/cli": "11.0.4",
+    "@jats4r/dtds": "0.0.10",
+    "libxml2-wasm": "0.7.2"
+  }
+}

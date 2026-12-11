@@ -27,7 +27,10 @@ export async function inspectNativeWorkstation(): Promise<NativeWorkstationCapab
 
 export function startNativeWorkstation(): Promise<NativeWorkstationLaunch> {
   if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native workstation unavailable.'));
-  return invoke<NativeWorkstationLaunch>('start_native_workstation', { origin: window.location.origin });
+  // Custom-scheme URL.origin can be "null" on some WebViews.
+  const { protocol, host, origin } = window.location;
+  const nativeOrigin = protocol === 'tauri:' && host === 'localhost' ? 'tauri://localhost' : origin;
+  return invoke<NativeWorkstationLaunch>('start_native_workstation', { origin: nativeOrigin });
 }
 
 export function stopNativeWorkstation(expectedCode?: string): Promise<void> {

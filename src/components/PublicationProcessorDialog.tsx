@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from '../i18n';
 import { getStudioPlatform } from '../mobile/platform/platform';
 import { inspectNativeWorkstation, startNativeWorkstation, stopNativeWorkstation, type NativeWorkstationCapability, type NativeWorkstationLaunch } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+
+import { workstationOperations, type WorkstationCapabilities } from '../services/workstationCapabilities';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -13,6 +15,32 @@ const nativeText = {
   en: ['This desktop build uses an operator-installed, SHA-256-pinned runtime. The publishing tools are not bundled.', 'Start local workstation and pair', 'Stop Studio-managed workstation', 'Desktop workstation is not configured or is unavailable in this build. Manual pairing remains available.', 'No bundled native publication processor on mobile. Browser preview is local; other operations need a supported processor.', 'The local workstation could not be started or paired. Check the installation, pin and loopback port. No server fallback was attempted.', 'Configured desktop runtime (verified when started).', 'Studio-managed workstation is running.'],
   hu: ['Az asztali alkalmazás a rendszergazda által telepített, SHA-256 lenyomattal rögzített futtatókörnyezetet használja. A kiadványszerkesztő eszközök nincsenek beépítve.', 'Helyi feldolgozó indítása és párosítása', 'A Studio által indított feldolgozó leállítása', 'Az asztali feldolgozó nincs konfigurálva vagy ebben a kiadásban nem érhető el. A kézi párosítás továbbra is használható.', 'Mobilon nincs beépített natív kiadványfeldolgozó. A böngészős előnézet helyi; a további műveletekhez támogatott feldolgozó kell.', 'A helyi feldolgozó indítása vagy párosítása sikertelen. Ellenőrizd a telepítést, a lenyomatot és a helyi portot. Nem történt szerveres tartalékfeldolgozás.', 'Konfigurált asztali futtatókörnyezet (ellenőrzés indításkor).', 'A Studio által indított feldolgozó fut.'],
   de: ['Diese Desktop-Version verwendet eine lokal installierte, per SHA-256 fixierte Laufzeit. Publikationswerkzeuge sind nicht enthalten.', 'Lokalen Prozessor starten und koppeln', 'Von Studio gestarteten Prozessor stoppen', 'Der Desktop-Prozessor ist nicht konfiguriert oder nicht verfügbar. Manuelle Kopplung bleibt möglich.', 'Auf Mobilgeräten ist kein nativer Publikationsprozessor enthalten. Die Browser-Vorschau ist lokal; andere Vorgänge benötigen einen unterstützten Prozessor.', 'Start oder Kopplung fehlgeschlagen. Prüfe Installation, Prüfsumme und lokalen Port. Kein Server-Fallback.', 'Konfigurierte Desktop-Laufzeit (Prüfung beim Start).', 'Der von Studio gestartete Prozessor läuft.'],
+};
+const reportText = {
+  en: {
+    check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
+    intro: 'Detected prerequisites only; Chromium, fonts, exact print profiles and actual output are not verified.',
+    runtime: 'Node.js runtime', node24: '24.x detected', unsupported: 'Unsupported Node.js major version',
+    states: { detected: 'Prerequisites detected', 'missing-or-incompatible': 'Missing or incompatible', 'not-checked': 'Not checked' },
+    operations: ['PDF rendering (CLI)', 'PDF page inspection', 'PDF page extraction', 'PDF import', 'JATS validation packages', 'EPUBCheck', 'PDF/X production', 'Press proofs'],
+    recipe: 'Exact npm dependency recipe',
+  },
+  hu: {
+    check: 'Helyi függőségek ellenőrzése', failed: 'A helyi függőségjelentés nem érhető el. Ellenőrizd a kódot, a feldolgozó verzióját vagy foglaltságát.',
+    intro: 'Az észlelt előfeltételek állapota. A Chromium, a betűkészletek, a pontos nyomdai profilok és a tényleges kimenet nincsenek ellenőrizve.',
+    runtime: 'Node.js futtatókörnyezet', node24: '24.x észlelve', unsupported: 'Nem támogatott Node.js főverzió',
+    states: { detected: 'Előfeltételek észlelve', 'missing-or-incompatible': 'Hiányzik vagy nem kompatibilis', 'not-checked': 'Nincs ellenőrizve' },
+    operations: ['PDF-előállítás (CLI)', 'PDF-oldalak vizsgálata', 'PDF-oldalak kivágása', 'PDF-import', 'JATS-validálási csomagok', 'EPUBCheck', 'PDF/X-előállítás', 'Nyomdai próbák'],
+    recipe: 'Rögzített npm-függőséglista',
+  },
+  de: {
+    check: 'Lokale Abhängigkeiten prüfen', failed: 'Lokaler Abhängigkeitsbericht nicht verfügbar. Prüfe Kopplungscode, Prozessorversion oder Auslastung.',
+    intro: 'Nur erkannte Voraussetzungen; Chromium, Schriften, genaue Druckprofile und tatsächliche Ausgaben sind nicht geprüft.',
+    runtime: 'Node.js-Laufzeit', node24: '24.x erkannt', unsupported: 'Nicht unterstützte Node.js-Hauptversion',
+    states: { detected: 'Voraussetzungen erkannt', 'missing-or-incompatible': 'Fehlt oder inkompatibel', 'not-checked': 'Nicht geprüft' },
+    operations: ['PDF-Erstellung (CLI)', 'PDF-Seitenprüfung', 'PDF-Seitenextraktion', 'PDF-Import', 'JATS-Validierungspakete', 'EPUBCheck', 'PDF/X-Produktion', 'Druckproofs'],
+    recipe: 'Liste festgelegter npm-Abhängigkeiten',
+  },
 };
 function useLabels() {
   const { locale } = useTranslation();
@@ -31,6 +59,9 @@ function ProcessorChoice() {
   const { locale } = useTranslation();
   const nativeLabels = nativeText[locale.split('-')[0] as keyof typeof nativeText] ?? nativeText.en;
   const platform = getStudioPlatform();
+  const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
+  const [report, setReport] = useState<WorkstationCapabilities | null>(null);
+  const [reportError, setReportError] = useState(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
   const base = import.meta.env.BASE_URL + 'local-typesetter/';
@@ -68,9 +99,21 @@ function ProcessorChoice() {
   }
   async function stopNative() {
     setBusy(true); setNativeError(false);
+    setReport(null); setReportError(false);
     try { await stopNativeWorkstation(); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
+  }
+  async function checkDependencies() {
+    const request = new AbortController();
+    controller.current = request;
+    setBusy(true); setReport(null); setReportError(false);
+    try {
+      const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(30000)]));
+      if (!request.signal.aborted) setReport(result);
+    } catch {
+      if (!request.signal.aborted) setReportError(true);
+    } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function connect() {
     const request = new AbortController();
@@ -82,12 +125,23 @@ function ProcessorChoice() {
   return <dialog ref={dialog} aria-labelledby="publication-processor-title" onCancel={e => { e.preventDefault(); cancelProcessorChoice(); }}>
     <form onSubmit={e => { e.preventDefault(); void connect(); }}>
       <h2 id="publication-processor-title">{labels[0]}</h2><p>{labels[1]}</p>
-      <p><a download="workstation.mjs" href={base + 'workstation.mjs'}>workstation.mjs</a> · <a target="_blank" rel="noreferrer" href={base + 'workstation.md'}>README</a></p>
+      <p><a download="workstation.mjs" href={base + 'workstation.mjs'}>workstation.mjs</a> · <a target="_blank" rel="noreferrer" href={base + 'workstation.md'}>README</a> · <a download="package.json" href={base + 'workstation.package.json'}>{reportLabels.recipe}</a></p>
       <p><code>node workstation.mjs {window.location.origin}</code></p>
-      <label>{labels[2]} <input type="password" autoComplete="off" value={code} onChange={e => setCode(e.target.value)} /></label>
+      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); }} /></label>
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
+    <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
+    {reportError && <p role="alert">{reportLabels.failed}</p>}
+    {report && <section aria-label={reportLabels.check} aria-live="polite">
+      <p>{reportLabels.intro}</p>
+      <dl>
+        <dt>{reportLabels.runtime}</dt><dd>{reportLabels[report.runtime]}</dd>
+        {workstationOperations.map((operation, index) => <div key={operation}>
+          <dt>{reportLabels.operations[index]}</dt><dd>{reportLabels.states[report.operations[operation]]}</dd>
+        </div>)}
+      </dl>
+    </section>}
     {platform === 'desktop' && <section aria-label={nativeLabels[1]}>
       <p>{nativeLabels[0]}</p>
       <p>{capability?.running ? nativeLabels[7] : capability?.configured ? nativeLabels[6] : nativeLabels[3]}</p>

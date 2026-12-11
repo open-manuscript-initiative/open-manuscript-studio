@@ -69,3 +69,51 @@ The review and transfer steps still use Studio's existing publication workflow. 
 A **Munkaterület → Nyomtatási előnézet** a böngészőben tördel. Az összes oldal előkészítése után a nyomtatási párbeszédablakban PDF-ként is menthető a lapszám.
 
 A közvetlen PDF-letöltéshez, az OJS/OMP-átadáshoz és a nyomdai csomaghoz töltsd le a **workstation.mjs** fájlt a **PDF-feldolgozás** ablakból. Az asztali gépen indítsd el Node.js 24-gyel, a fenti paranccsal és a saját Studio-példányod címével. A terminálban kapott munkamenetkódot másold be a Stúdióba. A lapszám oldalainak kivágásához a helyi gépen qpdf és Poppler szükséges. A nyomdai PDF/X-hez a helyi gép ICC-profilját és nyomdai eszközeit kell beállítani. A böngészős előnézethez ezek telepítése elhagyható.
+
+## LCC-08: explicit dependency inventory and installation recipe
+
+In the processing dialog, download the **Exact npm dependency recipe**
+(`package.json`) alongside `workstation.mjs` into a trusted new directory.
+The recipe pins the three direct npm dependencies required for the local
+renderer and JATS checks. It is not a distributable runtime or a complete
+SBOM. Generate and review the transitive lockfile and its licenses on the
+target platform before installing. An example operator-controlled sequence:
+
+```sh
+npm install --package-lock-only --ignore-scripts
+# Review the resolved lockfile, licenses, integrity entries and install scripts.
+# Only after approval:
+npm ci
+```
+
+Install any Chromium and native CLI dependencies required by the selected
+workflow separately. No dependency installation or tool updates are triggered
+by the Studio app. Keep the approved lockfile and executable digests with
+the local installation.
+
+After pairing (or entering a session code), choose **Check local
+dependencies**. The authenticated loopback agent checks qpdf and Poppler CLI
+presence, the exact Vivliostyle CLI version, exact JATS package versions and the
+configured EPUBCheck CLI version. The report uses fixed states only, and
+includes the Node major-version compatibility result. There are no manuscript
+bytes, provider credentials, local paths, raw process logs or remote requests
+in the report. An older processor may not implement this optional endpoint;
+ordinary pairing remains backward compatible. A busy agent rejects discovery
+rather than running it concurrently with a document job.
+
+The report is an advisory prerequisite check, not an actual render or
+publication validation. In particular it cannot establish Chromium launch,
+font fidelity, JATS DTD execution, exact ICC/profile integrity or PDF/X
+conformance. Press conversion and proofs are explicitly not checked yet.
+Failures do not switch the selected processor or authorize remote work.
+
+### Redistribution / signed updates (open)
+
+Do not redistribute the operator-installed runtime or npm/native dependency
+tree solely on the basis of these direct version pins. Review the exact
+transitive package lock, all license notices, Node/Chromium distribution
+terms, qpdf/Poppler, Ghostscript, Python libraries, EPUBCheck/Java and ICC
+profile redistribution conditions separately for each platform. Require a
+signed artifact manifest with hashes and approved license evidence, install
+and rollback verification, and the existing signed application release gate.
+This increment does not publish or sign an additional dependency binary.

@@ -247,7 +247,7 @@ export function validateVivliostyleHtmlInput(html: string): string | undefined {
   return undefined;
 }
 
-async function resolveRendererVersion(): Promise<typeof VIVLIOSTYLE_PDF_RENDERER_VERSION> {
+export async function resolveRendererVersion(): Promise<typeof VIVLIOSTYLE_PDF_RENDERER_VERSION> {
   rendererVersionPromise ??= (async () => {
     const result = await runCommand(
       ['--version'],

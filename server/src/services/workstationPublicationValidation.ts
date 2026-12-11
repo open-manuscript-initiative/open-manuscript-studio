@@ -26,16 +26,20 @@ async function assertPackageVersion(specifier: string, name: string, expected: s
   throw new Error('Cannot verify installed version of ' + name + '.');
 }
 
-export async function executeWorkstationJatsValidation(bytes: Buffer): Promise<Buffer> {
-  if (!Buffer.isBuffer(bytes) || bytes.byteLength < 1 || bytes.byteLength > MAX_JATS_BYTES) {
-    throw new Error('Invalid local JATS validation input.');
-  }
-  const xml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+export async function verifyWorkstationJatsDependencies(): Promise<void> {
   versions ??= Promise.all([
     assertPackageVersion('libxml2-wasm', 'libxml2-wasm', '0.7.2'),
     assertPackageVersion('@jats4r/dtds/package.json', '@jats4r/dtds', '0.0.10'),
   ]).then(() => undefined);
   try { await versions; } catch (error) { versions = undefined; throw error; }
+}
+
+export async function executeWorkstationJatsValidation(bytes: Buffer): Promise<Buffer> {
+  if (!Buffer.isBuffer(bytes) || bytes.byteLength < 1 || bytes.byteLength > MAX_JATS_BYTES) {
+    throw new Error('Invalid local JATS validation input.');
+  }
+  const xml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  await verifyWorkstationJatsDependencies();
   const { validateJats14ArticleAuthoring } = await import('./jatsValidator.js');
   const result = await validateJats14ArticleAuthoring(xml);
   return Buffer.from(JSON.stringify({ ...result, xmlSha256: createHash('sha256').update(bytes).digest('hex') }), 'utf8');

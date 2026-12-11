@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../services/vivliostylePdfRenderer.js';
 import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
+import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 
 const port = 43871;
 const host = '127.0.0.1';
@@ -59,7 +60,7 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
 
 // This is an opt-in, single-user workstation application. The systemd worker
 // remains a separate service with a Unix socket and never listens on TCP.
-export function createWorkstationProcessor(origin: string, secret: string) {
+export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
   const server = createServer(async (req, res) => {
@@ -82,6 +83,20 @@ export function createWorkstationProcessor(origin: string, secret: string) {
     }
     if (req.method === 'GET' && req.url === '/capability') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('omi-workstation-pdf/1'); return;
+    }
+    if (req.method === 'GET' && req.url === '/capabilities') {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
+        res.writeHead(400).end(); return;
+      }
+      if (busy) { res.writeHead(429).end(); return; }
+      busy = true;
+      try {
+        const report = await discover();
+        if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(report));
+      } catch {
+        if (!res.destroyed) res.writeHead(503).end();
+      } finally { busy = false; }
+      return;
     }
     const [path = '', search = ''] = (req.url ?? '').split('?');
     const query = new URLSearchParams(search);

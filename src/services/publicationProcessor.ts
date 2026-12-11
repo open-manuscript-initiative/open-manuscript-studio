@@ -1,5 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
+import { readValidationResponse } from './validationResponse';
+import { parseWorkstationCapabilities, type WorkstationCapabilities } from './workstationCapabilities';
 
 const endpoint = 'http://127.0.0.1:43871';
 const remoteKey = 'omi.publication.processor.server';
@@ -42,6 +44,25 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
   if (!response.ok || await response.text() !== 'omi-workstation-pdf/1') throw new Error('Connection failed');
   signal.throwIfAborted();
   selectProcessor({ kind: 'workstation', code });
+}
+export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
+
+/** Explicit content-free discovery; an older processor may not implement it.
+ * Do not change the selected processor, transmit a manuscript or retry remotely.
+ */
+export async function inspectWorkstationCapabilities(code: string, signal: AbortSignal): Promise<WorkstationCapabilities> {
+  const current = workstation;
+  const epoch = selectionEpoch;
+  const credential = code || (current?.kind === 'workstation' ? current.code : '');
+  if (!/^[0-9a-f]{64}$/.test(credential)) throw new Error('Local workstation code required.');
+  signal.throwIfAborted();
+  const response = await fetch(endpoint + '/capabilities', {
+    headers: { Authorization: 'Bearer ' + credential, Accept: 'application/json' },
+    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
+  });
+  const result = parseWorkstationCapabilities(await readValidationResponse(response, 4096, signal));
+  if (!code && epoch !== selectionEpoch) throw new Error('Workstation selection changed.');
+  return result;
 }
 export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
 function selectProcessor(processor: Processor) {
