@@ -1,6 +1,5 @@
-import { verifyWorkstationCleanup } from '../../security/workstationCancellation.js';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { createPublicationStageDirectory, removePublicationStageDirectory } from '../../security/workstationWorkspace.js';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runPdfSubprocess } from '../../security/pdfSubprocess.js';
 import { buildPdfWorkerEnvironment } from '../../security/pdfWorkerEnvironment.js';
@@ -15,7 +14,7 @@ export const MAX_WORKSTATION_IMPORT_RESULT_BYTES = 32 * 1024 * 1024;
 export async function executeWorkstationPdfImport(bytes: Buffer, fileName: string): Promise<Buffer> {
   if (!Buffer.isBuffer(bytes) || bytes.byteLength < 5 || bytes.byteLength > MAX_PDF_BYTES ||
       bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid PDF import input.');
-  const directory = await mkdtemp(join(tmpdir(), 'omi-workstation-pdf-import-'));
+  const directory = await createPublicationStageDirectory('omi-workstation-pdf-import-');
   const input = join(directory, 'source.pdf');
   const output = join(directory, 'layout.html');
   try {
@@ -40,6 +39,6 @@ export async function executeWorkstationPdfImport(bytes: Buffer, fileName: strin
     if (json.byteLength > MAX_WORKSTATION_IMPORT_RESULT_BYTES) throw new Error('PDF reconstruction exceeds the result limit.');
     return json;
   } finally {
-    await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true }));
+    await removePublicationStageDirectory(directory);
   }
 }
