@@ -192,3 +192,31 @@ on a caller-supplied PID or assume that a permission error means success.
 The existing actual grandchild/parent-EOF regression exercises the affected
 path. This is group-specific verification, not proof that all descendants
 that left the group are gone.
+
+
+## LCC-08y — Verified owned-group shutdown and recovery gate
+
+Linux and macOS now check the owned Unix process group after termination
+and before reaping the leader that anchors its identity. Linux checks
+process-group membership and state using bounded procfs enumeration;
+macOS uses its bounded group enumeration. A live or unverified group
+member prevents successful shutdown. Windows retains the existing
+Job Object termination and zero-active-process check. These mechanisms
+cover their owned containment scope, not arbitrary detached processes.
+
+A failed stop keeps the owned child handle and lease in the native slot
+for a stop retry. Automatic cleanup no longer silently clears an
+unverified slot; startup cannot return a pairing code for a processor
+whose stop was requested. If an owned handle must be dropped without
+verified shutdown, the signed-store marker is retained where applicable,
+and native launch/package mutation are blocked for that Studio session.
+The read-only native capability reports `cleanupRequired`. Restart of
+Studio or of the local worker is not itself evidence of recovery;
+operator verification is required. Restricted process visibility and
+detached Unix descendants remain explicit limitations.
+
+Local external-tool timeouts and failed temporary-directory cleanup
+also latch the loopback worker's admission gate. That worker gate is
+in-memory, survives error translation within the current attempt, and
+has no HTTP reset. The isolated/shared API does not adopt the local
+worker latch. No new arbitrary-process killing interface is exposed.
