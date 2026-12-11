@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
 
 const MAX_JATS_BYTES = 6 * 1024 * 1024;
 let versions: Promise<void> | undefined;
@@ -40,7 +41,10 @@ export async function executeWorkstationJatsValidation(bytes: Buffer): Promise<B
   }
   const xml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   await verifyWorkstationJatsDependencies();
+  workstationCancellationCheckpoint();
   const { validateJats14ArticleAuthoring } = await import('./jatsValidator.js');
+  workstationCancellationCheckpoint();
   const result = await validateJats14ArticleAuthoring(xml);
+  workstationCancellationCheckpoint();
   return Buffer.from(JSON.stringify({ ...result, xmlSha256: createHash('sha256').update(bytes).digest('hex') }), 'utf8');
 }
