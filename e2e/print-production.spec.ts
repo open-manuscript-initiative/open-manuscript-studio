@@ -991,6 +991,11 @@ test('local preview isolates pagination attempts, cancels and retries without re
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', {name: /^New OMI study/}).click();
+  // The actual preview source validator requires a title before opening the viewer.
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Local pagination lifecycle specimen');
+  });
   let requests = 0;
   let loads = 0;
   await page.route('**/api/publication/render/**', route => { requests++; return route.abort(); });
