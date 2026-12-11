@@ -1,3 +1,5 @@
+import { inspectRasterHeader, RASTER_HEADER_BUDGET } from './rasterHeaderEvidence';
+
 /**
  * Screen-only raster rendition used by the publication presentation.
  * Keeps OMI assets untouched: printing and high-resolution export use their
@@ -60,12 +62,74 @@ export function screenImageBudget(viewportWidth: number, viewportHeight: number,
   return Math.max(640, Math.min(4096, Math.ceil(cssEdge * density)));
 }
 
+const MAX_PREVIEW_PIXELS = 8_500_000;
+const MAX_SOURCE_PIXELS = 40_000_000;
+const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
+const MAX_PENDING_RENDITIONS = 12;
+const MAX_PENDING_BYTES = 64 * 1024 * 1024;
+
 export function screenRenditionSize(source: RasterSize, maxEdge: number): RasterSize {
-  if (source.width <= 0 || source.height <= 0 || !Number.isFinite(source.width + source.height)) return source;
-  const scale = Math.min(1, maxEdge / Math.max(source.width, source.height),
-    Math.sqrt(8_500_000 / (source.width * source.height)));
-  return { width: Math.max(1, Math.round(source.width * scale)),
-    height: Math.max(1, Math.round(source.height * scale)) };
+  if (!Number.isSafeInteger(source.width) || !Number.isSafeInteger(source.height) ||
+      source.width <= 0 || source.height <= 0) return source;
+  const edge = Number.isFinite(maxEdge) ? Math.max(1, Math.min(4096, maxEdge)) : 640;
+  const scale = Math.min(1, edge / Math.max(source.width, source.height),
+    Math.sqrt(MAX_PREVIEW_PIXELS / (source.width * source.height)));
+  return { width: Math.max(1, Math.floor(source.width * scale)),
+    height: Math.max(1, Math.floor(source.height * scale)) };
+}
+
+type Release = () => void;
+interface PendingRendition {
+  bytes: number;
+  signal?: AbortSignal;
+  resolve: (release: Release) => void;
+  reject: (reason: unknown) => void;
+  abort: () => void;
+}
+let decoding = false;
+let pendingBytes = 0;
+const pending: PendingRendition[] = [];
+
+// A bitmap decoder may allocate the original raster before downsampling.
+// Serialize actual decode/encode work; bound queued compressed data as well.
+function releaseDecode(): void {
+  const next = pending.shift();
+  if (!next) { decoding = false; return; }
+  pendingBytes -= next.bytes;
+  next.signal?.removeEventListener('abort', next.abort);
+  next.resolve(releaseDecode);
+}
+
+function acquireDecode(bytes: number, signal?: AbortSignal): Promise<Release | undefined> {
+  signal?.throwIfAborted();
+  if (!decoding) {
+    decoding = true;
+    return Promise.resolve(releaseDecode);
+  }
+  if (pending.length >= MAX_PENDING_RENDITIONS || pendingBytes + bytes > MAX_PENDING_BYTES) {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve, reject) => {
+    const job: PendingRendition = {
+      bytes, signal, resolve, reject,
+      abort() {
+        const index = pending.indexOf(job);
+        if (index < 0) return;
+        pending.splice(index, 1);
+        pendingBytes -= bytes;
+        reject(signal?.reason);
+      },
+    };
+    pending.push(job);
+    pendingBytes += bytes;
+    signal?.addEventListener('abort', job.abort, { once: true });
+  });
+}
+
+export interface ScreenImageResult {
+  blob: Blob;
+  originalDimensions?: RasterSize;
+  previewUnavailable?: 'source-limit' | 'rendition-unavailable';
 }
 
 export async function screenImageRendition(
@@ -73,33 +137,69 @@ export async function screenImageRendition(
   mediaType: string,
   maxEdge: number,
   fallbackDimensions?: RasterSize,
-): Promise<{ blob: Blob; originalDimensions?: RasterSize }> {
-  const blob = new Blob([Uint8Array.from(bytes)], { type: mediaType });
-  const originalDimensions = imageSize(bytes) ?? fallbackDimensions;
-  // Never rasterize SVG: vector artwork is already resolved at display size
-  // by the browser. Unsupported / unknown formats retain their exact bytes.
-  if (!originalDimensions || !/image\/(png|jpeg|webp)/i.test(mediaType)
-    || typeof createImageBitmap !== 'function') return { blob, originalDimensions };
-  const target = screenRenditionSize(originalDimensions, maxEdge);
-  if (target.width === originalDimensions.width && target.height === originalDimensions.height)
-    return { blob, originalDimensions };
+  signal?: AbortSignal,
+): Promise<ScreenImageResult> {
+  signal?.throwIfAborted();
+  const header = bytes.subarray(0, RASTER_HEADER_BUDGET);
+  const measured = imageSize(header);
+  const originalDimensions = measured ?? fallbackDimensions;
+  const mime = mediaType.toLowerCase();
+  const original = () => ({
+    blob: new Blob([bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : Uint8Array.from(bytes)], { type: mediaType }),
+    originalDimensions,
+  });
+  const blocked = (reason: NonNullable<ScreenImageResult['previewUnavailable']>): ScreenImageResult =>
+    ({ blob: new Blob(), originalDimensions, previewUnavailable: reason });
+  // Unsupported formats (including vectors) keep their original bytes; these
+  // are not part of the bounded PNG/JPEG/WebP resampling pipeline.
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime)) return original();
+  const metadata = inspectRasterHeader(bytes);
+  if (!measured || !metadata || metadata.mediaType !== mime ||
+      !Number.isSafeInteger(measured.width) || !Number.isSafeInteger(measured.height) ||
+      measured.width <= 0 || measured.height <= 0 ||
+      measured.width * measured.height > MAX_SOURCE_PIXELS || bytes.byteLength > MAX_SOURCE_BYTES) {
+    return blocked('source-limit');
+  }
+  const pixels = measured.width * measured.height;
+  const fallback = () => pixels <= MAX_PREVIEW_PIXELS ? original() : blocked('rendition-unavailable');
+  const target = screenRenditionSize(measured, maxEdge);
+  if (target.width === measured.width && target.height === measured.height) return original();
+  // Avoid flattening animations or changing the orientation of EXIF images.
+  // PNG's EXIF presence is only evidence from its bounded initial metadata;
+  // the original remains the authoritative artwork in all cases.
+  if (metadata.animation !== 'not-detected' || metadata.exif === 'present' ||
+      (mime !== 'image/png' && metadata.exif === 'unknown') ||
+      typeof createImageBitmap !== 'function') return fallback();
 
+  const release = await acquireDecode(bytes.byteLength, signal);
+  if (!release) return fallback();
   let bitmap: ImageBitmap | undefined;
+  let canvas: HTMLCanvasElement | undefined;
   try {
-    bitmap = await createImageBitmap(blob, { resizeWidth: target.width, resizeHeight: target.height, resizeQuality: 'medium' });
-    const canvas = document.createElement('canvas');
+    signal?.throwIfAborted();
+    const source = original().blob;
+    bitmap = await createImageBitmap(source, { resizeWidth: target.width, resizeHeight: target.height, resizeQuality: 'medium' });
+    signal?.throwIfAborted();
+    canvas = document.createElement('canvas');
     canvas.width = target.width;
     canvas.height = target.height;
     const context = canvas.getContext('2d', { alpha: true });
-    if (!context) return { blob, originalDimensions };
+    if (!context) return fallback();
     context.drawImage(bitmap, 0, 0, target.width, target.height);
     const screenBlob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(resolve, 'image/webp', 0.86);
+      canvas!.toBlob(resolve, 'image/webp', 0.86);
     });
-    return { blob: screenBlob || blob, originalDimensions };
+    signal?.throwIfAborted();
+    return screenBlob && screenBlob.size > 0 && screenBlob.size <= MAX_SOURCE_BYTES
+      ? { blob: screenBlob, originalDimensions } : fallback();
   } catch {
-    return { blob, originalDimensions };
+    signal?.throwIfAborted();
+    return fallback();
   } finally {
     bitmap?.close();
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
+    release();
   }
 }
