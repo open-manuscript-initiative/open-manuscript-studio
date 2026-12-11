@@ -13,9 +13,22 @@ export interface NativeWorkstationCapability {
   packageManagerAvailable?: boolean;
   onlinePackageAvailable?: boolean;
   externalStore?: boolean;
-  packageStoreStatus?: 'empty' | 'selected' | 'running' | 'busy' | 'invalid-or-locked' | 'unavailable';
+  packageStoreStatus?: 'empty' | 'selected' | 'running' | 'busy' | 'unavailable' | WorkstationStoreIssue;
   selectedPackageSequence?: number | null;
   previousPackageSequence?: number | null;
+}
+
+export type WorkstationStoreIssue = 'locked' | 'parent-locked' | 'invalid' | 'integrity-failed' | 'invalid-or-locked';
+
+/** Only fixed native diagnostic codes are exposed; never render raw paths/errors. */
+export function workstationStoreIssue(error: unknown): WorkstationStoreIssue {
+  switch (error) {
+    case 'WORKSTATION_STORE_LOCKED': return 'locked';
+    case 'WORKSTATION_STORE_PARENT_LOCKED': return 'parent-locked';
+    case 'WORKSTATION_STORE_INVALID': return 'invalid';
+    case 'WORKSTATION_STORE_INTEGRITY_FAILED': return 'integrity-failed';
+    default: return 'invalid-or-locked';
+  }
 }
 
 export interface NativeWorkstationLaunch {
