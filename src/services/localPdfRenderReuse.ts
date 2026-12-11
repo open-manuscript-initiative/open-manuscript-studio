@@ -35,6 +35,7 @@ interface Entry {
 export class LocalPdfRenderReuse {
   private entry: Entry | undefined;
   private generation = 0;
+  private retentionAllowed = true;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   clear = (): void => {
@@ -44,6 +45,13 @@ export class LocalPdfRenderReuse {
     this.timer = undefined;
   };
 
+  // Suspending retention does not cancel an explicitly requested export.
+  // It invalidates any completed or in-flight reusable artifact instead.
+  setRetentionAllowed(allowed: boolean): void {
+    this.retentionAllowed = allowed;
+    if (!allowed) this.clear();
+  }
+
   async render(request: ReuseRequest, fresh: () => Promise<VivliostylePdfRenderResult>):
       Promise<{ artifact: VivliostylePdfRenderResult; reused: boolean }> {
     const assertCurrent = () => {
@@ -52,7 +60,7 @@ export class LocalPdfRenderReuse {
     };
     assertCurrent();
     const scope = request.processor.kind === 'workstation' ? request.processor.renderReuseScope : undefined;
-    const eligible = request.enabled && scope !== undefined &&
+    const eligible = this.retentionAllowed && request.enabled && scope !== undefined &&
       request.html.length <= LOCAL_RENDER_REUSE_MAX_SOURCE_CHARS && request.fileName.length <= 512;
     const now = Date.now();
     const monotonicNow = performance.now();
@@ -89,4 +97,30 @@ export class LocalPdfRenderReuse {
     assertCurrent();
     return { artifact, reused: false };
   }
+}
+
+/**
+ * Keep optional reuse confined to a visible, presented document. A pagehide
+ * may precede visibilitychange, so only pageshow may reopen that boundary.
+ * Cleanup also prevents pending work from retaining a result after unmount.
+ */
+export function bindLocalPdfRenderReuseLifecycle(
+  cache: LocalPdfRenderReuse,
+  doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document,
+  win: Pick<Window, 'addEventListener' | 'removeEventListener'> = window,
+): () => void {
+  let presented = true;
+  const sync = () => cache.setRetentionAllowed(presented && doc.visibilityState === 'visible');
+  const hide = () => { presented = false; sync(); };
+  const show = () => { presented = true; sync(); };
+  doc.addEventListener('visibilitychange', sync);
+  win.addEventListener('pagehide', hide);
+  win.addEventListener('pageshow', show);
+  sync();
+  return () => {
+    doc.removeEventListener('visibilitychange', sync);
+    win.removeEventListener('pagehide', hide);
+    win.removeEventListener('pageshow', show);
+    cache.setRetentionAllowed(false);
+  };
 }
