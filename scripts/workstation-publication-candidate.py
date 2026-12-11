@@ -231,6 +231,7 @@ def long_issue_fixture():
 
 def verify_long_issue_pages(data, first, last):
     evidence = json.loads(data)
+    require(isinstance(evidence, dict), "Invalid long issue page evidence.")
     pages = evidence.get("pages")
     require(evidence.get("pageCount") == last - first + 1 and isinstance(pages, list) and
             len(pages) == last - first + 1 and all(isinstance(page, str) for page in pages),
@@ -251,7 +252,7 @@ def benchmark_resource_snapshot(headers, *, idle_timeout=5):
     while True:
         _, body = successful(request("/resources", headers, timeout=5), "application/json")
         value = json.loads(body)
-        require(value.get("protocol") == "omi-workstation-resources/1" and
+        require(isinstance(value, dict) and value.get("protocol") == "omi-workstation-resources/1" and
                 type(value.get("busy")) is bool and value.get("recoveryRequired") is False,
                 "Benchmark resource report unavailable or recovery required.")
         if not value["busy"]:
@@ -261,7 +262,8 @@ def benchmark_resource_snapshot(headers, *, idle_timeout=5):
     for name in ("reserveMiB", "availableMiB", "logicalParallelism", "nodeRssMiB"):
         require(type(value.get(name)) is int and 0 <= value[name] <= 2**31,
                 "Invalid benchmark resource measurement.")
-    require(value["logicalParallelism"] > 0 and value["cpuBusyPercent"] == 100,
+    require(value["logicalParallelism"] > 0 and value.get("cpuBusyPercent") == 100 and
+            128 <= value["reserveMiB"] <= 16384,
             "Unexpected benchmark resource policy.")
     return value
 
@@ -295,6 +297,8 @@ def benchmark_long_issue(headers, runs=1):
     job = json.dumps({"html": html.decode("utf-8")}, ensure_ascii=False).encode("utf-8")
     initial = benchmark_resource_snapshot(headers)
     measurements = []
+    # The candidate smoke runs exclusively on the isolated loopback worker.
+    # Do not infer the peak memory of Chromium or the whole workstation.
     for index in range(runs):
         metadata, pdf, render = benchmark_operation(headers, "/render/pdf", job,
             "application/json", "application/pdf", limit=MAX_PDF)
@@ -328,6 +332,7 @@ def benchmark_long_issue(headers, runs=1):
             "memoryReserveMiB": initial["reserveMiB"], "cpuAdmissionDisabled": True,
             "scope": "loopback-only-client-timing-and-node-snapshots",
             "measurements": measurements, "physicalDeviceAcceptance": False,
+            "serverLoadMeasured": False, "doiAnnotationsVerified": False,
             "semanticFootnoteLayoutTested": False, "peakProcessTreeMemoryTested": False}
 
 
