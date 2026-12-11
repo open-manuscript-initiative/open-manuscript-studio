@@ -355,3 +355,11 @@ forces fresh local processing. Further incremental layout needs
 explicit pagination dependency and cross-page footnote/header
 invalidation; an unchanged source prefix alone is not proof that
 its physical pages can be reused safely.
+
+## LCC-09g — Dual-clock reuse expiry
+
+Reuse requires both wall-clock and monotonic elapsed time to remain below
+120 seconds. Clock rollback still invalidates the entry; a wall-clock
+correction that masks elapsed time cannot extend its monotonic lifetime.
+The existing timer and explicit invalidation remain unchanged. This does
+not imply that browser suspension permits timely timer execution.
