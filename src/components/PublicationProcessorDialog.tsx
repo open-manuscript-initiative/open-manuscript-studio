@@ -7,6 +7,7 @@ import {
   rollbackWorkstationPackage, checkWorkstationCatalog, installOnlineWorkstationPackage,
   newWorkstationDownloadId, getWorkstationDownloadProgress, cancelWorkstationDownload, type WorkstationDownloadProgress,
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
+  workstationStoreIssue, type WorkstationStoreIssue,
 } from '../services/nativeWorkstation';
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
@@ -83,6 +84,37 @@ const packageText = {
     failed: 'Paketvorgang fehlgeschlagen. Prüfe Build, Signatur, Speicher, freien Platz und andere Prozesse. Paketspeicher erneut prüfen.',
   },
 };
+const recoveryText = {
+  en: {
+    locked: 'A process may still own the local package store. Stop all Studio-managed processors and close other Studio instances, then verify again. If the lock remains, ask an administrator to verify that all processors have stopped before recovery. Never remove a lock based on its age.',
+    'parent-locked': 'An initial store transaction may still be in progress. Close other Studio instances and verify again. If the marker remains, administrator review is required; do not initialize or delete the store to bypass it.',
+    invalid: 'The store metadata, binding or directory is invalid or inaccessible. Do not reset the store or its generation counter. Ask an administrator to check the trusted build, key, permissions and verified backup.',
+    'integrity-failed': 'At least one referenced signed package failed full verification. Do not start, install over or roll back the damaged store. Ask an administrator to inspect the approved package and verified backup.',
+    'invalid-or-locked': 'The store could not be verified. Stop other processors and verify again; if the failure persists, ask an administrator to inspect the store. No server fallback was attempted.',
+  },
+  hu: {
+    locked: 'A helyi csomagtárat még használhatja egy folyamat. Állítsd le az összes Studio által indított feldolgozót, zárd be a többi Studio-példányt, majd ellenőrizd újra. Ha a zárolás megmarad, rendszergazda ellenőrizze, hogy minden feldolgozó leállt. Pusztán a kora alapján ne törölj zárolást.',
+    'parent-locked': 'Egy első csomagtár-telepítés még folyamatban lehet. Zárd be a többi Studio-példányt, majd ellenőrizd újra. Ha a zárolás megmarad, rendszergazdai ellenőrzés szükséges; ne hozd létre vagy töröld a tárat a zárolás megkerülésére.',
+    invalid: 'A csomagtár állapota, kötése vagy könyvtára hibás, illetve nem hozzáférhető. Ne állítsd alaphelyzetbe a tárat vagy a generációszámlálót. Rendszergazda ellenőrizze a megbízható kiadást, a kulcsot, a jogosultságokat és az ellenőrzött mentést.',
+    'integrity-failed': 'Legalább az egyik hivatkozott aláírt csomag teljes ellenőrzése sikertelen. Ne indítsd el, ne telepíts rá és ne állítsd vissza a sérült tárat. Rendszergazda ellenőrizze a jóváhagyott csomagot és az ellenőrzött mentést.',
+    'invalid-or-locked': 'A csomagtár ellenőrzése sikertelen. Állítsd le a többi feldolgozót, majd ellenőrizd újra; tartós hiba esetén kérj rendszergazdai ellenőrzést. Nem történt szerveres tartalékfeldolgozás.',
+  },
+  de: {
+    locked: 'Ein Prozess kann den lokalen Paketspeicher noch belegen. Alle Studio-Prozessoren stoppen, andere Studio-Instanzen schließen und erneut prüfen. Bleibt die Sperre bestehen, muss ein Administrator den Stillstand aller Prozessoren prüfen. Sperren nie allein wegen ihres Alters entfernen.',
+    'parent-locked': 'Eine Erstinstallation kann noch laufen. Andere Studio-Instanzen schließen und erneut prüfen. Bleibt die Sperre bestehen, ist eine Administratorprüfung erforderlich; den Speicher nicht zur Umgehung erstellen oder löschen.',
+    invalid: 'Speicherzustand, Bindung oder Verzeichnis sind ungültig oder nicht zugänglich. Speicher und Generationszähler nicht zurücksetzen. Vertrauenswürdigen Build, Schlüssel, Rechte und geprüfte Sicherung administrativ prüfen lassen.',
+    'integrity-failed': 'Mindestens ein referenziertes signiertes Paket hat die vollständige Prüfung nicht bestanden. Den beschädigten Speicher nicht starten, überschreiben oder zurückrollen. Freigegebenes Paket und geprüfte Sicherung administrativ prüfen lassen.',
+    'invalid-or-locked': 'Der Speicher konnte nicht geprüft werden. Andere Prozessoren stoppen und erneut prüfen; bei anhaltendem Fehler administrative Prüfung veranlassen. Kein Server-Fallback.',
+  },
+} satisfies Record<string, Record<WorkstationStoreIssue, string>>;
+
+function capabilityStoreIssue(status: NativeWorkstationCapability['packageStoreStatus']): WorkstationStoreIssue | null {
+  switch (status) {
+    case 'locked': case 'parent-locked': case 'invalid': case 'integrity-failed': case 'invalid-or-locked': return status;
+    default: return null;
+  }
+}
+
 const reportText = {
   en: {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
@@ -137,6 +169,9 @@ function ProcessorChoice() {
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
   const [packageError, setPackageError] = useState(false);
+  const [inspectionIssue, setInspectionIssue] = useState<WorkstationStoreIssue | null>(null);
+  const recoveryLabels = recoveryText[language as keyof typeof recoveryText] ?? recoveryText.en;
+  const storeIssue = inspectionIssue ?? capabilityStoreIssue(capability?.packageStoreStatus);
   const [onlineOffer, setOnlineOffer] = useState<WorkstationPackageOffer | null>(null);
   const [catalogChecked, setCatalogChecked] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
@@ -195,6 +230,7 @@ function ProcessorChoice() {
   }
 
   async function startNative() {
+    if (capability?.signedStore && !capability.running && storeIssue) return;
     const request = new AbortController();
     controller.current = request;
     setBusy(true); setNativeError(false); setError(false);
@@ -214,7 +250,7 @@ function ProcessorChoice() {
   async function stopNative() {
     setBusy(true); setNativeError(false);
     setReport(null); setReportError(false);
-    try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setOnlineOffer(null); setCatalogChecked(false); }
+    try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setInspectionIssue(null); setOnlineOffer(null); setCatalogChecked(false); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
   }
@@ -224,6 +260,8 @@ function ProcessorChoice() {
     const capturedOffer = onlineOffer;
     const online = action === 'catalog' || action === 'online';
     if (online && !capability.onlinePackageAvailable) return;
+    if (action !== 'inspect' && storeIssue) return;
+    if (action === 'inspect') { setPackageStatus(null); setInspectionIssue(null); }
     setPackageBusy(true); setBusy(true); setPackageError(false); setOnlineBusy(online);
     setOnlineStopped(false); setDownloadProgress(null); setCancelPending(false);
     setOnlineOffer(null); setCatalogChecked(false);
@@ -250,10 +288,13 @@ function ProcessorChoice() {
       // A dismissed native dialog returns null, not a successful transaction.
       if (result !== null) {
         setPackageStatus(result);
+        setInspectionIssue(null);
         if (action !== 'inspect') { clearPublicationProcessorSelection(); setCode(''); }
       }
-    } catch {
-      setPackageStatus(null); setPackageError(true);
+    } catch (failure) {
+      setPackageStatus(null);
+      if (action === 'inspect') setInspectionIssue(workstationStoreIssue(failure));
+      else setPackageError(true);
     } finally {
       setCapability(await inspectNativeWorkstation());
       onlineOperation.current = null; setOnlineOperationId(null); setDownloadProgress(null); setCancelPending(false);
@@ -314,11 +355,11 @@ function ProcessorChoice() {
         <h3>{packageLabels.title}</h3>
         <p>{capability.externalStore ? packageLabels.external : packageLabels.managed}</p>
         <p>{packageLabels.notice}</p>
-        {!packageStatus && capability.packageStoreStatus === 'invalid-or-locked' && <p role="alert">{packageLabels.blocked}</p>}
+        {storeIssue && <p role="alert">{recoveryLabels[storeIssue]}</p>}
         {!packageStatus && capability.selectedPackageSequence != null && <p>{packageLabels.selected}: {capability.selectedPackageSequence}</p>}
         {!packageStatus && capability.previousPackageSequence != null && <p>{packageLabels.prior}: {capability.previousPackageSequence}</p>}
         <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('inspect'); }}>{packageLabels.inspect}</button>
-        {packageStatus && <div aria-live="polite">
+        {packageStatus && !storeIssue && <div aria-live="polite">
           {packageStatus.initialized ? <dl>
             <dt>{packageLabels.current}</dt><dd>{packageStatus.currentSequence ?? packageLabels.none}</dd>
             <dt>{packageLabels.previous}</dt><dd>{packageStatus.previousSequence ?? packageLabels.none}</dd>
@@ -352,7 +393,7 @@ function ProcessorChoice() {
         {onlineStopped && <p role="status">{packageLabels.stopped}</p>}
         {packageError && <p role="alert">{packageLabels.failed}</p>}
       </section>}
-      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && packageStatus != null && packageStatus.currentSequence == null)} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
+      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && (storeIssue != null || (packageStatus != null && packageStatus.currentSequence == null)))} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
       {capability?.running && <button type="button" disabled={busy} onClick={() => { void stopNative(); }}>{nativeLabels[2]}</button>}
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}
     </section>}
