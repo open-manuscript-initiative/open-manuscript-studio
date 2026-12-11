@@ -150,6 +150,14 @@ def successful(response, media):
     # Only disclose known fixed policy codes, never arbitrary tool output.
     policy = headers.get("x-omi-workstation-status")
     detail = f", {policy}" if policy in ("low-memory", "cpu-pressure", "cleanup-unverified") else ""
+    if status != 200 and not detail:
+        try:
+            code = json.loads(body).get("error", {}).get("code")
+            if code in ("PDF_INPUT_UNSAFE", "PDF_RENDERER_UNAVAILABLE", "PDF_RENDER_FAILED",
+                        "WORKSTATION_PDF_FAILED", "WORKSTATION_CLEANUP_UNVERIFIED"):
+                detail = f", {code}"
+        except (ValueError, AttributeError):
+            pass
     require(status == 200 and headers.get("content-type", "").split(";")[0] == media,
             f"Local {media} request failed (HTTP {status}{detail}).")
     return headers, body
@@ -654,7 +662,9 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
     # it after a failed or uncertain run: the worker may have left children.
     benchmark_temp = None
     if long_issue_runs:
-        benchmark_temp = Path(tempfile.mkdtemp(prefix="omi-benchmark-workspace-"))
+        # Nested Chromium profile/socket paths must stay short on Linux.
+        # Preserve private mkdtemp ownership; no fixed shared directory.
+        benchmark_temp = Path(tempfile.mkdtemp(prefix="omi-b-"))
         for key in list(env):
             if key.upper() in ("TMP", "TEMP", "TMPDIR"):
                 del env[key]
