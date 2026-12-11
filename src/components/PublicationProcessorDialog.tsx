@@ -12,6 +12,7 @@ import {
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
+import { localWorkstationQueue } from '../services/localWorkstationQueue';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -217,6 +218,52 @@ const processResourceText = {
     unix: 'Näherungsweise Unix-Prozessbaum- und Gruppenmomentaufnahme. Beendete, unzugängliche oder umgehängte Prozesse können fehlen. Keine Lebenszeitsumme.',
   },
 };
+const queueText = {
+  en: {
+    title: 'Local processing queue', enabled: 'Allow local waiting queue', paused: 'Paused',
+    pause: 'Pause new jobs', resume: 'Resume queue', cancelAll: 'Cancel waiting jobs',
+    cancel: 'Cancel', high: 'High priority', normal: 'Normal priority', active: 'Active transfer',
+    waiting: 'Waiting', none: 'None', intro: 'This tab only. Up to four waiting jobs, 128 MiB total, and 90 seconds of waiting per job. Priority affects only waiting jobs. Other tabs and resource pressure may still reject a request.',
+    operations: { render: 'PDF rendering', press: 'Press PDF', proof: 'Press proof', inspect: 'Page inspection', slice: 'PDF extraction', import: 'PDF import', jats: 'JATS validation', epub: 'EPUB validation', other: 'Local operation' },
+  },
+  hu: {
+    title: 'Helyi feldolgozási feladatsor', enabled: 'Helyi várakozási sor engedélyezése', paused: 'Szünetel',
+    pause: 'Új feladatok szüneteltetése', resume: 'Feladatsor folytatása', cancelAll: 'Várakozók megszakítása',
+    cancel: 'Mégse', high: 'Magas prioritás', normal: 'Normál prioritás', active: 'Aktív adatátvitel',
+    waiting: 'Várakozik', none: 'Nincs', intro: 'Csak ezen a lapon. Legfeljebb négy várakozó feladat, összesen 128 MiB és feladatonként 90 másodperc várakozás. A prioritás csak a várakozókra vonatkozik. Más lapok vagy erőforráshiány miatt a kérés továbbra is elutasítható.',
+    operations: { render: 'PDF-előállítás', press: 'Nyomdai PDF', proof: 'Nyomdai próba', inspect: 'Oldalvizsgálat', slice: 'PDF-kivágás', import: 'PDF-import', jats: 'JATS-validálás', epub: 'EPUB-validálás', other: 'Helyi művelet' },
+  },
+  de: {
+    title: 'Lokale Verarbeitungswarteschlange', enabled: 'Lokale Warteschlange zulassen', paused: 'Pausiert',
+    pause: 'Neue Aufgaben pausieren', resume: 'Warteschlange fortsetzen', cancelAll: 'Wartende Aufgaben abbrechen',
+    cancel: 'Abbrechen', high: 'Hohe Priorität', normal: 'Normale Priorität', active: 'Aktive Übertragung',
+    waiting: 'Wartend', none: 'Keine', intro: 'Nur dieser Tab. Höchstens vier wartende Aufgaben, insgesamt 128 MiB und 90 Sekunden Wartezeit je Aufgabe. Priorität gilt nur für wartende Aufgaben. Andere Tabs oder Ressourcenmangel können Anfragen weiterhin ablehnen.',
+    operations: { render: 'PDF-Erstellung', press: 'Druck-PDF', proof: 'Druckproof', inspect: 'Seitenprüfung', slice: 'PDF-Extraktion', import: 'PDF-Import', jats: 'JATS-Validierung', epub: 'EPUB-Validierung', other: 'Lokaler Vorgang' },
+  },
+};
+
+export function LocalWorkstationQueueControls() {
+  const { locale } = useTranslation();
+  const copy = queueText[locale.split('-')[0] as keyof typeof queueText] ?? queueText.en;
+  const queue = useSyncExternalStore(localWorkstationQueue.subscribe, localWorkstationQueue.getSnapshot, localWorkstationQueue.getSnapshot);
+  return <details>
+    <summary>{copy.title} ({queue.waiting.length}){queue.paused ? ' · ' + copy.paused : ''}</summary>
+    <p>{copy.intro}</p>
+    <label><input type="checkbox" checked={queue.enabled} onChange={event => localWorkstationQueue.setEnabled(event.target.checked)} /> {copy.enabled}</label>
+    <p role="status">{copy.active}: {queue.active ? copy.operations[queue.active] : copy.none} · {copy.waiting}: {queue.waiting.length}</p>
+    {queue.enabled && <>
+      <button type="button" onClick={() => localWorkstationQueue.setPaused(!queue.paused)}>{queue.paused ? copy.resume : copy.pause}</button>
+      <button type="button" disabled={!queue.waiting.length} onClick={() => localWorkstationQueue.cancelWaiting()}>{copy.cancelAll}</button>
+      {queue.waiting.length > 0 && <ol>
+        {[...queue.waiting].sort((a, b) => Number(b.priority === 'high') - Number(a.priority === 'high')).map(job => <li key={job.id}>
+          {copy.operations[job.operation]} · {job.priority === 'high' ? copy.high : copy.normal}{' '}
+          <button type="button" onClick={() => localWorkstationQueue.setPriority(job.id, job.priority === 'high' ? 'normal' : 'high')}>{job.priority === 'high' ? copy.normal : copy.high}</button>{' '}
+          <button type="button" onClick={() => localWorkstationQueue.cancel(job.id)}>{copy.cancel}</button>
+        </li>)}
+      </ol>}
+    </>}
+  </details>;
+}
 function useLabels() {
   const { locale } = useTranslation();
   return text[locale.split('-')[0] as keyof typeof text] ?? text.en;
@@ -432,6 +479,7 @@ function ProcessorChoice() {
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
+    <LocalWorkstationQueueControls />
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
     {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportLabels.failed}</p>}
     {report && <section aria-label={reportLabels.check} aria-live="polite">
