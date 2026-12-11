@@ -43,7 +43,7 @@ function admits(policy: ResourcePolicy, additionalBytes: number): boolean {
 }
 
 function rejectResource(res: ServerResponse) {
-  res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({
+  res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close', 'X-OMI-Workstation-Status': 'low-memory' }).end(JSON.stringify({
     error: { code: 'WORKSTATION_LOW_MEMORY', message: 'Not enough available memory for this local operation. Close other applications or retry with a smaller document. No server fallback.' },
   }));
 }
@@ -51,7 +51,7 @@ function rejectResource(res: ServerResponse) {
 // Retain the single-job slot through response delivery rather than releasing
 // it as soon as end() queues a potentially large output buffer. A stalled or
 // disconnected reader must not hold that slot indefinitely.
-async function sendResult(res: ServerResponse, body: Buffer | string): Promise<void> {
+async function sendResult(res: ServerResponse, body: Uint8Array | string): Promise<void> {
   if (res.destroyed) return;
   const delivery = finished(res, { cleanup: true }).catch(() => {});
   const timer = setTimeout(() => res.destroy(), RESPONSE_DEADLINE_MS);
@@ -125,7 +125,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Workstation-Status');
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -153,7 +153,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
           await sendResult(res, JSON.stringify(report));
         }
       } catch {
-        if (!res.destroyed) res.writeHead(503).end();
+        if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
       } finally { busy = false; }
       return;
     }
