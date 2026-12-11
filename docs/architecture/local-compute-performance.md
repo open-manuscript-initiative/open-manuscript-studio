@@ -363,3 +363,18 @@ Reuse requires both wall-clock and monotonic elapsed time to remain below
 correction that masks elapsed time cannot extend its monotonic lifetime.
 The existing timer and explicit invalidation remain unchanged. This does
 not imply that browser suspension permits timely timer execution.
+
+## LCC-09h — Page-lifecycle-scoped optional reuse
+
+The optional in-memory PDF entry is discarded when the document becomes
+hidden, on pagehide and when the export panel unmounts. Retention remains
+suspended until the document is visible and presented again. A render
+started before suspension cannot populate the cache after it resumes;
+exports performed during suspension still render normally but are not
+retained. This does not cancel explicit exports or revoke already
+prepared downloads. Hidden startup, pagehide/visibility event ordering,
+resume, disposal and in-flight invalidation have regression coverage.
+The browser transport case asserts that no hidden-page reuse or shared
+server fallback occurs. Native OS process suspension without a browser
+lifecycle event still relies on the existing expiry checks; physical
+platform acceptance remains outstanding.
