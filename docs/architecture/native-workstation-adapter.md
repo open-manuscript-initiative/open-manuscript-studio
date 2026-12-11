@@ -108,3 +108,36 @@ its separate Job Object increment. Manual standalone processors are unchanged.
 The Unix regression exercises an actual Node grandchild listening on an
 isolated loopback port and verifies that native stop and parent pipe EOF
 close it. It is not a physical-device crash or Chromium containment test.
+
+
+## LCC-08p — Windows Job Object lifecycle
+
+Windows native launches create a private anonymous non-inheritable Job
+Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and no breakaway flags.
+Because stable Rust Command does not expose a suspended launch/resume
+pair, the pinned Node runtime starts with a fixed, native-supplied preload
+that waits for exactly one release byte followed by stdin EOF. The native
+parent first assigns the process handle to its job; only then does it send
+the byte. EOF without permission, an invalid byte or an assignment error
+fails closed without executing the workstation entry point. The preload
+removes its temporary NODE_OPTIONS override before entry, so spawned tools
+do not inherit the gate. This is a gate on the trusted Node entry point,
+not an atomic kernel-level suspended process launch or arbitrary binary
+sandbox. A host job policy that prevents assignment is a startup error,
+not permission to run uncontained.
+
+Explicit stop, readiness failure, leader exit and normal shutdown terminate
+the job and wait up to ten seconds for its active process count to reach
+zero before reaping the leader. On unexpected Studio exit, closing the last
+job handle terminates associated processes. An unverified native shutdown
+retains the persistent signed-store lock for operator review. No automatic
+lock removal, unrelated PID/name matching or server-side fallback.
+
+The Windows-specific tests exercise the unreleased startup gate, a real
+Node grandchild in the job, explicit stop and closing the last job handle.
+The fixed preload was also smoke-tested in Node 22 on Linux with empty,
+valid, invalid and repeated-byte input; this does not verify Windows Job
+APIs, Windows process containment or the Node 24 CI matrix. Nested host jobs,
+physical Windows installation and actual abrupt parent termination remain
+release acceptance gates. Unix process-group behavior and its documented
+limitations are unchanged.
