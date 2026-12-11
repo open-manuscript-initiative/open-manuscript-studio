@@ -97,7 +97,7 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
         submission: article.submission, contributors: article.contributors, sourceDocument: article.sourceDocument,
       }, { includeSourceNotice: false });
       if (!manuscript) throw new Error(`Could not import OJS article ${article.submissionExternalId}.`);
-      const merged = batch.append(extractManuscriptState(manuscript), { importedAt });
+      const merged = batch.append(extractManuscriptState(manuscript), { importedAt, materializeMissingHeadings: true });
       origin.articles.push({ rootSectionId: merged.rootSectionId,
         submissionExternalId: article.submissionExternalId, publicationExternalId: article.publicationExternalId,
         sequence: article.sequence, sourceFileExternalId: article.sourceDocument.fileExternalId, sourceFingerprint: fingerprintOjsArticle(article),
