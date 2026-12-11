@@ -74,3 +74,5 @@ exact byte checks and origin allowlist. It does not certify local rendering,
 PDF/X or scholarly publication format conformance.
 
 See [LCC-08c dependency review candidates](workstation-dependency-evidence.md) for the automated npm-only lock, license and SBOM evidence and offline signature verifier. Native binary packaging and release approval remain separate.
+
+See [LCC-08d native bootstrap candidates](workstation-runtime-candidate.md) for verified official Node archive staging and real loopback bootstrap tests. No production native runtime is bundled yet.

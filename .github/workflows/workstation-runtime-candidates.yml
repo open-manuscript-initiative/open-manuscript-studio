@@ -1,0 +1,100 @@
+name: Workstation native runtime candidates
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'local-typesetter/node-runtime-pins.json'
+      - 'local-typesetter/build.ts'
+      - 'server/src/workers/workstationPdf.ts'
+      - 'scripts/workstation-runtime-candidate.py'
+      - 'tests/test_workstation_runtime_candidate.py'
+      - '.github/workflows/workstation-runtime-candidates.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workstation-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  module:
+    name: Build exact workstation module and test staging guards
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Test archive pinning and staging guards
+        run: python -m unittest discover -s tests -p test_workstation_runtime_candidate.py
+      - name: Build the same module used by the Studio asset plugin
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          mkdir workstation-module
+          node --experimental-strip-types --input-type=module -e 'import {writeFileSync} from "node:fs"; import {buildWorkstationModule} from "./local-typesetter/build.ts"; writeFileSync("workstation-module/workstation.mjs", buildWorkstationModule(), {flag:"wx"})'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-bootstrap-module
+          path: workstation-module/workstation.mjs
+          if-no-files-found: error
+          retention-days: 7
+
+  candidate:
+    name: Stage and smoke unsigned runtime (${{ matrix.target }})
+    needs: module
+    timeout-minutes: 12
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-22.04
+          - target: windows-x64
+            runner: windows-latest
+          - target: macos-arm64
+            runner: macos-15
+          - target: macos-x64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v7
+        with:
+          name: workstation-bootstrap-module
+          path: workstation-module
+      - name: Stage pinned official Node bytes and test the actual worker handshake
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir runtime-evidence
+          source_sha="$(git rev-parse HEAD)"
+          python scripts/workstation-runtime-candidate.py stage "$TARGET" workstation-module/workstation.mjs workstation-runtime-candidate "$source_sha"
+          python scripts/workstation-runtime-candidate.py smoke "$TARGET" workstation-runtime-candidate "$source_sha" runtime-evidence/smoke.json
+          cp workstation-runtime-candidate/manifest.json runtime-evidence/manifest.json
+          cp workstation-runtime-candidate/LICENSE.node runtime-evidence/LICENSE.node
+      # Until actual license, signature and release approval, never upload the
+      # staged executable or install it into the released Tauri bundle.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-runtime-evidence-${{ matrix.target }}
+          path: runtime-evidence/
+          if-no-files-found: error
+          retention-days: 14

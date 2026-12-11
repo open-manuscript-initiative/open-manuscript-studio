@@ -69,3 +69,5 @@ Chromium, Node, qpdf, Poppler, Ghostscript, Python, EPUBCheck/Java and ICC
 files are outside this npm evidence package. Existing Studio release
 approval/signature gates remain unchanged. No automatic dependency
 download or server fallback is added to Studio.
+
+The separate [native bootstrap candidate workflow](workstation-runtime-candidate.md) stages pinned Node executables without publishing them. Its evidence does not replace npm dependency review.

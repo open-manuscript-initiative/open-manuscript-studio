@@ -1,0 +1,74 @@
+# LCC-08d — Pinned native workstation bootstrap candidates
+
+This increment creates a real, local staging directory with an official
+Node executable, its exact vendor LICENSE notice, and Studio's built
+workstation.mjs module. It is an unsigned **review candidate**, not an
+installer, Tauri sidecar release, or complete publishing toolchain.
+
+## Pinned targets and supply chain
+
+The Node 24.24.0 LTS security release (2026-12-09) is explicitly pinned.
+The four archive digests in local-typesetter/node-runtime-pins.json are
+from the [version-specific upstream release announcement](https://nodejs.org/en/blog/release/v24.24.0).
+They are checked before archive parsing, not dynamically trusted from the
+download response. Verify the upstream signed SHASUMS independently before
+release approval; this workflow does not claim to verify the vendor PGP
+signature. A digest or successful bootstrap is not a redistribution license.
+
+| Target | CI runner | Upstream archive |
+| --- | --- | --- |
+| Linux x64 (glibc) | ubuntu-22.04 | linux-x64.tar.xz |
+| Windows x64 | windows-latest | win-x64.zip |
+| macOS Apple Silicon | macos-15 | darwin-arm64.tar.xz |
+| macOS Intel | macos-15-intel | darwin-x64.tar.xz |
+
+The stage tool accepts only these exact release artifacts. It downloads
+from the fixed HTTPS vendor path with bounded size and timeout, or takes
+an operator-provided local copy and applies the same digest verification.
+It copies only two named regular files from the verified archive; it
+does not extract arbitrary archive paths or follow member links. The
+module uses the shared esbuild entry also used by the embedded Studio
+asset. The manifest includes exact input artifact and payload SHA-256
+hashes, source commit, target, and pending approval.
+
+## Isolated build and smoke
+
+The PR workflow builds the real module once, then stages and runs the
+actual target runtime on its corresponding CI architecture. The smoke
+checks the executable-reported exact Node version and architecture,
+bounded readiness, authenticated loopback v1 handshake, rejection of
+an unauthenticated request and unapproved Origin, and owned process
+cleanup. It does not send documents or call a hosted processing service.
+Only manifest, smoke evidence and Node license are uploaded; the native
+executable is not published. All jobs use read-only repository access.
+
+Manual isolated staging from the repository root:
+
+```sh
+python3 scripts/workstation-runtime-candidate.py stage linux-x64 \
+  dist/local-typesetter/workstation.mjs ./candidate REVIEWED_SOURCE_SHA
+python3 scripts/workstation-runtime-candidate.py smoke linux-x64 \
+  ./candidate REVIEWED_SOURCE_SHA ./smoke.json
+```
+
+Use a fresh output directory and a trusted locally built module on an
+isolated test host; the existing port 43871 must be free. An offline
+vendor archive can be supplied with --archive. Smoke verifies local
+candidate hashes but must never execute an externally supplied unsigned
+candidate merely because its self-described manifest matches its bytes.
+The module can differ between platform/build environments; native launch
+must still match the exact asset embedded in the installed app.
+
+## Remaining work
+
+The staged candidate contains no npm dependency tree, browser, PDF tools,
+Java, Python, ICC profiles, fonts or external proof executable. The
+workstation can start but the smoke does not certify publication output.
+The LCC-08c transitive npm/license review remains separate. Obtain actual
+distribution SBOM and legal review (including all bundled module
+dependencies), independently verify upstream signatures, approve platform
+binaries, sign the exact distributable manifest, and integrate atomic
+installation/update/rollback and platform-specific containment before
+including them in Studio. The existing operator-managed native adapter
+and release gates are unchanged. No automatic user download, installation,
+remote fallback or production distribution is enabled here.

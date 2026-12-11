@@ -1,0 +1,22 @@
+{
+  "version": "24.24.0",
+  "source": "https://nodejs.org/en/blog/release/v24.24.0",
+  "targets": {
+    "linux-x64": {
+      "archive": "node-v24.24.0-linux-x64.tar.xz",
+      "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
+    },
+    "windows-x64": {
+      "archive": "node-v24.24.0-win-x64.zip",
+      "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+    },
+    "macos-arm64": {
+      "archive": "node-v24.24.0-darwin-arm64.tar.xz",
+      "sha256": "b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960"
+    },
+    "macos-x64": {
+      "archive": "node-v24.24.0-darwin-x64.tar.xz",
+      "sha256": "9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862"
+    }
+  }
+}
