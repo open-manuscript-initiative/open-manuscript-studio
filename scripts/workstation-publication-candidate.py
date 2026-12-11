@@ -35,6 +35,11 @@ SAMPLING_SPEC = importlib.util.spec_from_file_location(
 sampling = importlib.util.module_from_spec(SAMPLING_SPEC)
 SAMPLING_SPEC.loader.exec_module(sampling)
 
+COMPARISON_SPEC = importlib.util.spec_from_file_location(
+    "workstation_benchmark_comparison", Path(__file__).with_name("compare-workstation-benchmarks.py"))
+comparison = importlib.util.module_from_spec(COMPARISON_SPEC)
+COMPARISON_SPEC.loader.exec_module(comparison)
+
 MAX_LOCK = 32 * 1024 * 1024
 MAX_BROWSER = 512 * 1024 * 1024
 MAX_PDF = 8 * 1024 * 1024
@@ -283,6 +288,12 @@ def benchmark_resource_snapshot(headers, *, idle_timeout=5):
     return value
 
 
+def parse_render_timing(headers):
+    raw = headers.get("x-omi-render-timing")
+    require(isinstance(raw, str) and len(raw) <= 1024, "Missing or oversized local renderer phase timing.")
+    return comparison.validate_render_timing(json.loads(raw))
+
+
 def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, timeout=160,
                         sampler_factory=None):
     before = benchmark_resource_snapshot(headers)
@@ -295,6 +306,7 @@ def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, t
         elapsed = (time.perf_counter_ns() - started) // 1_000_000
         after = benchmark_resource_snapshot(headers)
     sampled = {"samples": sampler.report()} if sampler is not None else {}
+    timing = {"renderTiming": parse_render_timing(response_headers)} if "x-omi-render-timing" in response_headers else {}
     attempt = after.get("lastAttempt")
     require(isinstance(attempt, dict) and attempt.get("kind") == "document",
             "Missing completed benchmark attempt.")
@@ -308,7 +320,7 @@ def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, t
         "workerElapsedMs": attempt["elapsedMs"], "workerNodeCpuMs": attempt["nodeCpuMs"],
         "workerNodeRssMiBAtEnd": attempt["nodeRssMiB"],
         "availableMiBBefore": before["availableMiB"], "availableMiBAfter": after["availableMiB"],
-        **sampled,
+        **sampled, **timing,
     }
 
 
@@ -337,7 +349,7 @@ def decode_batch_fixture(payload, ranges, page_count, parent_sha256):
     return artifacts
 
 
-def benchmark_long_issue(headers, runs=1, sampler_factory=None, verify_batch=False):
+def benchmark_long_issue(headers, runs=1, sampler_factory=None, verify_batch=False, require_timing=False):
     require(type(runs) is int and 1 <= runs <= 3, "Benchmark run count must be 1–3.")
     html, ranges = long_issue_fixture()
     job = json.dumps({"html": html.decode("utf-8")}, ensure_ascii=False).encode("utf-8")
@@ -353,6 +365,8 @@ def benchmark_long_issue(headers, runs=1, sampler_factory=None, verify_batch=Fal
             "application/json", "application/pdf", limit=MAX_PDF)
         require(pdf.startswith(b"%PDF-") and metadata.get("x-omi-pdf-renderer") == "vivliostyle-cli" and
                 metadata.get("x-omi-pdf-renderer-version") == "11.0.4", "Invalid benchmark PDF.")
+        if require_timing:
+            require("renderTiming" in render, "Missing long-issue renderer phase timing.")
         _, evidence, inspect = measured("/inspect/pdf-pages", pdf,
             "application/pdf", "application/json")
         verify_long_issue_pages(evidence, 1, LONG_ISSUE_PAGES)
@@ -753,6 +767,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         require(pdf.startswith(b"%PDF-") and metadata.get("x-omi-pdf-renderer") == "vivliostyle-cli" and
                 metadata.get("x-omi-pdf-renderer-version") == "11.0.4",
                 "Local renderer output or version is invalid.")
+        initial_render_timing = parse_render_timing(metadata)
         # An active/remote resource must be rejected before rendering.
         rejected = json.dumps({"html": '<img src="https://invalid.example.test/private.png">'}).encode()
         rejection = request("/render/pdf", headers, rejected, "application/json")
@@ -772,7 +787,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             long_issue_receipt["longIssueBenchmark"] = benchmark_long_issue(
                 headers, long_issue_runs,
                 sampler_factory=lambda: sampling.LinuxWorkstationSampler(child.pid, benchmark_temp),
-                verify_batch=True)
+                verify_batch=True, require_timing=True)
         press_receipt = {"pressProductionTested": False, "pdfxConformanceTested": False,
                          "pressProofTested": False}
         if press_tools is not None:
@@ -801,6 +816,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             "chromium": {"version": browser["version"], "playwrightVersion": browser["playwrightVersion"],
                          "executableSha256": browser_hash["sha256"], "bundled": False},
             "pdfRendering": "passed", "pdfSha256": hashlib.sha256(pdf).hexdigest(),
+            "initialRenderTiming": initial_render_timing,
             "unsafePdfSource": "rejected", "jatsValidation": "passed",
             "validJatsSha256": valid_sha, "invalidJatsSha256": invalid_sha, "unsafeJatsSha256": unsafe_sha,
             **pages, **epub_receipt, **press_receipt, **long_issue_receipt,
