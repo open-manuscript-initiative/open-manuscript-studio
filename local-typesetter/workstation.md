@@ -195,3 +195,36 @@ This is best-effort admission, not a hard aggregate memory limit, CPU quota,
 disk-space reservation or guarantee that Chromium or other tools will finish.
 Free memory can change and external tools can allocate more than the input
 size. Physical performance and containment tests remain necessary.
+
+
+## Local resource report and profiles (LCC-08s)
+
+In PDF processing settings, explicitly request **Check local resource usage**
+using the current pairing or the entered session code. The authenticated
+loopback GET /resources returns only fixed numeric fields, the current
+admission profile and busy state. It is available even while another job is
+running or memory admission is blocked; it never starts a publication job.
+The report is a snapshot, not an automatically refreshed monitor. The only
+attempt history retained is the last ended admitted document operation or
+dependency check (including failed attempts), in process memory until the
+next attempt or process exit. No file names, paths, document identifiers,
+raw error messages, persistent logs or remote telemetry are included.
+
+Available memory is the same conservative estimate used for admission;
+logical parallelism is Node's availableParallelism(), not host CPU usage.
+Elapsed time covers the admitted attempt including response delivery; CPU
+time is the Node process user + system delta, and resident memory is a
+point-in-time Node RSS measurement (not peak job memory). These measurements
+exclude external tools such as Chromium and Java, and are not an aggregate
+process-tree resource measurement or a performance benchmark.
+
+Before starting the workstation or Studio, the local administrator may set
+`OMI_WORKSTATION_RESOURCE_PROFILE` to `conservative` (512 MiB reserve),
+`balanced` (256 MiB, default) or `compact` (128 MiB). The explicit bounded
+`OMI_WORKSTATION_MIN_AVAILABLE_MIB` setting overrides the profile's reserve
+and is reported as `custom`. Restart is required to change these settings.
+All profiles retain the same one-job limit and existing document/output/time
+bounds; compact reduces the admission reserve, not actual memory use.
+Invalid values fail startup. No WebView or remote server can set the policy.
+The resource report does not authorize shared processing. No automatic
+server fallback is added.
