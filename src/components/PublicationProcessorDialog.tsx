@@ -9,7 +9,7 @@ import {
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
   workstationStoreIssue, type WorkstationStoreIssue,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, WorkstationLowMemoryError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities } from '../services/workstationCapabilities';
 
@@ -118,6 +118,7 @@ function capabilityStoreIssue(status: NativeWorkstationCapability['packageStoreS
 const reportText = {
   en: {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
+    lowMemory: 'Not enough available memory. Close other applications and retry locally. No server fallback.',
     intro: 'Detected prerequisites only; Chromium, fonts, exact print profiles and actual output are not verified.',
     runtime: 'Node.js runtime', node24: '24.x detected', unsupported: 'Unsupported Node.js major version',
     states: { detected: 'Prerequisites detected', 'missing-or-incompatible': 'Missing or incompatible', 'not-checked': 'Not checked' },
@@ -126,6 +127,7 @@ const reportText = {
   },
   hu: {
     check: 'Helyi függőségek ellenőrzése', failed: 'A helyi függőségjelentés nem érhető el. Ellenőrizd a kódot, a feldolgozó verzióját vagy foglaltságát.',
+    lowMemory: 'Nincs elegendő szabad memória. Zárj be más alkalmazásokat, majd próbáld újra helyben. Nem történt szerveres tartalékfeldolgozás.',
     intro: 'Az észlelt előfeltételek állapota. A Chromium, a betűkészletek, a pontos nyomdai profilok és a tényleges kimenet nincsenek ellenőrizve.',
     runtime: 'Node.js futtatókörnyezet', node24: '24.x észlelve', unsupported: 'Nem támogatott Node.js főverzió',
     states: { detected: 'Előfeltételek észlelve', 'missing-or-incompatible': 'Hiányzik vagy nem kompatibilis', 'not-checked': 'Nincs ellenőrizve' },
@@ -134,6 +136,7 @@ const reportText = {
   },
   de: {
     check: 'Lokale Abhängigkeiten prüfen', failed: 'Lokaler Abhängigkeitsbericht nicht verfügbar. Prüfe Kopplungscode, Prozessorversion oder Auslastung.',
+    lowMemory: 'Nicht genügend verfügbarer Speicher. Andere Anwendungen schließen und lokal erneut versuchen. Kein Server-Fallback.',
     intro: 'Nur erkannte Voraussetzungen; Chromium, Schriften, genaue Druckprofile und tatsächliche Ausgaben sind nicht geprüft.',
     runtime: 'Node.js-Laufzeit', node24: '24.x erkannt', unsupported: 'Nicht unterstützte Node.js-Hauptversion',
     states: { detected: 'Voraussetzungen erkannt', 'missing-or-incompatible': 'Fehlt oder inkompatibel', 'not-checked': 'Nicht geprüft' },
@@ -163,7 +166,7 @@ function ProcessorChoice() {
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
-  const [reportError, setReportError] = useState(false);
+  const [reportError, setReportError] = useState<boolean | 'low-memory'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
@@ -306,10 +309,10 @@ function ProcessorChoice() {
     controller.current = request;
     setBusy(true); setReport(null); setReportError(false);
     try {
-      const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(30000)]));
+      const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(90000)]));
       if (!request.signal.aborted) setReport(result);
-    } catch {
-      if (!request.signal.aborted) setReportError(true);
+    } catch (failure) {
+      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : true);
     } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function connect() {
@@ -329,7 +332,7 @@ function ProcessorChoice() {
       {error && <p role="alert">{labels[6]}</p>}
     </form>
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
-    {reportError && <p role="alert">{reportLabels.failed}</p>}
+    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportLabels.failed}</p>}
     {report && <section aria-label={reportLabels.check} aria-live="polite">
       <p>{reportLabels.intro}</p>
       <dl>
