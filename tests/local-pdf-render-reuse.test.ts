@@ -121,3 +121,20 @@ test('failed or invalidated renders cannot populate the cache; stale callers can
   current=true;
   assert.equal((await cache.render(input,async()=>validPdf())).reused,false);
 });
+
+test('wall clock correction cannot extend the monotonic reuse lifetime', async t => {
+  const cache = new LocalPdfRenderReuse();
+  t.after(cache.clear);
+  let wall = 1000000;
+  let monotonic = 100;
+  t.mock.method(Date, 'now', () => wall);
+  t.mock.method(performance, 'now', () => monotonic);
+  const input = {enabled:true,source:{},html:'<p>A</p>',fileName:'a.pdf',processor:local(),assertCurrent() {}};
+  const fresh = async () => validPdf();
+  assert.equal((await cache.render(input,fresh)).reused,false);
+  monotonic += LOCAL_RENDER_REUSE_TTL_MS - 1;
+  wall += 100;
+  assert.equal((await cache.render(input,fresh)).reused,true);
+  monotonic++;
+  assert.equal((await cache.render(input,fresh)).reused,false);
+});
