@@ -1,9 +1,8 @@
-import { verifyWorkstationCleanup } from '../security/workstationCancellation.js';
+import { createPublicationStageDirectory, removePublicationStageDirectory } from '../security/workstationWorkspace.js';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { mkdtemp, readFile, writeFile, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PRESS_WORKER_TIMEOUT_MS, PressStageError, type PressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, MAX_PRESS_PROOF_OUTPUT_BYTES } from '../security/pdfWorkerTransport.js';
@@ -281,7 +280,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
     const icc = await boundedFile(profilePath, 8 * 1024 * 1024);
     const iccSha256 = validatePressIcc(icc, profileHash);
     stage = 'prepare-files';
-    const directory = await mkdtemp(join(tmpdir(), 'omi-press-'));
+    const directory = await createPublicationStageDirectory('omi-press-');
     cleanupDirectory = directory;
     const run = async (command: string, args: string[], timeoutMs = 120_000) => {
       const remaining = deadline - Date.now();
@@ -421,7 +420,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       ? ` ghostscriptElapsedMs=${Date.now() - ghostscriptStarted}` : '';
     console.warn(`[press-worker] conversion stage failed: ${stage} reason=${reason} elapsedMs=${elapsedMs}${ghostscriptElapsedMs}`);
     throw pressStageFailure(stage, error);
-  } finally { if (cleanupDirectory) await verifyWorkstationCleanup(() => rm(cleanupDirectory!, { recursive: true, force: true })); }
+  } finally { if (cleanupDirectory) await removePublicationStageDirectory(cleanupDirectory); }
 }
 
 export async function executePressPdf(input: Buffer): Promise<Buffer> {
@@ -685,7 +684,7 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
   if(gamutMapping) gamutMapRunning=true;
   let directory: string | undefined;
   try {
-    directory = await mkdtemp(join(tmpdir(), 'omi-proof-worker-'));
+    directory = await createPublicationStageDirectory('omi-proof-worker-');
     await writeFile(join(directory, 'input.pdf'), pdf, { mode: 0o600, flag: 'wx' });
     if(gamutMapping){
       // Resolve only the server-configured, approved profile, never a caller path.
@@ -745,7 +744,7 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
     if (Object.keys(report.artifacts).sort().join(',') !== expected.join(',')) throw new Error('Invalid proof artifact names.');
     return await encodeProofArtifacts(directory, report, expected);
   } finally {
-    try { if (directory) await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true })); }
+    try { if (directory) await removePublicationStageDirectory(directory); }
     finally { if (comparing) comparisonRunning = false; if(monitoring) monitorRunning=false; if(gamutMapping)gamutMapRunning=false; }
   }
 }
