@@ -13,6 +13,7 @@
   ],
   "permissions": [
     "allow-native-workstation-capability",
+    "allow-native-workstation-process-resources",
     "allow-start-native-workstation",
     "allow-stop-native-workstation",
     "allow-native-workstation-package-status",
