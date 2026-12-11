@@ -121,3 +121,64 @@ true process-tree peak accounting and server load comparisons remain
 outstanding. Regression tests cover PID reuse, reparented children,
 partial scans, bounded symlink-safe disk enumeration, a real child
 process and integration with per-operation measurement.
+
+
+## LCC-09c — Receipt comparison and first allocation reduction
+
+The first actual Linux candidate baseline is the
+[workstation workflow run 48892442221](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/48892442221),
+artifact `workstation-runtime-evidence-linux-x64` (ID 16578806760).
+The publication receipt identifies tested source
+`667d7832e94835f8cccd8a7c02ca71d41d612b56` (PR #1434 merge-test commit),
+Node 24.24.0, Chromium 151.0.7922.34, four available logical cores and
+a 256 MiB admission reserve. In one unsampled hosted run:
+
+| Operation group | Sum of client operation times |
+| --- | ---: |
+| Render 74-page PDF | 4203 ms |
+| Inspect complete PDF and eight slices | 255 ms |
+| Extract eight article slices | 210 ms |
+| Total (18 operations) | 4668 ms |
+
+The full PDF was 144473 bytes. The eight extraction requests uploaded
+1155784 body bytes (the same PDF eight times). A hypothetical single
+upload for all eight ranges would avoid 1011311 of these body bytes.
+This is a traffic calculation, not a measured improvement. Total
+request and response body bytes were 1685547 and 597152 respectively.
+Node RSS at the end of rendering was 99 MiB; this is not Chromium RSS
+or a peak memory measurement. One hosted observation is not physical
+device acceptance. No server load or real journal timing is inferred.
+
+Use the existing synthetic smoke receipts:
+
+```sh
+python scripts/compare-workstation-benchmarks.py baseline-smoke.json
+python scripts/compare-workstation-benchmarks.py baseline-smoke.json candidate-smoke.json
+```
+
+The Linux candidate also writes `benchmark-summary.json` alongside its
+existing `smoke.json` receipt. The comparator accepts the fixed workload
+and one to three runs, reconciles per-operation totals, checks source and
+tool identity fields, requires matching fixture digests for comparison,
+and summarizes per-run and median time, traffic and memory observations.
+It discloses differing tool/policy/sampling identities, missing/partial
+sampling and unverified host/dependency equivalence. Numeric deltas are
+descriptive only; they do not prove speedup or release acceptance. Do not
+compare an unsampled and sampled run as an equivalent latency experiment.
+
+The first production change removes a redundant full-input PDF copy
+from direct local range extraction. The local HTTP handler uses the
+already admitted Buffer directly rather than constructing the hosted
+Unix-socket envelope and decoding it again. The common executor retains
+range, PDF signature and actual physical-page checks and now checks
+output file size before reading it. The shared server's existing socket
+protocol remains unchanged. This removes one source-sized allocation
+per direct extraction; no speed or peak-memory reduction has yet been
+measured on this code. Regression tests exercise invalid local inputs and
+the real selected-article DOI annotations through both executor entry
+points. No new persistence, automatic fallback or re-render is introduced.
+
+Next: a bounded, negotiated multi-range local extraction contract that
+can reuse a single verified input and physical page count without
+weakening reviewed range confirmation or artifact provenance. Renderer
+profiling remains important because rendering dominates this baseline.
