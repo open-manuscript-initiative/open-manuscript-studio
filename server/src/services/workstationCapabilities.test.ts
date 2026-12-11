@@ -4,6 +4,9 @@ import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WorkstationAdmissionQueue, WORKSTATION_QUEUE_MAX } from '../workers/workstationAdmissionQueue.js';
 import { workstationCancellationCheckpoint, verifyWorkstationCleanup } from '../security/workstationCancellation.js';
+import { createPublicationStageDirectory } from '../security/workstationWorkspace.js';
+import { dirname, join } from 'node:path';
+import { stat, rm, writeFile, readFile } from 'node:fs/promises';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
 import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile, workstationCpuBusy, workstationCpuThreshold } from '../workers/workstationPdf.js';
 
@@ -453,18 +456,25 @@ test('uncertain cleanup revokes waiting reservations and blocks all future local
   const running = new Promise<void>(resolve => { entered = resolve; });
   const held = new Promise<void>(resolve => { release = resolve; });
   let calls = 0;
+  let retainedRoot: string | undefined;
+  let retainedFile: string | undefined;
   const server = createWorkstationProcessor(origin, code, async () => collectWorkstationCapabilities(fixture),
     {reserveBytes:reserve, availableBytes: () => reserve * 2}, async () => {
       calls++;
+      const stage = await createPublicationStageDirectory('omi-test-uncertain-');
+      retainedRoot = dirname(stage);
+      retainedFile = join(stage,'retained');
+      await writeFile(retainedFile,'synthetic fixture');
       entered(); await held;
       try { await verifyWorkstationCleanup(async () => { throw new Error('test cleanup failure'); }); }
       catch { /* Optional evidence must not hide an uncertain cleanup. */ }
       return {type:'application/json',body:Buffer.from('{}')};
     });
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
-  t.after(() => {
+  t.after(async () => {
     release(); server.closeAllConnections();
-    return new Promise<void>(resolve => { server.close(() => resolve()); });
+    await new Promise<void>(resolve => { server.close(() => resolve()); });
+    if (retainedRoot) await rm(retainedRoot,{recursive:true,force:true});
   });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
@@ -522,4 +532,68 @@ test('uncertain cleanup revokes waiting reservations and blocks all future local
   assert.equal((await send('/capability')).status,200);
   assert.equal((await send('/queue/reserve','POST')).status,503);
   assert.equal(calls,1);
+  assert.equal(await readFile(retainedFile!,'utf8'),'synthetic fixture');
+});
+
+
+test('admitted HTTP attempts remove their workspaces before granting the next permit', {timeout:15_000}, async t => {
+  const origin='https://studio.example.test', code='a'.repeat(64), reserve=256*1024*1024;
+  let entered!:()=>void, release!:()=>void;
+  const running=new Promise<void>(resolve=>{entered=resolve;});
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const roots:string[]=[];
+  const server=createWorkstationProcessor(origin,code,async()=>collectWorkstationCapabilities(fixture),
+    {reserveBytes:reserve,availableBytes:()=>reserve*2},async()=>{
+      const stage=await createPublicationStageDirectory('omi-test-http-');
+      roots.push(dirname(stage));
+      await writeFile(join(stage,'fixture'),'synthetic');
+      if(roots.length===1){entered();await held;}
+      return {type:'application/json',body:Buffer.from('{}')};
+    });
+  await new Promise<void>(resolve=>{server.listen(0,'127.0.0.1',resolve);});
+  t.after(async()=>{
+    release();server.closeAllConnections();
+    await new Promise<void>(resolve=>{server.close(()=>resolve());});
+    for(const root of roots) await rm(root,{recursive:true,force:true});
+  });
+  const address=server.address();
+  assert.ok(address&&typeof address==='object');
+  const port=address.port;
+  function send(path:string,method='GET',permit?:string,data?:Buffer){
+    return new Promise<{status:number;body:string}>((resolve,reject)=>{
+      const req=request({host:'127.0.0.1',port,path,method,headers:{
+        host:'127.0.0.1:43871',origin,authorization:'Bearer '+code,
+        ...(permit?{'x-omi-workstation-permit':permit}:{}),
+        ...(data?{'content-type':'application/json','content-length':data.length}:{}),
+      }},res=>{
+        let body='';res.setEncoding('utf8');res.on('data',chunk=>{body+=chunk;});
+        res.on('end',()=>resolve({status:res.statusCode??0,body}));
+        res.on('error',reject);
+      });
+      req.on('error',reject);req.end(data);
+    });
+  }
+  const input=Buffer.from('{}');
+  const active=send('/render/pdf','POST',undefined,input);
+  void active.catch(()=>{});
+  await running;
+  const pending=send('/queue/reserve','POST');
+  void pending.catch(()=>{});
+  let waiting=false;
+  for(let i=0;i<200;i++){
+    const response=await send('/resources');
+    if(JSON.parse(response.body).queueWaiting===1){waiting=true;break;}
+    await delay(10);
+  }
+  assert.equal(waiting,true);
+  assert.ok((await stat(roots[0]!)).isDirectory());
+  release();
+  assert.equal((await active).status,200);
+  const grant=await pending;
+  assert.equal(grant.status,200);
+  await assert.rejects(stat(roots[0]!),{code:'ENOENT'});
+  assert.equal((await send('/render/pdf','POST',JSON.parse(grant.body).permit,input)).status,200);
+  assert.equal(roots.length,2);
+  assert.notEqual(roots[0],roots[1]);
+  await assert.rejects(stat(roots[1]!),{code:'ENOENT'});
 });
