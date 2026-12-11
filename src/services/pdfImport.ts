@@ -67,62 +67,138 @@ interface ErrorResponse {
 
 const NATIVE_SESSION_KEY = 'omi_native_session_token';
 const IS_TAURI = isTauri();
-const API_BASE_URL = getStudioApiBaseUrl();
+const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
+const MAX_RESULT_BYTES = 32 * 1024 * 1024;
+export type PdfImportDestination = 'workstation' | 'server';
 
 export async function importPdfForStudio(
   file: File,
   onProgress?: (progress: PdfImportProgress) => void,
+  options: { destination?: PdfImportDestination; signal?: AbortSignal } = {},
 ): Promise<PdfImportResult> {
-  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
-    throw new Error('A PDF file is required.');
+  const signal = AbortSignal.any([AbortSignal.timeout(600_000), ...(options.signal ? [options.signal] : [])]);
+  signal.throwIfAborted();
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('A PDF file is required.');
+  if (file.size < 5 || file.size > MAX_IMPORT_BYTES || await file.slice(0, 5).text() !== '%PDF-') {
+    throw new Error('Invalid PDF or PDF import size limit exceeded (100 MiB).');
   }
-  if (file.size > 100 * 1024 * 1024) {
-    throw new Error('PDF import is limited to 100 MB per file.');
+  signal.throwIfAborted();
+  let result: PdfImportResult;
+  if (options.destination === 'server') {
+    // Only the explicit import destination authorizes upload to the Studio API.
+    result = await importPdfOnServer(file, signal, onProgress);
+  } else {
+    const { capturePublicationProcessor } = await import('./publicationProcessor');
+    const processor = await capturePublicationProcessor(signal, 'workstation');
+    onProgress?.({ status: 'processing', pagesProcessed: 0, pagesTotal: 0 });
+    const query = new URLSearchParams({ fileName: file.name.slice(0, 240) });
+    const response = await processor.post('/import/pdf?' + query, 'application/pdf', 'application/json', file, signal);
+    if (!response.ok) throw await createApiError(response);
+    result = await readImportResult(response, signal);
+    processor.assertCurrent();
+    onProgress?.({ status: 'completed', pagesProcessed: result.source.pageCount, pagesTotal: result.source.pageCount });
   }
+  signal.throwIfAborted();
+  return normalizePdfFootnotes(normalizePdfPageFurniture(result));
+}
 
-  const started = await fetch(`${API_BASE_URL}/api/import/pdf`, {
+async function readImportResult(response: Response, signal: AbortSignal): Promise<PdfImportResult> {
+  if (!response.body || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+      Number(response.headers.get('content-length')) > MAX_RESULT_BYTES) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Invalid PDF import response.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const chunks: string[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_RESULT_BYTES) throw new Error('PDF import result exceeds its size limit.');
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally { reader.releaseLock(); }
+  signal.throwIfAborted();
+  const payload = JSON.parse(chunks.join('')) as ResultResponse | null;
+  const result = payload?.result;
+  const pageCount = result?.source?.pageCount;
+  if (!result || typeof pageCount !== 'number' || !Number.isSafeInteger(pageCount) || pageCount < 1 || pageCount > 2000 ||
+      typeof result.source.fileName !== 'string' || result.source.fileName.length > 240 ||
+      !['text', 'scanned', 'hybrid'].includes(result.source.kind) ||
+      typeof result.title !== 'string' || !result.title.trim() ||
+      !Array.isArray(result.blocks) || !result.blocks.length || result.blocks.length > 200_000 ||
+      !result.blocks.every(block => block && ['heading', 'paragraph', 'footnote'].includes(block.kind) &&
+        typeof block.text === 'string' && Number.isSafeInteger(block.page) && block.page >= 1 && block.page <= pageCount &&
+        Number.isFinite(block.confidence) && block.confidence >= 0 && block.confidence <= 1 &&
+        (block.headingLevel === undefined || (Number.isSafeInteger(block.headingLevel) && block.headingLevel >= 1 && block.headingLevel <= 6)) &&
+        (block.noteMarker === undefined || typeof block.noteMarker === 'string') &&
+        (block.noteAnchors === undefined || (Array.isArray(block.noteAnchors) && block.noteAnchors.every(marker => typeof marker === 'string')))) ||
+      !Array.isArray(result.warnings) || result.warnings.length > 1000 ||
+      !result.warnings.every(warning => warning && typeof warning.code === 'string' && typeof warning.message === 'string' &&
+        (warning.page === undefined || (Number.isSafeInteger(warning.page) && warning.page >= 1 && warning.page <= pageCount))) ||
+      !result.stats || ![result.stats.headings, result.stats.paragraphs, result.stats.footnotes, result.stats.removedRunningHeaders]
+        .every(value => Number.isSafeInteger(value) && value >= 0) ||
+      (result.metadata !== undefined && (!result.metadata || !Array.isArray(result.metadata.dois) ||
+        !result.metadata.dois.every(value => typeof value === 'string') || !Array.isArray(result.metadata.copyrightStatements) ||
+        !result.metadata.copyrightStatements.every(value => typeof value === 'string')))) {
+    throw new Error('Invalid PDF reconstruction evidence.');
+  }
+  return result;
+}
+
+async function importPdfOnServer(file: File, signal: AbortSignal, onProgress?: (progress: PdfImportProgress) => void): Promise<PdfImportResult> {
+  const api = getStudioApiBaseUrl();
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (api !== getStudioApiBaseUrl()) throw new Error('Studio server changed during PDF import.');
+  };
+  assertCurrent();
+  const started = await fetch(`${api}/api/import/pdf`, {
     method: 'POST',
     credentials: 'include',
+    redirect: 'error',
     headers: buildPdfImportHeaders({
       Accept: 'application/json',
       'Content-Type': 'application/pdf',
       'X-OMI-File-Name': encodeURIComponent(file.name),
     }),
-    body: file,
+    body: file, signal,
   });
+  assertCurrent();
   if (!started.ok) throw await createApiError(started);
   const created = await started.json() as JobResponse;
   const jobId = created.job.id;
   onProgress?.(created.job);
-
   for (;;) {
-    await delay(350);
-    const response = await fetch(`${API_BASE_URL}/api/import/pdf/${encodeURIComponent(jobId)}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: buildPdfImportHeaders({ Accept: 'application/json' }),
-      cache: 'no-store',
+    await delay(350, signal);
+    assertCurrent();
+    const response = await fetch(`${api}/api/import/pdf/${encodeURIComponent(jobId)}`, {
+      method: 'GET', credentials: 'include', redirect: 'error',
+      headers: buildPdfImportHeaders({ Accept: 'application/json' }), cache: 'no-store', signal,
     });
+    assertCurrent();
     if (!response.ok) throw await createApiError(response);
     const payload = await response.json() as JobResponse;
     onProgress?.(payload.job);
-    if (payload.job.status === 'failed') {
-      throw new Error(payload.job.error || 'PDF import failed.');
-    }
+    if (payload.job.status === 'failed') throw new Error(payload.job.error || 'PDF import failed.');
     if (payload.job.status !== 'completed') continue;
-
-    const resultResponse = await fetch(
-      `${API_BASE_URL}/api/import/pdf/${encodeURIComponent(jobId)}/result`,
-      {
-        method: 'GET',
-        credentials: 'include',
-        headers: buildPdfImportHeaders({ Accept: 'application/json' }),
-        cache: 'no-store',
-      },
-    );
+    const resultResponse = await fetch(`${api}/api/import/pdf/${encodeURIComponent(jobId)}/result`, {
+      method: 'GET', credentials: 'include', redirect: 'error',
+      headers: buildPdfImportHeaders({ Accept: 'application/json' }), cache: 'no-store', signal,
+    });
+    assertCurrent();
     if (!resultResponse.ok) throw await createApiError(resultResponse);
-    const result = (await resultResponse.json() as ResultResponse).result;
-    return normalizePdfFootnotes(normalizePdfPageFurniture(result));
+    const result = await readImportResult(resultResponse, signal);
+    assertCurrent();
+    return result;
   }
 }
 
@@ -262,8 +338,14 @@ function normalizePdfFootnotes(result: PdfImportResult): PdfImportResult {
   }));
   const output: PdfImportBlock[] = [];
 
+  const byPage = new Map<number, PdfImportBlock[]>();
+  for (const block of blocks) {
+    const pageBlocks = byPage.get(block.page) ?? [];
+    pageBlocks.push(block);
+    byPage.set(block.page, pageBlocks);
+  }
   for (let page = 1; page <= result.source.pageCount; page += 1) {
-    const pageBlocks = blocks.filter((block) => block.page === page);
+    const pageBlocks = byPage.get(page) ?? [];
     if (!pageBlocks.length) continue;
 
     const candidates = pageBlocks
@@ -398,8 +480,11 @@ async function createApiError(response: Response): Promise<Error> {
   }
 }
 
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, milliseconds);
+function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => { window.clearTimeout(timer); reject(signal.reason); };
+    const timer = window.setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, milliseconds);
+    signal.addEventListener('abort', abort, { once: true });
   });
 }
