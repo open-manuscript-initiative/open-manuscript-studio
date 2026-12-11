@@ -7,8 +7,8 @@ import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../services/vivliostylePdfRenderer.js';
-import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
+import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, VivliostylePdfError, PdfOutputMemoryUnavailableError, type VivliostyleRenderTiming } from '../services/vivliostylePdfRenderer.js';
+import { executeIssuePdfSliceRange, executeIssuePdfSliceBatch, ISSUE_BATCH_MEDIA_TYPE, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 import { WorkstationAdmissionQueue } from './workstationAdmissionQueue.js';
@@ -198,19 +198,32 @@ const routes = new Map<string, readonly [number, string]>([
   ['/render/press-proof', [MAX_PRESS_PROOF_INPUT_BYTES, 'application/octet-stream']],
   ['/inspect/pdf-pages', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
   ['/slice/pdf', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
+  ['/slice/pdf-batch', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
   ['/import/pdf', [100 * 1024 * 1024, 'application/pdf']],
   ['/validate/jats', [6 * 1024 * 1024, 'application/xml']],
   ['/validate/epub', [32 * 1024 * 1024, 'application/epub+zip']],
 ] as const);
 
-async function processJob(path: string, query: URLSearchParams, input: Buffer) {
+interface WorkstationJobResult {
+  type: string;
+  body: Uint8Array | string;
+  renderer?: string;
+  version?: string;
+  timing?: VivliostyleRenderTiming;
+}
+
+async function processJob(path: string, query: URLSearchParams, input: Buffer, canAllocate: (bytes: number) => boolean): Promise<WorkstationJobResult> {
   workstationCancellationCheckpoint();
   switch (path) {
     case '/render/pdf': {
       const job = JSON.parse(input.toString());
       if (typeof job.html !== 'string') throw new Error('Invalid source');
-      const pdf = await renderVivliostylePdfLocally(job.html);
-      return { type: 'application/pdf', body: Buffer.from(pdf.bytes), renderer: pdf.renderer, version: pdf.rendererVersion };
+      const profile: { timing?: VivliostyleRenderTiming } = {};
+      const pdf = await renderVivliostylePdfLocally(job.html, { canAllocate, recordTiming: value => { profile.timing = value; } });
+      // The artifact owns a dedicated, completed buffer; do not copy it
+      // merely to change the Uint8Array view into a Buffer for transport.
+      return { type: 'application/pdf', body: Buffer.from(pdf.bytes.buffer, pdf.bytes.byteOffset, pdf.bytes.byteLength),
+        renderer: pdf.renderer, version: pdf.rendererVersion, ...profile };
     }
     case '/render/press': {
       const { executePressPdf } = await import('../services/pressPdf.js');
@@ -240,8 +253,9 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
       return { type: 'application/json', body: await executeWorkstationEpubCheck(input) };
     }
     case '/inspect/pdf-pages': return { type: 'application/json', body: await executeIssuePdfPageText(input) };
-    case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSlice(
-      encodeIssuePdfSlice(input, Number(query.get('firstPage')), Number(query.get('lastPage')))) };
+    case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSliceRange(
+      input, Number(query.get('firstPage')), Number(query.get('lastPage'))) };
+    case '/slice/pdf-batch': return { type: ISSUE_BATCH_MEDIA_TYPE, body: await executeIssuePdfSliceBatch(input, query, canAllocate) };
     default: throw new Error('Unknown operation');
   }
 }
@@ -303,7 +317,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Workstation-Status, X-OMI-Workstation-Queue');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Render-Timing, X-OMI-Workstation-Status, X-OMI-Workstation-Queue, X-OMI-Workstation-Pdf-Batch');
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-OMI-Workstation-Permit');
@@ -315,7 +329,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       res.writeHead(401).end(); return;
     }
     if (req.method === 'GET' && req.url === '/capability') {
-      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-OMI-Workstation-Queue': '1' }).end('omi-workstation-pdf/1'); return;
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-OMI-Workstation-Queue': '1', 'X-OMI-Workstation-Pdf-Batch': '1' }).end('omi-workstation-pdf/1'); return;
     }
     // Reserve only admission, never a document. The single-use permit is
     // valid for one subsequent publication POST on this paired processor.
@@ -427,18 +441,20 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
-      const result = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(() => execute(path, query, input)), attempt.requireRecovery);
+      const result = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(() => execute(path, query, input, bytes => admits(resources, bytes))), attempt.requireRecovery);
       if (res.destroyed || attempt.signal.aborted) return;
-      if (result.renderer) {
+      if (result.renderer && result.version) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
+        if (result.timing) res.setHeader('X-OMI-Render-Timing', JSON.stringify(result.timing));
       }
       res.writeHead(200, { 'Content-Type': result.type });
       await sendResult(res, result.body);
     } catch (error) {
       if (recoveryRequired) rejectUnverifiedCleanup(res);
+      else if (error instanceof PdfOutputMemoryUnavailableError) { if (!res.destroyed && !res.headersSent) rejectResource(res); }
       else if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
+        error: { code: error instanceof PressStageError || error instanceof VivliostylePdfError ? error.code : 'WORKSTATION_PDF_FAILED',
           message: path === '/validate/jats'
             ? 'Local JATS validation unavailable. Install the pinned libxml2-wasm and @jats4r/dtds packages.'
             : path === '/validate/epub'

@@ -1,0 +1,304 @@
+# LCC-09a — Reproducible local long-issue performance evidence
+
+Part of [#1391](https://github.com/open-manuscript-initiative/open-manuscript-studio/issues/1391).
+Hardware-aware scheduling and optimization need a measured baseline before
+a latency or resource budget becomes a release gate. This increment extends
+the existing staged native publication candidate, rather than introducing a
+second renderer, deployment or benchmark service.
+
+## Workload
+
+A deterministic synthetic A5 HTML issue has 74 explicitly broken physical
+pages and eight article ranges of 10, 10, 9, 9, 9, 9, 9, and 9 pages.
+It contains 152 numbered synthetic reference-note markers and eight
+synthetic DOI links. These are fixed text markers, not semantic footnotes;
+this fixture is intentionally separate from the manuscript-level LCC-01
+pagination and DOI acceptance fixture.
+
+Each repetition exercises the real pinned Vivliostyle renderer on the
+staged loopback workstation, inspects all physical pages using its actual
+qpdf/Poppler tools, extracts all eight article ranges, and inspects every
+extracted artifact. Count, exact ordered page markers and exact ordered
+reference markers are verified for the parent and each slice. Output
+PDF bytes and renderer identity are checked. The workload stops at the
+first failed operation; it never retries a document request or contacts
+a shared Studio processing endpoint.
+
+## Running and reading the evidence
+
+The existing Linux workstation native candidate workflow invokes its
+publication smoke with `--long-issue-runs 1`. Operators can explicitly
+select 1, 2 or 3 repetitions on an isolated staged Linux candidate using
+the same smoke command and exact dependency evidence arguments. No
+production endpoint, credentials, manuscript, new dependency or signed
+release is needed. The smoke's existing loopback worker has CPU admission
+disabled to avoid unrelated CI contention; memory admission, operation
+limits and recovery protection remain active. This is a measurement
+configuration, not a recommended workstation resource policy.
+
+The `runtime-evidence/publication/smoke.json` artifact contains the
+`longIssueBenchmark` section (`omi-workstation-long-issue-performance/1`).
+The containing receipt binds the candidate and dependency manifest
+hashes, source SHA, target, Node and Chromium identities. The benchmark
+adds exact HTML and JSON request digests, fixture dimensions, renderer
+output digest and each range's output digest; per-operation it records:
+
+- Client elapsed milliseconds around the HTTP request and full response.
+- Request and response body bytes (not headers, packet counts or remote
+  traffic).
+- The worker's completed attempt elapsed time, Node user+system CPU time,
+  and Node resident memory at the end of the attempt.
+- Available memory snapshots before/after each operation, the configured
+  reserve, and available logical parallelism.
+
+The sum of operation durations excludes resource probes and fixture
+validation. These are elapsed-time and Node-process measurements, not
+peak memory, total Chromium/Java/process-tree CPU, or a full-host load
+measurement. The worker's resource snapshots may vary and a single
+repetition does not establish a percentile or a cold/warm comparison.
+No manuscript data, response text, local path or pairing code is exported
+in the receipt. Only synthetic fixture digests and numerical evidence are
+stored. The test does not assert equal PDF bytes across independent runs.
+
+Unit tests exercise deterministic fixture dimensions and ranges, missing/
+duplicate/reordered markers, resource report validation, bounded wait,
+exact slice requests, repeated measurement and failure without retries.
+The Linux candidate runs the actual tools. The other native candidates
+continue their existing smoke without falsely claiming page/slice coverage.
+
+## Remaining work
+
+Compare same-source measurements on physical Windows/Linux/macOS
+workstations (with verified tools), measure process-tree peaks and
+editor responsiveness, and use the observed evidence to prioritize
+incremental computation and backpressure. Independently validate the
+reference manuscript's actual footnotes, clickable DOI annotations, images,
+fonts and visual fidelity. The local workload does not measure Studio
+server load; the controlled 20/50/100 user server/client comparison
+belongs to LCC-12. Neither this evidence nor an isolated CI result closes
+LCC-08 physical release acceptance, LCC-09 or LCC-12.
+
+
+## LCC-09b — Linux process-tree and temporary-storage sampling
+
+The long-issue smoke now creates a private harness-owned temporary parent
+and directs the candidate's TMP, TEMP and TMPDIR there before launch.
+The existing per-attempt workspaces and recovery policy remain intact.
+After reaping the worker, the harness attempts to remove only the empty
+parent and records the result; it never sweeps retained files.
+
+Each HTTP operation has a separate `samples` receipt
+(`omi-linux-workstation-samples/1`). The observer samples Linux procfs
+and the private temporary parent before the request, every 50 ms plus
+scan time, and after the response and idle check. It uses bounded scans,
+PID/start-time identities, ancestry and previously observed reparented
+descendants. It never signals a process. Recorded measurements include:
+
+- Sampled peak summed RSS and observed process count.
+- Observed CPU tick deltas and lower-bound mean CPU core-equivalent
+  utilization (1000 permille means one logical core).
+- Sampled peak apparent and allocated regular-file bytes under the
+  temporary parent. Hard links are counted once; symlinks are not
+  traversed. File contents are not read.
+- Sampling window, target interval, sample and partial/unavailable
+  scan counts, and sample-limit status. Unavailable metrics are null.
+
+Request latency is measured separately; the sampling window also
+includes the initial/final scans and idle check. Compare like-for-like
+runs because the observer itself adds overhead. Short-lived or
+unobserved detached processes and activity between samples can be
+missed. RSS counts shared pages repeatedly. CPU deltas omit execution
+before first and after last observation; they are not kernel lifetime
+accounting. Allocated bytes are file block counts, not volume-level
+usage, deleted-open file usage, directory metadata or write amplification.
+Noncooperating tools writing outside the parent are not measured.
+
+The existing Linux CI candidate runs the sampler automatically. This
+supplements the Node-process metrics, without adding production runtime
+telemetry, dependencies, remote fallback, performance pass thresholds
+or changes to admission policy. Windows/macOS physical-device measurement,
+true process-tree peak accounting and server load comparisons remain
+outstanding. Regression tests cover PID reuse, reparented children,
+partial scans, bounded symlink-safe disk enumeration, a real child
+process and integration with per-operation measurement.
+
+
+## LCC-09c — Receipt comparison and first allocation reduction
+
+The first actual Linux candidate baseline is the
+[workstation workflow run 48892442221](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/48892442221),
+artifact `workstation-runtime-evidence-linux-x64` (ID 16578806760).
+The publication receipt identifies tested source
+`667d7832e94835f8cccd8a7c02ca71d41d612b56` (PR #1434 merge-test commit),
+Node 24.24.0, Chromium 151.0.7922.34, four available logical cores and
+a 256 MiB admission reserve. In one unsampled hosted run:
+
+| Operation group | Sum of client operation times |
+| --- | ---: |
+| Render 74-page PDF | 4203 ms |
+| Inspect complete PDF and eight slices | 255 ms |
+| Extract eight article slices | 210 ms |
+| Total (18 operations) | 4668 ms |
+
+The full PDF was 144473 bytes. The eight extraction requests uploaded
+1155784 body bytes (the same PDF eight times). A hypothetical single
+upload for all eight ranges would avoid 1011311 of these body bytes.
+This is a traffic calculation, not a measured improvement. Total
+request and response body bytes were 1685547 and 597152 respectively.
+Node RSS at the end of rendering was 99 MiB; this is not Chromium RSS
+or a peak memory measurement. One hosted observation is not physical
+device acceptance. No server load or real journal timing is inferred.
+
+Use the existing synthetic smoke receipts:
+
+```sh
+python scripts/compare-workstation-benchmarks.py baseline-smoke.json
+python scripts/compare-workstation-benchmarks.py baseline-smoke.json candidate-smoke.json
+```
+
+The Linux candidate also writes `benchmark-summary.json` alongside its
+existing `smoke.json` receipt. The comparator accepts the fixed workload
+and one to three runs, reconciles per-operation totals, checks source and
+tool identity fields, requires matching fixture digests for comparison,
+and summarizes per-run and median time, traffic and memory observations.
+It discloses differing tool/policy/sampling identities, missing/partial
+sampling and unverified host/dependency equivalence. Numeric deltas are
+descriptive only; they do not prove speedup or release acceptance. Do not
+compare an unsampled and sampled run as an equivalent latency experiment.
+
+The first production change removes a redundant full-input PDF copy
+from direct local range extraction. The local HTTP handler uses the
+already admitted Buffer directly rather than constructing the hosted
+Unix-socket envelope and decoding it again. The common executor retains
+range, PDF signature and actual physical-page checks and now checks
+output file size before reading it. The shared server's existing socket
+protocol remains unchanged. This removes one source-sized allocation
+per direct extraction; no speed or peak-memory reduction has yet been
+measured on this code. Regression tests exercise invalid local inputs and
+the real selected-article DOI annotations through both executor entry
+points. No new persistence, automatic fallback or re-render is introduced.
+
+Next: a bounded, negotiated multi-range local extraction contract that
+can reuse a single verified input and physical page count without
+weakening reviewed range confirmation or artifact provenance. Renderer
+profiling remains important because rendering dominates this baseline.
+
+
+## LCC-09d — Bounded multi-range local extraction
+
+The existing paired loopback worker advertises the optional
+`X-OMI-Workstation-Pdf-Batch: 1` capability in its authenticated handshake.
+A captured workstation lease can submit `POST /slice/pdf-batch` with
+the complete immutable reviewed PDF, its SHA-256, confirmed physical
+page count and two to eight ordered, non-overlapping inclusive ranges.
+The endpoint is never called through the shared Studio API. Older
+workstations, shared-server sessions and single-range operations
+retain the original single-range contract. Larger sets are partitioned
+into groups of at most eight before transmission; a failed batch is not
+retried as single requests or sent to another provider.
+
+The local worker verifies the source digest and actual parent page count
+once, writes one source file in the existing owned job workspace, and
+runs qpdf sequentially for each range. Each output must have the exact
+requested physical page count. A cumulative 96 MiB PDF output limit,
+eight-range limit, 180-second aggregate tool-stage deadline and current
+memory reserve check before allocation bound the batch. Existing request,
+subprocess and cleanup policies continue to apply. These are admission
+limits, not an OS memory/disk quota. No persistent PDF cache or new tool
+dependency is introduced.
+
+The successful response media type is
+`application/vnd.omi.issue-pdf-slices`. The binary envelope contains
+eight ASCII magic bytes `OMISLICE`, a big-endian uint32 range count,
+a uint32 parent page count, and 32 raw parent SHA-256 bytes. For each
+ordered range, 44 bytes contain first page, last page and PDF byte
+length (three uint32 values) and the raw SHA-256 of that PDF. The PDFs
+follow contiguously in range order. No partial success or trailing data
+is allowed. The client bounds the response, validates all identities,
+lengths, signatures and digests before returning any artifacts, then
+retains the existing per-article/chapter derivation manifest and
+checks the reviewed source/layout/processor lease again. This is
+integrity evidence, not independent print conformance.
+
+The Linux candidate keeps the original 18-operation baseline and adds
+a separate actual batch extraction of the same rendered PDF and eight
+physical page inspections. It verifies all page/reference markers and
+records the batch result digests and observed resource samples. The
+summary validates batch sizes and savings separately. For eight ranges,
+one request replaces eight full-PDF extraction requests, so source
+body bytes for the extraction phase fall by 87.5%; the actual savings
+in bytes and time are recorded by CI. This does not reduce initial
+render time or the separate original full-issue inspection. Results on
+real publications and physical Windows/macOS/Linux devices remain
+acceptance tasks.
+
+Regression coverage includes real qpdf DOI annotation preservation,
+invalid ranges, incorrect parent identity/page count, insufficient
+output memory, negotiated and legacy OJS review transport, corrupt
+artifact rejection and zero automatic shared-server fallback.
+
+
+## LCC-09e — Renderer phase evidence and bounded input/output copying
+
+The sampled LCC-09c Linux candidate completed successfully in
+[workflow 48895168351](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/48895168351),
+artifact 16581015350, tested source
+`2e144e2b65084a05dad115966a4fc5f08483c7c2`. The exact synthetic
+HTML/job hashes match LCC-09a. One sampled run recorded 4393 ms for
+rendering and 5007 ms for the 18 legacy operations. Rendering ended
+at 98 MiB Node RSS; sampled summed process RSS peaked at 1418940416
+bytes, with 11 observed process identities and an observed CPU delta
+lower bound of 5010 ms. One of 74 process scans was partial. These
+are observed sums, not a deduplicated memory peak or complete lifetime
+accounting. The earlier 4203/4668 ms observation was unsampled;
+different hosted execution conditions and instrumentation mean that
+these results do not establish either a regression or a speedup.
+
+The local direct PDF response now includes `X-OMI-Render-Timing`,
+a fixed numeric `omi-render-phases/1` JSON record, only on success.
+It reports rounded milliseconds for:
+
+- HTML safety/size validation.
+- Pinned CLI version check, including whether the existing version
+  promise was reused.
+- Creation of the stage directory, offline CSP insertion and writing
+  the HTML.
+- The complete CLI build invocation, including its startup, Chromium
+  startup, pagination, output generation and process completion.
+- Reading and validating the PDF output.
+- Stage cleanup.
+
+The total is measured on the monotonic clock. Rounding can make the
+sum differ by a few milliseconds. CLI internals are not separately
+instrumented: the build duration is not pagination-only time. The
+outer HTTP receipt still covers admission, JSON parsing, the outer
+workspace, response delivery and other work outside these phases.
+No paths, source text, raw process logs, background telemetry or
+extra remote request are introduced. The candidate records timing
+from its initial small direct render and from each long-issue render;
+the existing comparison script validates and summarizes phase medians.
+The new header is local-only, and the shared worker's API/socket
+response format remains unchanged.
+
+Large HTML sources are staged in at most 256 Ki UTF-16 code-unit
+chunks, with surrogate-pair boundaries preserved and the identical
+offline CSP insertion. Smaller sources retain the single-write path.
+The renderer output is checked as a regular bounded file, opened
+without following a replaced symlink on Unix, and read into a single
+size-bounded allocation. The direct local worker checks its current
+available-memory reserve before that allocation. It returns a Buffer
+view of the completed PDF instead of copying all output bytes again.
+A rejected allocation yields the existing local low-memory status;
+the workspace is cleaned up and no remote retry occurs. These reduce
+specific avoidable allocations, not the renderer's aggregate process
+tree memory or Chromium layout cost.
+
+Tests cover exact UTF-8 staging including a surrogate pair on a chunk
+boundary, no overwrite, output size and memory rejection, valid real
+renderer phase receipts, reuse of the version promise, failure
+without success timing and validated synthetic benchmark reports.
+Fresh CI and same-configuration performance evidence are required
+before quantifying any speed or memory improvement. Further renderer
+work should follow the phase measurements; do not enable long-lived
+shared Chromium processes or cross-document caches without explicit
+isolation, invalidation and release acceptance.

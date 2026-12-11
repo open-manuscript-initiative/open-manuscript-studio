@@ -11,7 +11,7 @@ import { normalizeIssuePdfText, proposeIssuePdfRanges, validateReviewedIssueRang
 import { applyPdfInteractionMode, pdfFileName } from './exportPdf';
 import { renderStyleBasedHtml } from './publicationStyleExport';
 import { publicationLayoutKey, type PublicationLayoutContext } from './styledPublicationArtifact';
-import { inspectRenderedIssuePages, renderPdfArtifact, sliceRenderedIssuePdf } from './vivliostylePdfApi';
+import { inspectRenderedIssuePages, renderPdfArtifact, sliceRenderedIssuePdf, sliceRenderedIssuePdfBatch, MAX_ISSUE_BATCH_RANGES } from './vivliostylePdfApi';
 import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
 
 export interface IssuePdfRangePlan {
@@ -106,24 +106,35 @@ export async function extractReviewedIssuePdfRanges(
     }
   };
   assertCurrent();
-  validateReviewedIssueRanges(plan.pageCount, plan.proposals.map(item => item.rootSectionId), ranges);
+  const reviewed = ranges.map(({ rootSectionId, firstPage, lastPage }) => ({ rootSectionId, firstPage, lastPage }));
+  validateReviewedIssueRanges(plan.pageCount, plan.proposals.map(item => item.rootSectionId), reviewed);
   const chapterTargets = plan.scope === 'omp-chapters' ? requireCompleteOmpChapterMapping(plan.source) : undefined;
   const result: ReviewedIssuePdfArtifact[] = [];
-  for (const range of ranges) {
+  const batchSize = plan.processor.kind === 'workstation' && plan.processor.batchSliceSupported === true
+    ? MAX_ISSUE_BATCH_RANGES : 1;
+  for (let offset = 0; offset < reviewed.length; offset += batchSize) {
     assertCurrent();
-    const pdf = await sliceRenderedIssuePdf(plan.pdf, range.firstPage, range.lastPage, plan.processor);
+    const group = reviewed.slice(offset, offset + batchSize);
+    const first = group[0]!;
+    const pdfs = group.length > 1
+      ? await sliceRenderedIssuePdfBatch(plan.pdf, group, plan.pageCount, plan.parentBuild.output.digest.value, plan.processor)
+      : [await sliceRenderedIssuePdf(plan.pdf, first.firstPage, first.lastPage, plan.processor)];
     assertCurrent();
-    const chapter = chapterTargets?.find(item => item.rootSectionId === range.rootSectionId);
-    if (chapterTargets && !chapter) throw new Error('Unmapped OMP chapter.');
-    const fileName = chapter ? `chapter-${chapter.chapterId}.pdf` : `study-${result.length + 1}.pdf`;
-    const evidence = buildIssuePdfSlice({
-      source: plan.source, profile: plan.profile, parentBuild: plan.parentBuild, layoutKey: plan.layoutKey,
-      rootSectionId: range.rootSectionId, firstPage: range.firstPage, lastPage: range.lastPage,
-      pageCount: plan.pageCount, bytes: new Uint8Array(await pdf.arrayBuffer()), fileName,
-      applicationVersion: BUILD_INFO.version, ...(chapter ? { ompChapter: chapter } : {}),
-    });
-    assertCurrent();
-    result.push({ rootSectionId: range.rootSectionId, pdf, fileName, ...evidence });
+    for (const [index, range] of group.entries()) {
+      assertCurrent();
+      const pdf = pdfs[index]!;
+      const chapter = chapterTargets?.find(item => item.rootSectionId === range.rootSectionId);
+      if (chapterTargets && !chapter) throw new Error('Unmapped OMP chapter.');
+      const fileName = chapter ? `chapter-${chapter.chapterId}.pdf` : `study-${result.length + 1}.pdf`;
+      const evidence = buildIssuePdfSlice({
+        source: plan.source, profile: plan.profile, parentBuild: plan.parentBuild, layoutKey: plan.layoutKey,
+        rootSectionId: range.rootSectionId, firstPage: range.firstPage, lastPage: range.lastPage,
+        pageCount: plan.pageCount, bytes: new Uint8Array(await pdf.arrayBuffer()), fileName,
+        applicationVersion: BUILD_INFO.version, ...(chapter ? { ompChapter: chapter } : {}),
+      });
+      assertCurrent();
+      result.push({ rootSectionId: range.rootSectionId, pdf, fileName, ...evidence });
+    }
   }
   return result;
 }

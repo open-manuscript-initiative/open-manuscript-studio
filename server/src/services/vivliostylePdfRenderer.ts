@@ -1,5 +1,8 @@
 import { createPublicationStageDirectory, removePublicationStageDirectory } from '../security/workstationWorkspace.js';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { lstat, open, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { verifyWorkstationCleanup, workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
 import { isAbsolute, join } from 'node:path';
 
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
@@ -49,6 +52,27 @@ export class VivliostylePdfError extends Error {
     this.name = 'VivliostylePdfError';
     this.code = code;
   }
+}
+
+export interface VivliostyleRenderTiming {
+  protocol: 'omi-render-phases/1';
+  validationMs: number;
+  versionCheckMs: number;
+  inputStagingMs: number;
+  cliBuildMs: number;
+  outputReadMs: number;
+  cleanupMs: number;
+  totalMs: number;
+  versionPromiseReused: boolean;
+}
+
+interface LocalRenderOptions {
+  canAllocate?: (bytes: number) => boolean;
+  recordTiming?: (timing: VivliostyleRenderTiming) => void;
+}
+
+export class PdfOutputMemoryUnavailableError extends Error {
+  constructor() { super('Local PDF output memory unavailable.'); this.name = 'PdfOutputMemoryUnavailableError'; }
 }
 
 export interface VivliostylePdfArtifact {
@@ -105,16 +129,23 @@ function isIsolatedWorkerUnavailable(error: unknown): boolean {
 }
 
 /** Dedicated sandbox worker execution. Never called as an API fallback in production. */
-export async function renderVivliostylePdfLocally(html: string): Promise<VivliostylePdfArtifact> {
+export async function renderVivliostylePdfLocally(html: string, options: LocalRenderOptions = {}): Promise<VivliostylePdfArtifact> {
+  const started = performance.now();
   const inputError = validateVivliostyleHtmlInput(html);
   if (inputError) throw new VivliostylePdfError('PDF_INPUT_UNSAFE', inputError);
+  const validated = performance.now();
+  const versionPromiseReused = rendererVersionPromise !== undefined;
   const rendererVersion = await resolveRendererVersion();
+  const versionChecked = performance.now();
   const directory = await createPublicationStageDirectory('omi-vivliostyle-');
   const inputPath = join(directory, 'article.html');
   const outputPath = join(directory, 'article.pdf');
 
+  let artifact: VivliostylePdfArtifact;
+  let staged: number, built: number, read: number;
   try {
-    await writeFile(inputPath, withOfflinePdfPolicy(html), { encoding: 'utf8', mode: 0o600 });
+    await writeOfflinePdfSource(inputPath, html);
+    staged = performance.now();
 
     const args = [
       'build',
@@ -137,6 +168,7 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
       pdfRendererTimeoutMs() + RENDERER_SHUTDOWN_GRACE_MS,
       directory,
     );
+    built = performance.now();
     if (result.exitCode !== 0) {
       throw new VivliostylePdfError(
         'PDF_RENDER_FAILED',
@@ -146,26 +178,9 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
       );
     }
 
-    // Reject oversized renderer output before allocating a full PDF buffer.
-    const info = await stat(outputPath).catch(() => undefined);
-    if (info && info.size > MAX_VIVLIOSTYLE_PDF_BYTES) {
-      throw new VivliostylePdfError('PDF_RENDER_FAILED', 'The generated PDF exceeds the configured artifact size limit.');
-    }
-    const buffer = info?.isFile() ? await readFile(outputPath).catch(() => undefined) : undefined;
-    if (!buffer || buffer.byteLength < 5 || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
-      throw new VivliostylePdfError(
-        'PDF_RENDER_FAILED',
-        'Vivliostyle did not produce a valid PDF artifact.',
-      );
-    }
-    if (buffer.byteLength > MAX_VIVLIOSTYLE_PDF_BYTES) {
-      throw new VivliostylePdfError(
-        'PDF_RENDER_FAILED',
-        'The generated PDF exceeds the configured artifact size limit.',
-      );
-    }
-
-    return {
+    const buffer = await readRenderedPdf(outputPath, options.canAllocate);
+    read = performance.now();
+    artifact = {
       bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
       renderer: VIVLIOSTYLE_PDF_RENDERER,
       rendererVersion,
@@ -173,21 +188,95 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
   } finally {
     await removePublicationStageDirectory(directory);
   }
+  const finished = performance.now();
+  const ms = (start: number, end: number) => Math.round(Math.max(0, end - start));
+  options.recordTiming?.({
+    protocol: 'omi-render-phases/1',
+    validationMs: ms(started, validated),
+    versionCheckMs: ms(validated, versionChecked),
+    inputStagingMs: ms(versionChecked, staged),
+    cliBuildMs: ms(staged, built),
+    outputReadMs: ms(built, read),
+    cleanupMs: ms(read, finished),
+    totalMs: ms(started, finished),
+    versionPromiseReused,
+  });
+  return artifact;
+}
+
+/** Read the verified-size output into one bounded allocation, not an
+ * unbounded readFile after a separate path stat. Local admission may
+ * refuse that allocation before the output is read.
+ */
+export async function readRenderedPdf(path: string, canAllocate?: (bytes: number) => boolean): Promise<Buffer> {
+  const invalid = () => new VivliostylePdfError('PDF_RENDER_FAILED', 'Vivliostyle did not produce a valid PDF artifact.');
+  const before = await lstat(path).catch(() => undefined);
+  if (!before?.isFile() || before.size < 5 || before.size > MAX_VIVLIOSTYLE_PDF_BYTES) throw invalid();
+  // Never block opening a FIFO or follow a replaced symlink on Unix.
+  const flags = process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+  const file = await open(path, flags).catch(() => undefined);
+  if (!file) throw invalid();
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size !== before.size || info.ino !== before.ino || info.dev !== before.dev) throw invalid();
+    workstationCancellationCheckpoint();
+    if (canAllocate && !canAllocate(info.size)) throw new PdfOutputMemoryUnavailableError();
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      workstationCancellationCheckpoint();
+      const { bytesRead } = await file.read(buffer, offset, Math.min(1024 * 1024, buffer.length - offset), offset);
+      if (!bytesRead) throw invalid();
+      offset += bytesRead;
+    }
+    if ((await file.stat()).size !== info.size || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') throw invalid();
+    return buffer;
+  } finally { await verifyWorkstationCleanup(() => file.close()); }
 }
 
 /**
  * Install a restrictive browser CSP before user-controlled resources.
  * Preserve a conventional head, or create one for a headless document.
  */
-export function withOfflinePdfPolicy(html: string): string {
+function offlinePdfPolicyParts(html: string): readonly string[] {
   const head = /<head(?:\s[^>]*)?>/i.exec(html);
   if (head && !/<\s*(?:body|img|video|audio|svg)\b/i.test(html.slice(0, head.index))) {
     const offset = head.index + head[0].length;
-    return html.slice(0, offset) + OFFLINE_PDF_CSP_META + html.slice(offset);
+    return [html.slice(0, offset), OFFLINE_PDF_CSP_META, html.slice(offset)];
   }
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   const offset = doctype?.[0].length ?? 0;
-  return html.slice(0, offset) + '<head>' + OFFLINE_PDF_CSP_META + '</head>' + html.slice(offset);
+  return [html.slice(0, offset), '<head>' + OFFLINE_PDF_CSP_META + '</head>', html.slice(offset)];
+}
+
+export function withOfflinePdfPolicy(html: string): string {
+  return offlinePdfPolicyParts(html).join('');
+}
+
+/** Avoid materializing another complete protected HTML string and UTF-8
+ * buffer for large sources. The exact CSP insertion and UTF-8 bytes stay
+ * identical, including surrogate pairs at chunk boundaries.
+ */
+const HTML_WRITE_CHARS = 256 * 1024;
+export async function writeOfflinePdfSource(path: string, html: string): Promise<void> {
+  if (html.length <= HTML_WRITE_CHARS) {
+    await writeFile(path, withOfflinePdfPolicy(html), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    return;
+  }
+  const file = await open(path, 'wx', 0o600);
+  try {
+    for (const part of offlinePdfPolicyParts(html)) {
+      let offset = 0;
+      while (offset < part.length) {
+        workstationCancellationCheckpoint();
+        let end = Math.min(part.length, offset + HTML_WRITE_CHARS);
+        if (end < part.length && part.charCodeAt(end - 1) >= 0xd800 && part.charCodeAt(end - 1) <= 0xdbff &&
+            part.charCodeAt(end) >= 0xdc00 && part.charCodeAt(end) <= 0xdfff) end--;
+        await file.writeFile(part.slice(offset, end), 'utf8');
+        offset = end;
+      }
+    }
+  } finally { await verifyWorkstationCleanup(() => file.close()); }
 }
 
 /**

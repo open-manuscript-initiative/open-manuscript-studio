@@ -6,6 +6,7 @@ This is not a distributable installer, signature verifier or update mechanism.
 """
 import argparse
 import base64
+from contextlib import nullcontext
 import hashlib
 import http.client
 import importlib.util
@@ -18,14 +19,26 @@ import re
 import shutil
 import subprocess
 import stat
+import struct
 import tempfile
 import threading
+import time
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
     "runtime_candidate", Path(__file__).with_name("workstation-runtime-candidate.py"))
 runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
+
+SAMPLING_SPEC = importlib.util.spec_from_file_location(
+    "workstation_benchmark_sampling", Path(__file__).with_name("workstation-benchmark-sampling.py"))
+sampling = importlib.util.module_from_spec(SAMPLING_SPEC)
+SAMPLING_SPEC.loader.exec_module(sampling)
+
+COMPARISON_SPEC = importlib.util.spec_from_file_location(
+    "workstation_benchmark_comparison", Path(__file__).with_name("compare-workstation-benchmarks.py"))
+comparison = importlib.util.module_from_spec(COMPARISON_SPEC)
+COMPARISON_SPEC.loader.exec_module(comparison)
 
 MAX_LOCK = 32 * 1024 * 1024
 MAX_BROWSER = 512 * 1024 * 1024
@@ -142,7 +155,15 @@ def successful(response, media):
     status, headers, body = response
     # Only disclose known fixed policy codes, never arbitrary tool output.
     policy = headers.get("x-omi-workstation-status")
-    detail = f", {policy}" if policy in ("low-memory", "cpu-pressure") else ""
+    detail = f", {policy}" if policy in ("low-memory", "cpu-pressure", "cleanup-unverified") else ""
+    if status != 200 and not detail:
+        try:
+            code = json.loads(body).get("error", {}).get("code")
+            if code in ("PDF_INPUT_UNSAFE", "PDF_RENDERER_UNAVAILABLE", "PDF_RENDER_FAILED",
+                        "WORKSTATION_PDF_FAILED", "WORKSTATION_CLEANUP_UNVERIFIED"):
+                detail = f", {code}"
+        except (ValueError, AttributeError):
+            pass
     require(status == 200 and headers.get("content-type", "").split(";")[0] == media,
             f"Local {media} request failed (HTTP {status}{detail}).")
     return headers, body
@@ -189,6 +210,219 @@ def verify_pdf_pages(headers, pdf):
             "pdfImport": "passed", "physicalPageCount": 2,
             "extractedPdfSha256": hashlib.sha256(extracted).hexdigest()}
 
+
+# A fixed-size transport workload, deliberately separate from the real
+# manuscript-pagination and footnote-layout acceptance fixture.
+LONG_ISSUE_PAGE_COUNTS = (10, 10, 9, 9, 9, 9, 9, 9)
+LONG_ISSUE_PAGES = sum(LONG_ISSUE_PAGE_COUNTS)
+LONG_ISSUE_NOTE_MARKERS = 152
+LONG_ISSUE_FORMAT = "omi-workstation-long-issue-performance/1"
+
+
+def long_issue_fixture():
+    pages = []
+    ranges = []
+    note_count = 0
+    for article, count in enumerate(LONG_ISSUE_PAGE_COUNTS, 1):
+        first = len(pages) + 1
+        for offset in range(count):
+            number = len(pages) + 1
+            marker = f"OMIPAGE{number:03d}"
+            notes = []
+            for _ in range(3 if number <= 4 else 2):
+                note_count += 1
+                notes.append(f"<p>OMINOTE{note_count:03d} Synthetic reference note.</p>")
+            heading = (f'<h2>Study {article}</h2><p><a href="https://doi.org/10.1234/omi-benchmark-{article}">'
+                       f'Synthetic DOI {article}</a></p>' if offset == 0 else "")
+            paragraphs = "".join(
+                "<p>" + ("This synthetic editorial paragraph measures local publication processing. " * 3) + "</p>"
+                for _ in range(4))
+            pages.append(f'<section><h1>{marker}</h1>{heading}{paragraphs}'
+                         f'<div class="notes">{"".join(notes)}</div></section>')
+        ranges.append({"article": article, "firstPage": first, "lastPage": len(pages)})
+    require(len(pages) == 74 and note_count == LONG_ISSUE_NOTE_MARKERS, "Invalid benchmark fixture.")
+    html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><style>'
+            '@page { size: A5; margin: 15mm; } body { margin: 0; font-family: serif; font-size: 10pt; }'
+            'h1 { font-size: 13pt; } h2 { font-size: 12pt; } p { margin: 0 0 4pt; }'
+            'section + section { break-before: page; } .notes { font-size: 8pt; }'
+            '</style></head><body>' + "".join(pages) + '</body></html>')
+    return html.encode("utf-8"), ranges
+
+
+def verify_long_issue_pages(data, first, last):
+    evidence = json.loads(data)
+    require(isinstance(evidence, dict), "Invalid long issue page evidence.")
+    pages = evidence.get("pages")
+    require(evidence.get("pageCount") == last - first + 1 and isinstance(pages, list) and
+            len(pages) == last - first + 1 and all(isinstance(page, str) for page in pages),
+            "Long issue physical page count mismatch.")
+    for number, page in enumerate(pages, first):
+        require(re.findall(r"OMIPAGE\d{3}", page) == [f"OMIPAGE{number:03d}"],
+                "Long issue physical page marker mismatch.")
+        # Numbered synthetic reference markers detect loss, duplication and
+        # reordering; they do not prove semantic footnote layout.
+        begin = 2 * (number - 1) + min(number - 1, 4) + 1
+        expected = [f"OMINOTE{i:03d}" for i in range(begin, begin + (3 if number <= 4 else 2))]
+        require(re.findall(r"OMINOTE\d{3}", page) == expected,
+                "Long issue reference marker mismatch.")
+
+
+def benchmark_resource_snapshot(headers, *, idle_timeout=5):
+    deadline = time.monotonic() + idle_timeout
+    while True:
+        _, body = successful(request("/resources", headers, timeout=5), "application/json")
+        value = json.loads(body)
+        require(isinstance(value, dict) and value.get("protocol") == "omi-workstation-resources/1" and
+                type(value.get("busy")) is bool and value.get("recoveryRequired") is False,
+                "Benchmark resource report unavailable or recovery required.")
+        if not value["busy"]:
+            break
+        require(time.monotonic() < deadline, "Benchmark processor did not become idle.")
+        time.sleep(0.05)
+    for name in ("reserveMiB", "availableMiB", "logicalParallelism", "nodeRssMiB"):
+        require(type(value.get(name)) is int and 0 <= value[name] <= 2**31,
+                "Invalid benchmark resource measurement.")
+    require(value["logicalParallelism"] > 0 and value.get("cpuBusyPercent") == 100 and
+            128 <= value["reserveMiB"] <= 16384,
+            "Unexpected benchmark resource policy.")
+    return value
+
+
+def parse_render_timing(headers):
+    raw = headers.get("x-omi-render-timing")
+    require(isinstance(raw, str) and len(raw) <= 1024, "Missing or oversized local renderer phase timing.")
+    return comparison.validate_render_timing(json.loads(raw))
+
+
+def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, timeout=160,
+                        sampler_factory=None):
+    before = benchmark_resource_snapshot(headers)
+    # Start observation before transmitting bytes. The sampling scans are
+    # outside the timed request and the thread does not send HTTP requests.
+    with sampler_factory() if sampler_factory else nullcontext() as sampler:
+        started = time.perf_counter_ns()
+        response_headers, result = successful(request(path, headers, body, media, limit=limit,
+                                                      timeout=timeout), accept)
+        elapsed = (time.perf_counter_ns() - started) // 1_000_000
+        after = benchmark_resource_snapshot(headers)
+    sampled = {"samples": sampler.report()} if sampler is not None else {}
+    timing = {"renderTiming": parse_render_timing(response_headers)} if "x-omi-render-timing" in response_headers else {}
+    attempt = after.get("lastAttempt")
+    require(isinstance(attempt, dict) and attempt.get("kind") == "document",
+            "Missing completed benchmark attempt.")
+    for key in ("elapsedMs", "nodeCpuMs", "nodeRssMiB"):
+        require(type(attempt.get(key)) is int and 0 <= attempt[key] <= 2**53-1,
+                "Invalid benchmark attempt measurement.")
+    # These are process snapshots, not aggregate tool-tree or peak RSS.
+    return response_headers, result, {
+        "elapsedMs": elapsed, "requestBodyBytes": len(body), "responseBodyBytes": len(result),
+        "responseSha256": hashlib.sha256(result).hexdigest(),
+        "workerElapsedMs": attempt["elapsedMs"], "workerNodeCpuMs": attempt["nodeCpuMs"],
+        "workerNodeRssMiBAtEnd": attempt["nodeRssMiB"],
+        "availableMiBBefore": before["availableMiB"], "availableMiBAfter": after["availableMiB"],
+        **sampled, **timing,
+    }
+
+
+BATCH_MEDIA = "application/vnd.omi.issue-pdf-slices"
+
+
+def decode_batch_fixture(payload, ranges, page_count, parent_sha256):
+    header = 48 + len(ranges) * 44
+    require(2 <= len(ranges) <= 8 and header <= len(payload) <= MAX_PDF + header,
+            "Invalid synthetic PDF batch length.")
+    require(payload[:8] == b"OMISLICE" and struct.unpack_from(">II", payload, 8) == (len(ranges), page_count)
+            and payload[16:48].hex() == parent_sha256, "Synthetic batch identity mismatch.")
+    offset = header
+    artifacts = []
+    for index, article in enumerate(ranges):
+        entry = 48 + index * 44
+        first, last, length = struct.unpack_from(">III", payload, entry)
+        require((first, last) == (article["firstPage"], article["lastPage"])
+                and 5 <= length <= len(payload) - offset, "Synthetic batch range or length mismatch.")
+        pdf = payload[offset:offset+length]
+        require(pdf.startswith(b"%PDF-") and hashlib.sha256(pdf).digest() == payload[entry+12:entry+44],
+                "Synthetic batch PDF digest mismatch.")
+        artifacts.append(pdf)
+        offset += length
+    require(offset == len(payload), "Unexpected synthetic batch trailing bytes.")
+    return artifacts
+
+
+def benchmark_long_issue(headers, runs=1, sampler_factory=None, verify_batch=False, require_timing=False):
+    require(type(runs) is int and 1 <= runs <= 3, "Benchmark run count must be 1–3.")
+    html, ranges = long_issue_fixture()
+    job = json.dumps({"html": html.decode("utf-8")}, ensure_ascii=False).encode("utf-8")
+    initial = benchmark_resource_snapshot(headers)
+    measurements = []
+    def measured(path, body, media, accept, **kwargs):
+        return benchmark_operation(headers, path, body, media, accept,
+                                   sampler_factory=sampler_factory, **kwargs)
+    # The candidate smoke runs exclusively on the isolated loopback worker.
+    # Do not infer the peak memory of Chromium or the whole workstation.
+    for index in range(runs):
+        metadata, pdf, render = measured("/render/pdf", job,
+            "application/json", "application/pdf", limit=MAX_PDF)
+        require(pdf.startswith(b"%PDF-") and metadata.get("x-omi-pdf-renderer") == "vivliostyle-cli" and
+                metadata.get("x-omi-pdf-renderer-version") == "11.0.4", "Invalid benchmark PDF.")
+        if require_timing:
+            require("renderTiming" in render, "Missing long-issue renderer phase timing.")
+        _, evidence, inspect = measured("/inspect/pdf-pages", pdf,
+            "application/pdf", "application/json")
+        verify_long_issue_pages(evidence, 1, LONG_ISSUE_PAGES)
+        extracts = []
+        for article in ranges:
+            first, last = article["firstPage"], article["lastPage"]
+            _, sliced, extract = measured(
+                f"/slice/pdf?firstPage={first}&lastPage={last}", pdf,
+                "application/pdf", "application/pdf", limit=MAX_PDF)
+            require(sliced.startswith(b"%PDF-"), "Invalid benchmark slice.")
+            _, evidence, inspect_slice = measured("/inspect/pdf-pages", sliced,
+                "application/pdf", "application/json")
+            verify_long_issue_pages(evidence, first, last)
+            extracts.append({**article, "slice": extract, "inspect": inspect_slice})
+        operations = [render, inspect] + [stage for article in extracts
+                                         for stage in (article["slice"], article["inspect"])]
+        row = {"run": index + 1, "render": render, "inspect": inspect,
+               "articles": extracts,
+               "totalRequestBodyBytes": sum(op["requestBodyBytes"] for op in operations),
+               "totalResponseBodyBytes": sum(op["responseBodyBytes"] for op in operations),
+               "totalOperationElapsedMs": sum(op["elapsedMs"] for op in operations)}
+        if verify_batch:
+            parent = hashlib.sha256(pdf).hexdigest()
+            encoded = ",".join(f'{r["firstPage"]}-{r["lastPage"]}' for r in ranges)
+            path = f"/slice/pdf-batch?ranges={encoded}&pageCount={LONG_ISSUE_PAGES}&sha256={parent}"
+            _, payload, batch = measured(path, pdf, "application/pdf", BATCH_MEDIA,
+                                          limit=MAX_PDF+48+8*44, timeout=220)
+            artifacts = decode_batch_fixture(payload, ranges, LONG_ISSUE_PAGES, parent)
+            checked = []
+            for article, artifact in zip(ranges, artifacts):
+                _, evidence, check = measured("/inspect/pdf-pages", artifact,
+                                              "application/pdf", "application/json")
+                verify_long_issue_pages(evidence, article["firstPage"], article["lastPage"])
+                checked.append({**article, "pdfSha256": hashlib.sha256(artifact).hexdigest(),
+                                "inspect": check})
+            legacy_bytes = sum(item["slice"]["requestBodyBytes"] for item in extracts)
+            row["batchComparison"] = {
+                "extraction": batch, "articles": checked,
+                "legacySliceRequestBodyBytes": legacy_bytes,
+                "batchSliceRequestBodyBytes": batch["requestBodyBytes"],
+                "avoidedSliceRequestBodyBytes": legacy_bytes - batch["requestBodyBytes"],
+                "legacySliceElapsedMs": sum(item["slice"]["elapsedMs"] for item in extracts),
+                "batchSliceElapsedMs": batch["elapsedMs"],
+                "descriptiveOnly": True,
+            }
+        measurements.append(row)
+    return {"format": LONG_ISSUE_FORMAT, "fixture": "synthetic-fixed-layout-v1",
+            "htmlSha256": hashlib.sha256(html).hexdigest(), "jobSha256": hashlib.sha256(job).hexdigest(),
+            "physicalPages": LONG_ISSUE_PAGES, "articleCount": len(ranges),
+            "syntheticNoteMarkers": LONG_ISSUE_NOTE_MARKERS, "logicalParallelism": initial["logicalParallelism"],
+            "memoryReserveMiB": initial["reserveMiB"], "cpuAdmissionDisabled": True,
+            "scope": "loopback-only-client-timing-and-node-snapshots",
+            "measurements": measurements, "physicalDeviceAcceptance": False,
+            "serverLoadMeasured": False, "doiAnnotationsVerified": False,
+            "semanticFootnoteLayoutTested": False, "peakProcessTreeMemoryTested": False,
+            "sampledProcessTreeAndWorkspace": sampler_factory is not None}
 
 
 EPUBCHECK_VERSION = "5.3.0"
@@ -445,7 +679,9 @@ def verify_press(headers, tool_info, standard, preflight_python):
 
 
 def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, evidence,
-          epub_home=None, press_icc=None, preflight_python=None):
+          epub_home=None, press_icc=None, preflight_python=None, long_issue_runs=0):
+    require(type(long_issue_runs) is int and 0 <= long_issue_runs <= 3 and
+            (not long_issue_runs or target == "linux-x64"), "Long issue benchmark requires Linux PDF tools.")
     manifest, node = verify_candidate(bootstrap, dependencies, directory, target, source_sha)
     # Bind this test to the exact candidate dependency review, not merely the
     # fact that npm completed. The npm inventory is still unsigned evidence.
@@ -486,11 +722,28 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         require(preflight_python is not None, "Independent pinned preflight Python is required.")
         press_env, press_tools = press_configuration(press_icc, preflight_python)
         env.update(press_env)
-    child = subprocess.Popen(
-        [str(node.resolve()), str((directory / "workstation.mjs").resolve()), runtime.ORIGIN],
-        cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    # A private, harness-owned temporary parent makes workspace sampling
+    # independent of other users' temporary files. Never recursively sweep
+    # it after a failed or uncertain run: the worker may have left children.
+    benchmark_temp = None
+    if long_issue_runs:
+        # Nested Chromium profile/socket paths must stay short on Linux.
+        # Preserve private mkdtemp ownership; no fixed shared directory.
+        benchmark_temp = Path(tempfile.mkdtemp(prefix="omi-b-"))
+        for key in list(env):
+            if key.upper() in ("TMP", "TEMP", "TMPDIR"):
+                del env[key]
+        env.update({key: str(benchmark_temp) for key in ("TMP", "TEMP", "TMPDIR")})
+    try:
+        child = subprocess.Popen(
+            [str(node.resolve()), str((directory / "workstation.mjs").resolve()), runtime.ORIGIN],
+            cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except BaseException:
+        if benchmark_temp is not None:
+            benchmark_temp.rmdir()
+        raise
     try:
         result = queue.Queue(maxsize=1)
         reader = threading.Thread(target=runtime.readiness_reader, args=(child.stdout, result), daemon=True)
@@ -514,11 +767,13 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         require(pdf.startswith(b"%PDF-") and metadata.get("x-omi-pdf-renderer") == "vivliostyle-cli" and
                 metadata.get("x-omi-pdf-renderer-version") == "11.0.4",
                 "Local renderer output or version is invalid.")
+        initial_render_timing = parse_render_timing(metadata)
         # An active/remote resource must be rejected before rendering.
         rejected = json.dumps({"html": '<img src="https://invalid.example.test/private.png">'}).encode()
         rejection = request("/render/pdf", headers, rejected, "application/json")
         require(rejection[0] == 503 and
-                rejection[1].get("x-omi-workstation-status") not in ("low-memory", "cpu-pressure"),
+                rejection[1].get("x-omi-workstation-status") not in ("low-memory", "cpu-pressure", "cleanup-unverified") and
+                json.loads(rejection[2]).get("error", {}).get("code") == "PDF_INPUT_UNSAFE",
                 "Unsafe non-embedded PDF source was not rejected by source validation.")
         pages = verify_pdf_pages(headers, pdf) if target == "linux-x64" else {
             "pdfPageInspection": "not-tested", "pdfPageExtraction": "not-tested", "pdfImport": "not-tested"}
@@ -527,6 +782,12 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             epub_receipt = {"epubValidationTested": True, "epubcheck": epub_tools,
                             "validEpubSha256": validate_epub(headers, epub_specimen(True), True),
                             "invalidEpubSha256": validate_epub(headers, epub_specimen(False), False)}
+        long_issue_receipt = {}
+        if long_issue_runs:
+            long_issue_receipt["longIssueBenchmark"] = benchmark_long_issue(
+                headers, long_issue_runs,
+                sampler_factory=lambda: sampling.LinuxWorkstationSampler(child.pid, benchmark_temp),
+                verify_batch=True, require_timing=True)
         press_receipt = {"pressProductionTested": False, "pdfxConformanceTested": False,
                          "pressProofTested": False}
         if press_tools is not None:
@@ -538,6 +799,16 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             child.kill()
         child.wait(timeout=10)
         child.stdout.close()
+        if benchmark_temp is not None:
+            # Only remove the empty directory. Unverified contents are left
+            # on the isolated runner for operator review, never uploaded.
+            try:
+                benchmark_temp.rmdir()
+                benchmark_parent_empty = True
+            except OSError:
+                benchmark_parent_empty = False
+    if long_issue_runs:
+        long_issue_receipt["longIssueBenchmark"]["benchmarkTempParentRemoved"] = benchmark_parent_empty
     return {"format": "omi-workstation-publication-smoke/1", "sourceSha": source_sha,
             "target": target, "nodeVersion": manifest["nodeVersion"],
             "candidateManifestSha256": runtime.hash_file(directory / "publication-manifest.json", 64 * 1024)["sha256"],
@@ -545,9 +816,10 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             "chromium": {"version": browser["version"], "playwrightVersion": browser["playwrightVersion"],
                          "executableSha256": browser_hash["sha256"], "bundled": False},
             "pdfRendering": "passed", "pdfSha256": hashlib.sha256(pdf).hexdigest(),
+            "initialRenderTiming": initial_render_timing,
             "unsafePdfSource": "rejected", "jatsValidation": "passed",
             "validJatsSha256": valid_sha, "invalidJatsSha256": invalid_sha, "unsafeJatsSha256": unsafe_sha,
-            **pages, **epub_receipt, **press_receipt,
+            **pages, **epub_receipt, **press_receipt, **long_issue_receipt,
             "ownedProcessReaped": True, "distributionReady": False}
 
 
@@ -575,6 +847,8 @@ def main():
     parser.add_argument("--epub-home", type=Path)
     parser.add_argument("--press-icc", type=Path)
     parser.add_argument("--preflight-python", type=Path)
+    parser.add_argument("--long-issue-runs", type=int, choices=range(1, 4), default=0,
+                        help="Measure the synthetic 74-page issue on a staged Linux workstation.")
     args = parser.parse_args()
     if args.command == "stage":
         stage(args.bootstrap, args.dependencies, args.directory, args.target, args.source_sha)
@@ -584,7 +858,7 @@ def main():
         require(not args.receipt.exists() and not args.receipt.is_symlink(), "Receipt already exists.")
         receipt = smoke(args.bootstrap, args.dependencies, args.directory, args.target,
                         args.source_sha, args.browser_info, args.evidence,
-                        args.epub_home, args.press_icc, args.preflight_python)
+                        args.epub_home, args.press_icc, args.preflight_python, args.long_issue_runs)
         write_json(args.receipt, receipt)
         print("Synthetic local publication smoke passed; distribution approval remains pending.")
 

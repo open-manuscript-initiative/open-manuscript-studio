@@ -56,3 +56,8 @@ platform-specific constraints individually. The generic one-shot transport
 can be reused for future bounded local jobs. Worker pooling, resource-aware
 scheduling, deterministic cross-platform acceptance and performance receipts
 remain tracked under #1391 and LCC-09/LCC-12.
+
+
+LCC-09a starts the measurement baseline in
+[Local compute performance evidence](local-compute-performance.md), using
+the same staged workstation candidate and its resource reporting contract.

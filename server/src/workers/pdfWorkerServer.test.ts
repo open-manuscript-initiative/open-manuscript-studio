@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
+import { encodeIssuePdfSlice, decodeIssuePdfSlice, executeIssuePdfSliceRange, executeIssuePdfSliceBatch, parseIssueBatchRanges, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
 import { decodePressProofRequest, validateMonitorProofReport, validatePressComparisonReport, executePressProof } from '../services/pressPdf.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError, PressStageError } from '../security/pdfWorkerTransport.js';
@@ -106,6 +106,35 @@ test('physical PDF slicing range envelope rejects invalid pages and non-PDF cont
   }
   assert.throws(() => encodeIssuePdfSlice(Buffer.from('not a PDF'), 1, 2));
   assert.throws(() => decodeIssuePdfSlice(Buffer.alloc(8)));
+});
+
+test('direct local slicing refuses invalid ranges before creating a tool workspace', async () => {
+  const pdf = Buffer.from('%PDF-fixture');
+  for (const [first, last] of [[0, 1], [4, 3], [1.5, 3], [1, MAX_ISSUE_PDF_PAGES + 1], [NaN, 1]]) {
+    await assert.rejects(executeIssuePdfSliceRange(pdf, first!, last!), /Invalid PDF page range or input/);
+  }
+  await assert.rejects(executeIssuePdfSliceRange(Buffer.from('not a PDF'), 1, 2), /Invalid PDF page range or input/);
+});
+
+test('local PDF batch metadata and exact source digest fail closed before tools run', async () => {
+  const pdf = Buffer.from('%PDF-fixture');
+  const digest = createHash('sha256').update(pdf).digest('hex');
+  const query = (ranges: string, pageCount = '20', sha256 = digest) =>
+    new URLSearchParams({ranges, pageCount, sha256});
+  assert.deepEqual(parseIssueBatchRanges(query('1-3,5-9')), {
+    ranges: [{firstPage:1,lastPage:3},{firstPage:5,lastPage:9}], parentSha256:digest,pageCount:20,
+  });
+  for (const invalid of [
+    query('1-3'), query('1-3,3-4'), query('5-7,1-2'), query('0-1,2-3'),
+    query('1-3,4-21'), query('1-3,04-5'), query('1-3,4-5','2001'),
+    query('1-3,4-5','20','x'.repeat(64)), query('1-1,2-2,3-3,4-4,5-5,6-6,7-7,8-8,9-9'),
+    new URLSearchParams('ranges=1-3,5-9&pageCount=20&sha256='+digest+'&ranges=1-2,3-4'),
+  ]) assert.throws(() => parseIssueBatchRanges(invalid), /Invalid|exclusive/);
+  let allocations = 0;
+  await assert.rejects(executeIssuePdfSliceBatch(pdf, query('1-3,5-9','20','0'.repeat(64)), () => {
+    allocations++; return true;
+  }), /source digest mismatch/);
+  assert.equal(allocations,0);
 });
 
 test('PDF slice requests travel through the same isolated Unix socket', async (t) => {
