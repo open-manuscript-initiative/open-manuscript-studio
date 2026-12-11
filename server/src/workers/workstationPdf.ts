@@ -13,6 +13,7 @@ import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWor
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 import { WorkstationAdmissionQueue } from './workstationAdmissionQueue.js';
 import { withWorkstationCancellation, workstationCancellationCheckpoint, workstationCancelled } from '../security/workstationCancellation.js';
+import { withWorkstationWorkspace } from '../security/workstationWorkspace.js';
 
 const MIB = 1024 * 1024;
 const DEFAULT_RESERVE_MIB = 256;
@@ -377,7 +378,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
         if (res.destroyed || attempt.signal.aborted) return;
         if (!admits(resources, 0)) { rejectResource(res); return; }
-        const report = await withWorkstationCancellation(attempt.signal, () => discover(), attempt.requireRecovery);
+        const report = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(discover), attempt.requireRecovery);
         if (!res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           await sendResult(res, JSON.stringify(report));
@@ -426,7 +427,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
-      const result = await withWorkstationCancellation(attempt.signal, () => execute(path, query, input), attempt.requireRecovery);
+      const result = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(() => execute(path, query, input)), attempt.requireRecovery);
       if (res.destroyed || attempt.signal.aborted) return;
       if (result.renderer) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
