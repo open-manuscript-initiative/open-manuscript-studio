@@ -1,0 +1,37 @@
+name: Workstation signed package transaction tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/workstation-package-store.mjs'
+      - 'tests/workstation-package-store.test.mjs'
+      - '.github/workflows/workstation-package-store.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workstation-store-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  transaction:
+    name: Verify offline package transactions (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-latest, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Test signed generation admission, update and rollback
+        run: node --test tests/workstation-package-store.test.mjs

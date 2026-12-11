@@ -136,3 +136,5 @@ Python/pypdf remains the conversion runtime. Debian Trixie's pikepdf 9.5.2
 lacks the newer check_pdf_syntax API; do not silently substitute an older
 syntax test or mark a preflight error as success. Failed synthetic preflight
 runs disclose only fixed check names and bounded status values.
+
+See [LCC-08g signed package store](workstation-package-store.md) for the separate signed-package admission, activation pointer and rollback tests. The unsigned candidate workflow remains outside release authority.

@@ -84,6 +84,9 @@ jobs:
       - name: Test native workstation runtime staging guards
         run: python3 -m unittest discover -s tests -p 'test_workstation_*candidate.py'
 
+      - name: Test signed workstation package admission and rollback
+        run: node --test tests/workstation-package-store.test.mjs
+
       - name: Validate GitHub Actions workflow YAML
         run: |
           ruby -rpsych -e 'Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |file| Psych.parse_file(file) or abort("Empty YAML: #{file}"); puts "Parsed #{file}" }'

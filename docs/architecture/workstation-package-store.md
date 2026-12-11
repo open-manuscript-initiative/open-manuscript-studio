@@ -1,0 +1,90 @@
+# LCC-08g — Signed workstation package store (transaction core)
+
+This is the offline, operator-only installation and update core for a future
+native dependency distribution. It does not expose a WebView command, fetch
+from a package server, run installers or execute package contents. It does
+not sign a release, approve licensing, or change Studio's native launch path.
+All tests generate ephemeral test-only keys and synthetic nonexecutable
+payloads. No production trust key or approved package is committed.
+
+## Trust boundary
+
+A separately approved package is a directory containing exactly:
+
+- `manifest.json`: the exact signed UTF-8 bytes, format
+  `omi-workstation-runtime-package/1`, approval
+  `approved-for-distribution`, sourceSha (40 lowercase hex), target
+  (linux-x64, windows-x64, macos-x64, macos-arm64), releaseSequence
+  (positive safe integer), moduleSha256, and files.
+- `manifest.sig`: detached raw 64-byte Ed25519 signature of the manifest.
+- `payload/`: the complete signed file tree, including node (node.exe on
+  Windows), workstation.mjs, LICENSES.txt and sbom.cdx.json. Each files entry
+  has path (relative portable path), bytes (integer), sha256 (64 lowercase
+  hex), executable (boolean). The runtime is marked executable; the module
+  and license/SBOM files are not. No links, duplicate paths, case collisions,
+  unlisted files or empty unlisted directories are admitted. Materialize
+  legitimate linked dependencies separately during the approved build.
+
+The Ed25519 verification key and the exact trusted application's
+workstation.mjs must come independently from the local trusted distribution,
+outside both the candidate and the store. A candidate may not choose its
+own trust key. The signed approval field is an assertion by the authorized
+release signer, not an automated legal review. The previous unsigned
+review-evidence manifest format is intentionally not accepted.
+
+## Explicit offline commands
+
+With Studio and its local processor stopped, use an already trusted
+operator Node runtime (24), the script from a trusted source, an independent
+public key and the module from the exact trusted Studio build:
+
+```sh
+node scripts/workstation-package-store.mjs init ./store /trusted/release.pub.pem /trusted/workstation.mjs
+node scripts/workstation-package-store.mjs install ./store /trusted/release.pub.pem /trusted/workstation.mjs ./approved-package
+node scripts/workstation-package-store.mjs inspect ./store /trusted/release.pub.pem /trusted/workstation.mjs
+node scripts/workstation-package-store.mjs rollback ./store /trusted/release.pub.pem /trusted/workstation.mjs
+```
+
+These are operator examples, not current Studio end-user installation
+instructions. A store is bound to the exact module digest, target and public
+key fingerprint at explicit initialization. Use a separate store for an
+incompatible Studio build. The current native bridge is unchanged; inspect
+reports the verified active payload but does not start it.
+
+## Transaction model
+
+An exclusive transaction lock prevents concurrent cooperating operations.
+Stage copies only manifest-listed regular files in a private fresh directory,
+checks hashes while copying, applies signed executable modes on Unix, syncs
+files and re-verifies the complete staged package. Only then move it to a
+content-addressed slot (SHA-256 of exact signed manifest bytes). A single
+same-directory state-file replacement commits the new active generation and
+retains the previous generation. Previously reviewed slots are not deleted
+or overwritten. A valid orphan slot may be reused after full verification.
+A failed transaction before state publication leaves the old pointer intact.
+
+An explicit rollback re-verifies both installed generations and selects the
+previous one. The local high-water sequence never decreases; ordinary install
+rejects an equal or older sequence even after rollback. A missing or malformed
+state, altered payload or changed key/build fails closed rather than resetting
+the counter. This is local anti-replay, not hardware-backed anti-rollback.
+It assumes a private operator-controlled store and no hostile same-user
+filesystem mutation. Do not edit the store or run install during processing.
+
+If the process crashes, inspect the lock, state and slots with Studio stopped
+before manually removing an abandoned lock. There is no automatic stale-lock
+expiry, automatic garbage collection, cross-build rollback or network
+recovery. Same-volume rename provides the state transition; actual power-loss
+durability, Windows junction/reparse behavior on physical systems, ACLs,
+process-tree containment and installer/update integration still need acceptance.
+
+## Remaining release gates
+
+The next native integration must independently verify a production-pinned
+key and exact module compatibility, reverify installed payloads before
+launch, coordinate quiescence across Studio processes and expose clear
+activation/rollback state. Do not substitute this operator script for that
+boundary. Complete the distribution SBOM, per-platform licenses, independent
+vendor signatures, exact signed packages, OS/Store restrictions and physical
+acceptance. The currently staged LCC-08d–f test candidates remain unsigned,
+not approved distributable packages.
