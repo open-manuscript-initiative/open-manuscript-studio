@@ -84,8 +84,8 @@ test('an admitted print preview keeps its socket through the configured paginati
   });
   const uploadTimeout = server.timeout;
   server.on('connection', socket => { connection = socket; });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const response = await fetch(`http://127.0.0.1:${address.port}/v1/render`, {
