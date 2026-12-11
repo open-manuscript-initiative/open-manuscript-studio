@@ -9,6 +9,7 @@ on:
       - 'package-lock.json'
       - 'scripts/workstation-dependency-evidence.mjs'
       - 'scripts/workstation-publication-candidate.py'
+      - 'scripts/workstation-benchmark-sampling.py'
       - 'scripts/prepare-workstation-browser.mjs'
       - 'tests/test_workstation_publication_candidate.py'
       - 'local-typesetter/build.ts'
