@@ -3,6 +3,12 @@ import test from 'node:test';
 
 import {
   MAX_VIVLIOSTYLE_HTML_BYTES,
+  MAX_VIVLIOSTYLE_PDF_BYTES,
+  PdfOutputMemoryUnavailableError,
+  readRenderedPdf,
+  renderVivliostylePdfLocally,
+  writeOfflinePdfSource,
+  type VivliostyleRenderTiming,
   renderVivliostylePdf,
   validateVivliostyleHtmlInput,
   withOfflinePdfPolicy,
@@ -73,7 +79,74 @@ test('Vivliostyle PDF source enforces the HTML size boundary', () => {
   assert.match(validateVivliostyleHtmlInput(oversized) ?? '', /limit/i);
 });
 
+test('chunked local HTML staging preserves exact UTF-8 bytes and offline CSP', async t => {
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-render-source-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // The head suffix crosses an exact chunk boundary inside a surrogate pair.
+  const large = '<!doctype html><html><head>' + 'x'.repeat(256 * 1024 - 1) + '😀árvíztűrő' +
+    'x'.repeat(256 * 1024) + '</head><body>test</body></html>';
+  const cases = ['<p>árvíztűrő 😀</p>', large,
+    '<!doctype html>' + 'x'.repeat(256 * 1024 - 1) + '😀' + 'x'.repeat(256 * 1024),
+    '<img src="data:image/png;base64,abc"><head>' + 'á'.repeat(300 * 1024) + '</head>'];
+  for (const [index, html] of cases.entries()) {
+    const path = join(directory, 'source-' + index + '.html');
+    await writeOfflinePdfSource(path, html);
+    assert.deepEqual(await readFile(path), Buffer.from(withOfflinePdfPolicy(html), 'utf8'));
+    await assert.rejects(writeOfflinePdfSource(path, 'must not overwrite'), { code: 'EEXIST' });
+  }
+});
+
+test('PDF output reader checks file bounds and local memory before allocating', async t => {
+  const { mkdtemp, writeFile, truncate, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'omi-render-output-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'test.pdf');
+  const bytes = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(1024 * 1024 + 17, 0x61), Buffer.from('\n%%EOF\n')]);
+  await writeFile(path, bytes);
+  let asked = 0;
+  await assert.rejects(readRenderedPdf(path, size => { asked = size; return false; }), PdfOutputMemoryUnavailableError);
+  assert.equal(asked, bytes.length);
+  assert.deepEqual(await readRenderedPdf(path, size => size === bytes.length), bytes);
+  await truncate(path, MAX_VIVLIOSTYLE_PDF_BYTES + 1);
+  await assert.rejects(readRenderedPdf(path, () => { assert.fail('oversized file must fail before admission'); }), /valid PDF artifact/);
+  await writeFile(path, 'not a pdf');
+  await assert.rejects(readRenderedPdf(path), /valid PDF artifact/);
+  await assert.rejects(readRenderedPdf(directory), /valid PDF artifact/);
+});
+
 if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
+  test('real local renderer reports six reconciled phases after cleanup', async () => {
+    const source = '<!doctype html><html><head><style>@page{size:A5}</style></head><body><p>Renderer timing specimen.</p></body></html>';
+    const timings: VivliostyleRenderTiming[] = [];
+    for (let index = 0; index < 2; index++) {
+      const pdf = await renderVivliostylePdfLocally(source, {
+        canAllocate: bytes => bytes > 5 && bytes <= MAX_VIVLIOSTYLE_PDF_BYTES,
+        recordTiming: value => { timings.push(value); },
+      });
+      assert.equal(Buffer.from(pdf.bytes.subarray(0, 5)).toString(), '%PDF-');
+    }
+    assert.equal(timings.length, 2);
+    assert.equal(timings[1]!.versionPromiseReused, true);
+    for (const timing of timings) {
+      assert.equal(timing.protocol, 'omi-render-phases/1');
+      const phases = [timing.validationMs, timing.versionCheckMs, timing.inputStagingMs,
+        timing.cliBuildMs, timing.outputReadMs, timing.cleanupMs];
+      assert.ok(phases.every(ms => Number.isSafeInteger(ms) && ms >= 0));
+      assert.ok(Math.abs(phases.reduce((a, b) => a + b, 0) - timing.totalMs) <= 4);
+      assert.ok(timing.cliBuildMs > 0);
+    }
+    let reported = false;
+    await assert.rejects(renderVivliostylePdfLocally(source, {
+      canAllocate: () => false, recordTiming: () => { reported = true; },
+    }), PdfOutputMemoryUnavailableError);
+    assert.equal(reported, false);
+  });
+
   test('an inserted styled page occupies exactly one real PDF sheet and deletion closes the gap', async () => {
     const { renderStyleBasedHtml, clonePublicationStyleTemplate, clonePublicationPublisherTemplate } = await import('../src/services/publicationStyleExport.ts');
     const { capturePublicationPageStyle } = await import('../src/model/publicationPageStyles.ts');
