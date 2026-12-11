@@ -1,7 +1,7 @@
 import { LocalPublicationPages } from './LocalPublicationPages';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { printProductionCopy } from '../i18n/printProduction';
-import { PublicationProcessorSettings } from './PublicationProcessorDialog';
+import { PublicationProcessorSettings, LocalWorkstationQueueControls } from './PublicationProcessorDialog';
 import { PrintProductionPanel } from './PrintProductionPanel';
 import { preparePublicationHandoff, type PublicationHandoff } from '../services/publicationHandoff';
 import { stageAppliedPublicationStyle } from '../app/publicationTemplateActions';
@@ -233,6 +233,7 @@ export function PublicationStyleExportPanel() {
         <Printer size={20} aria-hidden="true" />
       </div>
 
+      <LocalWorkstationQueueControls />
       <div className="publication-style-export-options">
         <article className="publication-style-export-option">
           <FileText size={22} aria-hidden="true" />
