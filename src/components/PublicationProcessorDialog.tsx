@@ -9,7 +9,7 @@ import {
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
   workstationStoreIssue, type WorkstationStoreIssue, inspectNativeProcessResources, type NativeProcessResources,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
 
@@ -119,6 +119,7 @@ const reportText = {
   en: {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
     lowMemory: 'Not enough available memory. Close other applications and retry locally. No server fallback.',
+    cpuPressure: 'The local CPU is busy. Retry when the computer is less busy. No server fallback.',
     intro: 'Detected prerequisites only; Chromium, fonts, exact print profiles and actual output are not verified.',
     runtime: 'Node.js runtime', node24: '24.x detected', unsupported: 'Unsupported Node.js major version',
     states: { detected: 'Prerequisites detected', 'missing-or-incompatible': 'Missing or incompatible', 'not-checked': 'Not checked' },
@@ -128,6 +129,7 @@ const reportText = {
   hu: {
     check: 'Helyi függőségek ellenőrzése', failed: 'A helyi függőségjelentés nem érhető el. Ellenőrizd a kódot, a feldolgozó verzióját vagy foglaltságát.',
     lowMemory: 'Nincs elegendő szabad memória. Zárj be más alkalmazásokat, majd próbáld újra helyben. Nem történt szerveres tartalékfeldolgozás.',
+    cpuPressure: 'A helyi processzor túlterhelt. Próbáld újra kisebb terhelés mellett. Nem történt szerveres tartalékfeldolgozás.',
     intro: 'Az észlelt előfeltételek állapota. A Chromium, a betűkészletek, a pontos nyomdai profilok és a tényleges kimenet nincsenek ellenőrizve.',
     runtime: 'Node.js futtatókörnyezet', node24: '24.x észlelve', unsupported: 'Nem támogatott Node.js főverzió',
     states: { detected: 'Előfeltételek észlelve', 'missing-or-incompatible': 'Hiányzik vagy nem kompatibilis', 'not-checked': 'Nincs ellenőrizve' },
@@ -137,6 +139,7 @@ const reportText = {
   de: {
     check: 'Lokale Abhängigkeiten prüfen', failed: 'Lokaler Abhängigkeitsbericht nicht verfügbar. Prüfe Kopplungscode, Prozessorversion oder Auslastung.',
     lowMemory: 'Nicht genügend verfügbarer Speicher. Andere Anwendungen schließen und lokal erneut versuchen. Kein Server-Fallback.',
+    cpuPressure: 'Die lokale CPU ist ausgelastet. Bei geringerer Auslastung erneut versuchen. Kein Server-Fallback.',
     intro: 'Nur erkannte Voraussetzungen; Chromium, Schriften, genaue Druckprofile und tatsächliche Ausgaben sind nicht geprüft.',
     runtime: 'Node.js-Laufzeit', node24: '24.x erkannt', unsupported: 'Nicht unterstützte Node.js-Hauptversion',
     states: { detected: 'Voraussetzungen erkannt', 'missing-or-incompatible': 'Fehlt oder inkompatibel', 'not-checked': 'Nicht geprüft' },
@@ -155,6 +158,7 @@ const resourceText = {
     cpu: 'Node CPU time', endRss: 'Node resident memory at end', none: 'No completed attempt yet.',
     profiles: { conservative: 'Conservative', balanced: 'Balanced', compact: 'Compact', custom: 'Custom' },
     settings: 'The local administrator selects the profile before launch; all profiles permit one processing job at a time.',
+    cpuThreshold: 'CPU admission threshold', disabled: 'Disabled', priority: 'Node scheduling priority', lowered: 'Lower priority verified', unavailable: 'Lower priority could not be verified',
   },
   hu: {
     check: 'Helyi erőforrás-használat ellenőrzése', failed: 'A helyi erőforrásjelentés nem érhető el. Ellenőrizd a párosítási kódot vagy frissítsd a helyi feldolgozót.',
@@ -166,6 +170,7 @@ const resourceText = {
     cpu: 'Node CPU-idő', endRss: 'A Node rezidens memóriája a művelet végén', none: 'Még nincs befejezett kísérlet.',
     profiles: { conservative: 'Kímélő', balanced: 'Kiegyensúlyozott', compact: 'Kis memóriatartalékú', custom: 'Egyéni' },
     settings: 'A profilt a helyi rendszergazda indítás előtt állítja be. Minden profil egyszerre egy feldolgozási feladatot enged.',
+    cpuThreshold: 'CPU-terhelési indítási küszöb', disabled: 'Kikapcsolva', priority: 'A Node ütemezési prioritása', lowered: 'Alacsonyabb prioritás ellenőrizve', unavailable: 'Az alacsonyabb prioritás nem igazolható',
   },
   de: {
     check: 'Lokale Ressourcennutzung prüfen', failed: 'Lokaler Ressourcenbericht nicht verfügbar. Kopplungscode prüfen oder lokalen Prozessor aktualisieren.',
@@ -177,6 +182,7 @@ const resourceText = {
     cpu: 'Node-CPU-Zeit', endRss: 'Residenter Node-Speicher am Ende', none: 'Noch kein abgeschlossener Versuch.',
     profiles: { conservative: 'Konservativ', balanced: 'Ausgewogen', compact: 'Kleine Speicherreserve', custom: 'Benutzerdefiniert' },
     settings: 'Das Profil wird vor dem Start lokal administriert. Alle Profile erlauben jeweils einen Verarbeitungsvorgang.',
+    cpuThreshold: 'CPU-Zulassungsschwelle', disabled: 'Deaktiviert', priority: 'Node-Ausführungspriorität', lowered: 'Niedrigere Priorität bestätigt', unavailable: 'Niedrigere Priorität nicht bestätigt',
   },
 };
 const processResourceText = {
@@ -239,7 +245,7 @@ function ProcessorChoice() {
   const [processResources, setProcessResources] = useState<NativeProcessResources | null | undefined>(undefined);
   const [processResourceError, setProcessResourceError] = useState(false);
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
-  const [reportError, setReportError] = useState<boolean | 'low-memory'>(false);
+  const [reportError, setReportError] = useState<boolean | 'low-memory' | 'cpu-pressure'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
@@ -407,7 +413,7 @@ function ProcessorChoice() {
       const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(90000)]));
       if (!request.signal.aborted) setReport(result);
     } catch (failure) {
-      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : true);
+      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : failure instanceof WorkstationCpuPressureError ? 'cpu-pressure' : true);
     } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function connect() {
@@ -427,7 +433,7 @@ function ProcessorChoice() {
       {error && <p role="alert">{labels[6]}</p>}
     </form>
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
-    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportLabels.failed}</p>}
+    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportLabels.failed}</p>}
     {report && <section aria-label={reportLabels.check} aria-live="polite">
       <p>{reportLabels.intro}</p>
       <dl>
@@ -446,6 +452,8 @@ function ProcessorChoice() {
         <dt>{resourceLabels.reserve}</dt><dd>{resources.reserveMiB.toLocaleString(locale)} MiB</dd>
         <dt>{resourceLabels.available}</dt><dd>{resources.availableMiB.toLocaleString(locale)} MiB</dd>
         <dt>{resourceLabels.parallelism}</dt><dd>{resources.logicalParallelism.toLocaleString(locale)}</dd>
+        {resources.cpuBusyPercent !== undefined && <><dt>{resourceLabels.cpuThreshold}</dt><dd>{resources.cpuBusyPercent === 100 ? resourceLabels.disabled : resources.cpuBusyPercent.toLocaleString(locale) + ' %'}</dd></>}
+        {resources.priority !== undefined && <><dt>{resourceLabels.priority}</dt><dd>{resourceLabels[resources.priority]}</dd></>}
         <dt>{resourceLabels.rss}</dt><dd>{resources.nodeRssMiB.toLocaleString(locale)} MiB</dd>
         <dt>{resourceLabels.state}</dt><dd>{resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
       </dl>
