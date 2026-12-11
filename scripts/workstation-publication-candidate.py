@@ -6,6 +6,7 @@ This is not a distributable installer, signature verifier or update mechanism.
 """
 import argparse
 import base64
+from contextlib import nullcontext
 import hashlib
 import http.client
 import importlib.util
@@ -27,6 +28,11 @@ SPEC = importlib.util.spec_from_file_location(
     "runtime_candidate", Path(__file__).with_name("workstation-runtime-candidate.py"))
 runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
+
+SAMPLING_SPEC = importlib.util.spec_from_file_location(
+    "workstation_benchmark_sampling", Path(__file__).with_name("workstation-benchmark-sampling.py"))
+sampling = importlib.util.module_from_spec(SAMPLING_SPEC)
+SAMPLING_SPEC.loader.exec_module(sampling)
 
 MAX_LOCK = 32 * 1024 * 1024
 MAX_BROWSER = 512 * 1024 * 1024
@@ -268,13 +274,18 @@ def benchmark_resource_snapshot(headers, *, idle_timeout=5):
     return value
 
 
-def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, timeout=160):
+def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, timeout=160,
+                        sampler_factory=None):
     before = benchmark_resource_snapshot(headers)
-    started = time.perf_counter_ns()
-    response_headers, result = successful(request(path, headers, body, media, limit=limit,
-                                                  timeout=timeout), accept)
-    elapsed = (time.perf_counter_ns() - started) // 1_000_000
-    after = benchmark_resource_snapshot(headers)
+    # Start observation before transmitting bytes. The sampling scans are
+    # outside the timed request and the thread does not send HTTP requests.
+    with sampler_factory() if sampler_factory else nullcontext() as sampler:
+        started = time.perf_counter_ns()
+        response_headers, result = successful(request(path, headers, body, media, limit=limit,
+                                                      timeout=timeout), accept)
+        elapsed = (time.perf_counter_ns() - started) // 1_000_000
+        after = benchmark_resource_snapshot(headers)
+    sampled = {"samples": sampler.report()} if sampler is not None else {}
     attempt = after.get("lastAttempt")
     require(isinstance(attempt, dict) and attempt.get("kind") == "document",
             "Missing completed benchmark attempt.")
@@ -288,33 +299,37 @@ def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, t
         "workerElapsedMs": attempt["elapsedMs"], "workerNodeCpuMs": attempt["nodeCpuMs"],
         "workerNodeRssMiBAtEnd": attempt["nodeRssMiB"],
         "availableMiBBefore": before["availableMiB"], "availableMiBAfter": after["availableMiB"],
+        **sampled,
     }
 
 
-def benchmark_long_issue(headers, runs=1):
+def benchmark_long_issue(headers, runs=1, sampler_factory=None):
     require(type(runs) is int and 1 <= runs <= 3, "Benchmark run count must be 1–3.")
     html, ranges = long_issue_fixture()
     job = json.dumps({"html": html.decode("utf-8")}, ensure_ascii=False).encode("utf-8")
     initial = benchmark_resource_snapshot(headers)
     measurements = []
+    def measured(path, body, media, accept, **kwargs):
+        return benchmark_operation(headers, path, body, media, accept,
+                                   sampler_factory=sampler_factory, **kwargs)
     # The candidate smoke runs exclusively on the isolated loopback worker.
     # Do not infer the peak memory of Chromium or the whole workstation.
     for index in range(runs):
-        metadata, pdf, render = benchmark_operation(headers, "/render/pdf", job,
+        metadata, pdf, render = measured("/render/pdf", job,
             "application/json", "application/pdf", limit=MAX_PDF)
         require(pdf.startswith(b"%PDF-") and metadata.get("x-omi-pdf-renderer") == "vivliostyle-cli" and
                 metadata.get("x-omi-pdf-renderer-version") == "11.0.4", "Invalid benchmark PDF.")
-        _, evidence, inspect = benchmark_operation(headers, "/inspect/pdf-pages", pdf,
+        _, evidence, inspect = measured("/inspect/pdf-pages", pdf,
             "application/pdf", "application/json")
         verify_long_issue_pages(evidence, 1, LONG_ISSUE_PAGES)
         extracts = []
         for article in ranges:
             first, last = article["firstPage"], article["lastPage"]
-            _, sliced, extract = benchmark_operation(headers,
+            _, sliced, extract = measured(
                 f"/slice/pdf?firstPage={first}&lastPage={last}", pdf,
                 "application/pdf", "application/pdf", limit=MAX_PDF)
             require(sliced.startswith(b"%PDF-"), "Invalid benchmark slice.")
-            _, evidence, inspect_slice = benchmark_operation(headers, "/inspect/pdf-pages", sliced,
+            _, evidence, inspect_slice = measured("/inspect/pdf-pages", sliced,
                 "application/pdf", "application/json")
             verify_long_issue_pages(evidence, first, last)
             extracts.append({**article, "slice": extract, "inspect": inspect_slice})
@@ -333,7 +348,8 @@ def benchmark_long_issue(headers, runs=1):
             "scope": "loopback-only-client-timing-and-node-snapshots",
             "measurements": measurements, "physicalDeviceAcceptance": False,
             "serverLoadMeasured": False, "doiAnnotationsVerified": False,
-            "semanticFootnoteLayoutTested": False, "peakProcessTreeMemoryTested": False}
+            "semanticFootnoteLayoutTested": False, "peakProcessTreeMemoryTested": False,
+            "sampledProcessTreeAndWorkspace": sampler_factory is not None}
 
 
 EPUBCHECK_VERSION = "5.3.0"
@@ -633,11 +649,26 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         require(preflight_python is not None, "Independent pinned preflight Python is required.")
         press_env, press_tools = press_configuration(press_icc, preflight_python)
         env.update(press_env)
-    child = subprocess.Popen(
-        [str(node.resolve()), str((directory / "workstation.mjs").resolve()), runtime.ORIGIN],
-        cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    # A private, harness-owned temporary parent makes workspace sampling
+    # independent of other users' temporary files. Never recursively sweep
+    # it after a failed or uncertain run: the worker may have left children.
+    benchmark_temp = None
+    if long_issue_runs:
+        benchmark_temp = Path(tempfile.mkdtemp(prefix="omi-benchmark-workspace-"))
+        for key in list(env):
+            if key.upper() in ("TMP", "TEMP", "TMPDIR"):
+                del env[key]
+        env.update({key: str(benchmark_temp) for key in ("TMP", "TEMP", "TMPDIR")})
+    try:
+        child = subprocess.Popen(
+            [str(node.resolve()), str((directory / "workstation.mjs").resolve()), runtime.ORIGIN],
+            cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except BaseException:
+        if benchmark_temp is not None:
+            benchmark_temp.rmdir()
+        raise
     try:
         result = queue.Queue(maxsize=1)
         reader = threading.Thread(target=runtime.readiness_reader, args=(child.stdout, result), daemon=True)
@@ -674,7 +705,11 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             epub_receipt = {"epubValidationTested": True, "epubcheck": epub_tools,
                             "validEpubSha256": validate_epub(headers, epub_specimen(True), True),
                             "invalidEpubSha256": validate_epub(headers, epub_specimen(False), False)}
-        long_issue_receipt = {"longIssueBenchmark": benchmark_long_issue(headers, long_issue_runs)} if long_issue_runs else {}
+        long_issue_receipt = {}
+        if long_issue_runs:
+            long_issue_receipt["longIssueBenchmark"] = benchmark_long_issue(
+                headers, long_issue_runs,
+                sampler_factory=lambda: sampling.LinuxWorkstationSampler(child.pid, benchmark_temp))
         press_receipt = {"pressProductionTested": False, "pdfxConformanceTested": False,
                          "pressProofTested": False}
         if press_tools is not None:
@@ -686,6 +721,16 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             child.kill()
         child.wait(timeout=10)
         child.stdout.close()
+        if benchmark_temp is not None:
+            # Only remove the empty directory. Unverified contents are left
+            # on the isolated runner for operator review, never uploaded.
+            try:
+                benchmark_temp.rmdir()
+                benchmark_parent_empty = True
+            except OSError:
+                benchmark_parent_empty = False
+    if long_issue_runs:
+        long_issue_receipt["longIssueBenchmark"]["benchmarkTempParentRemoved"] = benchmark_parent_empty
     return {"format": "omi-workstation-publication-smoke/1", "sourceSha": source_sha,
             "target": target, "nodeVersion": manifest["nodeVersion"],
             "candidateManifestSha256": runtime.hash_file(directory / "publication-manifest.json", 64 * 1024)["sha256"],
