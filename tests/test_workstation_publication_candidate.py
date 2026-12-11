@@ -442,5 +442,17 @@ class PublicationCandidateTest(unittest.TestCase):
         self.assertEqual(summary["medians"]["operationsWithPartialSamples"], 1)
 
 
+    def test_smoke_failure_diagnostics_are_allowlisted(self):
+        for code in ("PDF_INPUT_UNSAFE", "PDF_RENDERER_UNAVAILABLE", "PDF_RENDER_FAILED"):
+            response = (503, {}, json.dumps({"error": {"code": code, "message": "/private/path"}}).encode())
+            with self.assertRaisesRegex(ValueError, code) as failure:
+                publication.successful(response, "application/pdf")
+            self.assertNotIn("/private/path", str(failure.exception))
+        response = (503, {}, b'{"error":{"code":"/private/path"}}')
+        with self.assertRaises(ValueError) as failure:
+            publication.successful(response, "application/pdf")
+        self.assertNotIn("/private/path", str(failure.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
