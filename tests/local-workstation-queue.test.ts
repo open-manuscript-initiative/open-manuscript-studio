@@ -156,3 +156,34 @@ test('cancelling workstation admission does not cancel an already started operat
   release();
   assert.equal(queue.getSnapshot().active, null);
 });
+
+
+test('active cancellation is scoped to the current tab transfer and does not poison the next job', async () => {
+  const queue = new LocalWorkstationQueue();
+  queue.setEnabled(true);
+  const release = await queue.acquire('render', 1);
+  const signal = queue.beginTransfer();
+  assert.equal(queue.getSnapshot().activeCancellable, true);
+  const next = queue.acquire('slice', 1);
+  // Cancelling an admission/waiting operation must not affect an active transfer.
+  queue.cancelAdmission();
+  assert.equal(signal.aborted, false);
+  let streamCancelled = false;
+  const response = holdLocalResponse(new Response(new ReadableStream({
+    cancel() { streamCancelled = true; },
+  })), release, signal);
+  const failed = assert.rejects(response.arrayBuffer(), {name:'AbortError'});
+  queue.cancelActiveTransfer();
+  await failed;
+  assert.equal(signal.aborted, true);
+  assert.equal(streamCancelled, true);
+  const nextRelease = await next;
+  const nextSignal = queue.beginTransfer();
+  assert.equal(nextSignal.aborted, false);
+  assert.equal(queue.getSnapshot().active, 'slice');
+  queue.cancelWaiting();
+  assert.equal(nextSignal.aborted, false);
+  nextRelease();
+  assert.equal(queue.getSnapshot().activeCancellable, false);
+  assert.equal(queue.getSnapshot().active, null);
+});
