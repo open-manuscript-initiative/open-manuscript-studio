@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LocalPdfRenderReuse, LOCAL_RENDER_REUSE_MAX_PDF_BYTES, LOCAL_RENDER_REUSE_MAX_SOURCE_CHARS,
+import { bindLocalPdfRenderReuseLifecycle, LocalPdfRenderReuse, LOCAL_RENDER_REUSE_MAX_PDF_BYTES, LOCAL_RENDER_REUSE_MAX_SOURCE_CHARS,
   LOCAL_RENDER_REUSE_TTL_MS } from '../src/services/localPdfRenderReuse.ts';
 import type { PublicationProcessorSession } from '../src/services/publicationProcessor.ts';
 
@@ -137,4 +137,63 @@ test('wall clock correction cannot extend the monotonic reuse lifetime', async t
   assert.equal((await cache.render(input,fresh)).reused,true);
   monotonic++;
   assert.equal((await cache.render(input,fresh)).reused,false);
+});
+
+test('suspended reuse never retains an export or repopulates after visibility changes', async t => {
+  const cache = new LocalPdfRenderReuse();
+  t.after(cache.clear);
+  const input = {enabled:true,source:{},html:'<p>A</p>',fileName:'a.pdf',processor:local(),assertCurrent() {}};
+  const fresh = async () => validPdf();
+  assert.equal((await cache.render(input,fresh)).reused,false);
+  assert.equal((await cache.render(input,fresh)).reused,true);
+  cache.setRetentionAllowed(false);
+  assert.equal((await cache.render(input,fresh)).reused,false);
+  assert.equal((await cache.render(input,fresh)).reused,false);
+  cache.setRetentionAllowed(true);
+  assert.equal((await cache.render(input,fresh)).reused,false);
+  cache.clear();
+  let resolve!: (value: ReturnType<typeof validPdf>)=>void;
+  const delayed = new Promise<ReturnType<typeof validPdf>>(done=>{resolve=done;});
+  const pending = cache.render(input,()=>delayed);
+  cache.setRetentionAllowed(false);
+  cache.setRetentionAllowed(true);
+  resolve(validPdf());
+  assert.equal((await pending).reused,false);
+  assert.equal((await cache.render(input,fresh)).reused,false);
+  assert.equal((await cache.render(input,fresh)).reused,true);
+});
+
+test('pagehide, hidden startup and disposal prevent reuse until a visible presented page returns', async t => {
+  const cache = new LocalPdfRenderReuse();
+  const doc = Object.assign(new EventTarget(), {visibilityState:'hidden' as DocumentVisibilityState});
+  const win = new EventTarget();
+  const stop = bindLocalPdfRenderReuseLifecycle(cache, doc, win);
+  t.after(stop);
+  const input = {enabled:true,source:{},html:'<p>A</p>',fileName:'a.pdf',processor:local(),assertCurrent() {}};
+  const run = () => cache.render(input,async()=>validPdf());
+  const visibility = (value: DocumentVisibilityState) => {
+    doc.visibilityState = value;
+    doc.dispatchEvent(new Event('visibilitychange'));
+  };
+  assert.equal((await run()).reused,false);
+  assert.equal((await run()).reused,false);
+  visibility('visible');
+  assert.equal((await run()).reused,false);
+  assert.equal((await run()).reused,true);
+  visibility('hidden');
+  visibility('visible');
+  assert.equal((await run()).reused,false);
+  assert.equal((await run()).reused,true);
+  win.dispatchEvent(new Event('pagehide'));
+  visibility('visible');
+  assert.equal((await run()).reused,false);
+  assert.equal((await run()).reused,false);
+  win.dispatchEvent(new Event('pageshow'));
+  assert.equal((await run()).reused,false);
+  assert.equal((await run()).reused,true);
+  stop();
+  win.dispatchEvent(new Event('pageshow'));
+  visibility('visible');
+  assert.equal((await run()).reused,false);
+  assert.equal((await run()).reused,false);
 });
