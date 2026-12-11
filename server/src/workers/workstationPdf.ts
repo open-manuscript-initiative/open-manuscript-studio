@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
+import { freemem } from 'node:os';
+import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +9,58 @@ import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../serv
 import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
+
+const MIB = 1024 * 1024;
+const DEFAULT_RESERVE_MIB = 256;
+const RESPONSE_DEADLINE_MS = 120_000;
+
+/** Local operator policy, not a document-controlled setting or a hard RSS cap. */
+export function workstationMemoryReserve(value: string | undefined): number {
+  if (value === undefined) return DEFAULT_RESERVE_MIB * MIB;
+  if (!/^[0-9]{1,5}$/.test(value) || Number(value) < 128 || Number(value) > 16384) {
+    throw new Error('Invalid OMI_WORKSTATION_MIN_AVAILABLE_MIB (128–16384).');
+  }
+  return Number(value) * MIB;
+}
+
+interface ResourcePolicy {
+  reserveBytes: number;
+  availableBytes(): number;
+}
+
+function localResourcePolicy(): ResourcePolicy {
+  return {
+    reserveBytes: workstationMemoryReserve(process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB),
+    availableBytes: () => Math.min(freemem(), process.availableMemory()),
+  };
+}
+
+function admits(policy: ResourcePolicy, additionalBytes: number): boolean {
+  try {
+    const available = policy.availableBytes();
+    return Number.isSafeInteger(available) && available >= policy.reserveBytes + additionalBytes;
+  } catch { return false; }
+}
+
+function rejectResource(res: ServerResponse) {
+  res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' }).end(JSON.stringify({
+    error: { code: 'WORKSTATION_LOW_MEMORY', message: 'Not enough available memory for this local operation. Close other applications or retry with a smaller document. No server fallback.' },
+  }));
+}
+
+// Retain the single-job slot through response delivery rather than releasing
+// it as soon as end() queues a potentially large output buffer. A stalled or
+// disconnected reader must not hold that slot indefinitely.
+async function sendResult(res: ServerResponse, body: Buffer | string): Promise<void> {
+  if (res.destroyed) return;
+  const delivery = finished(res, { cleanup: true }).catch(() => {});
+  const timer = setTimeout(() => res.destroy(), RESPONSE_DEADLINE_MS);
+  timer.unref();
+  try {
+    res.end(body);
+    await delivery;
+  } finally { clearTimeout(timer); }
+}
 
 const port = 43871;
 const host = '127.0.0.1';
@@ -60,7 +114,8 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
 
 // This is an opt-in, single-user workstation application. The systemd worker
 // remains a separate service with a Unix socket and never listens on TCP.
-export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities) {
+export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities,
+  resources: ResourcePolicy = localResourcePolicy()) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
   const server = createServer(async (req, res) => {
@@ -88,11 +143,15 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
         res.writeHead(400).end(); return;
       }
-      if (busy) { res.writeHead(429).end(); return; }
+      if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
+      if (!admits(resources, 0)) { rejectResource(res); return; }
       busy = true;
       try {
         const report = await discover();
-        if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(report));
+        if (!res.destroyed) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          await sendResult(res, JSON.stringify(report));
+        }
       } catch {
         if (!res.destroyed) res.writeHead(503).end();
       } finally { busy = false; }
@@ -103,9 +162,12 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     const config = routes.get(path);
     if (req.method !== 'POST' || !config) { res.writeHead(404).end(); return; }
     if (req.headers['content-type']?.split(';')[0] !== config[1]) { res.writeHead(415).end(); return; }
-    if (busy) { res.writeHead(429).end(); return; }
+    if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
     const length = Number(req.headers['content-length']);
-    if (!Number.isSafeInteger(length) || length < 1 || length > config[0]) { res.writeHead(413).end(); return; }
+    if (!Number.isSafeInteger(length) || length < 1 || length > config[0]) { res.writeHead(413, { Connection: 'close' }).end(); return; }
+    // Budget the incoming buffers plus their concatenated copy, on top of
+    // the local reserve. This is admission only, not a renderer memory bound.
+    if (!admits(resources, length * 2)) { rejectResource(res); return; }
     busy = true;
     try {
       const chunks: Buffer[] = [];
@@ -116,15 +178,21 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         chunks.push(chunk);
       }
       if (size !== length || res.destroyed) return;
-      const result = await processJob(path, query, Buffer.concat(chunks, size));
+      // Memory may have fallen while receiving the request. Recheck before
+      // allocating the contiguous copy and invoking any publication tool.
+      if (!admits(resources, size)) { rejectResource(res); return; }
+      const input = Buffer.concat(chunks, size);
+      chunks.length = 0;
+      const result = await processJob(path, query, input);
       if (res.destroyed) return;
       if (result.renderer) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
       }
-      res.writeHead(200, { 'Content-Type': result.type }).end(result.body);
+      res.writeHead(200, { 'Content-Type': result.type });
+      await sendResult(res, result.body);
     } catch (error) {
-      if (!res.destroyed) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
           message: path === '/validate/jats'
             ? 'Local JATS validation unavailable. Install the pinned libxml2-wasm and @jats4r/dtds packages.'
@@ -137,6 +205,8 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     } finally { busy = false; }
   });
   server.requestTimeout = 120_000; // Receiving the body only. Renderers enforce their own job deadlines.
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
   return server;
 }
 
