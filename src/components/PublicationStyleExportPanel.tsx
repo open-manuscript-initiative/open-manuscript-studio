@@ -8,7 +8,7 @@ import { stageAppliedPublicationStyle } from '../app/publicationTemplateActions'
 import { ensureManuscriptRevisionStateDigests } from '../model/revisionIntegrity';
 import { saveExportBlob } from '../services/exportFileDelivery';
 import { Download, FileCode2, FileText, Printer } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
 import { useStudioStore } from '../app/useStudioStore';
@@ -40,11 +40,29 @@ import {
 import { isNativeStudio } from '../services/nativeManuscriptFile';
 import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import { renderPdfArtifact } from '../services/vivliostylePdfApi';
+import { capturePublicationProcessor, subscribeRenderReuseInvalidation } from '../services/publicationProcessor';
+import { LocalPdfRenderReuse } from '../services/localPdfRenderReuse';
+import { useAuthStore } from '../store/authStore';
 import {
   buildStandaloneHtmlExport,
   OMI_STANDALONE_HTML_VERSION,
   type HtmlExportPackaging,
 } from '../services/exportStandaloneHtml';
+
+const reuseLabels = {
+  en: { enable: 'Reuse the last unchanged local PDF', clear: 'Discard reusable PDF',
+    hint: 'Optional: this panel can retain one successful local PDF in memory for up to two minutes. It must match the exact generated HTML, file name, open manuscript and processor pairing. Installed fonts or tools may have changed; turn this off for a fresh render. Never stored on the server or disk.',
+    reused: 'Previously rendered local PDF reused; no new rendering request was sent.',
+    changed: 'The manuscript or account changed during PDF preparation. Prepare it again.' },
+  hu: { enable: 'Az utolsó változatlan helyi PDF újrafelhasználása', clear: 'Újrafelhasználható PDF elvetése',
+    hint: 'Választható: ezen a panelen egy sikeres helyi PDF legfeljebb két percig maradhat memóriában. A generált HTML-nek, a fájlnévnek, a megnyitott kéziratnak és a feldolgozó párosításának pontosan egyeznie kell. A telepített betűtípusok vagy eszközök változhattak; friss rendereléshez kapcsold ki. Nem kerül lemezre vagy szerveres gyorsítótárba.',
+    reused: 'A korábban elkészült helyi PDF került felhasználásra; nem indult új renderelési kérés.',
+    changed: 'A kézirat vagy a fiók megváltozott a PDF előkészítése közben. Készítsd elő újra.' },
+  de: { enable: 'Letztes unverändertes lokales PDF wiederverwenden', clear: 'Wiederverwendbares PDF verwerfen',
+    hint: 'Optional: Dieses Panel kann ein erfolgreiches lokales PDF bis zu zwei Minuten im Speicher halten. Erzeugtes HTML, Dateiname, geöffnetes Manuskript und Prozessorkopplung müssen exakt übereinstimmen. Installierte Schriften oder Werkzeuge können sich geändert haben; für neues Rendern deaktivieren. Keine Speicherung auf Datenträger oder Server.',
+    reused: 'Zuvor gerendertes lokales PDF wiederverwendet; kein neuer Rendering-Auftrag.',
+    changed: 'Manuskript oder Konto wurde während der PDF-Vorbereitung geändert. Erneut vorbereiten.' },
+};
 
 export function PublicationStyleExportPanel() {
   const { locale } = useTranslation();
@@ -57,6 +75,30 @@ export function PublicationStyleExportPanel() {
   const handoffCopy = handoffLabels[locale] ?? handoffLabels.en!;
   const currentHandoff = handoff?.manuscriptId === manuscriptId ? handoff : null;
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [pdfReuse] = useState(() => new LocalPdfRenderReuse());
+  const [allowPdfReuse, setAllowPdfReuse] = useState(false);
+  const [reusedPdf, setReusedPdf] = useState(false);
+  const reuseCopy = reuseLabels[locale as keyof typeof reuseLabels] ?? reuseLabels.en;
+  const mounted = useRef(false);
+  const pdfInFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    const stopProcessor = subscribeRenderReuseInvalidation(pdfReuse.clear);
+    const stopDocument = useStudioStore.subscribe((state, previous) => {
+      if (!state.hasOpenDocument || state.manuscript !== previous.manuscript) pdfReuse.clear();
+    });
+    const stopAccount = useAuthStore.subscribe((state, previous) => {
+      if (state.session?.userId !== previous.session?.userId ||
+          state.session?.createdAt !== previous.session?.createdAt) pdfReuse.clear();
+    });
+    window.addEventListener('pagehide', pdfReuse.clear);
+    return () => {
+      mounted.current = false;
+      stopProcessor(); stopDocument(); stopAccount();
+      window.removeEventListener('pagehide', pdfReuse.clear);
+      pdfReuse.clear();
+    };
+  }, [pdfReuse]);
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
   const [pdfMode, setPdfMode] = useState<PdfExportMode>('print');
   const [htmlPackaging, setHtmlPackaging] = useState<HtmlExportPackaging>('standalone');
@@ -176,15 +218,31 @@ export function PublicationStyleExportPanel() {
   }
 
   async function exportPdf(preview = false): Promise<void> {
-    if (busy) return;
+    if (busy || pdfInFlight.current) return;
+    pdfInFlight.current = true;
     setBusy('pdf');
     setMessage('');
     setWebDownload(null);
-
+    setReusedPdf(false);
+    const account = useAuthStore.getState().session;
+    const assertOpen = () => {
+      const current = useAuthStore.getState().session;
+      const state = useStudioStore.getState();
+      if (!mounted.current || !state.hasOpenDocument || state.manuscript.id !== manuscriptId ||
+          current?.userId !== account?.userId || current?.createdAt !== account?.createdAt) {
+        throw new Error(reuseCopy.changed);
+      }
+    };
     try {
+      assertOpen();
       await externalizeActiveManuscriptAssets();
+      assertOpen();
       checkpoint('export');
       const committed = useStudioStore.getState().manuscript;
+      const assertCurrent = () => {
+        assertOpen();
+        if (useStudioStore.getState().manuscript !== committed) throw new Error(reuseCopy.changed);
+      };
       const profile = resolvePublicationProfile(committed);
       const html = pdfContentMode === 'publication'
         ? applyPdfInteractionMode(
@@ -198,9 +256,17 @@ export function PublicationStyleExportPanel() {
             pdfMode,
             'editorial',
           );
+      assertCurrent();
       if (preview) { setPreviewHtml(html); return; }
       const fileName = pdfFileName(committed, pdfMode);
-      const artifact = await renderPdfArtifact(html, fileName);
+      const processor = await capturePublicationProcessor();
+      assertCurrent();
+      const { artifact, reused } = await pdfReuse.render({
+        enabled: allowPdfReuse, source: committed, html, fileName, processor, assertCurrent,
+      }, () => renderPdfArtifact(html, fileName, undefined, processor));
+      assertCurrent();
+      processor.assertCurrent();
+      setReusedPdf(reused);
       await deliverPublication({
         manuscript: committed,
         profile,
@@ -218,6 +284,7 @@ export function PublicationStyleExportPanel() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : copy.exportError);
     } finally {
+      pdfInFlight.current = false;
       setBusy(null);
     }
   }
@@ -243,14 +310,14 @@ export function PublicationStyleExportPanel() {
             <div className="studio-manuscript-fields">
               <label>
                 <span>{copy.pdfContent}</span>
-                <select value={pdfContentMode} disabled={busy !== null} onChange={(event) => setPdfContentMode(event.target.value as PdfContentMode)}>
+                <select value={pdfContentMode} disabled={busy !== null} onChange={(event) => { pdfReuse.clear(); setReusedPdf(false); setPdfContentMode(event.target.value as PdfContentMode); }}>
                   <option value="publication">{copy.pdfPublication}</option>
                   <option value="editorial">{copy.pdfEditorial}</option>
                 </select>
               </label>
               <label>
                 <span>{copy.pdfMode}</span>
-                <select value={pdfMode} disabled={busy !== null} onChange={(event) => setPdfMode(event.target.value as PdfExportMode)}>
+                <select value={pdfMode} disabled={busy !== null} onChange={(event) => { pdfReuse.clear(); setReusedPdf(false); setPdfMode(event.target.value as PdfExportMode); }}>
                   <option value="print">{copy.pdfPrint}</option>
                   <option value="interactive">{copy.pdfInteractive}</option>
                 </select>
@@ -258,6 +325,16 @@ export function PublicationStyleExportPanel() {
             </div>
             <p className="studio-settings-hint" data-pdf-content={pdfContentMode}>{selectedContentDescription}</p>
             <p className="studio-settings-hint" data-pdf-mode={pdfMode}>{selectedModeDescription}</p>
+            <label>
+              <input type="checkbox" checked={allowPdfReuse} disabled={busy !== null} onChange={(event) => {
+                pdfReuse.clear(); setReusedPdf(false); setAllowPdfReuse(event.target.checked);
+              }} /> {reuseCopy.enable}
+            </label>
+            <p className="studio-settings-hint">{reuseCopy.hint}</p>
+            {allowPdfReuse && <button type="button" disabled={busy !== null} onClick={() => {
+              pdfReuse.clear(); setReusedPdf(false);
+            }}>{reuseCopy.clear}</button>}
+            {reusedPdf && <p role="status">{reuseCopy.reused}</p>}
           </div>
           <button type="button" disabled={busy !== null} onClick={() => void exportPdf(true)}><Printer size={16} aria-hidden="true" />{copy.print}</button>
           {previewHtml && <PrintProductionPreviewDialog title={copy.print} closeLabel={printProductionCopy(locale).closePreview} onClose={() => setPreviewHtml(null)}>
