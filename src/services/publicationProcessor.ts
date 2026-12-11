@@ -3,7 +3,10 @@ import { getStudioApiBaseUrl } from './studioServer';
 import { readValidationResponse } from './validationResponse';
 import { parseWorkstationCapabilities, type WorkstationCapabilities, parseWorkstationResources, type WorkstationResourceReport } from './workstationCapabilities';
 
+import { localWorkstationQueue, localOperation, localQueueBody, holdLocalResponse } from './localWorkstationQueue';
+
 const endpoint = 'http://127.0.0.1:43871';
+const destinationChanged = () => new Error('PDF processing destination changed. Prepare the PDF again with the selected processor.');
 
 export class WorkstationLowMemoryError extends Error {
   constructor() {
@@ -78,6 +81,7 @@ export function invalidatePairedWorkstation() {
   if (workstation?.kind === 'workstation') {
     workstation = undefined;
     selectionEpoch++;
+    localWorkstationQueue.cancelWaiting(destinationChanged());
   }
 }
 
@@ -121,11 +125,13 @@ export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
 export function clearPublicationProcessorSelection() {
   selectionEpoch++;
   workstation = undefined;
+  localWorkstationQueue.cancelWaiting(destinationChanged());
   globalThis.sessionStorage?.removeItem(remoteKey);
 }
 function selectProcessor(processor: Processor) {
   selectionEpoch++;
   workstation = processor.kind === 'workstation' ? processor : undefined;
+  localWorkstationQueue.cancelWaiting(destinationChanged());
   if (processor.kind === 'server') sessionStorage.setItem(remoteKey, getStudioApiBaseUrl());
   else sessionStorage.removeItem(remoteKey);
   [...waiting].forEach(finish => finish(processor));
@@ -160,7 +166,7 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
     const current = selectedProcessor(api);
     if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || !current || current.kind !== processor.kind ||
         (processor.kind === 'workstation' && (current.kind !== 'workstation' || current.code !== processor.code))) {
-      throw new Error('PDF processing destination changed. Prepare the PDF again with the selected processor.');
+      throw destinationChanged();
     }
   }
   assertCurrent();
@@ -171,20 +177,36 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
       jobSignal?.throwIfAborted();
       assertCurrent();
       const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
-      let response: Response;
       if (processor.kind === 'workstation') {
-        headers.set('Authorization', 'Bearer ' + processor.code);
-        response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
-          referrerPolicy: 'no-referrer', cache: 'no-store', headers, body, signal: jobSignal });
-      } else {
-        if (isTauri()) {
-          headers.set('X-OMI-Native-Client', '1');
-          const token = globalThis.localStorage?.getItem('omi_native_session_token');
-          if (token) headers.set('Authorization', 'Bearer ' + token);
+        const captured = localQueueBody(body);
+        const release = await localWorkstationQueue.acquire(localOperation(path), captured.bytes, jobSignal);
+        let response: Response | undefined;
+        try {
+          // A queued job is bound to the exact original selection epoch,
+          // including a re-pair to the same code. Never upload after a change.
+          jobSignal?.throwIfAborted();
+          assertCurrent();
+          headers.set('Authorization', 'Bearer ' + processor.code);
+          response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
+            referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: jobSignal });
+          jobSignal?.throwIfAborted();
+          assertCurrent();
+          requireLocalResources(response);
+          return holdLocalResponse(response, release, jobSignal);
+        } catch (error) {
+          void response?.body?.cancel().catch(() => {});
+          release();
+          throw error;
         }
-        response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
-          cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
       }
+      // Shared-server requests are unchanged and never join the local queue.
+      if (isTauri()) {
+        headers.set('X-OMI-Native-Client', '1');
+        const token = globalThis.localStorage?.getItem('omi_native_session_token');
+        if (token) headers.set('Authorization', 'Bearer ' + token);
+      }
+      const response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
+        cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
       try {
         jobSignal?.throwIfAborted();
         assertCurrent();
@@ -192,7 +214,6 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
         void response.body?.cancel().catch(() => {});
         throw error;
       }
-      if (processor.kind === 'workstation') requireLocalResources(response);
       return response;
     },
   });
