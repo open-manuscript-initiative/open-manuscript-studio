@@ -22,11 +22,22 @@ export class WorkstationCpuPressureError extends Error {
   }
 }
 
+export class WorkstationCleanupUnverifiedError extends Error {
+  constructor() {
+    super('Local cleanup could not be verified. Stop the local processor and verify recovery before restarting. No server fallback.');
+    this.name = 'WorkstationCleanupUnverifiedError';
+  }
+}
+
 // Only interpret the fixed status on a response from the paired local
 // workstation. Do not parse arbitrary diagnostics or change destinations.
 function requireLocalResources(response: Response) {
   if (response.status !== 503) return;
   const status = response.headers.get('X-OMI-Workstation-Status');
+  if (status === 'cleanup-unverified') {
+    void response.body?.cancel().catch(() => {});
+    throw new WorkstationCleanupUnverifiedError();
+  }
   if (status === 'low-memory' || status === 'cpu-pressure') {
     void response.body?.cancel().catch(() => {});
     throw status === 'low-memory' ? new WorkstationLowMemoryError() : new WorkstationCpuPressureError();
@@ -82,6 +93,7 @@ async function reserveWorkstation(code: string, signal: AbortSignal): Promise<st
     method: 'POST', headers: { Authorization: 'Bearer ' + code, Accept: 'application/json' },
     credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
   });
+  requireLocalResources(response);
   const result = await readValidationResponse(response, 1024, signal);
   if (!result || typeof result !== 'object' ||
       (result as { protocol?: unknown }).protocol !== 'omi-workstation-admission/1') {
