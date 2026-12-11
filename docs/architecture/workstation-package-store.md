@@ -155,3 +155,30 @@ untrusted writers. OS locking semantics on physical Windows/macOS/Linux
 and supported local filesystems still require release acceptance; no network
 filesystem or power-loss guarantee is implied. Old unscoped debris remains
 an operator task with all Studio instances and processors stopped.
+
+
+## LCC-08q — Cross-platform store diagnostics and recovery guidance
+
+The existing native capability command now distinguishes a possibly owned
+store lock, an initial-install parent lock, invalid/inaccessible store
+metadata and an empty or selected store. Metadata selection remains a
+lightweight snapshot, not verification of the signed payload. Explicit
+verification of both referenced generations reports a separate integrity
+failure. A marker is never treated as proof that its owner is dead.
+
+Only fixed diagnostic categories cross IPC; no local path, signature,
+private data or arbitrary error text is displayed. The package dialog
+explains the next safe recovery step in English, Hungarian or German
+(with English fallback). Failed explicit inspection discards its previous
+verified status and blocks native signed-package launch and package mutation
+in that dialog until a new successful inspection. An absent destination with
+a parent transaction marker is not reported as an installable empty store.
+Native launch and transactions still perform independent checks; UI snapshots
+are not locks or authorization. No automatic lock removal, state reset,
+rollback, package repair or server fallback is added.
+
+Regression fixtures cover live parent and store locks, corrupt state, payload
+corruption despite valid metadata, preserved counter and fixed-code mapping.
+Actual crash and physical filesystem acceptance remain release gates. An
+administrator must establish quiescence and inspect trusted backups before
+any manual recovery; never restore an older state merely to clear the error.
