@@ -72,3 +72,33 @@ installation/update/rollback and platform-specific containment before
 including them in Studio. The existing operator-managed native adapter
 and release gates are unchanged. No automatic user download, installation,
 remote fallback or production distribution is enabled here.
+
+## LCC-08e — Actual local publication candidates
+
+The four-target runtime workflow now additionally resolves one candidate npm
+lock, installs it unchanged in a fresh copy of the exact staged runtime and
+module, and creates per-target npm SBOM/license evidence from that installed
+tree. Lifecycle scripts are disabled. The candidate lock is not yet a
+reviewed committed lock. The staged executable is not replaced by runner Node.
+
+The repository's locked Playwright launcher selects and downloads full Chromium
+on each CI host. Its launched version and executable SHA-256 are recorded.
+This browser is an external test dependency, not a bundled or independently
+signed Chromium distribution. There is no automatic browser download in Studio.
+
+The isolated candidate runs the real Vivliostyle CLI and JATS DTD/WASM through
+authenticated loopback using only synthetic specimens. The smoke checks PDF
+bytes and renderer version, valid and invalid JATS with exact XML digests,
+unsafe entity rejection and refusal of a non-embedded remote PDF resource.
+Linux also exercises qpdf/Poppler page inspection, physical page extraction and
+semantic PDF import through the same workstation. The other platforms explicitly
+report those three operations as not tested; runner-installed Linux PDF tools
+are not bundled. Receipt hashes bind the bootstrap, candidate lock evidence,
+Chromium executable and the synthetic outputs. No PDF/X or EPUB claim is made.
+
+Only metadata, receipts and license/SBOM review material are retained as CI
+artifacts. The installed npm tree, Node executable, browser and generated
+publications are not published or incorporated into release installers.
+A passed smoke is evidence for one synthetic workload, not permission to
+redistribute the dependencies or a substitute for OS containment, complete
+signed package verification, recovery and platform acceptance.

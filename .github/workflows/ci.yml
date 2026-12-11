@@ -82,7 +82,7 @@ jobs:
         run: node --test tests/workstation-dependency-evidence.test.mjs
 
       - name: Test native workstation runtime staging guards
-        run: python3 -m unittest discover -s tests -p test_workstation_runtime_candidate.py
+        run: python3 -m unittest discover -s tests -p 'test_workstation_*candidate.py'
 
       - name: Validate GitHub Actions workflow YAML
         run: |

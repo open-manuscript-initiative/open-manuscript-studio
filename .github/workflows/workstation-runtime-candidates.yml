@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - 'local-typesetter/node-runtime-pins.json'
+      - 'local-typesetter/workstation.package.json'
+      - 'package-lock.json'
+      - 'scripts/workstation-dependency-evidence.mjs'
+      - 'scripts/workstation-publication-candidate.py'
+      - 'scripts/prepare-workstation-browser.mjs'
+      - 'tests/test_workstation_publication_candidate.py'
       - 'local-typesetter/build.ts'
       - 'server/src/workers/workstationPdf.ts'
       - 'scripts/workstation-runtime-candidate.py'
@@ -36,13 +42,33 @@ jobs:
         with:
           python-version: '3.13'
       - name: Test archive pinning and staging guards
-        run: python -m unittest discover -s tests -p test_workstation_runtime_candidate.py
+        run: python -m unittest discover -s tests -p 'test_workstation_*candidate.py'
       - name: Build the same module used by the Studio asset plugin
         shell: bash
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           mkdir workstation-module
           node --experimental-strip-types --input-type=module -e 'import {writeFileSync} from "node:fs"; import {buildWorkstationModule} from "./local-typesetter/build.ts"; writeFileSync("workstation-module/workstation.mjs", buildWorkstationModule(), {flag:"wx"})'
+      - name: Resolve one npm publication candidate lock without lifecycle scripts
+        shell: bash
+        env:
+          NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org/'
+        run: |
+          set -euo pipefail
+          mkdir workstation-publication-lock
+          git show HEAD:local-typesetter/workstation.package.json > workstation-publication-lock/package.json
+          cd workstation-publication-lock
+          npm install --package-lock-only --ignore-scripts --include=optional --no-audit --no-fund
+          cd ..
+          node scripts/workstation-dependency-evidence.mjs check-lock workstation-publication-lock
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-publication-lock
+          path: |
+            workstation-publication-lock/package.json
+            workstation-publication-lock/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: workstation-bootstrap-module
@@ -51,9 +77,9 @@ jobs:
           retention-days: 7
 
   candidate:
-    name: Stage and smoke unsigned runtime (${{ matrix.target }})
+    name: Stage and exercise local publication candidate (${{ matrix.target }})
     needs: module
-    timeout-minutes: 12
+    timeout-minutes: 25
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -74,6 +100,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
       - uses: actions/download-artifact@v7
         with:
           name: workstation-bootstrap-module
@@ -90,6 +120,52 @@ jobs:
           python scripts/workstation-runtime-candidate.py smoke "$TARGET" workstation-runtime-candidate "$source_sha" runtime-evidence/smoke.json
           cp workstation-runtime-candidate/manifest.json runtime-evidence/manifest.json
           cp workstation-runtime-candidate/LICENSE.node runtime-evidence/LICENSE.node
+      - uses: actions/download-artifact@v7
+        with:
+          name: workstation-publication-lock
+          path: workstation-publication-lock
+      - name: Install exact local candidate dependencies and collect review evidence
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org/'
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          git show HEAD:local-typesetter/workstation.package.json > workstation-expected-recipe.json
+          cmp workstation-expected-recipe.json workstation-publication-lock/package.json
+          node scripts/workstation-dependency-evidence.mjs check-lock workstation-publication-lock
+          python scripts/workstation-publication-candidate.py stage "$TARGET" workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$source_sha"
+          cd workstation-publication-candidate
+          npm ci --ignore-scripts --include=optional --no-audit --no-fund
+          npm sbom --sbom-format=cyclonedx --sbom-type=application > sbom.cdx.json
+          cd ..
+          cmp workstation-publication-lock/package-lock.json workstation-publication-candidate/package-lock.json
+          mkdir runtime-evidence/publication
+          node scripts/workstation-dependency-evidence.mjs prepare workstation-publication-candidate runtime-evidence/publication/dependencies "$source_sha" "$(npm --version)"
+      - name: Install the repository-lock-selected full Chromium
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          if [ "$TARGET" = linux-x64 ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends qpdf poppler-utils
+            npx --no-install playwright install --with-deps chromium
+          else
+            npx --no-install playwright install chromium
+          fi
+          node scripts/prepare-workstation-browser.mjs workstation-browser-identity.json
+      - name: Test real PDF and JATS through the staged local workstation
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          python scripts/workstation-publication-candidate.py smoke "$TARGET" workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json
+          cp workstation-publication-candidate/publication-manifest.json runtime-evidence/publication/manifest.json
       # Until actual license, signature and release approval, never upload the
       # staged executable or install it into the released Tauri bundle.
       - uses: actions/upload-artifact@v7
