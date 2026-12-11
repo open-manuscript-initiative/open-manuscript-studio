@@ -223,6 +223,7 @@ const queueText = {
     title: 'Local processing queue', enabled: 'Allow local waiting queue', paused: 'Paused',
     pause: 'Pause new jobs', resume: 'Resume queue', cancelAll: 'Cancel waiting jobs',
     admission: 'Waiting for workstation permit', cancelAdmission: 'Cancel permit wait', sharedWaiting: 'Workstation waiting requests', sharedReserved: 'Unused admission permit', yes: 'Yes', no: 'No',
+    cancelActive: 'Cancel active operation', cancellationRequested: 'Cancellation requested', draining: 'Cancellation pending: the current stage is draining', cancellationNote: 'Cancellation stops the transfer. Compatible workers stop at the next safe stage boundary; an external tool may still be running.',
     cancel: 'Cancel', high: 'High priority', normal: 'Normal priority', active: 'Active transfer',
     waiting: 'Waiting', none: 'None', intro: 'This tab only. Up to four waiting jobs, 128 MiB total, and 90 seconds of waiting per job. Priority affects only waiting jobs. Compatible processors coordinate tabs with a body-free FIFO reservation. Older processors retain tab-only scheduling. Resource pressure may still reject a request.',
     operations: { render: 'PDF rendering', press: 'Press PDF', proof: 'Press proof', inspect: 'Page inspection', slice: 'PDF extraction', import: 'PDF import', jats: 'JATS validation', epub: 'EPUB validation', other: 'Local operation' },
@@ -231,6 +232,7 @@ const queueText = {
     title: 'Helyi feldolgozási feladatsor', enabled: 'Helyi várakozási sor engedélyezése', paused: 'Szünetel',
     pause: 'Új feladatok szüneteltetése', resume: 'Feladatsor folytatása', cancelAll: 'Várakozók megszakítása',
     admission: 'Várakozás a munkaállomás engedélyére', cancelAdmission: 'Engedélyre várakozás megszakítása', sharedWaiting: 'Várakozók a munkaállomáson', sharedReserved: 'Fel nem használt engedély', yes: 'Igen', no: 'Nem',
+    cancelActive: 'Aktív művelet megszakítása', cancellationRequested: 'Megszakítás kérve', draining: 'Megszakítás folyamatban: az aktuális szakasz befejezésére vár', cancellationNote: 'A megszakítás leállítja az adatátvitelt. A kompatibilis feldolgozó a következő biztonságos szakaszhatáron áll meg; egy külső eszköz még futhat.',
     cancel: 'Mégse', high: 'Magas prioritás', normal: 'Normál prioritás', active: 'Aktív adatátvitel',
     waiting: 'Várakozik', none: 'Nincs', intro: 'Csak ezen a lapon. Legfeljebb négy várakozó feladat, összesen 128 MiB és feladatonként 90 másodperc várakozás. A prioritás csak a várakozókra vonatkozik. Kompatibilis feldolgozóknál a lapok közötti sorrendet adatmentes FIFO-foglalás biztosítja. Régebbi feldolgozóknál csak az adott lap ütemez. Erőforráshiány miatt a kérés továbbra is elutasítható.',
     operations: { render: 'PDF-előállítás', press: 'Nyomdai PDF', proof: 'Nyomdai próba', inspect: 'Oldalvizsgálat', slice: 'PDF-kivágás', import: 'PDF-import', jats: 'JATS-validálás', epub: 'EPUB-validálás', other: 'Helyi művelet' },
@@ -239,6 +241,7 @@ const queueText = {
     title: 'Lokale Verarbeitungswarteschlange', enabled: 'Lokale Warteschlange zulassen', paused: 'Pausiert',
     pause: 'Neue Aufgaben pausieren', resume: 'Warteschlange fortsetzen', cancelAll: 'Wartende Aufgaben abbrechen',
     admission: 'Warten auf Arbeitsplatzfreigabe', cancelAdmission: 'Freigabewartezeit abbrechen', sharedWaiting: 'Wartende Anfragen am Arbeitsplatz', sharedReserved: 'Ungenutzte Freigabe', yes: 'Ja', no: 'Nein',
+    cancelActive: 'Aktiven Vorgang abbrechen', cancellationRequested: 'Abbruch angefordert', draining: 'Abbruch ausstehend: laufende Phase wird beendet', cancellationNote: 'Der Abbruch stoppt die Übertragung. Kompatible Prozessoren stoppen an der nächsten sicheren Phasengrenze; ein externes Werkzeug kann noch laufen.',
     cancel: 'Abbrechen', high: 'Hohe Priorität', normal: 'Normale Priorität', active: 'Aktive Übertragung',
     waiting: 'Wartend', none: 'Keine', intro: 'Nur dieser Tab. Höchstens vier wartende Aufgaben, insgesamt 128 MiB und 90 Sekunden Wartezeit je Aufgabe. Priorität gilt nur für wartende Aufgaben. Kompatible Prozessoren koordinieren Tabs über eine datenfreie FIFO-Reservierung. Ältere Prozessoren planen nur im Tab. Ressourcenmangel kann Anfragen weiterhin ablehnen.',
     operations: { render: 'PDF-Erstellung', press: 'Druck-PDF', proof: 'Druckproof', inspect: 'Seitenprüfung', slice: 'PDF-Extraktion', import: 'PDF-Import', jats: 'JATS-Validierung', epub: 'EPUB-Validierung', other: 'Lokaler Vorgang' },
@@ -254,6 +257,11 @@ export function LocalWorkstationQueueControls() {
     <p>{copy.intro}</p>
     <label><input type="checkbox" checked={queue.enabled} onChange={event => localWorkstationQueue.setEnabled(event.target.checked)} /> {copy.enabled}</label>
     <p role="status">{copy.active}: {queue.active ? copy.operations[queue.active] : copy.none} · {copy.waiting}: {queue.waiting.length}</p>
+    {queue.activeCancellable && <div>
+      <button type="button" onClick={() => localWorkstationQueue.cancelActiveTransfer()}>{copy.cancelActive}</button>
+      <p>{copy.cancellationNote}</p>
+    </div>}
+    {queue.activeCancellationRequested && <p role="status">{copy.cancellationRequested}</p>}
     {queue.enabled && <>
       <button type="button" onClick={() => localWorkstationQueue.setPaused(!queue.paused)}>{queue.paused ? copy.resume : copy.pause}</button>
       {queue.awaitingAdmission && <p role="status">{copy.admission}{' '}
