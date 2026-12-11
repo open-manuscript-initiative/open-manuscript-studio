@@ -26,6 +26,10 @@ test('LCC-06: local raster previews serialize decoding, cancel queued work and p
     canvas.width = 0; canvas.height = 0;
     const metadata = await createAssetMetadata(bytes,{id:'local-image',mediaType:'image/png'});
     const native = window.createImageBitmap;
+    const nativeWorker = window.Worker;
+    // Keep the original LCC-06 concurrency regression on the compatibility
+    // path; LCC-07 tests the actual worker path separately.
+    Object.defineProperty(window, 'Worker', { value: undefined, configurable: true, writable: true });
     let active = 0, peak = 0, calls = 0;
     window.createImageBitmap = (async (source: ImageBitmapSource, options?: ImageBitmapOptions) => {
       active++; calls++; peak = Math.max(peak,active);
@@ -56,7 +60,10 @@ test('LCC-06: local raster previews serialize decoding, cancel queued work and p
       }
       const evidence = await inspectLocalPublicationAsset('doc','local-image',metadata,async () => bytes);
       return {outputs,calls,peak,verified:evidence.status === 'verified'};
-    } finally { window.createImageBitmap = native; }
+    } finally {
+      window.createImageBitmap = native;
+      Object.defineProperty(window, 'Worker', { value: nativeWorker, configurable: true, writable: true });
+    }
   });
   expect(result.calls).toBe(2);
   expect(result.peak).toBe(1);
