@@ -393,9 +393,10 @@ test('LCC-09f: exact local artifact reuse sends no second request and is invalid
   const result=await page.evaluate(async code=>{
     const {connectWorkstation,capturePublicationProcessor,subscribeRenderReuseInvalidation,clearPublicationProcessorSelection}=await import('/src/services/publicationProcessor.ts');
     const {renderPdfArtifact}=await import('/src/services/vivliostylePdfApi.ts');
-    const {LocalPdfRenderReuse}=await import('/src/services/localPdfRenderReuse.ts');
+    const {bindLocalPdfRenderReuseLifecycle,LocalPdfRenderReuse}=await import('/src/services/localPdfRenderReuse.ts');
     const cache=new LocalPdfRenderReuse();
     const unsubscribe=subscribeRenderReuseInvalidation(cache.clear);
+    const stopLifecycle=bindLocalPdfRenderReuseLifecycle(cache);
     const source={};
     const run=async(html:string,enabled=true)=>{
       const processor=await capturePublicationProcessor();
@@ -413,11 +414,17 @@ test('LCC-09f: exact local artifact reuse sends no second request and is invalid
       clearPublicationProcessorSelection();
       await connectWorkstation(code,AbortSignal.timeout(10000));
       const cleared=await run('<p>B</p>');
-      return {hits:[first,repeated,changed,repaired,fresh,cleared].map(item=>item.reused),
+      window.dispatchEvent(new Event('pagehide'));
+      const hidden=await run('<p>B</p>');
+      const hiddenAgain=await run('<p>B</p>');
+      window.dispatchEvent(new Event('pageshow'));
+      const shown=await run('<p>B</p>');
+      const shownAgain=await run('<p>B</p>');
+      return {hits:[first,repeated,changed,repaired,fresh,cleared,hidden,hiddenAgain,shown,shownAgain].map(item=>item.reused),
         identical:first.artifact.blob===repeated.artifact.blob};
-    }finally{unsubscribe();cache.clear();}
+    }finally{unsubscribe();stopLifecycle();}
   },code);
-  expect(result).toEqual({hits:[false,true,false,false,false,false],identical:true});
-  expect(localJobs).toEqual(['<p>A</p>','<p>B</p>','<p>B</p>','<p>B</p>','<p>B</p>']);
+  expect(result).toEqual({hits:[false,true,false,false,false,false,false,false,false,true],identical:true});
+  expect(localJobs).toEqual(['<p>A</p>', ...Array(7).fill('<p>B</p>')]);
   expect(remotePosts()).toBe(0);
 });
