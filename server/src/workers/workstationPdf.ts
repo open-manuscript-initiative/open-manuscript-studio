@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
-import { freemem, availableParallelism } from 'node:os';
+import { availableParallelism, cpus, getPriority, setPriority, constants as osConstants } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -37,17 +38,80 @@ export function workstationMemoryReserve(value: string | undefined): number {
   return Number(value) * MIB;
 }
 
+export function workstationCpuThreshold(profile: ResourceProfile, override: string | undefined): number {
+  if (override === undefined) return profile === 'conservative' ? 75 : profile === 'compact' ? 95 : 90;
+  if (!/^[0-9]{2,3}$/.test(override) || Number(override) < 50 || Number(override) > 100) {
+    throw new Error('Invalid OMI_WORKSTATION_CPU_BUSY_PERCENT (50–100).');
+  }
+  return Number(override);
+}
+
 interface ResourcePolicy {
   profile?: ResourceProfile;
   reserveBytes: number;
   availableBytes(): number;
+  cpuBusyPercent?: number;
+  sampleCpu?: () => Promise<number | null>;
+  priority?: 'lowered' | 'unavailable';
+}
+
+type CpuSample = { total: number; idle: number; count: number };
+function cpuSample(): CpuSample {
+  const values = cpus();
+  let total = 0, idle = 0;
+  for (const { times } of values) {
+    total += times.user + times.nice + times.sys + times.idle + times.irq;
+    idle += times.idle;
+  }
+  return { total, idle, count: values.length };
+}
+
+export function workstationCpuBusy(before: CpuSample, after: CpuSample): number | null {
+  const total = after.total - before.total, idle = after.idle - before.idle;
+  if (before.count <= 0 || before.count !== after.count || !Number.isFinite(total) ||
+      !Number.isFinite(idle) || total <= 0 || idle < 0 || idle > total) return null;
+  return 100 * (total - idle) / total;
+}
+
+async function sampleCpu(): Promise<number | null> {
+  const first = cpuSample();
+  await sleep(250);
+  return workstationCpuBusy(first, cpuSample());
+}
+
+// Two consecutive high samples prevent short spikes from rejecting work.
+// No background monitor; no OS CPU quota, and no new work is queued.
+async function cpuPressure(policy: ResourcePolicy): Promise<boolean> {
+  const threshold = policy.cpuBusyPercent ?? 100;
+  if (!policy.sampleCpu || threshold === 100) return false;
+  try {
+    for (let i = 0; i < 2; i++) {
+      const sample = await policy.sampleCpu();
+      if (sample === null || !Number.isFinite(sample) || sample < threshold || sample > 100) return false;
+    }
+    return true;
+  } catch { return false; } // CPU sampling is advisory; memory remains mandatory.
+}
+
+function lowerOwnPriority(profile: ResourceProfile): 'lowered' | 'unavailable' {
+  try {
+    const target = profile === 'conservative'
+      ? osConstants.priority.PRIORITY_LOW : osConstants.priority.PRIORITY_BELOW_NORMAL;
+    if (getPriority(0) < target) setPriority(0, target);
+    return getPriority(0) >= target ? 'lowered' : 'unavailable';
+  } catch { return 'unavailable'; }
 }
 
 function localResourcePolicy(): ResourcePolicy {
+  const settings = workstationResourceProfile(process.env.OMI_WORKSTATION_RESOURCE_PROFILE,
+    process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB);
   return {
-    ...workstationResourceProfile(process.env.OMI_WORKSTATION_RESOURCE_PROFILE,
-      process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB),
-    availableBytes: () => Math.min(freemem(), process.availableMemory()),
+    ...settings,
+    // Use the OS-aware amount available to this process, including
+    // reclaimable memory where the runtime supports it (not just free pages).
+    availableBytes: () => process.availableMemory(),
+    cpuBusyPercent: workstationCpuThreshold(settings.profile, process.env.OMI_WORKSTATION_CPU_BUSY_PERCENT),
+    sampleCpu,
   };
 }
 
@@ -91,7 +155,16 @@ function resourceSnapshot(policy: ResourcePolicy, busy: boolean, lastAttempt: At
     nodeRssMiB: Math.ceil(process.memoryUsage.rss() / MIB),
     busy,
     lastAttempt,
+    ...(policy.cpuBusyPercent !== undefined ? { cpuBusyPercent: policy.cpuBusyPercent } : {}),
+    ...(policy.priority !== undefined ? { priority: policy.priority } : {}),
   };
+}
+
+function rejectCpuPressure(res: ServerResponse) {
+  res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close',
+    'X-OMI-Workstation-Status': 'cpu-pressure', 'Retry-After': '2' }).end(JSON.stringify({
+    error: { code: 'WORKSTATION_CPU_PRESSURE', message: 'Local CPU is busy. Retry when the computer is less busy. No server fallback.' },
+  }));
 }
 
 function rejectResource(res: ServerResponse) {
@@ -215,6 +288,9 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       busy = true;
       const finish = measureAttempt('dependency-check');
       try {
+        if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
+        if (res.destroyed) return;
+        if (!admits(resources, 0)) { rejectResource(res); return; }
         const report = await discover();
         if (!res.destroyed) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -249,6 +325,9 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (size !== length || res.destroyed) return;
       // Memory may have fallen while receiving the request. Recheck before
       // allocating the contiguous copy and invoking any publication tool.
+      if (!admits(resources, size)) { rejectResource(res); return; }
+      if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
+      if (res.destroyed) return;
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
@@ -291,7 +370,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const entry = resolve('node_modules/@vivliostyle/cli/dist/cli.js');
   if (!process.env.VIVLIOSTYLE_BIN && !process.env.VIVLIOSTYLE_CLI_JS && existsSync(entry)) process.env.VIVLIOSTYLE_CLI_JS = entry;
   const secret = randomBytes(32).toString('hex');
-  createWorkstationProcessor(origin, secret).listen(port, host, () => {
+  const resources = localResourcePolicy();
+  // Only the standalone workstation entry point changes its own priority.
+  // Importing the module into server tests or shared services cannot do so.
+  resources.priority = lowerOwnPriority(resources.profile ?? 'balanced');
+  createWorkstationProcessor(origin, secret, collectWorkstationCapabilities, resources).listen(port, host, () => {
     console.info('Workstation PDF processor for %s\nSession pairing code: %s\nStop with Ctrl+C.', origin, secret);
   });
 }
