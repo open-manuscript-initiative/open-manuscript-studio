@@ -182,3 +182,57 @@ Next: a bounded, negotiated multi-range local extraction contract that
 can reuse a single verified input and physical page count without
 weakening reviewed range confirmation or artifact provenance. Renderer
 profiling remains important because rendering dominates this baseline.
+
+
+## LCC-09d — Bounded multi-range local extraction
+
+The existing paired loopback worker advertises the optional
+`X-OMI-Workstation-Pdf-Batch: 1` capability in its authenticated handshake.
+A captured workstation lease can submit `POST /slice/pdf-batch` with
+the complete immutable reviewed PDF, its SHA-256, confirmed physical
+page count and two to eight ordered, non-overlapping inclusive ranges.
+The endpoint is never called through the shared Studio API. Older
+workstations, shared-server sessions and single-range operations
+retain the original single-range contract. Larger sets are partitioned
+into groups of at most eight before transmission; a failed batch is not
+retried as single requests or sent to another provider.
+
+The local worker verifies the source digest and actual parent page count
+once, writes one source file in the existing owned job workspace, and
+runs qpdf sequentially for each range. Each output must have the exact
+requested physical page count. A cumulative 96 MiB PDF output limit,
+eight-range limit, 180-second aggregate tool-stage deadline and current
+memory reserve check before allocation bound the batch. Existing request,
+subprocess and cleanup policies continue to apply. These are admission
+limits, not an OS memory/disk quota. No persistent PDF cache or new tool
+dependency is introduced.
+
+The successful response media type is
+`application/vnd.omi.issue-pdf-slices`. The binary envelope contains
+eight ASCII magic bytes `OMISLICE`, a big-endian uint32 range count,
+a uint32 parent page count, and 32 raw parent SHA-256 bytes. For each
+ordered range, 44 bytes contain first page, last page and PDF byte
+length (three uint32 values) and the raw SHA-256 of that PDF. The PDFs
+follow contiguously in range order. No partial success or trailing data
+is allowed. The client bounds the response, validates all identities,
+lengths, signatures and digests before returning any artifacts, then
+retains the existing per-article/chapter derivation manifest and
+checks the reviewed source/layout/processor lease again. This is
+integrity evidence, not independent print conformance.
+
+The Linux candidate keeps the original 18-operation baseline and adds
+a separate actual batch extraction of the same rendered PDF and eight
+physical page inspections. It verifies all page/reference markers and
+records the batch result digests and observed resource samples. The
+summary validates batch sizes and savings separately. For eight ranges,
+one request replaces eight full-PDF extraction requests, so source
+body bytes for the extraction phase fall by 87.5%; the actual savings
+in bytes and time are recorded by CI. This does not reduce initial
+render time or the separate original full-issue inspection. Results on
+real publications and physical Windows/macOS/Linux devices remain
+acceptance tasks.
+
+Regression coverage includes real qpdf DOI annotation preservation,
+invalid ranges, incorrect parent identity/page count, insufficient
+output memory, negotiated and legacy OJS review transport, corrupt
+artifact rejection and zero automatic shared-server fallback.
