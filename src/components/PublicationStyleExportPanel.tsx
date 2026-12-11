@@ -41,7 +41,7 @@ import { isNativeStudio } from '../services/nativeManuscriptFile';
 import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import { renderPdfArtifact } from '../services/vivliostylePdfApi';
 import { capturePublicationProcessor, subscribeRenderReuseInvalidation } from '../services/publicationProcessor';
-import { LocalPdfRenderReuse } from '../services/localPdfRenderReuse';
+import { bindLocalPdfRenderReuseLifecycle, LocalPdfRenderReuse } from '../services/localPdfRenderReuse';
 import { useAuthStore } from '../store/authStore';
 import {
   buildStandaloneHtmlExport,
@@ -91,12 +91,11 @@ export function PublicationStyleExportPanel() {
       if (state.session?.userId !== previous.session?.userId ||
           state.session?.createdAt !== previous.session?.createdAt) pdfReuse.clear();
     });
-    window.addEventListener('pagehide', pdfReuse.clear);
+    const stopLifecycle = bindLocalPdfRenderReuseLifecycle(pdfReuse);
     return () => {
       mounted.current = false;
       stopProcessor(); stopDocument(); stopAccount();
-      window.removeEventListener('pagehide', pdfReuse.clear);
-      pdfReuse.clear();
+      stopLifecycle();
     };
   }, [pdfReuse]);
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
