@@ -180,3 +180,15 @@ membership and an impossible reused parent. Linux stat parsing and the
 fixed desktop IPC report shape are also tested. Physical Windows/Linux/macOS
 measurement accuracy and actual Chromium/Java workload benchmarks remain
 release acceptance gates.
+
+
+LCC-08u also handles Darwin's EPERM result when a previously terminated
+process group is signalled again. The native adapter accepts this exceptional
+case only if the owned leader is confirmed exited without reaping and a
+bounded OS group enumeration confirms no live members. Other errors,
+inaccessible members and non-quiescent groups still fail closed, retaining
+the signed-store lease for operator review. It does not kill a process based
+on a caller-supplied PID or assume that a permission error means success.
+The existing actual grandchild/parent-EOF regression exercises the affected
+path. This is group-specific verification, not proof that all descendants
+that left the group are gone.
