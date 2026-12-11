@@ -306,6 +306,9 @@ mod tests {
     #[test]
     fn actual_response_gate_rejects_redirect_partial_encoded_and_oversize() {
         tauri::async_runtime::block_on(async {
+            // reqwest's rustls-no-provider build requires the same explicit
+            // provider initialization as the production HTTPS client.
+            let _ = rustls::crypto::ring::default_provider().install_default();
             let c = Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(5)).build().unwrap();
             for raw in [
