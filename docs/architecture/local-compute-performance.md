@@ -236,3 +236,69 @@ Regression coverage includes real qpdf DOI annotation preservation,
 invalid ranges, incorrect parent identity/page count, insufficient
 output memory, negotiated and legacy OJS review transport, corrupt
 artifact rejection and zero automatic shared-server fallback.
+
+
+## LCC-09e — Renderer phase evidence and bounded input/output copying
+
+The sampled LCC-09c Linux candidate completed successfully in
+[workflow 48895168351](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/48895168351),
+artifact 16581015350, tested source
+`2e144e2b65084a05dad115966a4fc5f08483c7c2`. The exact synthetic
+HTML/job hashes match LCC-09a. One sampled run recorded 4393 ms for
+rendering and 5007 ms for the 18 legacy operations. Rendering ended
+at 98 MiB Node RSS; sampled summed process RSS peaked at 1418940416
+bytes, with 11 observed process identities and an observed CPU delta
+lower bound of 5010 ms. One of 74 process scans was partial. These
+are observed sums, not a deduplicated memory peak or complete lifetime
+accounting. The earlier 4203/4668 ms observation was unsampled;
+different hosted execution conditions and instrumentation mean that
+these results do not establish either a regression or a speedup.
+
+The local direct PDF response now includes `X-OMI-Render-Timing`,
+a fixed numeric `omi-render-phases/1` JSON record, only on success.
+It reports rounded milliseconds for:
+
+- HTML safety/size validation.
+- Pinned CLI version check, including whether the existing version
+  promise was reused.
+- Creation of the stage directory, offline CSP insertion and writing
+  the HTML.
+- The complete CLI build invocation, including its startup, Chromium
+  startup, pagination, output generation and process completion.
+- Reading and validating the PDF output.
+- Stage cleanup.
+
+The total is measured on the monotonic clock. Rounding can make the
+sum differ by a few milliseconds. CLI internals are not separately
+instrumented: the build duration is not pagination-only time. The
+outer HTTP receipt still covers admission, JSON parsing, the outer
+workspace, response delivery and other work outside these phases.
+No paths, source text, raw process logs, background telemetry or
+extra remote request are introduced. The candidate records timing
+from its initial small direct render and from each long-issue render;
+the existing comparison script validates and summarizes phase medians.
+The new header is local-only, and the shared worker's API/socket
+response format remains unchanged.
+
+Large HTML sources are staged in at most 256 Ki UTF-16 code-unit
+chunks, with surrogate-pair boundaries preserved and the identical
+offline CSP insertion. Smaller sources retain the single-write path.
+The renderer output is checked as a regular bounded file, opened
+without following a replaced symlink on Unix, and read into a single
+size-bounded allocation. The direct local worker checks its current
+available-memory reserve before that allocation. It returns a Buffer
+view of the completed PDF instead of copying all output bytes again.
+A rejected allocation yields the existing local low-memory status;
+the workspace is cleaned up and no remote retry occurs. These reduce
+specific avoidable allocations, not the renderer's aggregate process
+tree memory or Chromium layout cost.
+
+Tests cover exact UTF-8 staging including a surrogate pair on a chunk
+boundary, no overwrite, output size and memory rejection, valid real
+renderer phase receipts, reuse of the version promise, failure
+without success timing and validated synthetic benchmark reports.
+Fresh CI and same-configuration performance evidence are required
+before quantifying any speed or memory improvement. Further renderer
+work should follow the phase measurements; do not enable long-lived
+shared Chromium processes or cross-document caches without explicit
+isolation, invalidation and release acceptance.
