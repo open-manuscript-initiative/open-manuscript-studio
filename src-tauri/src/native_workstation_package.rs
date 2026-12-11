@@ -380,6 +380,28 @@ mod tests {
         assert!(!store.join(".transaction.lock").exists());
         assert!(open_active(&store, &[0;32], &module).is_err());
         assert!(open_active(&store, &key, b"different build").is_err());
+        let sig_path = home.parent().unwrap().join("manifest.sig");
+        let signature = fs::read(&sig_path).unwrap();
+        let mut bad = signature.clone();
+        bad[0] ^= 1;
+        fs::write(&sig_path, bad).unwrap();
+        assert!(open_active(&store, &key, &module).is_err());
+        fs::write(&sig_path, signature).unwrap();
+        assert!(open_active(&store, &key, &module).is_ok());
+        // A manifest-listed file is not permitted to be a hard link.
+        let empty = home.join("node_modules/@omi/sample/empty");
+        let outside = dir.path().join("outside-empty");
+        fs::write(&outside, b"").unwrap();
+        fs::remove_file(&empty).unwrap();
+        fs::hard_link(&outside, &empty).unwrap();
+        assert!(open_active(&store, &key, &module).is_err());
+        fs::remove_file(&empty).unwrap();
+        fs::write(&empty, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&empty, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         fs::write(home.join("unexpected.dll"), b"unexpected").unwrap();
         assert!(open_active(&store, &key, &module).is_err());
         fs::remove_file(home.join("unexpected.dll")).unwrap();
