@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 from pathlib import Path
 import tarfile
 import tempfile
@@ -163,6 +164,113 @@ class PublicationCandidateTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "path"):
                 publication.stage_epubcheck(bad, self.root / "unsafe")
         self.assertFalse((self.root / "unsafe").exists())
+
+
+    @staticmethod
+    def long_page_evidence(first, last):
+        pages = []
+        for number in range(first, last + 1):
+            begin = 2 * (number - 1) + min(number - 1, 4) + 1
+            count = 3 if number <= 4 else 2
+            pages.append(f"OMIPAGE{number:03d} " +
+                         " ".join(f"OMINOTE{i:03d}" for i in range(begin, begin + count)))
+        return json.dumps({"pageCount": len(pages), "pages": pages}).encode()
+
+    def test_long_issue_fixture_is_deterministic_and_has_exact_ranges(self):
+        html, ranges = publication.long_issue_fixture()
+        self.assertEqual(publication.long_issue_fixture(), (html, ranges))
+        self.assertEqual(re.findall(rb"OMIPAGE\d{3}", html),
+                         [f"OMIPAGE{i:03d}".encode() for i in range(1, 75)])
+        self.assertEqual(re.findall(rb"OMINOTE\d{3}", html),
+                         [f"OMINOTE{i:03d}".encode() for i in range(1, 153)])
+        self.assertEqual(html.count(b"https://doi.org/"), 8)
+        self.assertEqual([(r["firstPage"], r["lastPage"]) for r in ranges],
+                         [(1, 10), (11, 20), (21, 29), (30, 38), (39, 47),
+                          (48, 56), (57, 65), (66, 74)])
+        self.assertLess(len(html), 1024 * 1024)
+
+    def test_long_issue_page_evidence_rejects_missing_reordered_or_duplicate_markers(self):
+        source = self.long_page_evidence(1, 74)
+        publication.verify_long_issue_pages(source, 1, 74)
+        publication.verify_long_issue_pages(self.long_page_evidence(66, 74), 66, 74)
+        for replacement in [
+            source.replace(b"OMIPAGE001", b"OMIPAGE002"),
+            source.replace(b"OMINOTE152", b"OMINOTE151"),
+            source.replace(b"OMINOTE003", b""),
+        ]:
+            with self.assertRaisesRegex(ValueError, "marker mismatch"):
+                publication.verify_long_issue_pages(replacement, 1, 74)
+        with self.assertRaisesRegex(ValueError, "page count mismatch"):
+            publication.verify_long_issue_pages(self.long_page_evidence(1, 73), 1, 74)
+
+    @staticmethod
+    def benchmark_resources(**overrides):
+        return {"protocol": "omi-workstation-resources/1", "busy": False,
+                "recoveryRequired": False, "reserveMiB": 256, "availableMiB": 4096,
+                "logicalParallelism": 4, "nodeRssMiB": 200, "cpuBusyPercent": 100,
+                "lastAttempt": {"kind": "document", "elapsedMs": 12,
+                                "nodeCpuMs": 5, "nodeRssMiB": 200}, **overrides}
+
+    def test_benchmark_resource_policy_and_attempt_validation(self):
+        def response(value):
+            return 200, {"content-type": "application/json"}, json.dumps(value).encode()
+        with patch.object(publication, "request", return_value=response(self.benchmark_resources())):
+            self.assertEqual(publication.benchmark_resource_snapshot({})["availableMiB"], 4096)
+        for changes in ({"recoveryRequired": True}, {"cpuBusyPercent": 90},
+                        {"availableMiB": -1}, {"nodeRssMiB": True}):
+            with patch.object(publication, "request",
+                              return_value=response(self.benchmark_resources(**changes))):
+                with self.assertRaises(ValueError):
+                    publication.benchmark_resource_snapshot({})
+        with patch.object(publication, "request", return_value=response(self.benchmark_resources(busy=True))):
+            with self.assertRaisesRegex(ValueError, "did not become idle"):
+                publication.benchmark_resource_snapshot({}, idle_timeout=0)
+        pdf = b"%PDF-1.7 synthetic"
+        with patch.object(publication, "benchmark_resource_snapshot",
+                          side_effect=[self.benchmark_resources(), self.benchmark_resources(lastAttempt=None)]):
+            with patch.object(publication, "request", return_value=(200, {"content-type": "application/pdf"}, pdf)):
+                with self.assertRaisesRegex(ValueError, "Missing completed"):
+                    publication.benchmark_operation({}, "/render/pdf", b"{}", "application/json", "application/pdf")
+
+    def test_benchmark_measures_full_issue_and_every_slice_without_retry(self):
+        operations = []
+        def request(path, headers, body=None, media=None, **kwargs):
+            if path == "/resources":
+                return 200, {"content-type": "application/json"}, json.dumps(self.benchmark_resources()).encode()
+            operations.append(path)
+            if path == "/render/pdf":
+                return 200, {"content-type": "application/pdf", "x-omi-pdf-renderer": "vivliostyle-cli",
+                             "x-omi-pdf-renderer-version": "11.0.4"}, b"%PDF-1.7 1-74"
+            if path.startswith("/slice/pdf?"):
+                match = re.fullmatch(r"/slice/pdf\?firstPage=(\d+)&lastPage=(\d+)", path)
+                self.assertIsNotNone(match)
+                self.assertEqual(body, b"%PDF-1.7 1-74")
+                return 200, {"content-type": "application/pdf"}, b"%PDF-1.7 " + "-".join(match.groups()).encode()
+            if path == "/inspect/pdf-pages":
+                first, last = map(int, body.split()[-1].split(b"-"))
+                return 200, {"content-type": "application/json"}, self.long_page_evidence(first, last)
+            self.fail("Unexpected benchmark request")
+        with patch.object(publication, "request", side_effect=request):
+            receipt = publication.benchmark_long_issue({}, runs=2)
+        self.assertEqual(receipt["physicalPages"], 74)
+        self.assertEqual(receipt["articleCount"], 8)
+        self.assertEqual(receipt["syntheticNoteMarkers"], 152)
+        self.assertFalse(receipt["semanticFootnoteLayoutTested"])
+        self.assertFalse(receipt["peakProcessTreeMemoryTested"])
+        self.assertEqual(len(receipt["measurements"]), 2)
+        self.assertEqual(len(operations), 36)
+        for run in receipt["measurements"]:
+            self.assertEqual(len(run["articles"]), 8)
+            self.assertGreater(run["totalRequestBodyBytes"], run["render"]["requestBodyBytes"])
+            self.assertEqual(run["render"]["workerNodeCpuMs"], 5)
+            self.assertEqual(run["render"]["responseSha256"], hashlib.sha256(b"%PDF-1.7 1-74").hexdigest())
+        with self.assertRaisesRegex(ValueError, "run count"):
+            publication.benchmark_long_issue({}, runs=4)
+        with patch.object(publication, "benchmark_resource_snapshot", return_value=self.benchmark_resources()):
+            with patch.object(publication, "request", return_value=(503, {"x-omi-workstation-status": "low-memory"}, b"")) as failed:
+                with self.assertRaisesRegex(ValueError, "low-memory"):
+                    publication.benchmark_long_issue({})
+                self.assertEqual(failed.call_count, 1)
 
 
 if __name__ == "__main__":
