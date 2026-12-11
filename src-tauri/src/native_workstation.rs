@@ -252,7 +252,7 @@ fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
 #[tauri::command]
 pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::AppHandle) -> Result<Capability, String> {
     if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
-    tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(move || {
         let mut slot = RUNNING.lock().map_err(|_| "Workstation state unavailable.")?;
         clean_finished(&mut slot);
         let signed_store_trust_configured = package::build_key().is_ok() && signed_store_allowed() && package::target().is_ok();
