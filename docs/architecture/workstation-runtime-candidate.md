@@ -128,3 +128,11 @@ redistributable builds. Windows/macOS press conversion and automatic press
 proof helpers remain untested by this candidate. No production artifact
 or binary is uploaded, no install/update channel is enabled, and existing
 publication and release gates are unchanged.
+
+The independent partial preflight deliberately uses a separate CPython 3.12
+virtual environment and the same SHA-256-pinned wheel lock as the existing
+press-production gate (pikepdf 10.18.3 and Pillow 12.3.0). Debian's system
+Python/pypdf remains the conversion runtime. Debian Trixie's pikepdf 9.5.2
+lacks the newer check_pdf_syntax API; do not silently substitute an older
+syntax test or mark a preflight error as success. Failed synthetic preflight
+runs disclose only fixed check names and bounded status values.

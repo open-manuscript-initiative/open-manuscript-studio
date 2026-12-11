@@ -348,7 +348,7 @@ def validate_epub(headers, data, valid):
     return digest
 
 
-def press_configuration(icc_path):
+def press_configuration(icc_path, preflight_python):
     # Only the CI-owned optional Linux press drill uses these explicit tools.
     icc = icc_path.resolve(strict=True)
     icc_info = runtime.hash_file(icc, 8 * 1024 * 1024)
@@ -362,19 +362,29 @@ def press_configuration(icc_path):
     require(re.fullmatch(r"10\.(?:0[5-9]|[1-9]\d)\.\d+", gs_version),
             "Ghostscript 10.05+ required for press candidate.")
     versions = subprocess.run([str(python), "-I", "-c",
-        "import sys,json,pypdf,pikepdf; from PIL import Image; print(json.dumps([sys.version.split()[0],pypdf.__version__,pikepdf.__version__,Image.__version__]))"],
+        "import sys,json,pypdf; print(json.dumps([sys.version.split()[0],pypdf.__version__]))"],
         env=env, capture_output=True, timeout=15, check=True)
-    py_version, pypdf, pikepdf, pillow = json.loads(versions.stdout)
+    py_version, pypdf = json.loads(versions.stdout)
+    # The independent preflight uses the same pinned wheels as the existing
+    # press-production gate, not Debian's older pikepdf 9.5 API.
+    # Preserve the venv executable path (resolving it would escape the venv).
+    preflight_python = preflight_python.absolute()
+    independent = subprocess.run([str(preflight_python), "-I", "-c",
+        "import sys,json,pikepdf; from PIL import Image; assert sys.version_info[:2]==(3,12); assert hasattr(pikepdf.Pdf,'check_pdf_syntax'); print(json.dumps([sys.version.split()[0],pikepdf.__version__,Image.__version__]))"],
+        env=env, capture_output=True, timeout=15, check=True)
+    independent_version, pikepdf, pillow = json.loads(independent.stdout)
+    require(pikepdf == "10.18.3" and pillow == "12.3.0", "Independent preflight must use the reviewed wheel lock.")
     return {"PRINT_GHOSTSCRIPT_BIN": str(gs), "PRINT_PYTHON_BIN": str(python),
             "PRINT_ICC_PRINTER_CMYK": str(icc), "PRINT_ICC_PRINTER_CMYK_SHA256": icc_info["sha256"],
             "PRINT_PDFX_VALIDATION_POLICY": "optional"}, {
                 "ghostscriptVersion": gs_version, "ghostscriptExecutableSha256": runtime.hash_file(gs, MAX_TOOL_BINARY)["sha256"],
                 "pythonVersion": py_version, "pythonExecutableSha256": runtime.hash_file(python, MAX_TOOL_BINARY)["sha256"],
-                "pypdfVersion": pypdf, "pikepdfVersion": pikepdf, "pillowVersion": pillow,
+                "pypdfVersion": pypdf, "preflightPythonVersion": independent_version,
+                "pikepdfVersion": pikepdf, "pillowVersion": pillow,
                 "iccSha256": icc_info["sha256"], "bundled": False}
 
 
-def verify_press(headers, tool_info, standard):
+def verify_press(headers, tool_info, standard, preflight_python):
     settings = {"version": 1, "standard": standard, "condition": "printer-cmyk", "intent": "relative",
                 "blackPointCompensation": True, "preserveBlack": True, "overprint": "preserve",
                 "bleedMm": 3, "cropMarks": True, "maxInkPercent": 300,
@@ -405,11 +415,22 @@ def verify_press(headers, tool_info, standard):
         path = Path(directory) / "specimen.pdf"
         path.write_bytes(pdf)
         output = Path(directory) / "partial.json"
-        subprocess.run(["/usr/bin/python3", str(Path(__file__).with_name("partial-pdfx-preflight.py").resolve()),
-                        standard, str(path), str(output)], env=runtime.local_environment(),
-                       timeout=60, check=True)
+        result = subprocess.run([str(preflight_python.absolute()), str(Path(__file__).with_name("partial-pdfx-preflight.py").resolve()),
+                                 standard, str(path), str(output)], env=runtime.local_environment(),
+                                timeout=60, check=False)
         runtime.regular_size(output, MAX_JSON)
         partial = json.loads(output.read_text(encoding="utf-8"))
+        # Bounded status-only diagnostics for these synthetic CI specimens.
+        # Never print PDF bytes, subprocess logs or arbitrary report content.
+        checks = partial.get("checks", {})
+        allowed_checks = ("syntax", "encryption", "identification", "output-intent",
+                          "page-boxes", "font-programs", "attachments", "icc-transform",
+                          "color-spaces", "transparency")
+        if result.returncode:
+            statuses = {key: checks.get(key) if checks.get(key) in
+                        ("passed", "failed", "error", "not-run") else "invalid"
+                        for key in allowed_checks}
+            raise ValueError(f"Independent partial preflight exited {result.returncode}: {statuses}")
         require(partial["protocol"] == "omi-partial-preflight/1" and partial["scope"] == "partial" and
                 partial["standard"] == standard and partial["sha256"] == digest and
                 partial["status"] == "passed" and partial["version"] == tool_info["pikepdfVersion"],
@@ -421,7 +442,7 @@ def verify_press(headers, tool_info, standard):
 
 
 def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, evidence,
-          epub_home=None, press_icc=None):
+          epub_home=None, press_icc=None, preflight_python=None):
     manifest, node = verify_candidate(bootstrap, dependencies, directory, target, source_sha)
     # Bind this test to the exact candidate dependency review, not merely the
     # fact that npm completed. The npm inventory is still unsigned evidence.
@@ -455,7 +476,8 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         env.update(epub_env)
     if press_icc is not None:
         require(target == "linux-x64", "Press drill currently requires the Linux test toolchain.")
-        press_env, press_tools = press_configuration(press_icc)
+        require(preflight_python is not None, "Independent pinned preflight Python is required.")
+        press_env, press_tools = press_configuration(press_icc, preflight_python)
         env.update(press_env)
     child = subprocess.Popen(
         [str(node.resolve()), str((directory / "workstation.mjs").resolve()), runtime.ORIGIN],
@@ -500,7 +522,7 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
                          "pressProofTested": False}
         if press_tools is not None:
             press_receipt.update({"pressProductionTested": True, "pressTools": press_tools,
-                "pressArtifacts": [verify_press(headers, press_tools, standard)
+                "pressArtifacts": [verify_press(headers, press_tools, standard, preflight_python)
                                    for standard in ("pdfx-4", "pdfx-1a")]})
     finally:
         if child.poll() is None:
@@ -543,6 +565,7 @@ def main():
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--epub-home", type=Path)
     parser.add_argument("--press-icc", type=Path)
+    parser.add_argument("--preflight-python", type=Path)
     args = parser.parse_args()
     if args.command == "stage":
         stage(args.bootstrap, args.dependencies, args.directory, args.target, args.source_sha)
@@ -552,7 +575,7 @@ def main():
         require(not args.receipt.exists() and not args.receipt.is_symlink(), "Receipt already exists.")
         receipt = smoke(args.bootstrap, args.dependencies, args.directory, args.target,
                         args.source_sha, args.browser_info, args.evidence,
-                        args.epub_home, args.press_icc)
+                        args.epub_home, args.press_icc, args.preflight_python)
         write_json(args.receipt, receipt)
         print("Synthetic local publication smoke passed; distribution approval remains pending.")
 
