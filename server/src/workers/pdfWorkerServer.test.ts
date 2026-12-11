@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { encodeIssuePdfSlice, decodeIssuePdfSlice, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
+import { encodeIssuePdfSlice, decodeIssuePdfSlice, executeIssuePdfSliceRange, parseIssuePageText, MAX_ISSUE_PDF_PAGES } from '../services/issuePdfSlice.js';
 import { decodePressProofRequest, validateMonitorProofReport, validatePressComparisonReport, executePressProof } from '../services/pressPdf.js';
 import { createPdfWorkerServer } from './pdfWorkerServer.js';
 import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, probePressWorkerCapability, PRESS_WORKER_CAPABILITY, PdfWorkerHttpError, PressStageError } from '../security/pdfWorkerTransport.js';
@@ -106,6 +106,14 @@ test('physical PDF slicing range envelope rejects invalid pages and non-PDF cont
   }
   assert.throws(() => encodeIssuePdfSlice(Buffer.from('not a PDF'), 1, 2));
   assert.throws(() => decodeIssuePdfSlice(Buffer.alloc(8)));
+});
+
+test('direct local slicing refuses invalid ranges before creating a tool workspace', async () => {
+  const pdf = Buffer.from('%PDF-fixture');
+  for (const [first, last] of [[0, 1], [4, 3], [1.5, 3], [1, MAX_ISSUE_PDF_PAGES + 1], [NaN, 1]]) {
+    await assert.rejects(executeIssuePdfSliceRange(pdf, first!, last!), /Invalid PDF page range or input/);
+  }
+  await assert.rejects(executeIssuePdfSliceRange(Buffer.from('not a PDF'), 1, 2), /Invalid PDF page range or input/);
 });
 
 test('PDF slice requests travel through the same isolated Unix socket', async (t) => {
