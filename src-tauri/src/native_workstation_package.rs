@@ -326,7 +326,7 @@ fn transfer_payload(payload: &Path, manifest: &Manifest, runtime: &str, module_d
 /// Cooperates with the offline JS store. The lock is held from before reading
 /// state until the owned Node child has been killed and reaped. A crash leaves
 /// an explicit operator recovery lock rather than permitting an unsafe update.
-pub(super) struct StoreLease { path: PathBuf, file: Option<File> }
+pub(super) struct StoreLease { path: PathBuf, file: Option<File>, remove_on_drop: bool }
 impl StoreLease {
     fn acquire(root: &Path) -> Result<Self, String> {
         directory(root)?;
@@ -339,17 +339,20 @@ impl StoreLease {
             options.mode(0o600);
         }
         let file = options.open(&path).map_err(|_| "Workstation package store is busy or unavailable.")?;
-        let mut lease = Self { path, file: Some(file) };
+        let mut lease = Self { path, file: Some(file), remove_on_drop: true };
         let handle = lease.file.as_mut().ok_or_else(invalid)?;
         handle.write_all(b"omi-native-workstation-running\n").map_err(|_| invalid())?;
         handle.sync_all().map_err(|_| invalid())?;
         Ok(lease)
     }
+    // A failed process shutdown is not evidence that the store is idle.
+    // Close our handle but leave the persistent marker for operator review.
+    pub(super) fn retain_on_disk(mut self) { self.remove_on_drop = false; }
 }
 impl Drop for StoreLease {
     fn drop(&mut self) {
         drop(self.file.take());
-        let _ = fs::remove_file(&self.path);
+        if self.remove_on_drop { let _ = fs::remove_file(&self.path); }
     }
 }
 
@@ -647,21 +650,69 @@ pub(super) fn initialize_store(root: &Path, key: &[u8;32], module: &[u8]) -> Res
     Ok(status(&state))
 }
 
+// Diagnostic categories are fixed, non-sensitive codes. A lock marker is
+// evidence of possible ownership, NOT evidence of a stale or dead process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InspectionFailure { Locked, ParentLocked, Invalid, Integrity }
+impl InspectionFailure {
+    pub(super) fn summary(self) -> &'static str {
+        match self {
+            Self::Locked => "locked",
+            Self::ParentLocked => "parent-locked",
+            Self::Invalid => "invalid",
+            Self::Integrity => "integrity-failed",
+        }
+    }
+    fn code(self) -> String {
+        match self {
+            Self::Locked => "WORKSTATION_STORE_LOCKED",
+            Self::ParentLocked => "WORKSTATION_STORE_PARENT_LOCKED",
+            Self::Invalid => "WORKSTATION_STORE_INVALID",
+            Self::Integrity => "WORKSTATION_STORE_INTEGRITY_FAILED",
+        }.into()
+    }
+}
+
+fn inspect_state(root: &Path, key: &[u8;32], module: &[u8], full: bool)
+    -> Result<Option<State>, InspectionFailure> {
+    use InspectionFailure::*;
+    let (target, module_digest) = binding(module).map_err(|_| Invalid)?;
+    ensure(root.is_absolute()).map_err(|_| Invalid)?;
+    if !path_present(root).map_err(|_| Invalid)? {
+        let parent = root.parent().ok_or(Invalid)?;
+        if path_present(parent).map_err(|_| Invalid)? {
+            directory(parent).map_err(|_| Invalid)?;
+            if path_present(&parent.join(".transaction.lock")).map_err(|_| Invalid)? {
+                return Err(ParentLocked);
+            }
+        }
+        // Check the destination again; an independent initial install may
+        // have completed between the observations. These are snapshots only.
+        if !path_present(root).map_err(|_| Invalid)? { return Ok(None); }
+    }
+    let root = canonical_directory(root).map_err(|_| Invalid)?;
+    let _lease = StoreLease::acquire(&root).map_err(|_| {
+        if path_present(&root.join(".transaction.lock")).unwrap_or(false) { Locked } else { Invalid }
+    })?;
+    let state = read_state(&root, key, &module_digest, target).map_err(|_| Invalid)?;
+    if full {
+        verify_state_generations(&root, &state, key, &module_digest, target).map_err(|_| Integrity)?;
+    }
+    Ok(Some(state))
+}
+
+/// Lightweight metadata snapshot for capability display. No signature or
+/// payload verification claim. Launch/install still reverify independently.
+pub(super) fn inspect_metadata(root: &Path, key: &[u8;32], module: &[u8])
+    -> Result<Option<Selection>, InspectionFailure> {
+    Ok(inspect_state(root, key, module, false)?.as_ref().map(selection))
+}
+
 /// Full verification on explicit inspection. No path, trust key, manifest
 /// contents or local file names cross IPC.
 pub(super) fn inspect_store(root: &Path, key: &[u8;32], module: &[u8]) -> Result<PackageStatus, String> {
-    let (expected_target, module_digest) = binding(module)?;
-    ensure(root.is_absolute())?;
-    match fs::symlink_metadata(root) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(empty_status()),
-        Err(_) => return Err(invalid()),
-        Ok(_) => {}
-    }
-    let root = canonical_directory(root)?;
-    let _lease = StoreLease::acquire(&root)?;
-    let state = read_state(&root, key, &module_digest, expected_target)?;
-    verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
-    Ok(status(&state))
+    Ok(inspect_state(root, key, module, true).map_err(InspectionFailure::code)?
+        .as_ref().map(status).unwrap_or_else(empty_status))
 }
 
 // A synced same-directory temporary file and atomic replacement form the
@@ -983,6 +1034,43 @@ mod tests {
         assert!(!archive_root.exists());
         assert_eq!(install_archive_confirmed(&archive_root, &archive, &key, &module, 0, None, &offer).unwrap().current_sequence, Some(2));
         assert_eq!(open_active(&archive_root, &key, &module).unwrap().sequence, 2);
+    }
+
+    #[test]
+    fn inspection_distinguishes_parent_lock_store_lock_state_and_payload_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, _) = fixture(dir.path(), false);
+        let root = dir.path().join("managed");
+        assert!(inspect_metadata(&root, &key, &module).unwrap().is_none());
+        let parent_lease = StoreLease::acquire(dir.path()).unwrap();
+        assert_eq!(inspect_metadata(&root, &key, &module).unwrap_err(), InspectionFailure::ParentLocked);
+        assert!(matches!(inspect_store(&root, &key, &module), Err(code) if code == "WORKSTATION_STORE_PARENT_LOCKED"));
+        drop(parent_lease);
+        install_package(&root, &dir.path().join("package"), &key, &module, 0, None).unwrap();
+
+        let lease = StoreLease::acquire(&root).unwrap();
+        assert_eq!(inspect_metadata(&root, &key, &module).unwrap_err(), InspectionFailure::Locked);
+        assert!(matches!(inspect_store(&root, &key, &module), Err(code) if code == "WORKSTATION_STORE_LOCKED"));
+        assert!(root.join(".transaction.lock").exists());
+        drop(lease);
+
+        let snapshot = inspect_metadata(&root, &key, &module).unwrap().unwrap();
+        let payload = root.join("packages").join(&snapshot.current.as_ref().unwrap().id)
+            .join("payload/node_modules/@omi/sample/index.mjs");
+        let original = fs::read(&payload).unwrap();
+        fs::write(&payload, b"tampered").unwrap();
+        assert_eq!(inspect_metadata(&root, &key, &module).unwrap().unwrap().current(), Some(1));
+        assert!(matches!(inspect_store(&root, &key, &module), Err(code) if code == "WORKSTATION_STORE_INTEGRITY_FAILED"));
+        fs::write(&payload, original).unwrap();
+
+        let state = root.join("state.json");
+        let original = fs::read(&state).unwrap();
+        fs::write(&state, b"invalid").unwrap();
+        assert_eq!(inspect_metadata(&root, &key, &module).unwrap_err(), InspectionFailure::Invalid);
+        assert!(matches!(inspect_store(&root, &key, &module), Err(code) if code == "WORKSTATION_STORE_INVALID"));
+        assert_eq!(fs::read(&state).unwrap(), b"invalid");
+        fs::write(&state, original).unwrap();
+        assert_eq!(inspect_store(&root, &key, &module).unwrap().high_water, 1);
     }
 
     #[test]

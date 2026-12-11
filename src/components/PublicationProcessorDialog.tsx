@@ -7,10 +7,11 @@ import {
   rollbackWorkstationPackage, checkWorkstationCatalog, installOnlineWorkstationPackage,
   newWorkstationDownloadId, getWorkstationDownloadProgress, cancelWorkstationDownload, type WorkstationDownloadProgress,
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
+  workstationStoreIssue, type WorkstationStoreIssue, inspectNativeProcessResources, type NativeProcessResources,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
-import { workstationOperations, type WorkstationCapabilities } from '../services/workstationCapabilities';
+import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -83,9 +84,42 @@ const packageText = {
     failed: 'Paketvorgang fehlgeschlagen. Prüfe Build, Signatur, Speicher, freien Platz und andere Prozesse. Paketspeicher erneut prüfen.',
   },
 };
+const recoveryText = {
+  en: {
+    locked: 'A process may still own the local package store. Stop all Studio-managed processors and close other Studio instances, then verify again. If the lock remains, ask an administrator to verify that all processors have stopped before recovery. Never remove a lock based on its age.',
+    'parent-locked': 'An initial store transaction may still be in progress. Close other Studio instances and verify again. If the marker remains, administrator review is required; do not initialize or delete the store to bypass it.',
+    invalid: 'The store metadata, binding or directory is invalid or inaccessible. Do not reset the store or its generation counter. Ask an administrator to check the trusted build, key, permissions and verified backup.',
+    'integrity-failed': 'At least one referenced signed package failed full verification. Do not start, install over or roll back the damaged store. Ask an administrator to inspect the approved package and verified backup.',
+    'invalid-or-locked': 'The store could not be verified. Stop other processors and verify again; if the failure persists, ask an administrator to inspect the store. No server fallback was attempted.',
+  },
+  hu: {
+    locked: 'A helyi csomagtárat még használhatja egy folyamat. Állítsd le az összes Studio által indított feldolgozót, zárd be a többi Studio-példányt, majd ellenőrizd újra. Ha a zárolás megmarad, rendszergazda ellenőrizze, hogy minden feldolgozó leállt. Pusztán a kora alapján ne törölj zárolást.',
+    'parent-locked': 'Egy első csomagtár-telepítés még folyamatban lehet. Zárd be a többi Studio-példányt, majd ellenőrizd újra. Ha a zárolás megmarad, rendszergazdai ellenőrzés szükséges; ne hozd létre vagy töröld a tárat a zárolás megkerülésére.',
+    invalid: 'A csomagtár állapota, kötése vagy könyvtára hibás, illetve nem hozzáférhető. Ne állítsd alaphelyzetbe a tárat vagy a generációszámlálót. Rendszergazda ellenőrizze a megbízható kiadást, a kulcsot, a jogosultságokat és az ellenőrzött mentést.',
+    'integrity-failed': 'Legalább az egyik hivatkozott aláírt csomag teljes ellenőrzése sikertelen. Ne indítsd el, ne telepíts rá és ne állítsd vissza a sérült tárat. Rendszergazda ellenőrizze a jóváhagyott csomagot és az ellenőrzött mentést.',
+    'invalid-or-locked': 'A csomagtár ellenőrzése sikertelen. Állítsd le a többi feldolgozót, majd ellenőrizd újra; tartós hiba esetén kérj rendszergazdai ellenőrzést. Nem történt szerveres tartalékfeldolgozás.',
+  },
+  de: {
+    locked: 'Ein Prozess kann den lokalen Paketspeicher noch belegen. Alle Studio-Prozessoren stoppen, andere Studio-Instanzen schließen und erneut prüfen. Bleibt die Sperre bestehen, muss ein Administrator den Stillstand aller Prozessoren prüfen. Sperren nie allein wegen ihres Alters entfernen.',
+    'parent-locked': 'Eine Erstinstallation kann noch laufen. Andere Studio-Instanzen schließen und erneut prüfen. Bleibt die Sperre bestehen, ist eine Administratorprüfung erforderlich; den Speicher nicht zur Umgehung erstellen oder löschen.',
+    invalid: 'Speicherzustand, Bindung oder Verzeichnis sind ungültig oder nicht zugänglich. Speicher und Generationszähler nicht zurücksetzen. Vertrauenswürdigen Build, Schlüssel, Rechte und geprüfte Sicherung administrativ prüfen lassen.',
+    'integrity-failed': 'Mindestens ein referenziertes signiertes Paket hat die vollständige Prüfung nicht bestanden. Den beschädigten Speicher nicht starten, überschreiben oder zurückrollen. Freigegebenes Paket und geprüfte Sicherung administrativ prüfen lassen.',
+    'invalid-or-locked': 'Der Speicher konnte nicht geprüft werden. Andere Prozessoren stoppen und erneut prüfen; bei anhaltendem Fehler administrative Prüfung veranlassen. Kein Server-Fallback.',
+  },
+} satisfies Record<string, Record<WorkstationStoreIssue, string>>;
+
+function capabilityStoreIssue(status: NativeWorkstationCapability['packageStoreStatus']): WorkstationStoreIssue | null {
+  switch (status) {
+    case 'locked': case 'parent-locked': case 'invalid': case 'integrity-failed': case 'invalid-or-locked': return status;
+    default: return null;
+  }
+}
+
 const reportText = {
   en: {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
+    lowMemory: 'Not enough available memory. Close other applications and retry locally. No server fallback.',
+    cpuPressure: 'The local CPU is busy. Retry when the computer is less busy. No server fallback.',
     intro: 'Detected prerequisites only; Chromium, fonts, exact print profiles and actual output are not verified.',
     runtime: 'Node.js runtime', node24: '24.x detected', unsupported: 'Unsupported Node.js major version',
     states: { detected: 'Prerequisites detected', 'missing-or-incompatible': 'Missing or incompatible', 'not-checked': 'Not checked' },
@@ -94,6 +128,8 @@ const reportText = {
   },
   hu: {
     check: 'Helyi függőségek ellenőrzése', failed: 'A helyi függőségjelentés nem érhető el. Ellenőrizd a kódot, a feldolgozó verzióját vagy foglaltságát.',
+    lowMemory: 'Nincs elegendő szabad memória. Zárj be más alkalmazásokat, majd próbáld újra helyben. Nem történt szerveres tartalékfeldolgozás.',
+    cpuPressure: 'A helyi processzor túlterhelt. Próbáld újra kisebb terhelés mellett. Nem történt szerveres tartalékfeldolgozás.',
     intro: 'Az észlelt előfeltételek állapota. A Chromium, a betűkészletek, a pontos nyomdai profilok és a tényleges kimenet nincsenek ellenőrizve.',
     runtime: 'Node.js futtatókörnyezet', node24: '24.x észlelve', unsupported: 'Nem támogatott Node.js főverzió',
     states: { detected: 'Előfeltételek észlelve', 'missing-or-incompatible': 'Hiányzik vagy nem kompatibilis', 'not-checked': 'Nincs ellenőrizve' },
@@ -102,11 +138,83 @@ const reportText = {
   },
   de: {
     check: 'Lokale Abhängigkeiten prüfen', failed: 'Lokaler Abhängigkeitsbericht nicht verfügbar. Prüfe Kopplungscode, Prozessorversion oder Auslastung.',
+    lowMemory: 'Nicht genügend verfügbarer Speicher. Andere Anwendungen schließen und lokal erneut versuchen. Kein Server-Fallback.',
+    cpuPressure: 'Die lokale CPU ist ausgelastet. Bei geringerer Auslastung erneut versuchen. Kein Server-Fallback.',
     intro: 'Nur erkannte Voraussetzungen; Chromium, Schriften, genaue Druckprofile und tatsächliche Ausgaben sind nicht geprüft.',
     runtime: 'Node.js-Laufzeit', node24: '24.x erkannt', unsupported: 'Nicht unterstützte Node.js-Hauptversion',
     states: { detected: 'Voraussetzungen erkannt', 'missing-or-incompatible': 'Fehlt oder inkompatibel', 'not-checked': 'Nicht geprüft' },
     operations: ['PDF-Erstellung (CLI)', 'PDF-Seitenprüfung', 'PDF-Seitenextraktion', 'PDF-Import', 'JATS-Validierungspakete', 'EPUBCheck', 'PDF/X-Produktion', 'Druckproofs'],
     recipe: 'Liste festgelegter npm-Abhängigkeiten',
+  },
+};
+const resourceText = {
+  en: {
+    check: 'Check local resource usage', failed: 'Local resource report unavailable. Check the pairing code or update the local processor.',
+    intro: 'Snapshot only. Node CPU time and resident memory exclude Chromium, Java and other child processes. No background collection or server upload.',
+    profile: 'Admission profile', reserve: 'Memory reserve', available: 'Available memory (admission estimate)',
+    parallelism: 'Available logical parallelism', rss: 'Current Node resident memory', state: 'Processor state',
+    busy: 'Busy', idle: 'Idle', last: 'Last completed attempt (including failed attempts)',
+    document: 'Document operation', 'dependency-check': 'Dependency check', elapsed: 'Elapsed time',
+    cpu: 'Node CPU time', endRss: 'Node resident memory at end', none: 'No completed attempt yet.',
+    profiles: { conservative: 'Conservative', balanced: 'Balanced', compact: 'Compact', custom: 'Custom' },
+    settings: 'The local administrator selects the profile before launch; all profiles permit one processing job at a time.',
+    cpuThreshold: 'CPU admission threshold', disabled: 'Disabled', priority: 'Node scheduling priority', lowered: 'Lower priority verified', unavailable: 'Lower priority could not be verified',
+  },
+  hu: {
+    check: 'Helyi erőforrás-használat ellenőrzése', failed: 'A helyi erőforrásjelentés nem érhető el. Ellenőrizd a párosítási kódot vagy frissítsd a helyi feldolgozót.',
+    intro: 'Pillanatfelvétel. A Node CPU-ideje és rezidens memóriája nem tartalmazza a Chromium, Java és más gyermekfolyamatok terhelését. Nincs háttérbeli adatgyűjtés vagy szerveres feltöltés.',
+    profile: 'Terhelési profil', reserve: 'Memóriatartalék', available: 'Elérhető memória (terhelési becslés)',
+    parallelism: 'Elérhető logikai párhuzamosság', rss: 'A Node aktuális rezidens memóriája', state: 'Feldolgozó állapota',
+    busy: 'Foglalt', idle: 'Szabad', last: 'Utolsó befejezett műveleti kísérlet (a sikerteleneket is beleértve)',
+    document: 'Dokumentumművelet', 'dependency-check': 'Függőségellenőrzés', elapsed: 'Eltelt idő',
+    cpu: 'Node CPU-idő', endRss: 'A Node rezidens memóriája a művelet végén', none: 'Még nincs befejezett kísérlet.',
+    profiles: { conservative: 'Kímélő', balanced: 'Kiegyensúlyozott', compact: 'Kis memóriatartalékú', custom: 'Egyéni' },
+    settings: 'A profilt a helyi rendszergazda indítás előtt állítja be. Minden profil egyszerre egy feldolgozási feladatot enged.',
+    cpuThreshold: 'CPU-terhelési indítási küszöb', disabled: 'Kikapcsolva', priority: 'A Node ütemezési prioritása', lowered: 'Alacsonyabb prioritás ellenőrizve', unavailable: 'Az alacsonyabb prioritás nem igazolható',
+  },
+  de: {
+    check: 'Lokale Ressourcennutzung prüfen', failed: 'Lokaler Ressourcenbericht nicht verfügbar. Kopplungscode prüfen oder lokalen Prozessor aktualisieren.',
+    intro: 'Momentaufnahme. Node-CPU-Zeit und residenter Speicher schließen Chromium, Java und andere Kindprozesse aus. Keine Hintergrundsammlung oder Serverübertragung.',
+    profile: 'Zulassungsprofil', reserve: 'Speicherreserve', available: 'Verfügbarer Speicher (Zulassungsschätzung)',
+    parallelism: 'Verfügbare logische Parallelität', rss: 'Aktueller residenter Node-Speicher', state: 'Prozessorzustand',
+    busy: 'Beschäftigt', idle: 'Bereit', last: 'Letzter abgeschlossener Versuch (auch fehlgeschlagene Versuche)',
+    document: 'Dokumentvorgang', 'dependency-check': 'Abhängigkeitsprüfung', elapsed: 'Verstrichene Zeit',
+    cpu: 'Node-CPU-Zeit', endRss: 'Residenter Node-Speicher am Ende', none: 'Noch kein abgeschlossener Versuch.',
+    profiles: { conservative: 'Konservativ', balanced: 'Ausgewogen', compact: 'Kleine Speicherreserve', custom: 'Benutzerdefiniert' },
+    settings: 'Das Profil wird vor dem Start lokal administriert. Alle Profile erlauben jeweils einen Verarbeitungsvorgang.',
+    cpuThreshold: 'CPU-Zulassungsschwelle', disabled: 'Deaktiviert', priority: 'Node-Ausführungspriorität', lowered: 'Niedrigere Priorität bestätigt', unavailable: 'Niedrigere Priorität nicht bestätigt',
+  },
+};
+const processResourceText = {
+  en: {
+    check: 'Check native process resources', failed: 'Native process accounting is unavailable.',
+    none: 'No Studio-owned native processor is running.', count: 'Measured active processes',
+    windowsCpu: 'Job CPU time since launch (including exited processes)',
+    windowsMemory: 'Peak job memory (not current resident memory)',
+    unixCpu: 'CPU time of sampled live processes since their starts',
+    unixMemory: 'Sum of sampled resident memory (shared pages may be counted repeatedly)',
+    windows: 'Windows Job Object accounting; the measurement covers the native job, not the entire computer.',
+    unix: 'Best-effort Unix process-tree and group snapshot. Exited, inaccessible or reparented processes may be absent. Not a lifetime total.',
+  },
+  hu: {
+    check: 'Natív feldolgozási folyamatok erőforrásainak ellenőrzése', failed: 'A natív folyamatmérés nem érhető el.',
+    none: 'Nem fut a Studio által indított natív feldolgozó.', count: 'Mért aktív folyamatok',
+    windowsCpu: 'A teljes Job Object CPU-ideje indítástól (a befejezett folyamatokkal együtt)',
+    windowsMemory: 'A Job Object csúcsmemóriája (nem az aktuális rezidens memória)',
+    unixCpu: 'A mért élő folyamatok CPU-ideje saját indulásuktól',
+    unixMemory: 'A mért rezidens memória összege (a megosztott lapok többször szerepelhetnek)',
+    windows: 'Windows Job Object mérés: a natív folyamatcsoportra vonatkozik, nem a teljes gépre.',
+    unix: 'Közelítő Unix folyamatfa- és folyamatcsoport-pillanatfelvétel. A befejezett, nem hozzáférhető vagy más szülőhöz került folyamatok kimaradhatnak. Nem teljes élettartam-összeg.',
+  },
+  de: {
+    check: 'Native Prozessressourcen prüfen', failed: 'Native Prozessmessung nicht verfügbar.',
+    none: 'Kein von Studio gestarteter nativer Prozessor läuft.', count: 'Gemessene aktive Prozesse',
+    windowsCpu: 'Job-CPU-Zeit seit Start (einschließlich beendeter Prozesse)',
+    windowsMemory: 'Spitzenspeicher des Jobs (nicht aktueller residenter Speicher)',
+    unixCpu: 'CPU-Zeit der gemessenen lebenden Prozesse seit ihrem Start',
+    unixMemory: 'Summe des gemessenen residenten Speichers (gemeinsame Seiten ggf. mehrfach)',
+    windows: 'Windows Job Object: Messung des nativen Jobs, nicht des gesamten Computers.',
+    unix: 'Näherungsweise Unix-Prozessbaum- und Gruppenmomentaufnahme. Beendete, unzugängliche oder umgehängte Prozesse können fehlen. Keine Lebenszeitsumme.',
   },
 };
 function useLabels() {
@@ -130,13 +238,22 @@ function ProcessorChoice() {
   const packageLabels = packageText[language as keyof typeof packageText] ?? packageText.en;
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
+  const resourceLabels = resourceText[language as keyof typeof resourceText] ?? resourceText.en;
+  const [resources, setResources] = useState<WorkstationResourceReport | null>(null);
+  const [resourceError, setResourceError] = useState(false);
+  const processResourceLabels = processResourceText[language as keyof typeof processResourceText] ?? processResourceText.en;
+  const [processResources, setProcessResources] = useState<NativeProcessResources | null | undefined>(undefined);
+  const [processResourceError, setProcessResourceError] = useState(false);
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
-  const [reportError, setReportError] = useState(false);
+  const [reportError, setReportError] = useState<boolean | 'low-memory' | 'cpu-pressure'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
   const [packageBusy, setPackageBusy] = useState(false);
   const [packageError, setPackageError] = useState(false);
+  const [inspectionIssue, setInspectionIssue] = useState<WorkstationStoreIssue | null>(null);
+  const recoveryLabels = recoveryText[language as keyof typeof recoveryText] ?? recoveryText.en;
+  const storeIssue = inspectionIssue ?? capabilityStoreIssue(capability?.packageStoreStatus);
   const [onlineOffer, setOnlineOffer] = useState<WorkstationPackageOffer | null>(null);
   const [catalogChecked, setCatalogChecked] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
@@ -195,6 +312,7 @@ function ProcessorChoice() {
   }
 
   async function startNative() {
+    if (capability?.signedStore && !capability.running && storeIssue) return;
     const request = new AbortController();
     controller.current = request;
     setBusy(true); setNativeError(false); setError(false);
@@ -213,8 +331,8 @@ function ProcessorChoice() {
   }
   async function stopNative() {
     setBusy(true); setNativeError(false);
-    setReport(null); setReportError(false);
-    try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setOnlineOffer(null); setCatalogChecked(false); }
+    setReport(null); setReportError(false); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false);
+    try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setInspectionIssue(null); setOnlineOffer(null); setCatalogChecked(false); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
   }
@@ -224,10 +342,12 @@ function ProcessorChoice() {
     const capturedOffer = onlineOffer;
     const online = action === 'catalog' || action === 'online';
     if (online && !capability.onlinePackageAvailable) return;
+    if (action !== 'inspect' && storeIssue) return;
+    if (action === 'inspect') { setPackageStatus(null); setInspectionIssue(null); }
     setPackageBusy(true); setBusy(true); setPackageError(false); setOnlineBusy(online);
     setOnlineStopped(false); setDownloadProgress(null); setCancelPending(false);
     setOnlineOffer(null); setCatalogChecked(false);
-    setReport(null); setReportError(false);
+    setReport(null); setReportError(false); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false);
     try {
       if (action === 'catalog' && captured) {
         setOnlineOffer(await checkWorkstationCatalog(captured));
@@ -250,25 +370,50 @@ function ProcessorChoice() {
       // A dismissed native dialog returns null, not a successful transaction.
       if (result !== null) {
         setPackageStatus(result);
+        setInspectionIssue(null);
         if (action !== 'inspect') { clearPublicationProcessorSelection(); setCode(''); }
       }
-    } catch {
-      setPackageStatus(null); setPackageError(true);
+    } catch (failure) {
+      setPackageStatus(null);
+      if (action === 'inspect') setInspectionIssue(workstationStoreIssue(failure));
+      else setPackageError(true);
     } finally {
       setCapability(await inspectNativeWorkstation());
       onlineOperation.current = null; setOnlineOperationId(null); setDownloadProgress(null); setCancelPending(false);
       setBusy(false); setPackageBusy(false); setOnlineBusy(false);
     }
   }
+  async function checkResources() {
+    const request = new AbortController();
+    controller.current = request;
+    setBusy(true); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false);
+    try {
+      const result = await inspectWorkstationResources(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(10000)]));
+      if (!request.signal.aborted) setResources(result);
+    } catch {
+      if (!request.signal.aborted) setResourceError(true);
+    } finally { if (!request.signal.aborted) setBusy(false); }
+  }
+  async function checkNativeResources() {
+    const request = new AbortController();
+    controller.current = request;
+    setBusy(true); setProcessResources(undefined); setProcessResourceError(false);
+    try {
+      const result = await inspectNativeProcessResources();
+      if (!request.signal.aborted) setProcessResources(result);
+    } catch {
+      if (!request.signal.aborted) setProcessResourceError(true);
+    } finally { if (!request.signal.aborted) setBusy(false); }
+  }
   async function checkDependencies() {
     const request = new AbortController();
     controller.current = request;
     setBusy(true); setReport(null); setReportError(false);
     try {
-      const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(30000)]));
+      const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(90000)]));
       if (!request.signal.aborted) setReport(result);
-    } catch {
-      if (!request.signal.aborted) setReportError(true);
+    } catch (failure) {
+      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : failure instanceof WorkstationCpuPressureError ? 'cpu-pressure' : true);
     } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function connect() {
@@ -283,12 +428,12 @@ function ProcessorChoice() {
       <h2 id="publication-processor-title">{labels[0]}</h2><p>{labels[1]}</p>
       <p><a download="workstation.mjs" href={base + 'workstation.mjs'}>workstation.mjs</a> · <a target="_blank" rel="noreferrer" href={base + 'workstation.md'}>README</a> · <a download="package.json" href={base + 'workstation.package.json'}>{reportLabels.recipe}</a></p>
       <p><code>node workstation.mjs {window.location.origin}</code></p>
-      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); }} /></label>
+      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false); }} /></label>
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
-    {reportError && <p role="alert">{reportLabels.failed}</p>}
+    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportLabels.failed}</p>}
     {report && <section aria-label={reportLabels.check} aria-live="polite">
       <p>{reportLabels.intro}</p>
       <dl>
@@ -298,6 +443,42 @@ function ProcessorChoice() {
         </div>)}
       </dl>
     </section>}
+    <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkResources(); }}>{resourceLabels.check}</button>
+    {resourceError && <p role="alert">{resourceLabels.failed}</p>}
+    {resources && <section aria-label={resourceLabels.check} aria-live="polite">
+      <p>{resourceLabels.intro}</p>
+      <dl>
+        <dt>{resourceLabels.profile}</dt><dd>{resourceLabels.profiles[resources.profile]}</dd>
+        <dt>{resourceLabels.reserve}</dt><dd>{resources.reserveMiB.toLocaleString(locale)} MiB</dd>
+        <dt>{resourceLabels.available}</dt><dd>{resources.availableMiB.toLocaleString(locale)} MiB</dd>
+        <dt>{resourceLabels.parallelism}</dt><dd>{resources.logicalParallelism.toLocaleString(locale)}</dd>
+        {resources.cpuBusyPercent !== undefined && <><dt>{resourceLabels.cpuThreshold}</dt><dd>{resources.cpuBusyPercent === 100 ? resourceLabels.disabled : resources.cpuBusyPercent.toLocaleString(locale) + ' %'}</dd></>}
+        {resources.priority !== undefined && <><dt>{resourceLabels.priority}</dt><dd>{resourceLabels[resources.priority]}</dd></>}
+        <dt>{resourceLabels.rss}</dt><dd>{resources.nodeRssMiB.toLocaleString(locale)} MiB</dd>
+        <dt>{resourceLabels.state}</dt><dd>{resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
+      </dl>
+      <p>{resourceLabels.settings}</p>
+      <h3>{resourceLabels.last}</h3>
+      {resources.lastAttempt ? <dl>
+        <dt>{resourceLabels.state}</dt><dd>{resourceLabels[resources.lastAttempt.kind]}</dd>
+        <dt>{resourceLabels.elapsed}</dt><dd>{resources.lastAttempt.elapsedMs.toLocaleString(locale)} ms</dd>
+        <dt>{resourceLabels.cpu}</dt><dd>{resources.lastAttempt.nodeCpuMs.toLocaleString(locale)} ms</dd>
+        <dt>{resourceLabels.endRss}</dt><dd>{resources.lastAttempt.nodeRssMiB.toLocaleString(locale)} MiB</dd>
+      </dl> : <p>{resourceLabels.none}</p>}
+    </section>}
+    {platform === 'desktop' && <>
+      <button type="button" disabled={busy} onClick={() => { void checkNativeResources(); }}>{processResourceLabels.check}</button>
+      {processResourceError && <p role="alert">{processResourceLabels.failed}</p>}
+      {processResources === null && <p role="status">{processResourceLabels.none}</p>}
+      {processResources && <section aria-label={processResourceLabels.check} aria-live="polite">
+        <p>{processResources.scope === 'windows-job-lifetime' ? processResourceLabels.windows : processResourceLabels.unix}</p>
+        <dl>
+          <dt>{processResourceLabels.count}</dt><dd>{processResources.activeProcesses.toLocaleString(locale)}</dd>
+          <dt>{processResources.scope === 'windows-job-lifetime' ? processResourceLabels.windowsCpu : processResourceLabels.unixCpu}</dt><dd>{processResources.cpuMs.toLocaleString(locale)} ms</dd>
+          <dt>{processResources.scope === 'windows-job-lifetime' ? processResourceLabels.windowsMemory : processResourceLabels.unixMemory}</dt><dd>{processResources.memoryMiB.toLocaleString(locale)} MiB</dd>
+        </dl>
+      </section>}
+    </>}
     {platform === 'desktop' && <section aria-label={nativeLabels[1]}>
       {capability?.signedStore ? <>
         <p>{signedLabels[0]}</p>
@@ -314,11 +495,11 @@ function ProcessorChoice() {
         <h3>{packageLabels.title}</h3>
         <p>{capability.externalStore ? packageLabels.external : packageLabels.managed}</p>
         <p>{packageLabels.notice}</p>
-        {!packageStatus && capability.packageStoreStatus === 'invalid-or-locked' && <p role="alert">{packageLabels.blocked}</p>}
+        {storeIssue && <p role="alert">{recoveryLabels[storeIssue]}</p>}
         {!packageStatus && capability.selectedPackageSequence != null && <p>{packageLabels.selected}: {capability.selectedPackageSequence}</p>}
         {!packageStatus && capability.previousPackageSequence != null && <p>{packageLabels.prior}: {capability.previousPackageSequence}</p>}
         <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('inspect'); }}>{packageLabels.inspect}</button>
-        {packageStatus && <div aria-live="polite">
+        {packageStatus && !storeIssue && <div aria-live="polite">
           {packageStatus.initialized ? <dl>
             <dt>{packageLabels.current}</dt><dd>{packageStatus.currentSequence ?? packageLabels.none}</dd>
             <dt>{packageLabels.previous}</dt><dd>{packageStatus.previousSequence ?? packageLabels.none}</dd>
@@ -352,7 +533,7 @@ function ProcessorChoice() {
         {onlineStopped && <p role="status">{packageLabels.stopped}</p>}
         {packageError && <p role="alert">{packageLabels.failed}</p>}
       </section>}
-      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && packageStatus != null && packageStatus.currentSequence == null)} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
+      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && (storeIssue != null || (packageStatus != null && packageStatus.currentSequence == null)))} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
       {capability?.running && <button type="button" disabled={busy} onClick={() => { void stopNative(); }}>{nativeLabels[2]}</button>}
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}
     </section>}

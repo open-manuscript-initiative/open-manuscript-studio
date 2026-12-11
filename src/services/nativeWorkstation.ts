@@ -13,9 +13,54 @@ export interface NativeWorkstationCapability {
   packageManagerAvailable?: boolean;
   onlinePackageAvailable?: boolean;
   externalStore?: boolean;
-  packageStoreStatus?: 'empty' | 'selected' | 'running' | 'busy' | 'invalid-or-locked' | 'unavailable';
+  packageStoreStatus?: 'empty' | 'selected' | 'running' | 'busy' | 'unavailable' | WorkstationStoreIssue;
   selectedPackageSequence?: number | null;
   previousPackageSequence?: number | null;
+}
+
+export type WorkstationStoreIssue = 'locked' | 'parent-locked' | 'invalid' | 'integrity-failed' | 'invalid-or-locked';
+
+/** Only fixed native diagnostic codes are exposed; never render raw paths/errors. */
+export function workstationStoreIssue(error: unknown): WorkstationStoreIssue {
+  switch (error) {
+    case 'WORKSTATION_STORE_LOCKED': return 'locked';
+    case 'WORKSTATION_STORE_PARENT_LOCKED': return 'parent-locked';
+    case 'WORKSTATION_STORE_INVALID': return 'invalid';
+    case 'WORKSTATION_STORE_INTEGRITY_FAILED': return 'integrity-failed';
+    default: return 'invalid-or-locked';
+  }
+}
+
+export interface NativeProcessResources {
+  protocol: 'omi-workstation-process-resources/1';
+  scope: 'windows-job-lifetime' | 'unix-tree-snapshot';
+  activeProcesses: number;
+  cpuMs: number;
+  memoryMiB: number;
+}
+
+export function parseNativeProcessResources(value: unknown): NativeProcessResources {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Invalid native process resource report.');
+  }
+  const v = value as Record<string, unknown>;
+  const bounded = (n: unknown, min: number, max: number): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max;
+  if (v.protocol !== 'omi-workstation-process-resources/1' ||
+      (v.scope !== 'windows-job-lifetime' && v.scope !== 'unix-tree-snapshot') ||
+      !bounded(v.activeProcesses, 1, 2 ** 32 - 1) ||
+      !bounded(v.cpuMs, 0, Number.MAX_SAFE_INTEGER) || !bounded(v.memoryMiB, 0, 2 ** 31)) {
+    throw new Error('Invalid native process resource report.');
+  }
+  return { protocol: v.protocol, scope: v.scope, activeProcesses: v.activeProcesses,
+    cpuMs: v.cpuMs, memoryMiB: v.memoryMiB };
+}
+
+/** Explicit desktop-only aggregate; no arbitrary process identifiers in IPC. */
+export async function inspectNativeProcessResources(): Promise<NativeProcessResources | null> {
+  if (getStudioPlatform() !== 'desktop') throw new Error('Native workstation unavailable.');
+  const result = await invoke<unknown>('native_workstation_process_resources');
+  return result === null ? null : parseNativeProcessResources(result);
 }
 
 export interface NativeWorkstationLaunch {

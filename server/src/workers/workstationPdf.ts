@@ -1,5 +1,9 @@
 import { existsSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
+import { availableParallelism, cpus, getPriority, setPriority, constants as osConstants } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { performance } from 'node:perf_hooks';
+import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +11,181 @@ import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../serv
 import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
+
+const MIB = 1024 * 1024;
+const DEFAULT_RESERVE_MIB = 256;
+const PROFILE_RESERVE = { conservative: 512, balanced: DEFAULT_RESERVE_MIB, compact: 128 } as const;
+type ResourceProfile = keyof typeof PROFILE_RESERVE | 'custom';
+
+export function workstationResourceProfile(profile: string | undefined, override: string | undefined):
+    { profile: ResourceProfile; reserveBytes: number } {
+  const name = profile ?? 'balanced';
+  if (name !== 'conservative' && name !== 'balanced' && name !== 'compact') {
+    throw new Error('Invalid OMI_WORKSTATION_RESOURCE_PROFILE.');
+  }
+  return override === undefined
+    ? { profile: name, reserveBytes: PROFILE_RESERVE[name] * MIB }
+    : { profile: 'custom', reserveBytes: workstationMemoryReserve(override) };
+}
+const RESPONSE_DEADLINE_MS = 120_000;
+
+/** Local operator policy, not a document-controlled setting or a hard RSS cap. */
+export function workstationMemoryReserve(value: string | undefined): number {
+  if (value === undefined) return DEFAULT_RESERVE_MIB * MIB;
+  if (!/^[0-9]{1,5}$/.test(value) || Number(value) < 128 || Number(value) > 16384) {
+    throw new Error('Invalid OMI_WORKSTATION_MIN_AVAILABLE_MIB (128–16384).');
+  }
+  return Number(value) * MIB;
+}
+
+export function workstationCpuThreshold(profile: ResourceProfile, override: string | undefined): number {
+  if (override === undefined) return profile === 'conservative' ? 75 : profile === 'compact' ? 95 : 90;
+  if (!/^[0-9]{2,3}$/.test(override) || Number(override) < 50 || Number(override) > 100) {
+    throw new Error('Invalid OMI_WORKSTATION_CPU_BUSY_PERCENT (50–100).');
+  }
+  return Number(override);
+}
+
+interface ResourcePolicy {
+  profile?: ResourceProfile;
+  reserveBytes: number;
+  availableBytes(): number;
+  cpuBusyPercent?: number;
+  sampleCpu?: () => Promise<number | null>;
+  priority?: 'lowered' | 'unavailable';
+}
+
+type CpuSample = { total: number; idle: number; count: number };
+function cpuSample(): CpuSample {
+  const values = cpus();
+  let total = 0, idle = 0;
+  for (const { times } of values) {
+    total += times.user + times.nice + times.sys + times.idle + times.irq;
+    idle += times.idle;
+  }
+  return { total, idle, count: values.length };
+}
+
+export function workstationCpuBusy(before: CpuSample, after: CpuSample): number | null {
+  const total = after.total - before.total, idle = after.idle - before.idle;
+  if (before.count <= 0 || before.count !== after.count || !Number.isFinite(total) ||
+      !Number.isFinite(idle) || total <= 0 || idle < 0 || idle > total) return null;
+  return 100 * (total - idle) / total;
+}
+
+async function sampleCpu(): Promise<number | null> {
+  const first = cpuSample();
+  await sleep(250);
+  return workstationCpuBusy(first, cpuSample());
+}
+
+// Two consecutive high samples prevent short spikes from rejecting work.
+// No background monitor; no OS CPU quota, and no new work is queued.
+async function cpuPressure(policy: ResourcePolicy): Promise<boolean> {
+  const threshold = policy.cpuBusyPercent ?? 100;
+  if (!policy.sampleCpu || threshold === 100) return false;
+  try {
+    for (let i = 0; i < 2; i++) {
+      const sample = await policy.sampleCpu();
+      if (sample === null || !Number.isFinite(sample) || sample < threshold || sample > 100) return false;
+    }
+    return true;
+  } catch { return false; } // CPU sampling is advisory; memory remains mandatory.
+}
+
+function lowerOwnPriority(profile: ResourceProfile): 'lowered' | 'unavailable' {
+  try {
+    const target = profile === 'conservative'
+      ? osConstants.priority.PRIORITY_LOW : osConstants.priority.PRIORITY_BELOW_NORMAL;
+    if (getPriority(0) < target) setPriority(0, target);
+    return getPriority(0) >= target ? 'lowered' : 'unavailable';
+  } catch { return 'unavailable'; }
+}
+
+function localResourcePolicy(): ResourcePolicy {
+  const settings = workstationResourceProfile(process.env.OMI_WORKSTATION_RESOURCE_PROFILE,
+    process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB);
+  return {
+    ...settings,
+    // Use the OS-aware amount available to this process, including
+    // reclaimable memory where the runtime supports it (not just free pages).
+    availableBytes: () => process.availableMemory(),
+    cpuBusyPercent: workstationCpuThreshold(settings.profile, process.env.OMI_WORKSTATION_CPU_BUSY_PERCENT),
+    sampleCpu,
+  };
+}
+
+function admits(policy: ResourcePolicy, additionalBytes: number): boolean {
+  try {
+    const available = policy.availableBytes();
+    return Number.isSafeInteger(available) && available >= policy.reserveBytes + additionalBytes;
+  } catch { return false; }
+}
+
+type AttemptKind = 'document' | 'dependency-check';
+interface AttemptMeasurement {
+  kind: AttemptKind;
+  elapsedMs: number;
+  nodeCpuMs: number;
+  nodeRssMiB: number;
+}
+
+// Only one completed attempt in volatile memory. CPU/RSS belong to this
+// Node process, never its Chromium/Java/native tool descendants.
+function measureAttempt(kind: AttemptKind): () => AttemptMeasurement {
+  const start = performance.now();
+  const cpu = process.cpuUsage();
+  return () => {
+    const delta = process.cpuUsage(cpu);
+    return { kind, elapsedMs: Math.max(0, Math.round(performance.now() - start)),
+      nodeCpuMs: Math.max(0, Math.round((delta.user + delta.system) / 1000)),
+      nodeRssMiB: Math.ceil(process.memoryUsage.rss() / MIB) };
+  };
+}
+
+function resourceSnapshot(policy: ResourcePolicy, busy: boolean, lastAttempt: AttemptMeasurement | null) {
+  const available = policy.availableBytes();
+  if (!Number.isSafeInteger(available) || available < 0) throw new Error('Resource snapshot unavailable.');
+  return {
+    protocol: 'omi-workstation-resources/1',
+    profile: policy.profile ?? 'custom',
+    reserveMiB: policy.reserveBytes / MIB,
+    availableMiB: Math.floor(available / MIB),
+    logicalParallelism: availableParallelism(),
+    nodeRssMiB: Math.ceil(process.memoryUsage.rss() / MIB),
+    busy,
+    lastAttempt,
+    ...(policy.cpuBusyPercent !== undefined ? { cpuBusyPercent: policy.cpuBusyPercent } : {}),
+    ...(policy.priority !== undefined ? { priority: policy.priority } : {}),
+  };
+}
+
+function rejectCpuPressure(res: ServerResponse) {
+  res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close',
+    'X-OMI-Workstation-Status': 'cpu-pressure', 'Retry-After': '2' }).end(JSON.stringify({
+    error: { code: 'WORKSTATION_CPU_PRESSURE', message: 'Local CPU is busy. Retry when the computer is less busy. No server fallback.' },
+  }));
+}
+
+function rejectResource(res: ServerResponse) {
+  res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close', 'X-OMI-Workstation-Status': 'low-memory' }).end(JSON.stringify({
+    error: { code: 'WORKSTATION_LOW_MEMORY', message: 'Not enough available memory for this local operation. Close other applications or retry with a smaller document. No server fallback.' },
+  }));
+}
+
+// Retain the single-job slot through response delivery rather than releasing
+// it as soon as end() queues a potentially large output buffer. A stalled or
+// disconnected reader must not hold that slot indefinitely.
+async function sendResult(res: ServerResponse, body: Uint8Array | string): Promise<void> {
+  if (res.destroyed) return;
+  const delivery = finished(res, { cleanup: true }).catch(() => {});
+  const timer = setTimeout(() => res.destroy(), RESPONSE_DEADLINE_MS);
+  timer.unref();
+  try {
+    res.end(body);
+    await delivery;
+  } finally { clearTimeout(timer); }
+}
 
 const port = 43871;
 const host = '127.0.0.1';
@@ -60,9 +239,11 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
 
 // This is an opt-in, single-user workstation application. The systemd worker
 // remains a separate service with a Unix socket and never listens on TCP.
-export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities) {
+export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities,
+  resources: ResourcePolicy = localResourcePolicy()) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
+  let lastAttempt: AttemptMeasurement | null = null;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.headers.host !== host + ':' + port || req.headers.origin !== origin) {
@@ -70,7 +251,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Workstation-Status');
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -84,18 +265,40 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     if (req.method === 'GET' && req.url === '/capability') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('omi-workstation-pdf/1'); return;
     }
+    // An explicit authenticated, content-free snapshot works even while a
+    // job is busy or memory admission is blocked. No timer or telemetry sink.
+    if (req.method === 'GET' && req.url === '/resources') {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
+        res.writeHead(400, { Connection: 'close' }).end(); return;
+      }
+      try {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(resourceSnapshot(resources, busy, lastAttempt)));
+      } catch {
+        if (!res.headersSent) res.writeHead(503).end();
+        else res.destroy();
+      }
+      return;
+    }
     if (req.method === 'GET' && req.url === '/capabilities') {
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
         res.writeHead(400).end(); return;
       }
-      if (busy) { res.writeHead(429).end(); return; }
+      if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
+      if (!admits(resources, 0)) { rejectResource(res); return; }
       busy = true;
+      const finish = measureAttempt('dependency-check');
       try {
+        if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
+        if (res.destroyed) return;
+        if (!admits(resources, 0)) { rejectResource(res); return; }
         const report = await discover();
-        if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(report));
+        if (!res.destroyed) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          await sendResult(res, JSON.stringify(report));
+        }
       } catch {
-        if (!res.destroyed) res.writeHead(503).end();
-      } finally { busy = false; }
+        if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
+      } finally { lastAttempt = finish(); busy = false; }
       return;
     }
     const [path = '', search = ''] = (req.url ?? '').split('?');
@@ -103,10 +306,14 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     const config = routes.get(path);
     if (req.method !== 'POST' || !config) { res.writeHead(404).end(); return; }
     if (req.headers['content-type']?.split(';')[0] !== config[1]) { res.writeHead(415).end(); return; }
-    if (busy) { res.writeHead(429).end(); return; }
+    if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
     const length = Number(req.headers['content-length']);
-    if (!Number.isSafeInteger(length) || length < 1 || length > config[0]) { res.writeHead(413).end(); return; }
+    if (!Number.isSafeInteger(length) || length < 1 || length > config[0]) { res.writeHead(413, { Connection: 'close' }).end(); return; }
+    // Budget the incoming buffers plus their concatenated copy, on top of
+    // the local reserve. This is admission only, not a renderer memory bound.
+    if (!admits(resources, length * 2)) { rejectResource(res); return; }
     busy = true;
+    const finish = measureAttempt('document');
     try {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -116,15 +323,24 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         chunks.push(chunk);
       }
       if (size !== length || res.destroyed) return;
-      const result = await processJob(path, query, Buffer.concat(chunks, size));
+      // Memory may have fallen while receiving the request. Recheck before
+      // allocating the contiguous copy and invoking any publication tool.
+      if (!admits(resources, size)) { rejectResource(res); return; }
+      if (await cpuPressure(resources)) { if (!res.destroyed) rejectCpuPressure(res); return; }
+      if (res.destroyed) return;
+      if (!admits(resources, size)) { rejectResource(res); return; }
+      const input = Buffer.concat(chunks, size);
+      chunks.length = 0;
+      const result = await processJob(path, query, input);
       if (res.destroyed) return;
       if (result.renderer) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
       }
-      res.writeHead(200, { 'Content-Type': result.type }).end(result.body);
+      res.writeHead(200, { 'Content-Type': result.type });
+      await sendResult(res, result.body);
     } catch (error) {
-      if (!res.destroyed) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
           message: path === '/validate/jats'
             ? 'Local JATS validation unavailable. Install the pinned libxml2-wasm and @jats4r/dtds packages.'
@@ -134,9 +350,11 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
             ? 'Local PDF import failed. Check qpdf, Poppler, PDF permissions and text availability. OCR is not supported.'
             : 'Local PDF processing failed. Check the workstation tools and settings.' },
       }));
-    } finally { busy = false; }
+    } finally { lastAttempt = finish(); busy = false; }
   });
   server.requestTimeout = 120_000; // Receiving the body only. Renderers enforce their own job deadlines.
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
   return server;
 }
 
@@ -152,7 +370,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const entry = resolve('node_modules/@vivliostyle/cli/dist/cli.js');
   if (!process.env.VIVLIOSTYLE_BIN && !process.env.VIVLIOSTYLE_CLI_JS && existsSync(entry)) process.env.VIVLIOSTYLE_CLI_JS = entry;
   const secret = randomBytes(32).toString('hex');
-  createWorkstationProcessor(origin, secret).listen(port, host, () => {
+  const resources = localResourcePolicy();
+  // Only the standalone workstation entry point changes its own priority.
+  // Importing the module into server tests or shared services cannot do so.
+  resources.priority = lowerOwnPriority(resources.profile ?? 'balanced');
+  createWorkstationProcessor(origin, secret, collectWorkstationCapabilities, resources).listen(port, host, () => {
     console.info('Workstation PDF processor for %s\nSession pairing code: %s\nStop with Ctrl+C.', origin, secret);
   });
 }

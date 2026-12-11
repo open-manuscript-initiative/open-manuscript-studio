@@ -169,3 +169,101 @@ and rollback verification, and the existing signed application release gate.
 This increment does not publish or sign an additional dependency binary.
 
 The separate [LCC-08c dependency review workflow](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/architecture/workstation-dependency-evidence.md) generates unsigned, platform-specific npm lock/SBOM/license evidence for operator review. It does not publish or install a runtime.
+
+
+## Local resource admission (LCC-08r)
+
+The local processor admits one job at a time, including the authenticated
+capability probe and bounded response delivery. Dependency checks are serial.
+Before accepting a document body it checks Node's OS-aware available memory
+estimate against a reserve plus twice the body length. The estimate can include
+reclaimable memory where the runtime supports it. Before allocating the contiguous copy it checks again against
+the reserve plus the body length. Existing operation-specific input limits
+and subprocess deadlines still apply. Response delivery has a 120-second
+limit; that limit is not a rendering deadline. Pairing itself remains
+available under memory pressure.
+
+The default reserve is 256 MiB. A local operator can set
+`OMI_WORKSTATION_MIN_AVAILABLE_MIB` to an integer from 128 to 16384 before
+launching the processor (or Studio's native desktop process). A malformed
+value prevents startup. Manuscripts, remote servers and WebView IPC cannot
+set this policy. Low memory returns HTTP 503 with the fixed
+`WORKSTATION_LOW_MEMORY` code; no raw hardware statistics or automatic
+server fallback. Close other applications or retry with a smaller document.
+
+This is best-effort admission, not a hard aggregate memory limit, CPU quota,
+disk-space reservation or guarantee that Chromium or other tools will finish.
+Free memory can change and external tools can allocate more than the input
+size. Physical performance and containment tests remain necessary.
+
+
+## Local resource report and profiles (LCC-08s)
+
+In PDF processing settings, explicitly request **Check local resource usage**
+using the current pairing or the entered session code. The authenticated
+loopback GET /resources returns only fixed numeric fields, the current
+admission profile and busy state. It is available even while another job is
+running or memory admission is blocked; it never starts a publication job.
+The report is a snapshot, not an automatically refreshed monitor. The only
+attempt history retained is the last ended admitted document operation or
+dependency check (including failed attempts), in process memory until the
+next attempt or process exit. No file names, paths, document identifiers,
+raw error messages, persistent logs or remote telemetry are included.
+
+Available memory is the same conservative estimate used for admission;
+logical parallelism is Node's availableParallelism(), not host CPU usage.
+Elapsed time covers the admitted attempt including response delivery; CPU
+time is the Node process user + system delta, and resident memory is a
+point-in-time Node RSS measurement (not peak job memory). These measurements
+exclude external tools such as Chromium and Java, and are not an aggregate
+process-tree resource measurement or a performance benchmark.
+
+Before starting the workstation or Studio, the local administrator may set
+`OMI_WORKSTATION_RESOURCE_PROFILE` to `conservative` (512 MiB reserve),
+`balanced` (256 MiB, default) or `compact` (128 MiB). The explicit bounded
+`OMI_WORKSTATION_MIN_AVAILABLE_MIB` setting overrides the profile's reserve
+and is reported as `custom`. Restart is required to change these settings.
+All profiles retain the same one-job limit and existing document/output/time
+bounds; compact reduces the admission reserve, not actual memory use.
+Invalid values fail startup. No WebView or remote server can set the policy.
+The resource report does not authorize shared processing. No automatic
+server fallback is added.
+
+
+## Adaptive local scheduling (LCC-08u)
+
+Before starting an admitted document operation or dependency check, the
+workstation samples aggregate OS CPU idle/total counters over 250 ms.
+Two consecutive samples at or above the local threshold reject the new
+operation with HTTP 503 and the fixed `WORKSTATION_CPU_PRESSURE` status.
+A short spike alone does not reject the operation. Memory is rechecked
+after sampling before allocating the contiguous body or starting tools.
+One request retains the existing admission slot while sampling; no
+background job, indefinite queue or automatic retry is created.
+Pairing and explicit resource reporting remain available during pressure.
+
+The default CPU admission thresholds are 75% (conservative), 90%
+(balanced or custom memory reserve) and 95% (compact).
+`OMI_WORKSTATION_CPU_BUSY_PERCENT` overrides the threshold with a local
+integer from 50 through 100. Exactly 100 disables only CPU admission;
+memory checks and all existing hard request limits remain active.
+Restart the local processor to change settings. If OS CPU counters are
+unavailable or inconsistent, CPU sampling is advisory and does not
+block processing; mandatory memory admission still applies.
+
+The standalone workstation entry point also attempts to lower its own
+OS scheduling priority to below-normal (low for conservative), never
+raising an already lower priority. The authenticated resource snapshot
+reports the configured CPU threshold and whether the Node priority
+change was verified. The shared server and importing tests are not
+reprioritized. This is not a CPU quota or a guarantee about external tool
+priorities or editor latency. Already running jobs are not interrupted
+because CPU pressure rises, and no server processing is authorized.
+Actual responsiveness, macOS reclaimable memory behavior, and inherited
+tool scheduling require platform validation.
+
+The functional candidate smoke explicitly disables CPU admission to avoid
+unrelated hosted-runner contention. Deterministic policy tests cover
+sustained and transient CPU pressure, memory rechecks and explicit local
+recovery. Artifact tests still require memory admission and distinguish
+resource rejection from source validation.

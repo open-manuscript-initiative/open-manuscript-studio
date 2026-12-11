@@ -61,10 +61,13 @@ const state = (ok: boolean): DependencyStatus => ok ? 'detected' : 'missing-or-i
  * No environment values, paths or arbitrary subprocess output leave the agent.
  */
 export async function collectWorkstationCapabilities(probes: WorkstationProbes = defaultProbes): Promise<WorkstationCapabilities> {
-  const [qpdf, poppler, renderer, jats, epub] = await Promise.all([
-    detected(probes.qpdf), detected(probes.poppler), detected(probes.renderer),
-    detected(probes.jats), detected(probes.epub),
-  ]);
+  // This is a user workstation, not a build server. Avoid starting
+  // several external runtime probes at once.
+  const qpdf = await detected(probes.qpdf);
+  const poppler = await detected(probes.poppler);
+  const renderer = await detected(probes.renderer);
+  const jats = await detected(probes.jats);
+  const epub = await detected(probes.epub);
   const platform = process.platform;
   return {
     protocol: 'omi-workstation-capabilities/1',

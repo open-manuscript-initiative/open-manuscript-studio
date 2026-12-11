@@ -47,25 +47,365 @@ pub struct Launch {
     started: bool,
 }
 
+// A snapshot is scoped to the process group/job Studio owns. Never return
+// identifiers, command lines or paths, and never accept a caller PID.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessResources {
+    protocol: &'static str,
+    scope: &'static str,
+    active_processes: u32,
+    cpu_ms: u64,
+    #[serde(rename = "memoryMiB")]
+    memory_mib: u64,
+}
+
+fn mib_ceil(bytes: u64) -> u64 { bytes.div_ceil(1024 * 1024) }
+
+#[cfg(unix)]
+fn group_snapshot(processes: u32, ticks: u128, divisor: u128, bytes: u64)
+    -> io::Result<ProcessResources> {
+    if processes == 0 || divisor == 0 {
+        return Err(io::Error::other("Process group accounting unavailable"));
+    }
+    let cpu_ms = u64::try_from(ticks / divisor)
+        .map_err(|_| io::Error::other("Process group accounting overflow"))?;
+    Ok(ProcessResources { protocol: "omi-workstation-process-resources/1",
+        scope: "unix-tree-snapshot", active_processes: processes, cpu_ms,
+        memory_mib: mib_ceil(bytes) })
+}
+
+// Live ancestry plus inherited process group: PDF tool subprocesses may
+// create their own sessions. Include those still descended from our leader.
+// Orphans reparented outside this tree and exited processes are not counted.
+#[cfg(unix)]
+struct ProcessSample { pid: u32, parent: u32, group: u32, start: u128, ticks: u128, bytes: u64 }
+
+#[cfg(unix)]
+fn aggregate_samples(samples: Vec<ProcessSample>, leader: u32, numerator: u128, divisor: u128)
+    -> io::Result<ProcessResources> {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    let by_pid: BTreeMap<u32, ProcessSample> = samples.into_iter().map(|s| (s.pid, s)).collect();
+    let root = by_pid.get(&leader).ok_or_else(|| io::Error::other("Workstation leader not measurable"))?;
+    if root.group != leader { return Err(io::Error::other("Workstation group changed")); }
+    let mut children = BTreeMap::<u32, Vec<u32>>::new();
+    let mut queue = VecDeque::new();
+    for sample in by_pid.values() {
+        // A parent cannot have started after its child. This rejects a
+        // common PID reuse race in non-atomic process table snapshots.
+        if sample.start >= root.start && sample.group == leader { queue.push_back(sample.pid); }
+        if by_pid.get(&sample.parent).is_some_and(|parent| parent.start <= sample.start) {
+            children.entry(sample.parent).or_default().push(sample.pid);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut ticks = 0u128;
+    let mut bytes = 0u64;
+    while let Some(pid) = queue.pop_front() {
+        if !seen.insert(pid) { continue; }
+        let sample = &by_pid[&pid];
+        ticks = ticks.checked_add(sample.ticks).ok_or_else(|| io::Error::other("CPU overflow"))?;
+        bytes = bytes.checked_add(sample.bytes).ok_or_else(|| io::Error::other("RSS overflow"))?;
+        if let Some(descendants) = children.get(&pid) { queue.extend(descendants.iter().copied()); }
+    }
+    group_snapshot(seen.len() as u32, ticks.checked_mul(numerator)
+        .ok_or_else(|| io::Error::other("CPU overflow"))?, divisor, bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_stat(data: &str, pid: u32, page_bytes: u64) -> Option<ProcessSample> {
+    // comm can contain spaces and closing parentheses. Everything after
+    // the final ')' is the numbered stat field sequence starting at field 3.
+    let (_, fields) = data.rsplit_once(')')?;
+    let fields: Vec<&str> = fields.split_whitespace().take(22).collect();
+    if fields.len() != 22 || matches!(fields[0], "Z" | "X" | "x") { return None; }
+    Some(ProcessSample {
+        pid, parent: fields[1].parse().ok()?, group: fields[2].parse().ok()?,
+        start: fields[19].parse().ok()?,
+        ticks: u128::from(fields[11].parse::<u64>().ok()?) + u128::from(fields[12].parse::<u64>().ok()?),
+        bytes: (fields[21].parse::<i64>().ok()?.max(0) as u64).checked_mul(page_bytes)?,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let page_bytes = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if ticks_per_sec <= 0 || page_bytes <= 0 { return Err(io::Error::other("Invalid OS accounting units")); }
+    let mut samples = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    // Bound enumeration and each stat record. Processes may vanish during
+    // this best-effort snapshot; no attempt to infer exited descendants.
+    for (index, entry) in fs::read_dir("/proc")?.enumerate() {
+        if index >= 65536 || std::time::Instant::now() >= deadline {
+            return Err(io::Error::other("Process table scan limit"));
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else { continue; };
+        let Ok(file) = File::open(entry.path().join("stat")) else { continue; };
+        let mut data = Vec::new();
+        if file.take(8193).read_to_end(&mut data).is_err() || data.len() > 8192 { continue; }
+        if let Some(sample) = linux_stat(&String::from_utf8_lossy(&data), pid, page_bytes as u64) {
+            samples.push(sample);
+        }
+    }
+    aggregate_samples(samples, group, 1000, ticks_per_sec as u128)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // Mach timebase is needed for libproc CPU accounting units.
+fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
+    // Fixed capacity, no arbitrary command invocation. Full buffers are
+    // rejected rather than silently presenting a truncated table.
+    let mut pids = vec![0 as libc::pid_t; 16384];
+    let capacity = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), capacity) };
+    if count <= 0 || count as usize >= pids.len() { return Err(io::Error::other("Process table unavailable")); }
+    let mut timebase: libc::mach_timebase_info = unsafe { std::mem::zeroed() };
+    if unsafe { libc::mach_timebase_info(&mut timebase) } != 0 || timebase.denom == 0 || timebase.numer == 0 {
+        return Err(io::Error::other("Mach accounting units unavailable"));
+    }
+    let mut samples = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    for &pid in &pids[..count as usize] {
+        if std::time::Instant::now() >= deadline { return Err(io::Error::other("Process table scan limit")); }
+        if pid <= 0 { continue; }
+        let mut info: libc::proc_taskallinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&info) as libc::c_int;
+        let result = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKALLINFO, 0,
+            (&mut info as *mut libc::proc_taskallinfo).cast(), size) };
+        if result != size || info.pbsd.pbi_pid != pid as u32 || info.ptinfo.pti_threadnum <= 0 { continue; }
+        samples.push(ProcessSample {
+            pid: pid as u32, parent: info.pbsd.pbi_ppid, group: info.pbsd.pbi_pgid,
+            start: u128::from(info.pbsd.pbi_start_tvsec) * 1_000_000 + u128::from(info.pbsd.pbi_start_tvusec),
+            ticks: u128::from(info.ptinfo.pti_total_user) + u128::from(info.ptinfo.pti_total_system),
+            bytes: info.ptinfo.pti_resident_size,
+        });
+    }
+    aggregate_samples(samples, group, u128::from(timebase.numer),
+        u128::from(timebase.denom) * 1_000_000)
+}
+
+// Darwin may return EPERM when signalling a group containing only exited
+// members. Do not equate that error with successful termination: confirm
+// group membership via the OS while the owned leader remains unreaped.
+#[cfg(target_os = "macos")]
+fn macos_group_quiescent(group: libc::pid_t) -> bool {
+    let mut pids = vec![0 as libc::pid_t; 16384];
+    let capacity = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // libproc returns zero both for an empty list and on error.
+    unsafe { *libc::__error() = 0; }
+    let count = unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), capacity) };
+    if count < 0 || count as usize >= pids.len() || (count == 0 && unsafe { *libc::__error() } != 0) {
+        return false;
+    }
+    for &pid in &pids[..count as usize] {
+        // Caller already confirmed the owned leader exited using waitid.
+        if pid == group { continue; }
+        if pid <= 0 { return false; }
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&info) as libc::c_int;
+        let result = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+        if result == size && info.pbi_pid == pid as u32 && info.pbi_pgid == group as u32 {
+            if info.pbi_status != libc::SZOMB as u32 { return false; }
+        } else {
+            // A vanished or reparented member is no longer in this group.
+            let actual = unsafe { libc::getpgid(pid) };
+            if actual == group || (actual < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 struct Config {
     node: PathBuf,
     home: PathBuf,
     sha256: String,
 }
 
-struct OwnedChild(Child);
+// The job handle is private and non-inheritable. Its last close terminates
+// the associated process tree, even if the native Studio process dies.
+#[cfg(target_os = "windows")]
+struct WindowsJob(std::os::windows::io::OwnedHandle);
+#[cfg(target_os = "windows")]
+impl WindowsJob {
+    fn new() -> io::Result<Self> {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: null security attributes create a non-inheritable handle;
+        // null name creates an anonymous job.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() { return Err(io::Error::last_os_error()); }
+        let job = Self(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw as _) });
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let result = unsafe { SetInformationJobObject(job.raw(), JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32) };
+        if result == 0 { return Err(io::Error::last_os_error()); }
+        Ok(job)
+    }
+
+    fn raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        use std::os::windows::io::AsRawHandle;
+        self.0.as_raw_handle() as _
+    }
+
+    fn assign(&self, child: &Child) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        if unsafe { AssignProcessToJobObject(self.raw(), child.as_raw_handle() as _) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn resources(&self) -> io::Result<ProcessResources> {
+        use windows_sys::Win32::System::JobObjects::*;
+        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { QueryInformationJobObject(self.raw(), JobObjectBasicAccountingInformation,
+            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of_val(&accounting) as u32, std::ptr::null_mut()) } == 0 ||
+            unsafe { QueryInformationJobObject(self.raw(), JobObjectExtendedLimitInformation,
+            (&mut limits as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32, std::ptr::null_mut()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // 100-ns units include terminated job members. PeakJobMemoryUsed
+        // is the kernel's job memory metric, not current aggregate RSS.
+        let user = u64::try_from(accounting.TotalUserTime).map_err(|_| io::Error::other("Invalid job CPU time"))?;
+        let kernel = u64::try_from(accounting.TotalKernelTime).map_err(|_| io::Error::other("Invalid job CPU time"))?;
+        let cpu_ms = user.checked_add(kernel).ok_or_else(|| io::Error::other("Job CPU overflow"))? / 10_000;
+        Ok(ProcessResources { protocol: "omi-workstation-process-resources/1",
+            scope: "windows-job-lifetime", active_processes: accounting.ActiveProcesses,
+            cpu_ms, memory_mib: mib_ceil(limits.PeakJobMemoryUsed as u64) })
+    }
+
+    fn active(&self) -> io::Result<u32> {
+        use windows_sys::Win32::System::JobObjects::*;
+        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { QueryInformationJobObject(self.raw(), JobObjectBasicAccountingInformation,
+            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of_val(&accounting) as u32, std::ptr::null_mut()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(accounting.ActiveProcesses)
+    }
+
+    fn terminate_and_wait(&self) -> io::Result<()> {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        if self.active()? == 0 { return Ok(()); }
+        if unsafe { TerminateJobObject(self.raw(), 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while self.active()? != 0 {
+            if std::time::Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Workstation job still active"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+}
+
+struct OwnedChild {
+    child: Child,
+    #[cfg(target_os = "windows")]
+    job: Option<WindowsJob>,
+    #[cfg(unix)]
+    parent_pipe: Option<std::process::ChildStdin>,
+    store_lease: Option<StoreLease>,
+    stopped: bool,
+}
+impl OwnedChild {
+    #[cfg(unix)]
+    fn exited(&mut self) -> io::Result<bool> {
+        // Keep the leader waitable until group termination. Reaping it
+        // earlier could allow its numeric process-group ID to be recycled.
+        loop {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: owned child PID, valid output, no reaping.
+            let rc = unsafe { libc::waitid(libc::P_PID, self.child.id() as libc::id_t,
+                &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+            if rc == 0 { return Ok(unsafe { info.si_pid() } != 0); }
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted { return Err(err); }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn exited(&mut self) -> io::Result<bool> { self.child.try_wait().map(|s| s.is_some()) }
+
+    fn resources(&mut self) -> io::Result<ProcessResources> {
+        if self.stopped || self.exited()? {
+            return Err(io::Error::other("Workstation not running"));
+        }
+        #[cfg(unix)]
+        {
+            // The unreaped owned leader anchors its process-group identity.
+            // Check before and after the best-effort scan.
+            let result = unix_group_resources(self.child.id())?;
+            if self.exited()? { return Err(io::Error::other("Workstation exited during measurement")); }
+            Ok(result)
+        }
+        #[cfg(target_os = "windows")]
+        self.job.as_ref().ok_or_else(|| io::Error::other("Workstation job unavailable"))?.resources()
+    }
+
+    fn stop(&mut self) -> io::Result<()> {
+        if self.stopped { return Ok(()); }
+        #[cfg(unix)]
+        {
+            // Validate that the leader is still ours even if it has exited.
+            // Never signal a recycled group after ECHILD or a failed wait.
+            self.exited()?;
+            let pgid = self.child.id() as libc::pid_t;
+            // SAFETY: this child was spawned in its own process group.
+            let rc = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            if rc != 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::ESRCH) {
+                    #[cfg(target_os = "macos")]
+                    let confirmed_quiescent = err.raw_os_error() == Some(libc::EPERM) &&
+                        self.exited()? && macos_group_quiescent(pgid);
+                    #[cfg(not(target_os = "macos"))]
+                    let confirmed_quiescent = false;
+                    if !confirmed_quiescent { return Err(err); }
+                }
+                // No live group (or no such group): still reap the leader.
+            }
+            drop(self.parent_pipe.take());
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(job) = &self.job {
+            job.terminate_and_wait()?;
+        } else if !self.exited()? {
+            // Assignment failed before the startup gate could be released.
+            self.child.kill()?;
+        }
+        self.child.wait()?;
+        self.stopped = true;
+        Ok(())
+    }
+}
 impl Drop for OwnedChild {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if self.stop().is_err() {
+            if let Some(lease) = self.store_lease.take() { lease.retain_on_disk(); }
+        }
+        // On successful stop, the lease drops only after the leader is reaped.
     }
 }
 
 struct Running {
-    // Field drop order is significant: reap the child before releasing the
-    // cooperative store lease. An interrupted app leaves the lock in place.
+    // OwnedChild retains the store lease through process cleanup.
     child: OwnedChild,
-    _store_lease: Option<StoreLease>,
     package_sequence: Option<u64>,
     origin: String,
     code: String,
@@ -198,10 +538,55 @@ fn read_ready_code(reader: &mut impl BufRead) -> Option<String> {
     }
 }
 
-fn launch_process(mut command: Command) -> Result<(OwnedChild, String), String> {
-    let mut child = OwnedChild(command.stdin(Stdio::null()).stdout(Stdio::piped())
-        .stderr(Stdio::null()).spawn().map_err(|_| "Cannot start configured workstation runtime.")?);
-    let stdout = child.0.stdout.take().ok_or("Workstation readiness channel unavailable.")?;
+// Fixed Node preload, not a document- or WebView-controlled script. The
+// native parent owns the sole write end of stdin; EOF on unexpected parent
+// death requests immediate termination of the inherited Unix process group.
+#[cfg(unix)]
+fn parent_watchdog(command: &mut Command) {
+    command.arg("--import").arg("data:text/javascript,process.stdin.on('end'%2C()%3D%3Eprocess.kill(-process.pid%2C'SIGKILL'))%3Bprocess.stdin.on('error'%2C()%3D%3Eprocess.kill(-process.pid%2C'SIGKILL'))%3Bprocess.stdin.resume()%3B");
+}
+
+// Rust Command does not expose a stable Windows suspended-spawn/resume
+// pair. Gate the pinned Node entry point with a fixed preload instead.
+// Node starts, but no workstation module or tool runs until assignment.
+// EOF before the single release byte (including a parent crash) exits.
+// NODE_OPTIONS is overwritten, then removed by the preload so descendants
+// do not inherit this one-time startup gate.
+#[cfg(target_os = "windows")]
+fn windows_startup_gate(command: &mut Command) {
+    command.env("NODE_OPTIONS", "--import=data:text/javascript,delete%20process.env.NODE_OPTIONS%3Blet%20ok%3Dfalse%3Bfor%20await(const%20chunk%20of%20process.stdin)%7Bif(ok%7C%7Cchunk.length!%3D%3D1%7C%7Cchunk%5B0%5D!%3D%3D1)process.exit(125)%3Bok%3Dtrue%3B%7Dif(!ok)process.exit(125)%3B");
+}
+
+fn launch_process(mut command: Command, store_lease: Option<StoreLease>) -> Result<(OwnedChild, String), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0).stdin(Stdio::piped());
+    }
+    #[cfg(target_os = "windows")]
+    let job = {
+        windows_startup_gate(&mut command);
+        command.stdin(Stdio::piped());
+        WindowsJob::new().map_err(|_| "Cannot create protected workstation process job.")?
+    };
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_| "Cannot start configured workstation runtime.")?;
+    #[cfg(unix)]
+    let parent_pipe = child.stdin.take();
+    #[cfg(target_os = "windows")]
+    let mut gate = child.stdin.take();
+    let mut child = OwnedChild { child, #[cfg(unix)] parent_pipe,
+        #[cfg(target_os = "windows")] job: None, store_lease, stopped: false };
+    #[cfg(target_os = "windows")]
+    {
+        use std::io::Write;
+        job.assign(&child.child).map_err(|_| "Cannot assign workstation to protected process job.")?;
+        child.job = Some(job);
+        let mut pipe = gate.take().ok_or("Workstation startup gate unavailable.")?;
+        pipe.write_all(&[1]).map_err(|_| "Cannot release workstation startup gate.")?;
+        drop(pipe);
+    }
+    let stdout = child.child.stdout.take().ok_or("Workstation readiness channel unavailable.")?;
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new().name("omi-workstation-output".into()).spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -215,13 +600,15 @@ fn launch_process(mut command: Command) -> Result<(OwnedChild, String), String> 
 }
 
 fn clean_finished(slot: &mut Option<Running>) {
-    if slot.as_mut().is_some_and(|running| !matches!(running.child.0.try_wait(), Ok(None))) {
+    if slot.as_mut().is_some_and(|running| matches!(running.child.exited(), Ok(true))) {
         *slot = None;
     }
 }
 
 fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
     let mut command = Command::new(&config.node);
+    #[cfg(unix)]
+    parent_watchdog(&mut command);
     command.current_dir(&config.home).arg(config.home.join(MODULE)).arg(origin).env_clear();
     // Operator-configured tools inherit only the relevant OS/runtime settings.
     // In particular NODE_OPTIONS, NODE_PATH and unrelated API credentials are excluded.
@@ -231,7 +618,9 @@ fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
         if matches!(key.as_str(), "PATH" | "HOME" | "USERPROFILE" | "SYSTEMROOT" | "WINDIR" |
             "TEMP" | "TMP" | "TMPDIR" | "APPDATA" | "LOCALAPPDATA" | "LANG" | "LC_ALL" |
             "PATHEXT" | "HOMEDRIVE" | "HOMEPATH" | "FONTCONFIG_FILE" | "FONTCONFIG_PATH" |
-            "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR" | "DISPLAY" | "WAYLAND_DISPLAY")
+            "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR" | "DISPLAY" | "WAYLAND_DISPLAY" |
+            "OMI_WORKSTATION_MIN_AVAILABLE_MIB" | "OMI_WORKSTATION_RESOURCE_PROFILE" |
+            "OMI_WORKSTATION_CPU_BUSY_PERCENT")
             || ["VIVLIOSTYLE_", "PRINT_", "JATS_", "EPUBCHECK_", "PDF_"].iter().any(|prefix| key.starts_with(*prefix)) {
             command.env(name, value);
         }
@@ -272,18 +661,17 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
         } else if !package_manager_available {
             "unavailable"
         } else {
-            match &selected {
-                Ok(None) => "empty",
-                Ok(Some(root)) if !package::path_present(root).unwrap_or(true) => "empty",
-                Ok(Some(root)) => match package::build_key().ok().and_then(|key| package::inspect_selection(root, &key, asset.bytes()).ok()) {
-                    Some(selection) => {
+            match (&root, package::build_key()) {
+                (Ok(root), Ok(key)) => match package::inspect_metadata(root, &key, asset.bytes()) {
+                    Ok(Some(selection)) => {
                         selected_package_sequence = selection.current();
                         previous_package_sequence = selection.previous();
                         if selected_package_sequence.is_some() { "selected" } else { "empty" }
                     }
-                    None => "invalid-or-locked",
+                    Ok(None) => "empty",
+                    Err(issue) => issue.summary(),
                 },
-                Err(_) => "invalid-or-locked",
+                _ => "invalid",
             }
         };
         let configured = match &selected {
@@ -300,6 +688,23 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
             selected_package_sequence, previous_package_sequence,
         })
     }).await.map_err(|_| "Workstation capability check failed.".to_string())?
+}
+
+// Read-only, on-demand accounting. Independent of pairing codes and the
+// HTTP resource report: only Studio's own running native job is measurable.
+#[tauri::command]
+pub async fn native_workstation_process_resources(webview: tauri::Webview)
+    -> Result<Option<ProcessResources>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = RUNNING.try_lock().map_err(|_| "Workstation state unavailable.".to_string())?;
+        if EXITING.load(Ordering::Acquire) { return Ok(None); }
+        match slot.as_mut() {
+            Some(running) => running.child.resources().map(Some)
+                .map_err(|_| "Workstation process accounting unavailable.".to_string()),
+            None => Ok(None),
+        }
+    }).await.map_err(|_| "Workstation process accounting failed.".to_string())?
 }
 
 #[tauri::command]
@@ -336,9 +741,9 @@ pub async fn start_native_workstation(
             return Err("Installed runtime does not match its SHA-256 pin.".into());
         }
         verify_module(&config.home.join(MODULE), asset.bytes())?;
-        let (child, code) = launch_process(workstation_command(&config, &origin, signed))?;
+        let (child, code) = launch_process(workstation_command(&config, &origin, signed), store_lease)?;
         if EXITING.load(Ordering::Acquire) { return Err("Studio is closing.".into()); }
-        *slot = Some(Running { child, _store_lease: store_lease, package_sequence, origin, code: code.clone() });
+        *slot = Some(Running { child, package_sequence, origin, code: code.clone() });
         Ok(Launch { code, started: true })
     }).await.map_err(|_| "Workstation startup failed.".to_string())?
 }
@@ -349,7 +754,10 @@ pub async fn stop_native_workstation(webview: tauri::Webview, expected_code: Opt
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = RUNNING.lock().map_err(|_| "Workstation state unavailable.")?;
         if expected_code.as_ref().is_none_or(|code| slot.as_ref().is_some_and(|r| &r.code == code)) {
-            *slot = None; // Drop kills and reaps only the owned child.
+            if let Some(running) = slot.as_mut() {
+                running.child.stop().map_err(|_| "Cannot verify local workstation shutdown.")?;
+            }
+            *slot = None;
         }
         Ok(())
     }).await.map_err(|_| "Workstation stop failed.".to_string())?
@@ -662,14 +1070,179 @@ mod tests {
         let config = Config { node: checked.node, home: checked.home, sha256: checked.node_sha256 };
         assert_eq!(digest_file(&config.node).unwrap(), config.sha256);
         verify_module(&config.home.join(MODULE), &module).unwrap();
-        let (child, code) = launch_process(workstation_command(&config, "tauri://localhost", true)).unwrap();
+        let (child, code) = launch_process(workstation_command(&config, "tauri://localhost", true), Some(checked.lease)).unwrap();
         assert_eq!(code, "12".repeat(32));
-        let running = Running { child, _store_lease: Some(checked.lease), package_sequence: Some(checked.sequence),
+        let running = Running { child, package_sequence: Some(checked.sequence),
             origin: "tauri://localhost".into(), code };
         assert!(package::open_active(&store, &key, &module).is_err());
         drop(running);
         assert!(!store.join(".transaction.lock").exists());
         assert!(package::open_active(&store, &key, &module).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_accounting_includes_detached_live_descendants_without_double_counting() {
+        let sample = |pid, parent, group, start| ProcessSample {
+            pid, parent, group, start, ticks: 10, bytes: 1024 * 1024,
+        };
+        let report = aggregate_samples(vec![
+            sample(100, 1, 100, 10), // owned leader
+            sample(101, 100, 100, 11), // both group member and child
+            sample(102, 101, 102, 12), // detached PDF tool
+            sample(103, 102, 102, 13), // tool descendant
+            sample(104, 1, 100, 14), // still in owned group
+            sample(105, 1, 105, 15), // unrelated process
+            sample(106, 102, 106, 9), // reused parent ID: impossible ancestry
+            sample(107, 1, 100, 8), // impossible older member
+        ], 100, 1000, 100).unwrap();
+        assert_eq!(report.scope, "unix-tree-snapshot");
+        assert_eq!(report.active_processes, 5);
+        assert_eq!(report.cpu_ms, 500);
+        assert_eq!(report.memory_mib, 5);
+        assert!(aggregate_samples(Vec::new(), 100, 1000, 100).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_linux_stat_handles_process_names_and_correct_field_indices() {
+        let stat = "12 (tool ) name) S 10 12 12 0 -1 0 0 0 0 0 20 30 0 0 0 0 1 0 123 0 256";
+        let sample = linux_stat(stat, 12, 4096).unwrap();
+        assert_eq!((sample.pid, sample.parent, sample.group), (12, 10, 12));
+        assert_eq!((sample.start, sample.ticks, sample.bytes), (123, 50, 1048576));
+        assert!(linux_stat("invalid", 12, 4096).is_none());
+        assert!(linux_stat(&stat.replace(") S ", ") Z "), 12, 4096).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_pipe_eof_and_normal_stop_terminate_inherited_process_group() {
+        use std::net::{TcpStream, SocketAddr};
+        use std::time::Instant;
+
+        for parent_death in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let port_path = dir.path().join("port");
+            let mut command = Command::new("node");
+            parent_watchdog(&mut command);
+            // Grandchild listens on an ephemeral loopback port and inherits
+            // the Node leader's group. No guessed PID or process-name matching.
+            let script = r#"
+const { spawn } = require('node:child_process');
+const worker = spawn(process.execPath, ['-e',
+  "const s=require('node:net').createServer(c=>c.end());s.listen(0,'127.0.0.1',()=>console.log(s.address().port))"],
+  {stdio:['ignore','pipe','ignore']});
+worker.stdout.once('data', data => {
+  require('node:fs').writeFileSync(process.argv[1], data.toString().trim());
+  console.log('Session pairing code: ' + '12'.repeat(32));
+});
+setInterval(()=>{},1000);
+"#;
+            command.arg("-e").arg(script).arg(&port_path);
+            let (mut child, _) = launch_process(command, None).unwrap();
+            let port: u16 = fs::read_to_string(&port_path).unwrap().parse().unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], port));
+            assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
+            let resources = child.resources().unwrap();
+            assert_eq!(resources.scope, "unix-tree-snapshot");
+            assert!(resources.active_processes >= 2 && resources.memory_mib > 0);
+            if parent_death {
+                drop(child.parent_pipe.take());
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !child.exited().unwrap() {
+                    assert!(Instant::now() < deadline, "parent EOF did not stop the leader");
+                    thread::sleep(Duration::from_millis(20));
+                }
+            } else {
+                child.stop().unwrap();
+            }
+            // In the EOF case check the grandchild before native Drop can
+            // send a second group signal, so the watchdog itself is tested.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+                assert!(Instant::now() < deadline, "grandchild still accepts connections");
+                thread::sleep(Duration::from_millis(20));
+            }
+            child.stop().unwrap();
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_startup_gate_rejects_parent_eof_before_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("entry");
+        let mut command = Command::new("node");
+        windows_startup_gate(&mut command);
+        command.arg("-e").arg("require('node:fs').writeFileSync(process.argv[1],'started')")
+            .arg(&marker).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = command.spawn().unwrap();
+        // No release byte: emulate loss of the native parent before job
+        // assignment. The module must never have run.
+        drop(child.stdin.take());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(!status.success());
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("startup gate failed to exit");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!marker.exists());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_job_contains_grandchild_and_terminates_on_stop_or_last_close() {
+        use std::net::{TcpStream, SocketAddr};
+        for close_job in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let port_path = dir.path().join("port");
+            let mut command = Command::new("node");
+            let script = r#"
+const { spawn } = require('node:child_process');
+const worker = spawn(process.execPath, ['-e',
+  "const s=require('node:net').createServer(c=>c.end());s.listen(0,'127.0.0.1',()=>console.log(s.address().port))"],
+  {stdio:['ignore','pipe','ignore']});
+worker.stdout.once('data', data => {
+  require('node:fs').writeFileSync(process.argv[1], data.toString().trim());
+  console.log('Session pairing code: ' + '12'.repeat(32));
+});
+setInterval(()=>{},1000);
+"#;
+            command.arg("-e").arg(script).arg(&port_path);
+            let (mut child, _) = launch_process(command, None).unwrap();
+            assert!(child.job.as_ref().unwrap().active().unwrap() >= 2);
+            let port: u16 = fs::read_to_string(&port_path).unwrap().parse().unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], port));
+            assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
+            let resources = child.resources().unwrap();
+            assert_eq!(resources.scope, "windows-job-lifetime");
+            assert!(resources.active_processes >= 2 && resources.memory_mib > 0);
+            if close_job {
+                // Simulate OS closing the last job handle on parent death.
+                drop(child.job.take());
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while !child.exited().unwrap() {
+                    assert!(std::time::Instant::now() < deadline, "job close did not stop leader");
+                    thread::sleep(Duration::from_millis(20));
+                }
+            } else {
+                child.stop().unwrap();
+                assert_eq!(child.job.as_ref().unwrap().active().unwrap(), 0);
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+                assert!(std::time::Instant::now() < deadline, "grandchild still accepts connections");
+                thread::sleep(Duration::from_millis(20));
+            }
+            child.stop().unwrap();
+        }
     }
 
     #[test]
@@ -679,10 +1252,10 @@ mod tests {
         let code = "12".repeat(32);
         let mut command = Command::new("node");
         command.arg("-e").arg(format!("console.log('Session pairing code: {code}'); setInterval(()=>{{}}, 1000)"));
-        let (mut child, reported) = launch_process(command).unwrap();
+        let (mut child, reported) = launch_process(command, None).unwrap();
         assert_eq!(reported, code);
-        assert!(child.0.try_wait().unwrap().is_none());
-        let _ = child.0.kill();
-        assert!(child.0.wait().is_ok());
+        assert!(!child.exited().unwrap());
+        child.stop().unwrap();
+        assert!(child.stopped);
     }
 }

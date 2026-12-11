@@ -1,9 +1,34 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
 import { readValidationResponse } from './validationResponse';
-import { parseWorkstationCapabilities, type WorkstationCapabilities } from './workstationCapabilities';
+import { parseWorkstationCapabilities, type WorkstationCapabilities, parseWorkstationResources, type WorkstationResourceReport } from './workstationCapabilities';
 
 const endpoint = 'http://127.0.0.1:43871';
+
+export class WorkstationLowMemoryError extends Error {
+  constructor() {
+    super('Not enough available memory for local processing. Close other applications or retry with a smaller document. No server fallback.');
+    this.name = 'WorkstationLowMemoryError';
+  }
+}
+
+export class WorkstationCpuPressureError extends Error {
+  constructor() {
+    super('Local CPU is busy. Retry when the computer is less busy. No server fallback.');
+    this.name = 'WorkstationCpuPressureError';
+  }
+}
+
+// Only interpret the fixed status on a response from the paired local
+// workstation. Do not parse arbitrary diagnostics or change destinations.
+function requireLocalResources(response: Response) {
+  if (response.status !== 503) return;
+  const status = response.headers.get('X-OMI-Workstation-Status');
+  if (status === 'low-memory' || status === 'cpu-pressure') {
+    void response.body?.cancel().catch(() => {});
+    throw status === 'low-memory' ? new WorkstationLowMemoryError() : new WorkstationCpuPressureError();
+  }
+}
 const remoteKey = 'omi.publication.processor.server';
 type Processor = { kind: 'workstation'; code: string } | { kind: 'server' };
 let workstation: Processor | undefined;
@@ -69,8 +94,25 @@ export async function inspectWorkstationCapabilities(code: string, signal: Abort
     headers: { Authorization: 'Bearer ' + credential, Accept: 'application/json' },
     credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
   });
+  signal.throwIfAborted();
+  requireLocalResources(response);
   const result = parseWorkstationCapabilities(await readValidationResponse(response, 4096, signal));
   if (!code && epoch !== selectionEpoch) throw new Error('Workstation selection changed.');
+  return result;
+}
+/** Explicit local-only snapshot. No background polling or server fallback. */
+export async function inspectWorkstationResources(code: string, signal: AbortSignal): Promise<WorkstationResourceReport> {
+  const current = workstation;
+  const epoch = selectionEpoch;
+  const credential = code || (current?.kind === 'workstation' ? current.code : '');
+  if (!/^[0-9a-f]{64}$/.test(credential)) throw new Error('Local workstation code required.');
+  signal.throwIfAborted();
+  const response = await fetch(endpoint + '/resources', {
+    headers: { Authorization: 'Bearer ' + credential, Accept: 'application/json' },
+    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
+  });
+  const result = parseWorkstationResources(await readValidationResponse(response, 4096, signal));
+  if (epoch !== selectionEpoch) throw new Error('Workstation selection changed.');
   return result;
 }
 export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
@@ -150,6 +192,7 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
         void response.body?.cancel().catch(() => {});
         throw error;
       }
+      if (processor.kind === 'workstation') requireLocalResources(response);
       return response;
     },
   });
