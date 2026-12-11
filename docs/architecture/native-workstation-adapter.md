@@ -141,3 +141,42 @@ APIs, Windows process containment or the Node 24 CI matrix. Nested host jobs,
 physical Windows installation and actual abrupt parent termination remain
 release acceptance gates. Unix process-group behavior and its documented
 limitations are unchanged.
+
+
+## LCC-08t — Native-owned process resource accounting
+
+The desktop PDF processing dialog can explicitly request native process
+resources through a fixed, read-only local-main WebView command. It accepts
+no PID, name, path or executable argument; only the currently owned native
+workstation is measured. No background polling, persistent history,
+per-process identifiers or remote telemetry. An absent processor returns
+no report; failed or over-budget enumeration returns an error, not zero.
+This measurement is independent of the authenticated Node resource report
+and is not available for a manually paired external processor.
+
+On Windows the owned Job Object provides cumulative user + kernel CPU time
+(including exited associated processes), the active process count and the
+kernel's peak job memory measurement. CPU is converted from 100-ns units to
+milliseconds. Peak job memory is not current aggregate RSS or per-document
+memory. The two kernel queries are not an atomic sample.
+
+On Linux the bounded /proc stat scan uses the native clock-tick and page-size
+units. On macOS bounded libproc process/task sampling uses the Mach timebase
+for CPU conversion. Unix includes live members of the owned leader's group
+and their live descendants, including PDF tools that create separate process
+groups. It uses start ordering to avoid impossible parent relationships and
+counts each sampled PID once. The non-reaped leader anchors the group;
+measurements are rejected if the leader is gone. CPU time is the sum since
+those processes started, not the total of all previously executed tools.
+RSS is summed without deduplicating shared pages. Exited, inaccessible or
+reparented descendants may be missing; process tables change while being
+sampled. This is a best-effort snapshot, not containment, a hard quota or
+complete lifetime accounting. No additional processes are killed by this
+feature.
+
+Native regression tests exercise live Node grandchild accounting and the
+Unix ancestry aggregator, including a detached descendant, duplicate
+membership and an impossible reused parent. Linux stat parsing and the
+fixed desktop IPC report shape are also tested. Physical Windows/Linux/macOS
+measurement accuracy and actual Chromium/Java workload benchmarks remain
+release acceptance gates.
