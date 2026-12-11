@@ -1,4 +1,5 @@
 import { createBlankManuscript } from '../../document/createBlankManuscript';
+import { migrateIdentityModel } from '../../document/migrateIdentityModel';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
 import { createOmiStudyImportBatch } from '../../model/studyImport';
 import { createInitialVersioningEnvelope, extractManuscriptState } from '../../model/versioning';
@@ -115,9 +116,13 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
       },
     },
   };
+  // A freshly assembled issue combines independently ordered contributions
+  // and section structures. Apply the same normalization as loadManuscript
+  // BEFORE committing the initial snapshot, not after its digest is sealed.
+  const normalized = migrateIdentityModel({ ...state, updatedAt: importedAt });
   return ensureManuscriptRevisionStateDigests({
-    ...state,
-    ...createInitialVersioningEnvelope(state, { summary: 'Imported planned OJS journal issue', timestamp: importedAt, completeness: 'complete' }),
+    ...normalized,
+    ...createInitialVersioningEnvelope(normalized, { summary: 'Imported planned OJS journal issue', timestamp: importedAt, completeness: 'complete' }),
   });
 }
 
