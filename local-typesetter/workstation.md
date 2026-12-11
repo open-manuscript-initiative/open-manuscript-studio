@@ -425,3 +425,39 @@ blocks subsequent starts in that Studio session. Unix process-group
 verification is not proof of containment of detached/reparented children.
 Per-job kernel containment and physical multi-platform termination
 acceptance remain separate release gates.
+
+
+## Per-attempt execution workspace (LCC-08z)
+
+Each admitted local publication operation or dependency check receives a
+new private temporary directory with its own `tmp` and `cache` children.
+PDF rendering, press conversion/proofs, PDF import/page operations and
+EPUB validation create their stage directories inside this workspace.
+The same in-memory admission/cancellation scope owns the workspace.
+The root is removed before successful response delivery or the next
+admission; normal cancellation follows the same awaited cleanup path.
+
+Child tools inherit the existing environment allowlist and installed
+runtime/font discovery, but TMP, TEMP, TMPDIR and XDG_CACHE_HOME are
+scoped to the current attempt. An explicitly configured stage-local
+TMPDIR is preserved only when it is an owned stage of that attempt.
+The Studio process environment and working directory are not changed.
+Tools may ignore those variables or access other files as the same
+OS user: this is filesystem and environment separation, not a kernel
+sandbox, per-job process containment or a network policy. Font/cache
+rebuilding may have a performance cost and needs platform acceptance.
+
+When tool termination or cleanup cannot be verified, the remaining
+owned workspace is retained, potentially including manuscript data.
+No other jobs are admitted in that processor lifetime. An operator must
+verify that relevant tools have stopped before inspecting and safely
+removing abandoned `omi-workstation-job-*` directories in the local
+OS temporary location. The worker does not sweep existing directories,
+accept cleanup paths from manuscripts, or delete uncertain remnants
+automatically. No workspace path or contents are included in resource
+reports. Hosted/isolated worker calls outside the local attempt scope
+keep their existing stage locations and environment.
+
+Regression tests exercise distinct roots, real subprocess environments,
+ordinary completion and cancellation, unowned-path rejection, retention
+after uncertain cleanup and cleanup before the next HTTP permit.
