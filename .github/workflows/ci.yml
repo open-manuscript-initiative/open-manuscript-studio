@@ -922,7 +922,9 @@ jobs:
 
   integration-state-postgres:
     name: Integration state PostgreSQL gate
-    runs-on: ubuntu-latest
+    # Pin the supported LTS runner: ubuntu-latest currently resolves to 26.04,
+    # whose preconfigured Microsoft APT repository returned HTTP 403.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:17
