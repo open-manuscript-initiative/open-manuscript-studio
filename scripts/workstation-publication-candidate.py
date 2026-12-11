@@ -140,8 +140,10 @@ def request(path, headers, body=None, media=None, limit=MAX_JSON, timeout=30):
 
 def successful(response, media):
     status, headers, body = response
+    policy = headers.get("x-omi-workstation-status")
+    detail = f", {policy}" if policy == "low-memory" else ""
     require(status == 200 and headers.get("content-type", "").split(";")[0] == media,
-            f"Local {media} request failed (HTTP {status}).")
+            f"Local {media} request failed (HTTP {status}{detail}).")
     return headers, body
 
 
@@ -509,8 +511,9 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
                 "Local renderer output or version is invalid.")
         # An active/remote resource must be rejected before rendering.
         rejected = json.dumps({"html": '<img src="https://invalid.example.test/private.png">'}).encode()
-        require(request("/render/pdf", headers, rejected, "application/json")[0] == 503,
-                "Unsafe non-embedded PDF source was not rejected.")
+        rejection = request("/render/pdf", headers, rejected, "application/json")
+        require(rejection[0] == 503 and rejection[1].get("x-omi-workstation-status") != "low-memory",
+                "Unsafe non-embedded PDF source was not rejected by source validation.")
         pages = verify_pdf_pages(headers, pdf) if target == "linux-x64" else {
             "pdfPageInspection": "not-tested", "pdfPageExtraction": "not-tested", "pdfImport": "not-tested"}
         epub_receipt = {"epubValidationTested": False}
