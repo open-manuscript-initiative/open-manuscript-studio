@@ -126,7 +126,7 @@ class ProcessSamples:
             "partialOrUnavailableProcessScans": self.partial,
             "observedProcessIdentities": len(self.observed),
             "sampledPeakSummedRssBytes": self.rss_peak if self.count else None,
-            "sampledPeakLiveProcesses": self.process_peak if self.count else None,
+            "sampledPeakObservedProcesses": self.process_peak if self.count else None,
             "observedCpuDeltaMsLowerBound": self.cpu_ticks * 1000 // self.ticks_per_second if self.count >= 2 else None,
         }
 
@@ -196,6 +196,8 @@ class LinuxWorkstationSampler:
         self.limit_reached = False
         self.stop_event = threading.Event()
         self.thread = None
+        self.started_ns = None
+        self.finished_ns = None
 
     def sample(self):
         if self.scans >= MAX_SAMPLES:
@@ -218,6 +220,7 @@ class LinuxWorkstationSampler:
                 return
 
     def __enter__(self):
+        self.started_ns = time.monotonic_ns()
         self.sample()
         self.thread = threading.Thread(target=self._run, name="omi-benchmark-sampler", daemon=True)
         self.thread.start()
@@ -227,13 +230,20 @@ class LinuxWorkstationSampler:
         self.stop_event.set()
         self.thread.join()
         self.sample()
+        self.finished_ns = time.monotonic_ns()
 
     def report(self):
+        elapsed_ns = (self.finished_ns - self.started_ns
+                      if self.finished_ns is not None and self.started_ns is not None else 0)
+        process = self.process.report()
+        cpu = process["observedCpuDeltaMsLowerBound"]
         return {
             "protocol": "omi-linux-workstation-samples/1",
             "samplingIntervalMs": int(INTERVAL_SECONDS * 1000),
             "sampleLimitReached": self.limit_reached,
-            **self.process.report(),
+            "samplingWindowMs": elapsed_ns // 1_000_000,
+            "observedMeanCorePermilleLowerBound": cpu * 1_000_000_000 // elapsed_ns if cpu is not None and elapsed_ns > 0 else None,
+            **process,
             "workspaceScans": self.disk_count,
             "partialOrUnavailableWorkspaceScans": self.disk_partial,
             "sampledPeakWorkspaceApparentBytes": self.disk_apparent if self.disk_count else None,
