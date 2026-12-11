@@ -13,6 +13,8 @@ import { publicationCharacterGroups, publicationCodePointLabel, publicationUnico
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
 import { screenImageBudget, screenImageRendition, screenRenditionSize } from '../src/services/screenImageRendition.ts';
 import { inspectRasterHeader } from '../src/services/rasterHeaderEvidence.ts';
+import { runBoundedLocalWorker, type LocalWorkerPort } from '../src/services/boundedLocalWorker.ts';
+import { decodeScreenImageWorkerReply } from '../src/services/screenImageWorkerProtocol.ts';
 import { inspectLocalPublicationAsset } from '../src/services/publicationResourceEvidence.ts';
 
 import { coalescePublicationTextLines, paginatePublicationBlocks, createIncrementalPublicationPaginator, type PublicationFlowBlock } from '../src/components/publicationPageLayout.ts';
@@ -1297,4 +1299,72 @@ test('LCC-06: bounded screen mode refuses oversized raster sources without repla
   assert.deepEqual(size,{width:640,height:640});
   const large = screenRenditionSize({width:8000,height:8000},4096);
   assert.ok(large.width * large.height <= 8_500_000);
+});
+
+
+class TestLocalWorker implements LocalWorkerPort<string> {
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onmessageerror: ((event: MessageEvent) => void) | null = null;
+  sent: string[] = [];
+  terminated = 0;
+  postMessage(message: string) { this.sent.push(message); }
+  terminate() { this.terminated++; }
+}
+const decodeWorkerTestReply = (value: unknown) => typeof value === 'string' ? value : undefined;
+
+test('LCC-07: worker completion validates its result and releases the worker exactly once', async () => {
+  const port = new TestLocalWorker();
+  const promise = runBoundedLocalWorker(() => port, 'request', decodeWorkerTestReply, 1000);
+  assert.deepEqual(port.sent, ['request']);
+  const reply = port.onmessage!;
+  reply({data:'result'} as MessageEvent);
+  reply({data:'late result'} as MessageEvent);
+  assert.deepEqual(await promise, {status:'completed', value:'result'});
+  assert.equal(port.terminated, 1);
+  assert.equal(port.onmessage, null);
+  assert.equal(port.onerror, null);
+  assert.equal(port.onmessageerror, null);
+});
+
+test('LCC-07: active cancellation terminates the worker and rejects late results', async () => {
+  const port = new TestLocalWorker();
+  const controller = new AbortController();
+  const pending = runBoundedLocalWorker(() => port, 'request', decodeWorkerTestReply, 1000, controller.signal);
+  const oldReply = port.onmessage!;
+  controller.abort();
+  oldReply({data:'late result'} as MessageEvent);
+  await assert.rejects(pending, {name:'AbortError'});
+  assert.equal(port.terminated, 1);
+  let started = false;
+  await assert.rejects(runBoundedLocalWorker(() => {started = true; return port;}, 'request',
+    decodeWorkerTestReply, 1000, controller.signal), {name:'AbortError'});
+  assert.equal(started, false);
+});
+
+test('LCC-07: failed, malformed and timed-out jobs release local resources', async () => {
+  const broken = new TestLocalWorker();
+  const invalid = runBoundedLocalWorker(() => broken,'request',decodeWorkerTestReply,1000);
+  broken.onmessage!({data:{unexpected:true}} as MessageEvent);
+  assert.deepEqual(await invalid, {status:'failed',reason:'invalid-response'});
+  assert.equal(broken.terminated, 1);
+  const failed = new TestLocalWorker();
+  const error = runBoundedLocalWorker(() => failed,'request',decodeWorkerTestReply,1000);
+  failed.onerror!(new Event('error'));
+  assert.deepEqual(await error, {status:'failed',reason:'runtime'});
+  assert.equal(failed.terminated, 1);
+  const stalled = new TestLocalWorker();
+  assert.deepEqual(await runBoundedLocalWorker(() => stalled,'request',decodeWorkerTestReply,5),
+    {status:'failed',reason:'timeout'});
+  assert.equal(stalled.terminated, 1);
+  assert.deepEqual(await runBoundedLocalWorker(() => {throw Error('unavailable');},'request',decodeWorkerTestReply,1000),
+    {status:'failed',reason:'startup'});
+});
+
+test('LCC-07: screen worker responses use a versioned protocol and bounded raster outputs', () => {
+  assert.equal(decodeScreenImageWorkerReply({kind:'screen-raster/2',status:'unsupported'}),undefined);
+  assert.equal(decodeScreenImageWorkerReply({kind:'screen-raster/1',status:'completed',blob:new Blob()}),undefined);
+  assert.equal(decodeScreenImageWorkerReply({kind:'screen-raster/1',status:'completed',blob:new Blob(['svg'],{type:'image/svg+xml'})}),undefined);
+  assert.deepEqual(decodeScreenImageWorkerReply({kind:'screen-raster/1',status:'unsupported'}),
+    {kind:'screen-raster/1',status:'unsupported'});
 });
