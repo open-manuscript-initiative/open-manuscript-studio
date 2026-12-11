@@ -3,7 +3,7 @@ import test from 'node:test';
 import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WorkstationAdmissionQueue, WORKSTATION_QUEUE_MAX } from '../workers/workstationAdmissionQueue.js';
-import { workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
+import { workstationCancellationCheckpoint, verifyWorkstationCleanup } from '../security/workstationCancellation.js';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
 import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile, workstationCpuBusy, workstationCpuThreshold } from '../workers/workstationPdf.js';
 
@@ -443,4 +443,83 @@ test('disconnected local job holds admission through cooperative cancellation an
   assert.equal((await send('/render/pdf','POST',permit,input)).status,200);
   assert.equal(calls,2);
   await waitReport(v => !v.busy && !v.cancellationPending);
+});
+
+
+test('uncertain cleanup revokes waiting reservations and blocks all future local jobs', {timeout:15_000}, async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let entered!: () => void, release!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const server = createWorkstationProcessor(origin, code, async () => collectWorkstationCapabilities(fixture),
+    {reserveBytes:reserve, availableBytes: () => reserve * 2}, async () => {
+      calls++;
+      entered(); await held;
+      try { await verifyWorkstationCleanup(async () => { throw new Error('test cleanup failure'); }); }
+      catch { /* Optional evidence must not hide an uncertain cleanup. */ }
+      return {type:'application/json',body:Buffer.from('{}')};
+    });
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => {
+    release(); server.closeAllConnections();
+    return new Promise<void>(resolve => { server.close(() => resolve()); });
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const port = address.port;
+  const headers = {host:'127.0.0.1:43871', origin, authorization:'Bearer ' + code};
+  function send(path:string, method='GET', permit?:string, data?:Buffer) {
+    return new Promise<{status:number;body:string;diagnostic:string|undefined}>((resolve,reject) => {
+      const req = request({host:'127.0.0.1',port,path,method,headers:{
+        ...headers, ...(permit ? {'x-omi-workstation-permit':permit} : {}),
+        ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+      }},res => {
+        let body=''; res.setEncoding('utf8'); res.on('data',chunk => {body+=chunk;});
+        res.on('end',() => resolve({status:res.statusCode ?? 0,body,
+          diagnostic:typeof res.headers['x-omi-workstation-status'] === 'string' ? res.headers['x-omi-workstation-status'] : undefined}));
+        res.on('error',reject);
+      });
+      req.on('error',reject); req.end(data);
+    });
+  }
+  async function waitReport(predicate: (value:{busy:boolean;recoveryRequired:boolean;queueWaiting:number;queueReserved:boolean}) => boolean) {
+    for(let i=0;i<200;i++) {
+      const response=await send('/resources');
+      assert.equal(response.status,200);
+      const value=JSON.parse(response.body);
+      if(predicate(value)) return value;
+      await delay(10);
+    }
+    assert.fail('workstation recovery state not observed');
+  }
+  const input=Buffer.from('{}');
+  const active=send('/render/pdf','POST',undefined,input);
+  void active.catch(() => {});
+  await running;
+  const queued=send('/queue/reserve','POST');
+  void queued.catch(() => {});
+  await waitReport(v => v.busy && !v.recoveryRequired && v.queueWaiting===1);
+  release();
+  for(const response of [await active,await queued]) {
+    assert.equal(response.status,503);
+    assert.equal(response.diagnostic,'cleanup-unverified');
+    assert.equal(JSON.parse(response.body).error.code,'WORKSTATION_CLEANUP_UNVERIFIED');
+  }
+  await waitReport(v => !v.busy && v.recoveryRequired && !v.queueReserved && v.queueWaiting===0);
+  for(const response of [
+    await send('/queue/reserve','POST'),
+    await send('/render/pdf','POST',undefined,input),
+    await send('/render/pdf','POST','b'.repeat(64),input),
+    await send('/capabilities'),
+  ]) {
+    assert.equal(response.status,503);
+    assert.equal(response.diagnostic,'cleanup-unverified');
+  }
+  // Release and handshake cannot reset the safety latch.
+  assert.equal((await send('/queue/release','POST','b'.repeat(64))).status,204);
+  assert.equal((await send('/capability')).status,200);
+  assert.equal((await send('/queue/reserve','POST')).status,503);
+  assert.equal(calls,1);
 });
