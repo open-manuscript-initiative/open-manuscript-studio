@@ -454,5 +454,41 @@ class PublicationCandidateTest(unittest.TestCase):
         self.assertNotIn("/private/path", str(failure.exception))
 
 
+    def test_batch_fixture_decoder_binds_parent_ranges_and_output_digests(self):
+        import struct
+        ranges = [{"firstPage":1,"lastPage":2},{"firstPage":3,"lastPage":4}]
+        parent = "a"*64
+        outputs = [b"%PDF-1.7 first",b"%PDF-1.7 second"]
+        payload = bytearray(b"OMISLICE" + struct.pack(">II",2,4) + bytes.fromhex(parent))
+        for item, pdf in zip(ranges,outputs):
+            payload.extend(struct.pack(">III",item["firstPage"],item["lastPage"],len(pdf)))
+            payload.extend(hashlib.sha256(pdf).digest())
+        payload.extend(b"".join(outputs))
+        self.assertEqual(publication.decode_batch_fixture(bytes(payload),ranges,4,parent),outputs)
+        for malformed in (bytes(payload)+b"x",bytes(payload[:-1]),bytes(payload[:-1])+b"x"):
+            with self.assertRaises(ValueError):
+                publication.decode_batch_fixture(malformed,ranges,4,parent)
+        with self.assertRaisesRegex(ValueError,"identity"):
+            publication.decode_batch_fixture(bytes(payload),ranges,4,"b"*64)
+
+    def test_summary_reconciles_real_batch_traffic_separately_from_legacy(self):
+        receipt = self.comparison_receipt()
+        run = receipt["longIssueBenchmark"]["measurements"][0]
+        import copy
+        extraction = copy.deepcopy(run["render"])
+        extraction.update({"requestBodyBytes":200,"responseBodyBytes":640,"elapsedMs":50})
+        checked = [{"article":item["article"],"firstPage":item["firstPage"],"lastPage":item["lastPage"],
+                    "pdfSha256":"a"*64,"inspect":copy.deepcopy(item["inspect"])} for item in run["articles"]]
+        run["batchComparison"] = {"extraction":extraction,"articles":checked,"descriptiveOnly":True,
+            "legacySliceRequestBodyBytes":1600,"batchSliceRequestBodyBytes":200,
+            "avoidedSliceRequestBodyBytes":1400,"legacySliceElapsedMs":160,"batchSliceElapsedMs":50}
+        result=comparison.summarize(receipt)
+        self.assertEqual(result["medians"]["measuredAvoidedSliceInputBytes"],1400)
+        self.assertEqual(result["medians"]["totalOperationElapsedMs"],1000)
+        run["batchComparison"]["avoidedSliceRequestBodyBytes"] += 1
+        with self.assertRaisesRegex(ValueError,"totals"):
+            comparison.summarize(receipt)
+
+
 if __name__ == "__main__":
     unittest.main()
