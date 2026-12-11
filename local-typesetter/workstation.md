@@ -391,3 +391,37 @@ new shared-server cancellation policy is introduced.
 Regression tests exercise a real subprocess draining to completion, the
 prevention of subsequent stages, retained HTTP admission through asynchronous
 cleanup, and isolated tab-transfer cancellation with a subsequent job.
+
+
+## Cleanup verification and recovery gate (LCC-08y)
+
+The local processor now latches a recovery-required state if an external
+tool times out, a child reports a post-spawn error, or removal of a
+temporary publication directory fails. The latch is independent of the
+outer stage's error translation: swallowing an optional proof or probe
+error cannot convert uncertain cleanup into success. It stops subsequent
+tool stages, revokes outstanding admission grants, rejects pending
+reservation requests and refuses new local jobs and dependency probes.
+The running attempt still awaits its existing cleanup path. Pairing and
+read-only resource diagnostics remain available, including the fixed
+`recoveryRequired` flag. Clients receive HTTP 503 with
+`WORKSTATION_CLEANUP_UNVERIFIED`; no remote retry is authorized.
+
+An ordinary cooperative cancellation with successful stage completion
+and cleanup does not set this latch. The latch belongs to the current
+worker lifetime and cannot be reset via HTTP. Restarting is not proof
+that abandoned children or files were cleaned up: an operator must
+verify that all relevant tools have stopped and that temporary files
+can safely be removed before restarting. No guessed PID termination,
+automatic restart, persistent spool, or blanket temporary-directory
+deletion is performed. Shared server invocations do not acquire this
+local recovery latch.
+
+The native desktop adapter also waits for confirmed quiescence of its
+owned Windows Job Object or its Unix process group before treating
+shutdown as complete. A failed native stop retains the owned handle and
+signed-store lease for retry; losing a handle without confirmed cleanup
+blocks subsequent starts in that Studio session. Unix process-group
+verification is not proof of containment of detached/reparented children.
+Per-job kernel containment and physical multi-platform termination
+acceptance remain separate release gates.
