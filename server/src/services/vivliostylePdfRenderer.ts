@@ -1,6 +1,5 @@
-import { verifyWorkstationCleanup } from '../security/workstationCancellation.js';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { createPublicationStageDirectory, removePublicationStageDirectory } from '../security/workstationWorkspace.js';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
@@ -110,7 +109,7 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
   const inputError = validateVivliostyleHtmlInput(html);
   if (inputError) throw new VivliostylePdfError('PDF_INPUT_UNSAFE', inputError);
   const rendererVersion = await resolveRendererVersion();
-  const directory = await mkdtemp(join(tmpdir(), 'omi-vivliostyle-'));
+  const directory = await createPublicationStageDirectory('omi-vivliostyle-');
   const inputPath = join(directory, 'article.html');
   const outputPath = join(directory, 'article.pdf');
 
@@ -172,7 +171,7 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
       rendererVersion,
     };
   } finally {
-    await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true }));
+    await removePublicationStageDirectory(directory);
   }
 }
 
