@@ -8,6 +8,8 @@ For automatic PDF downloads, OJS/OMP transfers with reviewed physical page range
 | --- | --- |
 | Render a PDF for download or transfer | Vivliostyle CLI 11.0.4 and Chromium |
 | Inspect and extract issue pages | qpdf and Poppler (pdftotext) |
+| Validate JATS 1.4 Article Authoring XML | libxml2-wasm 0.7.2 and @jats4r/dtds 0.0.10 |
+| Validate EPUB locally before export | Java and EPUBCheck 5.3.0 |
 | Produce PDF/X and press proofs | The Studio press toolchain, including Ghostscript 10, Python with pypdf 5 or newer, and the configured ICC output profile |
 
 Install the pinned CLI in a local directory, then run the downloaded module from that directory. With npm:
@@ -18,6 +20,21 @@ node workstation.mjs https://studio.openmanuscript.org
 ```
 
 Use the origin shown in the Studio dialog for your installation. Set `VIVLIOSTYLE_EXECUTABLE_BROWSER` to an installed supported Chromium executable if the CLI has no browser. The processor also accepts the existing Vivliostyle, ICC and press validation environment settings. See [press configuration](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/server/pdf-worker-environment.md).
+
+For optional local JATS validation install the exact versions next to the downloaded module:
+
+```sh
+npm install --prefix . --save-exact libxml2-wasm@0.7.2 @jats4r/dtds@0.0.10
+```
+
+For local EPUB preflight, install the complete EPUBCheck 5.3.0 distribution and
+a compatible Java runtime. Set `EPUBCHECK_JAR` to the absolute path of its JAR
+before starting the workstation. If Java is not on PATH, set
+`EPUBCHECK_JAVA_BIN` to its absolute executable path.
+
+See [LCC-05 local validation](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/architecture/local-publication-validation.md)
+for limits, exact artifact receipts and the distinction from receiving-server
+publication gates.
 
 Enter the session pairing code printed in the terminal. The processor binds to 127.0.0.1:43871, accepts only the configured Studio origin and processes one job at a time. If the browser requests local network access, allow it for your Studio origin. Closing the terminal ends the session. A connection or rendering failure never retries against the Studio server. The server is available as an explicit choice for installations that provide it.
 
