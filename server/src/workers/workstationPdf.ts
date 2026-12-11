@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
-import { freemem } from 'node:os';
+import { freemem, availableParallelism } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -12,6 +13,19 @@ import { collectWorkstationCapabilities } from '../services/workstationCapabilit
 
 const MIB = 1024 * 1024;
 const DEFAULT_RESERVE_MIB = 256;
+const PROFILE_RESERVE = { conservative: 512, balanced: DEFAULT_RESERVE_MIB, compact: 128 } as const;
+type ResourceProfile = keyof typeof PROFILE_RESERVE | 'custom';
+
+export function workstationResourceProfile(profile: string | undefined, override: string | undefined):
+    { profile: ResourceProfile; reserveBytes: number } {
+  const name = profile ?? 'balanced';
+  if (name !== 'conservative' && name !== 'balanced' && name !== 'compact') {
+    throw new Error('Invalid OMI_WORKSTATION_RESOURCE_PROFILE.');
+  }
+  return override === undefined
+    ? { profile: name, reserveBytes: PROFILE_RESERVE[name] * MIB }
+    : { profile: 'custom', reserveBytes: workstationMemoryReserve(override) };
+}
 const RESPONSE_DEADLINE_MS = 120_000;
 
 /** Local operator policy, not a document-controlled setting or a hard RSS cap. */
@@ -24,13 +38,15 @@ export function workstationMemoryReserve(value: string | undefined): number {
 }
 
 interface ResourcePolicy {
+  profile?: ResourceProfile;
   reserveBytes: number;
   availableBytes(): number;
 }
 
 function localResourcePolicy(): ResourcePolicy {
   return {
-    reserveBytes: workstationMemoryReserve(process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB),
+    ...workstationResourceProfile(process.env.OMI_WORKSTATION_RESOURCE_PROFILE,
+      process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB),
     availableBytes: () => Math.min(freemem(), process.availableMemory()),
   };
 }
@@ -40,6 +56,42 @@ function admits(policy: ResourcePolicy, additionalBytes: number): boolean {
     const available = policy.availableBytes();
     return Number.isSafeInteger(available) && available >= policy.reserveBytes + additionalBytes;
   } catch { return false; }
+}
+
+type AttemptKind = 'document' | 'dependency-check';
+interface AttemptMeasurement {
+  kind: AttemptKind;
+  elapsedMs: number;
+  nodeCpuMs: number;
+  nodeRssMiB: number;
+}
+
+// Only one completed attempt in volatile memory. CPU/RSS belong to this
+// Node process, never its Chromium/Java/native tool descendants.
+function measureAttempt(kind: AttemptKind): () => AttemptMeasurement {
+  const start = performance.now();
+  const cpu = process.cpuUsage();
+  return () => {
+    const delta = process.cpuUsage(cpu);
+    return { kind, elapsedMs: Math.max(0, Math.round(performance.now() - start)),
+      nodeCpuMs: Math.max(0, Math.round((delta.user + delta.system) / 1000)),
+      nodeRssMiB: Math.ceil(process.memoryUsage.rss() / MIB) };
+  };
+}
+
+function resourceSnapshot(policy: ResourcePolicy, busy: boolean, lastAttempt: AttemptMeasurement | null) {
+  const available = policy.availableBytes();
+  if (!Number.isSafeInteger(available) || available < 0) throw new Error('Resource snapshot unavailable.');
+  return {
+    protocol: 'omi-workstation-resources/1',
+    profile: policy.profile ?? 'custom',
+    reserveMiB: policy.reserveBytes / MIB,
+    availableMiB: Math.floor(available / MIB),
+    logicalParallelism: availableParallelism(),
+    nodeRssMiB: Math.ceil(process.memoryUsage.rss() / MIB),
+    busy,
+    lastAttempt,
+  };
 }
 
 function rejectResource(res: ServerResponse) {
@@ -118,6 +170,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
   resources: ResourcePolicy = localResourcePolicy()) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
+  let lastAttempt: AttemptMeasurement | null = null;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.headers.host !== host + ':' + port || req.headers.origin !== origin) {
@@ -139,6 +192,20 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     if (req.method === 'GET' && req.url === '/capability') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('omi-workstation-pdf/1'); return;
     }
+    // An explicit authenticated, content-free snapshot works even while a
+    // job is busy or memory admission is blocked. No timer or telemetry sink.
+    if (req.method === 'GET' && req.url === '/resources') {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
+        res.writeHead(400, { Connection: 'close' }).end(); return;
+      }
+      try {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(resourceSnapshot(resources, busy, lastAttempt)));
+      } catch {
+        if (!res.headersSent) res.writeHead(503).end();
+        else res.destroy();
+      }
+      return;
+    }
     if (req.method === 'GET' && req.url === '/capabilities') {
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
         res.writeHead(400).end(); return;
@@ -146,6 +213,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (busy) { res.writeHead(429, { Connection: 'close' }).end(); return; }
       if (!admits(resources, 0)) { rejectResource(res); return; }
       busy = true;
+      const finish = measureAttempt('dependency-check');
       try {
         const report = await discover();
         if (!res.destroyed) {
@@ -154,7 +222,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
         }
       } catch {
         if (!res.destroyed && !res.headersSent) res.writeHead(503).end();
-      } finally { busy = false; }
+      } finally { lastAttempt = finish(); busy = false; }
       return;
     }
     const [path = '', search = ''] = (req.url ?? '').split('?');
@@ -169,6 +237,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     // the local reserve. This is admission only, not a renderer memory bound.
     if (!admits(resources, length * 2)) { rejectResource(res); return; }
     busy = true;
+    const finish = measureAttempt('document');
     try {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -202,7 +271,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
             ? 'Local PDF import failed. Check qpdf, Poppler, PDF permissions and text availability. OCR is not supported.'
             : 'Local PDF processing failed. Check the workstation tools and settings.' },
       }));
-    } finally { busy = false; }
+    } finally { lastAttempt = finish(); busy = false; }
   });
   server.requestTimeout = 120_000; // Receiving the body only. Renderers enforce their own job deadlines.
   server.headersTimeout = 15_000;
