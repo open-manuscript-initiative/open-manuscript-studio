@@ -47,6 +47,116 @@ pub struct Launch {
     started: bool,
 }
 
+// A snapshot is scoped to the process group/job Studio owns. Never return
+// identifiers, command lines or paths, and never accept a caller PID.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessResources {
+    protocol: &'static str,
+    scope: &'static str,
+    active_processes: u32,
+    cpu_ms: u64,
+    memory_mib: u64,
+}
+
+fn mib_ceil(bytes: u64) -> u64 { bytes.div_ceil(1024 * 1024) }
+
+#[cfg(unix)]
+fn group_snapshot(processes: u32, ticks: u128, divisor: u128, bytes: u64)
+    -> io::Result<ProcessResources> {
+    if processes == 0 || divisor == 0 {
+        return Err(io::Error::other("Process group accounting unavailable"));
+    }
+    let cpu_ms = u64::try_from(ticks / divisor)
+        .map_err(|_| io::Error::other("Process group accounting overflow"))?;
+    Ok(ProcessResources { protocol: "omi-workstation-process-resources/1",
+        scope: "unix-group-snapshot", active_processes: processes, cpu_ms,
+        memory_mib: mib_ceil(bytes) })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_stat(data: &str, group: u32) -> Option<(u64, u64)> {
+    // comm can contain spaces and closing parentheses. Everything after
+    // the final ')' is the numbered stat field sequence starting at field 3.
+    let (_, fields) = data.rsplit_once(')')?;
+    let fields: Vec<&str> = fields.split_whitespace().take(22).collect();
+    if fields.len() != 22 || fields[2].parse::<u32>().ok()? != group
+        || matches!(fields[0], "Z" | "X" | "x") { return None; }
+    let user = fields[11].parse::<u64>().ok()?;
+    let system = fields[12].parse::<u64>().ok()?;
+    let rss = fields[21].parse::<i64>().ok()?.max(0) as u64;
+    Some((user.checked_add(system)?, rss))
+}
+
+#[cfg(target_os = "linux")]
+fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    let page_bytes = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if ticks_per_sec <= 0 || page_bytes <= 0 { return Err(io::Error::other("Invalid OS accounting units")); }
+    let mut processes = 0u32;
+    let mut ticks = 0u128;
+    let mut bytes = 0u64;
+    let mut leader_seen = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    // Bound enumeration and each stat record. Processes may vanish during
+    // this best-effort snapshot; no attempt to infer exited descendants.
+    for (index, entry) in fs::read_dir("/proc")?.enumerate() {
+        if index >= 65536 || std::time::Instant::now() >= deadline {
+            return Err(io::Error::other("Process group scan limit"));
+        }
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else { continue; };
+        let Ok(file) = File::open(entry.path().join("stat")) else { continue; };
+        let mut data = String::new();
+        if file.take(8193).read_to_string(&mut data).is_err() || data.len() > 8192 { continue; }
+        let Some((cpu, rss)) = linux_stat(&data, group) else { continue; };
+        leader_seen |= pid == group;
+        processes += 1;
+        ticks += u128::from(cpu);
+        bytes = bytes.checked_add(rss.checked_mul(page_bytes as u64)
+            .ok_or_else(|| io::Error::other("RSS overflow"))?)
+            .ok_or_else(|| io::Error::other("RSS overflow"))?;
+    }
+    if !leader_seen { return Err(io::Error::other("Workstation leader not measurable")); }
+    group_snapshot(processes, ticks * 1000, ticks_per_sec as u128, bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
+    // libproc enumerates the owned process group directly. Fixed capacity
+    // avoids unbounded allocation; a full buffer is not a complete report.
+    let mut pids = vec![0 as libc::pid_t; 16384];
+    let capacity = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    let count = unsafe { libc::proc_listpgrppids(group as libc::pid_t, pids.as_mut_ptr().cast(), capacity) };
+    if count <= 0 || count as usize >= pids.len() { return Err(io::Error::other("Process group unavailable")); }
+    let mut timebase: libc::mach_timebase_info_data_t = unsafe { std::mem::zeroed() };
+    if unsafe { libc::mach_timebase_info(&mut timebase) } != 0 || timebase.denom == 0 || timebase.numer == 0 {
+        return Err(io::Error::other("Mach accounting units unavailable"));
+    }
+    let mut processes = 0u32;
+    let mut ticks = 0u128;
+    let mut bytes = 0u64;
+    let mut leader_seen = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    for &pid in &pids[..count as usize] {
+        if std::time::Instant::now() >= deadline { return Err(io::Error::other("Process group scan limit")); }
+        if pid <= 0 || unsafe { libc::getpgid(pid) } != group as libc::pid_t { continue; }
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&info) as libc::c_int;
+        let result = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0,
+            (&mut info as *mut libc::proc_taskinfo).cast(), size) };
+        if result != size || unsafe { libc::getpgid(pid) } != group as libc::pid_t { continue; }
+        leader_seen |= pid as u32 == group;
+        processes += 1;
+        ticks += u128::from(info.pti_total_user) + u128::from(info.pti_total_system);
+        bytes = bytes.checked_add(info.pti_resident_size).ok_or_else(|| io::Error::other("RSS overflow"))?;
+    }
+    if !leader_seen { return Err(io::Error::other("Workstation leader not measurable")); }
+    group_snapshot(processes, ticks * u128::from(timebase.numer),
+        u128::from(timebase.denom) * 1_000_000, bytes)
+}
+
 struct Config {
     node: PathBuf,
     home: PathBuf,
@@ -88,6 +198,28 @@ impl WindowsJob {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    fn resources(&self) -> io::Result<ProcessResources> {
+        use windows_sys::Win32::System::JobObjects::*;
+        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { QueryInformationJobObject(self.raw(), JobObjectBasicAccountingInformation,
+            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of_val(&accounting) as u32, std::ptr::null_mut()) } == 0 ||
+            unsafe { QueryInformationJobObject(self.raw(), JobObjectExtendedLimitInformation,
+            (&mut limits as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32, std::ptr::null_mut()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // 100-ns units include terminated job members. PeakJobMemoryUsed
+        // is the kernel's job memory metric, not current aggregate RSS.
+        let user = u64::try_from(accounting.TotalUserTime).map_err(|_| io::Error::other("Invalid job CPU time"))?;
+        let kernel = u64::try_from(accounting.TotalKernelTime).map_err(|_| io::Error::other("Invalid job CPU time"))?;
+        let cpu_ms = user.checked_add(kernel).ok_or_else(|| io::Error::other("Job CPU overflow"))? / 10_000;
+        Ok(ProcessResources { protocol: "omi-workstation-process-resources/1",
+            scope: "windows-job-lifetime", active_processes: accounting.ActiveProcesses,
+            cpu_ms, memory_mib: mib_ceil(limits.PeakJobMemoryUsed as u64) })
     }
 
     fn active(&self) -> io::Result<u32> {
@@ -145,6 +277,22 @@ impl OwnedChild {
 
     #[cfg(not(unix))]
     fn exited(&mut self) -> io::Result<bool> { self.child.try_wait().map(|s| s.is_some()) }
+
+    fn resources(&mut self) -> io::Result<ProcessResources> {
+        if self.stopped || self.exited()? {
+            return Err(io::Error::other("Workstation not running"));
+        }
+        #[cfg(unix)]
+        {
+            // The unreaped owned leader anchors its process-group identity.
+            // Check before and after the best-effort scan.
+            let result = unix_group_resources(self.child.id())?;
+            if self.exited()? { return Err(io::Error::other("Workstation exited during measurement")); }
+            Ok(result)
+        }
+        #[cfg(target_os = "windows")]
+        self.job.as_ref().ok_or_else(|| io::Error::other("Workstation job unavailable"))?.resources()
+    }
 
     fn stop(&mut self) -> io::Result<()> {
         if self.stopped { return Ok(()); }
@@ -468,6 +616,23 @@ pub async fn native_workstation_capability(webview: tauri::Webview, app: tauri::
             selected_package_sequence, previous_package_sequence,
         })
     }).await.map_err(|_| "Workstation capability check failed.".to_string())?
+}
+
+// Read-only, on-demand accounting. Independent of pairing codes and the
+// HTTP resource report: only Studio's own running native job is measurable.
+#[tauri::command]
+pub async fn native_workstation_process_resources(webview: tauri::Webview)
+    -> Result<Option<ProcessResources>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = RUNNING.try_lock().map_err(|_| "Workstation state unavailable.".to_string())?;
+        if EXITING.load(Ordering::Acquire) { return Ok(None); }
+        match slot.as_mut() {
+            Some(running) => running.child.resources().map(Some)
+                .map_err(|_| "Workstation process accounting unavailable.".to_string()),
+            None => Ok(None),
+        }
+    }).await.map_err(|_| "Workstation process accounting failed.".to_string())?
 }
 
 #[tauri::command]
