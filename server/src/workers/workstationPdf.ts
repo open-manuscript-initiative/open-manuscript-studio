@@ -7,7 +7,7 @@ import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, VivliostylePdfError } from '../services/vivliostylePdfRenderer.js';
+import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, VivliostylePdfError, PdfOutputMemoryUnavailableError, type VivliostyleRenderTiming } from '../services/vivliostylePdfRenderer.js';
 import { executeIssuePdfSliceRange, executeIssuePdfSliceBatch, ISSUE_BATCH_MEDIA_TYPE, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
@@ -210,8 +210,12 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer, c
     case '/render/pdf': {
       const job = JSON.parse(input.toString());
       if (typeof job.html !== 'string') throw new Error('Invalid source');
-      const pdf = await renderVivliostylePdfLocally(job.html);
-      return { type: 'application/pdf', body: Buffer.from(pdf.bytes), renderer: pdf.renderer, version: pdf.rendererVersion };
+      let timing: VivliostyleRenderTiming | undefined;
+      const pdf = await renderVivliostylePdfLocally(job.html, { canAllocate, recordTiming: value => { timing = value; } });
+      // The artifact owns a dedicated, completed buffer; do not copy it
+      // merely to change the Uint8Array view into a Buffer for transport.
+      return { type: 'application/pdf', body: Buffer.from(pdf.bytes.buffer, pdf.bytes.byteOffset, pdf.bytes.byteLength),
+        renderer: pdf.renderer, version: pdf.rendererVersion, timing };
     }
     case '/render/press': {
       const { executePressPdf } = await import('../services/pressPdf.js');
@@ -305,7 +309,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Workstation-Status, X-OMI-Workstation-Queue, X-OMI-Workstation-Pdf-Batch');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Render-Timing, X-OMI-Workstation-Status, X-OMI-Workstation-Queue, X-OMI-Workstation-Pdf-Batch');
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-OMI-Workstation-Permit');
@@ -434,11 +438,13 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (result.renderer) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
+        if (result.timing) res.setHeader('X-OMI-Render-Timing', JSON.stringify(result.timing));
       }
       res.writeHead(200, { 'Content-Type': result.type });
       await sendResult(res, result.body);
     } catch (error) {
       if (recoveryRequired) rejectUnverifiedCleanup(res);
+      else if (error instanceof PdfOutputMemoryUnavailableError) { if (!res.destroyed && !res.headersSent) rejectResource(res); }
       else if (!res.destroyed && !res.headersSent) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         error: { code: error instanceof PressStageError || error instanceof VivliostylePdfError ? error.code : 'WORKSTATION_PDF_FAILED',
           message: path === '/validate/jats'
