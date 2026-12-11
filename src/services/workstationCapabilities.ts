@@ -44,6 +44,8 @@ export interface WorkstationResourceReport {
   logicalParallelism: number;
   nodeRssMiB: number;
   busy: boolean;
+  cpuBusyPercent?: number;
+  priority?: 'lowered' | 'unavailable';
   lastAttempt: null | {
     kind: 'document' | 'dependency-check';
     elapsedMs: number;
@@ -69,6 +71,10 @@ export function parseWorkstationResources(value: unknown): WorkstationResourceRe
   if (value.profile !== 'custom' && value.reserveMiB !== expected[value.profile]) {
     throw new Error('Invalid workstation resource profile.');
   }
+  if ((value.cpuBusyPercent !== undefined && !boundedInteger(value.cpuBusyPercent, 50, 100)) ||
+      (value.priority !== undefined && value.priority !== 'lowered' && value.priority !== 'unavailable')) {
+    throw new Error('Invalid workstation scheduling report.');
+  }
   let lastAttempt: WorkstationResourceReport['lastAttempt'] = null;
   if (value.lastAttempt !== null) {
     const attempt = value.lastAttempt;
@@ -81,5 +87,7 @@ export function parseWorkstationResources(value: unknown): WorkstationResourceRe
   }
   return { protocol: value.protocol, profile: value.profile, reserveMiB: value.reserveMiB,
     availableMiB: value.availableMiB, logicalParallelism: value.logicalParallelism,
-    nodeRssMiB: value.nodeRssMiB, busy: value.busy, lastAttempt };
+    nodeRssMiB: value.nodeRssMiB, busy: value.busy, lastAttempt,
+    ...(value.cpuBusyPercent !== undefined ? { cpuBusyPercent: value.cpuBusyPercent } : {}),
+    ...(value.priority !== undefined ? { priority: value.priority } : {}) };
 }
