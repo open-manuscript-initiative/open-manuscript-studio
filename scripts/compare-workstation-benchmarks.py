@@ -36,6 +36,22 @@ def read_receipt(path):
     return json.loads(raw)
 
 
+RENDER_PHASES = ("validationMs", "versionCheckMs", "inputStagingMs", "cliBuildMs",
+                 "outputReadMs", "cleanupMs")
+
+
+def validate_render_timing(value):
+    require(isinstance(value, dict) and value.get("protocol") == "omi-render-phases/1"
+            and all(integer(value.get(k)) for k in (*RENDER_PHASES, "totalMs"))
+            and type(value.get("versionPromiseReused")) is bool,
+            "Invalid renderer phase timing.")
+    require(abs(sum(value[k] for k in RENDER_PHASES) - value["totalMs"]) <= 4,
+            "Renderer phase timing does not reconcile.")
+    # Rebuild a fixed schema. Unknown fields never propagate into a receipt.
+    return {"protocol": value["protocol"], **{k: value[k] for k in (*RENDER_PHASES, "totalMs")},
+            "versionPromiseReused": value["versionPromiseReused"]}
+
+
 def validate_operation(value, sampled):
     require(isinstance(value, dict) and all(integer(value.get(k)) for k in METRICS)
             and digest(value.get("responseSha256")), "Invalid benchmark operation.")
@@ -126,6 +142,18 @@ def summarize(receipt):
             for field in ("sampledPeakSummedRssBytes", "sampledPeakWorkspaceAllocatedBytes"):
                 values = [v.get(field) for v in samples]
                 row[field] = max(values) if all(v is not None for v in values) else None
+        timing = render.get("renderTiming")
+        if timing is not None:
+            timing = validate_render_timing(timing)
+            require(timing["totalMs"] <= render["workerElapsedMs"] + 1,
+                    "Renderer phase timing exceeds worker attempt.")
+            row.update({"renderValidationMs": timing["validationMs"],
+                        "renderVersionCheckMs": timing["versionCheckMs"],
+                        "renderInputStagingMs": timing["inputStagingMs"],
+                        "renderCliBuildMs": timing["cliBuildMs"],
+                        "renderOutputReadMs": timing["outputReadMs"],
+                        "renderCleanupMs": timing["cleanupMs"],
+                        "renderProfileTotalMs": timing["totalMs"]})
         batch = run.get("batchComparison")
         if batch is not None:
             require(isinstance(batch, dict) and batch.get("descriptiveOnly") is True,
@@ -179,6 +207,8 @@ def compare(baseline, candidate):
                    "memoryReserveMiB", "sampledProcessTreeAndWorkspace") if old[k] != new[k]]
     # Even matching receipts cannot establish identical hosted hardware,
     # load, complete runtime dependency identity or causal improvement.
+    if ("renderCliBuildMs" in old["medians"]) != ("renderCliBuildMs" in new["medians"]):
+        differences.append("renderPhaseCoverageDiffers")
     differences.extend(["hostHardwareAndLoadNotProvenEqual", "fullRuntimeDependencyIdentityNotProvenEqual"])
     metrics = {}
     for key in old["medians"].keys() & new["medians"].keys():
