@@ -80,3 +80,31 @@ See [LCC-08d native bootstrap candidates](workstation-runtime-candidate.md) for 
 See [LCC-08g signed package store](workstation-package-store.md) for the offline operator transaction core. The native app does not yet consume or launch these packages.
 
 See [LCC-08h native signed launch](native-workstation-signed-launch.md) for opt-in independently verified signed-store launch and the shared lifetime lock. Builds without a compiled distribution key retain the existing manual mode.
+
+
+## LCC-08o — Unix process-group lifecycle
+
+Linux and macOS native launches create a dedicated process group before
+executing the pinned Node runtime. A fixed Node preload monitors the native
+parent's stdin pipe for EOF or errors and requests SIGKILL for its own
+process group. The parent holds the write end for the lifetime of the
+owned child; an abrupt native-parent exit closes it. Normal stop, failed
+readiness and normal app shutdown signal the group from native code and
+reap the leader. A non-reaping waitid probe retains the leader PID until
+group signalling, avoiding a signal to a recycled process group ID.
+
+The persistent signed-store lease stays with the owned child; if native
+shutdown cannot be verified it is retained on disk for deliberate operator
+review. No stale-lock expiry, remote fallback, unrelated process-name search
+or generic shell IPC is added.
+
+This covers descendants inheriting the process group, not descendants that
+create a different group/session, a stalled Node event loop that cannot
+react to EOF, privileged processes, kernel failure, or complete adversarial
+sandboxing. Forced parent death deliberately leaves the signed-store lock
+on disk. Only the leader is reaped by Studio; descendants are signalled,
+not independently waited on. Windows retains direct-child cleanup pending
+its separate Job Object increment. Manual standalone processors are unchanged.
+The Unix regression exercises an actual Node grandchild listening on an
+isolated loopback port and verifies that native stop and parent pipe EOF
+close it. It is not a physical-device crash or Chromium containment test.
