@@ -158,3 +158,55 @@ test('LCC-08i: local package selection changes invalidate previous local and sha
   expect(localPosts).toBe(0);
   expect(remotePosts()).toBe(0);
 });
+
+
+test('LCC-08v: paused local queue preserves destination, priority and cancellation before transmission', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const localJobs: string[] = [];
+  await page.route(endpoint + '/**', route => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204, headers});
+    expect(req.headers().authorization).toBe('Bearer ' + code);
+    const path = new URL(req.url()).pathname;
+    if (path === '/capability') return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+    localJobs.push(path);
+    return route.fulfill({headers, body:'test result'});
+  });
+  const result = await page.evaluate(async code => {
+    const {connectWorkstation, capturePublicationProcessor, selectServerProcessor} = await import('/src/services/publicationProcessor.ts');
+    const {localWorkstationQueue: queue} = await import('/src/services/localWorkstationQueue.ts');
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    queue.setEnabled(true);
+    queue.setPaused(true);
+    const first = await capturePublicationProcessor();
+    const stale = first.post('/render/pdf', 'application/json', 'application/pdf', '{}')
+      .then(() => false, error => error instanceof Error && error.message.includes('destination changed'));
+    const queuedBeforeSwitch = queue.getSnapshot().waiting.length;
+    selectServerProcessor();
+    const staleRejected = await stale;
+    await connectWorkstation(code, AbortSignal.timeout(10000));
+    const local = await capturePublicationProcessor();
+    const run = async (path: string) => {
+      const response = await local.post(path, 'application/json', 'application/json', '{}');
+      return response.text();
+    };
+    const normal = run('/validate/jats');
+    const high = run('/render/pdf');
+    const cancelled = run('/slice/pdf?private=not-transmitted')
+      .then(() => false, error => error instanceof DOMException && error.name === 'AbortError');
+    const jobs = queue.getSnapshot().waiting;
+    queue.setPriority(jobs[1]!.id, 'high');
+    queue.cancel(jobs[2]!.id);
+    const cancelledBeforeSend = await cancelled;
+    const queuedBeforeResume = queue.getSnapshot().waiting.length;
+    queue.setPaused(false);
+    const delivered = await Promise.all([normal, high]);
+    queue.setEnabled(false);
+    return {queuedBeforeSwitch, staleRejected, cancelledBeforeSend, queuedBeforeResume, delivered,
+      remaining:queue.getSnapshot().waiting.length};
+  }, code);
+  expect(result).toEqual({queuedBeforeSwitch:1, staleRejected:true, cancelledBeforeSend:true,
+    queuedBeforeResume:2, delivered:['test result','test result'], remaining:0});
+  expect(localJobs).toEqual(['/render/pdf','/validate/jats']);
+  expect(remotePosts()).toBe(0);
+});
