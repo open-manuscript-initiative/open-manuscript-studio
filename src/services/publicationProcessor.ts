@@ -230,12 +230,15 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
           }
           jobSignal?.throwIfAborted();
           assertCurrent();
+          const ownSignal = localWorkstationQueue.beginTransfer();
+          const transferSignal = jobSignal ? AbortSignal.any([ownSignal, jobSignal]) : ownSignal;
+          transferSignal.throwIfAborted();
           response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
-            referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: jobSignal });
-          jobSignal?.throwIfAborted();
+            referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: transferSignal });
+          transferSignal.throwIfAborted();
           assertCurrent();
           requireLocalResources(response);
-          return holdLocalResponse(response, release, jobSignal);
+          return holdLocalResponse(response, release, transferSignal);
         } catch (error) {
           void response?.body?.cancel().catch(() => {});
           release();
