@@ -311,9 +311,10 @@ test('authenticated body-free permits serialize independent clients and cannot b
   t.after(() => { release(); server.closeAllConnections(); return new Promise<void>(resolve => { server.close(() => resolve()); }); });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
+  const testPort = address.port;
   function send(path: string, method = 'GET', token?: string, data?: Buffer, authorized = true) {
     return new Promise<{status: number; body: string; support: string | undefined}>((resolve, reject) => {
-      const req = request({ host: '127.0.0.1', port: address.port, path, method, headers: {
+      const req = request({ host: '127.0.0.1', port: testPort, path, method, headers: {
         host: '127.0.0.1:43871', origin, authorization: 'Bearer ' + (authorized ? code : 'wrong'),
         ...(token ? {'x-omi-workstation-permit':token} : {}),
         ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
