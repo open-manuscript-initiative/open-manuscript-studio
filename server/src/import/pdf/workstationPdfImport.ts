@@ -1,3 +1,4 @@
+import { verifyWorkstationCleanup } from '../../security/workstationCancellation.js';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +40,6 @@ export async function executeWorkstationPdfImport(bytes: Buffer, fileName: strin
     if (json.byteLength > MAX_WORKSTATION_IMPORT_RESULT_BYTES) throw new Error('PDF reconstruction exceeds the result limit.');
     return json;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true }));
   }
 }
