@@ -31,6 +31,7 @@ import {
   jatsPublicationReleaseFailureMessage,
 } from '../services/jatsReleaseGate';
 import { validateJatsSchema } from '../services/jatsValidationApi';
+import { validateEpubLocally } from '../services/epubValidationApi';
 import {
   buildPdfArtifactDocument,
   pdfFileName,
@@ -76,6 +77,12 @@ export function ExportFormatsPanel() {
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
   const [pdfMode, setPdfMode] = useState<PdfExportMode>('print');
   const [htmlPackaging, setHtmlPackaging] = useState<HtmlExportPackaging>('standalone');
+  const [validateEpub, setValidateEpub] = useState(false);
+  const epubCheckCopy = locale.split('-')[0] === 'hu'
+    ? { label: 'Helyi EPUBCheck-ellenőrzés exportálás előtt', passed: 'Helyi EPUBCheck 5.3.0: sikeres.', failed: 'A helyi EPUBCheck hibát vagy figyelmeztetést talált.', hint: 'Párosított munkaállomást, Java és EPUBCheck 5.3.0 telepítését igényli. Nem helyettesíti a publikálás független ellenőrzését.' }
+    : locale.split('-')[0] === 'de'
+      ? { label: 'Lokale EPUBCheck-Prüfung vor dem Export', passed: 'Lokaler EPUBCheck 5.3.0: bestanden.', failed: 'Lokaler EPUBCheck meldet Fehler oder Warnungen.', hint: 'Erfordert einen gekoppelten Arbeitsplatz, Java und EPUBCheck 5.3.0. Ersetzt nicht die unabhängige Publikationsprüfung.' }
+      : { label: 'Validate with local EPUBCheck before export', passed: 'Local EPUBCheck 5.3.0: passed.', failed: 'Local EPUBCheck reported errors or warnings.', hint: 'Requires a paired workstation, Java and EPUBCheck 5.3.0. Does not replace independent publication validation.' };
   const [busy, setBusy] = useState<ExportId | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -183,7 +190,12 @@ export function ExportFormatsPanel() {
       if (isDirectExportFormat(id)) {
         const result = await buildRegisteredExport(id, manuscript);
         recordAdapterDiagnostics(result);
+        if (id === 'epub' && validateEpub) {
+          const receipt = await validateEpubLocally(result.blob);
+          if (!receipt.valid) throw new Error(epubCheckCopy.failed + ' ' + receipt.codes.join(', '));
+        }
         reportDelivery(await deliverBlob(result.blob, result.fileName));
+        if (id === 'epub' && validateEpub) setNotice(current => (current + ' ' + epubCheckCopy.passed).trim());
         if (id === 'odt' && result.warnings?.length) setNotice((current) => `${current} ${result.warnings!.join(' ')}`.trim());
         return;
       }
@@ -299,6 +311,12 @@ export function ExportFormatsPanel() {
         {selectedId === 'html' ? <label><span>{copy.htmlPackaging}</span><select value={htmlPackaging} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setHtmlPackaging(event.target.value as HtmlExportPackaging); setWebDownload(null); }}><option value="standalone">{copy.htmlStandalone}</option><option value="package">{copy.htmlPackage}</option></select></label> : null}
       </div>
       {selectedFormat ? <div className="studio-settings-hint"><strong>{selectedFormat.label}</strong><p>{selectedFormat.description}</p></div> : null}
+      {selectedId === 'epub' && <div className="studio-settings-hint">
+        <label><input type="checkbox" checked={validateEpub} disabled={busy !== null}
+          onChange={event => { ++exportGeneration.current; setValidateEpub(event.target.checked); setWebDownload(null); }} />
+          {epubCheckCopy.label}</label>
+        <p>{epubCheckCopy.hint}</p>
+      </div>}
       {selectedId === 'pdf' ? <div className="studio-settings-hint" data-pdf-content={pdfContentMode}><strong>{pdfContentLabel}</strong><p>{pdfContentDescription}</p></div> : null}
       {selectedId === 'pdf' ? <div className="studio-settings-hint" data-pdf-mode={pdfMode}><strong>{pdfModeLabel}</strong><p>{pdfModeDescription} {copy.pdfHint}</p></div> : null}
       {selectedId === 'custom' ? <CustomExportPanel /> : (
