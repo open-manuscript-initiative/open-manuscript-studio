@@ -21,6 +21,30 @@ Use the origin shown in the Studio dialog for your installation. Set `VIVLIOSTYL
 
 Enter the session pairing code printed in the terminal. The processor binds to 127.0.0.1:43871, accepts only the configured Studio origin and processes one job at a time. If the browser requests local network access, allow it for your Studio origin. Closing the terminal ends the session. A connection or rendering failure never retries against the Studio server. The server is available as an explicit choice for installations that provide it.
 
+## LCC-02: one processing destination for a reviewed issue
+
+Studio captures the selected processing destination before generating the full
+issue/volume PDF. Physical-page inspection and every approved article/chapter
+slice use that same in-memory processing session. The source PDF is not
+rendered again for individual articles. If the user changes or re-pairs the
+processor, or changes the Studio API origin, the previous processing session
+cannot submit another request; prepare and review a new range plan. In
+particular, changing from the workstation to Studio server cannot upload the
+previous local issue PDF as a side effect of extracting its pages.
+
+The client checks the PDF media type, signature and 96 MiB size limit on
+rendered and extracted artifacts; page evidence is limited to 16 MiB and must
+contain a consistent physical page count (1–2000) and string entries. This
+is a transport sanity check, not independent PDF or PDF/X conformance.
+The existing worker verifies physical slice counts using qpdf. Build and
+derivation manifests retain artifact and parent PDF digests; processor
+credentials remain in memory and are not written into the manifests.
+
+Automated browser regressions use controlled processor responses to check
+the complete issue-to-slice transport, explicit selection changes, exact
+parent PDF bytes, malformed output and zero remote processing calls.
+Actual renderer/qpdf/Poppler and platform acceptance remain separate.
+
 The review and transfer steps still use Studio's existing publication workflow. Page ranges and PDF hashes refer to the finished PDF. Only final publication artifacts go through the existing transfer process. PDF/X validation status and optional press functionality depend on the workstation's tools, profile and validation settings.
 
 ## Magyarul
