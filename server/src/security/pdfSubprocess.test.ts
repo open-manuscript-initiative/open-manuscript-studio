@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from './pdfSubprocess.js';
-import { withWorkstationCancellation, workstationCancelled, workstationCancellationCheckpoint, verifyWorkstationCleanup, WorkstationCleanupUnverifiedError } from './workstationCancellation.js';
+import { withWorkstationCancellation, workstationCancelled, workstationCancellationCheckpoint, verifyWorkstationCleanup, WorkstationCleanupUnverifiedError, markWorkstationCleanupUnverified } from './workstationCancellation.js';
+import { withWorkstationWorkspace, createPublicationStageDirectory, removePublicationStageDirectory, workstationSubprocessEnvironment, isWorkstationWorkspacePath } from './workstationWorkspace.js';
 
 const options = (cwd: string, timeoutMs = 2_000) => ({
   cwd,
@@ -181,4 +182,103 @@ test('failed local temporary-file cleanup cannot be translated into a successful
   // The cleanup wrapper never blocks unrelated work outside a local scope.
   await assert.rejects(verifyWorkstationCleanup(async () => { throw new Error('ordinary failure'); }), /ordinary failure/);
   assert.equal(await verifyWorkstationCleanup(async () => 42), 42);
+});
+
+
+test('admitted local attempts get distinct stage roots and child temp/cache directories', async t => {
+  const parentEnv = { ...process.env };
+  const roots: string[] = [];
+  t.after(async () => { for (const root of roots) await rm(root, { recursive:true, force:true }); });
+  const result = await withWorkstationCancellation(new AbortController().signal, () =>
+    withWorkstationWorkspace(async () => {
+      const first = await createPublicationStageDirectory('omi-test-render-');
+      const second = await createPublicationStageDirectory('omi-test-press-');
+      const root = dirname(first);
+      roots.push(root);
+      assert.equal(dirname(second), root);
+      assert.notEqual(first, second);
+      assert.ok(isWorkstationWorkspacePath(first));
+      assert.ok(!isWorkstationWorkspacePath(dirname(root)));
+      if (process.platform !== 'win32') assert.equal((await stat(root)).mode & 0o077, 0);
+      const input = join(first, 'input');
+      await writeFile(input, 'private fixture');
+      const expectedTemp = join(root, 'tmp');
+      const expectedCache = join(root, 'cache');
+      const source = { ...process.env, TMPDIR: dirname(root), TEMP: dirname(root), XDG_CACHE_HOME: dirname(root) };
+      const child = await runPdfSubprocess(process.execPath, ['-e',
+        "process.stdout.write(JSON.stringify([process.env.TMPDIR,process.env.TMP,process.env.TEMP,process.env.XDG_CACHE_HOME,process.cwd()]))"],
+        { ...options(first), env:source });
+      assert.equal(child.exitCode, 0);
+      const paths = JSON.parse(child.stdout) as string[];
+      assert.deepEqual(paths.slice(0,4), [expectedTemp,expectedTemp,expectedTemp,expectedCache]);
+      assert.equal(relative(first,paths[4]!), '');
+      const explicit = workstationSubprocessEnvironment({ TMPDIR:second, PATH:'installed-tools', HOME:'existing-fonts' });
+      assert.equal(explicit.TMPDIR, second);
+      assert.equal(explicit.TEMP, second);
+      assert.equal(explicit.PATH, 'installed-tools');
+      assert.equal(explicit.HOME, 'existing-fonts');
+      await removePublicationStageDirectory(first);
+      await assert.rejects(stat(input), {code:'ENOENT'});
+      return root;
+    }));
+  await assert.rejects(stat(result), {code:'ENOENT'});
+  const next = await withWorkstationCancellation(new AbortController().signal, () =>
+    withWorkstationWorkspace(async () => {
+      const stage = await createPublicationStageDirectory('omi-test-render-');
+      roots.push(dirname(stage));
+      assert.notEqual(dirname(stage), result);
+      assert.equal(isWorkstationWorkspacePath(result), false);
+      return dirname(stage);
+    }));
+  await assert.rejects(stat(next), {code:'ENOENT'});
+  assert.deepEqual({...process.env},parentEnv);
+  assert.deepEqual(workstationSubprocessEnvironment({TMPDIR:'hosted',PATH:'hosted-tools'}),{TMPDIR:'hosted',PATH:'hosted-tools'});
+});
+
+test('uncertain cleanup retains only the current workspace and normal cancellation removes it', async t => {
+  const roots: string[]=[];
+  t.after(async()=>{for(const root of roots) await rm(root,{recursive:true,force:true});});
+  let retainedFile: string | undefined;
+  let notified=0;
+  await assert.rejects(withWorkstationCancellation(new AbortController().signal, () =>
+    withWorkstationWorkspace(async()=>{
+      const stage=await createPublicationStageDirectory('omi-test-uncertain-');
+      roots.push(dirname(stage));
+      retainedFile=join(stage,'pending');
+      await writeFile(retainedFile,'may still be in use');
+      markWorkstationCleanupUnverified();
+      await removePublicationStageDirectory(stage);
+    }),()=>{notified++;}),WorkstationCleanupUnverifiedError);
+  assert.equal(notified,1);
+  assert.equal(await readFile(retainedFile!,'utf8'),'may still be in use');
+  const controller=new AbortController();
+  let cancelledRoot: string | undefined;
+  await assert.rejects(withWorkstationCancellation(controller.signal, () =>
+    withWorkstationWorkspace(async()=>{
+      const stage=await createPublicationStageDirectory('omi-test-cancelled-');
+      cancelledRoot=dirname(stage);
+      roots.push(cancelledRoot);
+      await writeFile(join(stage,'partial'),'cancelled');
+      controller.abort(workstationCancelled());
+      workstationCancellationCheckpoint();
+    })),{name:'AbortError'});
+  await assert.rejects(stat(cancelledRoot!),{code:'ENOENT'});
+  assert.equal(await readFile(retainedFile!,'utf8'),'may still be in use');
+});
+
+test('hosted stage cleanup and local ownership checks never remove unrelated files', async t => {
+  const outside=await createPublicationStageDirectory('omi-test-hosted-');
+  const marker=join(outside,'marker');
+  await writeFile(marker,'untouched');
+  const roots: string[]=[];
+  t.after(async()=>{await rm(outside,{recursive:true,force:true});for(const root of roots) await rm(root,{recursive:true,force:true});});
+  await assert.rejects(withWorkstationCancellation(new AbortController().signal, () =>
+    withWorkstationWorkspace(async()=>{
+      const stage=await createPublicationStageDirectory('omi-test-owned-');
+      roots.push(dirname(stage));
+      await removePublicationStageDirectory(outside);
+    })),WorkstationCleanupUnverifiedError);
+  assert.equal(await readFile(marker,'utf8'),'untouched');
+  await removePublicationStageDirectory(outside);
+  await assert.rejects(stat(outside),{code:'ENOENT'});
 });
