@@ -204,7 +204,15 @@ const routes = new Map<string, readonly [number, string]>([
   ['/validate/epub', [32 * 1024 * 1024, 'application/epub+zip']],
 ] as const);
 
-async function processJob(path: string, query: URLSearchParams, input: Buffer, canAllocate: (bytes: number) => boolean) {
+interface WorkstationJobResult {
+  type: string;
+  body: Uint8Array | string;
+  renderer?: string;
+  version?: string;
+  timing?: VivliostyleRenderTiming;
+}
+
+async function processJob(path: string, query: URLSearchParams, input: Buffer, canAllocate: (bytes: number) => boolean): Promise<WorkstationJobResult> {
   workstationCancellationCheckpoint();
   switch (path) {
     case '/render/pdf': {
@@ -435,7 +443,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       chunks.length = 0;
       const result = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(() => execute(path, query, input, bytes => admits(resources, bytes))), attempt.requireRecovery);
       if (res.destroyed || attempt.signal.aborted) return;
-      if (result.renderer) {
+      if (result.renderer && result.version) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);
         if (result.timing) res.setHeader('X-OMI-Render-Timing', JSON.stringify(result.timing));
