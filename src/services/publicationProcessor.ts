@@ -33,7 +33,7 @@ function requireLocalResources(response: Response) {
   }
 }
 const remoteKey = 'omi.publication.processor.server';
-type Processor = { kind: 'workstation'; code: string } | { kind: 'server' };
+type Processor = { kind: 'workstation'; code: string; queueSupported: boolean } | { kind: 'server' };
 let workstation: Processor | undefined;
 let selectionEpoch = 0;
 const listeners = new Set<() => void>();
@@ -71,9 +71,39 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
   });
   if (!response.ok || await response.text() !== 'omi-workstation-pdf/1') throw new Error('Connection failed');
   signal.throwIfAborted();
-  selectProcessor({ kind: 'workstation', code });
+  selectProcessor({ kind: 'workstation', code, queueSupported: response.headers.get('X-OMI-Workstation-Queue') === '1' });
 }
 export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
+
+// Body-free negotiation with the exact paired loopback worker. Older workers
+// advertise no support and retain immediate/per-tab scheduling.
+async function reserveWorkstation(code: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(endpoint + '/queue/reserve', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + code, Accept: 'application/json' },
+    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
+  });
+  const result = await readValidationResponse(response, 1024, signal);
+  if (!result || typeof result !== 'object' ||
+      (result as { protocol?: unknown }).protocol !== 'omi-workstation-admission/1') {
+    throw new Error('Invalid local admission permit.');
+  }
+  const permit = (result as { permit?: unknown }).permit;
+  if (typeof permit !== 'string' || !/^[a-f0-9]{64}$/.test(permit)) {
+    throw new Error('Invalid local admission permit.');
+  }
+  return permit;
+}
+
+async function releaseWorkstationPermit(code: string, permit: string): Promise<void> {
+  try {
+    const response = await fetch(endpoint + '/queue/release', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + code, 'X-OMI-Workstation-Permit': permit },
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+      signal: AbortSignal.timeout(2000),
+    });
+    await response.body?.cancel().catch(() => {});
+  } catch { /* The unconsumed grant expires on the workstation. */ }
+}
 
 /** A stopped/replaced local process must not retain an obsolete in-memory code
  * or a captured PDF processing lease. Do not select or authorize the server. */
@@ -181,12 +211,25 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
         const captured = localQueueBody(body);
         const release = await localWorkstationQueue.acquire(localOperation(path), captured.bytes, jobSignal);
         let response: Response | undefined;
+        let permit: string | undefined;
         try {
           // A queued job is bound to the exact original selection epoch,
           // including a re-pair to the same code. Never upload after a change.
           jobSignal?.throwIfAborted();
           assertCurrent();
           headers.set('Authorization', 'Bearer ' + processor.code);
+          if (processor.queueSupported && localWorkstationQueue.getSnapshot().enabled) {
+            const wait = localWorkstationQueue.beginAdmission();
+            try {
+              const signal = AbortSignal.any([wait.signal, AbortSignal.timeout(95_000), ...(jobSignal ? [jobSignal] : [])]);
+              permit = await reserveWorkstation(processor.code, signal);
+              signal.throwIfAborted();
+              assertCurrent();
+              headers.set('X-OMI-Workstation-Permit', permit);
+            } finally { wait.finish(); }
+          }
+          jobSignal?.throwIfAborted();
+          assertCurrent();
           response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
             referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: jobSignal });
           jobSignal?.throwIfAborted();
@@ -197,6 +240,8 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
           void response?.body?.cancel().catch(() => {});
           release();
           throw error;
+        } finally {
+          if (permit) void releaseWorkstationPermit(processor.code, permit);
         }
       }
       // Shared-server requests are unchanged and never join the local queue.
