@@ -114,7 +114,8 @@ class ProcessSamples:
                 complete = False
                 continue
             self.observed.add(identity)
-            self.previous_ticks[identity] = ticks
+            # Never re-count CPU if a malformed sample regresses a counter.
+            self.previous_ticks[identity] = max(ticks, previous) if previous is not None else ticks
         self.rss_peak = max(self.rss_peak, rss)
         self.process_peak = max(self.process_peak, len(selected))
         self.count += 1
