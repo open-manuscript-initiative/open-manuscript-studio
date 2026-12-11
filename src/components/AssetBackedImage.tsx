@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useStudioStore } from '../app/useStudioStore';
+import { useTranslation } from '../i18n';
 import { getAssetPayload } from '../services/assetRepository';
-import { screenImageBudget, screenImageRendition, type RasterSize } from '../services/screenImageRendition';
+import { screenImageBudget, screenImageRendition, type RasterSize, type ScreenImageResult } from '../services/screenImageRendition';
 import type { OmiImageBlockData } from '../types/omi';
 
 export function AssetBackedImage({
@@ -14,6 +15,12 @@ export function AssetBackedImage({
   screenResolution?: boolean;
 }) {
   const manuscriptId = useStudioStore((state) => state.manuscript.id);
+  const { locale } = useTranslation();
+  const unavailableLabel = locale.split('-')[0] === 'hu'
+    ? 'A képernyős előnézet erőforráskorlát vagy dekódolási hiba miatt nem érhető el. Az eredeti kép változatlan; válts teljes grafikai nézetre.'
+    : locale.split('-')[0] === 'de'
+      ? 'Bildschirmvorschau wegen Ressourcenlimit oder Dekodierfehler nicht verfügbar. Das Original bleibt unverändert; zur vollständigen Grafikansicht wechseln.'
+      : 'Screen preview unavailable due to a resource limit or decoding failure. The original is unchanged; switch to full graphics.';
   const placeholderRef = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
   useEffect(() => {
@@ -43,16 +50,19 @@ export function AssetBackedImage({
   // presentation mode: wait for the device-sized rendition instead.
   const [resolvedSrc, setResolvedSrc] = useState(screenResolution ? '' : visual.src);
   const sourceDimensions = useRef<RasterSize | undefined>(undefined);
+  const [previewUnavailable, setPreviewUnavailable] = useState(false);
 
   useEffect(() => {
     let disposed = false;
     let objectUrl: string | undefined;
     sourceDimensions.current = undefined;
+    setPreviewUnavailable(false);
     setResolvedSrc(screenResolution ? '' : visual.src);
     if (deferScreenImage) return () => undefined;
 
     const inlineRaster = screenResolution && /^data:image\/(?:png|jpeg|webp);base64,/i.test(visual.src);
     if (!visual.assetId && !inlineRaster) return () => undefined;
+    const controller = new AbortController();
 
     // Legacy embedded raster images have no assetId; support those without
     // touching external or potentially cross-origin image URLs.
@@ -64,7 +74,7 @@ export function AssetBackedImage({
           if (!bytes && !disposed) setResolvedSrc(visual.src);
           return;
         }
-        const result = screenResolution
+        const result: ScreenImageResult = screenResolution
           ? await screenImageRendition(
               bytes, visual.mediaType || visual.src.match(/^data:(image\/[^;,]+)/i)?.[1] || 'application/octet-stream',
               // Match the actual on-screen frame when possible rather than
@@ -78,11 +88,17 @@ export function AssetBackedImage({
                 && (visual.width ?? 0) > 0 && (visual.height ?? 0) > 0
                 ? { width: visual.width!, height: visual.height! }
                 : undefined,
+              controller.signal,
             )
           : { blob: new Blob([Uint8Array.from(bytes)], { type: visual.mediaType || 'application/octet-stream' }),
               originalDimensions: undefined };
         if (disposed) return;
         sourceDimensions.current = result.originalDimensions;
+        if (result.previewUnavailable) {
+          setPreviewUnavailable(true);
+          setResolvedSrc('');
+          return;
+        }
         objectUrl = URL.createObjectURL(result.blob);
         setResolvedSrc(objectUrl);
       })
@@ -93,6 +109,7 @@ export function AssetBackedImage({
 
     return () => {
       disposed = true;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [manuscriptId, visual.assetId, visual.mediaType, visual.src, visual.width, visual.height, screenResolution, deferScreenImage]);
@@ -119,8 +136,9 @@ export function AssetBackedImage({
         ? { aspectRatio: `${visual.width} / ${visual.height}` }
         : undefined}
       role="img"
-      aria-label={visual.alt || visual.fileName || 'Image asset'}
-    />
+      aria-label={previewUnavailable ? unavailableLabel : visual.alt || visual.fileName || 'Image asset'}
+      title={previewUnavailable ? unavailableLabel : undefined}
+    >{previewUnavailable && <small>{unavailableLabel}</small>}</div>
   );
 }
 

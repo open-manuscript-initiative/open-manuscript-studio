@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { PREPARE_PRESS_PDF } from './pressPdfPython.js';
 import { PressStageError } from '../security/pdfWorkerTransport.js';
-import { validateSourceGamutMap, validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
+import { validateSourceGamutMap, validateSourceGamutReport, convertPressPdf, executePressPdf, printSettingsSchema, validatePressIcc, pressPdfPrefix, pressGhostscriptTimeoutMs, configuredPressValidator, configuredPartialPressPreflight, configuredPressProofExecutable, encodePressPdfResponse, hashBoundedPressFile, type PrintSettings } from './pressPdf.js';
 
 const settings: PrintSettings = { version: 1, standard: 'pdfx-4', condition: 'printer-cmyk', intent: 'relative',
   blackPointCompensation: true, preserveBlack: true, overprint: 'preserve', bleedMm: 3, cropMarks: true, maxInkPercent: 300,
@@ -24,6 +24,15 @@ test('press request rejects paths, invalid inks, duplicates, white overprint and
   assert.match(pressPdfPrefix(settings), /\/N 4/);
   assert.match(pressPdfPrefix(settings), /FOGRA|Printer CMYK/);
   assert.doesNotMatch(pressPdfPrefix(settings), /OMI Red/);
+});
+
+test('proof executable uses the existing default or an absolute operator-controlled path', () => {
+  const local = join(tmpdir(), 'omi proof tools', 'omi-press-proof');
+  assert.equal(configuredPressProofExecutable({}), '/opt/omi-print/preflight/bin/omi-press-proof');
+  assert.equal(configuredPressProofExecutable({ PRINT_PROOF_BIN: local }), local);
+  for (const bad of ['', 'omi-press-proof', './proof', local + '\0']) {
+    assert.throws(() => configuredPressProofExecutable({ PRINT_PROOF_BIN: bad }), /absolute executable path/);
+  }
 });
 
 test('ICC output conditions require a complete pinned CMYK printer profile', () => {

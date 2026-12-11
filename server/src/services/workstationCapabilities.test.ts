@@ -51,9 +51,10 @@ test('dependency discovery is authenticated, uses the single job slot and preser
   t.after(() => { release(); server.closeAllConnections(); return new Promise<void>(resolve => { server.close(() => resolve()); }); });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
+  const port = address.port;
   function get(path: string, authorization: string, source = origin, host = '127.0.0.1:43871') {
     return new Promise<{status: number; body: string}>((resolve, reject) => {
-      const req = request({ host: '127.0.0.1', port: address.port, path, headers: {host, origin: source, authorization} }, res => {
+      const req = request({ host: '127.0.0.1', port, path, headers: {host, origin: source, authorization} }, res => {
         let body = '';
         res.setEncoding('utf8');
         res.on('data', chunk => { body += chunk; });
