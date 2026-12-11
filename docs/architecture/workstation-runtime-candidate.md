@@ -102,3 +102,29 @@ publications are not published or incorporated into release installers.
 A passed smoke is evidence for one synthetic workload, not permission to
 redistribute the dependencies or a substitute for OS containment, complete
 signed package verification, recovery and platform acceptance.
+
+## LCC-08f — Local EPUBCheck and press conversion candidates
+
+The four desktop candidate jobs stage the existing PKP gate's exact
+EPUBCheck 5.3.0 archive (pinned SHA-256), reject unsafe archive paths,
+links, duplicate entries and oversized extraction, and use runner Java 21.
+Valid and intentionally invalid synthetic EPUB 3.0 ZIPs travel only over
+the existing authenticated loopback endpoint. The receipt binds their
+exact digests and records the Java runtime version and executable hash,
+EPUBCheck archive and JAR hashes. An invalid document must be rejected
+with a validation diagnostic. Neither Java nor EPUBCheck is bundled or
+approved for redistribution by this workflow.
+
+A separate Debian Trixie Linux x64 runner stages the same Node/module/npm
+candidate and lock-selected Chromium, with the distribution's Ghostscript
+10.05+, Python/pypdf, and default CMYK printer profile. The real local
+/render/press endpoint produces synthetic PDF/X-4 and PDF/X-1a artifacts;
+their report, exact PDF and ICC hashes, embedded fonts, spot ink, trim and
+bleed are checked. The existing independent pikepdf partial preflight
+inspects those same returned bytes before temporary cleanup. Its scope is
+partial, not complete ISO 15930 validation. Record actual runner tool
+versions and hashes; no claim that the OS packages are reproducibly pinned
+redistributable builds. Windows/macOS press conversion and automatic press
+proof helpers remain untested by this candidate. No production artifact
+or binary is uploaded, no install/update channel is enabled, and existing
+publication and release gates are unchanged.

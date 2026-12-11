@@ -6,6 +6,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[1] / "scripts" / "workstation-publication-candidate.py"
@@ -90,6 +91,53 @@ class PublicationCandidateTest(unittest.TestCase):
             result["engine"] = "libxml2-wasm@0.0.0"
             with self.assertRaisesRegex(ValueError, "receipt"):
                 publication.validate_jats({}, publication.JATS, True)
+
+
+    def test_epub_fixture_and_exact_receipt(self):
+        valid = publication.epub_specimen()
+        invalid = publication.epub_specimen(False)
+        self.assertNotEqual(valid, invalid)
+        self.assertEqual(valid, publication.epub_specimen())
+        with zipfile.ZipFile(io.BytesIO(valid)) as archive:
+            self.assertEqual(archive.infolist()[0].filename, "mimetype")
+            self.assertEqual(archive.infolist()[0].compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(archive.read("mimetype"), b"application/epub+zip")
+        response = {"protocol": "omi-epubcheck/1", "version": "5.3.0",
+                    "sha256": hashlib.sha256(valid).hexdigest(), "valid": True, "codes": []}
+        with patch.object(publication, "request",
+                          side_effect=lambda *args, **kwargs: (
+                              200, {"content-type": "application/json"}, json.dumps(response).encode())):
+            self.assertEqual(publication.validate_epub({}, valid, True), response["sha256"])
+            response["sha256"] = "b" * 64
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                publication.validate_epub({}, valid, True)
+            response["sha256"] = hashlib.sha256(invalid).hexdigest()
+            response["valid"] = False
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                publication.validate_epub({}, invalid, False)
+            response["codes"] = ["PKG-007"]
+            self.assertEqual(publication.validate_epub({}, invalid, False), response["sha256"])
+
+    def test_epubcheck_archive_pin_and_path_rejection(self):
+        archive = self.root / "epubcheck.zip"
+        output = self.root / "epubcheck"
+        with zipfile.ZipFile(archive, "w") as source:
+            source.writestr(publication.EPUBCHECK_ROOT + "/epubcheck.jar", b"fixture")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            publication.stage_epubcheck(archive, output)
+        self.assertFalse(output.exists())
+        with patch.object(publication, "EPUBCHECK_ARCHIVE_SHA256",
+                          hashlib.sha256(archive.read_bytes()).hexdigest()):
+            publication.stage_epubcheck(archive, output)
+        self.assertEqual((output / publication.EPUBCHECK_ROOT / "epubcheck.jar").read_bytes(), b"fixture")
+        bad = self.root / "unsafe.zip"
+        with zipfile.ZipFile(bad, "w") as source:
+            source.writestr(publication.EPUBCHECK_ROOT + "/../escape", b"not allowed")
+        with patch.object(publication, "EPUBCHECK_ARCHIVE_SHA256",
+                          hashlib.sha256(bad.read_bytes()).hexdigest()):
+            with self.assertRaisesRegex(ValueError, "path"):
+                publication.stage_epubcheck(bad, self.root / "unsafe")
+        self.assertFalse((self.root / "unsafe").exists())
 
 
 if __name__ == "__main__":

@@ -158,19 +158,98 @@ jobs:
             npx --no-install playwright install chromium
           fi
           node scripts/prepare-workstation-browser.mjs workstation-browser-identity.json
-      - name: Test real PDF and JATS through the staged local workstation
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Stage the exact pinned EPUBCheck distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 --max-filesize 134217728 https://github.com/w3c/epubcheck/releases/download/v5.3.0/epubcheck-5.3.0.zip -o workstation-epubcheck.zip
+          python scripts/workstation-publication-candidate.py stage-epubcheck workstation-epubcheck.zip workstation-epubcheck
+      - name: Test real PDF, JATS and EPUB through the staged local workstation
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          python scripts/workstation-publication-candidate.py smoke "$TARGET" workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json
+          python scripts/workstation-publication-candidate.py smoke "$TARGET" workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json --epub-home workstation-epubcheck
           cp workstation-publication-candidate/publication-manifest.json runtime-evidence/publication/manifest.json
       # Until actual license, signature and release approval, never upload the
       # staged executable or install it into the released Tauri bundle.
       - uses: actions/upload-artifact@v7
         with:
           name: workstation-runtime-evidence-${{ matrix.target }}
+          path: runtime-evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  press-candidate:
+    name: Stage and exercise local press candidate (Linux)
+    needs: module
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install isolated press runner tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3 python3-pypdf python3-pikepdf python3-pil ghostscript fonts-urw-base35 poppler-data poppler-utils qpdf
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: workstation-bootstrap-module
+          path: workstation-module
+      - uses: actions/download-artifact@v7
+        with:
+          name: workstation-publication-lock
+          path: workstation-publication-lock
+      - name: Stage the same exact Node, module and npm lock
+        shell: bash
+        env:
+          NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org/'
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          mkdir runtime-evidence
+          git show HEAD:local-typesetter/workstation.package.json > workstation-expected-recipe.json
+          cmp workstation-expected-recipe.json workstation-publication-lock/package.json
+          node scripts/workstation-dependency-evidence.mjs check-lock workstation-publication-lock
+          python3 scripts/workstation-runtime-candidate.py stage linux-x64 workstation-module/workstation.mjs workstation-runtime-candidate "$source_sha"
+          python3 scripts/workstation-runtime-candidate.py smoke linux-x64 workstation-runtime-candidate "$source_sha" runtime-evidence/smoke.json
+          cp workstation-runtime-candidate/manifest.json runtime-evidence/manifest.json
+          cp workstation-runtime-candidate/LICENSE.node runtime-evidence/LICENSE.node
+          python3 scripts/workstation-publication-candidate.py stage linux-x64 workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$source_sha"
+          cd workstation-publication-candidate
+          npm ci --ignore-scripts --include=optional --no-audit --no-fund
+          npm sbom --sbom-format=cyclonedx --sbom-type=application > sbom.cdx.json
+          cd ..
+          cmp workstation-publication-lock/package-lock.json workstation-publication-candidate/package-lock.json
+          mkdir runtime-evidence/publication
+          node scripts/workstation-dependency-evidence.mjs prepare workstation-publication-candidate runtime-evidence/publication/dependencies "$source_sha" "$(npm --version)"
+      - name: Install lock-selected Chromium on Debian press runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium
+          node scripts/prepare-workstation-browser.mjs workstation-browser-identity.json
+      - name: Exercise local PDF/X-4 and PDF/X-1a with exact-output partial preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/workstation-publication-candidate.py smoke linux-x64 workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json --press-icc /usr/share/color/icc/ghostscript/default_cmyk.icc
+          cp workstation-publication-candidate/publication-manifest.json runtime-evidence/publication/manifest.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-runtime-evidence-linux-press
           path: runtime-evidence/
           if-no-files-found: error
           retention-days: 14

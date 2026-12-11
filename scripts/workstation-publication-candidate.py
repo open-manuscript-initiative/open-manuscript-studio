@@ -5,16 +5,21 @@ Only isolated, locally staged CI candidates and synthetic documents are used.
 This is not a distributable installer, signature verifier or update mechanism.
 """
 import argparse
+import base64
 import hashlib
 import http.client
 import importlib.util
 import json
+import io
 from pathlib import Path
 import queue
 import re
 import shutil
 import subprocess
+import stat
+import tempfile
 import threading
+import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
     "runtime_candidate", Path(__file__).with_name("workstation-runtime-candidate.py"))
@@ -181,7 +186,217 @@ def verify_pdf_pages(headers, pdf):
             "extractedPdfSha256": hashlib.sha256(extracted).hexdigest()}
 
 
-def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, evidence):
+
+EPUBCHECK_VERSION = "5.3.0"
+EPUBCHECK_ARCHIVE_SHA256 = "6c07e68584b2e2ce2f89fe06e1246dfead3eb36b46b340e7d93524f29dcff6c5"
+EPUBCHECK_ROOT = "epubcheck-" + EPUBCHECK_VERSION
+MAX_EPUBCHECK_ARCHIVE = 128 * 1024 * 1024
+MAX_EPUBCHECK_UNPACKED = 256 * 1024 * 1024
+MAX_TOOL_BINARY = 256 * 1024 * 1024
+PRESS_HTML = ('<!doctype html><html><head><meta charset="utf-8"><style>'
+              '@page{size:210mm 297mm;bleed:3mm;marks:none;margin:20mm}'
+              'body{font:12pt sans-serif}p{color:#ff0000}</style></head>'
+              '<body><h1>Print specimen</h1><p>ICC and spot ink specimen.</p></body></html>')
+
+
+def stage_epubcheck(archive, output):
+    # Same exact upstream archive pin used by the PKP publication gate.
+    require(runtime.hash_file(archive, MAX_EPUBCHECK_ARCHIVE)["sha256"] == EPUBCHECK_ARCHIVE_SHA256,
+            "EPUBCheck archive SHA-256 mismatch.")
+    output.mkdir(mode=0o700)
+    try:
+        with zipfile.ZipFile(archive) as source:
+            entries = source.infolist()
+            require(len(entries) <= 4096, "EPUBCheck archive entry limit exceeded.")
+            seen = set()
+            total = 0
+            for entry in entries:
+                raw = entry.filename.rstrip("/")
+                parts = raw.split("/")
+                require(parts[0] == EPUBCHECK_ROOT and all(
+                    part and part not in (".", "..") and "\\" not in part and
+                    ":" not in part and not part.endswith((".", " "))
+                    for part in parts) and len(raw) <= 512,
+                    "Unexpected EPUBCheck archive member path.")
+                key = raw.casefold()
+                require(key not in seen and not (entry.flag_bits & 1),
+                        "Duplicate or encrypted EPUBCheck archive member.")
+                seen.add(key)
+                mode = stat.S_IFMT(entry.external_attr >> 16)
+                destination = output.joinpath(*parts)
+                if entry.is_dir():
+                    require(mode in (0, stat.S_IFDIR), "Non-directory archive member.")
+                    destination.mkdir(parents=True, exist_ok=True)
+                    continue
+                require(mode in (0, stat.S_IFREG) and len(parts) > 1,
+                        "Linked or special EPUBCheck archive member.")
+                total += entry.file_size
+                require(total <= MAX_EPUBCHECK_UNPACKED and entry.file_size <= MAX_EPUBCHECK_ARCHIVE,
+                        "EPUBCheck archive exceeds unpacked budget.")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with source.open(entry) as stream:
+                    if entry.file_size:
+                        runtime.copy_member(stream, destination, entry.file_size, MAX_EPUBCHECK_ARCHIVE)
+                    else:
+                        with destination.open("xb"):
+                            pass
+        jar = output / EPUBCHECK_ROOT / "epubcheck.jar"
+        jar_info = runtime.hash_file(jar, MAX_EPUBCHECK_ARCHIVE)
+        write_json(output / "epubcheck-stage.json", {
+            "version": EPUBCHECK_VERSION, "archiveSha256": EPUBCHECK_ARCHIVE_SHA256,
+            "jar": jar_info, "approval": "pending", "distributionReady": False})
+    except BaseException:
+        shutil.rmtree(output)
+        raise
+
+
+def epub_configuration(home):
+    home = home.resolve(strict=True)
+    jar = home / EPUBCHECK_ROOT / "epubcheck.jar"
+    metadata = home / "epubcheck-stage.json"
+    runtime.regular_size(metadata, 16 * 1024)
+    require(json.loads(metadata.read_text(encoding="utf-8")) == {
+        "version": EPUBCHECK_VERSION, "archiveSha256": EPUBCHECK_ARCHIVE_SHA256,
+        "jar": runtime.hash_file(jar, MAX_EPUBCHECK_ARCHIVE),
+        "approval": "pending", "distributionReady": False},
+        "EPUBCheck staged identity mismatch.")
+    executable = shutil.which("java")
+    require(executable, "Runner Java is missing.")
+    java = Path(executable).resolve(strict=True)
+    result = subprocess.run([str(java), "-version"], env=runtime.local_environment(),
+                            capture_output=True, timeout=15, check=True)
+    match = re.search(r'version "(21(?:\.[0-9]+){1,2}(?:[-+][A-Za-z0-9.+-]+)?)"',
+                      (result.stdout + result.stderr).decode("utf-8", errors="replace"))
+    require(match, "Expected the Java 21 runner runtime.")
+    return {"EPUBCHECK_JAR": str(jar), "EPUBCHECK_JAVA_BIN": str(java)}, {
+        "version": EPUBCHECK_VERSION, "archiveSha256": EPUBCHECK_ARCHIVE_SHA256,
+        "jarSha256": runtime.hash_file(jar, MAX_EPUBCHECK_ARCHIVE)["sha256"],
+        "javaVersion": match.group(1), "javaExecutableSha256": runtime.hash_file(java, MAX_TOOL_BINARY)["sha256"],
+        "bundled": False}
+
+
+def epub_specimen(valid=True):
+    # Small, deterministic, synthetic EPUB 3.0. No manuscript input or network.
+    container = ('<?xml version="1.0" encoding="UTF-8"?>'
+                 '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                 '<rootfiles><rootfile full-path="EPUB/package.opf" '
+                 'media-type="application/oebps-package+xml"/></rootfiles></container>')
+    opf = ('<?xml version="1.0" encoding="UTF-8"?>'
+           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="en">'
+           '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+           '<dc:identifier id="pub-id">urn:uuid:0c56c640-1a9c-4c78-a0f8-0e0504c5c6e8</dc:identifier>'
+           '<dc:title>Local EPUB specimen</dc:title><dc:language>en</dc:language>'
+           '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>'
+           '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+           '<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
+           '<spine><itemref idref="text"/></spine></package>')
+    nav = ('<?xml version="1.0" encoding="UTF-8"?>'
+           '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en" xml:lang="en">'
+           '<head><title>Contents</title></head><body><nav epub:type="toc" id="toc">'
+           '<h1>Contents</h1><ol><li><a href="text.xhtml">Local chapter</a></li></ol></nav></body></html>')
+    chapter = ('<?xml version="1.0" encoding="UTF-8"?>'
+               '<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">'
+               '<head><title>Local chapter</title></head><body><h1>Local chapter</h1>'
+               '<p>Synthetic publication validation only.</p></body></html>')
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        def add(name, value, compression=zipfile.ZIP_DEFLATED):
+            entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+            archive.writestr(entry, value, compress_type=compression)
+        add("mimetype", "application/epub+zip" if valid else "zpplication/epub+zip", zipfile.ZIP_STORED)
+        add("META-INF/container.xml", container)
+        add("EPUB/package.opf", opf)
+        add("EPUB/nav.xhtml", nav)
+        add("EPUB/text.xhtml", chapter)
+    return stream.getvalue()
+
+
+def validate_epub(headers, data, valid):
+    _, response = successful(request("/validate/epub", headers, data, "application/epub+zip",
+                                     timeout=110), "application/json")
+    result = json.loads(response)
+    digest = hashlib.sha256(data).hexdigest()
+    require(result.get("protocol") == "omi-epubcheck/1" and result.get("version") == EPUBCHECK_VERSION and
+            result.get("sha256") == digest and result.get("valid") is valid and
+            isinstance(result.get("codes"), list) and (valid or bool(result["codes"])),
+            "Local EPUBCheck receipt does not match the specimen.")
+    return digest
+
+
+def press_configuration(icc_path):
+    # Only the CI-owned optional Linux press drill uses these explicit tools.
+    icc = icc_path.resolve(strict=True)
+    icc_info = runtime.hash_file(icc, 8 * 1024 * 1024)
+    gs_path = shutil.which("gs")
+    require(gs_path, "Ghostscript missing.")
+    gs = Path(gs_path).resolve(strict=True)
+    python = Path("/usr/bin/python3").resolve(strict=True)
+    env = runtime.local_environment()
+    gs_version = subprocess.run([str(gs), "--version"], env=env, capture_output=True,
+                                timeout=15, check=True).stdout.decode("ascii").strip()
+    require(re.fullmatch(r"10\.(?:0[5-9]|[1-9]\d)\.\d+", gs_version),
+            "Ghostscript 10.05+ required for press candidate.")
+    versions = subprocess.run([str(python), "-I", "-c",
+        "import sys,json,pypdf,pikepdf; from PIL import Image; print(json.dumps([sys.version.split()[0],pypdf.__version__,pikepdf.__version__,Image.__version__]))"],
+        env=env, capture_output=True, timeout=15, check=True)
+    py_version, pypdf, pikepdf, pillow = json.loads(versions.stdout)
+    return {"PRINT_GHOSTSCRIPT_BIN": str(gs), "PRINT_PYTHON_BIN": str(python),
+            "PRINT_ICC_PRINTER_CMYK": str(icc), "PRINT_ICC_PRINTER_CMYK_SHA256": icc_info["sha256"],
+            "PRINT_PDFX_VALIDATION_POLICY": "optional"}, {
+                "ghostscriptVersion": gs_version, "ghostscriptExecutableSha256": runtime.hash_file(gs, MAX_TOOL_BINARY)["sha256"],
+                "pythonVersion": py_version, "pythonExecutableSha256": runtime.hash_file(python, MAX_TOOL_BINARY)["sha256"],
+                "pypdfVersion": pypdf, "pikepdfVersion": pikepdf, "pillowVersion": pillow,
+                "iccSha256": icc_info["sha256"], "bundled": False}
+
+
+def verify_press(headers, tool_info, standard):
+    settings = {"version": 1, "standard": standard, "condition": "printer-cmyk", "intent": "relative",
+                "blackPointCompensation": True, "preserveBlack": True, "overprint": "preserve",
+                "bleedMm": 3, "cropMarks": True, "maxInkPercent": 300,
+                "inks": [{"name": "OMI Red", "kind": "spot", "sourceRgb": "#ff0000",
+                          "cmyk": [0, 100, 100, 0], "overprint": True}]}
+    job = json.dumps({"html": PRESS_HTML, "settings": settings}).encode("utf-8")
+    _, payload = successful(request("/render/press", headers, job, "application/json",
+                                    limit=16 * 1024 * 1024, timeout=580), "application/json")
+    artifact = json.loads(payload)
+    pdf = base64.b64decode(artifact["pdf"], validate=True)
+    report = artifact["report"]
+    digest = hashlib.sha256(pdf).hexdigest()
+    require(5 <= len(pdf) <= MAX_PDF and pdf.startswith(b"%PDF-") and
+            report["protocol"] == "omi-press-pdf/1" and report["standard"] == standard and
+            report["pdfSha256"] == digest and report["iccSha256"] == tool_info["iccSha256"] and
+            report["engine"] == {"name": "ghostscript", "version": tool_info["ghostscriptVersion"]} and
+            report["structuralChecks"] == "passed" and report["pageCount"] == 1 and
+            report["embeddedFontCount"] >= 1 and report["spotPlates"] == ["OMI Red"] and
+            report["independentPdfXValidation"] == "not-run" and
+            report["independentPdfXValidationRequired"] is False,
+            "Press artifact identity or structural receipt mismatch.")
+    page = report["pages"][0]
+    require(abs(page["trimMm"][0] - 210) < .1 and abs(page["trimMm"][1] - 297) < .1 and
+            abs(page["bleedMm"] - 3) < .1, "Unexpected press trim/bleed geometry.")
+    # Use the existing independent partial preflight on exactly the returned
+    # bytes, not a separately rendered sample. Never label this full ISO validation.
+    with tempfile.TemporaryDirectory(prefix="omi-local-press-review-") as directory:
+        path = Path(directory) / "specimen.pdf"
+        path.write_bytes(pdf)
+        output = Path(directory) / "partial.json"
+        subprocess.run(["/usr/bin/python3", str(Path(__file__).with_name("partial-pdfx-preflight.py").resolve()),
+                        standard, str(path), str(output)], env=runtime.local_environment(),
+                       timeout=60, check=True)
+        runtime.regular_size(output, MAX_JSON)
+        partial = json.loads(output.read_text(encoding="utf-8"))
+        require(partial["protocol"] == "omi-partial-preflight/1" and partial["scope"] == "partial" and
+                partial["standard"] == standard and partial["sha256"] == digest and
+                partial["status"] == "passed" and partial["version"] == tool_info["pikepdfVersion"],
+                "Independent partial preflight did not verify the returned bytes.")
+        require(runtime.hash_file(path, MAX_PDF)["sha256"] == digest,
+                "Independent check changed the PDF.")
+    return {"standard": standard, "pdfSha256": digest, "structuralChecks": "passed",
+            "partialPreflight": partial, "fullIsoValidation": "not-run"}
+
+
+def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, evidence,
+          epub_home=None, press_icc=None):
     manifest, node = verify_candidate(bootstrap, dependencies, directory, target, source_sha)
     # Bind this test to the exact candidate dependency review, not merely the
     # fact that npm completed. The npm inventory is still unsigned evidence.
@@ -208,6 +423,15 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
     env.update({"VIVLIOSTYLE_CLI_JS": str(cli),
                 "VIVLIOSTYLE_EXECUTABLE_BROWSER": str(executable),
                 "VIVLIOSTYLE_TIMEOUT_SECONDS": "120"})
+    epub_tools = None
+    press_tools = None
+    if epub_home is not None:
+        epub_env, epub_tools = epub_configuration(epub_home)
+        env.update(epub_env)
+    if press_icc is not None:
+        require(target == "linux-x64", "Press drill currently requires the Linux test toolchain.")
+        press_env, press_tools = press_configuration(press_icc)
+        env.update(press_env)
     child = subprocess.Popen(
         [str(node.resolve()), str((directory / "workstation.mjs").resolve()), runtime.ORIGIN],
         cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -242,6 +466,17 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
                 "Unsafe non-embedded PDF source was not rejected.")
         pages = verify_pdf_pages(headers, pdf) if target == "linux-x64" else {
             "pdfPageInspection": "not-tested", "pdfPageExtraction": "not-tested", "pdfImport": "not-tested"}
+        epub_receipt = {"epubValidationTested": False}
+        if epub_tools is not None:
+            epub_receipt = {"epubValidationTested": True, "epubcheck": epub_tools,
+                            "validEpubSha256": validate_epub(headers, epub_specimen(True), True),
+                            "invalidEpubSha256": validate_epub(headers, epub_specimen(False), False)}
+        press_receipt = {"pressProductionTested": False, "pdfxConformanceTested": False,
+                         "pressProofTested": False}
+        if press_tools is not None:
+            press_receipt.update({"pressProductionTested": True, "pressTools": press_tools,
+                "pressArtifacts": [verify_press(headers, press_tools, standard)
+                                   for standard in ("pdfx-4", "pdfx-1a")]})
     finally:
         if child.poll() is None:
             child.kill()
@@ -256,11 +491,21 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
             "pdfRendering": "passed", "pdfSha256": hashlib.sha256(pdf).hexdigest(),
             "unsafePdfSource": "rejected", "jatsValidation": "passed",
             "validJatsSha256": valid_sha, "invalidJatsSha256": invalid_sha, "unsafeJatsSha256": unsafe_sha,
-            **pages, "ownedProcessReaped": True, "distributionReady": False,
-            "pdfxConformanceTested": False, "epubValidationTested": False}
+            **pages, **epub_receipt, **press_receipt,
+            "ownedProcessReaped": True, "distributionReady": False}
 
 
 def main():
+    # Separate explicit archive staging command, no implicit downloads.
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "stage-epubcheck":
+        parser = argparse.ArgumentParser(description="Stage exact pinned EPUBCheck archive.")
+        parser.add_argument("archive", type=Path)
+        parser.add_argument("output", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        stage_epubcheck(args.archive, args.output)
+        print("Pinned EPUBCheck review candidate staged.")
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["stage", "smoke"])
     parser.add_argument("target", choices=runtime.TARGETS)
@@ -271,6 +516,8 @@ def main():
     parser.add_argument("--browser-info", type=Path)
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--epub-home", type=Path)
+    parser.add_argument("--press-icc", type=Path)
     args = parser.parse_args()
     if args.command == "stage":
         stage(args.bootstrap, args.dependencies, args.directory, args.target, args.source_sha)
@@ -279,7 +526,8 @@ def main():
         require(args.browser_info and args.evidence and args.receipt, "Smoke evidence arguments required.")
         require(not args.receipt.exists() and not args.receipt.is_symlink(), "Receipt already exists.")
         receipt = smoke(args.bootstrap, args.dependencies, args.directory, args.target,
-                        args.source_sha, args.browser_info, args.evidence)
+                        args.source_sha, args.browser_info, args.evidence,
+                        args.epub_home, args.press_icc)
         write_json(args.receipt, receipt)
         print("Synthetic local publication smoke passed; distribution approval remains pending.")
 
