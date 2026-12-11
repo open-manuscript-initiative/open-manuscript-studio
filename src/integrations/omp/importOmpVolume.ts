@@ -183,7 +183,7 @@ export function createVolumeFromOmpHandoff(launch: OmpVolumeHandoff, fallbackLoc
       const imported = importedSource(launch, { externalId: chapter.externalId, primaryLocale: locale,
         title: localMap(chapter.title, locale), subtitle: localMap(chapter.subtitle, locale), abstract: localMap(chapter.abstract, locale) },
         source, chapterContributors);
-      const merged = mergeOmiDocumentAsStudy(state, extractManuscriptState(imported), { importedAt: blank.createdAt });
+      const merged = mergeOmiDocumentAsStudy(state, extractManuscriptState(imported), { importedAt: blank.createdAt, materializeMissingHeadings: true });
       state = merged.state;
       const replacements = new Map<string, string>();
       chapterContributors.forEach((contributor, index) => {
