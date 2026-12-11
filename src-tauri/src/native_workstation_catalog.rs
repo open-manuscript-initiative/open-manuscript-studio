@@ -274,7 +274,7 @@ impl<W: Write> Transfer<W> {
 
 pub(super) struct DownloadedArchive {
     // Keep ownership of the private stage until the installation returns.
-    _directory: tempfile::TempDir,
+    _directory: package::DownloadStage,
     pub(super) path: PathBuf,
 }
 
@@ -376,15 +376,13 @@ async fn transfer_archive(client: &Client, url: &Url, file: File, entry: &Entry,
     Err(invalid())
 }
 
-pub(super) async fn download(offer: &Offer, parent: &Path, cancelled: impl Fn() -> bool,
+pub(super) async fn download(offer: &Offer, root: &Path, cancelled: impl Fn() -> bool,
     report: impl Fn(Phase, u64, u64, u8) -> Result<(), String>) -> Result<DownloadedArchive, String> {
     offer.ensure_fresh()?;
-    ensure(offer.entry.valid() && !cancelled() && parent.is_absolute())?;
-    // The owner retains this private temporary sibling for the entire
-    // confirmed operation, including bounded Range retries. Handled failure
-    // or user cancellation drops it; no path-based orphan scavenger.
-    let directory = tempfile::Builder::new().prefix(".omi-download-").tempdir_in(parent)
-        .map_err(|_| "Cannot stage workstation package download.")?;
+    ensure(offer.entry.valid() && !cancelled() && root.is_absolute())?;
+    // The store-scoped OS file lock is retained with the private stage
+    // through transfer, exact archive verification and native installation.
+    let directory = package::prepare_download_stage(root)?;
     let path = directory.path().join("package.omi-workstation");
     let file: File = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_| invalid())?;
     let url = base()?.join(&offer.entry.asset_name()).map_err(|_| invalid())?;

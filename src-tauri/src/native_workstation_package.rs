@@ -501,6 +501,58 @@ fn temporary_name(name: &str, prefix: &str) -> bool {
         suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
+// Bind sibling debris to the selected store's exact filename in its
+// canonical parent. Legacy unscoped stages are deliberately never collected.
+fn sibling_prefix(root: &Path, kind: &str) -> Result<String, String> {
+    let name = root.file_name().ok_or_else(invalid)?;
+    Ok(format!(".omi-{kind}-{}-", digest(name.as_encoded_bytes())))
+}
+
+fn clean_sibling_stages(parent: &Path, prefix: &str) -> Result<(), String> {
+    directory(parent)?;
+    for entry in fs::read_dir(parent).map_err(|_| invalid())? {
+        let entry = entry.map_err(|_| invalid())?;
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| temporary_name(s, prefix)) { continue; }
+        let metadata = fs::symlink_metadata(entry.path()).map_err(|_| invalid())?;
+        if ordinary(&metadata) && metadata.is_dir() {
+            fs::remove_dir_all(entry.path()).map_err(|_| invalid())?;
+        }
+    }
+    Ok(())
+}
+
+// The kernel-owned download lock cannot outlive its process. Never unlink
+// its stable lock file: another process may already have it open. It is
+// independent of the persistent store/parent transaction lease, because a
+// processor can outlive Studio but cannot own a download archive.
+pub(super) struct DownloadStage {
+    // Drop the temporary directory before releasing the file lock.
+    directory: tempfile::TempDir,
+    _lock: File,
+}
+impl DownloadStage {
+    pub(super) fn path(&self) -> &Path { self.directory.path() }
+}
+
+pub(super) fn prepare_download_stage(root: &Path) -> Result<DownloadStage, String> {
+    ensure(root.is_absolute())?;
+    let parent = canonical_directory(root.parent().ok_or_else(invalid)?)?;
+    let prefix = sibling_prefix(root, "download")?;
+    let lock_path = parent.join(format!("{prefix}lock"));
+    let lock = if path_present(&lock_path)? {
+        open_regular(&lock_path)?.0
+    } else {
+        // A concurrent creator may win. Fail closed; a later explicit
+        // operation can retry without ever replacing the lock inode.
+        new_file(&lock_path)?
+    };
+    lock.try_lock().map_err(|_| "Workstation package download staging is busy or unavailable.".to_string())?;
+    clean_sibling_stages(&parent, &prefix)?;
+    let directory = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent).map_err(|_| invalid())?;
+    Ok(DownloadStage { directory, _lock: lock })
+}
+
 fn state_temporary_name(name: &str) -> bool {
     if temporary_name(name, ".state-") { return true; }
     // The offline JS writer uses a lowercase random UUID followed by .tmp.
@@ -561,7 +613,9 @@ fn with_install_root(root: &Path, key: &[u8;32], module_digest: &str, target: &s
     ensure(expected_high_water == 0 && expected_current.is_none())?;
     let _parent_lease = StoreLease::acquire(&parent)?;
     ensure(!path_present(&root)?)?;
-    let stage = tempfile::Builder::new().prefix(".initial-").tempdir_in(&parent).map_err(|_| invalid())?;
+    let prefix = sibling_prefix(&root, "initial")?;
+    clean_sibling_stages(&parent, &prefix)?;
+    let stage = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent).map_err(|_| invalid())?;
     private_directory(&stage.path().join("packages"), false)?;
     let mut state = empty_state(key, module_digest, target);
     write_new(&stage.path().join("state.json"), &serde_json::to_vec(&state).map_err(|_| invalid())?)?;
@@ -582,7 +636,9 @@ pub(super) fn initialize_store(root: &Path, key: &[u8;32], module: &[u8]) -> Res
     let root = parent.join(root.file_name().ok_or_else(invalid)?);
     let _parent_lease = StoreLease::acquire(&parent)?;
     ensure(!path_present(&root)?)?;
-    let stage = tempfile::Builder::new().prefix(".initial-").tempdir_in(&parent).map_err(|_| invalid())?;
+    let prefix = sibling_prefix(&root, "initial")?;
+    clean_sibling_stages(&parent, &prefix)?;
+    let stage = tempfile::Builder::new().prefix(&prefix).tempdir_in(&parent).map_err(|_| invalid())?;
     private_directory(&stage.path().join("packages"), false)?;
     let state = empty_state(key, &module_digest, expected_target);
     write_new(&stage.path().join("state.json"), &serde_json::to_vec(&state).map_err(|_| invalid())?)?;
@@ -927,6 +983,57 @@ mod tests {
         assert!(!archive_root.exists());
         assert_eq!(install_archive_confirmed(&archive_root, &archive, &key, &module, 0, None, &offer).unwrap().current_sequence, Some(2));
         assert_eq!(open_active(&archive_root, &key, &module).unwrap().sequence, 2);
+    }
+
+    #[test]
+    fn scoped_download_stage_excludes_concurrent_owner_and_cleans_only_its_debris() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        let other_root = dir.path().join("other");
+        let prefix = sibling_prefix(&root, "download").unwrap();
+        let debris = dir.path().join(format!("{prefix}abc123"));
+        let other = dir.path().join(format!("{}abc123", sibling_prefix(&other_root, "download").unwrap()));
+        let legacy = dir.path().join(".omi-download-abc123");
+        let wrong_type = dir.path().join(format!("{prefix}123abc"));
+        for path in [&debris, &other, &legacy] { fs::create_dir(path).unwrap(); }
+        fs::write(&wrong_type, b"preserve").unwrap();
+        let first = prepare_download_stage(&root).unwrap();
+        assert!(!debris.exists());
+        assert!(other.exists() && legacy.exists() && wrong_type.exists());
+        let live = first.path().to_path_buf();
+        assert!(prepare_download_stage(&root).is_err());
+        assert!(live.exists());
+        let second = prepare_download_stage(&other_root).unwrap();
+        assert!(!other.exists() && live.exists());
+        drop(second);
+        drop(first);
+        assert!(!live.exists());
+        // Simulate process death after creating a stage; OS lock has been
+        // released while the directory remains.
+        fs::create_dir(&debris).unwrap();
+        let resumed = prepare_download_stage(&root).unwrap();
+        assert!(!debris.exists() && resumed.path().exists());
+        assert!(legacy.exists() && wrong_type.exists());
+    }
+
+    #[test]
+    fn scoped_first_install_cleanup_respects_parent_lease_and_store_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, _) = fixture(dir.path(), false);
+        let root = dir.path().join("managed");
+        let other = dir.path().join("another");
+        let debris = dir.path().join(format!("{}abc123", sibling_prefix(&root, "initial").unwrap()));
+        let unrelated = dir.path().join(format!("{}abc123", sibling_prefix(&other, "initial").unwrap()));
+        let legacy = dir.path().join(".initial-abc123");
+        for path in [&debris, &unrelated, &legacy] { fs::create_dir(path).unwrap(); }
+        let lease = StoreLease::acquire(dir.path()).unwrap();
+        assert!(install_package(&root, &dir.path().join("package"), &key, &module, 0, None).is_err());
+        assert!(debris.exists() && !root.exists());
+        drop(lease);
+        assert_eq!(install_package(&root, &dir.path().join("package"), &key, &module, 0, None).unwrap().current_sequence, Some(1));
+        assert!(!debris.exists());
+        assert!(unrelated.exists() && legacy.exists());
+        assert_eq!(inspect_store(&root, &key, &module).unwrap().high_water, 1);
     }
 
     #[test]
