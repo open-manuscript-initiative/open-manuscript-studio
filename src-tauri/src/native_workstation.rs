@@ -53,19 +53,68 @@ struct Config {
     sha256: String,
 }
 
-struct OwnedChild(Child);
+struct OwnedChild {
+    child: Child,
+    #[cfg(unix)]
+    parent_pipe: Option<std::process::ChildStdin>,
+    store_lease: Option<StoreLease>,
+    stopped: bool,
+}
+impl OwnedChild {
+    #[cfg(unix)]
+    fn exited(&mut self) -> io::Result<bool> {
+        // Keep the leader waitable until group termination. Reaping it
+        // earlier could allow its numeric process-group ID to be recycled.
+        loop {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: owned child PID, valid output, no reaping.
+            let rc = unsafe { libc::waitid(libc::P_PID, self.child.id() as libc::id_t,
+                &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+            if rc == 0 { return Ok(unsafe { info.si_pid() } != 0); }
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted { return Err(err); }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn exited(&mut self) -> io::Result<bool> { self.child.try_wait().map(|s| s.is_some()) }
+
+    fn stop(&mut self) -> io::Result<()> {
+        if self.stopped { return Ok(()); }
+        #[cfg(unix)]
+        {
+            // Validate that the leader is still ours even if it has exited.
+            // Never signal a recycled group after ECHILD or a failed wait.
+            self.exited()?;
+            let pgid = self.child.id() as libc::pid_t;
+            // SAFETY: this child was spawned in its own process group.
+            let rc = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            if rc != 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::ESRCH) { return Err(err); }
+                // No such group: still reap the owned leader.
+            }
+            drop(self.parent_pipe.take());
+        }
+        #[cfg(not(unix))]
+        if !self.exited()? { self.child.kill()?; }
+        self.child.wait()?;
+        self.stopped = true;
+        Ok(())
+    }
+}
 impl Drop for OwnedChild {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if self.stop().is_err() {
+            if let Some(lease) = self.store_lease.take() { lease.retain_on_disk(); }
+        }
+        // On successful stop, the lease drops only after the leader is reaped.
     }
 }
 
 struct Running {
-    // Field drop order is significant: reap the child before releasing the
-    // cooperative store lease. An interrupted app leaves the lock in place.
+    // OwnedChild retains the store lease through process cleanup.
     child: OwnedChild,
-    _store_lease: Option<StoreLease>,
     package_sequence: Option<u64>,
     origin: String,
     code: String,
@@ -198,10 +247,28 @@ fn read_ready_code(reader: &mut impl BufRead) -> Option<String> {
     }
 }
 
-fn launch_process(mut command: Command) -> Result<(OwnedChild, String), String> {
-    let mut child = OwnedChild(command.stdin(Stdio::null()).stdout(Stdio::piped())
-        .stderr(Stdio::null()).spawn().map_err(|_| "Cannot start configured workstation runtime.")?);
-    let stdout = child.0.stdout.take().ok_or("Workstation readiness channel unavailable.")?;
+// Fixed Node preload, not a document- or WebView-controlled script. The
+// native parent owns the sole write end of stdin; EOF on unexpected parent
+// death requests immediate termination of the inherited Unix process group.
+#[cfg(unix)]
+fn parent_watchdog(command: &mut Command) {
+    command.arg("--import").arg("data:text/javascript,process.stdin.on('end'%2C()%3D%3Eprocess.kill(-process.pid%2C'SIGKILL'))%3Bprocess.stdin.on('error'%2C()%3D%3Eprocess.kill(-process.pid%2C'SIGKILL'))%3Bprocess.stdin.resume()%3B");
+}
+
+fn launch_process(mut command: Command, store_lease: Option<StoreLease>) -> Result<(OwnedChild, String), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0).stdin(Stdio::piped());
+    }
+    #[cfg(not(unix))]
+    command.stdin(Stdio::null());
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_| "Cannot start configured workstation runtime.")?;
+    #[cfg(unix)]
+    let parent_pipe = child.stdin.take();
+    let mut child = OwnedChild { child, #[cfg(unix)] parent_pipe, store_lease, stopped: false };
+    let stdout = child.child.stdout.take().ok_or("Workstation readiness channel unavailable.")?;
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new().name("omi-workstation-output".into()).spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -215,13 +282,15 @@ fn launch_process(mut command: Command) -> Result<(OwnedChild, String), String> 
 }
 
 fn clean_finished(slot: &mut Option<Running>) {
-    if slot.as_mut().is_some_and(|running| !matches!(running.child.0.try_wait(), Ok(None))) {
+    if slot.as_mut().is_some_and(|running| matches!(running.child.exited(), Ok(true))) {
         *slot = None;
     }
 }
 
 fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
     let mut command = Command::new(&config.node);
+    #[cfg(unix)]
+    parent_watchdog(&mut command);
     command.current_dir(&config.home).arg(config.home.join(MODULE)).arg(origin).env_clear();
     // Operator-configured tools inherit only the relevant OS/runtime settings.
     // In particular NODE_OPTIONS, NODE_PATH and unrelated API credentials are excluded.
@@ -336,9 +405,9 @@ pub async fn start_native_workstation(
             return Err("Installed runtime does not match its SHA-256 pin.".into());
         }
         verify_module(&config.home.join(MODULE), asset.bytes())?;
-        let (child, code) = launch_process(workstation_command(&config, &origin, signed))?;
+        let (child, code) = launch_process(workstation_command(&config, &origin, signed), store_lease)?;
         if EXITING.load(Ordering::Acquire) { return Err("Studio is closing.".into()); }
-        *slot = Some(Running { child, _store_lease: store_lease, package_sequence, origin, code: code.clone() });
+        *slot = Some(Running { child, package_sequence, origin, code: code.clone() });
         Ok(Launch { code, started: true })
     }).await.map_err(|_| "Workstation startup failed.".to_string())?
 }
@@ -349,7 +418,10 @@ pub async fn stop_native_workstation(webview: tauri::Webview, expected_code: Opt
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = RUNNING.lock().map_err(|_| "Workstation state unavailable.")?;
         if expected_code.as_ref().is_none_or(|code| slot.as_ref().is_some_and(|r| &r.code == code)) {
-            *slot = None; // Drop kills and reaps only the owned child.
+            if let Some(running) = slot.as_mut() {
+                running.child.stop().map_err(|_| "Cannot verify local workstation shutdown.")?;
+            }
+            *slot = None;
         }
         Ok(())
     }).await.map_err(|_| "Workstation stop failed.".to_string())?
@@ -662,14 +734,64 @@ mod tests {
         let config = Config { node: checked.node, home: checked.home, sha256: checked.node_sha256 };
         assert_eq!(digest_file(&config.node).unwrap(), config.sha256);
         verify_module(&config.home.join(MODULE), &module).unwrap();
-        let (child, code) = launch_process(workstation_command(&config, "tauri://localhost", true)).unwrap();
+        let (child, code) = launch_process(workstation_command(&config, "tauri://localhost", true), Some(checked.lease)).unwrap();
         assert_eq!(code, "12".repeat(32));
-        let running = Running { child, _store_lease: Some(checked.lease), package_sequence: Some(checked.sequence),
+        let running = Running { child, package_sequence: Some(checked.sequence),
             origin: "tauri://localhost".into(), code };
         assert!(package::open_active(&store, &key, &module).is_err());
         drop(running);
         assert!(!store.join(".transaction.lock").exists());
         assert!(package::open_active(&store, &key, &module).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_pipe_eof_and_normal_stop_terminate_inherited_process_group() {
+        use std::net::{TcpStream, SocketAddr};
+        use std::time::Instant;
+
+        for parent_death in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let port_path = dir.path().join("port");
+            let mut command = Command::new("node");
+            parent_watchdog(&mut command);
+            // Grandchild listens on an ephemeral loopback port and inherits
+            // the Node leader's group. No guessed PID or process-name matching.
+            let script = r#"
+const { spawn } = require('node:child_process');
+const worker = spawn(process.execPath, ['-e',
+  "const s=require('node:net').createServer(c=>c.end());s.listen(0,'127.0.0.1',()=>console.log(s.address().port))"],
+  {stdio:['ignore','pipe','ignore']});
+worker.stdout.once('data', data => {
+  require('node:fs').writeFileSync(process.argv[1], data.toString().trim());
+  console.log('Session pairing code: ' + '12'.repeat(32));
+});
+setInterval(()=>{},1000);
+"#;
+            command.arg("-e").arg(script).arg(&port_path);
+            let (mut child, _) = launch_process(command, None).unwrap();
+            let port: u16 = fs::read_to_string(&port_path).unwrap().parse().unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], port));
+            assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
+            if parent_death {
+                drop(child.parent_pipe.take());
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !child.exited().unwrap() {
+                    assert!(Instant::now() < deadline, "parent EOF did not stop the leader");
+                    thread::sleep(Duration::from_millis(20));
+                }
+            } else {
+                child.stop().unwrap();
+            }
+            // In the EOF case check the grandchild before native Drop can
+            // send a second group signal, so the watchdog itself is tested.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+                assert!(Instant::now() < deadline, "grandchild still accepts connections");
+                thread::sleep(Duration::from_millis(20));
+            }
+            child.stop().unwrap();
+        }
     }
 
     #[test]
@@ -679,10 +801,10 @@ mod tests {
         let code = "12".repeat(32);
         let mut command = Command::new("node");
         command.arg("-e").arg(format!("console.log('Session pairing code: {code}'); setInterval(()=>{{}}, 1000)"));
-        let (mut child, reported) = launch_process(command).unwrap();
+        let (mut child, reported) = launch_process(command, None).unwrap();
         assert_eq!(reported, code);
-        assert!(child.0.try_wait().unwrap().is_none());
-        let _ = child.0.kill();
-        assert!(child.0.wait().is_ok());
+        assert!(!child.exited().unwrap());
+        child.stop().unwrap();
+        assert!(child.stopped);
     }
 }
