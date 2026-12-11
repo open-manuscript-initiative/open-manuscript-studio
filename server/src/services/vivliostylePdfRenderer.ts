@@ -1,7 +1,8 @@
 import { createPublicationStageDirectory, removePublicationStageDirectory } from '../security/workstationWorkspace.js';
-import { open, writeFile } from 'node:fs/promises';
+import { lstat, open, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
+import { verifyWorkstationCleanup, workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
 import { isAbsolute, join } from 'node:path';
 
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
@@ -208,12 +209,16 @@ export async function renderVivliostylePdfLocally(html: string, options: LocalRe
  * refuse that allocation before the output is read.
  */
 export async function readRenderedPdf(path: string, canAllocate?: (bytes: number) => boolean): Promise<Buffer> {
-  const file = await open(path, 'r').catch(() => undefined);
   const invalid = () => new VivliostylePdfError('PDF_RENDER_FAILED', 'Vivliostyle did not produce a valid PDF artifact.');
+  const before = await lstat(path).catch(() => undefined);
+  if (!before?.isFile() || before.size < 5 || before.size > MAX_VIVLIOSTYLE_PDF_BYTES) throw invalid();
+  // Never block opening a FIFO or follow a replaced symlink on Unix.
+  const flags = process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+  const file = await open(path, flags).catch(() => undefined);
   if (!file) throw invalid();
   try {
     const info = await file.stat();
-    if (!info.isFile() || info.size < 5 || info.size > MAX_VIVLIOSTYLE_PDF_BYTES) throw invalid();
+    if (!info.isFile() || info.size !== before.size || info.ino !== before.ino || info.dev !== before.dev) throw invalid();
     workstationCancellationCheckpoint();
     if (canAllocate && !canAllocate(info.size)) throw new PdfOutputMemoryUnavailableError();
     const buffer = Buffer.alloc(info.size);
@@ -226,7 +231,7 @@ export async function readRenderedPdf(path: string, canAllocate?: (bytes: number
     }
     if ((await file.stat()).size !== info.size || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') throw invalid();
     return buffer;
-  } finally { await file.close(); }
+  } finally { await verifyWorkstationCleanup(() => file.close()); }
 }
 
 /**
@@ -271,7 +276,7 @@ export async function writeOfflinePdfSource(path: string, html: string): Promise
         offset = end;
       }
     }
-  } finally { await file.close(); }
+  } finally { await verifyWorkstationCleanup(() => file.close()); }
 }
 
 /**
