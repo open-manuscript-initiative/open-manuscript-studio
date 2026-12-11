@@ -47,6 +47,56 @@ Actual renderer/qpdf/Poppler and platform acceptance remain separate.
 
 The review and transfer steps still use Studio's existing publication workflow. Page ranges and PDF hashes refer to the finished PDF. Only final publication artifacts go through the existing transfer process. PDF/X validation status and optional press functionality depend on the workstation's tools, profile and validation settings.
 
+## LCC-03: local PDF/X and proof production
+
+The workstation performs the same press pipeline as the isolated server worker:
+Vivliostyle/Chromium, Python/pypdf preparation, Ghostscript PDF/X-4 or PDF/X-1a
+conversion, page-box normalization, structural inspection and configured
+independent validation. Choose the output condition and supply the matching
+local CMYK ICC file and SHA-256 pin. A successful structural inspection does
+not constitute independent ISO PDF/X validation or printer approval.
+
+Configure the workstation process environment (not document settings):
+
+| Variable | Purpose |
+| --- | --- |
+| `PRINT_PYTHON_BIN` | Python executable with pypdf available |
+| `PRINT_GHOSTSCRIPT_BIN` | Supported Ghostscript 10 executable |
+| `PRINT_ICC_FOGRA51` / `PRINT_ICC_FOGRA51_SHA256` | Absolute local ICC path and exact SHA-256; equivalent pairs exist for FOGRA52, FOGRA39 and PRINTER_CMYK |
+| `PRINT_PDFX_VALIDATION_POLICY` | `optional` or `required` |
+| `PRINT_PDFX_VALIDATOR_BIN` | Absolute path to a compatible independent validator adapter; required policy fails closed if missing |
+| `PRINT_PARTIAL_PREFLIGHT_BIN` | Optional separate partial preflight adapter |
+| `PRINT_PROOF_BIN` | Absolute path to the compatible installed proof helper; default retains the existing Linux installation path |
+| `PRINT_PROOF_ENABLED` | Explicit opt-in for automatic proofs |
+| `PRINT_OVERPRINT_COMPARISON_ENABLED` / `PRINT_MONITOR_PROOF_ENABLED` | Optional comparison and monitor proof |
+| `PRINT_SOURCE_GAMUT_ENABLED` / `PRINT_SOURCE_GAMUT_MAP_ENABLED` / `PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED` | Optional advisory source gamut features |
+
+Install the tools and profiles before enabling the corresponding features.
+Changing an executable path does not install its dependencies or establish
+cross-platform support. The local process runs under the user's OS identity;
+do not run it as administrator/root. Local parsing is not equivalent to the
+production systemd network sandbox. Continue to use the existing bounded
+subprocess and input validation, and assess workstation OS containment.
+
+A verified press PDF and its optional retained source PDF are associated with
+their original processor in memory. All subsequent automatic CMYK separation,
+overprint, monitor ICC and source gamut operations use that same session.
+Changing or re-pairing the processor invalidates further proof requests for the
+previous preview; prepare a new preview to use another processor. An unbound
+PDF cannot start an automatic proof request. Local errors never cause silent
+remote retries. Manual proof imports remain available.
+
+The final ZIP is built locally from the exact verified preview PDF and the
+captured report, with no new renderer request. Existing verified artifacts may
+still be saved after a processor selection changes. The temporary source PDF
+and processing credentials are not included in the archive. Press responses
+are bounded during streaming before parsing.
+
+The new browser tests cover routing and transport for both PDF/X targets
+using synthetic reports. Real Ghostscript, ICC, proof helper, physical-device
+and independent-validator acceptance remains separate; no ISO certification
+is asserted by these tests.
+
 ## Magyarul
 
 A **Munkaterület → Nyomtatási előnézet** a böngészőben tördel. Az összes oldal előkészítése után a nyomtatási párbeszédablakban PDF-ként is menthető a lapszám.
