@@ -400,7 +400,7 @@ fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
             "TEMP" | "TMP" | "TMPDIR" | "APPDATA" | "LOCALAPPDATA" | "LANG" | "LC_ALL" |
             "PATHEXT" | "HOMEDRIVE" | "HOMEPATH" | "FONTCONFIG_FILE" | "FONTCONFIG_PATH" |
             "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR" | "DISPLAY" | "WAYLAND_DISPLAY" |
-            "OMI_WORKSTATION_MIN_AVAILABLE_MIB")
+            "OMI_WORKSTATION_MIN_AVAILABLE_MIB" | "OMI_WORKSTATION_RESOURCE_PROFILE")
             || ["VIVLIOSTYLE_", "PRINT_", "JATS_", "EPUBCHECK_", "PDF_"].iter().any(|prefix| key.starts_with(*prefix)) {
             command.env(name, value);
         }
