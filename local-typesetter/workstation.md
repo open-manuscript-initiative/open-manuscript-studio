@@ -357,3 +357,37 @@ response bodies so that the local tab slot is released on error, not
 held until delivery timeout. CI includes the existing proof transport
 regressions, workstation reservation protocol tests and the browser
 negotiation test.
+
+
+## Active local operation cancellation (LCC-08x)
+
+The local queue controls now expose **Cancel active operation** separately
+from **Cancel waiting jobs** and **Cancel permit wait**. It aborts only the
+current tab's document HTTP request or response stream. This does not change
+the selected destination, cancel another client's job, or authorize a
+server-side retry. The per-tab transfer may be released as soon as its
+transport ends; the workstation's single-job admission remains authoritative.
+
+On a compatible workstation, premature response close requests cooperative
+cancellation scoped to that admitted attempt. The worker prevents subsequent
+PDF subprocess stages, subsequent dependency probes, and entry into the JATS
+validation stage after cancellation is observed. An already-running tool
+is allowed to drain within its existing completion/timeout policy. Its
+enclosing asynchronous cleanup must settle before the workstation grants
+the next reservation. A cancelled attempt does not deliver a successful
+publication result. The authenticated resource snapshot reports
+`cancellationPending` while the slot is still occupied by a cancelled
+attempt. There is no global cancellation by PID or document name.
+
+A synchronous WASM/JavaScript operation may not observe cancellation until
+it yields to the event loop. This is not a new process-tree kill mechanism:
+the existing subprocess timeout behavior and its platform-specific limits
+are unchanged. In particular, detached descendants or a timed-out tool
+whose cleanup is unverified cannot be certified stopped by this feature.
+An older workstation may continue processing after the client disconnects.
+No automatic retry, remote fallback, persistent cancellation history or
+new shared-server cancellation policy is introduced.
+
+Regression tests exercise a real subprocess draining to completion, the
+prevention of subsequent stages, retained HTTP admission through asynchronous
+cleanup, and isolated tab-transfer cancellation with a subsequent job.
