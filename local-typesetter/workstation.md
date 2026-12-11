@@ -169,3 +169,29 @@ and rollback verification, and the existing signed application release gate.
 This increment does not publish or sign an additional dependency binary.
 
 The separate [LCC-08c dependency review workflow](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/architecture/workstation-dependency-evidence.md) generates unsigned, platform-specific npm lock/SBOM/license evidence for operator review. It does not publish or install a runtime.
+
+
+## Local resource admission (LCC-08r)
+
+The local processor admits one job at a time, including the authenticated
+capability probe and bounded response delivery. Dependency checks are serial.
+Before accepting a document body it checks the smaller of the OS-reported
+free memory and Node's available memory against a reserve plus twice the
+body length. Before allocating the contiguous copy it checks again against
+the reserve plus the body length. Existing operation-specific input limits
+and subprocess deadlines still apply. Response delivery has a 120-second
+limit; that limit is not a rendering deadline. Pairing itself remains
+available under memory pressure.
+
+The default reserve is 256 MiB. A local operator can set
+`OMI_WORKSTATION_MIN_AVAILABLE_MIB` to an integer from 128 to 16384 before
+launching the processor (or Studio's native desktop process). A malformed
+value prevents startup. Manuscripts, remote servers and WebView IPC cannot
+set this policy. Low memory returns HTTP 503 with the fixed
+`WORKSTATION_LOW_MEMORY` code; no raw hardware statistics or automatic
+server fallback. Close other applications or retry with a smaller document.
+
+This is best-effort admission, not a hard aggregate memory limit, CPU quota,
+disk-space reservation or guarantee that Chromium or other tools will finish.
+Free memory can change and external tools can allocate more than the input
+size. Physical performance and containment tests remain necessary.
