@@ -72,3 +72,5 @@ distribution restrictions must be verified; do not claim Store compliance.
 The Tauri matrix tests the native adapter's real Node child, bounded readiness,
 exact byte checks and origin allowlist. It does not certify local rendering,
 PDF/X or scholarly publication format conformance.
+
+See [LCC-08c dependency review candidates](workstation-dependency-evidence.md) for the automated npm-only lock, license and SBOM evidence and offline signature verifier. Native binary packaging and release approval remain separate.

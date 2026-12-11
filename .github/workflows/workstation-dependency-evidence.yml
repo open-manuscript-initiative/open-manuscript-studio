@@ -1,0 +1,99 @@
+name: Workstation dependency review evidence
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'local-typesetter/workstation.package.json'
+      - 'scripts/workstation-dependency-evidence.mjs'
+      - 'tests/workstation-dependency-evidence.test.mjs'
+      - '.github/workflows/workstation-dependency-evidence.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workstation-review-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org/'
+  NPM_CONFIG_AUDIT: 'false'
+  NPM_CONFIG_FUND: 'false'
+
+jobs:
+  resolve:
+    name: Resolve one unsigned dependency lock candidate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test evidence and signature verification
+        run: node --test tests/workstation-dependency-evidence.test.mjs
+      - name: Resolve without executing dependency lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir workstation-review-input
+          cp local-typesetter/workstation.package.json workstation-review-input/package.json
+          cd workstation-review-input
+          npm install --package-lock-only --ignore-scripts --include=optional --no-audit --no-fund
+          cd ..
+          node scripts/workstation-dependency-evidence.mjs check-lock workstation-review-input
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-lock-candidate
+          path: |
+            workstation-review-input/package.json
+            workstation-review-input/package-lock.json
+          if-no-files-found: error
+          retention-days: 14
+
+  review:
+    name: Collect unsigned evidence (${{ matrix.os }})
+    needs: resolve
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: workstation-lock-candidate
+          path: workstation-review-input
+      - name: Verify and install the exact candidate lock without lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp local-typesetter/workstation.package.json workstation-review-input/package.json
+          node scripts/workstation-dependency-evidence.mjs check-lock workstation-review-input
+          cp workstation-review-input/package-lock.json workstation-review-input/package-lock.original
+          cd workstation-review-input
+          npm ci --ignore-scripts --include=optional --no-audit --no-fund
+          cmp package-lock.original package-lock.json
+          npm sbom --sbom-format=cyclonedx --sbom-type=application > sbom.cdx.json
+          cd ..
+          node scripts/workstation-dependency-evidence.mjs prepare workstation-review-input workstation-review-evidence "$(git rev-parse HEAD)" "$(npm --version)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workstation-review-${{ matrix.os }}
+          path: workstation-review-evidence/
+          if-no-files-found: error
+          retention-days: 14

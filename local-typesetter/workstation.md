@@ -167,3 +167,5 @@ profile redistribution conditions separately for each platform. Require a
 signed artifact manifest with hashes and approved license evidence, install
 and rollback verification, and the existing signed application release gate.
 This increment does not publish or sign an additional dependency binary.
+
+The separate [LCC-08c dependency review workflow](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/architecture/workstation-dependency-evidence.md) generates unsigned, platform-specific npm lock/SBOM/license evidence for operator review. It does not publish or install a runtime.
