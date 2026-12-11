@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { migrateIdentityModel } from '../src/document/migrateIdentityModel.ts';
+import { migrateVersioningModel } from '../src/document/migrateVersioningModel.ts';
+import { calculateManuscriptStateDigestValue } from '../src/model/stateDigest.ts';
+import { extractManuscriptState } from '../src/model/versioning.ts';
 import { createVolumeFromOmpHandoff, OMP_VOLUME_ORIGIN, type OmpVolumeHandoff } from '../src/integrations/omp/importOmpVolume.ts';
 import { appendNewOmpChapters, compareOmpVolume, refreshOmpPublicationMatter, previewOmpChapter, keepLocalOmpChapter, acceptIncomingOmpChapter } from '../src/integrations/omp/reimportOmpVolume.ts';
 const fixture = (): OmpVolumeHandoff => ({
@@ -240,10 +244,21 @@ test('chapter author order is independent of the book on import, append and text
   }
   assert.deepEqual(byline(doc, doc.id), ['Alfa', 'Beta']);
   assert.deepEqual(byline(doc, doc.sections[0]!.id), ['Beta', 'Alfa']);
+  // Author positions are scoped to each book/chapter; normalization must not
+  // interleave their arrays or renumber the chapter against book contributors.
+  assert.deepEqual(doc.contributions.filter(row => row.targetId === doc.id).map(row => row.order), [1, 2]);
+  assert.deepEqual(doc.contributions.filter(row => row.targetId === doc.sections[0]!.id).map(row => row.order), [1, 2]);
+  assert.deepEqual(migrateIdentityModel(doc).contributions, doc.contributions);
   launch.chapters.push({ ...launch.chapters[0]!, externalId: '6', sequence: 2 });
   launch.sources.push({ chapterExternalId: '6', sourceDocument: { kind: 'docx', fileExternalId: '7', paragraphs: [{ text: 'New' }] } });
   const appended = appendNewOmpChapters(doc, launch);
   assert.deepEqual(byline(appended, appended.sections[doc.sections.length]!.id), ['Beta', 'Alfa']);
+  const loaded = migrateVersioningModel(migrateIdentityModel(appended));
+  const head = appended.revisionHistory.revisions.find(revision => revision.id === appended.headRevisionId)!;
+  assert.equal(calculateManuscriptStateDigestValue(extractManuscriptState(loaded)),
+    calculateManuscriptStateDigestValue(head.snapshot.state));
+  assert.deepEqual(loaded.sections, appended.sections);
+  assert.deepEqual(loaded.contributions, appended.contributions);
   launch.sources[0]!.sourceDocument.paragraphs![0]!.text = 'Changed upstream';
   const revised = acceptIncomingOmpChapter(appended, launch, '4');
   assert.deepEqual(byline(revised, doc.sections[0]!.id), ['Beta', 'Alfa']);
