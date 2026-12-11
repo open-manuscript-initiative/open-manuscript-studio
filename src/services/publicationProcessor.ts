@@ -47,6 +47,15 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
 }
 export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
 
+/** A stopped/replaced local process must not retain an obsolete in-memory code
+ * or a captured PDF processing lease. Do not select or authorize the server. */
+export function invalidatePairedWorkstation() {
+  if (workstation?.kind === 'workstation') {
+    workstation = undefined;
+    selectionEpoch++;
+  }
+}
+
 /** Explicit content-free discovery; an older processor may not implement it.
  * Do not change the selected processor, transmit a manuscript or retry remotely.
  */

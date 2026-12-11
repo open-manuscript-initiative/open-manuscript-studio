@@ -42,4 +42,21 @@ await writeFile(join(source, 'manifest.json'), manifest, { flag: 'wx' });
 await writeFile(join(source, 'manifest.sig'), sign(null, manifest, privateKey), { flag: 'wx' });
 await initializeStore(store, trust);
 await installPackage(store, source, trust);
+if (!realNode) {
+  // Native transaction tests reuse the same ephemeral signer for two more
+  // sequences; no secret is written to disk.
+  for (const sequence of [2, 3]) {
+    const next = join(root, 'package-' + sequence);
+    for (const entry of entries) {
+      const dest = join(next, 'payload', ...entry.path.split('/'));
+      await mkdir(dirname(dest), { recursive: true });
+      await copyFile(join(source, 'payload', ...entry.path.split('/')), dest);
+    }
+    const value = JSON.parse(manifest.toString('utf8'));
+    value.releaseSequence = sequence;
+    const bytes = Buffer.from(JSON.stringify(value));
+    await writeFile(join(next, 'manifest.json'), bytes, { flag: 'wx' });
+    await writeFile(join(next, 'manifest.sig'), sign(null, bytes, privateKey), { flag: 'wx' });
+  }
+}
 console.log(der.subarray(-32).toString('hex'));

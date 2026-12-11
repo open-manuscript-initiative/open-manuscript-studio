@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from '../i18n';
 import { getStudioPlatform } from '../mobile/platform/platform';
-import { inspectNativeWorkstation, startNativeWorkstation, stopNativeWorkstation, type NativeWorkstationCapability, type NativeWorkstationLaunch } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import {
+  inspectNativeWorkstation, startNativeWorkstation, stopNativeWorkstation,
+  inspectWorkstationPackageStore, initializeWorkstationPackageStore, installWorkstationPackage,
+  rollbackWorkstationPackage, type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus,
+} from '../services/nativeWorkstation';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, invalidatePairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities } from '../services/workstationCapabilities';
 
@@ -29,6 +33,32 @@ const signedStoreText = {
     'Für diese Distribution ist kein Paket-Vertrauensschlüssel aktiviert. Kein automatischer Ersatzprozessor.',
     'Signierter Paketspeicher konfiguriert; Signatur und Paketinhalt werden beim Start geprüft.',
     'Signierte Paketgeneration', 'Keine geprüfte Paketgeneration läuft.'],
+};
+const packageText = {
+  en: {
+    title: 'Local signed package manager', inspect: 'Verify installed packages', initialize: 'Initialize local store',
+    install: 'Install or update from a folder', rollback: 'Restore previous generation', current: 'Verified active generation',
+    previous: 'Verified previous generation', highWater: 'Highest accepted generation', none: 'None', newStore: 'Store not initialized.',
+    notice: 'Only locally available, independently approved signed packages can be installed. Stop the local processor first. No automatic download or launch.',
+    progress: 'Checking package files or applying a local transaction…',
+    failed: 'Package operation failed. Check the trusted build, signature, configured store, free disk space and whether another process is using it. Verify the store again.',
+  },
+  hu: {
+    title: 'Helyi aláírt csomagkezelő', inspect: 'Telepített csomagok ellenőrzése', initialize: 'Helyi csomagtár létrehozása',
+    install: 'Telepítés vagy frissítés mappából', rollback: 'Korábbi generáció visszaállítása', current: 'Ellenőrzött aktív generáció',
+    previous: 'Ellenőrzött korábbi generáció', highWater: 'Legmagasabb elfogadott generáció', none: 'Nincs', newStore: 'A csomagtár még nincs létrehozva.',
+    notice: 'Csak helyben rendelkezésre álló, jóváhagyott és aláírt csomag telepíthető. Előbb állítsd le a helyi feldolgozót. Nincs automatikus letöltés vagy indítás.',
+    progress: 'Csomagfájlok ellenőrzése vagy helyi tranzakció végrehajtása…',
+    failed: 'A csomagművelet sikertelen. Ellenőrizd a megbízható kiadást, az aláírást, a csomagtárat, a szabad lemezterületet és más futó folyamatokat. Ellenőrizd újra a csomagtárat.',
+  },
+  de: {
+    title: 'Lokale signierte Paketverwaltung', inspect: 'Installierte Pakete prüfen', initialize: 'Lokalen Paketspeicher erstellen',
+    install: 'Aus Ordner installieren oder aktualisieren', rollback: 'Vorherige Generation wiederherstellen', current: 'Geprüfte aktive Generation',
+    previous: 'Geprüfte vorherige Generation', highWater: 'Höchste akzeptierte Generation', none: 'Keine', newStore: 'Paketspeicher nicht initialisiert.',
+    notice: 'Nur lokal verfügbare, freigegebene signierte Pakete können installiert werden. Prozessor zuerst stoppen. Kein automatischer Download oder Start.',
+    progress: 'Paketdateien werden geprüft oder eine lokale Transaktion ausgeführt…',
+    failed: 'Paketvorgang fehlgeschlagen. Prüfe Build, Signatur, Speicher, freien Platz und andere Prozesse. Paketspeicher erneut prüfen.',
+  },
 };
 const reportText = {
   en: {
@@ -73,12 +103,17 @@ function ProcessorChoice() {
   const { locale } = useTranslation();
   const nativeLabels = nativeText[locale.split('-')[0] as keyof typeof nativeText] ?? nativeText.en;
   const platform = getStudioPlatform();
+  const language = locale.split('-')[0];
+  const packageLabels = packageText[language as keyof typeof packageText] ?? packageText.en;
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
   const [reportError, setReportError] = useState(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
+  const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
+  const [packageBusy, setPackageBusy] = useState(false);
+  const [packageError, setPackageError] = useState(false);
   const base = import.meta.env.BASE_URL + 'local-typesetter/';
   const dialog = useRef<HTMLDialogElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -115,9 +150,33 @@ function ProcessorChoice() {
   async function stopNative() {
     setBusy(true); setNativeError(false);
     setReport(null); setReportError(false);
-    try { await stopNativeWorkstation(); }
+    try { await stopNativeWorkstation(); invalidatePairedWorkstation(); setPackageStatus(null); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
+  }
+  async function managePackage(action: 'inspect' | 'initialize' | 'install' | 'rollback') {
+    if (!capability?.packageManagerAvailable || capability.running || busy || packageBusy) return;
+    const captured = packageStatus;
+    setPackageBusy(true); setBusy(true); setPackageError(false);
+    setReport(null); setReportError(false);
+    try {
+      let result: WorkstationPackageStatus | null;
+      if (action === 'inspect') result = await inspectWorkstationPackageStore();
+      else if (action === 'initialize') result = await initializeWorkstationPackageStore(language);
+      else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured.highWater, language);
+      else if (action === 'rollback' && captured?.previousSequence != null) result = await rollbackWorkstationPackage(captured, language);
+      else throw new Error('Refresh package status first.');
+      // A dismissed native dialog returns null, not a successful transaction.
+      if (result !== null) {
+        setPackageStatus(result);
+        if (action !== 'inspect') invalidatePairedWorkstation();
+      }
+    } catch {
+      setPackageStatus(null); setPackageError(true);
+    } finally {
+      setCapability(await inspectNativeWorkstation());
+      setBusy(false); setPackageBusy(false);
+    }
   }
   async function checkDependencies() {
     const request = new AbortController();
@@ -137,7 +196,7 @@ function ProcessorChoice() {
     try { await connectWorkstation(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(10000)])); }
     catch { if (!request.signal.aborted) { setBusy(false); setError(true); } }
   }
-  return <dialog ref={dialog} aria-labelledby="publication-processor-title" onCancel={e => { e.preventDefault(); cancelProcessorChoice(); }}>
+  return <dialog ref={dialog} aria-labelledby="publication-processor-title" onCancel={e => { e.preventDefault(); if (!packageBusy) cancelProcessorChoice(); }}>
     <form onSubmit={e => { e.preventDefault(); void connect(); }}>
       <h2 id="publication-processor-title">{labels[0]}</h2><p>{labels[1]}</p>
       <p><a download="workstation.mjs" href={base + 'workstation.mjs'}>workstation.mjs</a> · <a target="_blank" rel="noreferrer" href={base + 'workstation.md'}>README</a> · <a download="package.json" href={base + 'workstation.package.json'}>{reportLabels.recipe}</a></p>
@@ -168,12 +227,29 @@ function ProcessorChoice() {
         <p>{nativeLabels[0]}</p>
         <p>{capability?.running ? nativeLabels[7] : capability?.configured ? nativeLabels[6] : nativeLabels[3]}</p>
       </>}
-      {(capability?.configured || capability?.running) && <button type="button" disabled={busy} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
+      {capability?.packageManagerAvailable && <section aria-label={packageLabels.title} aria-busy={packageBusy}>
+        <h3>{packageLabels.title}</h3>
+        <p>{packageLabels.notice}</p>
+        <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('inspect'); }}>{packageLabels.inspect}</button>
+        {packageStatus && <div aria-live="polite">
+          {packageStatus.initialized ? <dl>
+            <dt>{packageLabels.current}</dt><dd>{packageStatus.currentSequence ?? packageLabels.none}</dd>
+            <dt>{packageLabels.previous}</dt><dd>{packageStatus.previousSequence ?? packageLabels.none}</dd>
+            <dt>{packageLabels.highWater}</dt><dd>{packageStatus.highWater}</dd>
+          </dl> : <p>{packageLabels.newStore}</p>}
+          {!packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('initialize'); }}>{packageLabels.initialize}</button>}
+          {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('install'); }}>{packageLabels.install}</button>}
+          {packageStatus.previousSequence != null && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('rollback'); }}>{packageLabels.rollback}</button>}
+        </div>}
+        {packageBusy && <p role="status">{packageLabels.progress}</p>}
+        {packageError && <p role="alert">{packageLabels.failed}</p>}
+      </section>}
+      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && packageStatus != null && packageStatus.currentSequence == null)} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
       {capability?.running && <button type="button" disabled={busy} onClick={() => { void stopNative(); }}>{nativeLabels[2]}</button>}
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}
     </section>}
     {(platform === 'android' || platform === 'ios') && <p>{nativeLabels[4]}</p>}
     <button type="button" disabled={busy} onClick={selectServerProcessor}>{labels[4]}</button>
-    <button type="button" onClick={cancelProcessorChoice}>{labels[5]}</button>
+    <button type="button" disabled={packageBusy} onClick={cancelProcessorChoice}>{labels[5]}</button>
   </dialog>;
 }

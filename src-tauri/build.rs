@@ -18,6 +18,8 @@ fn main() {
                 "desktop_updates_managed",
                 "check_for_update", "install_update", "save_atomic_new_copy", "save_manuscript_atomically",
                 "native_workstation_capability", "start_native_workstation", "stop_native_workstation",
+                "native_workstation_package_status", "initialize_native_workstation_store",
+                "install_native_workstation_package", "rollback_native_workstation_package",
             ]),
         ))
         .expect("failed to build desktop Studio permissions")

@@ -1,6 +1,7 @@
 //! Opt-in desktop adapter for a locally administered, pinned Node runtime.
 //! No WebView-controlled executable path, command line, URL or environment.
 use sha2::{Digest, Sha256};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use crate::native_workstation_package::{self as package, StoreLease};
 use std::{
     env, fs::{self, File}, io::{self, BufRead, BufReader, Read},
@@ -28,6 +29,7 @@ pub struct Capability {
     signed_store: bool,
     signed_store_trust_configured: bool,
     running_package_sequence: Option<u64>,
+    package_manager_available: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -227,6 +229,7 @@ pub async fn native_workstation_capability(webview: tauri::Webview) -> Result<Ca
             configured, running: slot.is_some(), bundled_runtime: false, signed_store,
             signed_store_trust_configured,
             running_package_sequence: slot.as_ref().and_then(|running| running.package_sequence),
+            package_manager_available: signed_store && signed_store_trust_configured && signed_store_root().is_ok(),
         })
     }).await.map_err(|_| "Workstation capability check failed.".to_string())?
 }
@@ -280,6 +283,110 @@ pub async fn stop_native_workstation(webview: tauri::Webview, expected_code: Opt
         }
         Ok(())
     }).await.map_err(|_| "Workstation stop failed.".to_string())?
+}
+
+// The only writable store is the explicitly configured operator root. Neither
+// a path, trust key, arbitrary command nor manifest is accepted from WebView IPC.
+fn management_allowed() -> Result<(), String> {
+    if !signed_store_requested() || !signed_store_allowed() || package::build_key().is_err() {
+        return Err("Signed workstation package management is not enabled.".into());
+    }
+    signed_store_root()?;
+    Ok(())
+}
+
+fn manage_store<T>(app: &tauri::AppHandle,
+    action: impl FnOnce(&Path, &[u8;32], &[u8]) -> Result<T, String>) -> Result<T, String> {
+    // Do not wait behind another long-running transaction, and never hold
+    // this mutex while an OS dialog is waiting for human confirmation.
+    let mut slot = RUNNING.try_lock().map_err(|_| "Workstation is busy.")?;
+    if EXITING.load(Ordering::Acquire) { return Err("Studio is closing.".into()); }
+    clean_finished(&mut slot);
+    if slot.is_some() { return Err("Stop the workstation before managing its packages.".into()); }
+    management_allowed()?;
+    let root = signed_store_root()?;
+    let key = package::build_key()?;
+    let asset = app.asset_resolver().get(MODULE_ASSET.to_string())
+        .ok_or("This Studio build does not contain its workstation module.")?;
+    action(&root, &key, asset.bytes())
+}
+
+fn confirm_package(app: &tauri::AppHandle, message: &str) -> bool {
+    app.dialog().message(message).title("Open Manuscript Studio")
+        .buttons(MessageDialogButtons::OkCancel).blocking_show()
+}
+
+fn package_message<'a>(language: &str, en: &'a str, hu: &'a str, de: &'a str) -> &'a str {
+    match language { "hu" => hu, "de" => de, _ => en }
+}
+
+#[tauri::command]
+pub async fn native_workstation_package_status(webview: tauri::Webview, app: tauri::AppHandle)
+    -> Result<package::PackageStatus, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || manage_store(&app, package::inspect_store))
+        .await.map_err(|_| "Workstation package inspection failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn initialize_native_workstation_store(webview: tauri::Webview, app: tauri::AppHandle, language: String)
+    -> Result<Option<package::PackageStatus>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        management_allowed()?;
+        if !confirm_package(&app, package_message(&language,
+            "Create a new local signed workstation store? Existing stores will not be reset.",
+            "Létrehozod az új helyi, aláírt csomagtárat? Meglévő csomagtár nem lesz alaphelyzetbe állítva.",
+            "Neuen lokalen signierten Paketspeicher erstellen? Bestehende Speicher werden nicht zurückgesetzt.")) {
+            return Ok(None);
+        }
+        manage_store(&app, package::initialize_store).map(Some)
+    }).await.map_err(|_| "Workstation store initialization failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn install_native_workstation_package(webview: tauri::Webview, app: tauri::AppHandle,
+    expected_high_water: u64, language: String) -> Result<Option<package::PackageStatus>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        management_allowed()?;
+        let title = package_message(&language,
+            "Select the signed workstation package folder",
+            "Aláírt helyi feldolgozócsomag mappájának kiválasztása",
+            "Ordner des signierten Arbeitsplatzpakets auswählen");
+        let Some(selected) = app.dialog().file().set_title(title).blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let source = selected.into_path().map_err(|_| "Select a local package directory.")?;
+        if !confirm_package(&app, package_message(&language,
+            "Install the selected signed package into the local store? Only a newer, fully verified package can be activated. No package is downloaded or started.",
+            "Telepíted a kiválasztott aláírt csomagot a helyi csomagtárba? Csak újabb, teljesen ellenőrzött csomag aktiválható. Nem történik letöltés vagy indítás.",
+            "Ausgewähltes signiertes Paket lokal installieren? Nur ein neueres, vollständig geprüftes Paket kann aktiviert werden. Kein Download oder Start.")) {
+            return Ok(None);
+        }
+        manage_store(&app, |root, key, module|
+            package::install_package(root, &source, key, module, expected_high_water)).map(Some)
+    }).await.map_err(|_| "Workstation package installation failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn rollback_native_workstation_package(webview: tauri::Webview, app: tauri::AppHandle,
+    expected_current: u64, expected_previous: u64, expected_high_water: u64, language: String)
+    -> Result<Option<package::PackageStatus>, String> {
+    if webview.label() != "main" { return Err("Invalid native workstation caller.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        management_allowed()?;
+        let prompt = format!("{}: {} → {}. {}", package_message(&language,
+            "Restore the previous verified package generation",
+            "Korábbi ellenőrzött csomaggeneráció visszaállítása",
+            "Vorherige geprüfte Paketgeneration wiederherstellen"),
+            expected_current, expected_previous,
+            package_message(&language, "The update counter is retained.",
+                "A frissítési számláló megmarad.", "Der Aktualisierungszähler bleibt erhalten."));
+        if !confirm_package(&app, &prompt) { return Ok(None); }
+        manage_store(&app, |root, key, module|
+            package::rollback_store(root, key, module, expected_current, expected_previous, expected_high_water)).map(Some)
+    }).await.map_err(|_| "Workstation package rollback failed.".to_string())?
 }
 
 pub fn shutdown() {

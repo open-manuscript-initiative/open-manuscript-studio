@@ -10,6 +10,7 @@ export interface NativeWorkstationCapability {
   signedStore?: boolean;
   signedStoreTrustConfigured?: boolean;
   runningPackageSequence?: number | null;
+  packageManagerAvailable?: boolean;
 }
 
 export interface NativeWorkstationLaunch {
@@ -39,4 +40,36 @@ export function startNativeWorkstation(): Promise<NativeWorkstationLaunch> {
 export function stopNativeWorkstation(expectedCode?: string): Promise<void> {
   if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native workstation unavailable.'));
   return invoke('stop_native_workstation', { expectedCode: expectedCode ?? null });
+}
+
+
+export interface WorkstationPackageStatus {
+  initialized: boolean;
+  currentSequence: number | null;
+  previousSequence: number | null;
+  highWater: number;
+}
+
+/** All paths and trust inputs remain native; install opens an OS folder picker. */
+function packageCommand<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native package management unavailable.'));
+  return invoke<T>(command, args);
+}
+export function inspectWorkstationPackageStore(): Promise<WorkstationPackageStatus> {
+  return packageCommand('native_workstation_package_status');
+}
+export function initializeWorkstationPackageStore(language: string): Promise<WorkstationPackageStatus | null> {
+  return packageCommand('initialize_native_workstation_store', { language });
+}
+export function installWorkstationPackage(expectedHighWater: number, language: string): Promise<WorkstationPackageStatus | null> {
+  return packageCommand('install_native_workstation_package', { expectedHighWater, language });
+}
+export function rollbackWorkstationPackage(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
+  if (status.currentSequence == null || status.previousSequence == null) {
+    return Promise.reject(new Error('No verified previous package.'));
+  }
+  return packageCommand('rollback_native_workstation_package', {
+    expectedCurrent: status.currentSequence, expectedPrevious: status.previousSequence,
+    expectedHighWater: status.highWater, language,
+  });
 }
