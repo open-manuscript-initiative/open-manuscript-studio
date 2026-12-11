@@ -1218,6 +1218,12 @@ setInterval(()=>{},1000);
             let resources = child.resources().unwrap();
             assert_eq!(resources.scope, "unix-tree-snapshot");
             assert!(resources.active_processes >= 2 && resources.memory_mib > 0);
+            // The verification must distinguish a live inherited member from
+            // an exited member while the original group identity is anchored.
+            #[cfg(target_os = "linux")]
+            assert!(!linux_group_quiescent(child.child.id() as libc::pid_t).unwrap());
+            #[cfg(target_os = "macos")]
+            assert!(!macos_group_quiescent(child.child.id() as libc::pid_t));
             if parent_death {
                 drop(child.parent_pipe.take());
                 let deadline = Instant::now() + Duration::from_secs(5);
