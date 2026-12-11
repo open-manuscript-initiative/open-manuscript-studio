@@ -210,3 +210,56 @@ test('LCC-08v: paused local queue preserves destination, priority and cancellati
   expect(localJobs).toEqual(['/render/pdf','/validate/jats']);
   expect(remotePosts()).toBe(0);
 });
+
+
+test('LCC-08w: compatible local worker receives no document until a one-use permit arrives', async ({page}) => {
+  const {headers, remotePosts} = await setup(page);
+  const permit = 'c'.repeat(64);
+  const cors = {...headers,
+    'Access-Control-Allow-Headers':'authorization,content-type,x-omi-workstation-permit',
+    'Access-Control-Expose-Headers':'X-OMI-Workstation-Queue'};
+  let reserveCount = 0, documentCount = 0;
+  let grant!: () => void;
+  const gate = new Promise<void>(resolve => { grant = resolve; });
+  await page.route(endpoint + '/**', async route => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204, headers:cors});
+    expect(req.headers().authorization).toBe('Bearer ' + code);
+    const path = new URL(req.url()).pathname;
+    if (path === '/capability') return route.fulfill({headers:{...cors,'X-OMI-Workstation-Queue':'1'},body:'omi-workstation-pdf/1'});
+    if (path === '/queue/reserve') {
+      reserveCount++;
+      expect(req.postData()).toBeNull();
+      await gate;
+      return route.fulfill({headers:cors,json:{protocol:'omi-workstation-admission/1',permit}});
+    }
+    if (path === '/queue/release') {
+      expect(req.headers()['x-omi-workstation-permit']).toBe(permit);
+      expect(req.postData()).toBeNull();
+      return route.fulfill({headers:cors,status:204});
+    }
+    expect(path).toBe('/render/pdf');
+    expect(req.headers()['x-omi-workstation-permit']).toBe(permit);
+    expect(req.postData()).toBe('{"html":"private specimen"}');
+    documentCount++;
+    return route.fulfill({headers:cors,body:'test result'});
+  });
+  const result = page.evaluate(async code => {
+    const {connectWorkstation,capturePublicationProcessor} = await import('/src/services/publicationProcessor.ts');
+    const {localWorkstationQueue:queue} = await import('/src/services/localWorkstationQueue.ts');
+    await connectWorkstation(code,AbortSignal.timeout(10000));
+    queue.setEnabled(true);
+    const local = await capturePublicationProcessor();
+    const response = await local.post('/render/pdf','application/json','application/pdf','{"html":"private specimen"}',AbortSignal.timeout(15000));
+    const body = await response.text();
+    queue.setEnabled(false);
+    return body;
+  },code);
+  try {
+    await expect.poll(() => reserveCount).toBe(1);
+    expect(documentCount).toBe(0);
+  } finally { grant(); }
+  expect(await result).toBe('test result');
+  expect(documentCount).toBe(1);
+  expect(remotePosts()).toBe(0);
+});
