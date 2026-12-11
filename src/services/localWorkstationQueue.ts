@@ -188,12 +188,12 @@ export function holdLocalResponse(response: Response, release: Release, signal?:
     return true;
   };
   const cancelReader = (reason: unknown) => {
-    void reader.cancel(reason).catch(() => {}).finally(() => reader.releaseLock()).catch(() => {});
+    return reader.cancel(reason).catch(() => {}).finally(() => reader.releaseLock()).catch(() => {});
   };
   const fail = (reason: unknown) => {
     if (!complete()) return;
     streamController?.error(reason);
-    cancelReader(reason);
+    void cancelReader(reason);
   };
   const abort = () => fail(signal?.reason ?? cancelled());
   const stream = new ReadableStream<Uint8Array>({
@@ -216,7 +216,7 @@ export function holdLocalResponse(response: Response, release: Release, signal?:
       } catch (error) { fail(error); }
     },
     cancel(reason) {
-      if (complete()) cancelReader(reason);
+      if (complete()) return cancelReader(reason);
     },
   });
   try {
