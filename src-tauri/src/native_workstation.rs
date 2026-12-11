@@ -53,8 +53,75 @@ struct Config {
     sha256: String,
 }
 
+// The job handle is private and non-inheritable. Its last close terminates
+// the associated process tree, even if the native Studio process dies.
+#[cfg(target_os = "windows")]
+struct WindowsJob(std::os::windows::io::OwnedHandle);
+#[cfg(target_os = "windows")]
+impl WindowsJob {
+    fn new() -> io::Result<Self> {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: null security attributes create a non-inheritable handle;
+        // null name creates an anonymous job.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() { return Err(io::Error::last_os_error()); }
+        let job = Self(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw as _) });
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let result = unsafe { SetInformationJobObject(job.raw(), JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32) };
+        if result == 0 { return Err(io::Error::last_os_error()); }
+        Ok(job)
+    }
+
+    fn raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        use std::os::windows::io::AsRawHandle;
+        self.0.as_raw_handle() as _
+    }
+
+    fn assign(&self, child: &Child) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        if unsafe { AssignProcessToJobObject(self.raw(), child.as_raw_handle() as _) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn active(&self) -> io::Result<u32> {
+        use windows_sys::Win32::System::JobObjects::*;
+        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { QueryInformationJobObject(self.raw(), JobObjectBasicAccountingInformation,
+            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+            std::mem::size_of_val(&accounting) as u32, std::ptr::null_mut()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(accounting.ActiveProcesses)
+    }
+
+    fn terminate_and_wait(&self) -> io::Result<()> {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        if self.active()? == 0 { return Ok(()); }
+        if unsafe { TerminateJobObject(self.raw(), 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while self.active()? != 0 {
+            if std::time::Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Workstation job still active"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+}
+
 struct OwnedChild {
     child: Child,
+    #[cfg(target_os = "windows")]
+    job: Option<WindowsJob>,
     #[cfg(unix)]
     parent_pipe: Option<std::process::ChildStdin>,
     store_lease: Option<StoreLease>,
@@ -96,8 +163,13 @@ impl OwnedChild {
             }
             drop(self.parent_pipe.take());
         }
-        #[cfg(not(unix))]
-        if !self.exited()? { self.child.kill()?; }
+        #[cfg(target_os = "windows")]
+        if let Some(job) = &self.job {
+            job.terminate_and_wait()?;
+        } else if !self.exited()? {
+            // Assignment failed before the startup gate could be released.
+            self.child.kill()?;
+        }
         self.child.wait()?;
         self.stopped = true;
         Ok(())
@@ -255,19 +327,46 @@ fn parent_watchdog(command: &mut Command) {
     command.arg("--import").arg("data:text/javascript,process.stdin.on('end'%2C()%3D%3Eprocess.kill(-process.pid%2C'SIGKILL'))%3Bprocess.stdin.on('error'%2C()%3D%3Eprocess.kill(-process.pid%2C'SIGKILL'))%3Bprocess.stdin.resume()%3B");
 }
 
+// Rust Command does not expose a stable Windows suspended-spawn/resume
+// pair. Gate the pinned Node entry point with a fixed preload instead.
+// Node starts, but no workstation module or tool runs until assignment.
+// EOF before the single release byte (including a parent crash) exits.
+// NODE_OPTIONS is overwritten, then removed by the preload so descendants
+// do not inherit this one-time startup gate.
+#[cfg(target_os = "windows")]
+fn windows_startup_gate(command: &mut Command) {
+    command.env("NODE_OPTIONS", "--import=data:text/javascript,delete%20process.env.NODE_OPTIONS%3Blet%20ok%3Dfalse%3Bfor%20await(const%20chunk%20of%20process.stdin)%7Bif(ok%7C%7Cchunk.length!%3D%3D1%7C%7Cchunk%5B0%5D!%3D%3D1)process.exit(125)%3Bok%3Dtrue%3B%7Dif(!ok)process.exit(125)%3B");
+}
+
 fn launch_process(mut command: Command, store_lease: Option<StoreLease>) -> Result<(OwnedChild, String), String> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0).stdin(Stdio::piped());
     }
-    #[cfg(not(unix))]
-    command.stdin(Stdio::null());
+    #[cfg(target_os = "windows")]
+    let job = {
+        windows_startup_gate(&mut command);
+        command.stdin(Stdio::piped());
+        WindowsJob::new().map_err(|_| "Cannot create protected workstation process job.")?
+    };
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_| "Cannot start configured workstation runtime.")?;
     #[cfg(unix)]
     let parent_pipe = child.stdin.take();
-    let mut child = OwnedChild { child, #[cfg(unix)] parent_pipe, store_lease, stopped: false };
+    #[cfg(target_os = "windows")]
+    let mut gate = child.stdin.take();
+    let mut child = OwnedChild { child, #[cfg(unix)] parent_pipe,
+        #[cfg(target_os = "windows")] job: None, store_lease, stopped: false };
+    #[cfg(target_os = "windows")]
+    {
+        use std::io::Write;
+        job.assign(&child.child).map_err(|_| "Cannot assign workstation to protected process job.")?;
+        child.job = Some(job);
+        let mut pipe = gate.take().ok_or("Workstation startup gate unavailable.")?;
+        pipe.write_all(&[1]).map_err(|_| "Cannot release workstation startup gate.")?;
+        drop(pipe);
+    }
     let stdout = child.child.stdout.take().ok_or("Workstation readiness channel unavailable.")?;
     let (send, receive) = mpsc::sync_channel(1);
     thread::Builder::new().name("omi-workstation-output".into()).spawn(move || {
@@ -788,6 +887,81 @@ setInterval(()=>{},1000);
             let deadline = Instant::now() + Duration::from_secs(5);
             while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
                 assert!(Instant::now() < deadline, "grandchild still accepts connections");
+                thread::sleep(Duration::from_millis(20));
+            }
+            child.stop().unwrap();
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_startup_gate_rejects_parent_eof_before_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("entry");
+        let mut command = Command::new("node");
+        windows_startup_gate(&mut command);
+        command.arg("-e").arg("require('node:fs').writeFileSync(process.argv[1],'started')")
+            .arg(&marker).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = command.spawn().unwrap();
+        // No release byte: emulate loss of the native parent before job
+        // assignment. The module must never have run.
+        drop(child.stdin.take());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(!status.success());
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("startup gate failed to exit");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!marker.exists());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_job_contains_grandchild_and_terminates_on_stop_or_last_close() {
+        use std::net::{TcpStream, SocketAddr};
+        for close_job in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let port_path = dir.path().join("port");
+            let mut command = Command::new("node");
+            let script = r#"
+const { spawn } = require('node:child_process');
+const worker = spawn(process.execPath, ['-e',
+  "const s=require('node:net').createServer(c=>c.end());s.listen(0,'127.0.0.1',()=>console.log(s.address().port))"],
+  {stdio:['ignore','pipe','ignore']});
+worker.stdout.once('data', data => {
+  require('node:fs').writeFileSync(process.argv[1], data.toString().trim());
+  console.log('Session pairing code: ' + '12'.repeat(32));
+});
+setInterval(()=>{},1000);
+"#;
+            command.arg("-e").arg(script).arg(&port_path);
+            let (mut child, _) = launch_process(command, None).unwrap();
+            assert!(child.job.as_ref().unwrap().active().unwrap() >= 2);
+            let port: u16 = fs::read_to_string(&port_path).unwrap().parse().unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], port));
+            assert!(TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok());
+            if close_job {
+                // Simulate OS closing the last job handle on parent death.
+                drop(child.job.take());
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while !child.exited().unwrap() {
+                    assert!(std::time::Instant::now() < deadline, "job close did not stop leader");
+                    thread::sleep(Duration::from_millis(20));
+                }
+            } else {
+                child.stop().unwrap();
+                assert_eq!(child.job.as_ref().unwrap().active().unwrap(), 0);
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+                assert!(std::time::Instant::now() < deadline, "grandchild still accepts connections");
                 thread::sleep(Duration::from_millis(20));
             }
             child.stop().unwrap();
