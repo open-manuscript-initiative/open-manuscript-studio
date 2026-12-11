@@ -1,7 +1,7 @@
 import { defaultDocumentImportMode, documentImportSourcePolicy, type DocumentImportMode } from '../model/documentImportMode';
 import type { WorkflowRole } from '../model/workflowRole';
 import { AlertTriangle, FileText, LoaderCircle } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { clearDocumentClosedState } from '../app/documentCloseState';
 import { ExternalDocumentSourceReview } from './ExternalDocumentSourceReview';
@@ -9,6 +9,7 @@ import { applyPdfImportResult } from '../app/pdfImportActions';
 import { useTranslation } from '../i18n';
 import {
   importPdfForStudio,
+  type PdfImportDestination,
   type PdfImportProgress,
   type PdfImportResult,
 } from '../services/pdfImport';
@@ -23,6 +24,12 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
   const copy = getPdfImportCopy(locale);
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [destination, setDestination] = useState<PdfImportDestination>('workstation');
+  const operation = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    operation.current?.abort();
+    operation.current = null;
+  }, []);
   const [progress, setProgress] = useState<PdfImportProgress | null>(null);
   const [summary, setSummary] = useState<PdfImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +39,9 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
   const [includeSource, setIncludeSource] = useState(false);
 
   async function handleFile(file: File | undefined): Promise<void> {
-    if (!file || busy) return;
+    if (!file || operation.current) return;
+    const controller = new AbortController();
+    operation.current = controller;
     setBusy(true);
     setProgress({ status: 'queued', pagesProcessed: 0, pagesTotal: 0 });
     setSummary(null);
@@ -40,17 +49,33 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
     setImportMode(defaultDocumentImportMode(workflowRole)); setIncludeSource(false);
     setError(null);
     try {
-      const result = await importPdfForStudio(file, setProgress);
+      const result = await importPdfForStudio(file, next => {
+        if (operation.current === controller && !controller.signal.aborted) setProgress(next);
+      }, { destination, signal: controller.signal });
+      if (operation.current !== controller || controller.signal.aborted) return;
       setPendingResult(result);
       setSource(result.metadata?.dois?.length === 1
         ? `DOI: ${result.metadata?.dois?.[0]} · ${result.source.fileName}`
         : result.source.fileName);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (operation.current === controller && !controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
-      setBusy(false);
-      if (inputRef.current) inputRef.current.value = '';
+      if (operation.current === controller) {
+        operation.current = null;
+        setBusy(false);
+        if (inputRef.current) inputRef.current.value = '';
+      }
     }
+  }
+
+  function cancelProcessing(): void {
+    operation.current?.abort();
+    operation.current = null;
+    setBusy(false);
+    setProgress(null);
+    if (inputRef.current) inputRef.current.value = '';
   }
 
   function confirmImport(): void {
@@ -80,6 +105,19 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
         <FileText size={22} aria-hidden="true" />
       </div>
 
+      <label>{copy.destination}
+        <select value={destination} disabled={busy} onChange={event => {
+          setDestination(event.target.value === 'server' ? 'server' : 'workstation');
+          setPendingResult(null);
+          setSource('');
+          setError(null);
+        }}>
+          <option value="workstation">{copy.workstation}</option>
+          <option value="server">{copy.server}</option>
+        </select>
+      </label>
+      <p className="docx-import-hint">{destination === 'workstation' ? copy.localHelp : copy.serverHelp}</p>
+
       <input
         ref={inputRef}
         className="docx-import-file-input"
@@ -103,9 +141,10 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
       </button>
 
       {busy ? (
-        <p className="docx-import-hint" role="status" aria-live="polite">
-          {progressText}
-        </p>
+        <div>
+          <p className="docx-import-hint" role="status" aria-live="polite">{progressText}</p>
+          <button type="button" onClick={cancelProcessing}>{copy.cancelProcessing}</button>
+        </div>
       ) : null}
 
       {pendingResult && <ExternalDocumentSourceReview
@@ -149,6 +188,12 @@ function getPdfImportCopy(locale: string) {
     return {
       title: 'PDF importálása',
       description: 'Szöveges PDF megnyitása szerkeszthető OMI-kéziratként. A Studio rekonstruálja az olvasási sorrendet, bekezdéseket, címsorokat, futófejeket és valószínű lábjegyzeteket.',
+      destination: 'PDF-import feldolgozási helye',
+      workstation: 'Saját munkaállomás (helyi)',
+      server: 'Stúdió szervere (feltöltés)',
+      localHelp: 'A PDF nem kerül a Stúdió szerverére. Indítsd el a párosítható munkaállomás-feldolgozót qpdf és Poppler eszközökkel.',
+      serverHelp: 'A PDF kiválasztásával engedélyezed a dokumentum feltöltését a Stúdió kiválasztott szerverére.',
+      cancelProcessing: 'Várakozás megszakítása',
       chooseFile: 'PDF kiválasztása',
       processing: 'PDF feldolgozása…',
       progress: (done: number, total: number) => `PDF feldolgozása: ${done}/${total} oldal`,
@@ -160,6 +205,12 @@ function getPdfImportCopy(locale: string) {
     return {
       title: 'PDF importieren',
       description: 'Ein textbasiertes PDF als bearbeitbares OMI-Manuskript öffnen. Studio rekonstruiert Lesereihenfolge, Absätze, Überschriften, Kolumnentitel und wahrscheinliche Fußnoten.',
+      destination: 'Verarbeitungsort für PDF-Import',
+      workstation: 'Eigener Arbeitsplatz (lokal)',
+      server: 'Studio-Server (Upload)',
+      localHelp: 'Die PDF-Datei wird nicht an den Studio-Server übertragen. Starte den koppelbaren Arbeitsplatz-Prozessor mit qpdf und Poppler.',
+      serverHelp: 'Mit der Dateiauswahl erlaubst du den Upload auf den ausgewählten Studio-Server.',
+      cancelProcessing: 'Warten abbrechen',
       chooseFile: 'PDF auswählen',
       processing: 'PDF wird verarbeitet…',
       progress: (done: number, total: number) => `PDF wird verarbeitet: ${done}/${total} Seiten`,
@@ -170,6 +221,12 @@ function getPdfImportCopy(locale: string) {
   return {
     title: 'Import PDF',
     description: 'Open a text-based PDF as an editable OMI manuscript. Studio reconstructs reading order, paragraphs, headings, running headers and probable footnotes.',
+    destination: 'PDF import processing location',
+    workstation: 'This workstation (local)',
+    server: 'Studio server (upload)',
+    localHelp: 'The PDF is not sent to the Studio server. Start the paired workstation processor with qpdf and Poppler installed.',
+    serverHelp: 'Selecting a PDF authorizes uploading the document to the selected Studio server.',
+    cancelProcessing: 'Cancel waiting',
     chooseFile: 'Choose PDF',
     processing: 'Processing PDF…',
     progress: (done: number, total: number) => `Processing PDF: ${done}/${total} pages`,
