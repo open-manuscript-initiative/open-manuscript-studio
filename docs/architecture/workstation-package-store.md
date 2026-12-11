@@ -124,3 +124,34 @@ power loss. First-install sibling stages and download directories have a
 different ownership/concurrency boundary and are not automatically cleaned
 by this increment. Physical filesystem/ACL and process containment acceptance
 remain required.
+
+
+## LCC-08n — Scoped first-install and download staging
+
+New first-install and explicit empty-initialization stages are named
+`.omi-initial-<SHA256 of store filename>-<random six characters>` inside the
+canonical store parent. Under the existing exclusive parent transaction
+lease, a confirmed new-store operation removes only matching ordinary
+staging directories before creating its own stage. The destination must
+still be absent; no incomplete store becomes active. A stale parent lease
+continues to require deliberate operator recovery.
+
+New native HTTPS transfers use a separate sibling namespace
+`.omi-download-<SHA256 of store filename>-`. The stable `lock` file at that
+prefix is locked exclusively using Rust's OS file lock, held until after the
+private temporary directory is dropped (including the verified installation
+phase). The file is never unlinked by Studio. On the next explicit download,
+after obtaining that lock, only matching temporary directories are cleaned.
+The OS releases the lock on process death; a surviving processor is still
+protected by the independent persistent store lease. Downloads are not
+resumed across processes; the signed whole-archive verification and fresh
+confirmation remain mandatory. No download is automatically triggered.
+
+The namespaces are reserved within the private cooperative store parent.
+Other exact store names, unknown names, top-level links/reparse points,
+wrong entry types and legacy unscoped stages are not removed. Do not edit,
+replace or unlink the stable lock file, and do not use a parent shared with
+untrusted writers. OS locking semantics on physical Windows/macOS/Linux
+and supported local filesystems still require release acceptance; no network
+filesystem or power-loss guarantee is implied. Old unscoped debris remains
+an operator task with all Studio instances and processors stopped.
