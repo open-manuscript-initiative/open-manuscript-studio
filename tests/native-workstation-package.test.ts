@@ -134,3 +134,20 @@ test('store diagnostic mapping exposes only fixed categories, never raw native e
     assert.equal(workstationStoreIssue(error), 'invalid-or-locked');
   }
 });
+
+
+test('resource report parser keeps only fixed numeric measurements and validates profile consistency', async () => {
+  const { parseWorkstationResources } = await import('../src/services/workstationCapabilities.ts');
+  const snapshot = { protocol: 'omi-workstation-resources/1', profile: 'balanced', reserveMiB: 256,
+    availableMiB: 1024, logicalParallelism: 4, nodeRssMiB: 150, busy: false,
+    lastAttempt: { kind: 'document', elapsedMs: 2000, nodeCpuMs: 750, nodeRssMiB: 190 } };
+  assert.deepEqual(parseWorkstationResources({ ...snapshot, privatePath: '/private/file',
+    lastAttempt: { ...snapshot.lastAttempt, title: 'private' } }), snapshot);
+  for (const bad of [{ reserveMiB: 128 }, { availableMiB: -1 }, { logicalParallelism: 0 },
+    { nodeRssMiB: Infinity }, { busy: 'false' }, { profile: 'invalid' },
+    { lastAttempt: { ...snapshot.lastAttempt, elapsedMs: -1 } },
+    { lastAttempt: { ...snapshot.lastAttempt, kind: 'unknown' } }]) {
+    assert.throws(() => parseWorkstationResources({ ...snapshot, ...bad }), /Invalid workstation/);
+  }
+  assert.equal(parseWorkstationResources({ ...snapshot, lastAttempt: null }).lastAttempt, null);
+});
