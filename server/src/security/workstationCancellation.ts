@@ -1,25 +1,60 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
- * Cooperative cancellation is scoped to an admitted local workstation job.
- * The isolated/shared server uses these same tools without this context.
- * Never race a still-running tool against an abort promise: its normal
- * completion/timeout and the enclosing finally blocks must be awaited.
+ * Cooperative cancellation and cleanup evidence are scoped to one admitted
+ * local workstation attempt. Shared/isolated server calls have no context.
+ * Never race a still-running tool against an abort promise.
  */
-const context = new AsyncLocalStorage<AbortSignal>();
+interface AttemptContext {
+  signal: AbortSignal;
+  cleanupUnverified: boolean;
+  onCleanupUnverified?: () => void;
+}
+const context = new AsyncLocalStorage<AttemptContext>();
 
-export function withWorkstationCancellation<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+export class WorkstationCleanupUnverifiedError extends Error {
+  constructor() {
+    super('Local cleanup could not be verified. No new workstation job is allowed.');
+    this.name = 'WorkstationCleanupUnverifiedError';
+  }
+}
+
+export function markWorkstationCleanupUnverified(): void {
+  const attempt = context.getStore();
+  if (!attempt || attempt.cleanupUnverified) return;
+  attempt.cleanupUnverified = true;
+  attempt.onCleanupUnverified?.();
+}
+
+/** Preserve cleanup uncertainty even when an outer stage catches a tool error. */
+export async function withWorkstationCancellation<T>(signal: AbortSignal,
+    operation: () => Promise<T>, onCleanupUnverified?: () => void): Promise<T> {
   signal.throwIfAborted();
-  return context.run(signal, async () => {
-    const result = await operation();
-    signal.throwIfAborted();
-    return result;
+  const attempt: AttemptContext = { signal, cleanupUnverified: false,
+    ...(onCleanupUnverified ? { onCleanupUnverified } : {}) };
+  return context.run(attempt, async () => {
+    try {
+      const result = await operation();
+      workstationCancellationCheckpoint();
+      return result;
+    } catch (error) {
+      if (attempt.cleanupUnverified) throw new WorkstationCleanupUnverifiedError();
+      throw error;
+    }
   });
 }
 
-/** Check before starting each new stage and after an awaited stage drains. */
+/** Check before new stages and after an awaited stage drains. */
 export function workstationCancellationCheckpoint(): void {
-  context.getStore()?.throwIfAborted();
+  const attempt = context.getStore();
+  if (attempt?.cleanupUnverified) throw new WorkstationCleanupUnverifiedError();
+  attempt?.signal.throwIfAborted();
+}
+
+/** Await actual cleanup; a failed removal is not a successful release. */
+export async function verifyWorkstationCleanup<T>(cleanup: () => Promise<T>): Promise<T> {
+  try { return await cleanup(); }
+  catch (error) { markWorkstationCleanupUnverified(); throw error; }
 }
 
 export function workstationCancelled(): DOMException {
