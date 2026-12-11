@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 import { createOjsIssueHandoffFixture } from '../tests/fixtures/ojsIssueHandoff';
 
@@ -7,6 +8,25 @@ const code = 'a'.repeat(64);
 // Transport fixtures only. The real qpdf and Vivliostyle acceptance remains in
 // the worker/print-production suites.
 const fullPdf = '%PDF-1.7\nSynthetic complete issue\n%%EOF\n';
+
+const batchMedia = 'application/vnd.omi.issue-pdf-slices';
+const parentDigest = createHash('sha256').update(fullPdf).digest('hex');
+function batchFixture(): Buffer {
+  const outputs = [1,2].map(n => Buffer.from('%PDF-1.7\nSynthetic slice '+n+'\n%%EOF\n'));
+  const header = Buffer.alloc(48+2*44);
+  header.write('OMISLICE');
+  header.writeUInt32BE(2,8);
+  header.writeUInt32BE(2,12);
+  Buffer.from(parentDigest,'hex').copy(header,16);
+  outputs.forEach((bytes,index) => {
+    const entry=48+index*44;
+    header.writeUInt32BE(index+1,entry);
+    header.writeUInt32BE(index+1,entry+4);
+    header.writeUInt32BE(bytes.length,entry+8);
+    createHash('sha256').update(bytes).digest().copy(header,entry+12);
+  });
+  return Buffer.concat([header,...outputs]);
+}
 
 async function setup(page: Page) {
   await installMockStudioApi(page);
@@ -26,7 +46,8 @@ async function setup(page: Page) {
   return { headers, remotePosts: () => remotePosts };
 }
 
-test('LCC-02: complete OJS issue uses one local processor and never uploads slices after destination changes', async ({page}) => {
+for (const batchSupported of [false,true]) {
+test('LCC-09d: complete OJS issue retains local provenance and destination ('+(batchSupported?'batch':'legacy')+')', async ({page}) => {
   const {headers, remotePosts} = await setup(page);
   const localJobs: string[] = [];
   await page.route(endpoint + '/**', async route => {
@@ -35,7 +56,8 @@ test('LCC-02: complete OJS issue uses one local processor and never uploads slic
     expect(request.headers().authorization).toBe('Bearer ' + code);
     expect(request.headers().cookie).toBeUndefined();
     const url = new URL(request.url());
-    if (url.pathname === '/capability') return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+    if (url.pathname === '/capability') return route.fulfill({headers:{...headers,
+      ...(batchSupported ? {'X-OMI-Workstation-Pdf-Batch':'1','Access-Control-Expose-Headers':'X-OMI-Workstation-Pdf-Batch'} : {})}, body:'omi-workstation-pdf/1'});
     localJobs.push(url.pathname + url.search);
     if (url.pathname === '/render/pdf') {
       // Print hyphenation deliberately inserts discretionary soft hyphens.
@@ -49,6 +71,13 @@ test('LCC-02: complete OJS issue uses one local processor and never uploads slic
     expect(request.postDataBuffer()?.toString()).toBe(fullPdf);
     if (url.pathname === '/inspect/pdf-pages') {
       return route.fulfill({headers, json:{pageCount:2, pages:['Első tanulmány Imported body 7','Recenzió Imported body 8']}});
+    }
+    if (batchSupported) {
+      expect(url.pathname).toBe('/slice/pdf-batch');
+      expect(url.searchParams.get('ranges')).toBe('1-1,2-2');
+      expect(url.searchParams.get('pageCount')).toBe('2');
+      expect(url.searchParams.get('sha256')).toBe(parentDigest);
+      return route.fulfill({headers,contentType:batchMedia,body:batchFixture()});
     }
     expect(url.pathname).toBe('/slice/pdf');
     return route.fulfill({headers, contentType:'application/pdf',
@@ -82,9 +111,13 @@ test('LCC-02: complete OJS issue uses one local processor and never uploads slic
   }, {handoff:createOjsIssueHandoffFixture(), code});
   expect(result).toEqual({kind:'workstation', renderer:'test-local', version:'1', pages:2,
     slices:[{first:1,last:1,parentMatches:true},{first:2,last:2,parentMatches:true}], rejected:true});
-  expect(localJobs).toEqual(['/render/pdf','/inspect/pdf-pages','/slice/pdf?firstPage=1&lastPage=1','/slice/pdf?firstPage=2&lastPage=2']);
+  expect(localJobs).toEqual(batchSupported ? ['/render/pdf','/inspect/pdf-pages',
+    '/slice/pdf-batch?'+new URLSearchParams({ranges:'1-1,2-2',pageCount:'2',sha256:parentDigest})] :
+    ['/render/pdf','/inspect/pdf-pages','/slice/pdf?firstPage=1&lastPage=1','/slice/pdf?firstPage=2&lastPage=2']);
   expect(remotePosts()).toBe(0);
 });
+
+}
 
 test('LCC-02: malformed PDF and inconsistent page evidence fail locally without retries', async ({page}) => {
   const {headers, remotePosts} = await setup(page);
@@ -302,5 +335,42 @@ test('LCC-08y: recovery-required admission rejection never transmits a document 
   expect(result).toBe(true);
   expect(reserves).toBe(1);
   expect(documents).toBe(0);
+  expect(remotePosts()).toBe(0);
+});
+
+
+test('LCC-09d: corrupt local batch never returns partial artifacts or falls back to another destination', async ({page}) => {
+  const {headers,remotePosts}=await setup(page);
+  const jobs:string[]=[];
+  await page.route(endpoint+'/**',route=>{
+    const req=route.request();
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer '+code);
+    const path=new URL(req.url()).pathname;
+    if(path==='/capability')return route.fulfill({headers:{...headers,'X-OMI-Workstation-Pdf-Batch':'1',
+      'Access-Control-Expose-Headers':'X-OMI-Workstation-Pdf-Batch'},body:'omi-workstation-pdf/1'});
+    jobs.push(path);
+    const malformed=batchFixture();
+    malformed[malformed.length-1]=0; // second artifact's digest is no longer valid.
+    return route.fulfill({headers,contentType:batchMedia,body:malformed});
+  });
+  const result=await page.evaluate(async ({code,fullPdf,parentDigest})=>{
+    const {connectWorkstation,capturePublicationProcessor,selectServerProcessor}=await import('/src/services/publicationProcessor.ts');
+    const {sliceRenderedIssuePdfBatch}=await import('/src/services/vivliostylePdfApi.ts');
+    await connectWorkstation(code,AbortSignal.timeout(10000));
+    const processor=await capturePublicationProcessor();
+    const pdf=new Blob([fullPdf],{type:'application/pdf'});
+    const ranges=[{firstPage:1,lastPage:1},{firstPage:2,lastPage:2}];
+    let bad=false,remote=false;
+    try{await sliceRenderedIssuePdfBatch(pdf,ranges,2,parentDigest,processor);}
+    catch(error){bad=error instanceof Error&&error.message.includes('digest mismatch');}
+    selectServerProcessor();
+    const shared=await capturePublicationProcessor();
+    try{await shared.post('/slice/pdf-batch','application/pdf','application/octet-stream',pdf);}
+    catch(error){remote=error instanceof Error&&error.message.includes('No document was transmitted');}
+    return {bad,remote};
+  },{code,fullPdf,parentDigest});
+  expect(result).toEqual({bad:true,remote:true});
+  expect(jobs).toEqual(['/slice/pdf-batch']);
   expect(remotePosts()).toBe(0);
 });
