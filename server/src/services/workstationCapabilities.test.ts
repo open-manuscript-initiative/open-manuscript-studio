@@ -116,7 +116,7 @@ test('workstation dependency probes run sequentially even when a probe fails', a
     peak = Math.max(peak, active);
     order.push(name);
     try {
-      await new Promise(resolve => setImmediate(resolve));
+      await new Promise<void>(resolve => { setImmediate(resolve); });
       if (fail) throw new Error('test');
       return true;
     } finally { active--; }
