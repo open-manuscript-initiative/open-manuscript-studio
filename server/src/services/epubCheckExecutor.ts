@@ -1,3 +1,4 @@
+import { verifyWorkstationCleanup } from '../security/workstationCancellation.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile, stat, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,7 +28,7 @@ export async function executeEpubCheck(bytes: Buffer, local?: LocalEpubCheckTool
     const info = await stat(report);
     if (!info.isFile() || info.size < 1 || info.size > 4 * 1024 * 1024) throw new Error('Invalid EPUBCheck report.');
     return parseEpubCheckReport(JSON.parse(await readFile(report, 'utf8')), bytes, result.exitCode);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await verifyWorkstationCleanup(() => rm(directory!, { recursive: true, force: true })); }
 }
 
 export const WORKSTATION_EPUBCHECK_VERSION = '5.3.0';
