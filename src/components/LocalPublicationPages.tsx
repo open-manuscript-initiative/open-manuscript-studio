@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { printProductionCopy } from '../i18n/printProduction';
 
 const labels = {
@@ -65,7 +65,7 @@ function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => fail('timeout'), milliseconds);
   }, [fail]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     phase.current = 'loading';
     armDeadline(STARTUP_TIMEOUT_MS);
     return dispose;
@@ -99,6 +99,9 @@ function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel
           phase.current = 'ready';
           window.clearTimeout(timer.current);
           timer.current = undefined;
+        } else if (phase.current === 'ready') {
+          phase.current = 'rendering';
+          armDeadline(all ? FULL_PAGINATION_TIMEOUT_MS : FIRST_PAGE_TIMEOUT_MS);
         }
         setState(next);
       }
