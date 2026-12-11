@@ -93,6 +93,31 @@ class PublicationCandidateTest(unittest.TestCase):
                 publication.validate_jats({}, publication.JATS, True)
 
 
+    def test_java_version_uses_properties_not_vendor_banner(self):
+        for newline in ("\n", "\r\n"):
+            for banner in ('openjdk version "21.0.13" 2026-10-20 LTS',
+                           "openjdk 21.0.13 2026-10-20 LTS",
+                           "Temurin runtime"):
+                output = newline.join([
+                    "Property settings:",
+                    "    java.specification.version = 21",
+                    "    java.version = 21.0.13",
+                    "    java.runtime.version = 21.0.13+2-LTS",
+                    banner,
+                ])
+                self.assertEqual(publication.java21_version(output), "21.0.13+2-LTS")
+        with self.assertRaisesRegex(ValueError, "Java 21"):
+            publication.java21_version("java.specification.version = 25\n"
+                                       "java.version = 25.0.1\njava.runtime.version = 25.0.1+2")
+        with self.assertRaisesRegex(ValueError, "version properties"):
+            publication.java21_version("java.specification.version = 21\n"
+                                       "java.version = 21.0.13\njava.runtime.version = 25.0.1+2")
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            publication.java21_version("java.specification.version = 21\n"
+                                       "java.specification.version = 25")
+        with self.assertRaisesRegex(ValueError, "Java 21"):
+            publication.java21_version('openjdk version "21.0.13"')
+
     def test_epub_fixture_and_exact_receipt(self):
         valid = publication.epub_specimen()
         invalid = publication.epub_specimen(False)

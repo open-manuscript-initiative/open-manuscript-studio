@@ -11,6 +11,7 @@ import http.client
 import importlib.util
 import json
 import io
+import os
 from pathlib import Path
 import queue
 import re
@@ -250,6 +251,27 @@ def stage_epubcheck(archive, output):
         raise
 
 
+def java21_version(output):
+    """Use JVM properties instead of vendor-dependent human-readable banners."""
+    keys = {"java.specification.version", "java.version", "java.runtime.version"}
+    properties = {}
+    for line in output.splitlines():
+        key, separator, value = line.strip().partition("=")
+        key = key.strip()
+        if separator and key in keys:
+            require(key not in properties, "Duplicate Java version property.")
+            properties[key] = value.strip()
+    require(properties.get("java.specification.version") == "21",
+            "Expected the Java 21 runner runtime.")
+    # The runtime property includes the actual build number (for example
+    # 21.0.13+2-LTS). java.version alone can omit that information.
+    version_pattern = r"21(?:\.[0-9]+){0,3}(?:[-+][A-Za-z0-9.+-]+)?"
+    require(re.fullmatch(version_pattern, properties.get("java.version", "")) and
+            re.fullmatch(version_pattern, properties.get("java.runtime.version", "")),
+            "Invalid Java 21 version properties.")
+    return properties["java.runtime.version"]
+
+
 def epub_configuration(home):
     home = home.resolve(strict=True)
     jar = home / EPUBCHECK_ROOT / "epubcheck.jar"
@@ -260,18 +282,21 @@ def epub_configuration(home):
         "jar": runtime.hash_file(jar, MAX_EPUBCHECK_ARCHIVE),
         "approval": "pending", "distributionReady": False},
         "EPUBCheck staged identity mismatch.")
-    executable = shutil.which("java")
+    # setup-java's selected JDK is authoritative for this CI drill.
+    # Do not accidentally probe a different system Java on PATH.
+    java_home = os.environ.get("JAVA_HOME")
+    executable = (Path(java_home) / "bin" / ("java.exe" if os.name == "nt" else "java")
+                  if java_home else shutil.which("java"))
     require(executable, "Runner Java is missing.")
     java = Path(executable).resolve(strict=True)
-    result = subprocess.run([str(java), "-version"], env=runtime.local_environment(),
+    result = subprocess.run([str(java), "-XshowSettings:properties", "-version"],
+                            env=runtime.local_environment(),
                             capture_output=True, timeout=15, check=True)
-    match = re.search(r'version "(21(?:\.[0-9]+){1,2}(?:[-+][A-Za-z0-9.+-]+)?)"',
-                      (result.stdout + result.stderr).decode("utf-8", errors="replace"))
-    require(match, "Expected the Java 21 runner runtime.")
+    java_version = java21_version((result.stdout + b"\n" + result.stderr).decode("utf-8", errors="replace"))
     return {"EPUBCHECK_JAR": str(jar), "EPUBCHECK_JAVA_BIN": str(java)}, {
         "version": EPUBCHECK_VERSION, "archiveSha256": EPUBCHECK_ARCHIVE_SHA256,
         "jarSha256": runtime.hash_file(jar, MAX_EPUBCHECK_ARCHIVE)["sha256"],
-        "javaVersion": match.group(1), "javaExecutableSha256": runtime.hash_file(java, MAX_TOOL_BINARY)["sha256"],
+        "javaVersion": java_version, "javaExecutableSha256": runtime.hash_file(java, MAX_TOOL_BINARY)["sha256"],
         "bundled": False}
 
 

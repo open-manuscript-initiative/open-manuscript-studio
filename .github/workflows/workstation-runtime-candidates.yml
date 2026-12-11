@@ -217,9 +217,9 @@ jobs:
           NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org/'
         run: |
           set -euo pipefail
-          source_sha="$(git rev-parse HEAD)"
+          source_sha="$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)"
           mkdir runtime-evidence
-          git show HEAD:local-typesetter/workstation.package.json > workstation-expected-recipe.json
+          git -c safe.directory="$GITHUB_WORKSPACE" show HEAD:local-typesetter/workstation.package.json > workstation-expected-recipe.json
           cmp workstation-expected-recipe.json workstation-publication-lock/package.json
           node scripts/workstation-dependency-evidence.mjs check-lock workstation-publication-lock
           python3 scripts/workstation-runtime-candidate.py stage linux-x64 workstation-module/workstation.mjs workstation-runtime-candidate "$source_sha"
@@ -245,7 +245,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/workstation-publication-candidate.py smoke linux-x64 workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json --press-icc /usr/share/color/icc/ghostscript/default_cmyk.icc
+          python3 scripts/workstation-publication-candidate.py smoke linux-x64 workstation-runtime-candidate workstation-publication-lock workstation-publication-candidate "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" --browser-info workstation-browser-identity.json --evidence runtime-evidence/publication/dependencies --receipt runtime-evidence/publication/smoke.json --press-icc /usr/share/color/icc/ghostscript/default_cmyk.icc
           cp workstation-publication-candidate/publication-manifest.json runtime-evidence/publication/manifest.json
       - uses: actions/upload-artifact@v7
         with:
