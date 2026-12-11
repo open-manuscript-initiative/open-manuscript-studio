@@ -204,3 +204,5 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 }
 .press-pdf-viewer--fullscreen .press-pdf-scroll { display: flex; min-height: 0; }
 .press-pdf-viewer--fullscreen canvas { flex: none; }
+
+.local-publication-pages { flex: 1 1 0; width: 100%; min-height: 0; border: 0; }

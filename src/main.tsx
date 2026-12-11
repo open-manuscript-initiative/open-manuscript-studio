@@ -3,6 +3,7 @@ import React from 'react';
 import './i18n/registerViteLocaleLoaders';
 import ReactDOM from 'react-dom/client';
 
+import { PublicationProcessorDialog } from './components/PublicationProcessorDialog';
 import { App } from './App';
 import { getOjsIssueProgressToken, getOmpVolumeProgressToken, OjsIssueImportProgress } from './components/OjsIssueImportProgress';
 import { initializeLastSessionPersistence } from './app/lastSessionPersistence';
@@ -110,6 +111,7 @@ async function bootstrap(): Promise<void> {
     <React.StrictMode>
       <I18nProvider>
         {volumeProgressToken ? <OjsIssueImportProgress token={volumeProgressToken} platform="omp" /> : issueProgressToken ? <OjsIssueImportProgress token={issueProgressToken} /> : <App />}
+        <PublicationProcessorDialog />
       </I18nProvider>
     </React.StrictMode>
   );

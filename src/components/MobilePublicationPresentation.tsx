@@ -1,3 +1,4 @@
+import { WorkspacePrintPreview } from './WorkspacePrintPreview';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -35,6 +36,7 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
   const current = useStudioStore(state => state.manuscript);
   const [source, setSource] = useState<OmiManuscript>(() => current);
   const [refresh, setRefresh] = useState(0);
+  const [printOpen, setPrintOpen] = useState(false);
   const [html, setHtml] = useState('');
   const [busy, setBusy] = useState<'html' | 'pdf' | null>('html');
   const [error, setError] = useState('');
@@ -97,11 +99,12 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
     <div className="mobile-publication-presentation-actions">
       {onEditLayout && <button type="button" onClick={onEditLayout}>{copy[0]}</button>}
       <button type="button" disabled={!!busy} onClick={() => { setSource(current); setRefresh(value => value + 1); }}>{copy[2]}</button>
+      <button type="button" disabled={!!busy || stale} onClick={() => setPrintOpen(true)}>{copy[9]}</button>
       <button type="button" disabled={!!busy || stale} onClick={() => void savePrint()}>{copy[3]}</button>
     </div>
-    <p className="mobile-publication-print-help">{copy[7]}</p>
+    {printOpen && !stale && <WorkspacePrintPreview title={copy[9]} onClose={() => setPrintOpen(false)} />}
     {stale ? <p role="status">{copy[5]}</p> : null}
-    {busy ? <p role="status">{busy === 'html' ? copy[4] : copy[6]}</p> : null}
+    {busy ? <p role="status">{copy[4]}</p> : null}
     {imageWarning ? <p role="status">{getCatalogSurface(locale, 'interface', 'mobilePublicationPresentationImageWarnings') ?? imageWarnings[locale.split(/[-_]/)[0] as keyof typeof imageWarnings] ?? imageWarnings.en}</p> : null}
     {error ? <p role="alert">{error}</p> : null}
     {html && !stale ? <iframe title={copy[9]} sandbox="" referrerPolicy="no-referrer" srcDoc={html} /> : null}

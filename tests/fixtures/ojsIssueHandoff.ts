@@ -18,3 +18,25 @@ export function createOjsIssueHandoffFixture(): OjsIssueHandoff {
     ],
   };
 }
+
+/** Many footnotes and nested sections exercise named page-group boundaries across a whole issue. */
+export function createLongRunningIssueFixture() {
+  const issue = createOjsIssueHandoffFixture();
+  issue.sections.forEach((section, group) => {
+    const original = section.articles[0]!;
+    section.articles = Array.from({ length: 4 }, (_, index) => {
+      const id = String(group * 4 + index + 1);
+      const paragraphs = Array.from({ length: 55 }, (_, n) => {
+        const text = 'Egyháztörténeti tanulmány szövegének ellenőrzése. '.repeat(8);
+        return { text, inline: [{ kind: 'text' as const, text },
+          ...(n % 3 === 0 ? [{ kind: 'footnoteReference' as const, footnoteId: String(n + 1) }] : [])] };
+      });
+      return { ...original, sequence: index + 1, submissionExternalId: id, publicationExternalId: id,
+        submission: { ...original.submission, externalId: id, publicationExternalId: id,
+          title: { hu: 'Tesztcikk ' + id }, citationMetadata: { doi: '10.1234/test' + id } },
+        sourceDocument: { ...original.sourceDocument, fileExternalId: id, paragraphs,
+          footnotes: paragraphs.flatMap((_, n) => n % 3 === 0 ? [{ id: String(n + 1), text: 'Jegyzet. Forrásmegjelölés.' }] : []) } };
+    });
+  });
+  return issue;
+}

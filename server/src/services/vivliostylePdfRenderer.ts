@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { PdfSubprocessTimeoutError, runPdfSubprocess } from '../security/pdfSubprocess.js';
@@ -126,7 +126,6 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
     }
 
     const result = await runCommand(
-      pdfRendererBinary(),
       args,
       pdfRendererTimeoutMs() + 15_000,
       directory,
@@ -244,7 +243,6 @@ export function validateVivliostyleHtmlInput(html: string): string | undefined {
 async function resolveRendererVersion(): Promise<typeof VIVLIOSTYLE_PDF_RENDERER_VERSION> {
   rendererVersionPromise ??= (async () => {
     const result = await runCommand(
-      pdfRendererBinary(),
       ['--version'],
       15_000,
       process.cwd(),
@@ -281,13 +279,15 @@ function isEmbeddedResource(value: string): boolean {
 }
 
 async function runCommand(
-  command: string,
   args: readonly string[],
   timeoutMs: number,
   cwd: string,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const entry = process.env.VIVLIOSTYLE_CLI_JS;
+  if (entry && !isAbsolute(entry)) throw new VivliostylePdfError('PDF_RENDERER_UNAVAILABLE', 'Use an absolute Vivliostyle CLI entry path.');
+  const command = entry ? process.execPath : pdfRendererBinary();
   try {
-    return await runPdfSubprocess(command, args, {
+    return await runPdfSubprocess(command, entry ? [entry, ...args] : args, {
       cwd,
       timeoutMs,
       maxOutputChars: MAX_PROCESS_OUTPUT_CHARS,

@@ -911,34 +911,35 @@ for (const runtime of ['web', 'android'] as const) {
       const {useStudioStore} = await import('/src/app/useStudioStore.ts');
       useStudioStore.getState().setTitle('Fit page specimen');
     });
-    let requests = 0;
-    await page.route('**/api/publication/render/pdf', async route => {
-      expect(route.request().postDataJSON().html).toContain('Fit page specimen');
-      requests++;
-      await route.fulfill({ contentType:'application/pdf', body:previewPdf() });
+    await page.evaluate(async () => {
+      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+      const store = useStudioStore.getState();
+      store.loadManuscript({ ...store.manuscript, sections: [{ id: 'preview-section', title: 'Preview',
+        blocks: Array.from({ length: 60 }, (_, i) => ({ id: 'p' + i, type: 'paragraph', content: 'Typesetting sample. '.repeat(20) })) }] });
     });
+    let requests = 0;
+    await page.route('**/api/publication/render/**', route => { requests++; return route.abort(); });
     const switcher = page.locator('.focus-workspace-switcher:visible');
     const trigger = switcher.getByRole('button', {name:/^Workspace:/});
     await trigger.click();
     await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
     const dialog = page.getByRole('dialog', {name:'Print preview'});
-    const canvas = dialog.locator('canvas[data-rendered="true"]');
+    const frame = dialog.frameLocator('iframe');
+    const paper = frame.locator('[data-vivliostyle-page-container]:visible').first();
     async function checkFit() {
-      await expect.poll(() => canvas.evaluateAll(nodes => {
-        if (!nodes.length) return false;
-        const element = nodes[0], scroll = element.parentElement!, dialog = element.closest('dialog')!;
-        const box = element.getBoundingClientRect(), area = scroll.getBoundingClientRect(), full = dialog.getBoundingClientRect();
-        return Math.abs(full.width-innerWidth)<2 && Math.abs(full.height-innerHeight)<2 &&
-          box.width > 40 && box.height > 40 && box.left >= area.left && box.top >= area.top &&
-          box.right <= area.right+1 && box.bottom <= area.bottom+1 &&
-          (box.width > area.width-25 || box.height > area.height-25);
+      await expect(paper).toBeVisible();
+      await expect.poll(() => paper.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 40 && rect.height > 40 && rect.left >= -1 && rect.top >= -1 &&
+          rect.right <= innerWidth + 2 && rect.bottom <= innerHeight + 2 &&
+          (rect.width >= innerWidth - 25 || rect.height >= innerHeight - 25);
       })).toBe(true);
     }
     await checkFit();
     if (await page.evaluate(() => document.fullscreenEnabled))
       await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
     await dialog.getByRole('button', {name:'Next page'}).click();
-    await expect(canvas).toHaveAttribute('data-rendered-page','2');
+    await expect(paper).toHaveAttribute('data-vivliostyle-page-index','1');
     // Emulate device rotation without trying to resize the native fullscreen window.
     const device = await page.context().newCDPSession(page);
     for (const [width, height] of [[830, 393], [1440, 900]]) {
@@ -947,7 +948,7 @@ for (const runtime of ['web', 'android'] as const) {
       await checkFit();
     }
     await device.detach();
-    expect(requests).toBe(1);
+    expect(requests).toBe(0);
     await dialog.getByRole('button', {name:'Close preview'}).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
@@ -963,17 +964,14 @@ test('closing the workspace print preview cancels a pending render and keeps the
   await page.evaluate(async () => {
     const {useStudioStore} = await import('/src/app/useStudioStore.ts');
     useStudioStore.getState().setTitle('Pending print preview');
-    const fetch = window.fetch.bind(window);
-    window.fetch = (input, init) => {
-      if (!String(input).endsWith('/api/publication/render/pdf')) return fetch(input, init);
-      return new Promise((_resolve, reject) => {
-        document.body.dataset.previewRequest = 'waiting';
-        init!.signal!.addEventListener('abort', () => {
-          document.body.dataset.previewRequest = 'aborted';
-          reject(new DOMException('Aborted', 'AbortError'));
-        }, {once:true});
-      });
-    };
+  });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  await page.route('**/local-typesetter/viewer.js', async route => {
+    started = true;
+    await gate;
+    await route.abort().catch(() => {});
   });
   const switcher = page.locator('.focus-workspace-switcher:visible');
   const trigger = switcher.getByRole('button', {name:/^Workspace:/});
@@ -981,9 +979,87 @@ test('closing the workspace print preview cancels a pending render and keeps the
   await switcher.getByRole('menuitemradio', {name:'Proofreading'}).click();
   await trigger.click();
   await switcher.getByRole('menuitem', {name:'Print preview'}).click();
-  await expect(page.locator('body')).toHaveAttribute('data-preview-request', 'waiting');
+  await expect.poll(() => started).toBe(true);
   await page.getByRole('button', {name:'Close preview'}).click();
-  await expect(page.locator('body')).toHaveAttribute('data-preview-request', 'aborted');
+  release();
+  await expect(page.locator('iframe.local-publication-pages')).toHaveCount(0);
   await expect(switcher).toHaveAttribute('data-workspace-switcher-mode','proofreading');
   await expect(trigger).toBeFocused();
+});
+
+test('the whole issue paginates locally and keeps each opening DOI on its own physical page', async ({page}) => {
+  test.setTimeout(120_000);
+  const { createLongRunningIssueFixture } = await import('../tests/fixtures/ojsIssueHandoff');
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name: /^New OMI study/}).click();
+  await page.evaluate(async handoff => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    const {createJournalIssueFromOjsHandoff} = await import('/src/integrations/ojs/importOjsIssue.ts');
+    const {clonePublicationStyleTemplate} = await import('/src/services/publicationStyleExport.ts');
+    const {PUBLICATION_TEMPLATE_EXTENSION} = await import('/src/model/publicationTemplates.ts');
+    const issue = createJournalIssueFromOjsHandoff(handoff, 'hu');
+    const style = clonePublicationStyleTemplate();
+    style.articleOpeningFooter = { enabled: true, fields: { left: 'DOI: [omi:article-doi]', right: '' } };
+    issue.extensions = { ...issue.extensions, [PUBLICATION_TEMPLATE_EXTENSION]:
+      { version: 1, source: 'document-style', id: 'preview-issue', name: style.name, association: style.name, style } };
+    useStudioStore.getState().loadManuscript(issue);
+  }, createLongRunningIssueFixture());
+  let requests = 0;
+  await page.route('**/api/publication/render/**', route => { requests++; return route.abort(); });
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  await switcher.getByRole('button', {name: /^Workspace:/}).click();
+  await switcher.getByRole('menuitem', {name: 'Print preview', exact:true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Print preview'});
+  const pages = dialog.frameLocator('iframe').locator('[data-vivliostyle-page-container]');
+  await expect(pages.first()).toBeVisible();
+  expect(await pages.count()).toBeLessThan(8);
+  await dialog.getByRole('button', {name: 'Prepare all pages for printing'}).click();
+  await expect(dialog.getByRole('button', {name: 'Print / Save as PDF'})).toBeEnabled({timeout:90_000});
+  const evidence = await pages.evaluateAll(nodes => nodes.map((el, i) => ({
+    page: i+1, heading: el.querySelector('h2 .section-title')?.textContent,
+    links: [...el.querySelectorAll('[data-vivliostyle-page-margin-box] a')].map(a => a.getAttribute('href')),
+  })));
+  expect(evidence.length).toBeGreaterThan(32);
+  const openings = evidence.filter(row => row.links.length);
+  expect(openings).toHaveLength(8);
+  openings.forEach((row, i) => {
+    expect(row.heading).toBe('Tesztcikk ' + (i+1));
+    expect(row.links).toEqual(['https://doi.org/10.1234/test' + (i+1)]);
+  });
+  expect(requests).toBe(0);
+});
+
+test('binary PDF work pairs to the workstation and a local failure never retries on the Studio server', async ({page}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  const local = 'http://127.0.0.1:43871';
+  const code = 'a'.repeat(64);
+  const headers = { 'Access-Control-Allow-Origin': new URL(page.url()).origin,
+    'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Allow-Methods': 'POST,GET,OPTIONS',
+    'Access-Control-Allow-Private-Network': 'true' };
+  let localPosts = 0, remotePosts = 0;
+  await page.route(local + '/**', async route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({status:204, headers});
+    expect(route.request().headers().authorization).toBe('Bearer ' + code);
+    expect(route.request().headers().cookie).toBeUndefined();
+    if (route.request().url().endsWith('/capability')) return route.fulfill({headers, body:'omi-workstation-pdf/1'});
+    localPosts++;
+    return route.fulfill({status:503, headers, body:'Unavailable'});
+  });
+  await page.route('**/api/publication/render/pdf', route => { remotePosts++; return route.abort(); });
+  await page.evaluate(() => sessionStorage.removeItem('omi.publication.processor.server'));
+  const job = page.evaluate(async () => {
+    const {renderPdfArtifact} = await import('/src/services/vivliostylePdfApi.ts');
+    try { await renderPdfArtifact('<p>Local job</p>', 'local.pdf'); return false; } catch { return true; }
+  });
+  const choice = page.getByRole('dialog', {name:'PDF processing'});
+  await expect(choice).toBeVisible();
+  expect(localPosts).toBe(0);
+  await choice.getByLabel('Pairing code').fill(code);
+  await choice.getByRole('button', { name:'Use this computer' }).click();
+  expect(await job).toBe(true);
+  await expect(choice).toHaveCount(0);
+  expect(localPosts).toBe(1);
+  expect(remotePosts).toBe(0);
 });
