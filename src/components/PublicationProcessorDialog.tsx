@@ -7,7 +7,7 @@ import {
   rollbackWorkstationPackage, checkWorkstationCatalog, installOnlineWorkstationPackage,
   newWorkstationDownloadId, getWorkstationDownloadProgress, cancelWorkstationDownload, type WorkstationDownloadProgress,
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
-  workstationStoreIssue, type WorkstationStoreIssue,
+  workstationStoreIssue, type WorkstationStoreIssue, inspectNativeProcessResources, type NativeProcessResources,
 } from '../services/nativeWorkstation';
 import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
@@ -179,6 +179,38 @@ const resourceText = {
     settings: 'Das Profil wird vor dem Start lokal administriert. Alle Profile erlauben jeweils einen Verarbeitungsvorgang.',
   },
 };
+const processResourceText = {
+  en: {
+    check: 'Check native process resources', failed: 'Native process accounting is unavailable.',
+    none: 'No Studio-owned native processor is running.', count: 'Measured active processes',
+    windowsCpu: 'Job CPU time since launch (including exited processes)',
+    windowsMemory: 'Peak job memory (not current resident memory)',
+    unixCpu: 'CPU time of sampled live processes since their starts',
+    unixMemory: 'Sum of sampled resident memory (shared pages may be counted repeatedly)',
+    windows: 'Windows Job Object accounting; the measurement covers the native job, not the entire computer.',
+    unix: 'Best-effort Unix process-tree and group snapshot. Exited, inaccessible or reparented processes may be absent. Not a lifetime total.',
+  },
+  hu: {
+    check: 'Natív feldolgozási folyamatok erőforrásainak ellenőrzése', failed: 'A natív folyamatmérés nem érhető el.',
+    none: 'Nem fut a Studio által indított natív feldolgozó.', count: 'Mért aktív folyamatok',
+    windowsCpu: 'A teljes Job Object CPU-ideje indítástól (a befejezett folyamatokkal együtt)',
+    windowsMemory: 'A Job Object csúcsmemóriája (nem az aktuális rezidens memória)',
+    unixCpu: 'A mért élő folyamatok CPU-ideje saját indulásuktól',
+    unixMemory: 'A mért rezidens memória összege (a megosztott lapok többször szerepelhetnek)',
+    windows: 'Windows Job Object mérés: a natív folyamatcsoportra vonatkozik, nem a teljes gépre.',
+    unix: 'Közelítő Unix folyamatfa- és folyamatcsoport-pillanatfelvétel. A befejezett, nem hozzáférhető vagy más szülőhöz került folyamatok kimaradhatnak. Nem teljes élettartam-összeg.',
+  },
+  de: {
+    check: 'Native Prozessressourcen prüfen', failed: 'Native Prozessmessung nicht verfügbar.',
+    none: 'Kein von Studio gestarteter nativer Prozessor läuft.', count: 'Gemessene aktive Prozesse',
+    windowsCpu: 'Job-CPU-Zeit seit Start (einschließlich beendeter Prozesse)',
+    windowsMemory: 'Spitzenspeicher des Jobs (nicht aktueller residenter Speicher)',
+    unixCpu: 'CPU-Zeit der gemessenen lebenden Prozesse seit ihrem Start',
+    unixMemory: 'Summe des gemessenen residenten Speichers (gemeinsame Seiten ggf. mehrfach)',
+    windows: 'Windows Job Object: Messung des nativen Jobs, nicht des gesamten Computers.',
+    unix: 'Näherungsweise Unix-Prozessbaum- und Gruppenmomentaufnahme. Beendete, unzugängliche oder umgehängte Prozesse können fehlen. Keine Lebenszeitsumme.',
+  },
+};
 function useLabels() {
   const { locale } = useTranslation();
   return text[locale.split('-')[0] as keyof typeof text] ?? text.en;
@@ -203,6 +235,9 @@ function ProcessorChoice() {
   const resourceLabels = resourceText[language as keyof typeof resourceText] ?? resourceText.en;
   const [resources, setResources] = useState<WorkstationResourceReport | null>(null);
   const [resourceError, setResourceError] = useState(false);
+  const processResourceLabels = processResourceText[language as keyof typeof processResourceText] ?? processResourceText.en;
+  const [processResources, setProcessResources] = useState<NativeProcessResources | null | undefined>(undefined);
+  const [processResourceError, setProcessResourceError] = useState(false);
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
   const [reportError, setReportError] = useState<boolean | 'low-memory'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
@@ -290,7 +325,7 @@ function ProcessorChoice() {
   }
   async function stopNative() {
     setBusy(true); setNativeError(false);
-    setReport(null); setReportError(false); setResources(null); setResourceError(false);
+    setReport(null); setReportError(false); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false);
     try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setInspectionIssue(null); setOnlineOffer(null); setCatalogChecked(false); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
@@ -306,7 +341,7 @@ function ProcessorChoice() {
     setPackageBusy(true); setBusy(true); setPackageError(false); setOnlineBusy(online);
     setOnlineStopped(false); setDownloadProgress(null); setCancelPending(false);
     setOnlineOffer(null); setCatalogChecked(false);
-    setReport(null); setReportError(false); setResources(null); setResourceError(false);
+    setReport(null); setReportError(false); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false);
     try {
       if (action === 'catalog' && captured) {
         setOnlineOffer(await checkWorkstationCatalog(captured));
@@ -345,12 +380,23 @@ function ProcessorChoice() {
   async function checkResources() {
     const request = new AbortController();
     controller.current = request;
-    setBusy(true); setResources(null); setResourceError(false);
+    setBusy(true); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false);
     try {
       const result = await inspectWorkstationResources(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(10000)]));
       if (!request.signal.aborted) setResources(result);
     } catch {
       if (!request.signal.aborted) setResourceError(true);
+    } finally { if (!request.signal.aborted) setBusy(false); }
+  }
+  async function checkNativeResources() {
+    const request = new AbortController();
+    controller.current = request;
+    setBusy(true); setProcessResources(undefined); setProcessResourceError(false);
+    try {
+      const result = await inspectNativeProcessResources();
+      if (!request.signal.aborted) setProcessResources(result);
+    } catch {
+      if (!request.signal.aborted) setProcessResourceError(true);
     } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function checkDependencies() {
@@ -376,7 +422,7 @@ function ProcessorChoice() {
       <h2 id="publication-processor-title">{labels[0]}</h2><p>{labels[1]}</p>
       <p><a download="workstation.mjs" href={base + 'workstation.mjs'}>workstation.mjs</a> · <a target="_blank" rel="noreferrer" href={base + 'workstation.md'}>README</a> · <a download="package.json" href={base + 'workstation.package.json'}>{reportLabels.recipe}</a></p>
       <p><code>node workstation.mjs {window.location.origin}</code></p>
-      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); setResources(null); setResourceError(false); }} /></label>
+      <label>{labels[2]} <input type="password" autoComplete="off" value={code} disabled={busy} onChange={e => { setCode(e.target.value); setReport(null); setReportError(false); setResources(null); setResourceError(false); setProcessResources(undefined); setProcessResourceError(false); }} /></label>
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
@@ -412,6 +458,19 @@ function ProcessorChoice() {
         <dt>{resourceLabels.endRss}</dt><dd>{resources.lastAttempt.nodeRssMiB.toLocaleString(locale)} MiB</dd>
       </dl> : <p>{resourceLabels.none}</p>}
     </section>}
+    {platform === 'desktop' && <>
+      <button type="button" disabled={busy} onClick={() => { void checkNativeResources(); }}>{processResourceLabels.check}</button>
+      {processResourceError && <p role="alert">{processResourceLabels.failed}</p>}
+      {processResources === null && <p role="status">{processResourceLabels.none}</p>}
+      {processResources && <section aria-label={processResourceLabels.check} aria-live="polite">
+        <p>{processResources.scope === 'windows-job-lifetime' ? processResourceLabels.windows : processResourceLabels.unix}</p>
+        <dl>
+          <dt>{processResourceLabels.count}</dt><dd>{processResources.activeProcesses.toLocaleString(locale)}</dd>
+          <dt>{processResources.scope === 'windows-job-lifetime' ? processResourceLabels.windowsCpu : processResourceLabels.unixCpu}</dt><dd>{processResources.cpuMs.toLocaleString(locale)} ms</dd>
+          <dt>{processResources.scope === 'windows-job-lifetime' ? processResourceLabels.windowsMemory : processResourceLabels.unixMemory}</dt><dd>{processResources.memoryMiB.toLocaleString(locale)} MiB</dd>
+        </dl>
+      </section>}
+    </>}
     {platform === 'desktop' && <section aria-label={nativeLabels[1]}>
       {capability?.signedStore ? <>
         <p>{signedLabels[0]}</p>
