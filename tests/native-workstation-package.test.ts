@@ -14,6 +14,7 @@ const {
   installWorkstationPackage, installWorkstationArchive, rollbackWorkstationPackage,
   checkWorkstationCatalog, installOnlineWorkstationPackage, newWorkstationDownloadId,
   getWorkstationDownloadProgress, cancelWorkstationDownload, workstationStoreIssue,
+  inspectNativeProcessResources, parseNativeProcessResources,
 } = await import('../src/services/nativeWorkstation.ts');
 
 const operationId = '1'.repeat(32);
@@ -150,4 +151,34 @@ test('resource report parser keeps only fixed numeric measurements and validates
     assert.throws(() => parseWorkstationResources({ ...snapshot, ...bad }), /Invalid workstation/);
   }
   assert.equal(parseWorkstationResources({ ...snapshot, lastAttempt: null }).lastAttempt, null);
+});
+
+
+test('native process resource IPC is desktop-only and accepts no process selector', async () => {
+  calls.length = 0;
+  for (const [ua, native] of [['Desktop browser', false], ['Android', true], ['iPhone', true]] as const) {
+    const restore = platform(ua, native);
+    try { await assert.rejects(inspectNativeProcessResources(), /unavailable/); }
+    finally { restore(); }
+  }
+  assert.equal(calls.length, 0);
+  const restore = platform('Desktop Studio', true);
+  try {
+    const report = { protocol: 'omi-workstation-process-resources/1', scope: 'unix-tree-snapshot',
+      activeProcesses: 3, cpuMs: 1200, memoryMiB: 256 };
+    result = { ...report, pid: 12345, path: '/private/path' };
+    assert.deepEqual(await inspectNativeProcessResources(), report);
+    result = null;
+    assert.equal(await inspectNativeProcessResources(), null);
+    assert.deepEqual(calls, [
+      { command: 'native_workstation_process_resources', args: undefined },
+      { command: 'native_workstation_process_resources', args: undefined },
+    ]);
+    assert.deepEqual(parseNativeProcessResources({ ...report, scope: 'windows-job-lifetime' }),
+      { ...report, scope: 'windows-job-lifetime' });
+    for (const bad of [{ scope: 'unknown' }, { activeProcesses: 0 }, { cpuMs: -1 },
+      { memoryMiB: Infinity }, { memoryMiB: 1.5 }, { protocol: 'unknown' }]) {
+      assert.throws(() => parseNativeProcessResources({ ...report, ...bad }), /Invalid native process/);
+    }
+  } finally { restore(); }
 });
