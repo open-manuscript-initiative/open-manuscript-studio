@@ -2,10 +2,14 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 from pathlib import Path
 import tarfile
 import tempfile
+import sys
+import time
+import subprocess
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -271,6 +275,96 @@ class PublicationCandidateTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "low-memory"):
                     publication.benchmark_long_issue({})
                 self.assertEqual(failed.call_count, 1)
+
+
+    def test_linux_process_sampling_tracks_identity_and_reparented_descendants(self):
+        sampler = publication.sampling.ProcessSamples(10, 100, 4096, 100)
+        sampler.add({10: (10, 1, 100, 20, 10), 11: (11, 10, 101, 3, 5),
+                     12: (12, 11, 102, 2, 4), 20: (20, 1, 90, 800, 900)}, True)
+        sampler.add({10: (10, 1, 100, 25, 12), 11: (11, 1, 101, 8, 6),
+                     12: (12, 20, 999, 1000, 1000), 13: (13, 11, 103, 7, 8)}, True)
+        sampler.add({10: (10, 1, 100, 30, 11), 13: (13, 1, 103, 9, 7)}, False)
+        result = sampler.report()
+        self.assertEqual(result["observedProcessIdentities"], 4)
+        self.assertEqual(result["sampledPeakSummedRssBytes"], 26 * 4096)
+        self.assertEqual(result["sampledPeakLiveProcesses"], 3)
+        self.assertEqual(result["observedCpuDeltaMsLowerBound"], 170)
+        self.assertEqual(result["partialOrUnavailableProcessScans"], 1)
+        sampler.add({10: (10, 1, 999, 2000, 1000)}, True)
+        self.assertEqual(sampler.report()["partialOrUnavailableProcessScans"], 2)
+
+    def test_proc_stat_parser_handles_parentheses_and_rejects_short_records(self):
+        fields = ["S", "1", "10", "10", "0", "0", "0", "0", "0", "0", "0",
+                  "7", "3", "0", "0", "0", "0", "1", "0", "99", "4096", "5"]
+        row = publication.sampling.parse_proc_stat(
+            ("10 (name with ) spaces) " + " ".join(fields)).encode())
+        self.assertEqual(row, (10, 1, 99, 10, 5))
+        with self.assertRaises(ValueError):
+            publication.sampling.parse_proc_stat(b"10 (short) S")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs and directory FDs")
+    def test_workspace_sampling_counts_only_owned_regular_files_once(self):
+        root = self.root / "sample"
+        root.mkdir()
+        (root / "nested").mkdir()
+        file = root / "nested" / "data"
+        file.write_bytes(b"x" * 8192)
+        os.link(file, root / "hardlink")
+        outside = self.root / "outside"
+        outside.write_bytes(b"x" * 50000)
+        (root / "link").symlink_to(outside)
+        (root / "dirlink").symlink_to(self.root, target_is_directory=True)
+        apparent, allocated, complete = publication.sampling.workspace_bytes(root)
+        self.assertTrue(complete)
+        self.assertEqual(apparent, 8192)
+        self.assertEqual(allocated, file.stat().st_blocks * 512)
+        with patch.object(publication.sampling, "MAX_DISK_ENTRIES", 1):
+            self.assertFalse(publication.sampling.workspace_bytes(root)[2])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs")
+    def test_real_child_and_workspace_are_sampled(self):
+        workspace = self.root / "sample"
+        workspace.mkdir()
+        script = ("import pathlib,sys,time; "
+                  "pathlib.Path(sys.argv[1]).write_bytes(b'x'*16384); "
+                  "time.sleep(10)")
+        child = subprocess.Popen([sys.executable, "-c", script, str(workspace / "data")])
+        try:
+            with publication.sampling.LinuxWorkstationSampler(os.getpid(), workspace) as sampler:
+                deadline = time.monotonic() + 3
+                while not (workspace / "data").exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue((workspace / "data").exists())
+            result = sampler.report()
+            self.assertGreaterEqual(result["processSamples"], 2)
+            self.assertGreaterEqual(result["sampledPeakLiveProcesses"], 2)
+            self.assertGreaterEqual(result["sampledPeakWorkspaceApparentBytes"], 16384)
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+
+    def test_benchmark_attaches_per_operation_sample_evidence(self):
+        from contextlib import contextmanager
+        events = []
+        class Samples:
+            def report(self):
+                return {"protocol": "omi-linux-workstation-samples/1", "processSamples": 2}
+        @contextmanager
+        def factory():
+            events.append("start")
+            try:
+                yield Samples()
+            finally:
+                events.append("stop")
+        def request(*args, **kwargs):
+            events.append("request")
+            return 200, {"content-type": "application/pdf"}, b"%PDF-1.7 fixture"
+        with patch.object(publication, "benchmark_resource_snapshot", return_value=self.benchmark_resources()):
+            with patch.object(publication, "request", side_effect=request):
+                _, _, result = publication.benchmark_operation({}, "/render/pdf", b"{}", "application/json",
+                                                               "application/pdf", sampler_factory=factory)
+        self.assertEqual(events, ["start", "request", "stop"])
+        self.assertEqual(result["samples"]["processSamples"], 2)
 
 
 if __name__ == "__main__":
