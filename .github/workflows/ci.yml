@@ -178,8 +178,13 @@ jobs:
       - name: Install PDF text extraction tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes poppler-utils
+          sudo apt-get install --no-install-recommends --yes poppler-utils qpdf
           pdftotext -v
+          qpdf --version
+
+      - name: Test real local workstation PDF import
+        working-directory: server
+        run: node --import tsx --test src/import/pdf/workstationPdfImport.test.ts
 
       - name: Install pinned Vivliostyle renderer
         shell: bash
