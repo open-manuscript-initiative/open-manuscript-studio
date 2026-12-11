@@ -72,3 +72,11 @@ distribution restrictions must be verified; do not claim Store compliance.
 The Tauri matrix tests the native adapter's real Node child, bounded readiness,
 exact byte checks and origin allowlist. It does not certify local rendering,
 PDF/X or scholarly publication format conformance.
+
+See [LCC-08c dependency review candidates](workstation-dependency-evidence.md) for the automated npm-only lock, license and SBOM evidence and offline signature verifier. Native binary packaging and release approval remain separate.
+
+See [LCC-08d native bootstrap candidates](workstation-runtime-candidate.md) for verified official Node archive staging and real loopback bootstrap tests. No production native runtime is bundled yet.
+
+See [LCC-08g signed package store](workstation-package-store.md) for the offline operator transaction core. The native app does not yet consume or launch these packages.
+
+See [LCC-08h native signed launch](native-workstation-signed-launch.md) for opt-in independently verified signed-store launch and the shared lifetime lock. Builds without a compiled distribution key retain the existing manual mode.

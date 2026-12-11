@@ -1,6 +1,7 @@
 //! Opt-in desktop adapter for a locally administered, pinned Node runtime.
 //! No WebView-controlled executable path, command line, URL or environment.
 use sha2::{Digest, Sha256};
+use crate::native_workstation_package::{self as package, StoreLease};
 use std::{
     env, fs::{self, File}, io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf}, process::{Child, Command, Stdio},
@@ -24,6 +25,9 @@ pub struct Capability {
     running: bool,
     // This build does not distribute Node or optional publishing tools.
     bundled_runtime: bool,
+    signed_store: bool,
+    signed_store_trust_configured: bool,
+    running_package_sequence: Option<u64>,
 }
 
 #[derive(serde::Serialize)]
@@ -48,7 +52,11 @@ impl Drop for OwnedChild {
 }
 
 struct Running {
+    // Field drop order is significant: reap the child before releasing the
+    // cooperative store lease. An interrupted app leaves the lock in place.
     child: OwnedChild,
+    _store_lease: Option<StoreLease>,
+    package_sequence: Option<u64>,
     origin: String,
     code: String,
 }
@@ -70,7 +78,7 @@ fn absolute_env_path(name: &str) -> Result<PathBuf, String> {
     fs::canonicalize(path).map_err(|_| "Workstation configuration path is unavailable.".into())
 }
 
-fn config() -> Result<Config, String> {
+fn manual_config() -> Result<Config, String> {
     let node = absolute_env_path("OMI_WORKSTATION_NODE")?;
     let home = absolute_env_path("OMI_WORKSTATION_HOME")?;
     let sha256 = env::var("OMI_WORKSTATION_NODE_SHA256").map_err(|_| "Runtime pin is missing.")?;
@@ -83,6 +91,21 @@ fn config() -> Result<Config, String> {
         return Err("Workstation configuration or runtime pin is invalid.".into());
     }
     Ok(Config { node, home, sha256 })
+}
+
+fn signed_store_requested() -> bool { env::var_os("OMI_WORKSTATION_STORE").is_some() }
+
+fn signed_store_root() -> Result<PathBuf, String> {
+    let path = PathBuf::from(env::var_os("OMI_WORKSTATION_STORE").ok_or("Signed workstation store is not configured.")?);
+    if !path.is_absolute() { return Err("Signed workstation store requires an absolute path.".into()); }
+    // open_active checks the root before canonicalizing; do not hide links.
+    Ok(path)
+}
+
+fn signed_store_allowed() -> bool {
+    // Do not enable a separate executable distribution channel in a Store
+    // managed installation before the platform-specific policy is approved.
+    !crate::updater::desktop_updates_managed().unwrap_or(true)
 }
 
 fn digest_file(path: &Path) -> Result<String, String> {
@@ -159,13 +182,14 @@ fn clean_finished(slot: &mut Option<Running>) {
     }
 }
 
-fn workstation_command(config: &Config, origin: &str) -> Command {
+fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
     let mut command = Command::new(&config.node);
     command.current_dir(&config.home).arg(config.home.join(MODULE)).arg(origin).env_clear();
     // Operator-configured tools inherit only the relevant OS/runtime settings.
     // In particular NODE_OPTIONS, NODE_PATH and unrelated API credentials are excluded.
     for (name, value) in env::vars_os() {
         let key = name.to_string_lossy().to_ascii_uppercase();
+        if signed && matches!(key.as_str(), "VIVLIOSTYLE_BIN" | "VIVLIOSTYLE_CLI_JS") { continue; }
         if matches!(key.as_str(), "PATH" | "HOME" | "USERPROFILE" | "SYSTEMROOT" | "WINDIR" |
             "TEMP" | "TMP" | "TMPDIR" | "APPDATA" | "LOCALAPPDATA" | "LANG" | "LC_ALL" |
             "PATHEXT" | "HOMEDRIVE" | "HOMEPATH" | "FONTCONFIG_FILE" | "FONTCONFIG_PATH" |
@@ -173,6 +197,11 @@ fn workstation_command(config: &Config, origin: &str) -> Command {
             || ["VIVLIOSTYLE_", "PRINT_", "JATS_", "EPUBCHECK_", "PDF_"].iter().any(|prefix| key.starts_with(*prefix)) {
             command.env(name, value);
         }
+    }
+    if signed {
+        // Never substitute an operator-supplied JS renderer in a signed tree.
+        // Missing bundled CLI fails at operation time instead of using PATH.
+        command.env("VIVLIOSTYLE_CLI_JS", config.home.join("node_modules/@vivliostyle/cli/dist/cli.js"));
     }
     #[cfg(target_os = "windows")]
     {
@@ -188,9 +217,16 @@ pub async fn native_workstation_capability(webview: tauri::Webview) -> Result<Ca
     tauri::async_runtime::spawn_blocking(|| {
         let mut slot = RUNNING.lock().map_err(|_| "Workstation state unavailable.")?;
         clean_finished(&mut slot);
+        let signed_store = signed_store_requested();
+        let signed_store_trust_configured = package::build_key().is_ok() && signed_store_allowed();
+        let configured = if signed_store {
+            signed_store_trust_configured && signed_store_root().is_ok_and(|path| path.is_dir())
+        } else { manual_config().is_ok() };
         Ok(Capability {
             platform: env::consts::OS, architecture: env::consts::ARCH,
-            configured: config().is_ok(), running: slot.is_some(), bundled_runtime: false,
+            configured, running: slot.is_some(), bundled_runtime: false, signed_store,
+            signed_store_trust_configured,
+            running_package_sequence: slot.as_ref().and_then(|running| running.package_sequence),
         })
     }).await.map_err(|_| "Workstation capability check failed.".to_string())?
 }
@@ -210,16 +246,26 @@ pub async fn start_native_workstation(
             if running.origin != origin { return Err("Stop the existing workstation first.".into()); }
             return Ok(Launch { code: running.code.clone(), started: false });
         }
-        let config = config()?;
-        if digest_file(&config.node)? != config.sha256 {
-            return Err("Installed runtime does not match the operator's SHA-256 pin.".into());
-        }
         let asset = app.asset_resolver().get(MODULE_ASSET.to_string())
             .ok_or("This Studio build does not contain its workstation module.")?;
+        let signed = signed_store_requested();
+        let (config, store_lease, package_sequence) = if signed {
+            if !signed_store_allowed() { return Err("Signed workstation packages are not enabled for this distribution.".into()); }
+            let checked = package::open_active(&signed_store_root()?, &package::build_key()?, asset.bytes())?;
+            let config = Config { node: checked.node, home: checked.home, sha256: checked.node_sha256 };
+            (config, Some(checked.lease), Some(checked.sequence))
+        } else {
+            // Existing explicit operator-managed runtime remains supported.
+            // A failed signed-store selection never falls back to this branch.
+            (manual_config()?, None, None)
+        };
+        if digest_file(&config.node)? != config.sha256 {
+            return Err("Installed runtime does not match its SHA-256 pin.".into());
+        }
         verify_module(&config.home.join(MODULE), asset.bytes())?;
-        let (child, code) = launch_process(workstation_command(&config, &origin))?;
+        let (child, code) = launch_process(workstation_command(&config, &origin, signed))?;
         if EXITING.load(Ordering::Acquire) { return Err("Studio is closing.".into()); }
-        *slot = Some(Running { child, origin, code: code.clone() });
+        *slot = Some(Running { child, _store_lease: store_lease, package_sequence, origin, code: code.clone() });
         Ok(Launch { code, started: true })
     }).await.map_err(|_| "Workstation startup failed.".to_string())?
 }
@@ -272,6 +318,24 @@ mod tests {
         assert!(verify_module(&module, b"abd").is_err());
         assert_eq!(digest_file(&module).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn signed_package_can_launch_exact_node_and_blocks_updates_until_reaped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, store) = package::fixture(dir.path(), true);
+        let checked = package::open_active(&store, &key, &module).unwrap();
+        let config = Config { node: checked.node, home: checked.home, sha256: checked.node_sha256 };
+        assert_eq!(digest_file(&config.node).unwrap(), config.sha256);
+        verify_module(&config.home.join(MODULE), &module).unwrap();
+        let (child, code) = launch_process(workstation_command(&config, "tauri://localhost", true)).unwrap();
+        assert_eq!(code, "12".repeat(32));
+        let running = Running { child, _store_lease: Some(checked.lease), package_sequence: Some(checked.sequence),
+            origin: "tauri://localhost".into(), code };
+        assert!(package::open_active(&store, &key, &module).is_err());
+        drop(running);
+        assert!(!store.join(".transaction.lock").exists());
+        assert!(package::open_active(&store, &key, &module).is_ok());
     }
 
     #[test]

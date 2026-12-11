@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=OMI_WORKSTATION_PACKAGE_PUBLIC_KEY_HEX");
     // build.rs runs on the host, so use Cargo's target metadata, not cfg!(android).
     let android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
     let bits64 = std::env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() == Ok("64");

@@ -10,6 +10,9 @@ mod native_manuscript_save;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod native_workstation;
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod native_workstation_package;
+
 #[cfg(target_os = "android")]
 mod opened_documents;
 

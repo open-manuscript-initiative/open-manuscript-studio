@@ -3,6 +3,16 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 
+/** Shared build entry for the embedded worker and isolated native candidates. */
+export function buildWorkstationModule(): Uint8Array {
+  const workstation = buildSync({
+    entryPoints: [fileURLToPath(new URL('../server/src/workers/workstationPdf.ts', import.meta.url))],
+    outfile: 'workstation.mjs', platform: 'node', format: 'esm', target: 'node24', bundle: true, write: false,
+    external: ['libxml2-wasm', '@jats4r/dtds'],
+  });
+  return workstation.outputFiles[0].contents;
+}
+
 // Ship the isolated viewer as standalone static files in both web and native builds.
 export function localTypesetter(): Plugin {
   const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
@@ -15,10 +25,7 @@ export function localTypesetter(): Plugin {
     const result = buildSync({ entryPoints: [local('viewer.js')], outfile: 'viewer.js', write: false,
       bundle: true, format: 'iife', minify: true, sourcemap: 'external', target: 'es2022' });
     for (const file of result.outputFiles) assets.set(file.path.split(/[\\/]/).pop()!, file.contents);
-    const workstation = buildSync({ entryPoints: [local('../server/src/workers/workstationPdf.ts')],
-      outfile: 'workstation.mjs', platform: 'node', format: 'esm', target: 'node24', bundle: true, write: false,
-      external: ['libxml2-wasm', '@jats4r/dtds'] });
-    assets.set('workstation.mjs', workstation.outputFiles[0].contents);
+    assets.set('workstation.mjs', buildWorkstationModule());
     return assets;
   }
   return {
