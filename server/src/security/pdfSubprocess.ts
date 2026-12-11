@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { workstationCancellationCheckpoint } from './workstationCancellation.js';
 
 const MAX_TERMINATION_WAIT_MS = 5_000;
 
@@ -47,6 +48,9 @@ export function runPdfSubprocess(
   args: readonly string[],
   options: PdfSubprocessOptions,
 ): Promise<PdfSubprocessResult> {
+  // For a local job, cancellation prevents any new tool from starting.
+  // Already-started tools retain their existing bounded termination path.
+  workstationCancellationCheckpoint();
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0
     || !Number.isSafeInteger(options.maxOutputChars) || options.maxOutputChars < 1) {
     throw new Error('Invalid PDF subprocess limits.');
@@ -113,5 +117,10 @@ export function runPdfSubprocess(
       if (timedOut) finish(new PdfSubprocessTimeoutError());
       else finish(undefined, { exitCode: exitCode ?? 1, stdout, stderr });
     });
+  }).then(result => {
+    // Do not race the child with an abort promise: 'close' (or the existing
+    // timeout cleanup boundary) must settle before the next stage.
+    workstationCancellationCheckpoint();
+    return result;
   });
 }
