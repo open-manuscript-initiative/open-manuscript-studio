@@ -16,6 +16,8 @@ import type {
 export interface OmiStudyImportOptions {
   sourceFileName?: string;
   importedAt?: string;
+  /** Commit editor-normalized section headings when assembling new PKP studies. */
+  materializeMissingHeadings?: boolean;
   createId?: () => string;
 }
 
@@ -160,7 +162,8 @@ function prepareStudyImport(
       parentId && importedSectionIds.has(parentId) ? parentId : rootSectionId,
     );
   });
-  const importedSections = normalizeImportedHeadingLevels([root, ...nestedSections]);
+  const importedSections = normalizeImportedHeadingLevels([root, ...nestedSections],
+    options.materializeMissingHeadings ? nextId : undefined);
   const validContributionTargets = new Set([
     rootSectionId,
     ...importedSectionIds,
@@ -354,11 +357,15 @@ function asStudyHeading(block: OmiBlock, title: string): OmiBlock {
   return { ...block, ...createSectionHeadingBlock(title, 1, block.id) };
 }
 
-function normalizeImportedHeadingLevels(sections: OmiSection[]): OmiSection[] {
+function normalizeImportedHeadingLevels(sections: OmiSection[], allocateHeadingId?: () => string): OmiSection[] {
   return buildSectionOutline(sections).map(({ section, depth }) => {
     const first = section.blocks[0];
-    if (!first || first.type !== 'heading') return section;
     const level = Math.max(1, Math.min(6, depth + 1));
+    if (!first || first.type !== 'heading') {
+      return allocateHeadingId && section.title.trim()
+        ? { ...section, blocks: [createSectionHeadingBlock(section.title, level, allocateHeadingId()), ...section.blocks] }
+        : section;
+    }
     return {
       ...section,
       blocks: [withHeadingLevel(first, level), ...section.blocks.slice(1)],
