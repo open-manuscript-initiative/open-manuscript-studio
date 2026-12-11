@@ -40,7 +40,7 @@ export function localOperation(path: string): LocalOperation {
     case '/render/press': return 'press';
     case '/render/press-proof': return 'proof';
     case '/inspect/pdf-pages': return 'inspect';
-    case '/slice/pdf': return 'slice';
+    case '/slice/pdf': case '/slice/pdf-batch': return 'slice';
     case '/import/pdf': return 'import';
     case '/validate/jats': return 'jats';
     case '/validate/epub': return 'epub';
