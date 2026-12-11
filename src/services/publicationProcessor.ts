@@ -60,11 +60,12 @@ function invalidateRenderReuse() {
   reuseInvalidationListeners.forEach(listener => listener());
 }
 function currentRenderReuseScope(api: string): object {
-  if (renderReuseScope?.api !== api) {
-    invalidateRenderReuse();
-    renderReuseScope = { api, key: Object.freeze({}) };
-  }
-  return renderReuseScope.key;
+  const existing = renderReuseScope;
+  if (existing?.api === api) return existing.key;
+  invalidateRenderReuse();
+  const key = Object.freeze({});
+  renderReuseScope = { api, key };
+  return key;
 }
 
 const listeners = new Set<() => void>();
