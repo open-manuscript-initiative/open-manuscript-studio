@@ -1,4 +1,8 @@
 import { createOjsIssueHandoffFixture } from './fixtures/ojsIssueHandoff.ts';
+import { migrateIdentityModel } from '../src/document/migrateIdentityModel.ts';
+import { migrateVersioningModel } from '../src/document/migrateVersioningModel.ts';
+import { extractManuscriptState } from '../src/model/versioning.ts';
+import { calculateManuscriptStateDigestValue } from '../src/model/stateDigest.ts';
 import { validateJats4rProfile } from '../src/services/jats4rProfileValidator.ts';
 import { createRunningStudyFields, normalizeRunningShortcodes } from '../src/model/publicationRunningShortcodes.ts';
 import { withPrintRunningHeader, clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
@@ -494,4 +498,19 @@ test('DOI links preserve reserved suffix characters and never use the issue DOI 
   assert.ok(web.includes('href="https://doi.org/10.1234/issue"'));
   const empty = projectIssueStudyForExport(issue, roots[1]!.id);
   assert.doesNotMatch(renderHtmlArticle(empty).html, /href="https:\/\/doi\.org\//);
+});
+
+test('planned OJS issue remains identical to its committed snapshot after workspace normalization', () => {
+  const input = createOjsIssueHandoffFixture();
+  const issue = createJournalIssueFromOjsHandoff(input, 'hu');
+  const loaded = migrateVersioningModel(migrateIdentityModel(issue));
+  const head = issue.revisionHistory.revisions.find(revision => revision.id === issue.headRevisionId)!;
+  assert.equal(loaded.headRevisionId, issue.headRevisionId);
+  assert.equal(loaded.revisionHistory.revisions.length, 1);
+  assert.equal(calculateManuscriptStateDigestValue(extractManuscriptState(issue)),
+    calculateManuscriptStateDigestValue(head.snapshot.state));
+  assert.equal(calculateManuscriptStateDigestValue(extractManuscriptState(loaded)),
+    calculateManuscriptStateDigestValue(head.snapshot.state));
+  assert.deepEqual(loaded.contributions, issue.contributions);
+  assert.deepEqual(loaded.sections, issue.sections);
 });
