@@ -3,6 +3,7 @@ import test from 'node:test';
 import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { WorkstationAdmissionQueue, WORKSTATION_QUEUE_MAX } from '../workers/workstationAdmissionQueue.js';
+import { workstationCancellationCheckpoint } from '../security/workstationCancellation.js';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
 import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile, workstationCpuBusy, workstationCpuThreshold } from '../workers/workstationPdf.js';
 
@@ -362,4 +363,84 @@ test('authenticated body-free permits serialize independent clients and cannot b
   assert.equal((await send('/render/pdf','POST',permit,Buffer.from('{}'))).status,409);
   assert.equal((await send('/queue/release','POST',next)).status,204);
   assert.equal(JSON.parse((await send('/resources')).body).queueReserved,false);
+});
+
+
+test('disconnected local job holds admission through cooperative cancellation and cleanup', {timeout:15_000}, async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let entered!: () => void, releaseStage!: () => void, cleanupEntered!: () => void, releaseCleanup!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { releaseStage = resolve; });
+  const cleaning = new Promise<void>(resolve => { cleanupEntered = resolve; });
+  const cleanup = new Promise<void>(resolve => { releaseCleanup = resolve; });
+  let calls = 0, laterStage = 0;
+  const server = createWorkstationProcessor(origin, code, async () => collectWorkstationCapabilities(fixture),
+    {reserveBytes:reserve, availableBytes: () => reserve * 2}, async () => {
+      calls++;
+      if (calls === 1) {
+        try {
+          entered(); await held;
+          workstationCancellationCheckpoint();
+          laterStage++;
+        } finally { cleanupEntered(); await cleanup; }
+      }
+      return {type:'application/json',body:Buffer.from('{}')};
+    });
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => {
+    releaseStage(); releaseCleanup(); server.closeAllConnections();
+    return new Promise<void>(resolve => { server.close(() => resolve()); });
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const port = address.port;
+  const headers = {host:'127.0.0.1:43871', origin, authorization:'Bearer ' + code};
+  function send(path: string, method='GET', permit?: string, data?: Buffer) {
+    return new Promise<{status:number;body:string}>((resolve,reject) => {
+      const req = request({host:'127.0.0.1',port,path,method,headers:{
+        ...headers, ...(permit ? {'x-omi-workstation-permit':permit} : {}),
+        ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+      }},res => {
+        let body=''; res.setEncoding('utf8'); res.on('data',chunk => {body+=chunk;});
+        res.on('end',() => resolve({status:res.statusCode ?? 0,body}));
+        res.on('error',reject);
+      });
+      req.on('error',reject); req.end(data);
+    });
+  }
+  async function waitReport(predicate: (value: {busy:boolean;cancellationPending:boolean;queueWaiting:number}) => boolean) {
+    for(let i=0;i<200;i++) {
+      const result = await send('/resources');
+      assert.equal(result.status,200);
+      const value = JSON.parse(result.body);
+      if(predicate(value)) return value;
+      await delay(10);
+    }
+    assert.fail('workstation state not observed');
+  }
+  const input = Buffer.from('{}');
+  const disconnected = request({host:'127.0.0.1',port,path:'/render/pdf',method:'POST',
+    headers:{...headers,'content-type':'application/json','content-length':input.length}});
+  disconnected.on('error',() => {});
+  disconnected.end(input);
+  await running;
+  disconnected.destroy();
+  await waitReport(v => v.busy && v.cancellationPending);
+  const next = send('/queue/reserve','POST');
+  // Ensure the pending promise is observed if the test fails before it resolves.
+  void next.catch(() => {});
+  await waitReport(v => v.queueWaiting === 1);
+  assert.equal((await send('/render/pdf','POST',undefined,input)).status,429);
+  releaseStage(); await cleaning;
+  await waitReport(v => v.busy && v.cancellationPending && v.queueWaiting === 1);
+  assert.equal(laterStage,0);
+  assert.equal(calls,1);
+  releaseCleanup();
+  const reserved = await next;
+  assert.equal(reserved.status,200);
+  const permit = JSON.parse(reserved.body).permit as string;
+  assert.equal((await send('/render/pdf','POST',permit,input)).status,200);
+  assert.equal(calls,2);
+  await waitReport(v => !v.busy && !v.cancellationPending);
 });
