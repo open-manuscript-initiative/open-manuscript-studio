@@ -9,7 +9,7 @@ import {
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
   workstationStoreIssue, type WorkstationStoreIssue, inspectNativeProcessResources, type NativeProcessResources,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, WorkstationCleanupUnverifiedError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
 import { localWorkstationQueue } from '../services/localWorkstationQueue';
@@ -121,6 +121,7 @@ const reportText = {
     check: 'Check local dependencies', failed: 'Local dependency report unavailable. Check the pairing code, processor version or busy state.',
     lowMemory: 'Not enough available memory. Close other applications and retry locally. No server fallback.',
     cpuPressure: 'The local CPU is busy. Retry when the computer is less busy. No server fallback.',
+    recovery: 'Local cleanup could not be verified. No new local job is allowed. Stop the processor and have an administrator verify that its tools have stopped and temporary files are safe before restarting. No server fallback.',
     intro: 'Detected prerequisites only; Chromium, fonts, exact print profiles and actual output are not verified.',
     runtime: 'Node.js runtime', node24: '24.x detected', unsupported: 'Unsupported Node.js major version',
     states: { detected: 'Prerequisites detected', 'missing-or-incompatible': 'Missing or incompatible', 'not-checked': 'Not checked' },
@@ -131,6 +132,7 @@ const reportText = {
     check: 'Helyi függőségek ellenőrzése', failed: 'A helyi függőségjelentés nem érhető el. Ellenőrizd a kódot, a feldolgozó verzióját vagy foglaltságát.',
     lowMemory: 'Nincs elegendő szabad memória. Zárj be más alkalmazásokat, majd próbáld újra helyben. Nem történt szerveres tartalékfeldolgozás.',
     cpuPressure: 'A helyi processzor túlterhelt. Próbáld újra kisebb terhelés mellett. Nem történt szerveres tartalékfeldolgozás.',
+    recovery: 'A helyi takarítás nem igazolható. Új helyi feladat nem indítható. Állítsd le a feldolgozót, és újraindítás előtt rendszergazda ellenőrizze a feldolgozóeszközök leállását és az ideiglenes fájlok állapotát. Nem történt szerveres tartalékfeldolgozás.',
     intro: 'Az észlelt előfeltételek állapota. A Chromium, a betűkészletek, a pontos nyomdai profilok és a tényleges kimenet nincsenek ellenőrizve.',
     runtime: 'Node.js futtatókörnyezet', node24: '24.x észlelve', unsupported: 'Nem támogatott Node.js főverzió',
     states: { detected: 'Előfeltételek észlelve', 'missing-or-incompatible': 'Hiányzik vagy nem kompatibilis', 'not-checked': 'Nincs ellenőrizve' },
@@ -141,6 +143,7 @@ const reportText = {
     check: 'Lokale Abhängigkeiten prüfen', failed: 'Lokaler Abhängigkeitsbericht nicht verfügbar. Prüfe Kopplungscode, Prozessorversion oder Auslastung.',
     lowMemory: 'Nicht genügend verfügbarer Speicher. Andere Anwendungen schließen und lokal erneut versuchen. Kein Server-Fallback.',
     cpuPressure: 'Die lokale CPU ist ausgelastet. Bei geringerer Auslastung erneut versuchen. Kein Server-Fallback.',
+    recovery: 'Die lokale Bereinigung ist nicht bestätigt. Keine neuen lokalen Aufgaben. Prozessor stoppen und vor einem Neustart durch einen Administrator den Stillstand der Werkzeuge und die temporären Dateien prüfen lassen. Kein Server-Fallback.',
     intro: 'Nur erkannte Voraussetzungen; Chromium, Schriften, genaue Druckprofile und tatsächliche Ausgaben sind nicht geprüft.',
     runtime: 'Node.js-Laufzeit', node24: '24.x erkannt', unsupported: 'Nicht unterstützte Node.js-Hauptversion',
     states: { detected: 'Voraussetzungen erkannt', 'missing-or-incompatible': 'Fehlt oder inkompatibel', 'not-checked': 'Nicht geprüft' },
@@ -306,7 +309,7 @@ function ProcessorChoice() {
   const [processResources, setProcessResources] = useState<NativeProcessResources | null | undefined>(undefined);
   const [processResourceError, setProcessResourceError] = useState(false);
   const [report, setReport] = useState<WorkstationCapabilities | null>(null);
-  const [reportError, setReportError] = useState<boolean | 'low-memory' | 'cpu-pressure'>(false);
+  const [reportError, setReportError] = useState<boolean | 'low-memory' | 'cpu-pressure' | 'cleanup-unverified'>(false);
   const [capability, setCapability] = useState<NativeWorkstationCapability | null>(null);
   const [nativeError, setNativeError] = useState(false);
   const [packageStatus, setPackageStatus] = useState<WorkstationPackageStatus | null>(null);
@@ -373,6 +376,7 @@ function ProcessorChoice() {
   }
 
   async function startNative() {
+    if (capability?.cleanupRequired) return;
     if (capability?.signedStore && !capability.running && storeIssue) return;
     const request = new AbortController();
     controller.current = request;
@@ -474,7 +478,7 @@ function ProcessorChoice() {
       const result = await inspectWorkstationCapabilities(code.trim(), AbortSignal.any([request.signal, AbortSignal.timeout(90000)]));
       if (!request.signal.aborted) setReport(result);
     } catch (failure) {
-      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : failure instanceof WorkstationCpuPressureError ? 'cpu-pressure' : true);
+      if (!request.signal.aborted) setReportError(failure instanceof WorkstationLowMemoryError ? 'low-memory' : failure instanceof WorkstationCpuPressureError ? 'cpu-pressure' : failure instanceof WorkstationCleanupUnverifiedError ? 'cleanup-unverified' : true);
     } finally { if (!request.signal.aborted) setBusy(false); }
   }
   async function connect() {
@@ -495,7 +499,7 @@ function ProcessorChoice() {
     </form>
     <LocalWorkstationQueueControls />
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
-    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportLabels.failed}</p>}
+    {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportError === 'cleanup-unverified' ? reportLabels.recovery : reportLabels.failed}</p>}
     {report && <section aria-label={reportLabels.check} aria-live="polite">
       <p>{reportLabels.intro}</p>
       <dl>
@@ -523,6 +527,7 @@ function ProcessorChoice() {
           <dt>{sharedQueueLabels.sharedReserved}</dt><dd>{resources.queueReserved ? sharedQueueLabels.yes : sharedQueueLabels.no}</dd>
         </>}
       </dl>
+      {resources.recoveryRequired && <p role="alert">{reportLabels.recovery}</p>}
       <p>{resourceLabels.settings}</p>
       <h3>{resourceLabels.last}</h3>
       {resources.lastAttempt ? <dl>
@@ -599,7 +604,8 @@ function ProcessorChoice() {
         {onlineStopped && <p role="status">{packageLabels.stopped}</p>}
         {packageError && <p role="alert">{packageLabels.failed}</p>}
       </section>}
-      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || (capability.signedStore && !capability.running && (storeIssue != null || (packageStatus != null && packageStatus.currentSequence == null)))} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
+      {capability?.cleanupRequired && <p role="alert">{reportLabels.recovery}</p>}
+      {(capability?.configured || capability?.running) && <button type="button" disabled={busy || capability.cleanupRequired || (capability.signedStore && !capability.running && (storeIssue != null || (packageStatus != null && packageStatus.currentSequence == null)))} onClick={() => { void startNative(); }}>{nativeLabels[1]}</button>}
       {capability?.running && <button type="button" disabled={busy} onClick={() => { void stopNative(); }}>{nativeLabels[2]}</button>}
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}
     </section>}
