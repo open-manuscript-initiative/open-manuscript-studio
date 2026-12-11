@@ -12,6 +12,10 @@ export interface NativeWorkstationCapability {
   runningPackageSequence?: number | null;
   packageManagerAvailable?: boolean;
   onlinePackageAvailable?: boolean;
+  externalStore?: boolean;
+  packageStoreStatus?: 'empty' | 'selected' | 'running' | 'busy' | 'invalid-or-locked' | 'unavailable';
+  selectedPackageSequence?: number | null;
+  previousPackageSequence?: number | null;
 }
 
 export interface NativeWorkstationLaunch {
@@ -51,6 +55,13 @@ export interface WorkstationPackageStatus {
   highWater: number;
 }
 
+// A verified absent store supports atomic first installation. A malformed
+// status must never be treated as an empty store.
+function usableStatus(status: WorkstationPackageStatus): boolean {
+  return status.initialized || (status.highWater === 0 && status.currentSequence === null &&
+    status.previousSequence === null);
+}
+
 /** All paths and trust inputs remain native; install opens an OS folder picker. */
 function packageCommand<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (getStudioPlatform() !== 'desktop') return Promise.reject(new Error('Native package management unavailable.'));
@@ -63,13 +74,13 @@ export function initializeWorkstationPackageStore(language: string): Promise<Wor
   return packageCommand('initialize_native_workstation_store', { language });
 }
 export function installWorkstationPackage(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
-  if (!status.initialized) return Promise.reject(new Error('Initialize the package store first.'));
+  if (!usableStatus(status)) return Promise.reject(new Error('Initialize or verify the package store first.'));
   return packageCommand('install_native_workstation_package', {
     expectedHighWater: status.highWater, expectedCurrent: status.currentSequence, language,
   });
 }
 export function installWorkstationArchive(status: WorkstationPackageStatus, language: string): Promise<WorkstationPackageStatus | null> {
-  if (!status.initialized) return Promise.reject(new Error('Initialize the package store first.'));
+  if (!usableStatus(status)) return Promise.reject(new Error('Initialize or verify the package store first.'));
   return packageCommand('install_native_workstation_archive', {
     expectedHighWater: status.highWater, expectedCurrent: status.currentSequence, language,
   });
@@ -97,7 +108,7 @@ export interface WorkstationPackageOffer {
 }
 
 export function checkWorkstationCatalog(status: WorkstationPackageStatus): Promise<WorkstationPackageOffer | null> {
-  if (!status.initialized) return Promise.reject(new Error('Initialize the package store first.'));
+  if (!usableStatus(status)) return Promise.reject(new Error('Initialize or verify the package store first.'));
   return packageCommand('check_native_workstation_catalog', {
     expectedHighWater: status.highWater, expectedCurrent: status.currentSequence,
   });
@@ -105,7 +116,7 @@ export function checkWorkstationCatalog(status: WorkstationPackageStatus): Promi
 export function installOnlineWorkstationPackage(status: WorkstationPackageStatus, offer: WorkstationPackageOffer,
   language: string, operationId: string): Promise<WorkstationPackageStatus | null> {
   if (!/^[a-f0-9]{32}$/.test(operationId)) return Promise.reject(new Error('Invalid download operation identifier.'));
-  if (!status.initialized || !Number.isSafeInteger(offer.releaseSequence) || offer.releaseSequence <= status.highWater ||
+  if (!usableStatus(status) || !Number.isSafeInteger(offer.releaseSequence) || offer.releaseSequence <= status.highWater ||
       !/^[a-f0-9]{64}$/.test(offer.archiveSha256)) return Promise.reject(new Error('Check the signed catalog again.'));
   // Only sequence and digest expectations cross IPC. Rust fetches and verifies
   // the catalog again and constructs the URL from a compile-time base.

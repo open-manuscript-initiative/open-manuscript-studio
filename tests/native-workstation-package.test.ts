@@ -100,3 +100,26 @@ test('native management submits only fixed commands and confirmed sequence const
     ]);
   } finally { restore(); }
 });
+
+
+test('a verified absent store can install its first package without empty initialization', async () => {
+  calls.length = 0;
+  const restore = platform('Desktop Studio', true);
+  try {
+    const empty = { initialized: false, currentSequence: null, previousSequence: null, highWater: 0 };
+    result = null;
+    await installWorkstationPackage(empty, 'hu');
+    await installWorkstationArchive(empty, 'hu');
+    await checkWorkstationCatalog(empty);
+    await installOnlineWorkstationPackage(empty, offer, 'hu', operationId);
+    assert.deepEqual(calls, [
+      { command: 'install_native_workstation_package', args: { expectedHighWater: 0, expectedCurrent: null, language: 'hu' } },
+      { command: 'install_native_workstation_archive', args: { expectedHighWater: 0, expectedCurrent: null, language: 'hu' } },
+      { command: 'check_native_workstation_catalog', args: { expectedHighWater: 0, expectedCurrent: null } },
+      { command: 'install_native_workstation_online', args: {
+        expectedHighWater: 0, expectedCurrent: null, expectedSequence: 6,
+        expectedArchiveSha256: offer.archiveSha256, language: 'hu', operationId,
+      } },
+    ]);
+  } finally { restore(); }
+});

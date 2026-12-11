@@ -8,7 +8,7 @@ import {
   newWorkstationDownloadId, getWorkstationDownloadProgress, cancelWorkstationDownload, type WorkstationDownloadProgress,
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, invalidatePairedWorkstation, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities } from '../services/workstationCapabilities';
 
@@ -23,15 +23,15 @@ const nativeText = {
   de: ['Diese Desktop-Version verwendet eine lokal installierte, per SHA-256 fixierte Laufzeit. Publikationswerkzeuge sind nicht enthalten.', 'Lokalen Prozessor starten und koppeln', 'Von Studio gestarteten Prozessor stoppen', 'Der Desktop-Prozessor ist nicht konfiguriert oder nicht verfügbar. Manuelle Kopplung bleibt möglich.', 'Auf Mobilgeräten ist kein nativer Publikationsprozessor enthalten. Die Browser-Vorschau ist lokal; andere Vorgänge benötigen einen unterstützten Prozessor.', 'Start oder Kopplung fehlgeschlagen. Prüfe Installation, Prüfsumme und lokalen Port. Kein Server-Fallback.', 'Konfigurierte Desktop-Laufzeit (Prüfung beim Start).', 'Der von Studio gestartete Prozessor läuft.'],
 };
 const signedStoreText = {
-  en: ['Operator-installed signed package store. All signed files are checked before startup; other configured OS tools remain external.',
+  en: ['Local signed package store. All signed files are checked before startup; other configured OS tools remain external.',
     'This distribution has no enabled signed-package trust key. No native package fallback.',
     'Signed store configured; signature and payload verification are required at startup.',
     'Signed package generation', 'No active verified package is running.'],
-  hu: ['Rendszergazda által telepített, aláírt csomagtár. Indításkor minden aláírt fájl ellenőrzésre kerül; a külön beállított rendszereszközök külső függőségek maradnak.',
+  hu: ['Helyi, aláírt csomagtár. Indításkor minden aláírt fájl ellenőrzésre kerül; a külön beállított rendszereszközök külső függőségek maradnak.',
     'Ebben a kiadásban nincs engedélyezett csomag-aláírási bizalmi kulcs. Nincs automatikus helyettesítő feldolgozó.',
     'Aláírt csomagtár konfigurálva; az aláírás és a csomagtartalom ellenőrzése indításkor kötelező.',
     'Aláírt csomaggeneráció', 'Nem fut ellenőrzött csomaggeneráció.'],
-  de: ['Administrierter signierter Paketspeicher. Alle signierten Dateien werden beim Start geprüft; separat konfigurierte Systemwerkzeuge bleiben extern.',
+  de: ['Lokaler signierter Paketspeicher. Alle signierten Dateien werden beim Start geprüft; separat konfigurierte Systemwerkzeuge bleiben extern.',
     'Für diese Distribution ist kein Paket-Vertrauensschlüssel aktiviert. Kein automatischer Ersatzprozessor.',
     'Signierter Paketspeicher konfiguriert; Signatur und Paketinhalt werden beim Start geprüft.',
     'Signierte Paketgeneration', 'Keine geprüfte Paketgeneration läuft.'],
@@ -41,6 +41,7 @@ const packageText = {
     title: 'Local signed package manager', inspect: 'Verify installed packages', initialize: 'Initialize local store',
     install: 'Install or update from a folder', archive: 'Install or update from a package file', rollback: 'Restore previous generation', current: 'Verified active generation',
     previous: 'Verified previous generation', highWater: 'Highest accepted generation', none: 'None', newStore: 'Store not initialized.',
+    selected: 'Selected generation (verify before launch)', prior: 'Previous selected generation', blocked: 'Store invalid or locked; verify before changing packages.', managed: 'Studio-managed local store', external: 'Explicitly configured operator store', unavailable: 'Signed package management is not enabled for this build or store.',
     notice: 'Only independently approved signed packages can be installed. Stop the local processor first. No automatic download or launch.',
     checkOnline: 'Check signed online catalog', installOnline: 'Download and install', noUpdate: 'No newer compatible package in the verified catalog.', offer: 'Available verified generation',
     onlineProgress: 'Checking the signed catalog or downloading and verifying the package…',
@@ -55,6 +56,7 @@ const packageText = {
     title: 'Helyi aláírt csomagkezelő', inspect: 'Telepített csomagok ellenőrzése', initialize: 'Helyi csomagtár létrehozása',
     install: 'Telepítés vagy frissítés mappából', archive: 'Telepítés vagy frissítés csomagfájlból', rollback: 'Korábbi generáció visszaállítása', current: 'Ellenőrzött aktív generáció',
     previous: 'Ellenőrzött korábbi generáció', highWater: 'Legmagasabb elfogadott generáció', none: 'Nincs', newStore: 'A csomagtár még nincs létrehozva.',
+    selected: 'Kijelölt generáció (indításkor ellenőrizendő)', prior: 'Korábbi kijelölt generáció', blocked: 'A csomagtár hibás vagy zárolt; módosítás előtt ellenőrizd.', managed: 'A Studio által kezelt helyi csomagtár', external: 'Külön konfigurált rendszergazdai csomagtár', unavailable: 'Ebben a kiadásban vagy csomagtárban nincs engedélyezett aláírt csomagkezelés.',
     notice: 'Csak jóváhagyott és aláírt csomag telepíthető. Előbb állítsd le a helyi feldolgozót. Nincs automatikus letöltés vagy indítás.',
     checkOnline: 'Aláírt online katalógus ellenőrzése', installOnline: 'Letöltés és telepítés', noUpdate: 'Az ellenőrzött katalógusban nincs újabb kompatibilis csomag.', offer: 'Elérhető ellenőrzött generáció',
     onlineProgress: 'Aláírt katalógus ellenőrzése vagy csomag letöltése és ellenőrzése…',
@@ -69,6 +71,7 @@ const packageText = {
     title: 'Lokale signierte Paketverwaltung', inspect: 'Installierte Pakete prüfen', initialize: 'Lokalen Paketspeicher erstellen',
     install: 'Aus Ordner installieren oder aktualisieren', archive: 'Aus Paketdatei installieren oder aktualisieren', rollback: 'Vorherige Generation wiederherstellen', current: 'Geprüfte aktive Generation',
     previous: 'Geprüfte vorherige Generation', highWater: 'Höchste akzeptierte Generation', none: 'Keine', newStore: 'Paketspeicher nicht initialisiert.',
+    selected: 'Ausgewählte Generation (Prüfung beim Start)', prior: 'Vorherige ausgewählte Generation', blocked: 'Paketspeicher ungültig oder gesperrt; vor Änderungen prüfen.', managed: 'Lokaler Studio-Paketspeicher', external: 'Explizit konfigurierter Administratorspeicher', unavailable: 'Signierte Paketverwaltung für diesen Build oder Speicher nicht aktiviert.',
     notice: 'Nur freigegebene signierte Pakete können installiert werden. Prozessor zuerst stoppen. Kein automatischer Download oder Start.',
     checkOnline: 'Signierten Online-Katalog prüfen', installOnline: 'Herunterladen und installieren', noUpdate: 'Kein neueres kompatibles Paket im geprüften Katalog.', offer: 'Verfügbare geprüfte Generation',
     onlineProgress: 'Signierter Katalog oder Paketdownload wird geprüft…',
@@ -211,7 +214,7 @@ function ProcessorChoice() {
   async function stopNative() {
     setBusy(true); setNativeError(false);
     setReport(null); setReportError(false);
-    try { await stopNativeWorkstation(); invalidatePairedWorkstation(); setPackageStatus(null); setOnlineOffer(null); setCatalogChecked(false); }
+    try { await stopNativeWorkstation(); clearPublicationProcessorSelection(); setCode(''); setPackageStatus(null); setOnlineOffer(null); setCatalogChecked(false); }
     catch { setNativeError(true); }
     finally { setCapability(await inspectNativeWorkstation()); setBusy(false); }
   }
@@ -226,7 +229,7 @@ function ProcessorChoice() {
     setOnlineOffer(null); setCatalogChecked(false);
     setReport(null); setReportError(false);
     try {
-      if (action === 'catalog' && captured?.initialized) {
+      if (action === 'catalog' && captured) {
         setOnlineOffer(await checkWorkstationCatalog(captured));
         setCatalogChecked(true);
         return;
@@ -234,9 +237,9 @@ function ProcessorChoice() {
       let result: WorkstationPackageStatus | null;
       if (action === 'inspect') result = await inspectWorkstationPackageStore();
       else if (action === 'initialize') result = await initializeWorkstationPackageStore(language);
-      else if (action === 'install' && captured?.initialized) result = await installWorkstationPackage(captured, language);
-      else if (action === 'archive' && captured?.initialized) result = await installWorkstationArchive(captured, language);
-      else if (action === 'online' && captured?.initialized && capturedOffer) {
+      else if (action === 'install' && captured) result = await installWorkstationPackage(captured, language);
+      else if (action === 'archive' && captured) result = await installWorkstationArchive(captured, language);
+      else if (action === 'online' && captured && capturedOffer) {
         const id = newWorkstationDownloadId();
         onlineOperation.current = id; setOnlineOperationId(id);
         result = await installOnlineWorkstationPackage(captured, capturedOffer, language, id);
@@ -247,7 +250,7 @@ function ProcessorChoice() {
       // A dismissed native dialog returns null, not a successful transaction.
       if (result !== null) {
         setPackageStatus(result);
-        if (action !== 'inspect') invalidatePairedWorkstation();
+        if (action !== 'inspect') { clearPublicationProcessorSelection(); setCode(''); }
       }
     } catch {
       setPackageStatus(null); setPackageError(true);
@@ -306,9 +309,14 @@ function ProcessorChoice() {
         <p>{nativeLabels[0]}</p>
         <p>{capability?.running ? nativeLabels[7] : capability?.configured ? nativeLabels[6] : nativeLabels[3]}</p>
       </>}
+      {capability?.packageStoreStatus === 'unavailable' && <p>{packageLabels.unavailable}</p>}
       {capability?.packageManagerAvailable && <section aria-label={packageLabels.title} aria-busy={packageBusy}>
         <h3>{packageLabels.title}</h3>
+        <p>{capability.externalStore ? packageLabels.external : packageLabels.managed}</p>
         <p>{packageLabels.notice}</p>
+        {!packageStatus && capability.packageStoreStatus === 'invalid-or-locked' && <p role="alert">{packageLabels.blocked}</p>}
+        {!packageStatus && capability.selectedPackageSequence != null && <p>{packageLabels.selected}: {capability.selectedPackageSequence}</p>}
+        {!packageStatus && capability.previousPackageSequence != null && <p>{packageLabels.prior}: {capability.previousPackageSequence}</p>}
         <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('inspect'); }}>{packageLabels.inspect}</button>
         {packageStatus && <div aria-live="polite">
           {packageStatus.initialized ? <dl>
@@ -316,10 +324,10 @@ function ProcessorChoice() {
             <dt>{packageLabels.previous}</dt><dd>{packageStatus.previousSequence ?? packageLabels.none}</dd>
             <dt>{packageLabels.highWater}</dt><dd>{packageStatus.highWater}</dd>
           </dl> : <p>{packageLabels.newStore}</p>}
-          {!packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('initialize'); }}>{packageLabels.initialize}</button>}
-          {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('archive'); }}>{packageLabels.archive}</button>}
-          {packageStatus.initialized && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('install'); }}>{packageLabels.install}</button>}
-          {capability.onlinePackageAvailable && packageStatus.initialized && <>
+          {!packageStatus.initialized && capability.externalStore && <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('initialize'); }}>{packageLabels.initialize}</button>}
+          <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('archive'); }}>{packageLabels.archive}</button>
+          <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('install'); }}>{packageLabels.install}</button>
+          {capability.onlinePackageAvailable && <>
             <button type="button" disabled={busy || capability.running} onClick={() => { void managePackage('catalog'); }}>{packageLabels.checkOnline}</button>
             {catalogChecked && !onlineOffer && <p role="status">{packageLabels.noUpdate}</p>}
             {onlineOffer && <div>

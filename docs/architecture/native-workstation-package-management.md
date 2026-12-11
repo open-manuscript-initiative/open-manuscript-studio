@@ -8,25 +8,32 @@ package hook or executable invocation during management.
 
 ## Availability and user workflow
 
-The same compile-time Ed25519 public key and explicit absolute
-OMI_WORKSTATION_STORE root are required. No production key or bundle is
-introduced. The parent of a new store must already exist and be a private
-operator-controlled directory. Store-managed Windows, mobile, browser and
-older builds do not enable these operations.
+The same compile-time Ed25519 public key is required. No production key or
+bundle is introduced. By default the store is scoped to the app-local data
+directory under workstation-packages/<embedded-module-sha256>. An explicitly
+configured absolute OMI_WORKSTATION_STORE retains precedence and may be
+managed through the same confirmed native commands; its private parent must
+already exist. No arbitrary path is accepted from the WebView. Store-managed
+Windows, mobile, browser and older builds do not enable these operations.
 
 1. With the local processor stopped, select **Verify installed packages**.
    Rust verifies both referenced generations in full; an absent store
    is distinguished from a damaged or locked existing one.
-2. A new root can be explicitly initialized after native confirmation.
-   An existing store is never reset, even if its state file is missing.
+2. A verified absent store can receive its first package directly. The entire
+   new store is staged privately under the parent lease and published only
+   after complete verification. Explicit empty initialization remains
+   available for a configured external store. An existing damaged store is
+   never reset, even if its state file is missing.
 3. Select **Install or update from a folder** and choose the directory
    containing manifest.json, manifest.sig and payload in the operating
-   system's folder picker. Confirm the local operation. Only a strictly
-   newer approved signed package matching the exact embedded module,
+   system's folder picker. Native confirmation identifies the signed
+   generation and byte count; the same manifest ID must match at install.
+   Only a strictly newer approved signed package matching the exact embedded module,
    platform and compiled key can activate.
 4. An explicit rollback shows the exact current and previous sequence in
-   a native confirmation. Both are reverified and the highest accepted
-   sequence is retained. A stale selection or changed counter is rejected.
+   a native confirmation. The exact current and previous manifest IDs and
+   high-water counter are bound to that confirmation. Both are reverified
+   and the highest accepted sequence is retained. A stale selection is rejected.
 5. The status shows the verified active and previous generation and
    high-water counter. It does not expose local paths or keys. Start
    and pair remains a separate explicit action, with fresh verification.
@@ -35,9 +42,13 @@ The main local WebView can request these fixed commands only. No path,
 manifest, executable, trust key or shell instruction enters command IPC.
 Cancellation of the OS dialog returns no transaction result. The UI
 does not report success until the native command returns; it disables
-other processing choices during a package operation. A completed local
-transaction or confirmed stop invalidates obsolete local processing
-leases without selecting a remote processor.
+other processing choices during a package operation. A native action guard
+also blocks concurrent in-app package mutations and workstation start.
+A completed local transaction or confirmed stop invalidates prior local and
+shared-server processing leases and clears shared-server consent, without
+selecting a remote processor. Lightweight selected-generation metadata is
+not a claim of full verification; explicitly verify or start to check payloads.
+A selected corrupt store never falls back to a manually configured runtime.
 
 ## Transactions
 
@@ -70,4 +81,4 @@ actual signed packages, OS policy and physical device acceptance remain
 open. No production deployment or release; existing application
 release gates and manual workstation mode remain unchanged.
 
-LCC-08j adds [single-file signed package transport](workstation-package-archive.md) as an alternative to directory selection, using the same offline approval and store transaction.
+LCC-08j adds [single-file signed package transport](workstation-package-archive.md) and LCC-08k–l add the [signed catalog and download controls](workstation-package-catalog.md), using the same verified first-install and update transactions.

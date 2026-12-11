@@ -14,8 +14,8 @@ directory ending in slash, on a named host with default port 443, no
 userinfo/query/fragment or encoded paths. The endpoint must serve static
 files directly; redirects (including ordinary release/CDN redirects) are
 not supported by this increment. No endpoint or production key is
-committed or provisioned. The existing operator-configured store root is
-still required. Microsoft Store/MSIX-managed Windows, mobile, web and
+committed or provisioned. The managed app-local store is the default; an explicit operator-configured
+store takes precedence. Microsoft Store/MSIX-managed Windows, mobile, web and
 builds without the trust configuration do not enable this channel.
 
 Pack each separately approved directory with the LCC-08j pack command
@@ -55,7 +55,7 @@ not an automated upload or release action.
 
 ## User flow and network boundary
 
-Stop the workstation, initialize/verify the private store, then explicitly
+Stop the workstation, verify the private store (or confirm its absence), then explicitly
 select **Check signed online catalog**. The native HTTPS client rejects
 redirects, partial status, non-identity encoding and invalid signatures;
 it does not use a system proxy, cookies, session credentials or a user URL.

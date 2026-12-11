@@ -69,7 +69,7 @@ fn ordinary(metadata: &Metadata) -> bool {
     }
     true
 }
-fn directory(path: &Path) -> Result<(), String> {
+pub(super) fn directory(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|_| invalid())?;
     ensure(ordinary(&metadata) && metadata.is_dir())
 }
@@ -130,7 +130,7 @@ fn names(path: &Path) -> Result<BTreeSet<String>, String> {
     Ok(result)
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Generation { id: String, sequence: u64 }
 
@@ -205,6 +205,25 @@ fn index(manifest: &Manifest, runtime: &str, module_digest: &str) -> Result<(BTr
         get(name).is_some_and(|e| !e.executable && e.bytes > 0)))?;
     ensure(get(if runtime == "node" { "node.exe" } else { "node" }).is_none())?;
     Ok((files, dirs))
+}
+
+pub(super) fn path_present(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(invalid()),
+    }
+}
+
+pub(super) fn ensure_store_parent(path: &Path) -> Result<(), String> {
+    if !path_present(path)? {
+        match private_directory(path, false) {
+            Ok(()) => (),
+            Err(_) if path_present(path)? => (),
+            Err(error) => return Err(error),
+        }
+    }
+    directory(path)
 }
 
 fn private_directory(path: &Path, recursive: bool) -> Result<(), String> {
@@ -430,6 +449,79 @@ fn verify_state_generations(root: &Path, state: &State, key: &[u8;32], module_di
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Selection {
+    current: Option<Generation>,
+    previous: Option<Generation>,
+    high_water: u64,
+}
+impl Selection {
+    pub(super) fn current(&self) -> Option<u64> { self.current.as_ref().map(|g| g.sequence) }
+    pub(super) fn previous(&self) -> Option<u64> { self.previous.as_ref().map(|g| g.sequence) }
+    pub(super) fn high_water(&self) -> u64 { self.high_water }
+}
+fn selection(state: &State) -> Selection {
+    Selection { current: state.current.clone(), previous: state.previous.clone(), high_water: state.high_water }
+}
+/// Lightweight selection metadata, not a payload verification claim.
+pub(super) fn inspect_selection(root: &Path, key: &[u8;32], module: &[u8]) -> Result<Selection, String> {
+    let (target, module_digest) = binding(module)?;
+    let root = canonical_directory(root)?;
+    let _lease = StoreLease::acquire(&root)?;
+    Ok(selection(&read_state(&root, key, &module_digest, target)?))
+}
+
+pub(super) struct InstallOffer { id: String, pub(super) sequence: u64, pub(super) bytes: u64 }
+pub(super) fn review_candidate(source: &Path, key: &[u8;32], module: &[u8], archive: bool)
+    -> Result<InstallOffer, String> {
+    let (target, module_digest) = binding(module)?;
+    ensure(source.is_absolute())?;
+    let (signed, bytes) = if archive {
+        let (file, signed) = read_archive(source, key, &module_digest, target)?;
+        (signed, file.metadata().map_err(|_| invalid())?.len())
+    } else {
+        let source = canonical_directory(source)?;
+        let signed = read_signed_manifest(&source, key, &module_digest, target)?;
+        let bytes = signed.manifest.files.iter().map(|entry| entry.bytes).sum();
+        (signed, bytes)
+    };
+    Ok(InstallOffer { id: signed.id, sequence: signed.manifest.release_sequence, bytes })
+}
+
+fn empty_state(key: &[u8;32], module_digest: &str, target: &str) -> State {
+    State { format: STATE_FORMAT.into(), target: target.into(), module_sha256: module_digest.into(),
+        key_sha256: key_fingerprint(key), high_water: 0, current: None, previous: None }
+}
+
+/// Both directory and single-file first installs publish a whole verified
+/// store only on success. A preexisting damaged store is never reset.
+fn with_install_root(root: &Path, key: &[u8;32], module_digest: &str, target: &str,
+    expected_high_water: u64, expected_current: Option<u64>, action: impl FnOnce(&Path, &mut State) -> Result<PackageStatus, String>)
+    -> Result<PackageStatus, String> {
+    ensure(root.is_absolute())?;
+    let parent = canonical_directory(root.parent().ok_or_else(invalid)?)?;
+    let root = parent.join(root.file_name().ok_or_else(invalid)?);
+    if path_present(&root)? {
+        directory(&root)?;
+        let _lease = StoreLease::acquire(&root)?;
+        let mut state = read_state(&root, key, module_digest, target)?;
+        ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
+        verify_state_generations(&root, &state, key, module_digest, target)?;
+        return action(&root, &mut state);
+    }
+    ensure(expected_high_water == 0 && expected_current.is_none())?;
+    let _parent_lease = StoreLease::acquire(&parent)?;
+    ensure(!path_present(&root)?)?;
+    let stage = tempfile::Builder::new().prefix(".initial-").tempdir_in(&parent).map_err(|_| invalid())?;
+    private_directory(&stage.path().join("packages"), false)?;
+    let mut state = empty_state(key, module_digest, target);
+    write_new(&stage.path().join("state.json"), &serde_json::to_vec(&state).map_err(|_| invalid())?)?;
+    let result = action(stage.path(), &mut state)?;
+    ensure(!path_present(&root)?)?;
+    fs::rename(stage.path(), &root).map_err(|_| invalid())?;
+    Ok(result)
+}
+
 /// A new store must have a new directory. Never reset an existing or partial
 /// store (including one whose state file is missing) or lower its high-water.
 pub(super) fn initialize_store(root: &Path, key: &[u8;32], module: &[u8]) -> Result<PackageStatus, String> {
@@ -437,14 +529,16 @@ pub(super) fn initialize_store(root: &Path, key: &[u8;32], module: &[u8]) -> Res
     ensure(root.is_absolute())?;
     let parent = root.parent().ok_or_else(invalid)?;
     directory(parent)?;
-    private_directory(root, false)?;
-    let root = canonical_directory(root)?;
-    let _lease = StoreLease::acquire(&root)?;
-    private_directory(&root.join("packages"), false)?;
-    let state = State { format: STATE_FORMAT.into(), target: expected_target.into(),
-        module_sha256: module_digest, key_sha256: key_fingerprint(key), high_water: 0,
-        current: None, previous: None };
-    write_new(&root.join("state.json"), &serde_json::to_vec(&state).map_err(|_| invalid())?)?;
+    let parent = canonical_directory(parent)?;
+    let root = parent.join(root.file_name().ok_or_else(invalid)?);
+    let _parent_lease = StoreLease::acquire(&parent)?;
+    ensure(!path_present(&root)?)?;
+    let stage = tempfile::Builder::new().prefix(".initial-").tempdir_in(&parent).map_err(|_| invalid())?;
+    private_directory(&stage.path().join("packages"), false)?;
+    let state = empty_state(key, &module_digest, expected_target);
+    write_new(&stage.path().join("state.json"), &serde_json::to_vec(&state).map_err(|_| invalid())?)?;
+    ensure(!path_present(&root)?)?;
+    fs::rename(stage.path(), &root).map_err(|_| invalid())?;
     Ok(status(&state))
 }
 
@@ -482,17 +576,24 @@ fn publish_state(root: &Path, state: &State) -> Result<(), String> {
 /// No network, archive extraction, package hooks or subprocesses.
 pub(super) fn install_package(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
     expected_high_water: u64, expected_current: Option<u64>) -> Result<PackageStatus, String> {
+    install_package_confirmed(root, source, key, module, expected_high_water, expected_current, None)
+}
+
+pub(super) fn install_package_confirmed(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
+    expected_high_water: u64, expected_current: Option<u64>, offer: Option<&InstallOffer>) -> Result<PackageStatus, String> {
     let (expected_target, module_digest) = binding(module)?;
-    let root = canonical_directory(root)?;
+    ensure(root.is_absolute())?;
+    let parent = canonical_directory(root.parent().ok_or_else(invalid)?)?;
+    let root = parent.join(root.file_name().ok_or_else(invalid)?);
     let source = canonical_directory(source)?;
     ensure(!source.starts_with(&root) && !root.starts_with(&source))?;
-    let _lease = StoreLease::acquire(&root)?;
-    let mut state = read_state(&root, key, &module_digest, expected_target)?;
-    ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
-    verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
     let signed = read_signed_manifest(&source, key, &module_digest, expected_target)?;
-    commit_package(&root, &mut state, &signed, key, &module_digest, expected_target,
-        |stage| stage_package(&source, stage, &signed, key, &module_digest, expected_target))
+    if let Some(offer) = offer {
+        ensure(signed.id == offer.id && signed.manifest.release_sequence == offer.sequence)?;
+    }
+    with_install_root(&root, key, &module_digest, expected_target, expected_high_water, expected_current,
+        |root, state| commit_package(root, state, &signed, key, &module_digest, expected_target,
+            |stage| stage_package(&source, stage, &signed, key, &module_digest, expected_target)))
 }
 
 const ARCHIVE_MAGIC: &[u8;8] = b"OMIWS001";
@@ -579,6 +680,11 @@ pub(super) fn install_archive(root: &Path, source: &Path, key: &[u8;32], module:
     install_archive_checked(root, source, key, module, expected_high_water, expected_current, None)
 }
 
+pub(super) fn install_archive_confirmed(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
+    expected_high_water: u64, expected_current: Option<u64>, offer: &InstallOffer) -> Result<PackageStatus, String> {
+    install_archive_inner(root, source, key, module, expected_high_water, expected_current, None, Some(offer))
+}
+
 pub(super) struct ArchiveExpectation<'a> {
     pub(super) manifest_sha256: &'a str,
     pub(super) archive_sha256: &'a str,
@@ -590,27 +696,35 @@ pub(super) struct ArchiveExpectation<'a> {
 pub(super) fn install_archive_checked(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
     expected_high_water: u64, expected_current: Option<u64>, expected: Option<ArchiveExpectation<'_>>)
     -> Result<PackageStatus, String> {
+    install_archive_inner(root, source, key, module, expected_high_water, expected_current, expected, None)
+}
+
+fn install_archive_inner(root: &Path, source: &Path, key: &[u8;32], module: &[u8],
+    expected_high_water: u64, expected_current: Option<u64>, expected: Option<ArchiveExpectation<'_>>,
+    offer: Option<&InstallOffer>) -> Result<PackageStatus, String> {
     let (expected_target, module_digest) = binding(module)?;
-    let root = canonical_directory(root)?;
-    ensure(source.is_absolute())?;
+    ensure(root.is_absolute() && source.is_absolute())?;
+    let parent = canonical_directory(root.parent().ok_or_else(invalid)?)?;
+    let root = parent.join(root.file_name().ok_or_else(invalid)?);
     let meta = fs::symlink_metadata(source).map_err(|_| invalid())?;
     ensure(ordinary(&meta) && meta.is_file())?;
     let source = fs::canonicalize(source).map_err(|_| invalid())?;
     ensure(!source.starts_with(&root))?;
-    let _lease = StoreLease::acquire(&root)?;
-    let mut state = read_state(&root, key, &module_digest, expected_target)?;
-    ensure(state.high_water == expected_high_water && status(&state).current_sequence == expected_current)?;
-    verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
     let (input, signed) = read_archive(&source, key, &module_digest, expected_target)?;
+    if let Some(offer) = offer {
+        ensure(signed.id == offer.id && signed.manifest.release_sequence == offer.sequence &&
+            input.metadata().map_err(|_| invalid())?.len() == offer.bytes)?;
+    }
     if let Some(expected) = &expected {
         ensure(signed.id == expected.manifest_sha256 &&
             signed.manifest.source_sha == expected.source_sha &&
             signed.manifest.release_sequence == expected.release_sequence &&
             input.metadata().map_err(|_| invalid())?.len() == expected.bytes)?;
     }
-    commit_package(&root, &mut state, &signed, key, &module_digest, expected_target,
-        |stage| stage_archive(input, stage, &signed, key, &module_digest, expected_target,
-            expected.as_ref().map(|e| e.archive_sha256)))
+    with_install_root(&root, key, &module_digest, expected_target, expected_high_water, expected_current,
+        |root, state| commit_package(root, state, &signed, key, &module_digest, expected_target,
+            |stage| stage_archive(input, stage, &signed, key, &module_digest, expected_target,
+                expected.as_ref().map(|e| e.archive_sha256))))
 }
 
 fn commit_package(root: &Path, state: &mut State, signed: &SignedManifest, key: &[u8;32],
@@ -654,13 +768,19 @@ fn stage_package(source: &Path, stage: &Path, signed: &SignedManifest, key: &[u8
 /// by the user. Recheck both generations under the cooperative lease.
 pub(super) fn rollback_store(root: &Path, key: &[u8;32], module: &[u8],
     expected_current: u64, expected_previous: u64, expected_high_water: u64) -> Result<PackageStatus, String> {
+    let offer = inspect_selection(root, key, module)?;
+    ensure(offer.current() == Some(expected_current) && offer.previous() == Some(expected_previous) &&
+        offer.high_water() == expected_high_water)?;
+    rollback_selected(root, key, module, &offer)
+}
+
+pub(super) fn rollback_selected(root: &Path, key: &[u8;32], module: &[u8], offer: &Selection)
+    -> Result<PackageStatus, String> {
     let (expected_target, module_digest) = binding(module)?;
     let root = canonical_directory(root)?;
     let _lease = StoreLease::acquire(&root)?;
     let mut state = read_state(&root, key, &module_digest, expected_target)?;
-    ensure(state.current.as_ref().is_some_and(|g| g.sequence == expected_current) &&
-        state.previous.as_ref().is_some_and(|g| g.sequence == expected_previous) &&
-        state.high_water == expected_high_water)?;
+    ensure(selection(&state) == *offer && state.current.is_some() && state.previous.is_some())?;
     verify_state_generations(&root, &state, key, &module_digest, expected_target)?;
     state.current = state.previous.take();
     // high_water intentionally remains unchanged.
@@ -710,6 +830,53 @@ mod tests {
         assert!(portable_path("node_modules/@omi/sample/index.mjs"));
         assert!(decode_key(&"a".repeat(64)).is_ok());
         assert!(decode_key(&"A".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn first_install_is_atomic_and_offline_confirmation_binds_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, module, _) = fixture(dir.path(), false);
+        let source = dir.path().join("package");
+        let second = dir.path().join("package-2");
+        let root = dir.path().join("managed");
+        let offer = review_candidate(&source, &key, &module, false).unwrap();
+        assert!(install_package_confirmed(&root, &second, &key, &module, 0, None, Some(&offer)).is_err());
+        assert!(!root.exists());
+        let payload = source.join("payload/node_modules/@omi/sample/index.mjs");
+        let original = fs::read(&payload).unwrap();
+        fs::write(&payload, b"tampered").unwrap();
+        assert!(install_package_confirmed(&root, &source, &key, &module, 0, None, Some(&offer)).is_err());
+        assert!(!root.exists());
+        fs::write(&payload, original).unwrap();
+        assert_eq!(install_package_confirmed(&root, &source, &key, &module, 0, None, Some(&offer)).unwrap().current_sequence, Some(1));
+        let snapshot = inspect_selection(&root, &key, &module).unwrap();
+        assert_eq!(install_package(&root, &second, &key, &module, 1, Some(1)).unwrap().current_sequence, Some(2));
+        assert!(rollback_selected(&root, &key, &module, &snapshot).is_err());
+        let snapshot = inspect_selection(&root, &key, &module).unwrap();
+        let previous = root.join("packages").join(&snapshot.previous.as_ref().unwrap().id)
+            .join("payload/node_modules/@omi/sample/index.mjs");
+        let original = fs::read(&previous).unwrap();
+        fs::write(&previous, b"tampered prior").unwrap();
+        assert!(rollback_selected(&root, &key, &module, &snapshot).is_err());
+        fs::write(&previous, original).unwrap();
+        assert_eq!(rollback_selected(&root, &key, &module, &snapshot).unwrap().current_sequence, Some(1));
+        assert_eq!(inspect_store(&root, &key, &module).unwrap().high_water, 2);
+
+        let archive = dir.path().join("package-2.omi-workstation");
+        let third = dir.path().join("package-3.omi-workstation");
+        let archive_root = dir.path().join("archive-first");
+        let offer = review_candidate(&archive, &key, &module, true).unwrap();
+        assert!(install_archive_confirmed(&archive_root, &third, &key, &module, 0, None, &offer).is_err());
+        assert!(!archive_root.exists());
+        let mut bytes = fs::read(&archive).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        let bad = dir.path().join("bad.omi-workstation");
+        fs::write(&bad, bytes).unwrap();
+        assert!(install_archive_confirmed(&archive_root, &bad, &key, &module, 0, None, &offer).is_err());
+        assert!(!archive_root.exists());
+        assert_eq!(install_archive_confirmed(&archive_root, &archive, &key, &module, 0, None, &offer).unwrap().current_sequence, Some(2));
+        assert_eq!(open_active(&archive_root, &key, &module).unwrap().sequence, 2);
     }
 
     #[test]

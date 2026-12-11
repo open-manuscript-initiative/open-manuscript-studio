@@ -50,8 +50,8 @@ are separate future work.
 
 ## Native import and update
 
-The same compile-time trust key and explicit configured store root are
-required. Initialize/verify the store, stop the local processor and use
+The same compile-time trust key and managed or explicitly configured store
+are required. Verify the store (or confirm its absence), stop the local processor and use
 **Install or update from a package file**. The OS picker returns a file
 only to Rust; no paths or keys are accepted from the WebView. Confirm the
 operation. The native reader checks framing, the independent Ed25519

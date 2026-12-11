@@ -69,4 +69,4 @@ Next steps: independently reviewed complete bundles, actual distribution
 keys, safe in-app offline install/rollback UX, release approval and platform
 physical acceptance. Existing signed application release gates are unchanged.
 
-LCC-08i adds [native offline package management](native-workstation-package-management.md) to the processing dialog; it retains the explicit store root, compile-time trust key and independent launch verification.
+LCC-08i adds [native offline package management](native-workstation-package-management.md) to the processing dialog; it uses an app-local store scoped by embedded module digest by default, preserves explicit operator-store precedence, and retains the compile-time trust key and independent launch verification.
