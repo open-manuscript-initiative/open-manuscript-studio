@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
-import { freemem, availableParallelism } from 'node:os';
+import { availableParallelism } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { finished } from 'node:stream/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -47,7 +47,8 @@ function localResourcePolicy(): ResourcePolicy {
   return {
     ...workstationResourceProfile(process.env.OMI_WORKSTATION_RESOURCE_PROFILE,
       process.env.OMI_WORKSTATION_MIN_AVAILABLE_MIB),
-    availableBytes: () => Math.min(freemem(), process.availableMemory()),
+    // Use the runtime's OS-aware estimate, not the raw free-page count.
+    availableBytes: () => process.availableMemory(),
   };
 }
 
