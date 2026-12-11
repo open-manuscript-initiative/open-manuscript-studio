@@ -267,3 +267,47 @@ unrelated hosted-runner contention. Deterministic policy tests cover
 sustained and transient CPU pressure, memory rechecks and explicit local
 recovery. Artifact tests still require memory admission and distinguish
 resource rejection from source validation.
+
+
+## Opt-in local queue and user priorities (LCC-08v)
+
+The publication export panel and PDF processing dialog offer **Local
+processing queue**. Enable it explicitly in the current Studio tab.
+Disabled by default, it keeps the original immediate-or-busy behavior.
+The queue can pause new starts, resume, elevate an individual waiting
+operation, cancel one waiting request or cancel all waiting requests.
+High-priority waiting operations run first, FIFO within each priority.
+Pausing or changing priority does not interrupt an active operation.
+
+The queue accepts at most four waiting operations, at most 128 MiB of
+estimated request bytes in total and at most 90 seconds of waiting per
+operation (an existing caller deadline may expire earlier). Strings are
+budgeted conservatively; mutable buffer inputs are copied within the
+bound. Unbounded streaming or opaque inputs are not queued. The
+scheduler itself stores only fixed operation categories, local sequence
+numbers, priorities and byte counts, never request bodies, credentials
+or file names. Waiting callers retain their already prepared input in
+the tab's memory. Nothing is transmitted until admission.
+
+Each local transfer retains its slot through response stream completion,
+cancellation, or a 120-second response-delivery timeout starting at
+response headers. The underlying workstation still independently
+enforces one job at a time, memory admission, CPU pressure checks and
+operation deadlines. A transport release is not proof that external
+tools have stopped. Cancellation of a waiting operation prevents its
+transmission; cancelling waiting operations does not terminate an
+already running processor or its external tools.
+
+A changed processor selection or package generation cancels waiting
+requests and invalidates their captured leases. Requests are checked
+again immediately before transmission. No request is retried or
+transferred to the server automatically. Shared-server operations do
+not use this queue. A second tab, another client or a previously
+aborted transport may still occupy the workstation; a busy or
+resource-pressure rejection is not automatically queued/replayed.
+The queue is not persisted and is not shared across tabs or devices.
+No background polling, disk spooling or remote scheduler is added.
+
+Regression coverage includes queue limits, priority and pause ordering,
+cancellation, stale destination, immutable request capture, stream
+completion/abandonment and browser transport no-upload boundaries.
