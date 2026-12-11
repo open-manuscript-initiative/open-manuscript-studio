@@ -187,6 +187,40 @@ fn unix_group_resources(group: u32) -> io::Result<ProcessResources> {
         u128::from(timebase.denom) * 1_000_000)
 }
 
+// Darwin may return EPERM when signalling a group containing only exited
+// members. Do not equate that error with successful termination: confirm
+// group membership via the OS while the owned leader remains unreaped.
+#[cfg(target_os = "macos")]
+fn macos_group_quiescent(group: libc::pid_t) -> bool {
+    let mut pids = vec![0 as libc::pid_t; 16384];
+    let capacity = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // libproc returns zero both for an empty list and on error.
+    unsafe { *libc::__error() = 0; }
+    let count = unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), capacity) };
+    if count < 0 || count as usize >= pids.len() || (count == 0 && unsafe { *libc::__error() } != 0) {
+        return false;
+    }
+    for &pid in &pids[..count as usize] {
+        // Caller already confirmed the owned leader exited using waitid.
+        if pid == group { continue; }
+        if pid <= 0 { return false; }
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&info) as libc::c_int;
+        let result = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+        if result == size && info.pbi_pid == pid as u32 && info.pbi_pgid == group as u32 {
+            if info.pbi_status != libc::SZOMB as u32 { return false; }
+        } else {
+            // A vanished or reparented member is no longer in this group.
+            let actual = unsafe { libc::getpgid(pid) };
+            if actual == group || (actual < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 struct Config {
     node: PathBuf,
     home: PathBuf,
@@ -336,8 +370,15 @@ impl OwnedChild {
             let rc = unsafe { libc::kill(-pgid, libc::SIGKILL) };
             if rc != 0 {
                 let err = io::Error::last_os_error();
-                if err.raw_os_error() != Some(libc::ESRCH) { return Err(err); }
-                // No such group: still reap the owned leader.
+                if err.raw_os_error() != Some(libc::ESRCH) {
+                    #[cfg(target_os = "macos")]
+                    let confirmed_quiescent = err.raw_os_error() == Some(libc::EPERM) &&
+                        self.exited()? && macos_group_quiescent(pgid);
+                    #[cfg(not(target_os = "macos"))]
+                    let confirmed_quiescent = false;
+                    if !confirmed_quiescent { return Err(err); }
+                }
+                // No live group (or no such group): still reap the leader.
             }
             drop(self.parent_pipe.take());
         }
@@ -578,7 +619,8 @@ fn workstation_command(config: &Config, origin: &str, signed: bool) -> Command {
             "TEMP" | "TMP" | "TMPDIR" | "APPDATA" | "LOCALAPPDATA" | "LANG" | "LC_ALL" |
             "PATHEXT" | "HOMEDRIVE" | "HOMEPATH" | "FONTCONFIG_FILE" | "FONTCONFIG_PATH" |
             "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR" | "DISPLAY" | "WAYLAND_DISPLAY" |
-            "OMI_WORKSTATION_MIN_AVAILABLE_MIB" | "OMI_WORKSTATION_RESOURCE_PROFILE")
+            "OMI_WORKSTATION_MIN_AVAILABLE_MIB" | "OMI_WORKSTATION_RESOURCE_PROFILE" |
+            "OMI_WORKSTATION_CPU_BUSY_PERCENT")
             || ["VIVLIOSTYLE_", "PRINT_", "JATS_", "EPUBCHECK_", "PDF_"].iter().any(|prefix| key.starts_with(*prefix)) {
             command.env(name, value);
         }
