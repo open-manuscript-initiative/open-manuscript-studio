@@ -46,6 +46,8 @@ export interface WorkstationResourceReport {
   busy: boolean;
   cpuBusyPercent?: number;
   priority?: 'lowered' | 'unavailable';
+  queueWaiting?: number;
+  queueReserved?: boolean;
   lastAttempt: null | {
     kind: 'document' | 'dependency-check';
     elapsedMs: number;
@@ -75,6 +77,10 @@ export function parseWorkstationResources(value: unknown): WorkstationResourceRe
       (value.priority !== undefined && value.priority !== 'lowered' && value.priority !== 'unavailable')) {
     throw new Error('Invalid workstation scheduling report.');
   }
+  if ((value.queueWaiting !== undefined || value.queueReserved !== undefined) &&
+      (!boundedInteger(value.queueWaiting, 0, 8) || typeof value.queueReserved !== 'boolean')) {
+    throw new Error('Invalid workstation queue report.');
+  }
   let lastAttempt: WorkstationResourceReport['lastAttempt'] = null;
   if (value.lastAttempt !== null) {
     const attempt = value.lastAttempt;
@@ -89,5 +95,7 @@ export function parseWorkstationResources(value: unknown): WorkstationResourceRe
     availableMiB: value.availableMiB, logicalParallelism: value.logicalParallelism,
     nodeRssMiB: value.nodeRssMiB, busy: value.busy, lastAttempt,
     ...(value.cpuBusyPercent !== undefined ? { cpuBusyPercent: value.cpuBusyPercent } : {}),
-    ...(value.priority !== undefined ? { priority: value.priority } : {}) };
+    ...(value.priority !== undefined ? { priority: value.priority } : {}),
+    ...(value.queueWaiting !== undefined && typeof value.queueReserved === 'boolean'
+      ? { queueWaiting: value.queueWaiting as number, queueReserved: value.queueReserved } : {}) };
 }
