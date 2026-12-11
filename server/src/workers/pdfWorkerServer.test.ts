@@ -75,6 +75,29 @@ test('socket transport refuses malformed PDF requests and worker rejects wrong l
 });
 
 
+test('an admitted print preview keeps its socket through the configured pagination window', async t => {
+  let connection: import('node:net').Socket;
+  let timeoutDuringJob: number | undefined;
+  const server = createPdfWorkerServer(async () => {
+    timeoutDuringJob = connection.timeout;
+    return Buffer.from('%PDF-fixture');
+  });
+  const uploadTimeout = server.timeout;
+  server.on('connection', socket => { connection = socket; });
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/render`, {
+    method: 'POST', headers: { 'x-omi-pdf-user': 'test-owner' }, body: '<p>Issue</p>',
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), '%PDF-fixture');
+  const rendererMs = Number(process.env.VIVLIOSTYLE_TIMEOUT_SECONDS ?? 180) * 1000;
+  assert.ok(timeoutDuringJob && timeoutDuringJob > rendererMs);
+  assert.equal(server.timeout, uploadTimeout);
+});
+
 test('physical PDF slicing range envelope rejects invalid pages and non-PDF content', () => {
   const pdf = Buffer.from('%PDF-fixture');
   assert.deepEqual(decodeIssuePdfSlice(encodeIssuePdfSlice(pdf, 3, 7)), { firstPage: 3, lastPage: 7, pdf });

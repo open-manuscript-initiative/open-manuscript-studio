@@ -23,6 +23,13 @@ function pdfRendererTimeoutMs(): number {
   return seconds * 1000;
 }
 
+const RENDERER_PROBE_TIMEOUT_MS = 15_000;
+const RENDERER_SHUTDOWN_GRACE_MS = 15_000;
+
+export function pdfRenderWorkerTimeoutMs(): number {
+  return RENDERER_PROBE_TIMEOUT_MS + pdfRendererTimeoutMs() + RENDERER_SHUTDOWN_GRACE_MS + 5_000;
+}
+
 const MAX_PROCESS_OUTPUT_CHARS = 64 * 1024;
 // Browser-enforced defense in depth against unrecognized HTML/CSS resource syntax.
 const OFFLINE_PDF_CSP_META =
@@ -73,7 +80,7 @@ export async function renderVivliostylePdf(
   catch { throw new VivliostylePdfError('PDF_RENDERER_UNAVAILABLE', 'Isolated PDF worker is required but not configured.'); }
   if (workerSocket) {
     try {
-      const bytes = await dispatchPdfWorkerTask('render', Buffer.from(html, 'utf8'), ownerUserId, workerSocket, pdfRendererTimeoutMs() + 15_000);
+      const bytes = await dispatchPdfWorkerTask('render', Buffer.from(html, 'utf8'), ownerUserId, workerSocket, pdfRenderWorkerTimeoutMs());
       if (bytes.byteLength < 5 || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Invalid isolated PDF output.');
       return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), renderer: VIVLIOSTYLE_PDF_RENDERER, rendererVersion: VIVLIOSTYLE_PDF_RENDERER_VERSION };
     } catch (error) {
@@ -127,7 +134,7 @@ export async function renderVivliostylePdfLocally(html: string): Promise<Vivlios
 
     const result = await runCommand(
       args,
-      pdfRendererTimeoutMs() + 15_000,
+      pdfRendererTimeoutMs() + RENDERER_SHUTDOWN_GRACE_MS,
       directory,
     );
     if (result.exitCode !== 0) {
@@ -244,7 +251,7 @@ async function resolveRendererVersion(): Promise<typeof VIVLIOSTYLE_PDF_RENDERER
   rendererVersionPromise ??= (async () => {
     const result = await runCommand(
       ['--version'],
-      15_000,
+      RENDERER_PROBE_TIMEOUT_MS,
       process.cwd(),
     );
     if (result.exitCode !== 0) {
