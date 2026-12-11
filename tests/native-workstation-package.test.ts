@@ -151,6 +151,12 @@ test('resource report parser keeps only fixed numeric measurements and validates
     assert.throws(() => parseWorkstationResources({ ...snapshot, ...bad }), /Invalid workstation/);
   }
   assert.equal(parseWorkstationResources({ ...snapshot, lastAttempt: null }).lastAttempt, null);
+  const adaptive = { ...snapshot, cpuBusyPercent: 90, priority: 'lowered' };
+  assert.deepEqual(parseWorkstationResources(adaptive), adaptive);
+  for (const bad of [{ cpuBusyPercent: 49 }, { cpuBusyPercent: 101 }, { cpuBusyPercent: 90.5 },
+    { priority: 'high' }, { priority: null }]) {
+    assert.throws(() => parseWorkstationResources({ ...adaptive, ...bad }), /Invalid workstation scheduling/);
+  }
 });
 
 
