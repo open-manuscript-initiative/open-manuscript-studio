@@ -222,22 +222,25 @@ const queueText = {
   en: {
     title: 'Local processing queue', enabled: 'Allow local waiting queue', paused: 'Paused',
     pause: 'Pause new jobs', resume: 'Resume queue', cancelAll: 'Cancel waiting jobs',
+    admission: 'Waiting for workstation permit', cancelAdmission: 'Cancel permit wait', sharedWaiting: 'Workstation waiting requests', sharedReserved: 'Unused admission permit', yes: 'Yes', no: 'No',
     cancel: 'Cancel', high: 'High priority', normal: 'Normal priority', active: 'Active transfer',
-    waiting: 'Waiting', none: 'None', intro: 'This tab only. Up to four waiting jobs, 128 MiB total, and 90 seconds of waiting per job. Priority affects only waiting jobs. Other tabs and resource pressure may still reject a request.',
+    waiting: 'Waiting', none: 'None', intro: 'This tab only. Up to four waiting jobs, 128 MiB total, and 90 seconds of waiting per job. Priority affects only waiting jobs. Compatible processors coordinate tabs with a body-free FIFO reservation. Older processors retain tab-only scheduling. Resource pressure may still reject a request.',
     operations: { render: 'PDF rendering', press: 'Press PDF', proof: 'Press proof', inspect: 'Page inspection', slice: 'PDF extraction', import: 'PDF import', jats: 'JATS validation', epub: 'EPUB validation', other: 'Local operation' },
   },
   hu: {
     title: 'Helyi feldolgozási feladatsor', enabled: 'Helyi várakozási sor engedélyezése', paused: 'Szünetel',
     pause: 'Új feladatok szüneteltetése', resume: 'Feladatsor folytatása', cancelAll: 'Várakozók megszakítása',
+    admission: 'Várakozás a munkaállomás engedélyére', cancelAdmission: 'Engedélyre várakozás megszakítása', sharedWaiting: 'Várakozók a munkaállomáson', sharedReserved: 'Fel nem használt engedély', yes: 'Igen', no: 'Nem',
     cancel: 'Mégse', high: 'Magas prioritás', normal: 'Normál prioritás', active: 'Aktív adatátvitel',
-    waiting: 'Várakozik', none: 'Nincs', intro: 'Csak ezen a lapon. Legfeljebb négy várakozó feladat, összesen 128 MiB és feladatonként 90 másodperc várakozás. A prioritás csak a várakozókra vonatkozik. Más lapok vagy erőforráshiány miatt a kérés továbbra is elutasítható.',
+    waiting: 'Várakozik', none: 'Nincs', intro: 'Csak ezen a lapon. Legfeljebb négy várakozó feladat, összesen 128 MiB és feladatonként 90 másodperc várakozás. A prioritás csak a várakozókra vonatkozik. Kompatibilis feldolgozóknál a lapok közötti sorrendet adatmentes FIFO-foglalás biztosítja. Régebbi feldolgozóknál csak az adott lap ütemez. Erőforráshiány miatt a kérés továbbra is elutasítható.',
     operations: { render: 'PDF-előállítás', press: 'Nyomdai PDF', proof: 'Nyomdai próba', inspect: 'Oldalvizsgálat', slice: 'PDF-kivágás', import: 'PDF-import', jats: 'JATS-validálás', epub: 'EPUB-validálás', other: 'Helyi művelet' },
   },
   de: {
     title: 'Lokale Verarbeitungswarteschlange', enabled: 'Lokale Warteschlange zulassen', paused: 'Pausiert',
     pause: 'Neue Aufgaben pausieren', resume: 'Warteschlange fortsetzen', cancelAll: 'Wartende Aufgaben abbrechen',
+    admission: 'Warten auf Arbeitsplatzfreigabe', cancelAdmission: 'Freigabewartezeit abbrechen', sharedWaiting: 'Wartende Anfragen am Arbeitsplatz', sharedReserved: 'Ungenutzte Freigabe', yes: 'Ja', no: 'Nein',
     cancel: 'Abbrechen', high: 'Hohe Priorität', normal: 'Normale Priorität', active: 'Aktive Übertragung',
-    waiting: 'Wartend', none: 'Keine', intro: 'Nur dieser Tab. Höchstens vier wartende Aufgaben, insgesamt 128 MiB und 90 Sekunden Wartezeit je Aufgabe. Priorität gilt nur für wartende Aufgaben. Andere Tabs oder Ressourcenmangel können Anfragen weiterhin ablehnen.',
+    waiting: 'Wartend', none: 'Keine', intro: 'Nur dieser Tab. Höchstens vier wartende Aufgaben, insgesamt 128 MiB und 90 Sekunden Wartezeit je Aufgabe. Priorität gilt nur für wartende Aufgaben. Kompatible Prozessoren koordinieren Tabs über eine datenfreie FIFO-Reservierung. Ältere Prozessoren planen nur im Tab. Ressourcenmangel kann Anfragen weiterhin ablehnen.',
     operations: { render: 'PDF-Erstellung', press: 'Druck-PDF', proof: 'Druckproof', inspect: 'Seitenprüfung', slice: 'PDF-Extraktion', import: 'PDF-Import', jats: 'JATS-Validierung', epub: 'EPUB-Validierung', other: 'Lokaler Vorgang' },
   },
 };
@@ -253,7 +256,9 @@ export function LocalWorkstationQueueControls() {
     <p role="status">{copy.active}: {queue.active ? copy.operations[queue.active] : copy.none} · {copy.waiting}: {queue.waiting.length}</p>
     {queue.enabled && <>
       <button type="button" onClick={() => localWorkstationQueue.setPaused(!queue.paused)}>{queue.paused ? copy.resume : copy.pause}</button>
-      <button type="button" disabled={!queue.waiting.length} onClick={() => localWorkstationQueue.cancelWaiting()}>{copy.cancelAll}</button>
+      {queue.awaitingAdmission && <p role="status">{copy.admission}{' '}
+        <button type="button" onClick={() => localWorkstationQueue.cancelAdmission()}>{copy.cancelAdmission}</button></p>}
+      <button type="button" disabled={!queue.waiting.length && !queue.awaitingAdmission} onClick={() => localWorkstationQueue.cancelWaiting()}>{copy.cancelAll}</button>
       {queue.waiting.length > 0 && <ol>
         {[...queue.waiting].sort((a, b) => Number(b.priority === 'high') - Number(a.priority === 'high')).map(job => <li key={job.id}>
           {copy.operations[job.operation]} · {job.priority === 'high' ? copy.high : copy.normal}{' '}
@@ -286,6 +291,7 @@ function ProcessorChoice() {
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
   const resourceLabels = resourceText[language as keyof typeof resourceText] ?? resourceText.en;
+  const sharedQueueLabels = queueText[language as keyof typeof queueText] ?? queueText.en;
   const [resources, setResources] = useState<WorkstationResourceReport | null>(null);
   const [resourceError, setResourceError] = useState(false);
   const processResourceLabels = processResourceText[language as keyof typeof processResourceText] ?? processResourceText.en;
@@ -504,6 +510,10 @@ function ProcessorChoice() {
         {resources.priority !== undefined && <><dt>{resourceLabels.priority}</dt><dd>{resourceLabels[resources.priority]}</dd></>}
         <dt>{resourceLabels.rss}</dt><dd>{resources.nodeRssMiB.toLocaleString(locale)} MiB</dd>
         <dt>{resourceLabels.state}</dt><dd>{resources.busy ? resourceLabels.busy : resourceLabels.idle}</dd>
+        {resources.queueWaiting !== undefined && <>
+          <dt>{sharedQueueLabels.sharedWaiting}</dt><dd>{resources.queueWaiting}</dd>
+          <dt>{sharedQueueLabels.sharedReserved}</dt><dd>{resources.queueReserved ? sharedQueueLabels.yes : sharedQueueLabels.no}</dd>
+        </>}
       </dl>
       <p>{resourceLabels.settings}</p>
       <h3>{resourceLabels.last}</h3>
