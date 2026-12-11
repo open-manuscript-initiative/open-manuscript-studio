@@ -311,3 +311,49 @@ No background polling, disk spooling or remote scheduler is added.
 Regression coverage includes queue limits, priority and pause ordering,
 cancellation, stale destination, immutable request capture, stream
 completion/abandonment and browser transport no-upload boundaries.
+
+
+## Workstation-wide admission reservations (LCC-08w)
+
+A compatible paired processor advertises the optional queue protocol in
+the existing v1 handshake. When the user enables the local waiting queue,
+the tab's next transfer first sends an authenticated, body-free reservation
+request to the same loopback processor. No document, filename, operation
+path, or remote destination is included in this request. The processor
+coordinates paired clients across tabs and Studio instances sharing its
+origin and session. It retains at most eight waiting reservation requests,
+in FIFO order, for up to 90 seconds each. Per-tab high/normal priority
+remains local; it does not let a tab jump ahead of another client's
+already submitted reservation.
+
+A free slot grants a random, single-use permit for ten seconds. Only the
+paired caller bearing that permit may take the reserved slot. Direct
+legacy requests and dependency checks cannot bypass pending reservations.
+The publication POST retains the existing route, media type, size,
+memory/CPU and job deadline checks. The processor consumes the permit
+before starting the admitted operation; replayed and expired permits
+are rejected. An unused permit may be explicitly released and expires
+even if a tab or network connection disappears. Pending disconnected
+requests are removed. A failed operation is not replayed.
+
+The tab retains its existing four-item/128 MiB/90-second local wait
+bounds; waiting for the shared permit is a separate bounded phase.
+Existing caller deadlines can expire earlier. Cancel one/all waiting
+jobs, cancel a permit wait, disable the queue, or change the destination
+to abort the unadmitted request. Once the document has been submitted,
+queue cancellation does not kill a running tool. Pause applies to new
+tab dispatches, not a reservation already submitted to the workstation.
+The resource report optionally includes only aggregate waiting count
+and whether an unused permit exists, not tokens or identities.
+
+Older processors without the advertised extension use the existing
+per-tab scheduling. Shared-server operations do not use either local
+queue. No persistent spool, background polling, automatic fallback or
+new remote compute authority is introduced. This is not a distributed
+queue across separate workstations or unrelated Studio origins.
+
+The previous press-proof regression is fixed by cancelling rejected
+response bodies so that the local tab slot is released on error, not
+held until delivery timeout. CI includes the existing proof transport
+regressions, workstation reservation protocol tests and the browser
+negotiation test.
