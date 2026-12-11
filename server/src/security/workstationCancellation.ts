@@ -51,6 +51,11 @@ export function workstationCancellationCheckpoint(): void {
   attempt?.signal.throwIfAborted();
 }
 
+/** Uncertain tool termination makes deletion unsafe as well as readmission. */
+export function workstationCleanupUnverified(): boolean {
+  return context.getStore()?.cleanupUnverified ?? false;
+}
+
 /** Await actual cleanup; a failed removal is not a successful release. */
 export async function verifyWorkstationCleanup<T>(cleanup: () => Promise<T>): Promise<T> {
   try { return await cleanup(); }
