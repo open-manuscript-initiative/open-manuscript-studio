@@ -220,3 +220,22 @@ also latch the loopback worker's admission gate. That worker gate is
 in-memory, survives error translation within the current attempt, and
 has no HTTP reset. The isolated/shared API does not adopt the local
 worker latch. No new arbitrary-process killing interface is exposed.
+
+
+## LCC-08z — Per-attempt filesystem and environment separation
+
+The loopback worker scopes a private temporary workspace to each admitted
+document operation or dependency check, inside the cancellation/cleanup
+context. Publication stages use owned child directories. Cooperating
+subprocesses receive attempt-local temporary and XDG cache paths without
+changing process-wide cwd/environment or installed-tool discovery.
+Unverified termination or stage cleanup retains the remaining workspace
+for operator recovery rather than deleting files that may still be in use.
+No automatic sweep or arbitrary cleanup path IPC is introduced.
+
+This is not a process or OS filesystem sandbox. Existing native Job
+Object/process-group boundaries and detached Unix descendant limitations
+remain. On Unix temporary roots use the private mkdtemp directory mode;
+Windows relies on the operating system's temporary-directory ACL.
+Physical multi-platform tool compatibility and actual per-job kernel
+containment are separate acceptance work.
