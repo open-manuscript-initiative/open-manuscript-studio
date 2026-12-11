@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import stat
+import struct
 import tempfile
 import threading
 import time
@@ -311,7 +312,32 @@ def benchmark_operation(headers, path, body, media, accept, *, limit=MAX_JSON, t
     }
 
 
-def benchmark_long_issue(headers, runs=1, sampler_factory=None):
+BATCH_MEDIA = "application/vnd.omi.issue-pdf-slices"
+
+
+def decode_batch_fixture(payload, ranges, page_count, parent_sha256):
+    header = 48 + len(ranges) * 44
+    require(2 <= len(ranges) <= 8 and header <= len(payload) <= MAX_PDF + header,
+            "Invalid synthetic PDF batch length.")
+    require(payload[:8] == b"OMISLICE" and struct.unpack_from(">II", payload, 8) == (len(ranges), page_count)
+            and payload[16:48].hex() == parent_sha256, "Synthetic batch identity mismatch.")
+    offset = header
+    artifacts = []
+    for index, article in enumerate(ranges):
+        entry = 48 + index * 44
+        first, last, length = struct.unpack_from(">III", payload, entry)
+        require((first, last) == (article["firstPage"], article["lastPage"])
+                and 5 <= length <= len(payload) - offset, "Synthetic batch range or length mismatch.")
+        pdf = payload[offset:offset+length]
+        require(pdf.startswith(b"%PDF-") and hashlib.sha256(pdf).digest() == payload[entry+12:entry+44],
+                "Synthetic batch PDF digest mismatch.")
+        artifacts.append(pdf)
+        offset += length
+    require(offset == len(payload), "Unexpected synthetic batch trailing bytes.")
+    return artifacts
+
+
+def benchmark_long_issue(headers, runs=1, sampler_factory=None, verify_batch=False):
     require(type(runs) is int and 1 <= runs <= 3, "Benchmark run count must be 1–3.")
     html, ranges = long_issue_fixture()
     job = json.dumps({"html": html.decode("utf-8")}, ensure_ascii=False).encode("utf-8")
@@ -343,11 +369,36 @@ def benchmark_long_issue(headers, runs=1, sampler_factory=None):
             extracts.append({**article, "slice": extract, "inspect": inspect_slice})
         operations = [render, inspect] + [stage for article in extracts
                                          for stage in (article["slice"], article["inspect"])]
-        measurements.append({"run": index + 1, "render": render, "inspect": inspect,
-                             "articles": extracts,
-                             "totalRequestBodyBytes": sum(op["requestBodyBytes"] for op in operations),
-                             "totalResponseBodyBytes": sum(op["responseBodyBytes"] for op in operations),
-                             "totalOperationElapsedMs": sum(op["elapsedMs"] for op in operations)})
+        row = {"run": index + 1, "render": render, "inspect": inspect,
+               "articles": extracts,
+               "totalRequestBodyBytes": sum(op["requestBodyBytes"] for op in operations),
+               "totalResponseBodyBytes": sum(op["responseBodyBytes"] for op in operations),
+               "totalOperationElapsedMs": sum(op["elapsedMs"] for op in operations)}
+        if verify_batch:
+            parent = hashlib.sha256(pdf).hexdigest()
+            encoded = ",".join(f'{r["firstPage"]}-{r["lastPage"]}' for r in ranges)
+            path = f"/slice/pdf-batch?ranges={encoded}&pageCount={LONG_ISSUE_PAGES}&sha256={parent}"
+            _, payload, batch = measured(path, pdf, "application/pdf", BATCH_MEDIA,
+                                          limit=MAX_PDF+48+8*44, timeout=220)
+            artifacts = decode_batch_fixture(payload, ranges, LONG_ISSUE_PAGES, parent)
+            checked = []
+            for article, artifact in zip(ranges, artifacts):
+                _, evidence, check = measured("/inspect/pdf-pages", artifact,
+                                              "application/pdf", "application/json")
+                verify_long_issue_pages(evidence, article["firstPage"], article["lastPage"])
+                checked.append({**article, "pdfSha256": hashlib.sha256(artifact).hexdigest(),
+                                "inspect": check})
+            legacy_bytes = sum(item["slice"]["requestBodyBytes"] for item in extracts)
+            row["batchComparison"] = {
+                "extraction": batch, "articles": checked,
+                "legacySliceRequestBodyBytes": legacy_bytes,
+                "batchSliceRequestBodyBytes": batch["requestBodyBytes"],
+                "avoidedSliceRequestBodyBytes": legacy_bytes - batch["requestBodyBytes"],
+                "legacySliceElapsedMs": sum(item["slice"]["elapsedMs"] for item in extracts),
+                "batchSliceElapsedMs": batch["elapsedMs"],
+                "descriptiveOnly": True,
+            }
+        measurements.append(row)
     return {"format": LONG_ISSUE_FORMAT, "fixture": "synthetic-fixed-layout-v1",
             "htmlSha256": hashlib.sha256(html).hexdigest(), "jobSha256": hashlib.sha256(job).hexdigest(),
             "physicalPages": LONG_ISSUE_PAGES, "articleCount": len(ranges),
@@ -720,7 +771,8 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         if long_issue_runs:
             long_issue_receipt["longIssueBenchmark"] = benchmark_long_issue(
                 headers, long_issue_runs,
-                sampler_factory=lambda: sampling.LinuxWorkstationSampler(child.pid, benchmark_temp))
+                sampler_factory=lambda: sampling.LinuxWorkstationSampler(child.pid, benchmark_temp),
+                verify_batch=True)
         press_receipt = {"pressProductionTested": False, "pdfxConformanceTested": False,
                          "pressProofTested": False}
         if press_tools is not None:
