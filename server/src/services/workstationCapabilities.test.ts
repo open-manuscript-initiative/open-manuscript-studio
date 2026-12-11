@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { request } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WorkstationAdmissionQueue, WORKSTATION_QUEUE_MAX } from '../workers/workstationAdmissionQueue.js';
 import { collectWorkstationCapabilities, type WorkstationProbes } from './workstationCapabilities.js';
 import { createWorkstationProcessor, workstationMemoryReserve, workstationResourceProfile, workstationCpuBusy, workstationCpuThreshold } from '../workers/workstationPdf.js';
 
@@ -251,4 +253,112 @@ test('sustained CPU pressure blocks new jobs and recovers without automatic retr
   samples = [10];
   assert.equal((await send('/capabilities')).status, 200);
   assert.equal(calls, 2);
+});
+
+
+test('workstation admission FIFO bounds, cancellation, single-use grant and expiry', async () => {
+  let busy = true;
+  const queue = new WorkstationAdmissionQueue(() => busy, 1000, 30);
+  const grants: string[] = [];
+  const tokens: string[] = [];
+  const enqueue = (name: string) => queue.enqueue(token => { grants.push(name); tokens.push(token); }, () => {});
+  try {
+    const cancelFirst = enqueue('cancelled')!;
+    for (let i = 1; i < WORKSTATION_QUEUE_MAX; i++) assert.ok(enqueue(String(i)));
+    assert.equal(enqueue('overflow'), null);
+    cancelFirst();
+    assert.ok(enqueue('last'));
+    assert.equal(queue.waitingCount, WORKSTATION_QUEUE_MAX);
+    busy = false; queue.pump();
+    assert.deepEqual(grants, ['1']);
+    assert.match(tokens[0]!, /^[a-f0-9]{64}$/);
+    assert.equal(queue.consume('wrong'), false);
+    assert.equal(queue.blocksDirect, true);
+    busy = true;
+    assert.equal(queue.consume(tokens[0]!), true);
+    assert.equal(queue.consume(tokens[0]!), false);
+    busy = false; queue.pump();
+    assert.deepEqual(grants, ['1','2']);
+    assert.equal(queue.release(tokens[1]!), true);
+    assert.deepEqual(grants, ['1','2','3']);
+    await delay(45);
+    assert.ok(grants.includes('4'));
+    assert.equal(queue.matches(tokens[2]), false);
+  } finally { queue.close(); }
+  assert.equal(queue.waitingCount, 0);
+  assert.equal(queue.reserved, false);
+
+  const expired = new WorkstationAdmissionQueue(() => true, 10, 10);
+  let timedOut = false;
+  expired.enqueue(() => assert.fail('busy'), () => { timedOut = true; });
+  await delay(30);
+  assert.equal(timedOut, true);
+  assert.equal(expired.waitingCount, 0);
+  expired.close();
+});
+
+test('authenticated body-free permits serialize independent clients and cannot be replayed', async t => {
+  const origin = 'https://studio.example.test', code = 'a'.repeat(64);
+  const reserve = 256 * 1024 * 1024;
+  let entered!: () => void;
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const server = createWorkstationProcessor(origin, code, async () => {
+    entered(); await held; return collectWorkstationCapabilities(fixture);
+  }, {reserveBytes:reserve, availableBytes: () => reserve * 2});
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => { release(); server.closeAllConnections(); return new Promise<void>(resolve => { server.close(() => resolve()); }); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  function send(path: string, method = 'GET', token?: string, data?: Buffer, authorized = true) {
+    return new Promise<{status: number; body: string; support: string | undefined}>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port: address.port, path, method, headers: {
+        host: '127.0.0.1:43871', origin, authorization: 'Bearer ' + (authorized ? code : 'wrong'),
+        ...(token ? {'x-omi-workstation-permit':token} : {}),
+        ...(data ? {'content-type':'application/json','content-length':data.length} : {}),
+      } }, res => {
+        let body = ''; res.setEncoding('utf8'); res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({status:res.statusCode ?? 0,body,support:res.headers['x-omi-workstation-queue'] as string | undefined}));
+      });
+      req.on('error', reject); req.end(data);
+    });
+  }
+  async function waitCount(count: number) {
+    for (let i = 0; i < 100; i++) {
+      const info = JSON.parse((await send('/resources')).body);
+      if (info.queueWaiting === count) return;
+      await delay(10);
+    }
+    assert.fail('queue count not observed');
+  }
+  assert.equal((await send('/capability')).support, '1');
+  assert.equal((await send('/queue/reserve','POST',undefined,undefined,false)).status,401);
+  assert.equal((await send('/queue/reserve','POST',undefined,Buffer.from('x'))).status,400);
+  const active = send('/capabilities');
+  await running;
+  const first = send('/queue/reserve','POST');
+  await waitCount(1);
+  const second = send('/queue/reserve','POST');
+  await waitCount(2);
+  assert.equal((await send('/render/pdf','POST',undefined,Buffer.from('{}'))).status,429);
+  release();
+  assert.equal((await active).status,200);
+  const firstResponse = await first;
+  assert.equal(firstResponse.status,200);
+  const permit = JSON.parse(firstResponse.body).permit as string;
+  assert.match(permit,/^[a-f0-9]{64}$/);
+  assert.equal((await send('/render/pdf','POST','b'.repeat(64),Buffer.from('{}'))).status,409);
+  assert.equal((await send('/render/pdf','POST',undefined,Buffer.from('{}'))).status,429);
+  // Invalid synthetic JSON reaches the processor only with the valid permit.
+  const admitted = await send('/render/pdf','POST',permit,Buffer.from('not JSON'));
+  assert.equal(admitted.status,503);
+  assert.equal(JSON.parse(admitted.body).error.code,'WORKSTATION_PDF_FAILED');
+  const secondResponse = await second;
+  assert.equal(secondResponse.status,200);
+  const next = JSON.parse(secondResponse.body).permit as string;
+  assert.notEqual(next,permit);
+  assert.equal((await send('/render/pdf','POST',permit,Buffer.from('{}'))).status,409);
+  assert.equal((await send('/queue/release','POST',next)).status,204);
+  assert.equal(JSON.parse((await send('/resources')).body).queueReserved,false);
 });
