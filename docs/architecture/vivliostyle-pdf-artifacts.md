@@ -2,6 +2,39 @@
 
 Studio paginates the workspace print preview on the reader's device. The sandboxed viewer receives the self-contained print document through a private message port, lays out pages on demand, and completes pagination before printing. Saving from the system print dialog needs no PDF service.
 
+## LCC-01 — Local preview lifecycle
+
+The preview operates on the immutable self-contained HTML snapshot prepared when
+the dialog opens. Opening the preview starts on-demand pagination; preparing all
+pages starts a new isolated sandbox and a new private message channel. It does
+not reuse readiness events or page counts from the on-demand pass. During full
+pagination, printing and navigation are disabled until the new viewer reports
+completion and a positive physical-page count. The current/total page indicator
+then describes the locally paginated snapshot.
+
+The iframe load and private-channel handshake each have a 15-second deadline.
+The first-page rendering deadline is 90 seconds; full pagination has a separate
+180-second deadline. Errors, invalid state messages and timeouts close the port,
+discard the failed iframe and disable output. The operator can retry locally,
+cancel full pagination to return to the on-demand preview, or close the dialog.
+No path automatically invokes the remote PDF processor. An iframe reload is
+treated as a failed attempt instead of inheriting stale output readiness.
+
+The sandbox retains its opaque origin and network-denying resource policy.
+Only the dedicated message port carries the HTML and viewer state. The browser
+print path is not a PDF/X or byte-identical cross-platform output guarantee:
+font availability and browser/WebView print capabilities differ. The exact
+publication artifact and independent print validation remain separate LCC-02/03
+acceptance tasks.
+
+LCC-01 automated acceptance extends the real long-issue preview regression with
+the complete physical-page count, page navigation and exact opening DOI links.
+A controlled sandbox regression checks that cancelling and retrying an incomplete
+or failed full-pagination attempt cannot enable printing or send the manuscript
+to a remote renderer. Physical-device testing, image-rich/multilingual reference
+artifacts and repeatable cross-platform pagination evidence remain release
+acceptance tasks under #1391.
+
 For byte-exact publication builds, the operator chooses a paired local workstation or the configured Studio server. The downloaded workstation module supports PDF, press conversion, proofing, page inspection and slicing. The existing OJS/OMP integration transfers the resulting artifacts. See [Workstation PDF processing](../../local-typesetter/workstation.md).
 
 This is the second publication-output step built on the reproducible
