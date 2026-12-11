@@ -1,0 +1,74 @@
+# LCC-08 — Native desktop workstation adapter (first increment)
+
+The existing local workstation processing protocol remains unchanged. This
+increment integrates its startup and pairing into the installed Linux,
+Windows and macOS Studio app. Web builds retain manual pairing. Android and
+iOS explicitly report that native publishing tools are not bundled.
+Browser print preview remains local on supported WebViews.
+
+## Operator installation (opt-in)
+
+1. Install a trusted Node.js 24 runtime and verify the vendor distribution.
+   Pin the SHA-256 of the actual Node executable (not the archive).
+2. In a trusted local directory, install the exact versions of the tools
+   needed by your workflow; see the [workstation instructions](../../local-typesetter/workstation.md).
+   Download the **workstation.mjs** from the **same Studio build** into that
+   directory. The native bridge requires byte-for-byte equality with its
+   embedded application asset before it can launch it.
+3. Set these environment variables for the desktop Studio process, using
+   OS-appropriate absolute paths:
+   - `OMI_WORKSTATION_NODE`: absolute path to the real node executable
+     (`node.exe` on Windows).
+   - `OMI_WORKSTATION_NODE_SHA256`: exactly 64 lowercase hex characters.
+     On Windows, use Get-FileHash -Algorithm SHA256 and lowercase the digest;
+     on Linux use sha256sum; on macOS use shasum -a 256.
+   - `OMI_WORKSTATION_HOME`: absolute path to the trusted tool directory
+     containing workstation.mjs and its optional dependencies.
+4. Restart Studio with the operator environment. In PDF processing settings,
+   select **Start local workstation and pair**. The native app verifies the
+   pinned runtime and exact module, starts the process, and passes its
+   ephemeral readiness code to the same authenticated loopback pairing flow.
+   There is no shell command interface or automatic remote fallback. You
+   can stop the Studio-owned process from the dialog. Manual pairing remains
+   available for separately managed processors.
+
+Only an operator-controlled installation is trusted. Do not configure a
+directory writable by other users. The executable hash pin is not a vendor
+signature; obtain the expected digest through a trusted distribution process.
+The installation directory and runtime must not be modified during use.
+Optional tools, fonts, profiles, native libraries and npm transitive
+dependencies are not individually verified by this adapter.
+
+## Security and lifecycle
+
+- Native commands are granted only to the local main WebView and only on
+  Linux, Windows and macOS. No generic shell plugin, filesystem permissions,
+  URL selection or executable-path IPC is added.
+- The process uses fixed argument positions, approved native origins, no
+  inherited NODE_OPTIONS/NODE_PATH or unrelated app environment, a bounded
+  readiness line and startup deadline. No secret is passed as a process
+  argument, written to disk by the bridge or logged by it.
+- An already-running owned process can be paired again; a cancelled initial
+  start cleans up its own process only. An explicit stop and normal app exit
+  reap the owned Node child. A stopped processor causes local failures, not
+  remote retries. Forced termination of Studio, grandchildren and
+  OS-level process containment need further platform-specific work.
+- The existing authenticated loopback transport remains responsible for
+  actual operations, admission limits and receipt validation. Discovering
+  a configured runtime or pairing successfully does not assert availability,
+  performance or conformance of individual publishing operations.
+
+## Remaining LCC-08 release acceptance
+
+No Node, Chromium, qpdf, Poppler, Ghostscript, Java or ICC binaries are newly
+bundled by this increment. The existing pinned JS build and existing
+signed-app update/release path are retained, not a new signed sidecar
+distribution. A platform-specific dependency manifest/SBOM, license and
+redistribution review, exact artifact pins, signed tool updates, installed
+tool capability discovery and physical-device tests are separate required
+work before declaring LCC-08 complete. Platform sandboxing and Store
+distribution restrictions must be verified; do not claim Store compliance.
+
+The Tauri matrix tests the native adapter's real Node child, bounded readiness,
+exact byte checks and origin allowlist. It does not certify local rendering,
+PDF/X or scholarly publication format conformance.

@@ -85,6 +85,16 @@ export function configuredPressValidator(environment: NodeJS.ProcessEnv = proces
   return { required: policy === 'required', executable };
 }
 
+/** Operator-controlled executable, not an HTTP/document setting. Keep the
+ * isolated Linux worker's existing default; workstations may install the same
+ * helper in another directory (including an absolute Windows executable).
+ */
+export function configuredPressProofExecutable(environment: NodeJS.ProcessEnv = process.env): string {
+  const executable = environment.PRINT_PROOF_BIN ?? '/opt/omi-print/preflight/bin/omi-press-proof';
+  if (!isAbsolute(executable) || executable.includes('\0')) throw new Error('Press proof must be an absolute executable path.');
+  return executable;
+}
+
 /** Separate partial preflight: must never satisfy the full ISO validator policy. */
 export function configuredPartialPressPreflight(environment: NodeJS.ProcessEnv = process.env): string | undefined {
   const executable = environment.PRINT_PARTIAL_PREFLIGHT_BIN;
@@ -355,7 +365,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       sourceGamut = {status:'unavailable'};
       if (deadline - Date.now() > 25_000) {
         try {
-          const outcome = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
+          const outcome = await runPdfSubprocess(configuredPressProofExecutable(), [
             'input.pdf','gamut.json','--page','1','--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
             '--spot-count','0','--tac-limit','0','--source-gamut',
           ], {cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
@@ -370,7 +380,7 @@ export async function convertPressPdf(source: Buffer, settings: PrintSettings,
       sourceGamutMap={status:'unavailable'};
       if(deadline-Date.now()>25_000){
         try {
-          const outcome=await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof',[
+          const outcome=await runPdfSubprocess(configuredPressProofExecutable(),[
             'input.pdf','gamut-map.json','--page',String(sourceGamutPage),'--pdf-sha256',sourcePdfSha256,'--icc-sha256',iccSha256,
             '--spot-count','0','--tac-limit','0','--source-gamut-map',
           ],{cwd:directory,env:buildPdfWorkerEnvironment('poppler'),timeoutMs:15_000,maxOutputChars:8192});
@@ -684,7 +694,7 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
       const icc=await boundedFile(path,8*1024*1024);
       validatePressIcc(icc,m.iccSha256);
       await writeFile(join(directory,'output.icc'),icc,{mode:0o600,flag:'wx'});
-      const outcome=await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof',[
+      const outcome=await runPdfSubprocess(configuredPressProofExecutable(),[
         'input.pdf','gamut-map.json','--page',String(m.page),'--pdf-sha256',m.pdfSha256,'--icc-sha256',m.iccSha256,
         '--spot-count','0','--tac-limit','0','--source-gamut-map',
       ],{cwd:directory,env:{...buildPdfWorkerEnvironment('poppler'),TMPDIR:directory},timeoutMs:15_000,maxOutputChars:8192});
@@ -693,9 +703,9 @@ export async function executePressProof(input: Buffer): Promise<Buffer> {
       return Buffer.from(JSON.stringify(bundle));
     }
     if(monitor) await writeFile(join(directory,'monitor.icc'),monitor,{mode:0o600,flag:'wx'});
-    // Fixed root-installed executable and arguments. Only numeric values and
+    // Operator-configured absolute executable and fixed arguments. Only numeric values and
     // validated hex strings cross the command boundary.
-    const run = await runPdfSubprocess('/opt/omi-print/preflight/bin/omi-press-proof', [
+    const run = await runPdfSubprocess(configuredPressProofExecutable(), [
       'input.pdf', 'proof', '--page', String(m.page), '--pdf-sha256', m.pdfSha256,
       '--icc-sha256', m.iccSha256, '--spot-count', String(m.spotCount), '--tac-limit', String(m.threshold),
       ...(comparing ? ['--compare-overprint'] : []),

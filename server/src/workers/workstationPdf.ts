@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../services/vivliostylePdfRenderer.js';
 import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
+import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 
 const port = 43871;
 const host = '127.0.0.1';
@@ -15,6 +16,9 @@ const routes = new Map<string, readonly [number, string]>([
   ['/render/press-proof', [MAX_PRESS_PROOF_INPUT_BYTES, 'application/octet-stream']],
   ['/inspect/pdf-pages', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
   ['/slice/pdf', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
+  ['/import/pdf', [100 * 1024 * 1024, 'application/pdf']],
+  ['/validate/jats', [6 * 1024 * 1024, 'application/xml']],
+  ['/validate/epub', [32 * 1024 * 1024, 'application/epub+zip']],
 ] as const);
 
 async function processJob(path: string, query: URLSearchParams, input: Buffer) {
@@ -33,6 +37,20 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
       const { executePressProof } = await import('../services/pressPdf.js');
       return { type: 'application/octet-stream', body: await executePressProof(input) };
     }
+    case '/import/pdf': {
+      const fileName = query.get('fileName') ?? 'document.pdf';
+      if (fileName.length > 240) throw new Error('Invalid PDF import file name.');
+      const { executeWorkstationPdfImport } = await import('../import/pdf/workstationPdfImport.js');
+      return { type: 'application/json', body: await executeWorkstationPdfImport(input, fileName) };
+    }
+    case '/validate/jats': {
+      const { executeWorkstationJatsValidation } = await import('../services/workstationPublicationValidation.js');
+      return { type: 'application/json', body: await executeWorkstationJatsValidation(input) };
+    }
+    case '/validate/epub': {
+      const { executeWorkstationEpubCheck } = await import('../services/epubCheckExecutor.js');
+      return { type: 'application/json', body: await executeWorkstationEpubCheck(input) };
+    }
     case '/inspect/pdf-pages': return { type: 'application/json', body: await executeIssuePdfPageText(input) };
     case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSlice(
       encodeIssuePdfSlice(input, Number(query.get('firstPage')), Number(query.get('lastPage')))) };
@@ -42,7 +60,7 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
 
 // This is an opt-in, single-user workstation application. The systemd worker
 // remains a separate service with a Unix socket and never listens on TCP.
-export function createWorkstationProcessor(origin: string, secret: string) {
+export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities) {
   const credential = Buffer.from('Bearer ' + secret);
   let busy = false;
   const server = createServer(async (req, res) => {
@@ -65,6 +83,20 @@ export function createWorkstationProcessor(origin: string, secret: string) {
     }
     if (req.method === 'GET' && req.url === '/capability') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('omi-workstation-pdf/1'); return;
+    }
+    if (req.method === 'GET' && req.url === '/capabilities') {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) {
+        res.writeHead(400).end(); return;
+      }
+      if (busy) { res.writeHead(429).end(); return; }
+      busy = true;
+      try {
+        const report = await discover();
+        if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(report));
+      } catch {
+        if (!res.destroyed) res.writeHead(503).end();
+      } finally { busy = false; }
+      return;
     }
     const [path = '', search = ''] = (req.url ?? '').split('?');
     const query = new URLSearchParams(search);
@@ -94,7 +126,13 @@ export function createWorkstationProcessor(origin: string, secret: string) {
     } catch (error) {
       if (!res.destroyed) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
-          message: 'Local PDF processing failed. Check the workstation tools and settings.' },
+          message: path === '/validate/jats'
+            ? 'Local JATS validation unavailable. Install the pinned libxml2-wasm and @jats4r/dtds packages.'
+            : path === '/validate/epub'
+              ? 'Local EPUBCheck unavailable. Check Java, EPUBCheck 5.3.0 and EPUBCHECK_JAR.'
+              : path === '/import/pdf'
+            ? 'Local PDF import failed. Check qpdf, Poppler, PDF permissions and text availability. OCR is not supported.'
+            : 'Local PDF processing failed. Check the workstation tools and settings.' },
       }));
     } finally { busy = false; }
   });

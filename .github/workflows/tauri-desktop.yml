@@ -45,6 +45,9 @@ on:
       - 'src-tauri/src/atomic_new_copy*.rs'
       - 'src-tauri/src/native_existing_write*.rs'
       - 'src-tauri/src/native_manuscript_save.rs'
+      - 'src-tauri/src/native_workstation.rs'
+      - 'src/services/nativeWorkstation.ts'
+      - 'src/components/PublicationProcessorDialog.tsx'
       - 'tests/native-safe-save/**'
       - 'src-tauri/build.rs'
       - 'src-tauri/src/lib.rs'
@@ -249,6 +252,10 @@ jobs:
         # Each runner tests its own host architecture before bundling.
         run: |
           cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
+
+      - name: Test native workstation runtime pin, readiness and owned child lifecycle
+        run: |
+          cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib native_workstation::
 
       - name: Package macOS DMG with bounded contention retries
         if: startsWith(matrix.platform, 'macos')

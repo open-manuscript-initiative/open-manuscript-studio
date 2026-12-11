@@ -8,6 +8,8 @@ For automatic PDF downloads, OJS/OMP transfers with reviewed physical page range
 | --- | --- |
 | Render a PDF for download or transfer | Vivliostyle CLI 11.0.4 and Chromium |
 | Inspect and extract issue pages | qpdf and Poppler (pdftotext) |
+| Validate JATS 1.4 Article Authoring XML | libxml2-wasm 0.7.2 and @jats4r/dtds 0.0.10 |
+| Validate EPUB locally before export | Java and EPUBCheck 5.3.0 |
 | Produce PDF/X and press proofs | The Studio press toolchain, including Ghostscript 10, Python with pypdf 5 or newer, and the configured ICC output profile |
 
 Install the pinned CLI in a local directory, then run the downloaded module from that directory. With npm:
@@ -19,12 +21,149 @@ node workstation.mjs https://studio.openmanuscript.org
 
 Use the origin shown in the Studio dialog for your installation. Set `VIVLIOSTYLE_EXECUTABLE_BROWSER` to an installed supported Chromium executable if the CLI has no browser. The processor also accepts the existing Vivliostyle, ICC and press validation environment settings. See [press configuration](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/server/pdf-worker-environment.md).
 
+For optional local JATS validation install the exact versions next to the downloaded module:
+
+```sh
+npm install --prefix . --save-exact libxml2-wasm@0.7.2 @jats4r/dtds@0.0.10
+```
+
+For local EPUB preflight, install the complete EPUBCheck 5.3.0 distribution and
+a compatible Java runtime. Set `EPUBCHECK_JAR` to the absolute path of its JAR
+before starting the workstation. If Java is not on PATH, set
+`EPUBCHECK_JAVA_BIN` to its absolute executable path.
+
+See [LCC-05 local validation](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/architecture/local-publication-validation.md)
+for limits, exact artifact receipts and the distinction from receiving-server
+publication gates.
+
 Enter the session pairing code printed in the terminal. The processor binds to 127.0.0.1:43871, accepts only the configured Studio origin and processes one job at a time. If the browser requests local network access, allow it for your Studio origin. Closing the terminal ends the session. A connection or rendering failure never retries against the Studio server. The server is available as an explicit choice for installations that provide it.
 
+## LCC-02: one processing destination for a reviewed issue
+
+Studio captures the selected processing destination before generating the full
+issue/volume PDF. Physical-page inspection and every approved article/chapter
+slice use that same in-memory processing session. The source PDF is not
+rendered again for individual articles. If the user changes or re-pairs the
+processor, or changes the Studio API origin, the previous processing session
+cannot submit another request; prepare and review a new range plan. In
+particular, changing from the workstation to Studio server cannot upload the
+previous local issue PDF as a side effect of extracting its pages.
+
+The client checks the PDF media type, signature and 96 MiB size limit on
+rendered and extracted artifacts; page evidence is limited to 16 MiB and must
+contain a consistent physical page count (1–2000) and string entries. This
+is a transport sanity check, not independent PDF or PDF/X conformance.
+The existing worker verifies physical slice counts using qpdf. Build and
+derivation manifests retain artifact and parent PDF digests; processor
+credentials remain in memory and are not written into the manifests.
+
+Automated browser regressions use controlled processor responses to check
+the complete issue-to-slice transport, explicit selection changes, exact
+parent PDF bytes, malformed output and zero remote processing calls.
+Actual renderer/qpdf/Poppler and platform acceptance remain separate.
+
 The review and transfer steps still use Studio's existing publication workflow. Page ranges and PDF hashes refer to the finished PDF. Only final publication artifacts go through the existing transfer process. PDF/X validation status and optional press functionality depend on the workstation's tools, profile and validation settings.
+
+## LCC-03: local PDF/X and proof production
+
+The workstation performs the same press pipeline as the isolated server worker:
+Vivliostyle/Chromium, Python/pypdf preparation, Ghostscript PDF/X-4 or PDF/X-1a
+conversion, page-box normalization, structural inspection and configured
+independent validation. Choose the output condition and supply the matching
+local CMYK ICC file and SHA-256 pin. A successful structural inspection does
+not constitute independent ISO PDF/X validation or printer approval.
+
+Configure the workstation process environment (not document settings):
+
+| Variable | Purpose |
+| --- | --- |
+| `PRINT_PYTHON_BIN` | Python executable with pypdf available |
+| `PRINT_GHOSTSCRIPT_BIN` | Supported Ghostscript 10 executable |
+| `PRINT_ICC_FOGRA51` / `PRINT_ICC_FOGRA51_SHA256` | Absolute local ICC path and exact SHA-256; equivalent pairs exist for FOGRA52, FOGRA39 and PRINTER_CMYK |
+| `PRINT_PDFX_VALIDATION_POLICY` | `optional` or `required` |
+| `PRINT_PDFX_VALIDATOR_BIN` | Absolute path to a compatible independent validator adapter; required policy fails closed if missing |
+| `PRINT_PARTIAL_PREFLIGHT_BIN` | Optional separate partial preflight adapter |
+| `PRINT_PROOF_BIN` | Absolute path to the compatible installed proof helper; default retains the existing Linux installation path |
+| `PRINT_PROOF_ENABLED` | Explicit opt-in for automatic proofs |
+| `PRINT_OVERPRINT_COMPARISON_ENABLED` / `PRINT_MONITOR_PROOF_ENABLED` | Optional comparison and monitor proof |
+| `PRINT_SOURCE_GAMUT_ENABLED` / `PRINT_SOURCE_GAMUT_MAP_ENABLED` / `PRINT_SOURCE_GAMUT_NAVIGATION_ENABLED` | Optional advisory source gamut features |
+
+Install the tools and profiles before enabling the corresponding features.
+Changing an executable path does not install its dependencies or establish
+cross-platform support. The local process runs under the user's OS identity;
+do not run it as administrator/root. Local parsing is not equivalent to the
+production systemd network sandbox. Continue to use the existing bounded
+subprocess and input validation, and assess workstation OS containment.
+
+A verified press PDF and its optional retained source PDF are associated with
+their original processor in memory. All subsequent automatic CMYK separation,
+overprint, monitor ICC and source gamut operations use that same session.
+Changing or re-pairing the processor invalidates further proof requests for the
+previous preview; prepare a new preview to use another processor. An unbound
+PDF cannot start an automatic proof request. Local errors never cause silent
+remote retries. Manual proof imports remain available.
+
+The final ZIP is built locally from the exact verified preview PDF and the
+captured report, with no new renderer request. Existing verified artifacts may
+still be saved after a processor selection changes. The temporary source PDF
+and processing credentials are not included in the archive. Press responses
+are bounded during streaming before parsing.
+
+The new browser tests cover routing and transport for both PDF/X targets
+using synthetic reports. Real Ghostscript, ICC, proof helper, physical-device
+and independent-validator acceptance remains separate; no ISO certification
+is asserted by these tests.
 
 ## Magyarul
 
 A **Munkaterület → Nyomtatási előnézet** a böngészőben tördel. Az összes oldal előkészítése után a nyomtatási párbeszédablakban PDF-ként is menthető a lapszám.
 
 A közvetlen PDF-letöltéshez, az OJS/OMP-átadáshoz és a nyomdai csomaghoz töltsd le a **workstation.mjs** fájlt a **PDF-feldolgozás** ablakból. Az asztali gépen indítsd el Node.js 24-gyel, a fenti paranccsal és a saját Studio-példányod címével. A terminálban kapott munkamenetkódot másold be a Stúdióba. A lapszám oldalainak kivágásához a helyi gépen qpdf és Poppler szükséges. A nyomdai PDF/X-hez a helyi gép ICC-profilját és nyomdai eszközeit kell beállítani. A böngészős előnézethez ezek telepítése elhagyható.
+
+## LCC-08: explicit dependency inventory and installation recipe
+
+In the processing dialog, download the **Exact npm dependency recipe**
+(`package.json`) alongside `workstation.mjs` into a trusted new directory.
+The recipe pins the three direct npm dependencies required for the local
+renderer and JATS checks. It is not a distributable runtime or a complete
+SBOM. Generate and review the transitive lockfile and its licenses on the
+target platform before installing. An example operator-controlled sequence:
+
+```sh
+npm install --package-lock-only --ignore-scripts
+# Review the resolved lockfile, licenses, integrity entries and install scripts.
+# Only after approval:
+npm ci
+```
+
+Install any Chromium and native CLI dependencies required by the selected
+workflow separately. No dependency installation or tool updates are triggered
+by the Studio app. Keep the approved lockfile and executable digests with
+the local installation.
+
+After pairing (or entering a session code), choose **Check local
+dependencies**. The authenticated loopback agent checks qpdf and Poppler CLI
+presence, the exact Vivliostyle CLI version, exact JATS package versions and the
+configured EPUBCheck CLI version. The report uses fixed states only, and
+includes the Node major-version compatibility result. There are no manuscript
+bytes, provider credentials, local paths, raw process logs or remote requests
+in the report. An older processor may not implement this optional endpoint;
+ordinary pairing remains backward compatible. A busy agent rejects discovery
+rather than running it concurrently with a document job.
+
+The report is an advisory prerequisite check, not an actual render or
+publication validation. In particular it cannot establish Chromium launch,
+font fidelity, JATS DTD execution, exact ICC/profile integrity or PDF/X
+conformance. Press conversion and proofs are explicitly not checked yet.
+Failures do not switch the selected processor or authorize remote work.
+
+### Redistribution / signed updates (open)
+
+Do not redistribute the operator-installed runtime or npm/native dependency
+tree solely on the basis of these direct version pins. Review the exact
+transitive package lock, all license notices, Node/Chromium distribution
+terms, qpdf/Poppler, Ghostscript, Python libraries, EPUBCheck/Java and ICC
+profile redistribution conditions separately for each platform. Require a
+signed artifact manifest with hashes and approved license evidence, install
+and rollback verification, and the existing signed application release gate.
+This increment does not publish or sign an additional dependency binary.

@@ -4,6 +4,10 @@ import { createVolumeFromOmpHandoff, isSameOmpVolume, OMP_VOLUME_ORIGIN, type Om
 import { getDocumentStructureProfile } from '../src/model/documentProfile.ts';
 import { getPublicationMatter } from '../src/model/publicationMatter.ts';
 import { getParentSectionId } from '../src/model/sectionStructure.ts';
+import { migrateIdentityModel } from '../src/document/migrateIdentityModel.ts';
+import { migrateVersioningModel } from '../src/document/migrateVersioningModel.ts';
+import { extractManuscriptState } from '../src/model/versioning.ts';
+import { calculateManuscriptStateDigestValue } from '../src/model/stateDigest.ts';
 
 function fixture(): OmpVolumeHandoff {
   const source = (id: string, chapterExternalId: string | null) => ({ chapterExternalId,
@@ -213,4 +217,18 @@ test('the common OMP template renders current book identifiers and keeps series 
   const nextBook = await prepareTemplatedPublication(createVolumeFromOmpHandoff(next, 'hu'), saved);
   const imprint = getPublicationMatter(nextBook)!.pages.find(page => page.kind === 'imprint-page')!;
   assert.match(resolvePublicationMatterText(imprint.content, nextBook).content, /10.1234\/next/);
+});
+
+test('OMP volume remains identical to its committed snapshot after workspace normalization', () => {
+  const volume = createVolumeFromOmpHandoff(fixture(), 'hu');
+  const loaded = migrateVersioningModel(migrateIdentityModel(volume));
+  const head = volume.revisionHistory.revisions.find(revision => revision.id === volume.headRevisionId)!;
+  assert.equal(loaded.headRevisionId, volume.headRevisionId);
+  assert.equal(loaded.revisionHistory.revisions.length, 1);
+  assert.equal(calculateManuscriptStateDigestValue(extractManuscriptState(volume)),
+    calculateManuscriptStateDigestValue(head.snapshot.state));
+  assert.equal(calculateManuscriptStateDigestValue(extractManuscriptState(loaded)),
+    calculateManuscriptStateDigestValue(head.snapshot.state));
+  assert.deepEqual(loaded.contributions, volume.contributions);
+  assert.deepEqual(loaded.sections, volume.sections);
 });

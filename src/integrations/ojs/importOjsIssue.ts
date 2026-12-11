@@ -1,4 +1,5 @@
 import { createBlankManuscript } from '../../document/createBlankManuscript';
+import { migrateIdentityModel } from '../../document/migrateIdentityModel';
 import { ensureManuscriptRevisionStateDigests } from '../../model/revisionIntegrity';
 import { createOmiStudyImportBatch } from '../../model/studyImport';
 import { createInitialVersioningEnvelope, extractManuscriptState } from '../../model/versioning';
@@ -96,7 +97,7 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
         submission: article.submission, contributors: article.contributors, sourceDocument: article.sourceDocument,
       }, { includeSourceNotice: false });
       if (!manuscript) throw new Error(`Could not import OJS article ${article.submissionExternalId}.`);
-      const merged = batch.append(extractManuscriptState(manuscript), { importedAt });
+      const merged = batch.append(extractManuscriptState(manuscript), { importedAt, materializeMissingHeadings: true });
       origin.articles.push({ rootSectionId: merged.rootSectionId,
         submissionExternalId: article.submissionExternalId, publicationExternalId: article.publicationExternalId,
         sequence: article.sequence, sourceFileExternalId: article.sourceDocument.fileExternalId, sourceFingerprint: fingerprintOjsArticle(article),
@@ -115,9 +116,13 @@ export function createJournalIssueFromOjsHandoff(launch: OjsIssueHandoff, locale
       },
     },
   };
+  // A freshly assembled issue combines independently ordered contributions
+  // and section structures. Apply the same normalization as loadManuscript
+  // BEFORE committing the initial snapshot, not after its digest is sealed.
+  const normalized = migrateIdentityModel({ ...state, updatedAt: importedAt });
   return ensureManuscriptRevisionStateDigests({
-    ...state,
-    ...createInitialVersioningEnvelope(state, { summary: 'Imported planned OJS journal issue', timestamp: importedAt, completeness: 'complete' }),
+    ...normalized,
+    ...createInitialVersioningEnvelope(normalized, { summary: 'Imported planned OJS journal issue', timestamp: importedAt, completeness: 'complete' }),
   });
 }
 

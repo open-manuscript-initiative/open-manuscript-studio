@@ -10,13 +10,14 @@ export function localTypesetter(): Plugin {
   let assets: Map<string, Uint8Array>;
   function files() {
     if (assets) return assets;
-    assets = new Map(['index.html', 'LICENSE', 'viewer.js.txt', 'build.ts.txt', 'workstation.md', 'source.html'].map(name =>
+    assets = new Map(['index.html', 'LICENSE', 'viewer.js.txt', 'build.ts.txt', 'workstation.md', 'workstation.package.json', 'source.html'].map(name =>
       [name, readFileSync(local(name.endsWith('.txt') ? name.slice(0, -4) : name))]));
     const result = buildSync({ entryPoints: [local('viewer.js')], outfile: 'viewer.js', write: false,
       bundle: true, format: 'iife', minify: true, sourcemap: 'external', target: 'es2022' });
     for (const file of result.outputFiles) assets.set(file.path.split(/[\\/]/).pop()!, file.contents);
     const workstation = buildSync({ entryPoints: [local('../server/src/workers/workstationPdf.ts')],
-      outfile: 'workstation.mjs', platform: 'node', format: 'esm', target: 'node24', bundle: true, write: false });
+      outfile: 'workstation.mjs', platform: 'node', format: 'esm', target: 'node24', bundle: true, write: false,
+      external: ['libxml2-wasm', '@jats4r/dtds'] });
     assets.set('workstation.mjs', workstation.outputFiles[0].contents);
     return assets;
   }

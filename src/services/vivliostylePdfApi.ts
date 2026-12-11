@@ -1,4 +1,25 @@
-import { postPublicationJob } from './publicationProcessor';
+import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
+
+const MAX_PDF_BYTES = 96 * 1024 * 1024;
+const MAX_PAGE_EVIDENCE_BYTES = 16 * 1024 * 1024;
+
+async function checkPdf(blob: Blob): Promise<void> {
+  if (blob.size < 5 || blob.size > MAX_PDF_BYTES || await blob.slice(0, 5).text() !== '%PDF-') {
+    throw new Error('Invalid PDF bytes or size.');
+  }
+}
+
+async function readPdf(response: Response): Promise<Blob> {
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf' ||
+      Number(response.headers.get('content-length')) > MAX_PDF_BYTES) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error('The processor returned an invalid PDF response.');
+  }
+  const artifact = await response.blob();
+  await checkPdf(artifact);
+  return artifact;
+}
+
 
 export interface VivliostylePdfRenderResult {
   blob: Blob;
@@ -10,15 +31,20 @@ export async function renderPdfArtifact(
   html: string,
   fileName: string,
   signal?: AbortSignal,
+  session?: PublicationProcessorSession,
 ): Promise<VivliostylePdfRenderResult> {
-  const response = await postPublicationJob('/render/pdf', 'application/json', 'application/pdf', JSON.stringify({ html, fileName }), signal);
+  const processor = session ?? await capturePublicationProcessor(signal);
+  const response = await processor.post('/render/pdf', 'application/json', 'application/pdf', JSON.stringify({ html, fileName }), signal);
 
   if (!response.ok) {
     throw await pdfRenderError(response);
   }
 
+  const blob = await readPdf(response);
+  signal?.throwIfAborted();
+  processor.assertCurrent();
   return {
-    blob: await response.blob(),
+    blob,
     renderer: response.headers.get('x-omi-pdf-renderer') ?? 'vivliostyle-cli',
     rendererVersion:
       response.headers.get('x-omi-pdf-renderer-version') ?? 'unknown',
@@ -40,29 +66,37 @@ async function pdfRenderError(response: Response): Promise<Error> {
 
 /** Copy physical pages of an already rendered issue; never re-render the study. */
 export async function sliceRenderedIssuePdf(
-  pdf: Blob, firstPage: number, lastPage: number,
+  pdf: Blob, firstPage: number, lastPage: number, session?: PublicationProcessorSession,
 ): Promise<Blob> {
   if (!Number.isSafeInteger(firstPage) || !Number.isSafeInteger(lastPage) ||
-      firstPage < 1 || lastPage < firstPage || lastPage > 2000 ||
-      !pdf.size || pdf.size > 96 * 1024 * 1024) throw new Error('Invalid rendered issue or physical page range.');
+      firstPage < 1 || lastPage < firstPage || lastPage > 2000) throw new Error('Invalid rendered issue or physical page range.');
+  await checkPdf(pdf);
+  const processor = session ?? await capturePublicationProcessor();
   const query = new URLSearchParams({ firstPage: String(firstPage), lastPage: String(lastPage) });
-  const response = await postPublicationJob('/slice/pdf?' + query, 'application/pdf', 'application/pdf', pdf);
+  const response = await processor.post('/slice/pdf?' + query, 'application/pdf', 'application/pdf', pdf);
   if (!response.ok) throw await pdfRenderError(response);
-  const artifact = await response.blob();
-  if (artifact.type.split(';')[0] !== 'application/pdf' || await artifact.slice(0, 5).text() !== '%PDF-') {
-    throw new Error('The extraction service returned an invalid PDF.');
-  }
+  const artifact = await readPdf(response);
+  processor.assertCurrent();
   return artifact;
 }
 
 
 /** Physical pages of the exact PDF supplied by the caller, including empty pages. */
-export async function inspectRenderedIssuePages(pdf: Blob): Promise<string[]> {
-  if (!pdf.size || pdf.size > 96 * 1024 * 1024) throw new Error('Invalid rendered issue PDF.');
-  const response = await postPublicationJob('/inspect/pdf-pages', 'application/pdf', 'application/json', pdf);
+export async function inspectRenderedIssuePages(pdf: Blob, session?: PublicationProcessorSession): Promise<string[]> {
+  await checkPdf(pdf);
+  const processor = session ?? await capturePublicationProcessor();
+  const response = await processor.post('/inspect/pdf-pages', 'application/pdf', 'application/json', pdf);
   if (!response.ok) throw await pdfRenderError(response);
-  const result = await response.json() as { pageCount?: unknown; pages?: unknown };
-  if (!Array.isArray(result.pages) || !result.pages.length || result.pages.length > 2000 ||
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+      Number(response.headers.get('content-length')) > MAX_PAGE_EVIDENCE_BYTES) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error('Invalid PDF page evidence response.');
+  }
+  const evidence = await response.blob();
+  if (evidence.size > MAX_PAGE_EVIDENCE_BYTES) throw new Error('PDF page evidence exceeds limit.');
+  const result = JSON.parse(await evidence.text()) as { pageCount?: unknown; pages?: unknown } | null;
+  processor.assertCurrent();
+  if (!result || !Array.isArray(result.pages) || !result.pages.length || result.pages.length > 2000 ||
       result.pageCount !== result.pages.length || !result.pages.every(page => typeof page === 'string')) throw new Error('Invalid PDF page evidence.');
   return result.pages as string[];
 }

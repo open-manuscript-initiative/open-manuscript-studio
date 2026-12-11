@@ -40,6 +40,7 @@ for (const width of [1440, 393]) {
       const bytes = format === 'docx' ? buildDocxExport(manuscript).bytes
         : format === 'odt' ? buildOdtExport(manuscript).bytes
           : new TextEncoder().encode('%PDF-1.7\nSynthetic UI fixture');
+      if (format === 'pdf') await page.getByLabel('PDF import processing location').selectOption('server');
       const input = page.locator(`input[type="file"][accept^=".${format}"]`);
       const file = { name: `candidate.${format}`, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) };
       await input.setInputFiles(file);
@@ -92,6 +93,7 @@ for (const width of [1440, 393]) {
         manuscript.sections = [{ id: 'body-section', title: '', blocks: [{ id: 'body', type: 'paragraph', content: 'Opening body paragraph.' }] }];
         const bytes = format === 'docx' ? buildDocxExport(manuscript).bytes
           : format === 'odt' ? buildOdtExport(manuscript).bytes : new TextEncoder().encode('%PDF-1.7\nFixture');
+        if (format === 'pdf') await page.getByLabel('PDF import processing location').selectOption('server');
         await page.locator(`input[type="file"][accept^=".${format}"]`).setInputFiles({
           name: `candidate.${format}`, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes),
         });

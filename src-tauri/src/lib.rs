@@ -7,6 +7,9 @@ mod atomic_new_copy;
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod native_manuscript_save;
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod native_workstation;
+
 #[cfg(target_os = "android")]
 mod opened_documents;
 
@@ -56,12 +59,19 @@ pub fn run() {
         updater::install_update,
         atomic_new_copy::save_atomic_new_copy,
         native_manuscript_save::save_manuscript_atomically,
+        native_workstation::native_workstation_capability,
+        native_workstation::start_native_workstation,
+        native_workstation::stop_native_workstation,
     ]);
 
     builder
         .build(tauri::generate_context!())
         .expect("error while building Open Manuscript Studio")
         .run(|_app, _event| {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            if matches!(&_event, tauri::RunEvent::Exit) {
+                native_workstation::shutdown();
+            }
             #[cfg(target_os = "android")]
             if let tauri::RunEvent::Opened { urls } = _event {
                 opened_documents::enqueue(_app, urls);

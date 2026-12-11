@@ -2,14 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 
-import {
-  ParseOption,
-  XmlBufferInputProvider,
-  XmlDocument,
-  XmlParseError,
-  xmlRegisterInputProvider,
-  type ErrorDetail,
-} from 'libxml2-wasm';
+import type { ErrorDetail, XmlDocument as LibxmlDocument } from 'libxml2-wasm';
 
 export const JATS_VALIDATION_VERSION = '1.4' as const;
 export const JATS_VALIDATION_TAG_SET = 'articleauthoring' as const;
@@ -73,8 +66,11 @@ export async function validateJats14ArticleAuthoring(
   if (unsafe) return invalid('unsafe-xml', unsafe);
 
   await ensurePinnedSchemaProvider();
+  // Load the installed WASM package lazily. PDF-only workstations do not
+  // need the optional validator runtime to start.
+  const { ParseOption, XmlDocument, XmlParseError } = await import('libxml2-wasm');
 
-  let document: XmlDocument | undefined;
+  let document: LibxmlDocument | undefined;
   try {
     document = XmlDocument.fromString(usePinnedDoctype(xml), {
       url: 'article.xml',
@@ -220,6 +216,7 @@ async function ensurePinnedSchemaProvider(): Promise<void> {
 }
 
 async function registerPinnedSchemaProvider(): Promise<void> {
+  const { XmlBufferInputProvider, xmlRegisterInputProvider } = await import('libxml2-wasm');
   const files = await loadCompleteSchemaSet();
   const resources: Record<string, Uint8Array> = {};
   const encoder = new TextEncoder();

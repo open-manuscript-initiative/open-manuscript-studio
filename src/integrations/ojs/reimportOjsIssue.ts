@@ -131,7 +131,7 @@ export function appendNewOjsStudies(document: OmiManuscript, launch: OjsIssueHan
         sourceDocument: article.sourceDocument }, { includeSourceNotice: false });
       if (!source) throw new Error('Could not import new OJS article.');
       const start = sectionCount;
-      const merged = batch.append(extractManuscriptState(source), { importedAt: timestamp });
+      const merged = batch.append(extractManuscriptState(source), { importedAt: timestamp, materializeMissingHeadings: true });
       sectionCount += merged.importedSections.length;
       const entry = validated.sections.find(item => item.externalId === section.externalId)!.articles.find(item => item.submissionExternalId === article.submissionExternalId)!;
       target.articles.push({ ...entry, rootSectionId: merged.rootSectionId });

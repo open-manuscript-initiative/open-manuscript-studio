@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-native-workstation",
+  "description": "Only the local main WebView may inspect, start or stop the operator-configured workstation process. No generic shell or remote IPC.",
+  "local": true,
+  "webviews": [
+    "main"
+  ],
+  "platforms": [
+    "linux",
+    "windows",
+    "macOS"
+  ],
+  "permissions": [
+    "allow-native-workstation-capability",
+    "allow-start-native-workstation",
+    "allow-stop-native-workstation"
+  ]
+}
