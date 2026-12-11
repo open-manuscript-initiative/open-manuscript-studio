@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { executeWorkstationJatsValidation } from '../server/src/services/workstationPublicationValidation.ts';
 
 import { createOjsIssueHandoffFixture } from './fixtures/ojsIssueHandoff.ts';
 import { createJournalIssueFromOjsHandoff } from '../src/integrations/ojs/importOjsIssue.ts';
@@ -281,4 +283,20 @@ test('OJS illustration transfer isolates identically named figure files and revi
   const unchanged = await prepare(1);
   assert.deepEqual(unchanged.image, b.image);
   assert.ok(unchanged.xml.includes(b.image.sha256));
+});
+
+test('local JATS validator uses the actual pinned DTD and binds exact XML bytes', async () => {
+  const { xml } = renderJatsArticle(createVersionedTestManuscript());
+  const source = Buffer.from(xml, 'utf8');
+  const valid = JSON.parse((await executeWorkstationJatsValidation(source)).toString('utf8'));
+  assert.equal(valid.valid, true);
+  assert.equal(valid.engine, 'libxml2-wasm@0.7.2');
+  assert.equal(valid.schemaPackage, '@jats4r/dtds@0.0.10');
+  assert.equal(valid.xmlSha256, createHash('sha256').update(source).digest('hex'));
+  const invalidXml = Buffer.from('<!DOCTYPE article [<!ENTITY x SYSTEM "file:///etc/passwd">]><article>&x;</article>');
+  const invalid = JSON.parse((await executeWorkstationJatsValidation(invalidXml)).toString('utf8'));
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.diagnostics[0]?.code, 'unsafe-xml');
+  assert.equal(invalid.xmlSha256, createHash('sha256').update(invalidXml).digest('hex'));
+  await assert.rejects(executeWorkstationJatsValidation(Buffer.from([0xff])));
 });
