@@ -19,6 +19,10 @@ spec = importlib.util.spec_from_file_location("publication_candidate", MODULE)
 publication = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publication)
 runtime = publication.runtime
+COMPARE_SPEC = importlib.util.spec_from_file_location(
+    "benchmark_comparison", MODULE.with_name("compare-workstation-benchmarks.py"))
+comparison = importlib.util.module_from_spec(COMPARE_SPEC)
+COMPARE_SPEC.loader.exec_module(comparison)
 SHA = "a" * 40
 
 
@@ -365,6 +369,77 @@ class PublicationCandidateTest(unittest.TestCase):
                                                                "application/pdf", sampler_factory=factory)
         self.assertEqual(events, ["start", "request", "stop"])
         self.assertEqual(result["samples"]["processSamples"], 2)
+
+
+    @staticmethod
+    def comparison_receipt(sampled=False):
+        def op(elapsed, incoming, outgoing):
+            result = {"elapsedMs": elapsed, "requestBodyBytes": incoming,
+                      "responseBodyBytes": outgoing, "workerElapsedMs": elapsed,
+                      "workerNodeCpuMs": 5, "workerNodeRssMiBAtEnd": 99,
+                      "availableMiBBefore": 4096, "availableMiBAfter": 4095,
+                      "responseSha256": "b" * 64}
+            if sampled:
+                result["samples"] = {"protocol": "omi-linux-workstation-samples/1",
+                    "processSamples": 2, "workspaceScans": 2,
+                    "partialOrUnavailableProcessScans": 0, "partialOrUnavailableWorkspaceScans": 0,
+                    "sampledPeakSummedRssBytes": 1024, "sampledPeakWorkspaceAllocatedBytes": 512,
+                    "sampleLimitReached": False, "samplingIntervalMs": 50}
+            return result
+        articles = [{"article": i, "firstPage": first, "lastPage": last,
+                     "slice": op(20, 200, 30), "inspect": op(10, 30, 40)}
+                    for i, (first, last) in enumerate(comparison.RANGES, 1)]
+        return {"format": "omi-workstation-publication-smoke/1", "target": "linux-x64",
+                "sourceSha": SHA, "candidateManifestSha256": "a" * 64,
+                "dependencyManifestSha256": "c" * 64, "pdfRendering": "passed",
+                "nodeVersion": "24.24.0", "chromium": {"version": "151.0.0.0",
+                    "playwrightVersion": "1.62.1", "executableSha256": "e" * 64},
+                "longIssueBenchmark": {"format": publication.LONG_ISSUE_FORMAT,
+                    "fixture": "synthetic-fixed-layout-v1", "physicalPages": 74,
+                    "articleCount": 8, "syntheticNoteMarkers": 152, "cpuAdmissionDisabled": True,
+                    "htmlSha256": "d" * 64, "jobSha256": "f" * 64,
+                    "logicalParallelism": 4, "memoryReserveMiB": 256,
+                    "sampledProcessTreeAndWorkspace": sampled,
+                    "measurements": [{"run": 1, "render": op(700, 100, 200),
+                        "inspect": op(60, 200, 50), "articles": articles,
+                        "totalOperationElapsedMs": 1000, "totalRequestBodyBytes": 2140,
+                        "totalResponseBodyBytes": 810}]}}
+
+    def test_compare_receipt_reconciles_totals_and_discloses_sampling_difference(self):
+        old = self.comparison_receipt()
+        new = self.comparison_receipt(sampled=True)
+        summary = comparison.summarize(old)
+        self.assertEqual(summary["medians"]["renderSharePercent"], 70)
+        self.assertEqual(summary["medians"]["inspectionElapsedMs"], 140)
+        self.assertEqual(summary["medians"]["avoidableSliceInputBytesIfOneUpload"], 1400)
+        result = comparison.compare(old, new)
+        self.assertTrue(result["descriptiveOnly"])
+        self.assertFalse(result["speedupEstablished"])
+        self.assertIn("sampledProcessTreeAndWorkspace", result["comparisonLimitations"])
+        self.assertNotIn("sampledPeakSummedRssBytes", result["medianDeltas"])
+        self.assertEqual(result["candidate"]["medians"]["sampledPeakSummedRssBytes"], 1024)
+
+    def test_compare_rejects_bad_totals_ranges_and_fixture(self):
+        old = self.comparison_receipt()
+        invalid = self.comparison_receipt()
+        invalid["longIssueBenchmark"]["measurements"][0]["totalRequestBodyBytes"] += 1
+        with self.assertRaisesRegex(ValueError, "totals"):
+            comparison.compare(old, invalid)
+        invalid = self.comparison_receipt()
+        invalid["longIssueBenchmark"]["measurements"][0]["articles"][0]["lastPage"] = 11
+        with self.assertRaisesRegex(ValueError, "ranges"):
+            comparison.compare(old, invalid)
+        invalid = self.comparison_receipt()
+        invalid["longIssueBenchmark"]["jobSha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "inputs differ"):
+            comparison.compare(old, invalid)
+        invalid = self.comparison_receipt(sampled=True)
+        samples = invalid["longIssueBenchmark"]["measurements"][0]["render"]["samples"]
+        samples["sampledPeakSummedRssBytes"] = None
+        samples["partialOrUnavailableProcessScans"] = 1
+        summary = comparison.summarize(invalid)
+        self.assertIsNone(summary["medians"]["sampledPeakSummedRssBytes"])
+        self.assertEqual(summary["medians"]["operationsWithPartialSamples"], 1)
 
 
 if __name__ == "__main__":
