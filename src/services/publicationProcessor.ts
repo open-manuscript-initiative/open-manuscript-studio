@@ -4,6 +4,22 @@ import { readValidationResponse } from './validationResponse';
 import { parseWorkstationCapabilities, type WorkstationCapabilities } from './workstationCapabilities';
 
 const endpoint = 'http://127.0.0.1:43871';
+
+export class WorkstationLowMemoryError extends Error {
+  constructor() {
+    super('Not enough available memory for local processing. Close other applications or retry with a smaller document. No server fallback.');
+    this.name = 'WorkstationLowMemoryError';
+  }
+}
+
+// Only interpret the fixed status on a response from the paired local
+// workstation. Do not parse arbitrary diagnostics or change destinations.
+function requireLocalResources(response: Response) {
+  if (response.status === 503 && response.headers.get('X-OMI-Workstation-Status') === 'low-memory') {
+    void response.body?.cancel().catch(() => {});
+    throw new WorkstationLowMemoryError();
+  }
+}
 const remoteKey = 'omi.publication.processor.server';
 type Processor = { kind: 'workstation'; code: string } | { kind: 'server' };
 let workstation: Processor | undefined;
@@ -69,6 +85,8 @@ export async function inspectWorkstationCapabilities(code: string, signal: Abort
     headers: { Authorization: 'Bearer ' + credential, Accept: 'application/json' },
     credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
   });
+  signal.throwIfAborted();
+  requireLocalResources(response);
   const result = parseWorkstationCapabilities(await readValidationResponse(response, 4096, signal));
   if (!code && epoch !== selectionEpoch) throw new Error('Workstation selection changed.');
   return result;
@@ -150,6 +168,7 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
         void response.body?.cancel().catch(() => {});
         throw error;
       }
+      if (processor.kind === 'workstation') requireLocalResources(response);
       return response;
     },
   });
