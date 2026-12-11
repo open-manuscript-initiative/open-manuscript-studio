@@ -28,7 +28,6 @@ export async function runBoundedLocalWorker<Request, Result>(
   catch { return { status: 'failed', reason: 'startup' }; }
   return new Promise((resolve, reject) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     function cleanup(): boolean {
       if (settled) return false;
       settled = true;
@@ -46,6 +45,7 @@ export async function runBoundedLocalWorker<Request, Result>(
     function abort() {
       if (cleanup()) reject(signal?.reason ?? new DOMException('Local work canceled.', 'AbortError'));
     }
+    const timer = setTimeout(() => finish({ status: 'failed', reason: 'timeout' }), timeoutMs);
     port.onmessage = ({ data }) => {
       if (settled) return;
       if (signal?.aborted) { abort(); return; }
@@ -59,7 +59,6 @@ export async function runBoundedLocalWorker<Request, Result>(
       finish({ status: 'failed', reason: 'runtime' });
     };
     port.onmessageerror = () => finish({ status: 'failed', reason: 'invalid-response' });
-    timer = setTimeout(() => finish({ status: 'failed', reason: 'timeout' }), timeoutMs);
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) { abort(); return; }
     try { port.postMessage(request); }

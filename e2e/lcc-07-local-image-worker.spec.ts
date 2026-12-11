@@ -20,8 +20,12 @@ test('LCC-07: raster previews use a real dedicated worker without main-thread bi
     const context = canvas.getContext('2d')!;
     context.fillStyle = '#224488'; context.fillRect(0,0,2400,1600);
     context.fillStyle = '#cc8844'; context.fillRect(200,100,500,700);
-    const png = await new Promise<Blob>((resolve,reject) => canvas.toBlob(blob =>
-      blob ? resolve(blob) : reject(new Error('PNG fixture failed')), 'image/png'));
+    const png = await new Promise<Blob>((resolve,reject) => {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error('PNG fixture failed'));
+      }, 'image/png');
+    });
     const bytes = new Uint8Array(await png.arrayBuffer());
     canvas.width = 0; canvas.height = 0;
     const digest = await sha256Hex(bytes);

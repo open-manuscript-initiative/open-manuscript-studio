@@ -20,8 +20,12 @@ test('LCC-06: local raster previews serialize decoding, cancel queued work and p
     context.fillRect(0,0,canvas.width,canvas.height);
     context.fillStyle = '#cc8844';
     context.fillRect(200,100,500,700);
-    const png = await new Promise<Blob>((resolve,reject) => canvas.toBlob(blob =>
-      blob ? resolve(blob) : reject(new Error('PNG fixture failed')), 'image/png'));
+    const png = await new Promise<Blob>((resolve,reject) => {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error('PNG fixture failed'));
+      }, 'image/png');
+    });
     const bytes = new Uint8Array(await png.arrayBuffer());
     canvas.width = 0; canvas.height = 0;
     const metadata = await createAssetMetadata(bytes,{id:'local-image',mediaType:'image/png'});
@@ -34,7 +38,7 @@ test('LCC-06: local raster previews serialize decoding, cancel queued work and p
     window.createImageBitmap = (async (source: ImageBitmapSource, options?: ImageBitmapOptions) => {
       active++; calls++; peak = Math.max(peak,active);
       try {
-        await new Promise(resolve => window.setTimeout(resolve,20));
+        await new Promise<void>(resolve => { window.setTimeout(resolve,20); });
         return await Reflect.apply(native,window,[source,options]) as ImageBitmap;
       } finally { active--; }
     }) as typeof window.createImageBitmap;
