@@ -139,3 +139,20 @@ test('unconsumed and aborted response streams release their slot', async () => {
   assert.equal(empty.status, 204);
   assert.equal(released, 1);
 });
+
+
+test('cancelling workstation admission does not cancel an already started operation', async () => {
+  const queue = new LocalWorkstationQueue();
+  queue.setEnabled(true);
+  const release = await queue.acquire('render', 1);
+  const wait = queue.beginAdmission();
+  assert.equal(queue.getSnapshot().awaitingAdmission, true);
+  queue.cancelWaiting(new Error('destination changed'));
+  assert.equal(wait.signal.aborted, true);
+  assert.match(String(wait.signal.reason), /destination changed/);
+  wait.finish();
+  assert.equal(queue.getSnapshot().awaitingAdmission, false);
+  assert.equal(queue.getSnapshot().active, 'render');
+  release();
+  assert.equal(queue.getSnapshot().active, null);
+});
