@@ -44,7 +44,7 @@ function requireLocalResources(response: Response) {
   }
 }
 const remoteKey = 'omi.publication.processor.server';
-type Processor = { kind: 'workstation'; code: string; queueSupported: boolean } | { kind: 'server' };
+type Processor = { kind: 'workstation'; code: string; queueSupported: boolean; batchSliceSupported: boolean } | { kind: 'server' };
 let workstation: Processor | undefined;
 let selectionEpoch = 0;
 const listeners = new Set<() => void>();
@@ -82,7 +82,8 @@ export async function connectWorkstation(code: string, signal: AbortSignal) {
   });
   if (!response.ok || await response.text() !== 'omi-workstation-pdf/1') throw new Error('Connection failed');
   signal.throwIfAborted();
-  selectProcessor({ kind: 'workstation', code, queueSupported: response.headers.get('X-OMI-Workstation-Queue') === '1' });
+  selectProcessor({ kind: 'workstation', code, queueSupported: response.headers.get('X-OMI-Workstation-Queue') === '1',
+    batchSliceSupported: response.headers.get('X-OMI-Workstation-Pdf-Batch') === '1' });
 }
 export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
 
@@ -182,6 +183,7 @@ function selectProcessor(processor: Processor) {
 /** An in-memory processing lease; provider credentials never enter build manifests. */
 export interface PublicationProcessorSession {
   readonly kind: Processor['kind'];
+  readonly batchSliceSupported?: boolean;
   assertCurrent(): void;
   post(path: string, contentType: string, accept: string, body: BodyInit, signal?: AbortSignal): Promise<Response>;
 }
@@ -214,10 +216,15 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
   assertCurrent();
   return Object.freeze({
     kind: processor.kind,
+    batchSliceSupported: processor.kind === 'workstation' && processor.batchSliceSupported,
     assertCurrent,
     async post(path: string, contentType: string, accept: string, body: BodyInit, jobSignal?: AbortSignal) {
       jobSignal?.throwIfAborted();
       assertCurrent();
+      // This extension is intentionally unavailable through the shared API.
+      if (path.split('?')[0] === '/slice/pdf-batch' && (processor.kind !== 'workstation' || !processor.batchSliceSupported)) {
+        throw new Error('Local PDF batch capability unavailable. No document was transmitted.');
+      }
       const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
       if (processor.kind === 'workstation') {
         const captured = localQueueBody(body);
