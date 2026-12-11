@@ -7,7 +7,7 @@ import { executeEpubCheck } from '../services/epubCheckExecutor.js';
 import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS, PRESS_WORKER_CAPABILITY, PressStageError, isPressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, MAX_PRESS_PROOF_OUTPUT_BYTES, PRESS_PROOF_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { executeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES, MAX_ISSUE_PAGE_TEXT_BYTES } from '../services/issuePdfSlice.js';
-import { renderVivliostylePdfLocally } from '../services/vivliostylePdfRenderer.js';
+import { pdfRenderWorkerTimeoutMs, renderVivliostylePdfLocally } from '../services/vivliostylePdfRenderer.js';
 
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 const MAX_RENDER_BYTES = 48 * 1024 * 1024;
@@ -135,8 +135,9 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
         parts.push(data);
       }
       if (total !== length) throw new Error('Incomplete PDF worker request.');
-      // Keep the short request/header limits during upload. Only an admitted,
-      // fully received press job needs a longer silent response window.
+      // Pagination can take longer than the upload socket's idle timeout.
+      // Set the processing deadline only after an admitted job is fully received.
+      if (kind === 'render') response.setTimeout(pdfRenderWorkerTimeoutMs());
       if (kind === 'press') response.setTimeout(PRESS_WORKER_TIMEOUT_MS + 10_000);
       if (kind === 'press-proof') response.setTimeout(PRESS_PROOF_TIMEOUT_MS + 5_000);
       const output = await execute(kind, Buffer.concat(parts, total));
