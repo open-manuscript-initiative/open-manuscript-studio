@@ -8,7 +8,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES } from '../services/vivliostylePdfRenderer.js';
-import { executeIssuePdfSlice, encodeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
+import { executeIssuePdfSliceRange, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 import { WorkstationAdmissionQueue } from './workstationAdmissionQueue.js';
@@ -240,8 +240,8 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
       return { type: 'application/json', body: await executeWorkstationEpubCheck(input) };
     }
     case '/inspect/pdf-pages': return { type: 'application/json', body: await executeIssuePdfPageText(input) };
-    case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSlice(
-      encodeIssuePdfSlice(input, Number(query.get('firstPage')), Number(query.get('lastPage')))) };
+    case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSliceRange(
+      input, Number(query.get('firstPage')), Number(query.get('lastPage'))) };
     default: throw new Error('Unknown operation');
   }
 }
