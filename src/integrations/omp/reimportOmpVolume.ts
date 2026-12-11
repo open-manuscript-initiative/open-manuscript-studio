@@ -1,6 +1,6 @@
 import { LEGACY_OMP_VOLUME_ORIGIN, OMP_VOLUME_ORIGIN, ompVolumeOriginKey, readOmpVolumeOrigin } from '../../model/ompVolumeOrigin';
 import { collectCrossReferenceAnchors } from '../../model/crossReferences';
-import { textFromAtomicBlock } from '../../model/atomicTextBlocks';
+import { materializeSectionHeadingBlocks, textFromAtomicBlock } from '../../model/atomicTextBlocks';
 import { getParentSectionId, partitionManuscriptStudies } from '../../model/sectionStructure';
 import type { OmiManuscriptState, OmiBlock, OmiSection, OmiAnnotation, OmiBibliographicRecord, OmiManuscript } from '../../types/omi';
 import { mergeOmiDocumentAsStudy } from '../../model/studyImport';
@@ -162,7 +162,7 @@ export function appendNewOmpChapters(document: OmiManuscript, launch: OmpVolumeH
       title: localMap(chapter.title, document.locale), subtitle: localMap(chapter.subtitle, document.locale),
       abstract: localMap(chapter.abstract, document.locale) }, source, contributors);
     const start = state.sections.length;
-    const merged = mergeOmiDocumentAsStudy(state, extractManuscriptState(imported), { importedAt: timestamp });
+    const merged = mergeOmiDocumentAsStudy(state, extractManuscriptState(imported), { importedAt: timestamp, materializeMissingHeadings: true });
     const replacements = new Map<string, string>();
     contributors.forEach((person, index) => {
       const agent = imported.agents[index];
@@ -469,7 +469,25 @@ function planOmpChapterReplacement(document: OmiManuscript, launch: OmpVolumeHan
       !note.anchorId || !safeNoteBody(note))) return null;
   const merged = mergeOmiDocumentAsStudy(extractManuscriptState(document), extractManuscriptState(incoming),
     { importedAt: document.updatedAt });
-  const projected = merged.importedSections;
+  // New PKP imports commit their editor-normalized heading blocks. Legacy
+  // imports may not have them. Only synthesize the exact unchanged section
+  // heading if that is the shape of the verified local baseline; never
+  // silently remove an incoming heading or relax the structure checks below.
+  const rawProjected = merged.importedSections;
+  const normalizedProjected = materializeSectionHeadingBlocks(rawProjected);
+  const projected = rawProjected.map((section, index) => {
+    const old = local[index];
+    const normalized = normalizedProjected.find(candidate => candidate.id === section.id);
+    if (!old || !normalized || old.title !== section.title ||
+        section.blocks[0]?.type === 'heading' ||
+        normalized.blocks.length !== section.blocks.length + 1 ||
+        old.blocks.length !== normalized.blocks.length ||
+        old.blocks[0]?.type !== 'heading' ||
+        old.blocks[0].content !== normalized.blocks[0]?.content) return section;
+    // Keep the existing identity for the synthetic heading. The rest of the
+    // projection is still subject to the same marker and object checks.
+    return { ...section, blocks: [old.blocks[0], ...section.blocks] };
+  });
   const incomingNotes = merged.state.annotations.slice(document.annotations.length);
   const newCitations = merged.state.citations.slice(document.citations.length);
   const newClusters = (merged.state.citationClusters ?? []).slice((document.citationClusters ?? []).length);
