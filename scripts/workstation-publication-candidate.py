@@ -706,7 +706,8 @@ def smoke(bootstrap, dependencies, directory, target, source_sha, browser_info, 
         rejected = json.dumps({"html": '<img src="https://invalid.example.test/private.png">'}).encode()
         rejection = request("/render/pdf", headers, rejected, "application/json")
         require(rejection[0] == 503 and
-                rejection[1].get("x-omi-workstation-status") not in ("low-memory", "cpu-pressure", "cleanup-unverified"),
+                rejection[1].get("x-omi-workstation-status") not in ("low-memory", "cpu-pressure", "cleanup-unverified") and
+                json.loads(rejection[2]).get("error", {}).get("code") == "PDF_INPUT_UNSAFE",
                 "Unsafe non-embedded PDF source was not rejected by source validation.")
         pages = verify_pdf_pages(headers, pdf) if target == "linux-x64" else {
             "pdfPageInspection": "not-tested", "pdfPageExtraction": "not-tested", "pdfImport": "not-tested"}
