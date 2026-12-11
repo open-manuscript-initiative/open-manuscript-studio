@@ -415,13 +415,39 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
       }
       const { spawnSync } = await import('node:child_process');
       await t.test('the OJS page-range export retains only the selected article DOI', { skip: spawnSync('qpdf', ['--version']).status !== 0 }, async () => {
-        const { executeIssuePdfSlice, executeIssuePdfSliceRange, encodeIssuePdfSlice } = await import('../server/dist/services/issuePdfSlice.js');
+        const { executeIssuePdfSlice, executeIssuePdfSliceRange, executeIssuePdfSliceBatch, encodeIssuePdfSlice } = await import('../server/dist/services/issuePdfSlice.js');
         const slice = await executeIssuePdfSlice(encodeIssuePdfSlice(pdf.bytes, 5, 8));
         const slicedPath = join(dir, 'sliced.pdf'); await writeFile(slicedPath, slice);
         assert.deepEqual(annotationLinks(slicedPath), [{ page: 1, url: 'https://doi.org/10.1234/fig1' }]);
         const direct = await executeIssuePdfSliceRange(Buffer.from(pdf.bytes), 5, 8);
         const directPath = join(dir, 'direct-sliced.pdf'); await writeFile(directPath, direct);
         assert.deepEqual(annotationLinks(directPath), annotationLinks(slicedPath));
+        const { createHash } = await import('node:crypto');
+        const source = Buffer.from(pdf.bytes);
+        const parentSha256 = createHash('sha256').update(source).digest('hex');
+        const query = new URLSearchParams({ranges:'1-4,5-8',pageCount:'8',sha256:parentSha256});
+        const batch = await executeIssuePdfSliceBatch(source, query, () => true);
+        assert.equal(batch.subarray(0,8).toString('ascii'),'OMISLICE');
+        assert.equal(batch.readUInt32BE(8),2);
+        assert.equal(batch.readUInt32BE(12),8);
+        assert.equal(batch.subarray(16,48).toString('hex'),parentSha256);
+        let offset = 48 + 2 * 44;
+        for (let index=0;index<2;index++) {
+          const entry = 48 + index * 44, length = batch.readUInt32BE(entry + 8);
+          const bytes = batch.subarray(offset,offset+length);
+          assert.equal(batch.readUInt32BE(entry),index*4+1);
+          assert.equal(batch.readUInt32BE(entry+4),index*4+4);
+          assert.equal(createHash('sha256').update(bytes).digest('hex'),batch.subarray(entry+12,entry+44).toString('hex'));
+          const artifactPath = join(dir,'batch-'+index+'.pdf');
+          await writeFile(artifactPath,bytes);
+          assert.deepEqual(annotationLinks(artifactPath),[{page:1,url:'https://doi.org/10.1234/fig'+index}]);
+          offset += length;
+        }
+        assert.equal(offset,batch.length);
+        await assert.rejects(executeIssuePdfSliceBatch(source,query,()=>false),/output memory unavailable/);
+        const wrongCount = new URLSearchParams(query);
+        wrongCount.set('pageCount','9');
+        await assert.rejects(executeIssuePdfSliceBatch(source,wrongCount,()=>true),/source page count mismatch/);
       });
       await t.test('recurring DOI links switch at article boundaries and clear for missing metadata', async () => {
         const second = input.sections[1]!.articles[0]!;
