@@ -15,6 +15,7 @@ const routes = new Map<string, readonly [number, string]>([
   ['/render/press-proof', [MAX_PRESS_PROOF_INPUT_BYTES, 'application/octet-stream']],
   ['/inspect/pdf-pages', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
   ['/slice/pdf', [MAX_ISSUE_PDF_BYTES, 'application/pdf']],
+  ['/import/pdf', [100 * 1024 * 1024, 'application/pdf']],
 ] as const);
 
 async function processJob(path: string, query: URLSearchParams, input: Buffer) {
@@ -32,6 +33,12 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer) {
     case '/render/press-proof': {
       const { executePressProof } = await import('../services/pressPdf.js');
       return { type: 'application/octet-stream', body: await executePressProof(input) };
+    }
+    case '/import/pdf': {
+      const fileName = query.get('fileName') ?? 'document.pdf';
+      if (fileName.length > 240) throw new Error('Invalid PDF import file name.');
+      const { executeWorkstationPdfImport } = await import('../import/pdf/workstationPdfImport.js');
+      return { type: 'application/json', body: await executeWorkstationPdfImport(input, fileName) };
     }
     case '/inspect/pdf-pages': return { type: 'application/json', body: await executeIssuePdfPageText(input) };
     case '/slice/pdf': return { type: 'application/pdf', body: await executeIssuePdfSlice(
@@ -94,7 +101,9 @@ export function createWorkstationProcessor(origin: string, secret: string) {
     } catch (error) {
       if (!res.destroyed) res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         error: { code: error instanceof PressStageError ? error.code : 'WORKSTATION_PDF_FAILED',
-          message: 'Local PDF processing failed. Check the workstation tools and settings.' },
+          message: path === '/import/pdf'
+            ? 'Local PDF import failed. Check qpdf, Poppler, PDF permissions and text availability. OCR is not supported.'
+            : 'Local PDF processing failed. Check the workstation tools and settings.' },
       }));
     } finally { busy = false; }
   });
