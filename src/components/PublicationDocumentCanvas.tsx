@@ -775,6 +775,10 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
         return rules;
       };
       const measuredBlocks: PublicationFlowBlock[] = [];
+      // DOM ranges are live. When ProseMirror wraps continuations, the
+      // browser updates even discarded ranges until they are collected.
+      // Reuse one private range across all chunks of this measurement pass.
+      let lineRange: Range | undefined;
       let flowIndex = 0;
       let existingFlowBreakHeight = 0;
       const hasInlineProjection = content.querySelector('.omi-publication-flow-break, .omi-publication-spread-continuation') !== null;
@@ -812,7 +816,12 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
               if (cachedLines && !dirtyBlocks.has(element) && measuredWidths.get(element) === width) {
                 lines = cachedLines.map((line) => ({ ...line }));
               } else {
-                lines = table ? measurePublicationTableRows(table, elementRect) : measurePublicationLines(element, elementRect, flowBreaks);
+                if (table) {
+                  lines = measurePublicationTableRows(table, elementRect);
+                } else {
+                  lineRange ??= content.ownerDocument.createRange();
+                  lines = measurePublicationLines(element, elementRect, flowBreaks, lineRange);
+                }
                 measuredLines.set(
                   element,
                   lines.map((line) => ({ ...line, noteIds: undefined })),
@@ -2087,8 +2096,12 @@ function measurePublicationTableRows(table: HTMLTableElement, elementRect: Pick<
   return lines;
 }
 
-function measurePublicationLines(element: HTMLElement, elementRect: Pick<DOMRect, 'top' | 'height'>,
-  existingBreaks: ReturnType<typeof measurePublicationSpacers>): PublicationFlowLine[] {
+function measurePublicationLines(
+  element: HTMLElement,
+  elementRect: Pick<DOMRect, 'top' | 'height'>,
+  existingBreaks: ReturnType<typeof measurePublicationSpacers>,
+  range: Range,
+): PublicationFlowLine[] {
   const ownerDocument = element.ownerDocument;
   const runs: Array<{ node: Text; start: number }> = [];
   let textOffset = 0;
@@ -2122,7 +2135,6 @@ function measurePublicationLines(element: HTMLElement, elementRect: Pick<DOMRect
 
   const measured: PublicationFlowLine[] = [];
   for (const run of runs) {
-    const range = ownerDocument.createRange();
     range.selectNodeContents(run.node);
     const rects = Array.from(range.getClientRects()).filter(
       (rect) => rect.height > 0.5 && rect.width > 0.01,
