@@ -93,6 +93,9 @@ jobs:
       - name: Test bounded local workstation queue and response lifetime
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/local-workstation-queue.test.ts tests/local-pdf-render-reuse.test.ts
 
+      - name: Test PDF delivery invalidation through sidecar preparation and native save
+        run: node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-delivery-currentness.test.ts
+
       - name: Validate GitHub Actions workflow YAML
         run: |
           ruby -rpsych -e 'Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |file| Psych.parse_file(file) or abort("Empty YAML: #{file}"); puts "Parsed #{file}" }'
@@ -359,7 +362,7 @@ jobs:
         run: npx playwright test e2e/menu-selection.spec.ts e2e/inactive-author-editor.spec.ts e2e/publication-front-matter-layout.spec.ts e2e/publication-cover-workspace.spec.ts e2e/print-production.spec.ts e2e/publication-editor.spec.ts e2e/publication-spreads.spec.ts e2e/publication-templates.spec.ts e2e/publication-flow-controls.spec.ts e2e/publication-frames.spec.ts e2e/publication-page-styles.spec.ts e2e/publication-page-navigation.spec.ts e2e/selection-toolbar-layout.spec.ts e2e/formatting-import-edit.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify local processor transport, priority queue and destination boundary
-        run: npx playwright test e2e/lcc-02-pdf-processor.spec.ts --project=desktop-chromium --workers=1 --retries=0
+        run: npx playwright test e2e/lcc-02-pdf-processor.spec.ts e2e/lcc-09-pdf-export-delivery.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Exercise sustained publication typing with a slower CPU
         env:

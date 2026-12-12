@@ -43,8 +43,13 @@ export interface PublicationArtifactSidecarResult extends PreparedPublicationArt
  */
 export async function preparePublicationArtifactWithBuildSidecar(
   input: PublicationArtifactSidecarInput,
+  assertCurrent?: () => void,
 ): Promise<PreparedPublicationArtifactSidecar> {
+  assertCurrent?.();
   const bytes = new Uint8Array(await input.artifact.arrayBuffer());
+  // Reading a large artifact yields to document/account/processor changes.
+  // Reject obsolete work before hashing it or offering it for delivery.
+  assertCurrent?.();
   const build = createPublicationBuildManifest({
     manuscript: input.manuscript,
     profile: input.profile,
@@ -79,13 +84,15 @@ export async function preparePublicationArtifactWithBuildSidecar(
  */
 export async function savePublicationArtifactWithBuildSidecar(
   input: PublicationArtifactSidecarInput,
+  assertCurrent?: () => void,
 ): Promise<PublicationArtifactSidecarResult> {
-  const prepared = await preparePublicationArtifactWithBuildSidecar(input);
+  const prepared = await preparePublicationArtifactWithBuildSidecar(input, assertCurrent);
   const delivery = await saveExportBlobWithSidecar(
     input.artifact,
     input.fileName,
     prepared.sidecarText,
     prepared.sidecarFileName,
+    assertCurrent,
   );
   return { ...prepared, delivery };
 }
