@@ -79,14 +79,18 @@ function withPacks<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 // Platform-only locales keep their English base by reference. In particular
 // Play translations are queried live, never frozen into a previous build.
 export async function installUiPacks(next: UiSelection, source: Source): Promise<void> {
-  const packs = new Map<Locale, Pack>();
+  const previous = selection?.locales ?? [];
+  const added = new Map<Locale, Pack>();
+  const removed = previous.filter(tag => tag !== 'en' && !next.locales.includes(tag));
   for (const tag of next.locales) {
-    if (tag !== 'en') packs.set(tag, await source(tag));
+    if (tag !== 'en' && !previous.includes(tag)) added.set(tag, await source(tag));
   }
-  if (packs.size || selection?.locales.some(tag => tag !== 'en')) {
+  if (added.size || removed.length) {
     await withPacks('readwrite', store => {
-      store.clear();
-      for (const [tag, dictionary] of packs) store.put({ version, dictionary }, tag);
+      // Retained packs are usable even if an installation source is unavailable.
+      if (!previous.length) store.clear();
+      for (const tag of removed) store.delete(tag);
+      for (const [tag, dictionary] of added) store.put({ version, dictionary }, tag);
       return () => undefined;
     });
   }

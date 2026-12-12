@@ -69,8 +69,14 @@ test.describe('Hungarian device', () => {
     expect(await packs(page)).toEqual(['de', 'hu']);
     await page.locator(switcher).selectOption('hu');
     await expect(page.locator('html')).toHaveAttribute('lang', 'hu');
+    const reloadedSources: string[] = [];
+    await page.route(/\/locales\/(hu|de)\/studio\.json/, route => {
+      reloadedSources.push(route.request().url());
+      return route.abort();
+    });
     await page.reload();
     await expect(page.locator(switcher)).toHaveValue('hu');
+    await expect(page.locator('.auth-login-header h1')).toContainText('Üdvözöljük');
     await expect(dialog).toHaveCount(0);
     await page.locator(switcher).selectOption('manage');
     await box('de').uncheck();
@@ -80,6 +86,7 @@ test.describe('Hungarian device', () => {
     await expect(dialog).toHaveCount(0);
     expect(await languages(page)).toEqual(['hu', 'uk']);
     expect(await packs(page)).toEqual(['hu', 'uk']);
+    expect(reloadedSources).toEqual([]);
     expect(await page.evaluate(() => [
       localStorage.getItem('omi-studio-enabled-manuscript-languages'),
       localStorage.getItem('omi-studio-enabled-metadata-languages'),
