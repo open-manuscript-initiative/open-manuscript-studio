@@ -11,6 +11,7 @@ export async function loadVisualFixtureModules(page: Page) {
       import('/src/model/visualBlocks.ts'),
       import('/src/model/textBoxes.ts'),
       import('/src/model/textBoxContent.ts'),
+      import('/src/model/notes.ts'),
     ]);
     const state = { pending, value: undefined as Awaited<typeof pending> | undefined, error: undefined as string | undefined };
     void pending.then(value => { state.value = value; }, error => { state.error = String(error); });
@@ -21,7 +22,10 @@ export async function loadVisualFixtureModules(page: Page) {
       if (state.error !== undefined) throw new Error(state.error);
       return Boolean(state.value);
     })).toBe(true);
-    return await loader.evaluateHandle(state => state.value!);
+    return await loader.evaluateHandle(state => {
+      const [store, blocks, boxes, content, notes] = state.value!;
+      return { store, blocks, boxes, content, notes };
+    });
   } finally {
     await loader.dispose();
   }

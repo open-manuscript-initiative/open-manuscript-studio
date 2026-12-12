@@ -12,10 +12,10 @@ for (const width of [1440, 393]) {
     await signInToStudio(page);
     await page.getByRole("button", { name: /^New OMI study/ }).click();
     const modules = await loadVisualFixtureModules(page);
-    await modules.evaluate(([
-      { useStudioStore }, { createImageBlock, createTextBoxBlock },
-      { createTextBox }, { decodeTextBoxContent, encodeTextBoxContent },
-    ]) => {
+    await modules.evaluate(({
+      store: { useStudioStore }, blocks: { createImageBlock, createTextBoxBlock },
+      boxes: { createTextBox }, content: { decodeTextBoxContent, encodeTextBoxContent },
+    }) => {
       const box = {
         ...createTextBox("English label"),
         x: 20,

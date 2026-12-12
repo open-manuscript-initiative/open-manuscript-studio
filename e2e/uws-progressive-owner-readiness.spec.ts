@@ -147,12 +147,29 @@ test('whole-volume selection and history follow unvisited studies through print,
   await expect(page.locator('[data-progressive-study-placeholder]')).toHaveCount(7);
   const first = live.locator('> p[data-block-id="progressive-body-6-39"]');
   const last = live.locator('> p[data-block-id="progressive-body-7-0"]');
+  const selected = () => live.evaluate(el => {
+    const selection = (el as HTMLElement & {editor: Editor}).editor.state.selection;
+    return [selection.anchor, selection.head];
+  });
+  // The key event moves the DOM selection before ProseMirror processes
+  // selectionchange. Wait for both endpoints before sending the next key.
+  const waitForSelection = async () => {
+    const native = await live.evaluate(el => {
+      const { view } = (el as HTMLElement & {editor: Editor}).editor;
+      const range = el.ownerDocument.getSelection();
+      if (!range?.anchorNode || !range.focusNode) throw new Error('Missing native volume selection');
+      return [view.posAtDOM(range.anchorNode, range.anchorOffset), view.posAtDOM(range.focusNode, range.focusOffset)];
+    });
+    await expect.poll(selected).toEqual(native);
+    return native;
+  };
   await first.click();
   await page.keyboard.press('Home');
+  await waitForSelection();
   // Extend the browser's native selection across the next study heading.
-  // Wait for selectionchange after each keyboard gesture before advancing.
   for (let step = 0; step < 4; step++) {
     await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+    await waitForSelection();
     const reached = await live.evaluate(el => {
       const selection = (el as HTMLElement & {editor: Editor}).editor.state.selection;
       return selection.$head.parent.attrs.omiBlockId === 'progressive-body-7-0';
@@ -160,11 +177,7 @@ test('whole-volume selection and history follow unvisited studies through print,
     if (reached) break;
   }
   await page.keyboard.press('Shift+End');
-  const selected = () => live.evaluate(el => {
-    const selection = (el as HTMLElement & {editor: Editor}).editor.state.selection;
-    return [selection.anchor, selection.head];
-  });
-  const endpoints = await selected();
+  const endpoints = await waitForSelection();
   expect(endpoints[0]).not.toBe(endpoints[1]);
   await page.keyboard.press('ControlOrMeta+b');
   await expect(first.locator('strong')).toBeVisible();

@@ -8,7 +8,7 @@ async function openEditor(page: Page, image = false, legacy = true) {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   const modules = await loadVisualFixtureModules(page);
-  await modules.evaluate(([{ useStudioStore }, { createImageBlock }], image) => {
+  await modules.evaluate(({ store: { useStudioStore }, blocks: { createImageBlock } }, image) => {
     const manuscript = useStudioStore.getState().manuscript;
     useStudioStore.getState().loadManuscript({ ...manuscript, title: 'Styled publication', sections: [{ id: 'source', title: '', blocks: image ? [
       createImageBlock({ src: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#dd7744"/><rect x="0" width="100" height="100" fill="#4477aa"/><circle cx="100" cy="50" r="35" fill="#e8ca67"/></svg>'), mediaType: 'image/svg+xml', alt: 'Wide colored graphic' }, 'image-source'),
