@@ -698,3 +698,133 @@ test('offset reuse rejects moved notes, ambiguous rows, changed dimensions and s
     assert.deepEqual(paginator.paginate(blocks, 80, 10, notes), original, change);
   }
 });
+
+test('a local reflow rejoins unchanged pages and carries the revised prefix into later edits', () => {
+  for (const styled of [false, true]) {
+    const key = {}, paginator = createIncrementalPublicationPaginator();
+    const geometry = (index: number, section?: string, inserted?: string) => ({
+      height: inserted ? 180 : section === 'b' ? 160 : 140, topMargin: 20 + index % 2,
+      bodyHeight: inserted ? 140 : section === 'b' ? 120 : 100,
+    });
+    const blocks: PublicationFlowBlock[] = Array.from({ length: 160 }, (_, i) => ({
+      top: 20 * i, height: 20, sectionId: i < 80 ? 'a' : 'b', splittable: i === 2 || i >= 10,
+      noteIds: i === 0 ? ['n0'] : [],
+      forcePageBreakBefore: i % 10 === 0,
+      insertedPagesBefore: i === 80 ? [{ id: 'plate', styleId: 'wide' }] : undefined,
+      lines: [{ top: 0, height: 10, textOffset: 0, noteIds: i % 40 === 0 ? ['n' + i] : [] },
+        { top: 10, height: 10, textOffset: 10 }],
+    }));
+    const notes = { heights: new Map([['n0', 10], ['n40', 75], ['n80', 110], ['n120', 25]]),
+      lineHeight: 5, separatorHeight: 5 };
+    const run = (input: PublicationFlowBlock[]) => {
+      const current = createPublicationPageMetricsResolver(geometry, 10, 20);
+      const reference = createPublicationPageMetricsResolver(geometry, 10, 20);
+      const actual = paginator.paginate(input, 100, 40, notes, styled ? current.metrics : undefined,
+        styled ? { key, snapshot: current.snapshot, restore: current.restore } : undefined);
+      assert.deepEqual(actual, paginatePublicationBlocks(input, 100, 40, notes, styled ? reference.metrics : undefined));
+      assert.deepEqual(current.snapshot(), reference.snapshot());
+      return actual;
+    };
+    const first = run(blocks);
+    const original = structuredClone(first);
+    notes.heights.set('n0', 20);
+    const changed = run(structuredClone(blocks));
+    assert.deepEqual(first, original);
+    assert.notDeepEqual(changed.pageNotes![0], first.pageNotes![0]);
+    assert.notEqual(changed.placements[3]!.pageIndex, first.placements[3]!.pageIndex);
+    assert.notStrictEqual(changed.placements[0], first.placements[0]);
+    assert.strictEqual(changed.placements[40], first.placements[40]);
+    assert.strictEqual(changed.placements[159], first.placements[159]);
+    const lines = structuredClone(blocks);
+    lines[2]!.lines![0]!.height = 13;
+    lines[2]!.lines![1]!.top = 13;
+    lines[2]!.lines![1]!.height = 7;
+    const edited = run(lines);
+    assert.notStrictEqual(edited.placements[2], changed.placements[2]);
+    assert.strictEqual(edited.placements[159], changed.placements[159]);
+    // The next pass must resume from the refreshed checkpoint, not a stale
+    // copy of the note fragments that preceded the earlier join.
+    const late = structuredClone(lines);
+    late[149]!.forcePageBreakBefore = true;
+    const resumed = run(late);
+    assert.strictEqual(resumed.placements[119], edited.placements[119]);
+    assert.notStrictEqual(resumed.placements[149], edited.placements[149]);
+    notes.heights.set('n0', 1500);
+    const overflow = run(late);
+    assert.notStrictEqual(overflow.placements[159], resumed.placements[159]);
+    paginator.setBudget(0);
+    assert.notStrictEqual(run(late).placements[159], overflow.placements[159]);
+  }
+});
+
+test('a different future fragment delays reuse even if the current note reservation is identical', () => {
+  const blocks = Array.from({ length: 160 }, (_, i) => ({
+    top: 10 * i, height: 10, forcePageBreakBefore: i % 4 === 0,
+    lines: [{ top: 0, height: 10, textOffset: 0, noteIds: i === 39 ? ['early'] : i === 125 ? ['late'] : [] }],
+    splittable: true,
+  }));
+  const notes = { heights: new Map([['early', 105], ['late', 10]]), lineHeight: 5, separatorHeight: 5 };
+  const paginator = createIncrementalPublicationPaginator();
+  const run = () => {
+    const result = paginator.paginate(structuredClone(blocks), 100, 40, notes);
+    assert.deepEqual(result, paginatePublicationBlocks(blocks, 100, 40, notes));
+    return result;
+  };
+  const first = run();
+  notes.heights.set('early', 130);
+  const second = run();
+  assert.notStrictEqual(second.placements[40], first.placements[40]);
+  assert.strictEqual(second.placements[80], first.placements[80]);
+  notes.heights.set('early', 105);
+  notes.heights.set('late', 20);
+  const third = run();
+  assert.notStrictEqual(third.placements[159], second.placements[159]);
+});
+
+test('a document truncated at a checkpoint has no suffix beyond its last block', () => {
+  const all = Array.from({ length: 160 }, (_, i) => ({ height: 10, top: i * 10, noteIds: i === 0 ? ['a'] : [] }));
+  const short = all.slice(0, 120);
+  const edited = short.map((block, i) => i === 119 ? { ...block, height: 50 } : block);
+  const notes = { lineHeight: 5, separatorHeight: 5, heights: new Map([['a', 10]]) };
+  for (const styled of [false, true]) {
+    const paginator = createIncrementalPublicationPaginator(), key = {};
+    for (const input of [all, short, edited, short, all]) {
+      const current = createPublicationPageMetricsResolver(() => ({ height: 120, bodyHeight: 100, topMargin: 10 }), 0, 10);
+      const result = paginator.paginate(input, 100, 20, notes, styled ? current.metrics : undefined,
+        styled ? { key, snapshot: current.snapshot, restore: current.restore } : undefined);
+      assert.deepEqual(result, paginatePublicationBlocks(input, 100, 20, notes, styled ? metrics : undefined));
+    }
+  }
+});
+
+test('styled reflow respects a new keep chain across a former boundary and refreshes section warnings', () => {
+  const key = {}, paginator = createIncrementalPublicationPaginator();
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 160 }, (_, i) => ({
+    top: 20 * i, height: 20, sectionId: i < 10 ? 'intro' : 'body', forcePageBreakBefore: i % 10 === 0,
+    insertedPagesAfter: i === 125 ? [{ id: 'ad', styleId: 'plate' }] : undefined,
+  }));
+  const run = (input: PublicationFlowBlock[]) => {
+    const geometry = (index: number, _section?: string, inserted?: string) =>
+      ({ height: inserted ? 180 : 140, bodyHeight: 100, topMargin: 20 + index % 2 });
+    const current = createPublicationPageMetricsResolver(geometry, 10, 20);
+    const cold = createPublicationPageMetricsResolver(geometry, 10, 20);
+    const actual = paginator.paginate(input, 100, 40, undefined, current.metrics,
+      { key, snapshot: current.snapshot, restore: current.restore });
+    assert.deepEqual(actual, paginatePublicationBlocks(input, 100, 40, undefined, cold.metrics));
+    assert.deepEqual(current.snapshot(), cold.snapshot());
+    return actual;
+  };
+  const first = run(blocks);
+  const kept = blocks.map((block, i) => i < 10 ? { ...block, keepSectionTogether: true } : block);
+  const changed = run(kept);
+  assert.equal(changed.sectionWarnings![0]!.reason, 'oversized');
+  assert.strictEqual(changed.placements[159], first.placements[159]);
+  const chain = structuredClone(kept);
+  chain[39]!.keepWithNext = true;
+  chain[40]!.forcePageBreakBefore = false;
+  const grouped = run(chain);
+  assert.notStrictEqual(grouped.placements[40], changed.placements[40]);
+  const plate = structuredClone(chain);
+  plate[125]!.insertedPagesAfter = [{ id: 'ad', styleId: 'alternate' }];
+  assert.equal(run(plate).insertedPages![0]!.styleId, 'alternate');
+});
