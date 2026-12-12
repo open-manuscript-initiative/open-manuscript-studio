@@ -494,3 +494,44 @@ downloads, with a genuine WebCrypto digest whose completion can be held by the
 test. They prove UI event processing during the wait, exact sidecar parity,
 stale-delivery suppression and local recovery. These synthetic regressions do
 not constitute a device performance benchmark or renderer acceptance evidence.
+
+## LCC-09l — Asynchronous whole-issue and slice provenance
+
+Whole-issue planning now uses the asynchronous manifest builder for the exact
+rendered parent PDF and renderer HTML. Extracted study and OMP chapter PDFs use
+an asynchronous slice builder with the same derivation validation as the
+retained synchronous API. This extends LCC-09k beyond the single-artifact sidecar
+path to the parent-and-slices publication workflow. No new rendering pass is
+introduced, and the original renderer identity, physical ranges, parent PDF
+digest, layout key and OMP chapter identities remain bound to the output.
+
+Slice preparation captures the expected parent profile/state digests and every
+derivation field before yielding. The native hash snapshots the accepted bytes;
+later changes to caller-owned parent objects cannot alter the accepted expected
+values or extraction evidence. The asynchronous and synchronous slice APIs
+produce the same build identity and derivation JSON for identical inputs.
+
+The planner checks its captured processor after reading the parent bytes and
+again after asynchronous provenance. Existing panels continue to check current
+manuscript/layout context before exposing a prepared plan. Extraction carries
+its existing reviewed-source/layout/processor guard through the slice byte read
+and asynchronous hash. A stale result or digest failure rejects the operation;
+the result list remains private until every reviewed range has succeeded.
+No partial list is exposed and no automatic retry or destination change occurs.
+
+Slice provenance remains sequential. Even when the workstation returns one
+negotiated batch, each slice's provenance finishes before hashing the next
+slice; the batch response does not trigger parallel hashing of all artifacts.
+Workstations without batch support retain the existing serial request path.
+The response-size and range-count limits are unchanged. Metadata extraction,
+canonicalization and profile/state hashing still run synchronously for each
+build; no total browser-memory or device-speed guarantee is implied.
+
+Unit regressions cover exact slice provenance, chapter identity, invalid ranges,
+parent/profile/state mismatch, later caller mutations and native hashing errors.
+Browser regressions exercise the actual issue importer, planner, processor and
+extractor with synthetic loopback PDF responses. Delayed genuine WebCrypto
+results distinguish transport-batch verification from provenance computation
+and test sequential progress, stale-result rejection, local recovery and zero
+shared-server processing requests. These establish client orchestration and
+artifact identity, not independent renderer or physical-device acceptance.

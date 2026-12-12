@@ -88,6 +88,16 @@ stop preparation, and an already submitted digest cannot be cancelled; a stale
 result is rejected on completion. Semantic-state/profile canonicalization and
 the final manifest-identity hash remain synchronous.
 
+Whole-issue preparation and reviewed article/chapter extraction also use the
+asynchronous byte-hashing path. Each extracted PDF retains a separate derivation
+record binding the parent build/PDF digest, physical page range, layout key and
+optional OMP chapter identity. The slice builder captures these fields and the
+expected parent profile/state digests before awaiting native hashing. It retains
+the same synchronous API for compatibility and hashes the extracted bytes
+instead of trusting a supplied output digest. Extraction awaits each slice's provenance in order,
+including after a batched transport response, and returns the reviewed result
+set only when every slice succeeds against the current source/layout/processor.
+
 ## Artifact verification
 
 Consumers can verify an exported file against the manifest using its declared
