@@ -44,6 +44,7 @@ on:
       - 'tests/installer-language-page.nsi'
       - 'tests/windows-installer.py'
       - 'tests/windows-installed-ui.mjs'
+      - 'tests/windows-login-heading.ps1'
       - 'src/i18n/nativeUiPacks.ts'
       - 'src/components/UiLanguageSetup.*'
       - 'e2e/ui-language-installation.spec.ts'
@@ -348,7 +349,7 @@ jobs:
             throw "MSI uninstall failed with exit code $($uninstall.ExitCode)."
           }
 
-      - name: Verify Windows EXE setup, installed interface, silent update and removal
+      - name: Verify Windows EXE, language handoff, silent update and removal
         if: matrix.artifact == 'windows-x86_64'
         timeout-minutes: 8
         shell: pwsh

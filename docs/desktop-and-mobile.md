@@ -60,7 +60,9 @@ The signed package retains its offline sources, so selecting fewer languages doe
 
 `npm run icons:generate` also builds the Windows bitmaps, the NSIS list and localized text from the shared setup translations, and the macOS disk image background. Exercise first launch, relaunch, switching, removal and failed writes with `npx playwright test e2e/ui-language-installation.spec.ts`.
 
-The Windows build tests the generated controls in `tests/installer-language-page.nsi`. On a clean runner, `tests/windows-installer.py` drives the packaged EXE, selects Hungarian and German, and checks the saved file. Playwright checks the installed login screen in an isolated WebView2 profile and switches to German. The same build is then reapplied in silent update mode. The test checks that Studio reopens in German and uninstalls it. For release testing, also check an upgrade from the previous published version.
+The Windows build tests the generated controls in `tests/installer-language-page.nsi`. On a clean runner, `tests/windows-installer.py` drives the packaged EXE, selects Hungarian and German, and checks the saved file. The test launches the installed application. Where the runner exposes the WebView2 accessibility tree, Windows UI Automation also checks the Hungarian greeting. A warning means the native heading still needs manual verification.
+
+A separate Playwright check uses the production frontend in Edge and supplies the installer file through a simulated Tauri file read. It checks the Hungarian login, switches to German, reapplies the same EXE in silent update mode and verifies the German preference on restart. The test then uninstalls Studio. For release testing, also check the installed UI and an upgrade from the previous published version.
 
 ## GitHub Actions desktop builds
 

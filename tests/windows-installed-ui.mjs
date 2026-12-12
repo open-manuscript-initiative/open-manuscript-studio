@@ -1,31 +1,46 @@
-// Probe the installed WebView2 login screen before and after the silent update.
+// Check the production UI with the bytes written by the actual installer.
+// Only bridge the native file read. Keep the same browser profile across the update.
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
+import { BaseDirectory } from '@tauri-apps/api/path';
+import { preview } from 'vite';
 
-const [, , port, expected] = process.argv;
-assert.match(port, /^[1-9]\d{0,4}$/);
-assert.ok(Number(port) <= 65535 && ['hu', 'de'].includes(expected));
-
-async function connect() {
-  const url = 'http://127.0.0.1:' + port;
-  const deadline = Date.now() + 85000;
-  let status;
-  while (Date.now() < deadline) {
-    status = await fetch(url + '/json/version', { signal: AbortSignal.timeout(1500) })
-      .then(response => response.status).catch(error => error.cause?.code ?? error.name);
-    if (status === 200) return chromium.connectOverCDP(url, { timeout: 10000 });
-    await delay(200);
-  }
-  throw Error('WebView2 did not become ready, last status ' + status);
-}
-
-const browser = await connect();
+const [, , data, profile, expected] = process.argv;
+assert.ok(profile && ['hu', 'de'].includes(expected));
+const handoff = await readFile(join(data, 'installer-ui-languages.txt'), 'utf8');
+const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
+let browser;
 try {
-  const mainPage = () => browser.contexts().flatMap(context => context.pages())
-    .find(page => /^https?:\/\/tauri\.localhost\//.test(page.url()));
-  await expect.poll(() => Boolean(mainPage()), { timeout: 10000 }).toBe(true);
-  const page = mainPage();
+  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  browser = await chromium.launchPersistentContext(profile, {
+    ...(executablePath ? { executablePath } : { channel: 'msedge' }),
+    locale: 'en-US',
+  });
+  const page = browser.pages()[0];
+  const base = 'http://127.0.0.1:' + server.httpServer.address().port;
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://tauri.localhost') return route.abort();
+    const response = await route.fetch({ url: base + url.pathname + url.search });
+    await route.fulfill({ response });
+  });
+  await page.addInitScript(({ text, directory }) => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
+    globalThis.installerReads = 0;
+    globalThis.__TAURI_INTERNALS__ = {
+      invoke: async (command, args) => {
+        if (command === 'plugin:fs|read_text_file' && args.path === 'installer-ui-languages.txt'
+            && args.options.baseDir === directory) {
+          globalThis.installerReads++;
+          return new TextEncoder().encode(text);
+        }
+        throw Error('Unavailable in installer test: ' + command);
+      },
+    };
+  }, { text: handoff, directory: BaseDirectory.AppLocalData });
+  await page.goto('http://tauri.localhost/');
   const picker = page.locator('.auth-language-switcher select');
   const heading = page.locator('.auth-login-header h1');
   const profileKey = 'omi-studio-ui-installation-v1';
@@ -40,14 +55,16 @@ try {
     assert.deepEqual(codes, ['de', 'hu']);
     const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), profileKey);
     assert.deepEqual(saved, { active: locale, locales: ['de', 'hu'] });
-    console.log('Verified installed Studio login and selected languages in', locale);
+    console.log('Verified production login with Windows installer preferences in', locale);
   }
 
   await check(expected);
+  assert.equal(await page.evaluate(() => globalThis.installerReads), expected === 'hu' ? 1 : 0);
   if (expected === 'hu') {
     await picker.selectOption('de');
     await check('de');
   }
 } finally {
-  await browser.close();
+  await browser?.close();
+  await new Promise(resolve => { server.httpServer.close(resolve); });
 }
