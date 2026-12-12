@@ -106,8 +106,12 @@ It limits concurrent builds and the sum of exact native input bytes; the policy
 uses the browser's optional device-memory hint, without treating it as available
 RAM. A caller acquires a slot synchronously before canonicalization, reserves
 raw artifact/renderer sizes before preparing metadata, and reserves each
-canonical UTF-8 size before encoding it. There is no deferred queue of mutable
-inputs. A busy or oversized attempt fails locally with a retry/size message.
+canonical UTF-8 fragment as it traverses the metadata. All three canonical
+inputs must fit before encoding starts. Identical committed and working
+fragments can share a JavaScript buffer only after full comparison. Both
+native digests still run and each consumes its own budget. See the
+[incremental measurement](local-compute-performance.md#lcc-09p--incremental-publication-metadata-admission).
+There is no deferred queue of mutable inputs. A busy or oversized attempt fails locally with a retry/size message.
 The synchronous compatibility API is unchanged. See the [LCC-09n policy and
 limits](local-compute-performance.md#lcc-09n--shared-provenance-admission-and-backpressure).
 
@@ -119,7 +123,7 @@ No timer releases an active native snapshot, and no retry or remote fallback is
 automatic. Raw views have captured offsets/lengths; later buffer growth cannot
 increase the admitted input, and shrinkage before submission rejects the build.
 The artifact length is counted once across the read and native hashing.
-Physical copies, source clones, canonical JSON strings, native snapshots and
+Physical copies, sorted object keys, canonical fragments, native snapshots and
 other operations still consume additional memory. The [Blob admission
 rules](local-compute-performance.md#lcc-09o--reserve-before-reading-publication-files)
 also apply to each transport digest in a local PDF batch.

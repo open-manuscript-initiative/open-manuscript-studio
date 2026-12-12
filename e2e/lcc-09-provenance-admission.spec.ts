@@ -382,3 +382,70 @@ test('LCC-09n: stale held panel work keeps its reservation, rejects late deliver
   expect(remotePosts).toEqual([]);
   expect(api.unhandledRequests).toEqual([]);
 });
+
+test('LCC-09p: a multi-chunk Hungarian abstract keeps its exact state digest through real PDF and sidecar delivery', async ({ page }) => {
+  const { panel, renders, downloads, remotePosts, api } = await openLocalExportPanel(page);
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setAbstract('Á'.repeat(8191) + '😀' + 'Ősz, „árvíztűrő” és 漢字.\n'.repeat(1000));
+    useStudioStore.getState().checkpoint('manual');
+  });
+  await panel.getByRole('button', { name: 'Create PDF', exact: true }).click();
+  await expect(panel.getByRole('button', { name: /^Download document/ })).toBeVisible();
+  expect(renders).toHaveLength(1);
+  expect(renders[0]!.html).toContain('Ősz, „árvíztűrő”');
+  await assertPreparedDownload(page, panel, renders[0]!.html, downloads);
+  expect(remotePosts).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-09p: contention stops midway through metadata before a Blob read, then an explicit retry verifies both states', async ({ page }) => {
+  const { renders, downloads, remotePosts, api } = await openLocalExportPanel(page, 8);
+  const result = await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resolvePublicationProfile } = await import('/src/model/publicationProfile.ts');
+    const { publicationProvenanceBudget: budget, PublicationProvenanceBudgetError } =
+      await import('/src/services/publicationProvenanceBudget.ts');
+    const { createPublicationBuildManifest, createPublicationBuildManifestAsync } =
+      await import('/src/services/publicationBuildManifest.ts');
+    const manuscript = structuredClone(useStudioStore.getState().manuscript);
+    const head = manuscript.revisionHistory.revisions.find((item) => item.id === manuscript.headRevisionId)!;
+    const profile = structuredClone(resolvePublicationProfile(manuscript));
+    profile.description = 'Magyar szöveg 😃'.repeat(16000);
+    let tailReads = 0, fileReads = 0;
+    Object.defineProperty(profile, 'zzTail', { enumerable: true, get() { tailReads++; return 'last'; } });
+    const text = '%PDF-1.7\nLocal metadata test\n%%EOF';
+    const artifact = new Blob([text]);
+    const read = artifact.arrayBuffer.bind(artifact);
+    artifact.arrayBuffer = () => { fileReads++; return read(); };
+    const input = {
+      manuscript, profile, artifact,
+      output: { format: 'pdf-print' as const, mediaType: 'application/pdf', fileName: 'test.pdf' },
+      generator: { applicationVersion: '1', renderer: 'test', rendererVersion: '1' },
+    };
+    const { canonicalizeManuscriptState } = await import('/src/model/stateDigest.ts');
+    const allowance = artifact.size + 2 * new TextEncoder().encode(canonicalizeManuscriptState(head.snapshot.state)).length + 32768;
+    const held = budget.acquire();
+    held.reserve(budget.limits.maxInputBytes - allowance);
+    let reason = '';
+    try {
+      await createPublicationBuildManifestAsync(input);
+    } catch (error) {
+      if (!(error instanceof PublicationProvenanceBudgetError)) throw error;
+      reason = error.reason;
+    } finally { held.release(); }
+    const blocked = { reason, tailReads, fileReads, active: budget.activeBuilds, bytes: budget.inputBytes };
+    const actual = await createPublicationBuildManifestAsync(input);
+    const recovered = { fileReads, tailReads };
+    const expected = createPublicationBuildManifest({ ...input, artifact: text });
+    return { blocked, recovered, sameBuild: actual.id === expected.id };
+  });
+  expect(result.blocked).toEqual({ reason: 'busy', tailReads: 0, fileReads: 0, active: 0, bytes: 0 });
+  expect(result.recovered).toEqual({ fileReads: 1, tailReads: 1 });
+  expect(result.sameBuild).toBe(true);
+  await expectDrained(page);
+  expect(downloads).toEqual([]);
+  expect(renders).toEqual([]);
+  expect(remotePosts).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});

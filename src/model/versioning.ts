@@ -344,6 +344,12 @@ export function revertManuscriptToRevision(
 export function extractManuscriptState(
   manuscript: OmiManuscript,
 ): OmiManuscriptState {
+  return cloneManuscriptState(manuscriptStateView(manuscript));
+}
+
+/** A shallow view for synchronous traversal only. Nested values still belong
+ * to the editor. Persistent snapshots must use extractManuscriptState. */
+export function manuscriptStateView(manuscript: OmiManuscript): Readonly<OmiManuscriptState> {
   const {
     versioningModelVersion: _versioningModelVersion,
     headRevisionId: _headRevisionId,
@@ -357,7 +363,7 @@ export function extractManuscriptState(
 
   delete portableState.authors;
 
-  return cloneManuscriptState(portableState);
+  return portableState;
 }
 
 export function getRevisionById(
@@ -751,16 +757,7 @@ function clonePortableValue(value: unknown): unknown {
  * every object and array receives a detached identity for revision snapshots.
  */
 function cloneJsonSerializable(value: unknown, arrayItem = false): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return value;
-  }
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'bigint') {
-    throw new TypeError('BigInt values cannot be stored in portable manuscript JSON.');
-  }
-  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
-    return arrayItem ? null : undefined;
-  }
+  if (value === null || typeof value !== 'object') return portableJsonScalar(value, arrayItem);
 
   if (Array.isArray(value)) {
     return value.map((item) => cloneJsonSerializable(item, true));
@@ -778,4 +775,16 @@ function cloneJsonSerializable(value: unknown, arrayItem = false): unknown {
     });
   }
   return output;
+}
+
+/** Scalar conversions used both by detached snapshots and read-only traversal. */
+export function portableJsonScalar(value: unknown, arrayItem: boolean): unknown {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'bigint') {
+    throw new TypeError('BigInt values cannot be stored in portable manuscript JSON.');
+  }
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return arrayItem ? null : undefined;
+  }
+  return value;
 }

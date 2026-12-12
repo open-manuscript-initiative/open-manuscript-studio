@@ -224,14 +224,16 @@ function normalizeStateForDigest(
 function normalizeBlocksForDigest(blocks: readonly OmiBlock[]): OmiBlock[] {
   return blocks.map((block) => ({
     ...block,
-    visual:
-      block.visual?.kind === 'image' && block.visual.assetId
-        ? { ...block.visual, src: '' }
-        : block.visual,
+    visual: blockVisualForDigest(block.visual),
     children: block.children
       ? normalizeBlocksForDigest(block.children)
       : block.children,
   }));
+}
+
+/** Only block visuals with a stable asset have a non-semantic preview. */
+export function blockVisualForDigest(visual: OmiBlock['visual']): OmiBlock['visual'] {
+  return visual?.kind === 'image' && visual.assetId ? { ...visual, src: '' } : visual;
 }
 
 function canonicalJson(value: unknown): string {
