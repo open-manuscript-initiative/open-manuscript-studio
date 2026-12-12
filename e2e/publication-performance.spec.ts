@@ -85,6 +85,24 @@ for (const workload of workloads) {
       const typed = 'x'.repeat(30);
       await page.keyboard.type(typed, { delay: 20 });
       await expect.poll(() => probe.evaluate((value) => value.samples.length), { timeout: 30_000 }).toBe(typed.length);
+      // The worker can finish after the final key's two animation frames.
+      // Keep observing while ProseMirror applies the resulting page breaks.
+      const content = canvas.locator('.publication-document-content');
+      let lastCommit: string | undefined;
+      let idleSince = 0;
+      await expect.poll(async () => {
+        const { phase, commit } = await content.evaluate(element => ({
+          phase: element.dataset.publicationLayoutPhase,
+          commit: element.dataset.publicationLayoutCommits,
+        }));
+        if (phase !== 'idle' || !commit) {
+          lastCommit = undefined;
+          return false;
+        }
+        if (commit !== lastCommit) idleSince = Date.now();
+        lastCommit = commit;
+        return Date.now() - idleSince >= 300;
+      }, { timeout: 60_000 }).toBe(true);
       if (editingTitle) await expect(target).toHaveValue('Benchmark' + typed);
       else await expect(target).toContainText(typed);
       expect(updateErrors).toEqual([]);
@@ -99,7 +117,10 @@ for (const workload of workloads) {
       const report = {
         workload, openToCaretMs, browser,
         doubleAnimationFrameLatencyMs: { median: percentile(data.samples, 0.5), p95: percentile(data.samples, 0.95), max: Math.max(...data.samples), samples: data.samples },
-        longTasks: data.supportedLongTasks ? { count: data.longTasks.length, totalMs: data.longTasks.reduce((sum, duration) => sum + duration, 0), durations: data.longTasks } : null,
+        longTasks: data.supportedLongTasks ? {
+          count: data.longTasks.length, maxMs: Math.max(0, ...data.longTasks),
+          totalMs: data.longTasks.reduce((sum, duration) => sum + duration, 0), durations: data.longTasks,
+        } : null,
       };
       await testInfo.attach('publication-performance.json', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
     } finally {

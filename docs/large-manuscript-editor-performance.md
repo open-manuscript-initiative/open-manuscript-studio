@@ -220,9 +220,22 @@ document cannot establish its benefit for a long manuscript.
 
 The Playwright report attaches JSON with open-to-caret time (including driver
 overhead), median/p95/maximum keydown-to-second-animation-frame latency (a
-paint proxy, not hardware/display timing), observed long tasks, DOM node count
-and optional Chromium JS heap estimate. The heap estimate is not native RSS or
-Android PSS. No absolute timing threshold is imposed on shared CI machines.
+paint proxy), observed long tasks, DOM node count and an optional Chromium JS
+heap estimate. Measure process RSS and Android PSS separately. No absolute
+timing threshold is imposed on shared CI machines.
+
+The observer stays active after the last key until the layout is idle with
+the same commit counter for at least 300 ms. This includes deferred page
+breaks that can arrive after the final key sample. Inspect `longTasks.maxMs`
+alongside the latency percentiles. Use the same harness on both revisions
+when comparing long tasks because earlier reports stopped at the last input.
+
+The canvas uses one private DOM `Range` per measurement pass that needs text
+geometry. Each text run resets both endpoints before reading line rectangles.
+Creating a range for every run left the browser tracking thousands of live
+positions while ProseMirror moved text into facing-page continuations. The
+300-block workspace regression counts distinct ranges across measurement
+chunks and after zooming, independently of machine speed.
 
 The harness uses source-module fixtures and the development server; it is a
 repeatable comparative diagnostic, not release-build evidence. Repeat on

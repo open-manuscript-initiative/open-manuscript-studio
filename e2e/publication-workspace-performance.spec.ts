@@ -36,6 +36,31 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
     observer?.observe({ entryTypes: ['longtask'] });
     Object.assign(window, { omiPublicationBenchmark: { samples, observer, startedAt: performance.now() } });
   });
+  // Count range identities in actual text measurements. A WeakSet avoids
+  // extending the lifetime of the live ranges the test is checking.
+  const rangeProbe = await page.evaluateHandle(() => {
+    const select = Range.prototype.selectNodeContents;
+    const blocks = new Set<string>();
+    const passes = new Map<string, { seen: WeakSet<Range>; count: number }>();
+    Range.prototype.selectNodeContents = function (node) {
+      select.call(this, node);
+      if (node.nodeType !== Node.TEXT_NODE) return;
+      const block = node.parentElement?.closest<HTMLElement>('[data-block-id^="performance-"]');
+      const pass = block?.closest<HTMLElement>('[data-publication-layout-phase="measuring"]')?.dataset.publicationLayoutPasses;
+      if (!block || !pass) return;
+      blocks.add(block.dataset.blockId!);
+      const entry = passes.get(pass) ?? { seen: new WeakSet<Range>(), count: 0 };
+      if (!entry.seen.has(this)) {
+        entry.seen.add(this);
+        entry.count++;
+        passes.set(pass, entry);
+      }
+    };
+    return () => {
+      Range.prototype.selectNodeContents = select;
+      return { blocks: blocks.size, rangesPerPass: Array.from(passes.values(), entry => entry.count) };
+    };
+  });
   const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const content = canvas.locator('.publication-document-content');
@@ -92,6 +117,10 @@ test('large fixed-scale publication does not repaginate for workspace-only chang
     return now.commits > 0 && now.phase === 'idle' && Date.now() - quietSince > 700;
   }, { timeout: 60_000 }).toBe(true);
   const baseline = await read();
+  const measurements = await rangeProbe.evaluate(stop => stop());
+  await rangeProbe.dispose();
+  expect(measurements.blocks).toBe(300);
+  expect(Math.max(...measurements.rangesPerPass)).toBe(1);
   const baselineBrowser = await captureBrowser();
   await canvas.evaluate(el => el.setAttribute('data-workspace-performance-identity', 'retained'));
   const rail = menu.locator('.publication-style-ribbon');
