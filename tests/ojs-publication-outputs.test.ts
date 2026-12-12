@@ -607,6 +607,47 @@ test('the issue galley receives the parent PDF and each article receives its own
   assert.deepEqual(requests.filter(r => r.action === 'transfer').map(r => [r.publicationId, atob(r.artifactBase64)]),
     [[13, 'a:pdf-print'], [15, 'b:pdf-print']]);
   assert.equal((await issue.transfer()).issueGalleyId, 32);
+  await assert.rejects(issue.transfer(), /do not replay/);
+});
+
+test('whole-issue PDF reserves before reading and cannot replay a lost response', async t => {
+  const { prepareFullIssuePdf } = await import('../src/app/ojsIssuePdfReturn.ts');
+  const { PublicationProvenanceBudget, publicationProvenanceBudget } = await import('../src/services/publicationProvenanceBudget.ts');
+  const { source } = issueBatchFixture();
+  const payload = '%PDF-1.7\nIssue proof\n%%EOF';
+  const pdf = new Blob([payload]);
+  const profile = resolvePublicationProfile(source);
+  const parentBuild = createPublicationBuildManifest({ manuscript: source, profile, artifact: payload,
+    output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: 'issue.pdf' },
+    generator: { applicationVersion: '1', renderer: 'fixture', rendererVersion: '1' } });
+  const plan = { pdf, profile, parentBuild, source, layoutKey: 'layout', renderer: 'fixture',
+    rendererVersion: '1', pageCount: 1, proposals: [] };
+  const target = listOjsIssueTransferTargets(source)[0]!;
+  const budget = new PublicationProvenanceBudget({ maxActiveBuilds: 2, maxInputBytes: pdf.size });
+  t.mock.method(publicationProvenanceBudget, 'acquire', () => budget.acquire());
+  const read = t.mock.method(pdf, 'arrayBuffer');
+  let transfers = 0, inspections = 0;
+  const prepare = () => prepareFullIssuePdf(plan, target, 'hu', async input => {
+    if (input.action === 'inspect') {
+      inspections++;
+      return { ...input, protocol: 'omi-issue-pdf/1', published: false, state: 'a'.repeat(64) };
+    }
+    transfers++;
+    throw new Error('Lost OJS response');
+  });
+  const busy = budget.acquire();
+  busy.reserve(1);
+  await assert.rejects(prepare(), { reason: 'busy' });
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(inspections, 0);
+  busy.release();
+
+  const issue = await prepare();
+  assert.equal(read.mock.callCount(), 1);
+  assert.equal(budget.inputBytes, 0);
+  await assert.rejects(issue.transfer(), /Lost OJS response/);
+  await assert.rejects(issue.transfer(), /do not replay/);
+  assert.equal(transfers, 1);
 });
 
 test('native JATS is selected for matching articles and requires an explicit native receipt', async () => {

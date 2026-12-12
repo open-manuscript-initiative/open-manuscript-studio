@@ -130,4 +130,28 @@ For a single study, inspect its unpublished OJS Production publication and choos
 
 Choose **Download complete issue · EPUB 3** for a single reflowable reading copy, including the cover when configured, title matter, imprint, public editorial board, and articles in manuscript order. The EPUB includes the available journal identifiers and language variants. Each article retains its own DOI and reader links. Approving the current printed ranges adds a page-list entry at each verified article start. Intermediate print pages require a finer-grained verified mapping and are omitted. Missing images, unresolved note projections and unsupported objects block proof preparation with a diagnostic.
 
-OJS 3.5 has an issue galley entity and an editorial issue-galley grid. The Studio Integration publication-artifact endpoint targets a submission and publication version. The complete issue is delivered as a download. An editor can manage an issue galley through the native OJS interface.
+## Whole-issue galleys and native article images
+
+Studio can return the complete planned issue as a PDF or HTML galley with OJS
+Studio Integration 1.14.0 or a compatible later receiver. The Studio connection
+routes `issue-pdf` and `issue-html` under `/api/v1/integrations/connections/:connectionId`
+inspect that issue independently of the per-article `publication-artifact` path.
+They bind the installation, journal, issue, language and inspected state. The
+receipt identifies the native issue galley and file and confirms the artifact
+digest and build. Explicitly confirm the prepared selection. An attempted
+transfer cannot be replayed from the same preparation; after uncertainty,
+inspect the result in OJS before preparing again. Independently accepted
+article files remain in OJS if a later whole-issue operation fails.
+
+The whole-issue PDF must fit the 32 MiB connector limit. Studio reserves
+verification input capacity before reading it and checks the exact bytes with
+asynchronous SHA-256 against the prepared parent build. Base64 transport and
+other browser memory are outside that verification budget.
+
+OJS Studio Integration source 1.15.0 adds native JATS images for eligible
+planned articles. Use this path only with a receiver advertising the
+article-scoped image URL template. The validated XML and the digest-bound
+image bytes are sent together; the receipt must match each image digest.
+Replacing the native JATS can retire its previous image URLs. This is separate
+from the issue galley, and neither operation publishes the issue or article.
+Whole-issue EPUB remains a separate download.

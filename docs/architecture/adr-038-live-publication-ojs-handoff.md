@@ -33,3 +33,11 @@ or incompatible response leaves delivery unconfirmed; inspect the native
 destination before another explicit transfer. The bounded SPEC-230 receipt
 review and pinned native tests are supplemental evidence, not a new Studio
 release gate or an implementation of the Draft's durable delivery ledger.
+
+**2026-12-12 — planned issues.** The issue PDF/HTML galley routes act on the
+native OJS issue, separately from article proofs and the per-article native
+JATS image attachments. Inspect and confirm the exact issue/build, keep earlier
+verified receipts on partial success, and require a new preparation after any
+attempt. Cited images are separately digest-bound payloads. Validate native
+access and replacement behavior with the exact installed plugin; OJS remains
+the editorial authority.
