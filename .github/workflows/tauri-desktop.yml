@@ -48,6 +48,8 @@ on:
       - 'tests/windows-upgrade.py'
       - 'tests/windows-upgrade-ui.mjs'
       - 'tests/windows-msi-transition.py'
+      - 'tests/windows-exe-to-msi.py'
+      - 'tests/windows-exe-to-msi-test.py'
       - 'src/i18n/storage.ts'
       - 'src/main.tsx'
       - 'src/languages/languagePreferences.ts'
@@ -409,6 +411,20 @@ jobs:
           }
           python -u tests/windows-msi-transition.py $previous $nsis[0].FullName
           if ($LASTEXITCODE) { throw 'MSI-to-EXE migration regression failed.' }
+
+      - name: Verify migration from the pinned public EXE to the candidate MSI
+        if: matrix.artifact == 'windows-x86_64'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tests/windows-exe-to-msi-test.py
+          if ($LASTEXITCODE) { throw 'MSI registration guard tests failed.' }
+          $msi = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' -File)
+          if ($msi.Count -ne 1) { throw 'Expected a single candidate MSI.' }
+          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
+          python -u tests/windows-exe-to-msi.py $previous $msi[0].FullName
+          if ($LASTEXITCODE) { throw 'EXE-to-MSI migration regression failed.' }
 
       - name: Verify Windows EXE, language handoff, silent update and removal
         if: matrix.artifact == 'windows-x86_64'
