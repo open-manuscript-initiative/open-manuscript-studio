@@ -46,30 +46,34 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
   const stale = current !== source;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    let cancelled = false;
-    setHtml(''); setBusy('html'); setError(''); setImageWarning(false);
+    setHtml(''); setError(''); setImageWarning(false);
+    if (stale) {
+      setBusy(value => value === 'html' ? null : value);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    setBusy('html');
     void (async () => {
       try {
-        const [{ renderStyleBasedHtml }, { resolvePublicationProfile }, { inlinePublicationArtifactImages }] = await Promise.all([
-          import('../services/publicationStyleExport'), import('../model/publicationProfile'), import('../services/publicationHtmlArtifact'),
+        const [{ renderMobileReaderHtml }, { resolvePublicationProfile }, { prepareMobilePublicationPreview }] = await Promise.all([
+          import('../services/publicationStyleExport'), import('../model/publicationProfile'), import('../services/mobilePublicationPreview'),
         ]);
-        const markup = await renderStyleBasedHtml(source, resolvePublicationProfile(source), 'html');
-        let preview = markup;
-        try {
-          preview = await inlinePublicationArtifactImages(markup, source, 8 * 1024 * 1024, true);
-        } catch {
-          // Missing/oversized resources must not make the text unreadable.
-          if (!cancelled) setImageWarning(true);
+        signal.throwIfAborted();
+        const markup = await renderMobileReaderHtml(source, resolvePublicationProfile(source));
+        const preview = await prepareMobilePublicationPreview(markup, source, signal);
+        if (!signal.aborted) {
+          setImageWarning(preview.imageWarning);
+          setHtml(preview.html);
         }
-        if (!cancelled) setHtml(isolatePreview(preview));
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
-        if (!cancelled) setBusy(null);
+        if (!signal.aborted) setBusy(null);
       }
     })();
-    return () => { cancelled = true; };
-  }, [source, refresh]);
+    return () => controller.abort();
+  }, [source, refresh, stale]);
   async function savePrint() {
     if (busy || stale || pdfLock.current) return;
     pdfLock.current = true; setBusy('pdf'); setError('');
@@ -109,26 +113,4 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
     {error ? <p role="alert">{error}</p> : null}
     {html && !stale ? <iframe title={copy[9]} sandbox="" referrerPolicy="no-referrer" srcDoc={html} /> : null}
   </section>;
-}
-
-/** Prevent network loads and external navigation inside the reader. The
- * publication renderer supplies escaped scholarly HTML; sandbox remains the
- * independent security boundary, including when a source contains bad markup. */
-function isolatePreview(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const policy = doc.createElement('meta');
-  policy.httpEquiv = 'Content-Security-Policy';
-  policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
-  doc.head.prepend(policy);
-  doc.querySelectorAll('script, iframe, object, embed, base, form, meta[http-equiv="refresh"]').forEach(node => node.remove());
-  doc.querySelectorAll('img').forEach(node => {
-    node.removeAttribute('srcset');
-    if (!/^data:image\/(?:png|jpeg|gif|webp|svg\+xml);base64,/i.test(node.getAttribute('src') ?? '')) node.removeAttribute('src');
-  });
-  doc.querySelectorAll('a[href]').forEach(node => {
-    const href = node.getAttribute('href') ?? '';
-    if (!href.startsWith('#')) node.removeAttribute('href');
-    node.removeAttribute('target');
-  });
-  return '<!DOCTYPE html>' + doc.documentElement.outerHTML;
 }

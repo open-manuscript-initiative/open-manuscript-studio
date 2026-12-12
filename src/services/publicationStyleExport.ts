@@ -1065,12 +1065,30 @@ function fillPublisherTemplate(template: string, values: Record<string, string>)
   return template.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_match, key: string) => values[key] ?? '');
 }
 
-export async function renderStyleBasedHtml(
+type StyleRenderContext = { style: PublicationStyle; identity: PublicationPublisherIdentity; embedAssets?: boolean };
+
+export function renderStyleBasedHtml(
   manuscript: OmiManuscript,
   profile: OmiPublicationProfile,
   target: PublicationStyleTarget,
-  context?: { style: PublicationStyle; identity: PublicationPublisherIdentity; embedAssets?: boolean },
+  context?: StyleRenderContext,
 ): Promise<string> {
+  return renderStyledPublication(manuscript, profile, target, context);
+}
+
+/** Unresolved figures retain their labels and captions in the read-only reader.
+ * The mobile image pass removes empty sources and reports the partial preview. */
+export function renderMobileReaderHtml(manuscript: OmiManuscript, profile: OmiPublicationProfile): Promise<string> {
+  return renderStyledPublication(manuscript, profile, 'reader');
+}
+
+async function renderStyledPublication(
+  manuscript: OmiManuscript,
+  profile: OmiPublicationProfile,
+  mode: PublicationStyleTarget | 'reader',
+  context?: StyleRenderContext,
+): Promise<string> {
+  const target = mode === 'reader' ? 'html' : mode;
   const style = normalizePublicationStyle(context?.style ?? loadPublicationStyle(manuscript));
   const appliedTemplate = getAppliedPublicationTemplate(manuscript);
   const identity = context?.identity ?? (appliedTemplate && appliedTemplate.source !== 'document-style'
@@ -1083,7 +1101,11 @@ export async function renderStyleBasedHtml(
     cssFrameShapes: target === 'html' && context?.embedAssets,
     noteLayout: target === 'print' ? 'paged' : undefined,
   });
-  const fatal = rendered.diagnostics.filter(item => item.severity === 'error' && (target !== 'print' || item.code !== 'profile-does-not-support-html'));
+  const fatal = rendered.diagnostics.filter(item => {
+    if (item.severity !== 'error') return false;
+    if (mode === 'reader' && (item.code === 'html-asset-metadata-missing' || item.code === 'html-image-source-missing')) return false;
+    return target !== 'print' || item.code !== 'profile-does-not-support-html';
+  });
   if (fatal.length) throw new Error(fatal.map(item => item.message).join('\n'));
   // Keep DOM parsing confined to the semantic article produced by our HTML
   // renderer. Publication-style and publisher values can originate in local
