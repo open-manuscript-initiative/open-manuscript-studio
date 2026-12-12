@@ -66,6 +66,11 @@ oversized or mismatched response enables an explicit local retry. Closing a
 pending preview cancels its download. A new build selects a new file whenever
 the viewer program or template changes.
 
+Print preparation embeds the checked original image for both ordinary figures
+and the SVG backgrounds behind text labels. It counts every use against the
+output size limit before encoding, reads each referenced asset once and
+rejects missing or changed artwork. Ordinary hyperlinks remain untouched.
+
 The tab keeps only the verified viewer program in memory. This works on
 shared devices without saving manuscript data, rendering results or session
 credentials in a new persistent cache. Each attempt starts in a fresh opaque

@@ -8,6 +8,7 @@ import {
   type OmiPublicationProfile,
 } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
+import { utf8ByteLength } from './publicationProvenanceBudget';
 import { getAssetPayload } from './assetRepository';
 import { renderHtmlArticle } from './exportHtml';
 
@@ -64,37 +65,56 @@ export async function inlinePublicationArtifactImages(
   allowSvg = false,
   assetOwnerId = manuscript.id,
 ): Promise<string> {
-  let html = input;
+  // Studio emits double-quoted image attributes. Annotated figures carry
+  // their original background in SVG <image>, separate from their labels.
+  // Limit substitutions to image elements so ordinary links stay unchanged.
+  const images = /(<(?:img\b[^<>]*?\ssrc|image\b[^<>]*?\s(?:xlink:)?href)=")([^"]*)"/g;
+  const occurrences = new Map<string, number>();
+  for (const match of input.matchAll(images)) {
+    const source = match[2]!;
+    occurrences.set(source, (occurrences.get(source) ?? 0) + 1);
+  }
+  // Snapshot the same metadata for admission and verification across async reads.
+  const assets = new Map<string, { id: string; mediaType: string; size: number; digest: string }>();
   for (const asset of manuscript.assets ?? []) {
-    const escaped = assetPath(asset).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    if (!html.includes(`src="${escaped}"`)) continue;
-    if (![ 'image/png','image/jpeg','image/gif','image/webp', ...(allowSvg ? ['image/svg+xml'] : []) ].includes(asset.mediaType)) {
+    const source = assetPath(asset).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    if (!occurrences.has(source)) continue;
+    if (asset.checksum?.algorithm !== 'sha256' || asset.checksum.scope !== 'raw-bytes' ||
+        !Number.isSafeInteger(asset.size) || asset.size <= 0) throw new Error(`Image integrity check failed: ${asset.id}`);
+    assets.set(source, { id: asset.id, size: asset.size, mediaType: asset.mediaType, digest: asset.checksum.value.toLowerCase() });
+  }
+  const embedded = new Map<string, string>();
+  const allowed = allowSvg ? /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[a-zA-Z0-9+/=]+$/
+    : /^data:image\/(png|jpeg|gif|webp);base64,[a-zA-Z0-9+/=]+$/;
+  // Charge every copy before allocating base64 or expanding repeated images.
+  let size = utf8ByteLength(input);
+  for (const [source, count] of occurrences) {
+    const asset = assets.get(source);
+    if (!asset) {
+      if (!allowed.test(source)) throw new Error(
+        'HTML publication images must be embedded PNG, JPEG, GIF or WebP files. Import remote images first.',
+      );
+      continue;
+    }
+    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp', ...(allowSvg ? ['image/svg+xml'] : [])].includes(asset.mediaType)) {
       throw new Error(`Unsupported publication image: ${asset.id}`);
     }
+    const urlLength = `data:${asset.mediaType};base64,`.length + 4 * Math.ceil(asset.size / 3);
+    size += count * (urlLength - utf8ByteLength(source));
+  }
+  if (size > maxBytes) {
+    throw new Error(`The publication input exceeds the ${Math.floor(maxBytes / 1024 / 1024)} MiB limit.`);
+  }
+  for (const [source, asset] of assets) {
     const bytes = await getAssetPayload(assetOwnerId, asset.id);
-    if (!bytes || bytes.byteLength !== asset.size || (await sha256Hex(bytes)) !== asset.checksum.value.toLowerCase()) {
+    if (!bytes || bytes.byteLength !== asset.size || (await sha256Hex(bytes)) !== asset.digest) {
       throw new Error(`Image integrity check failed: ${asset.id}`);
     }
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-    html = html.replaceAll(`src="${escaped}"`, `src="data:${asset.mediaType};base64,${btoa(binary)}"`);
+    embedded.set(source, `data:${asset.mediaType};base64,${btoa(binary)}`);
   }
 
-  for (const image of html.matchAll(/<img\b[^>]*\bsrc="([^"]*)"/g)) {
-    if (
-      !(allowSvg ? /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[a-zA-Z0-9+/=]+$/ : /^data:image\/(png|jpeg|gif|webp);base64,[a-zA-Z0-9+/=]+$/).test(
-        image[1] ?? '',
-      )
-    ) {
-      throw new Error(
-        'HTML publication images must be embedded PNG, JPEG, GIF or WebP files. Import remote images first.',
-      );
-    }
-  }
-
-  if (new TextEncoder().encode(html).length > maxBytes) {
-    throw new Error(`The publication input exceeds the ${Math.floor(maxBytes / 1024 / 1024)} MiB limit.`);
-  }
-
-  return html;
+  return input.replace(images, (match, prefix: string, source: string) =>
+    embedded.has(source) ? `${prefix}${embedded.get(source)}"` : match);
 }

@@ -1093,6 +1093,24 @@ test('web print preview prepares a fresh isolated print session after going offl
     if (request.url().includes('/local-typesetter/')) programs.push(request.url());
   });
   await setTitle('Before disconnect');
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    const {createAssetMetadata} = await import('/src/model/assets.ts');
+    const {createImageBlock} = await import('/src/model/visualBlocks.ts');
+    const {createTextBox} = await import('/src/model/textBoxes.ts');
+    const {putAssetPayload} = await import('/src/services/assetRepository.ts');
+    const {manuscript, loadManuscript} = useStudioStore.getState();
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#008080';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), c => c.charCodeAt(0));
+    const asset = await createAssetMetadata(bytes, { id: 'preview-plate', mediaType: 'image/png' });
+    await putAssetPayload(manuscript.id, asset.id, bytes);
+    const figure = createImageBlock({ assetId: asset.id, src: '', mediaType: asset.mediaType,
+      alt: 'Plate', width: canvas.width, height: canvas.height, textBoxes: [createTextBox('Map legend')] });
+    loadManuscript({ ...manuscript, assets: [asset], sections: [{id: 'chapter', title: 'Chapter', blocks: [figure]}] });
+  });
   await open();
   expect(programs).toHaveLength(1);
   expect(programs[0]).toMatch(/\/local-typesetter\/viewer-[a-f0-9]{64}\.html$/);
@@ -1102,12 +1120,15 @@ test('web print preview prepares a fresh isolated print session after going offl
   await expect(paper).toContainText('Before disconnect');
   const unexpected: string[] = [];
   page.on('request', request => {
-    if (/\/local-typesetter\/|\/api\/publication\/|127\.0\.0\.1:43871/.test(request.url())) unexpected.push(request.url());
+    if (/\/local-typesetter\/|\/media\/images\/|\/api\/publication\/|127\.0\.0\.1:43871/.test(request.url())) unexpected.push(request.url());
   });
   await context.setOffline(true);
   await dialog.getByRole('button', {name:'Prepare all pages for printing'}).click();
   await expect(dialog.getByRole('button', {name:'Print / Save as PDF'})).toBeEnabled();
   await expect(paper).toContainText('Before disconnect');
+  await expect(paper).toContainText('Map legend');
+  expect(await paper.locator('svg image').evaluate(image =>
+    (image.getAttribute('href') ?? image.getAttribute('xlink:href'))?.startsWith('data:image/png;base64,'))).toBe(true);
   await paper.evaluate(() => { window.print = () => document.body.setAttribute('data-print-called', 'yes'); });
   await dialog.getByRole('button', {name:'Print / Save as PDF'}).click();
   await expect(viewer.locator('body')).toHaveAttribute('data-print-called', 'yes');
