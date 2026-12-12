@@ -24,13 +24,33 @@ def msi_location(registrations, wix_version, allowed_locations):
     raise RuntimeError(f'MSI installed outside the expected test locations: {registered}')
 
 
+def protected_msi_location(registrations, wix_version, machine_location):
+    """The default machine-wide installation must not reuse a user-writable path."""
+    return msi_location(registrations, wix_version, (machine_location,))
+
+
+def verify_retained_nsis_path(location):
+    """Prove that the pinned historical uninstaller left the HKCU path behind."""
+    import winreg
+
+    # The pinned 0.3.0-beta.13 EXE derives its manufacturer from its bundle ID.
+    key = r'Software\openmanuscript\Open Manuscript Studio'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0,
+                        winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as handle:
+        value, kind = winreg.QueryValueEx(handle, '')
+    if kind != winreg.REG_SZ or ntpath.normcase(ntpath.normpath(value)) != ntpath.normcase(ntpath.normpath(location)):
+        raise RuntimeError('Historical NSIS installation path was not retained in HKCU')
+    print('Verified historical HKCU install path remains before MSI installation', flush=True)
+
+
 def run(previous, candidate):
     shared = runpy.run_path(str(Path(__file__).with_name('windows-msi-transition.py')))
     upgrade = shared['_shared']
     require, digest, installations = (shared[name] for name in ('require', 'digest', 'installations'))
     installed_version, native_phase, historical_fixture = (shared[name] for name in (
         'installed_version', 'native_phase', 'historical_fixture'))
-    remove_test_install, msi_command = (shared[name] for name in ('remove_test_install', 'msi_command'))
+    remove_test_install, msi_command, verify_msi_acl = (shared[name] for name in (
+        'remove_test_install', 'msi_command', 'verify_msi_acl'))
     wait_until = upgrade['wait_until']
     product, bundle_id, baseline = (shared[name] for name in ('PRODUCT', 'BUNDLE_ID', 'BASELINE'))
     require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted',
@@ -94,19 +114,17 @@ def run(previous, candidate):
             require(data.is_dir() and not handoff.exists(), 'EXE removal changed the native user profile')
             check_files()
             print('Verified EXE removal and retained documents before MSI installation', flush=True)
+            verify_retained_nsis_path(location)
             msi_command(candidate, '/i')
-            target = msi_location(installations(), wix_version, allowed)
+            target = protected_msi_location(installations(), wix_version, machine_location)
             new_app = target / app.name
             require(new_app.is_file() and digest(new_app) != old_binary,
                     'MSI did not install a different application binary')
-            require(not uninstall.exists() and (target == location or not app.exists()),
+            require(not uninstall.exists() and not app.exists(),
                     'An old NSIS binary or uninstaller remains')
             require(not handoff.exists(), 'MSI fabricated an installer language handoff')
-            if target == location:
-                print('::warning::Machine-wide MSI reused the former per-user install location; '
-                      'directory ACL and installer-path security require separate acceptance.', flush=True)
-            else:
-                print('Machine-wide MSI installed under Program Files', flush=True)
+            verify_msi_acl(target)
+            print('Machine-wide MSI installed under protected Program Files, ignoring retained HKCU path', flush=True)
             check_files()
             native_phase(new_app, 'upgrade', fixture, checkpoint, *docs)
             check_files()
