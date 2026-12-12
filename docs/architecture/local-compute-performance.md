@@ -414,3 +414,41 @@ invalidations before the picker and first write, cancellation, and completion of
 the accepted desktop/Android PDF and its digest-matched sidecar. These synthetic
 transport and native-adapter regressions do not establish renderer conformance or
 physical-device save-dialog acceptance.
+
+## LCC-09j — Streamed PDF response byte budgets
+
+Ordinary render and slice responses now count actual streamed bytes before
+retaining them, using the existing 96 MiB PDF limit. Physical-page evidence uses
+the same reader with its existing 16 MiB limit, and the local binary batch reader
+shares it with its existing 96 MiB plus envelope allowance. Missing, understated
+or compressed-content lengths cannot bypass the actual decoded byte limit.
+Oversized or malformed declared lengths are rejected before body consumption;
+the declared length is not required to equal the decoded length.
+
+Storage is accumulated in blocks of at most 256 KiB. This bounds retained part
+metadata even when the response arrives in many tiny chunks. Incoming chunks are
+copied before the next read, preserving exact bytes if a producer reuses its
+buffer. The reader rejects before retaining an over-budget chunk, cancels the
+stream and releases its reader lock. A failed or non-settling cancellation does
+not delay reporting the original failure. Caller aborts interrupt pending reads
+and retain their original reason.
+
+These are application-level response budgets, not a hard browser or process RSS
+limit: upstream network buffers, the current incoming chunk, Blob construction
+and subsequent decoding/validation can require additional memory. MIME, PDF
+signature, page-count/order and batch identity/digest checks remain in place.
+Accepted output bytes and renderer metadata are preserved.
+
+Renderer error bodies are separately limited to 64 KiB before JSON parsing.
+Valid error messages remain available; oversized or malformed error payloads use
+the existing HTTP-status fallback. No retry or destination change is introduced.
+Cancelling an oversized local response releases its existing queue ownership so
+the next queued local request can proceed.
+
+Regression coverage includes exact limits, dishonest headers, byte views,
+fragmented UTF-8, tiny and mixed-size chunks, mutable source buffers, read errors,
+pending aborts and cancellation failures. Public PDF API tests exercise the real
+96 MiB/16 MiB/64 KiB boundaries. Browser cases use the captured local processor
+and queue with synthetic streaming loopback responses, check successful local
+recovery and assert no shared-server processing request. They establish client
+transport behavior, not independent renderer or physical-device acceptance.

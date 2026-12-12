@@ -1,8 +1,10 @@
 import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
 import { validationSha256 } from './validationResponse';
+import { readBoundedResponseBlob } from './boundedResponseBlob';
 
 const MAX_PDF_BYTES = 96 * 1024 * 1024;
 const MAX_PAGE_EVIDENCE_BYTES = 16 * 1024 * 1024;
+const MAX_ERROR_BYTES = 64 * 1024;
 export const MAX_ISSUE_BATCH_RANGES = 8;
 const BATCH_MEDIA = 'application/vnd.omi.issue-pdf-slices';
 const BATCH_HEADER_BYTES = 48;
@@ -17,13 +19,12 @@ async function checkPdf(blob: Blob): Promise<void> {
   }
 }
 
-async function readPdf(response: Response): Promise<Blob> {
-  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf' ||
-      Number(response.headers.get('content-length')) > MAX_PDF_BYTES) {
+async function readPdf(response: Response, signal?: AbortSignal): Promise<Blob> {
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf') {
     void response.body?.cancel().catch(() => {});
     throw new Error('The processor returned an invalid PDF response.');
   }
-  const artifact = await response.blob();
+  const artifact = await readBoundedResponseBlob(response, MAX_PDF_BYTES, signal);
   await checkPdf(artifact);
   return artifact;
 }
@@ -45,10 +46,10 @@ export async function renderPdfArtifact(
   const response = await processor.post('/render/pdf', 'application/json', 'application/pdf', JSON.stringify({ html, fileName }), signal);
 
   if (!response.ok) {
-    throw await pdfRenderError(response);
+    throw await pdfRenderError(response, signal);
   }
 
-  const blob = await readPdf(response);
+  const blob = await readPdf(response, signal);
   signal?.throwIfAborted();
   processor.assertCurrent();
   return {
@@ -59,13 +60,16 @@ export async function renderPdfArtifact(
   };
 }
 
-async function pdfRenderError(response: Response): Promise<Error> {
+async function pdfRenderError(response: Response, signal?: AbortSignal): Promise<Error> {
   try {
-    const payload = await response.json() as {
+    const body = await readBoundedResponseBlob(response, MAX_ERROR_BYTES, signal);
+    const payload = JSON.parse(await body.text()) as {
       error?: { message?: string };
     };
-    if (payload.error?.message) return new Error(payload.error.message);
+    signal?.throwIfAborted();
+    if (typeof payload?.error?.message === 'string' && payload.error.message) return new Error(payload.error.message);
   } catch {
+    signal?.throwIfAborted();
     // Use the stable fallback below.
   }
   return new Error(`PDF rendering failed with HTTP ${response.status}.`);
@@ -105,29 +109,11 @@ function assertBatchRanges(ranges: readonly PdfRange[], pageCount: number, paren
 }
 
 async function readBoundedBatch(response: Response): Promise<Blob> {
-  if (!response.body ||
-      response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== BATCH_MEDIA ||
-      Number(response.headers.get('content-length')) > MAX_BATCH_BYTES) {
-    await response.body?.cancel().catch(() => {});
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== BATCH_MEDIA) {
+    void response.body?.cancel().catch(() => {});
     throw new Error('Invalid local PDF batch response.');
   }
-  const reader = response.body.getReader();
-  const parts: BlobPart[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BATCH_BYTES) throw new Error('Local PDF batch response exceeds limit.');
-      // Copy only this chunk; BlobPart requires an ArrayBuffer-backed view.
-      parts.push(new Uint8Array(value));
-    }
-    return new Blob(parts, { type: BATCH_MEDIA });
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
-  } finally { reader.releaseLock(); }
+  return readBoundedResponseBlob(response, MAX_BATCH_BYTES);
 }
 
 function hex(bytes: Uint8Array): string {
@@ -197,13 +183,11 @@ export async function inspectRenderedIssuePages(pdf: Blob, session?: Publication
   const processor = session ?? await capturePublicationProcessor();
   const response = await processor.post('/inspect/pdf-pages', 'application/pdf', 'application/json', pdf);
   if (!response.ok) throw await pdfRenderError(response);
-  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
-      Number(response.headers.get('content-length')) > MAX_PAGE_EVIDENCE_BYTES) {
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     void response.body?.cancel().catch(() => {});
     throw new Error('Invalid PDF page evidence response.');
   }
-  const evidence = await response.blob();
-  if (evidence.size > MAX_PAGE_EVIDENCE_BYTES) throw new Error('PDF page evidence exceeds limit.');
+  const evidence = await readBoundedResponseBlob(response, MAX_PAGE_EVIDENCE_BYTES);
   const result = JSON.parse(await evidence.text()) as { pageCount?: unknown; pages?: unknown } | null;
   processor.assertCurrent();
   if (!result || !Array.isArray(result.pages) || !result.pages.length || result.pages.length > 2000 ||
