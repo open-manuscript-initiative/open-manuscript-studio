@@ -46,6 +46,16 @@ Typical outputs are:
 - Linux: AppImage and DEB packages when supported by the build host
 - macOS: application bundle and DMG when supported by the build host
 
+## Installing interface languages
+
+The interactive Windows EXE offers multiple selections before Finish. The local main window reads only the selected locale codes from the per-user installer file. Silent installs, updates and unattended deployments do not stop for this page. On first launch without a usable selection, including MSI, Store, Linux, macOS and mobile installs, Studio opens a local setup dialog before sign-in. A previously customized list is preselected on upgrade. The website keeps its existing language controls.
+
+Choose one or more interface languages and a default. Reopen the last item in the language switcher on the sign-in page or use Settings to change the selection later. At least one language must remain. Manuscript, metadata, proofreading, hyphenation and translation preferences are separate.
+
+The signed package retains its offline sources, so selecting fewer languages does not reduce the installer download. Studio unpacks the chosen catalogs into a dedicated device store. English remains the built-in fallback, even when hidden from the switcher. Languages with partial coverage reuse English strings and any available platform translations. The Play catalog is read at runtime. Missing or older local copies are refreshed from the bundle on use.
+
+`npm run icons:generate` also builds the Windows bitmaps, the NSIS list from the UI registry, and the macOS disk image background. Exercise first launch, relaunch, switching, removal and failed writes with `npx playwright test e2e/ui-language-installation.spec.ts`. On Windows, also check an interactive EXE installation and a silent upgrade with an existing selection.
+
 ## GitHub Actions desktop builds
 
 The `Tauri Desktop Builds` workflow builds and stores workflow artifacts for:

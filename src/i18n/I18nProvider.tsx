@@ -17,6 +17,8 @@ import {
   saveEnabledUiLocales,
   saveUiLocale,
 } from './storage';
+import { UiLanguageSetup } from '../components/UiLanguageSetup';
+import { installedUi } from './nativeUiPacks';
 import { getStudioLocaleDirection } from './platformLocales';
 import { translate, translateCatalog, type AppTranslationKey } from './translate';
 import type { SupportedLocale } from './types';
@@ -24,6 +26,7 @@ import type { SupportedLocale } from './types';
 export interface I18nContextValue {
   locale: SupportedLocale;
   enabledLocales: readonly SupportedLocale[];
+  manageUiLanguages?: () => void;
   setLocale: (locale: SupportedLocale) => void;
   setLocaleEnabled: (
     locale: SupportedLocale,
@@ -44,8 +47,12 @@ export function I18nProvider({ children }: PropsWithChildren) {
   );
   const [translationRevision, setTranslationRevision] = useState(0);
   const localeRequestId = useRef(0);
+  const [managing, setManaging] = useState(false);
+  const installed = installedUi();
 
   const setLocale = useCallback((nextLocale: SupportedLocale) => {
+    const profile = installedUi();
+    if (profile && !profile.locales.includes(nextLocale)) return;
     const requestId = ++localeRequestId.current;
 
     void loadTranslationDictionary(nextLocale)
@@ -81,6 +88,7 @@ export function I18nProvider({ children }: PropsWithChildren) {
 
   const setLocaleEnabled = useCallback(
     (targetLocale: SupportedLocale, enabled: boolean) => {
+      if (installedUi()) return;
       setEnabledLocales((currentEnabledLocales) => {
         if (!enabled && targetLocale === locale) {
           return currentEnabledLocales;
@@ -145,12 +153,27 @@ export function I18nProvider({ children }: PropsWithChildren) {
     enabledLocales,
     setLocale,
     setLocaleEnabled,
+    manageUiLanguages: installed ? () => {
+      localeRequestId.current++;
+      setManaging(true);
+    } : undefined,
     t,
   };
 
   return (
     <I18nContext.Provider value={value}>
       {children}
+      {managing && installed && (
+        <UiLanguageSetup
+          initial={installed}
+          onCancel={() => setManaging(false)}
+          onAccept={next => {
+            setEnabledLocales(next.locales);
+            setLocaleState(next.active);
+            setManaging(false);
+          }}
+        />
+      )}
     </I18nContext.Provider>
   );
 }

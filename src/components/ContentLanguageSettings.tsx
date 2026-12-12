@@ -1,3 +1,4 @@
+import { setupLabels } from '../i18n/uiSetupCopy';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -169,6 +170,7 @@ export function ContentLanguageSettings() {
   const {
     locale,
     enabledLocales,
+    manageUiLanguages,
     setLocaleEnabled,
     t,
   } = useTranslation();
@@ -195,36 +197,46 @@ export function ContentLanguageSettings() {
             <div className="studio-language-setting-heading">
               <div>
                 <h5>{t('studio.settings.interfaceLanguages')}</h5>
-                <p>{t('studio.settings.interfaceLanguagesDescription')}</p>
+                <p>{manageUiLanguages
+                  ? enabledLocales.map(tag => localeLabels[tag]).join(', ')
+                  : t('studio.settings.interfaceLanguagesDescription')}</p>
               </div>
             </div>
-            <div className="studio-language-chip-list">
-              {supportedLocales.map((supportedLocale) => {
-                const enabled = enabledLocales.includes(supportedLocale);
-                const current = supportedLocale === locale;
-                return (
-                  <label
-                    className={`studio-language-chip studio-language-chip--toggle${current ? ' studio-language-chip--current' : ''}`}
-                    key={supportedLocale}
-                    title={current ? t('studio.settings.currentLanguage') : undefined}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      disabled={current}
-                      onChange={(event) =>
-                        setLocaleEnabled(supportedLocale, event.target.checked)
-                      }
-                    />
-                    <strong>{localeLabels[supportedLocale]}</strong>
-                    <code>{supportedLocale}</code>
-                  </label>
-                );
-              })}
-            </div>
-            <small className="studio-language-inline-hint">
-              {t('studio.settings.currentLanguageHint')}
-            </small>
+            {manageUiLanguages ? (
+              <button type="button" className="ui-setup-manage" onClick={manageUiLanguages}>
+                {setupLabels[locale][0]}…
+              </button>
+            ) : (
+              <>
+                <div className="studio-language-chip-list">
+                  {supportedLocales.map((supportedLocale) => {
+                    const enabled = enabledLocales.includes(supportedLocale);
+                    const current = supportedLocale === locale;
+                    return (
+                      <label
+                        className={`studio-language-chip studio-language-chip--toggle${current ? ' studio-language-chip--current' : ''}`}
+                        key={supportedLocale}
+                        title={current ? t('studio.settings.currentLanguage') : undefined}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={enabled}
+                          disabled={current}
+                          onChange={(event) =>
+                            setLocaleEnabled(supportedLocale, event.target.checked)
+                          }
+                        />
+                        <strong>{localeLabels[supportedLocale]}</strong>
+                        <code>{supportedLocale}</code>
+                      </label>
+                    );
+                  })}
+                </div>
+                <small className="studio-language-inline-hint">
+                  {t('studio.settings.currentLanguageHint')}
+                </small>
+              </>
+            )}
           </section>
 
           <LanguageListEditor

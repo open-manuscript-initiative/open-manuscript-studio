@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows-installer-languages",
+  "description": "Read the Windows installer's interface language choices in the local main WebView.",
+  "local": true,
+  "platforms": ["windows"],
+  "webviews": ["main"],
+  "permissions": [
+    {
+      "identifier": "fs:allow-read-text-file",
+      "allow": [{ "path": "$APPLOCALDATA/installer-ui-languages.txt" }]
+    }
+  ]
+}

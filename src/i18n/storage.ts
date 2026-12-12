@@ -1,3 +1,4 @@
+import { installedUi, saveUiSelection } from './nativeUiPacks';
 import {
   DEFAULT_LOCALE,
   isSupportedLocale,
@@ -21,6 +22,8 @@ const PREVIOUS_UI_LOCALES = new Set([
 export function loadUiLocale(): SupportedLocale {
   if (typeof window === 'undefined') return DEFAULT_LOCALE;
 
+  const installed = installedUi();
+  if (installed) return installed.active;
   const stored = window.localStorage.getItem(UI_LOCALE_STORAGE_KEY);
   const storedLocale = resolveStudioUiLocale(stored);
   if (storedLocale && isSupportedLocale(storedLocale)) {
@@ -34,6 +37,11 @@ export function loadUiLocale(): SupportedLocale {
 }
 
 export function saveUiLocale(locale: SupportedLocale): void {
+  const installed = installedUi();
+  if (installed) {
+    if (installed.locales.includes(locale)) saveUiSelection({ ...installed, active: locale });
+    return;
+  }
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(UI_LOCALE_STORAGE_KEY, locale);
   }
@@ -53,6 +61,8 @@ export function loadEnabledUiLocales(): SupportedLocale[] {
     return [...supportedLocales];
   }
 
+  const installed = installedUi();
+  if (installed) return installed.locales;
   migrateLegacyEnabledUiLocales();
 
   const stored = window.localStorage.getItem(

@@ -1,3 +1,4 @@
+import { readUiPack } from './nativeUiPacks';
 import { applyPlayCatalog } from './playCatalog';
 import { CATALOG_LOCALES } from './catalogLocales';
 import englishDictionaryJson from './locales/en/studio.json' with { type: 'json' };
@@ -54,6 +55,20 @@ export function isTranslationDictionaryLoaded(
   return translations[locale] !== undefined;
 }
 
+export async function unpackUiDictionary(locale: SupportedLocale): Promise<TranslationDictionary | null> {
+  const loader = jsonLocaleModules[localeModulePath(locale)];
+  const dictionary = loader
+    ? await loader()
+    : englishDictionary;
+  const baseTranslations = locale === 'he'
+    ? (await import('./hebrewBaseTranslations')).hebrewBaseTranslations
+    : undefined;
+  const localized = canonicalLocales.has(locale)
+    ? dictionary
+    : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary, baseTranslations);
+  return localized === englishDictionary ? null : localized;
+}
+
 export async function loadTranslationDictionary(
   locale: SupportedLocale,
 ): Promise<TranslationDictionary> {
@@ -68,16 +83,7 @@ export async function loadTranslationDictionary(
   }
 
   const loadPromise = (async () => {
-    const loader = jsonLocaleModules[localeModulePath(locale)];
-    const dictionary = loader
-      ? await loader()
-      : englishDictionary;
-    const baseTranslations = locale === 'he'
-      ? (await import('./hebrewBaseTranslations')).hebrewBaseTranslations
-      : undefined;
-    const localized = canonicalLocales.has(locale)
-      ? dictionary
-      : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary, baseTranslations);
+    const localized = (await readUiPack(locale, unpackUiDictionary)) ?? englishDictionary;
     let result = localized;
     if (loadPlatformCatalog) {
       try {

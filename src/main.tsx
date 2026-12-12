@@ -4,6 +4,9 @@ import './i18n/registerViteLocaleLoaders';
 import ReactDOM from 'react-dom/client';
 
 import { PublicationProcessorDialog } from './components/PublicationProcessorDialog';
+import { UiLanguageSetup } from './components/UiLanguageSetup';
+import { isNativeStudioRuntime } from './platform/nativeServerSelection';
+import { installUiPacks, startUiInstallation, uiSelection } from './i18n/nativeUiPacks';
 import { App } from './App';
 import { getOjsIssueProgressToken, getOmpVolumeProgressToken, OjsIssueImportProgress } from './components/OjsIssueImportProgress';
 import { initializeLastSessionPersistence } from './app/lastSessionPersistence';
@@ -12,6 +15,9 @@ import {
   I18nProvider,
   loadTranslationDictionary,
   resolveInitialUiLocale,
+  loadEnabledUiLocales,
+  supportedLocales,
+  unpackUiDictionary,
 } from './i18n';
 import { restorePendingExternalLaunchToLocation } from './services/pendingExternalLaunch';
 import { initializeEditorMemoryPreferences } from './services/editorMemoryPreferences';
@@ -75,7 +81,42 @@ function delay(milliseconds: number): Promise<void> {
   });
 }
 
+const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
+
+async function setupInterface(): Promise<void> {
+  if (!isNativeStudioRuntime() || startUiInstallation() || issueProgressToken || volumeProgressToken) return;
+
+  const active = resolveInitialUiLocale();
+  const previous = loadEnabledUiLocales();
+  const defaults = previous.length === supportedLocales.length ? [active] : previous;
+  let initial = { locales: defaults, active };
+  if (/Windows/i.test(navigator.userAgent)) {
+    try {
+      const { readTextFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
+      const saved = await readTextFile('installer-ui-languages.txt', { baseDir: BaseDirectory.AppLocalData });
+      const windows = uiSelection(saved.trim().split(','), active);
+      if (windows) {
+        initial = windows;
+        await installUiPacks(windows, unpackUiDictionary);
+        return;
+      }
+    } catch {
+      // MSI, Store, interrupted installs and unreadable preferences use the same local setup.
+    }
+  }
+
+  await new Promise<void>(resolve => {
+    root.render(
+      <>
+        <main className="auth-page auth-page-login" aria-hidden="true" />
+        <UiLanguageSetup initial={initial} onAccept={() => resolve()} />
+      </>,
+    );
+  });
+}
+
 async function bootstrap(): Promise<void> {
+  await setupInterface();
   const sessionRestore = initializeLastSessionPersistence();
   const initialLocale = resolveInitialUiLocale();
   const localeReady = loadTranslationDictionary(initialLocale).catch((error) => {
@@ -105,9 +146,7 @@ async function bootstrap(): Promise<void> {
     console.warn('Studio session restore could not complete.', error);
   });
 
-  ReactDOM.createRoot(
-    document.getElementById('root') as HTMLElement
-  ).render(
+  root.render(
     <React.StrictMode>
       <I18nProvider>
         {volumeProgressToken ? <OjsIssueImportProgress token={volumeProgressToken} platform="omp" /> : issueProgressToken ? <OjsIssueImportProgress token={issueProgressToken} /> : <App />}
