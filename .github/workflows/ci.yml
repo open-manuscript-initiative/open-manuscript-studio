@@ -93,6 +93,9 @@ jobs:
       - name: Test bounded local workstation queue and response lifetime
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/local-workstation-queue.test.ts tests/local-pdf-render-reuse.test.ts
 
+      - name: Test shared processing policy discovery and upload admission
+        run: node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/server-compute-policy.test.ts
+
       - name: Test PDF delivery invalidation through sidecar preparation and native save
         run: node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-delivery-currentness.test.ts
 
@@ -161,6 +164,12 @@ jobs:
       - name: Typecheck server API
         working-directory: server
         run: npm run typecheck
+
+      - name: Test server processing policy before body parsing
+        run: |
+          (cd server && node --import tsx --test src/config/serverComputePolicy.test.ts)
+          npx tsc -p server/tsconfig.json
+          node --test --experimental-test-module-mocks tests/server-compute-policy-routes.test.mjs
 
       - name: Test working role preference persistence
         run: npm run test:workflow-role-persistence
@@ -390,6 +399,9 @@ jobs:
 
       - name: Verify local processor transport, priority queue and destination boundary
         run: npx playwright test e2e/lcc-02-pdf-processor.spec.ts e2e/lcc-09-pdf-export-delivery.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Verify shared processing policy and no-upload failures
+        run: npx playwright test e2e/lcc-11-remote-compute-policy.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Exercise sustained publication typing with a slower CPU
         env:

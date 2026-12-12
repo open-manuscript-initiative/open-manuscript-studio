@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { requireSession } from '../middleware/requireSession.js';
+import { requireServerCompute } from '../middleware/serverComputePolicy.js';
 import {
   MAX_JATS_VALIDATION_BYTES,
   validateJats14ArticleAuthoring,
@@ -22,6 +23,7 @@ const requestSchema = z.object({
 publicationValidationRouter.post(
   '/validate/jats',
   requireSession,
+  requireServerCompute('validateJats'),
   async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
 

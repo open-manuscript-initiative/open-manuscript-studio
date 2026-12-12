@@ -42,6 +42,7 @@ for (const width of [1440, 393]) {
           : new TextEncoder().encode('%PDF-1.7\nSynthetic UI fixture');
       if (format === 'pdf') await page.getByLabel('PDF import processing location').selectOption('server');
       const input = page.locator(`input[type="file"][accept^=".${format}"]`);
+      if (format === 'pdf') await expect(input).toBeEnabled();
       const file = { name: `candidate.${format}`, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) };
       await input.setInputFiles(file);
       const review = page.getByRole('region', { name: 'Review import source', exact: true });
@@ -94,6 +95,7 @@ for (const width of [1440, 393]) {
         const bytes = format === 'docx' ? buildDocxExport(manuscript).bytes
           : format === 'odt' ? buildOdtExport(manuscript).bytes : new TextEncoder().encode('%PDF-1.7\nFixture');
         if (format === 'pdf') await page.getByLabel('PDF import processing location').selectOption('server');
+        if (format === 'pdf') await expect(page.locator('input[type="file"][accept^=".pdf"]')).toBeEnabled();
         await page.locator(`input[type="file"][accept^=".${format}"]`).setInputFiles({
           name: `candidate.${format}`, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes),
         });

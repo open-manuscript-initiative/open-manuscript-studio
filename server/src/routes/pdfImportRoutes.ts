@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
 import { PdfImportCapacityError } from '../import/pdf/pdfImportAdmission.js';
+import { requireServerCompute } from '../middleware/serverComputePolicy.js';
 
 import {
   createPdfImportJob,
@@ -20,6 +21,8 @@ const pdfBody = express.raw({
 });
 
 pdfImportRouter.use(requireSession);
+
+pdfImportRouter.post('/pdf', requireServerCompute('importPdf'));
 
 // Reject busy-process/user uploads before express.raw allocates up to 100 MiB.
 pdfImportRouter.post('/pdf', (request: AuthenticatedRequest, response, next) => {

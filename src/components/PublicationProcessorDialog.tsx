@@ -13,6 +13,8 @@ import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPaire
 
 import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
 import { localWorkstationQueue } from '../services/localWorkstationQueue';
+import { serverComputeOperations } from '../services/serverComputePolicy';
+import { ServerComputePolicyStatus, useServerComputePolicy } from './ServerComputePolicyStatus';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -294,6 +296,8 @@ export function PublicationProcessorDialog() {
 }
 function ProcessorChoice() {
   const labels = useLabels();
+  const serverPolicy = useServerComputePolicy();
+  const serverPermitted = serverPolicy.state.status === 'ready' && Object.values(serverPolicy.state.policy.operations).some(Boolean);
   const { locale } = useTranslation();
   const nativeLabels = nativeText[locale.split('-')[0] as keyof typeof nativeText] ?? nativeText.en;
   const platform = getStudioPlatform();
@@ -610,7 +614,15 @@ function ProcessorChoice() {
       {nativeError && <p role="alert">{nativeLabels[5]}</p>}
     </section>}
     {(platform === 'android' || platform === 'ios') && <p>{nativeLabels[4]}</p>}
-    <button type="button" disabled={busy} onClick={selectServerProcessor}>{labels[4]}</button>
+    <ServerComputePolicyStatus locale={locale} {...serverPolicy} />
+    <button type="button" disabled={busy || serverPolicy.state.status === 'loading' || serverPolicy.state.status === 'unavailable' ||
+      (serverPolicy.state.status === 'ready' && !serverPermitted)}
+      onClick={() => {
+        setBusy(true);
+        void serverPolicy.check().then(policy => {
+          if (policy && serverComputeOperations.some(operation => policy.operations[operation])) selectServerProcessor();
+        }).finally(() => setBusy(false));
+      }}>{labels[4]}</button>
     <button type="button" disabled={packageBusy} onClick={cancelProcessorChoice}>{labels[5]}</button>
   </dialog>;
 }

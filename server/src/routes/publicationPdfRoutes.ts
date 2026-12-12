@@ -6,6 +6,7 @@ import { encodeIssuePdfSlice, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSl
 import { z } from 'zod';
 
 import { requireSession, type AuthenticatedRequest } from '../middleware/requireSession.js';
+import { requireServerCompute } from '../middleware/serverComputePolicy.js';
 import {
   MAX_VIVLIOSTYLE_HTML_BYTES,
   validateVivliostyleHtmlInput,
@@ -29,6 +30,7 @@ const requestSchema = z.object({
 publicationPdfRouter.post(
   '/render/pdf',
   requireSession,
+  requireServerCompute('renderPdf'),
   async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
 
@@ -115,6 +117,7 @@ function stripControlCharacters(value: string): string {
 
 // Never invoke a PDF parser inside the API process, even in development.
 publicationPdfRouter.post('/slice/pdf', requireSession,
+  requireServerCompute('slicePdf'),
   raw({ type: 'application/pdf', limit: MAX_ISSUE_PDF_BYTES, inflate: false }),
   async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -146,6 +149,7 @@ publicationPdfRouter.post('/slice/pdf', requireSession,
 
 
 publicationPdfRouter.post('/inspect/pdf-pages', requireSession,
+  requireServerCompute('inspectPdf'),
   raw({ type: 'application/pdf', limit: MAX_ISSUE_PDF_BYTES, inflate: false }),
   async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -179,7 +183,7 @@ publicationPdfRouter.post('/inspect/pdf-pages', requireSession,
   });
 
 // PDF/X conversion remains inside the same network-denied worker and owner quota.
-publicationPdfRouter.post('/render/press', requireSession, async (request, response) => {
+publicationPdfRouter.post('/render/press', requireSession, requireServerCompute('pressPdf'), async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const parsed = pressRequestSchema.safeParse(request.body);
   if (!parsed.success || validateVivliostyleHtmlInput(parsed.data.html)) {
@@ -211,6 +215,7 @@ const activeProofUploads = new Set<string>();
 // request.body (which may be populated by another parser with arbitrary types).
 const verifiedProofBodies = new WeakMap<IncomingMessage, Buffer>();
 publicationPdfRouter.post('/render/press-proof', requireSession,
+  requireServerCompute('pressProof'),
   (request, response, next) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');

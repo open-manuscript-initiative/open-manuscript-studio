@@ -2,6 +2,7 @@ import 'dotenv/config';
 
 import { z } from 'zod';
 import { apiBindHostSchema } from './apiBindHost.js';
+import { serverComputeEnvironmentSchema } from './serverComputePolicy.js';
 
 import {
   resolveOrcidCredentialProfile,
@@ -44,6 +45,8 @@ const environmentSchema = z.object({
     .default('http://localhost:5173'),
 
   DEPLOYMENT_MODE: z.enum(['personal', 'institutional']).default('personal'),
+
+  ...serverComputeEnvironmentSchema.shape,
 
   // Diagnostics only on explicitly opted-in hosted instances. No enforcement mode.
   OMI_INSTITUTION_SUBSCRIPTION_SHADOW: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
