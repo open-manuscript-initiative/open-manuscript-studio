@@ -374,7 +374,7 @@ export function PublicationStyleExportPanel() {
           </div>
           <button type="button" disabled={busy !== null} onClick={() => void exportPdf(true)}><Printer size={16} aria-hidden="true" />{copy.print}</button>
           {previewHtml && <PrintProductionPreviewDialog title={copy.print} closeLabel={printProductionCopy(locale).closePreview} onClose={() => setPreviewHtml(null)}>
-            <LocalPublicationPages title={copy.print} html={previewHtml} locale={locale} preparePrint />
+            <LocalPublicationPages title={copy.print} html={previewHtml} locale={locale} copy={printProductionCopy(locale)} preparePrint />
           </PrintProductionPreviewDialog>}
           <button type="button" className="studio-menu-primary-action" disabled={busy !== null} onClick={() => void exportPdf()}>
             <Download size={16} aria-hidden="true" />

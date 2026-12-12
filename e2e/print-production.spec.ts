@@ -1315,3 +1315,15 @@ test('binary PDF work pairs to the workstation and a local failure never retries
   expect(localPosts).toBe(1);
   expect(remotePosts).toBe(0);
 });
+
+test('offline print installation is opt-in, detects corruption, repairs and removes only its own program', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { checkOfflineInstallation } = await import('./support/offlinePrint');
+  await checkOfflineInstallation(page);
+});
+
+test('offline printing survives a full browser restart without a Studio server or stored manuscript', async ({ request }) => {
+  test.setTimeout(90_000);
+  const { checkOfflineRestart } = await import('./support/offlinePrint');
+  await checkOfflineRestart(request);
+});

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { staticViewerSource, localPublicationViewer, type ViewerFrameSource } from '../services/localPublicationViewer';
-import { printProductionCopy } from '../i18n/printProduction';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { bundledPrintViewer, staticViewerSource, localPublicationViewer, type ViewerFrameSource } from '../services/localPublicationViewer';
+import type { printProductionCopy } from '../i18n/printProduction';
 
 const labels = {
   en: { prepare: 'Prepare all pages for printing', print: 'Print / Save as PDF', retry: 'Retry local preview', cancel: 'Cancel full pagination', timeout: 'Local pagination timed out.', local: 'Processing on this device' },
@@ -10,7 +10,14 @@ const labels = {
 
 type PreviewState = { current: number; ready: boolean; printable: boolean; last: boolean; total: number | null };
 type Phase = 'loading' | 'connecting' | 'rendering' | 'ready' | 'failed';
-type Props = { html: string; title: string; locale: string; preparePrint?: boolean };
+type Props = {
+  html: string;
+  title: string;
+  locale: string;
+  copy: Pick<ReturnType<typeof printProductionCopy>, 'previousPage' | 'nextPage' | 'pdfPage' | 'previewFailed' | 'preparingSource'>;
+  preparePrint?: boolean;
+  tools?: ReactNode;
+};
 const initialState: PreviewState = { current: 1, ready: false, printable: false, last: false, total: null };
 const STARTUP_TIMEOUT_MS = 15_000;
 const EMBEDDED_HANDSHAKE_MS = 1500;
@@ -30,17 +37,17 @@ function readState(value: unknown, all: boolean): PreviewState | null {
 
 // The source is an immutable preview snapshot. Each attempt owns its own iframe,
 // message channel and deadline; an old on-demand viewer cannot authorize printing.
-export function LocalPublicationPages({ html, title, locale, preparePrint = false }: Props) {
+export function LocalPublicationPages({ html, title, locale, copy, tools, preparePrint = false }: Props) {
   const [all, setAll] = useState(preparePrint);
   const [attempt, setAttempt] = useState(0);
   const [staticViewer, setStaticViewer] = useState(false);
   return <LocalPublicationSession key={String(all) + ':' + attempt + ':' + staticViewer} html={html} title={title} locale={locale}
-    staticViewer={staticViewer} onStaticViewer={() => setStaticViewer(true)}
+    copy={copy} tools={tools} staticViewer={staticViewer} onStaticViewer={() => setStaticViewer(true)}
     all={all} onPrepare={() => setAll(true)} onCancel={() => setAll(false)}
     onRetry={() => setAttempt(value => value + 1)} />;
 }
 
-function LocalPublicationSession({ html, title, locale, all, staticViewer, onStaticViewer, onPrepare, onCancel, onRetry }: Omit<Props, 'preparePrint'> & {
+function LocalPublicationSession({ html, title, locale, copy, tools, all, staticViewer, onStaticViewer, onPrepare, onCancel, onRetry }: Omit<Props, 'preparePrint'> & {
   staticViewer: boolean; onStaticViewer: () => void;
   all: boolean; onPrepare: () => void; onCancel: () => void; onRetry: () => void;
 }) {
@@ -52,7 +59,6 @@ function LocalPublicationSession({ html, title, locale, all, staticViewer, onSta
   const phase = useRef<Phase>('loading');
   const [state, setState] = useState<PreviewState>(initialState);
   const [failure, setFailure] = useState<'error' | 'timeout' | null>(null);
-  const copy = printProductionCopy(locale);
   const label = labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
 
   const dispose = useCallback(() => {
@@ -102,7 +108,7 @@ function LocalPublicationSession({ html, title, locale, all, staticViewer, onSta
     phase.current = 'connecting';
     const { port1, port2 } = new MessageChannel();
     channel.current = port1;
-    if (viewer && 'srcDoc' in viewer && navigator.onLine !== false) {
+    if (!bundledPrintViewer && viewer && 'srcDoc' in viewer && navigator.onLine !== false) {
       // A host CSP can forbid even a hash-pinned script in srcdoc. Only
       // switch to the static sandbox before sending any manuscript content.
       window.clearTimeout(timer.current);
@@ -159,6 +165,7 @@ function LocalPublicationSession({ html, title, locale, all, staticViewer, onSta
       {failure && <button type="button" onClick={onRetry}>{label.retry}</button>}
       <span>{label.local}</span>
       <a href={import.meta.env.BASE_URL + 'local-typesetter/source.html'} target="_blank" rel="noreferrer">Vivliostyle</a>
+      {tools}
     </div>
     {failure ? <p role="alert">{failure === 'timeout' ? label.timeout : copy.previewFailed}</p> :
       busy && <p role="status">{copy.preparingSource}</p>}

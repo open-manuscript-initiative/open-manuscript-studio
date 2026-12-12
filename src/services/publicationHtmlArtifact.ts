@@ -64,6 +64,7 @@ export async function inlinePublicationArtifactImages(
   maxBytes = 8 * 1024 * 1024,
   allowSvg = false,
   assetOwnerId = manuscript.id,
+  readAsset: typeof getAssetPayload = getAssetPayload,
 ): Promise<string> {
   // Studio emits double-quoted image attributes. Annotated figures carry
   // their original background in SVG <image>, separate from their labels.
@@ -106,7 +107,7 @@ export async function inlinePublicationArtifactImages(
     throw new Error(`The publication input exceeds the ${Math.floor(maxBytes / 1024 / 1024)} MiB limit.`);
   }
   for (const [source, asset] of assets) {
-    const bytes = await getAssetPayload(assetOwnerId, asset.id);
+    const bytes = await readAsset(assetOwnerId, asset.id);
     if (!bytes || bytes.byteLength !== asset.size || (await sha256Hex(bytes)) !== asset.digest) {
       throw new Error(`Image integrity check failed: ${asset.id}`);
     }

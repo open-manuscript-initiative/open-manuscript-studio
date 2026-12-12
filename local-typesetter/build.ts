@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
+import { buildOfflinePrint } from './offline-build.ts';
 
 /** Shared build entry for the embedded worker and isolated native candidates. */
 export function buildWorkstationModule(): Uint8Array {
@@ -29,7 +30,7 @@ function offlineViewer(template: string, script: string) {
   const bytes = Buffer.from(html);
   if (bytes.length > 2 * 1024 * 1024) throw new Error('Standalone typesetter exceeds its size budget.');
   const digest = createHash('sha256').update(bytes).digest('hex');
-  return { bytes, digest, name: `viewer-${digest}.html` };
+  return { bytes, digest, hash, name: `viewer-${digest}.html` };
 }
 
 // Ship the isolated viewer as standalone static files in both web and native builds.
@@ -40,6 +41,7 @@ export function localTypesetter(): Plugin {
   const result = buildSync({ entryPoints: [local('viewer.js')], outfile: 'viewer.js', write: false,
     bundle: true, format: 'iife', minify: true, sourcemap: 'external', target: 'es2022' });
   const viewer = offlineViewer(template, result.outputFiles.find(file => file.path.endsWith('viewer.js'))!.text);
+  const offline = buildOfflinePrint(viewer.bytes.toString(), viewer.hash);
   let assets: Map<string, Uint8Array>;
   function files() {
     if (assets) return assets;
@@ -53,11 +55,18 @@ export function localTypesetter(): Plugin {
   return {
     name: 'local-publication-typesetter',
     config() {
-      return { define: { __OMI_LOCAL_VIEWER__: JSON.stringify({
+      return { define: { __OMI_PRINT_KIT__: JSON.stringify(offline.kit), __OMI_LOCAL_VIEWER__: JSON.stringify({
         name: viewer.name, digest: viewer.digest, size: viewer.bytes.length,
       }) } };
     },
     configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = req.url?.slice(1) ?? '';
+        const file = offline.files.get(name);
+        if (!file) return next();
+        res.setHeader('Content-Type', name.endsWith('.html') ? 'text/html' : 'text/javascript');
+        res.end(Buffer.from(file));
+      });
       server.middlewares.use('/' + folder.slice(0, -1), (req, res, next) => {
         const name = req.url?.split('?')[0]?.slice(1) ?? '';
         const file = files().get(name);
@@ -68,6 +77,7 @@ export function localTypesetter(): Plugin {
       });
     },
     generateBundle() {
+      for (const [fileName, source] of offline.files) this.emitFile({ type: 'asset', fileName, source });
       for (const [name, source] of files()) this.emitFile({ type: 'asset', fileName: folder + name, source });
     },
   };

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src APP_HASH VIEWER_HASH; style-src 'unsafe-inline'; frame-src about:; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline printing · Open Manuscript Studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#28252a;background:#f6f4ee;font:1rem/1.5 system-ui,sans-serif}
+#offline-print{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:auto}
+header,.press-pdf-toolbar{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap;background:#fffefa;padding:.6rem 1rem;border-bottom:1px solid #dcd7cf}
+header{border-top:3px solid #732039;justify-content:space-between}
+strong,h1{font-family:Georgia,serif}strong{font-size:1.15rem}
+main{width:min(100%,36rem);padding:1.5rem;margin:auto}
+h1{font-size:clamp(1.7rem,5vw,2.4rem);line-height:1.2}
+button,select{cursor:pointer;background:white;border:1px solid #bcb4aa;border-radius:6px;padding:.5rem .75rem;font:inherit;color:inherit}
+button:disabled{opacity:.55;cursor:default}
+button.open{background:#732039;border-color:#732039;color:white;font-weight:600;margin:.6rem 0}
+a,[role=alert]{color:#732039}
+main a{display:inline-block;margin-top:1.75rem}
+small{display:block;color:#55515a}
+#offline-print>small,#offline-print>p{margin:.4rem 1rem}
+.local-publication-pages{flex:1 0 12rem;width:100%;border:0}
+.press-pdf-toolbar{font-size:.875rem}
+@media(max-width:550px),(max-height:520px){header,.press-pdf-toolbar{padding:.35rem;gap:.35rem}button,select{padding:.4rem}}
+</style></head>
+<body><div id="offline-print">Open Manuscript Studio · Offline printing</div><script>APP_SCRIPT</script></body></html>

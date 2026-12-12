@@ -85,11 +85,53 @@ embedded documents. If the embedded viewer loads but cannot connect within
 manuscript. That path can require connectivity for each new frame. No failure
 selects a remote processing service.
 
-This covers a running tab. Reloading Studio offline, loading new language
-patterns and generating a press PDF are separate operations. The browser
+This covers a running tab. The browser
 regressions exercise a disconnect after the first page of a complete issue,
 footnote and DOI placement, a change of title and typography, cancellation,
 host restrictions and recovery from a missing or damaged program.
+
+## LCC-10b — Print a local file after restarting offline
+
+1. While online, open **Workspace → Print preview → Offline printing** and
+   choose **Enable**. Wait for the ready message. Use a secure browser context
+   with service workers and Cache Storage available.
+2. Save the publication separately. Use the complete `.omi` package for a
+   publication with images. Include the layout style in the document if the
+   preview must use your publication settings.
+3. After closing the browser, visit the Studio home page in the same profile.
+   When the origin is unreachable, choose **Open OMI file**. You can also use
+   **Open local file** in the online preview to try the reader before leaving.
+4. Choose **Prepare all pages for printing** and then **Print / Save as PDF**.
+   Close the file after use. To discard the program, select **Remove** in the
+   online preview. After storage eviction or corruption, use **Update** while
+   online and wait for confirmation.
+
+The browser stores one build-specific program with the OMI validators,
+hyphenation dictionaries and isolated typesetter. The installer fetches this
+static HTML without credentials, redirects or a referrer. The build limits
+it to 8 MiB. Installation and every launch verify the decoded byte count and
+SHA-256. The service worker activates a new version only after successful
+installation. It cleans up only its own obsolete versions within this scope.
+An existing worker from another application blocks installation.
+
+The worker serves the dedicated reader URL and uses the network first for
+the exact Studio home and `index.html` navigations. HTTP responses, including
+authentication failures, pass through. Query strings, API calls, handoffs
+and other routes never select the reader. Studio never caches an online
+navigation response in this program cache.
+
+The reader is read-only and separate from account sign-in, session recovery,
+editing and PDF/X production. It accepts a verified `.omi` package up to
+64 MiB or a portable `.omi.json` working manuscript up to 16 MiB. It uses
+the selected file's assets and profile, with an explicit default-style notice
+when no style is embedded. Device fonts still affect pagination. Closing the
+file or leaving the page discards the preview. The reader never writes the
+file to browser storage or looks up missing artwork in another user's session.
+
+The Chromium restart test closes the original process and stops the origin
+before opening the same profile again. It checks both formats, damaged input,
+storage isolation and URL exclusions. The installation test modifies a cached
+byte, checks refusal and repair, then verifies unrelated caches survive removal.
 
 ## Rendering pipeline
 

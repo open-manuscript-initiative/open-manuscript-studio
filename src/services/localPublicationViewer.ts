@@ -3,6 +3,9 @@ import { readBoundedResponseBlob } from './boundedResponseBlob';
 import { validationSha256 } from './validationResponse';
 
 declare const __OMI_LOCAL_VIEWER__: { name: string; digest: string; size: number };
+// Only the self-contained offline entry includes this program.
+declare const __OMI_OFFLINE_VIEWER__: string | undefined;
+export const bundledPrintViewer = typeof __OMI_OFFLINE_VIEWER__ === 'string';
 
 export type ViewerFrameSource = { src: string } | { srcDoc: string };
 export const staticViewerSource = { src: import.meta.env.BASE_URL + 'local-typesetter/index.html' };
@@ -15,6 +18,7 @@ export async function localPublicationViewer(signal: AbortSignal): Promise<Viewe
   // Let an immediately superseded mount cancel before starting a download.
   await Promise.resolve();
   signal.throwIfAborted();
+  if (typeof __OMI_OFFLINE_VIEWER__ === 'string') return { srcDoc: __OMI_OFFLINE_VIEWER__ };
   if (isNativeStudioRuntime() || !globalThis.crypto?.subtle || !('srcdoc' in HTMLIFrameElement.prototype)) {
     return staticViewerSource;
   }
