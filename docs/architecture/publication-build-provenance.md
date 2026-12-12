@@ -99,6 +99,26 @@ failed check prevents manifest assembly and delivery. The concurrent canonical
 byte snapshots add memory pressure; this change does not impose a total-memory
 limit or make canonical serialization asynchronous.
 
+All asynchronous manifest callers in one browser tab share an admission budget.
+It limits concurrent builds and the sum of exact native input bytes; the policy
+uses the browser's optional device-memory hint, without treating it as available
+RAM. A caller acquires a slot synchronously before canonicalization, reserves
+raw artifact/renderer sizes before preparing metadata, and reserves each
+canonical UTF-8 size before encoding it. There is no deferred queue of mutable
+inputs. A busy or oversized attempt fails locally with a retry/size message.
+The synchronous compatibility API is unchanged. See the [LCC-09n policy and
+limits](local-compute-performance.md#lcc-09n--shared-provenance-admission-and-backpressure).
+
+A rejected native digest reports its error promptly, but the build retains its
+entire reservation until every submitted native promise settles. This prevents
+retries from accumulating still-running siblings. Preparation failures release
+immediately, and successful or stale completed attempts release after settlement.
+No timer releases an active native snapshot, and no retry or remote fallback is
+automatic. Raw views have captured offsets/lengths; later buffer growth cannot
+increase the admitted input, and shrinkage before submission rejects the build.
+Blob materialization, source clones, canonical JSON strings, native copies and
+other operations still consume memory outside this input-accounting budget.
+
 Whole-issue preparation and reviewed article/chapter extraction also use the
 asynchronous byte-hashing path. Each extracted PDF retains a separate derivation
 record binding the parent build/PDF digest, physical page range, layout key and

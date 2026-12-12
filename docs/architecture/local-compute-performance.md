@@ -583,3 +583,68 @@ exercise UI events while pending and check stale-result suppression, exact
 delivery, explicit recovery and zero shared-server processing. These synthetic
 tests establish execution boundaries and integrity behavior, not physical-device
 performance or renderer conformance.
+
+## LCC-09n — Shared provenance admission and backpressure
+
+The local HTTP queue releases its operation when response delivery finishes.
+That does not cover subsequent Blob reads, canonical metadata preparation or
+native provenance hashing. Different export surfaces could therefore overlap
+their whole-manuscript and artifact snapshots even when HTTP requests were
+sequential. The asynchronous manifest builder now shares a per-tab admission
+budget across sidecar, issue and slice callers.
+
+The browser's optional `navigator.deviceMemory` value is only a hardware hint,
+read when this module loads. It is not free-memory telemetry or a guarantee that
+an allocation will succeed. The fixed application policy is:
+
+| Reported device memory | Concurrent builds | Aggregate native input bytes |
+| --- | ---: | ---: |
+| Positive, at most 2 GiB | 1 | 128 MiB |
+| More than 2 GiB and less than 8 GiB, or unknown/invalid | 2 | 256 MiB |
+| At least 8 GiB | 2 | 512 MiB |
+
+Admission acquires a slot synchronously before manuscript extraction or
+canonicalization. Artifact and optional renderer input sizes are reserved before
+metadata preparation. Each canonical JSON string's exact UTF-8 length is counted
+without an encoded allocation and reserved before encoding. Surrogate pairs and
+lone-surrogate replacement match `TextEncoder`. The sum includes committed state,
+working state, profile, artifact and optional renderer input. Identical inputs
+still count separately when submitted as separate native jobs.
+
+A full slot/input budget fails immediately with a message to wait and retry
+locally. An individual build that cannot fit fails with a message to reduce the
+export or use a device with more memory. It does not silently omit verification,
+queue a caller-owned mutable manuscript, retain another artifact copy, or change
+processing destination. The policy can reject an artifact/HTML combination even
+when each transport size is separately valid; transport limits remain unchanged.
+Raw typed-array offsets and lengths are captured without a full copy. Buffer
+growth cannot increase the amount submitted; a view shortened before hashing is
+rejected. All native calls still start before the first await.
+
+After native submission, an independent all-settled cleanup owns the reservation.
+One native failure is reported promptly, while the slot and bytes stay reserved
+until all siblings finish. Immediate retries therefore cannot create unbounded
+overlapping native snapshots. Preparation failures release immediately. A
+currentness failure after hashing also releases normally; active native work is
+not cancellable. A never-settling native operation keeps its reservation for that
+tab lifetime rather than being falsely treated as released by a timer.
+
+This bounds admitted build count and aggregate native input bytes, not browser
+RSS or all allocations. Blob materialization happens before manifest admission;
+source extraction/cloning and canonical JSON string construction remain
+synchronous and can allocate before the corresponding byte reservation. Each
+submitted input length is counted once; encoded arrays and WebCrypto's internal
+snapshots can coexist, so physical copies are not summed or bounded. Renderer
+processes, unrelated hashing, other tabs and previously prepared downloads also
+remain outside this accounting. No
+manuscript, credential or artifact enters the budget controller, only numeric
+accounting. The synchronous manifest API and existing local transport queue are
+unchanged.
+
+Unit regressions cover policy boundaries, exact UTF-8 sizing, numeric accounting,
+preparation rejection, concurrent admission, native failure with pending siblings,
+stale completion, input mutation and explicit recovery. Browser cases exercise
+shared admission through the real export panel, held genuine native digests,
+aggregate byte pressure and matching PDF/sidecar downloads after an explicit
+retry. These establish bounded admission and recovery behavior, not measured
+peak-memory reduction or physical-device performance.

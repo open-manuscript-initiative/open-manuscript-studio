@@ -277,13 +277,23 @@ test('any native semantic, profile or slice digest failure propagates without sy
     await t.test(name, async child => {
       const realDigest = crypto.subtle.digest.bind(crypto.subtle);
       const failure = new Error('Synthetic native digest failure');
+      const nativeJobs: Promise<ArrayBuffer>[] = [];
       let calls = 0;
       child.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
         calls++;
-        return calls === index + 1 ? Promise.reject(failure) : realDigest(algorithm, bytes);
+        const job = calls === index + 1 ? Promise.reject(failure) : realDigest(algorithm, bytes);
+        nativeJobs.push(job);
+        return job;
       });
-      await assert.rejects(buildIssuePdfSliceAsync(studyFixture()), error => error === failure);
-      assert.equal(calls, jobs.length);
+      try {
+        await assert.rejects(buildIssuePdfSliceAsync(studyFixture()), error => error === failure);
+        assert.equal(calls, jobs.length);
+      } finally {
+        // The rejected attempt retains admission until sibling native work
+        // settles. Drain it before starting the next independent failure case.
+        await Promise.allSettled(nativeJobs);
+        await new Promise<void>(resolve => { setImmediate(resolve); });
+      }
     });
   }
 });

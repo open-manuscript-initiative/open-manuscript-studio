@@ -22,6 +22,11 @@ import {
 import type { OmiPublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
 import { sha256Hex } from '../model/assets';
+import {
+  publicationProvenanceBudget,
+  utf8ByteLength,
+  type PublicationProvenanceReservation,
+} from './publicationProvenanceBudget';
 
 export interface PublicationBuildGeneratorInput {
   applicationVersion: string;
@@ -87,61 +92,77 @@ export function createPublicationBuildManifest(
  * await and subsequent caller mutations cannot change the accepted inputs.
  * Native hashing cannot be cancelled; the optional guard rejects a stale result
  * after it settles, before callers may offer or write the artifact.
+ * Shared admission limits concurrent preparation and native input bytes. A
+ * rejected attempt does not queue or retain a mutable source for later work.
  */
 export async function createPublicationBuildManifestAsync(
   input: CreatePublicationBuildManifestInput,
   assertCurrent?: () => void,
 ): Promise<OmiPublicationBuild> {
   assertCurrent?.();
-  const head = requireCommittedHead(input.manuscript);
-  const declared = getRevisionStateDigest(head);
-  if (declared != null && !isSupportedManuscriptStateDigestDeclaration(head.snapshot.state, declared)) {
-    throw new Error(`Publication build cannot use revision ${head.id}: state digest is unsupported.`);
+  const reservation = publicationProvenanceBudget.acquire();
+  let nativeSubmitted = false;
+  try {
+    const head = requireCommittedHead(input.manuscript);
+    const declared = getRevisionStateDigest(head);
+    if (declared != null && !isSupportedManuscriptStateDigestDeclaration(head.snapshot.state, declared)) {
+      throw new Error(`Publication build cannot use revision ${head.id}: state digest is unsupported.`);
+    }
+    const fields = captureBuildFields(input, head.id);
+    const declaredStateDigest = declared != null ? {
+      algorithm: declared.algorithm,
+      value: declared.value,
+      canonicalization: declared.canonicalization,
+    } : undefined;
+    const artifactValue = captureByteInput(input.artifact);
+    const rendererValue = input.rendererInput ? captureByteInput(input.rendererInput.value) : undefined;
+    const artifactByteLength = inputByteLength(artifactValue);
+    const rendererByteLength = rendererValue !== undefined ? inputByteLength(rendererValue) : undefined;
+    // Account for immutable strings/exact views before canonicalization or any
+    // encoded raw copy. Other active builds share this same numeric budget.
+    reservation.reserve(artifactByteLength + (rendererByteLength ?? 0));
+    // Capture every canonical source and scalar before submitting any job. Neither
+    // hashing nor completion may reread caller-owned manuscript/profile objects.
+    const committedBytes = reservedCanonicalBytes(canonicalizeManuscriptState(head.snapshot.state), reservation);
+    const workingBytes = reservedCanonicalBytes(canonicalizeManuscriptState(extractManuscriptState(input.manuscript)), reservation);
+    const profileBytes = reservedCanonicalBytes(canonicalJson(input.profile), reservation);
+    const artifactBytes = digestBytes(artifactValue);
+    const rendererBytes = rendererValue !== undefined ? digestBytes(rendererValue) : undefined;
+    // Keep call-time snapshots: do not await admission or stagger native calls.
+    const jobs = [
+      sha256Hex(committedBytes),
+      sha256Hex(workingBytes),
+      sha256Hex(profileBytes),
+      hashCapturedBytes(artifactBytes, artifactByteLength),
+      rendererBytes ? hashCapturedBytes(rendererBytes, rendererByteLength!) : undefined,
+    ] as const;
+    nativeSubmitted = true;
+    // Promise.all reports a failure promptly, but siblings may still own native
+    // snapshots. Only all-settled cleanup may admit replacement work. Observe
+    // every rejection even after the caller has already received an error.
+    void Promise.allSettled(jobs).then(() => reservation.release());
+    const [committedDigest, workingDigest, profileDigest, artifactDigest, rendererDigest] = await Promise.all(jobs);
+    assertCurrent?.();
+    if (declaredStateDigest && committedDigest.toLowerCase() !== declaredStateDigest.value.toLowerCase()) {
+      throw new Error(`Publication build cannot use revision ${fields.manuscript.revisionId}: state digest is mismatch.`);
+    }
+    const stateDigest = declaredStateDigest ?? {
+      algorithm: OMI_STATE_DIGEST_ALGORITHM,
+      value: committedDigest,
+      canonicalization: OMI_STATE_DIGEST_CANONICALIZATION,
+    };
+    assertWorkingStateMatches(workingDigest, stateDigest.value);
+    const metadata = attachBuildDigests(fields, stateDigest, profileDigest);
+    return assembleBuildManifest(
+      metadata,
+      fingerprint(artifactByteLength, artifactDigest),
+      rendererByteLength !== undefined && rendererDigest !== undefined
+        ? fingerprint(rendererByteLength, rendererDigest)
+        : undefined,
+    );
+  } finally {
+    if (!nativeSubmitted) reservation.release();
   }
-  const fields = captureBuildFields(input, head.id);
-  const declaredStateDigest = declared != null ? {
-    algorithm: declared.algorithm,
-    value: declared.value,
-    canonicalization: declared.canonicalization,
-  } : undefined;
-  // Capture every canonical source and scalar before submitting any job. Neither
-  // hashing nor completion may reread caller-owned manuscript/profile objects.
-  const committedBytes = digestBytes(canonicalizeManuscriptState(head.snapshot.state));
-  const workingBytes = digestBytes(canonicalizeManuscriptState(extractManuscriptState(input.manuscript)));
-  const profileBytes = digestBytes(canonicalJson(input.profile));
-  const artifactBytes = digestBytes(input.artifact);
-  const rendererBytes = input.rendererInput
-    ? digestBytes(input.rendererInput.value)
-    : undefined;
-  const artifactByteLength = artifactBytes.byteLength;
-  const rendererByteLength = rendererBytes?.byteLength;
-  // A fixed set of at most five native jobs preserves raw-byte snapshot ownership
-  // without another full JS artifact copy. Observe every rejection immediately.
-  const [committedDigest, workingDigest, profileDigest, artifactDigest, rendererDigest] = await Promise.all([
-    sha256Hex(committedBytes),
-    sha256Hex(workingBytes),
-    sha256Hex(profileBytes),
-    sha256Hex(artifactBytes),
-    rendererBytes ? sha256Hex(rendererBytes) : undefined,
-  ]);
-  assertCurrent?.();
-  if (declaredStateDigest && committedDigest.toLowerCase() !== declaredStateDigest.value.toLowerCase()) {
-    throw new Error(`Publication build cannot use revision ${fields.manuscript.revisionId}: state digest is mismatch.`);
-  }
-  const stateDigest = declaredStateDigest ?? {
-    algorithm: OMI_STATE_DIGEST_ALGORITHM,
-    value: committedDigest,
-    canonicalization: OMI_STATE_DIGEST_CANONICALIZATION,
-  };
-  assertWorkingStateMatches(workingDigest, stateDigest.value);
-  const metadata = attachBuildDigests(fields, stateDigest, profileDigest);
-  return assembleBuildManifest(
-    metadata,
-    fingerprint(artifactByteLength, artifactDigest),
-    rendererByteLength !== undefined && rendererDigest !== undefined
-      ? fingerprint(rendererByteLength, rendererDigest)
-      : undefined,
-  );
 }
 
 interface BuildMetadata {
@@ -339,6 +360,26 @@ function toBytes(value: string | Uint8Array): Uint8Array {
 function digestBytes(value: string | Uint8Array): Uint8Array {
   // sha256Hex gives WebCrypto the exact view without another full JS copy.
   return typeof value === 'string' ? new TextEncoder().encode(value) : value;
+}
+
+function captureByteInput(value: string | Uint8Array): string | Uint8Array {
+  // An explicit length also fixes length-tracking resizable/shared views. This
+  // retains the exact caller bytes and offset without an additional full copy.
+  return typeof value === 'string' ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+}
+
+async function hashCapturedBytes(value: Uint8Array, byteLength: number): Promise<string> {
+  if (value.byteLength !== byteLength) throw new Error('Publication verification input changed size before hashing.');
+  return sha256Hex(value);
+}
+
+function inputByteLength(value: string | Uint8Array): number {
+  return typeof value === 'string' ? utf8ByteLength(value) : value.byteLength;
+}
+
+function reservedCanonicalBytes(value: string, reservation: PublicationProvenanceReservation): Uint8Array {
+  reservation.reserve(utf8ByteLength(value));
+  return new TextEncoder().encode(value);
 }
 
 function requireValue(value: string, field: string): string {

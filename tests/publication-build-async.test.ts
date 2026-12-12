@@ -496,13 +496,23 @@ test('failure of any semantic, profile or raw WebCrypto digest propagates withou
     await t.test(name, async child => {
       const failure = new Error(`Synthetic WebCrypto failure ${failingCall}`);
       const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+      const nativeJobs: Promise<ArrayBuffer>[] = [];
       let calls = 0;
       child.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
         calls++;
-        return calls === failingCall ? Promise.reject(failure) : realDigest(algorithm, bytes);
+        const job = calls === failingCall ? Promise.reject(failure) : realDigest(algorithm, bytes);
+        nativeJobs.push(job);
+        return job;
       });
-      await assert.rejects(createPublicationBuildManifestAsync(fixture()), error => error === failure);
-      assert.equal(calls, DIGEST_JOBS.length);
+      try {
+        await assert.rejects(createPublicationBuildManifestAsync(fixture()), error => error === failure);
+        assert.equal(calls, DIGEST_JOBS.length);
+      } finally {
+        // A fail-fast rejection leaves sibling native jobs admitted. Finish
+        // their promises and cleanup before the next independent failure case.
+        await Promise.allSettled(nativeJobs);
+        await new Promise<void>(resolve => { setImmediate(resolve); });
+      }
     });
   }
 });
