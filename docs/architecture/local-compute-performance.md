@@ -302,3 +302,79 @@ before quantifying any speed or memory improvement. Further renderer
 work should follow the phase measurements; do not enable long-lived
 shared Chromium processes or cross-document caches without explicit
 isolation, invalidation and release acceptance.
+
+
+## LCC-09f — Explicit, change-sensitive reuse of a completed local render
+
+The visual PDF export panel offers an unchecked-by-default option to
+reuse the last unchanged local PDF. This is intentionally a small first
+step towards incremental computation, not a pagination cache or an
+assumption that a new render would produce identical bytes.
+
+A single successful, identified Vivliostyle PDF may be retained in
+the mounted panel's memory for at most 120 seconds from its first
+successful preparation. The retained HTML is limited to 4,194,304
+UTF-16 code units (at most 8 MiB of code units), the PDF to 32 MiB,
+and the filename to 512 code units. Larger exports still use the
+ordinary rendering path; only reuse is disabled for them. The lookup
+requires the same open manuscript snapshot, exact generated HTML
+(including layout, embedded resources and interaction policy), filename
+and opaque identity of the captured local pairing/API base. No
+credential or processor lease is stored in the reuse entry. Unknown
+renderer versions and incomplete PDF signatures are not retained.
+A hit returns the identical immutable PDF Blob and original renderer
+identity, without another rendering request. The ordinary publication
+build sidecar path still runs for every delivery.
+
+The panel explicitly tells the user that an existing artifact was
+reused. The option can be disabled or the entry discarded to force
+a fresh render. Hits do not renew the expiry. The entry is cleared
+on manuscript changes/close, account identity or session changes,
+processor selection/re-pairing/package invalidation, PDF mode changes,
+manual discard, pagehide and panel unmount. An in-flight render cannot
+repopulate an invalidated entry. A changed manuscript or account
+prevents delivery of a stale prepared PDF. The scope is neither
+persisted nor shared across panels, tabs or devices.
+
+The cache deliberately reuses historical output, rather than claiming
+the external renderer is still running or that installed fonts,
+toolchain resources or environment are unchanged. Re-pair after an
+external processor restart; request a fresh render after an external
+environment change. No automatic reuse is introduced into PDF/X,
+OJS/OMP final publication transfer, the HTML/print preview iframe,
+the shared server or other export surfaces. No background telemetry,
+new persistent document store or server fallback is added. Existing
+downloads explicitly prepared by the user have their own lifecycle.
+
+The regression suite covers exact matches and misses, opt-in,
+expiry without renewal, scope changes, input/output limits,
+metadata immutability, failed rendering and invalidation during a
+render. The browser transport regression verifies that a hit sends
+no additional PDF request and re-pairing (even with the same code)
+forces fresh local processing. Further incremental layout needs
+explicit pagination dependency and cross-page footnote/header
+invalidation; an unchanged source prefix alone is not proof that
+its physical pages can be reused safely.
+
+## LCC-09g — Dual-clock reuse expiry
+
+Reuse requires both wall-clock and monotonic elapsed time to remain below
+120 seconds. Clock rollback still invalidates the entry; a wall-clock
+correction that masks elapsed time cannot extend its monotonic lifetime.
+The existing timer and explicit invalidation remain unchanged. This does
+not imply that browser suspension permits timely timer execution.
+
+## LCC-09h — Page-lifecycle-scoped optional reuse
+
+The optional in-memory PDF entry is discarded when the document becomes
+hidden, on pagehide and when the export panel unmounts. Retention remains
+suspended until the document is visible and presented again. A render
+started before suspension cannot populate the cache after it resumes;
+exports performed during suspension still render normally but are not
+retained. This does not cancel explicit exports or revoke already
+prepared downloads. Hidden startup, pagehide/visibility event ordering,
+resume, disposal and in-flight invalidation have regression coverage.
+The browser transport case asserts that no hidden-page reuse or shared
+server fallback occurs. Native OS process suspension without a browser
+lifecycle event still relies on the existing expiry checks; physical
+platform acceptance remains outstanding.

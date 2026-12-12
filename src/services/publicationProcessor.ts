@@ -47,6 +47,27 @@ const remoteKey = 'omi.publication.processor.server';
 type Processor = { kind: 'workstation'; code: string; queueSupported: boolean; batchSliceSupported: boolean } | { kind: 'server' };
 let workstation: Processor | undefined;
 let selectionEpoch = 0;
+let renderReuseScope: { api: string; key: object } | undefined;
+const reuseInvalidationListeners = new Set<() => void>();
+
+/** Invalidate volatile local artifact reuse independently of the choice UI. */
+export function subscribeRenderReuseInvalidation(listener: () => void): () => void {
+  reuseInvalidationListeners.add(listener);
+  return () => { reuseInvalidationListeners.delete(listener); };
+}
+function invalidateRenderReuse() {
+  renderReuseScope = undefined;
+  reuseInvalidationListeners.forEach(listener => listener());
+}
+function currentRenderReuseScope(api: string): object {
+  const existing = renderReuseScope;
+  if (existing?.api === api) return existing.key;
+  invalidateRenderReuse();
+  const key = Object.freeze({});
+  renderReuseScope = { api, key };
+  return key;
+}
+
 const listeners = new Set<() => void>();
 const waiting = new Set<(value: Processor | null) => void>();
 
@@ -124,6 +145,7 @@ export function invalidatePairedWorkstation() {
   if (workstation?.kind === 'workstation') {
     workstation = undefined;
     selectionEpoch++;
+    invalidateRenderReuse();
     localWorkstationQueue.cancelWaiting(destinationChanged());
   }
 }
@@ -167,12 +189,14 @@ export function selectServerProcessor() { selectProcessor({ kind: 'server' }); }
  * shared-server consent. Pending requests still require an explicit choice. */
 export function clearPublicationProcessorSelection() {
   selectionEpoch++;
+  invalidateRenderReuse();
   workstation = undefined;
   localWorkstationQueue.cancelWaiting(destinationChanged());
   globalThis.sessionStorage?.removeItem(remoteKey);
 }
 function selectProcessor(processor: Processor) {
   selectionEpoch++;
+  invalidateRenderReuse();
   workstation = processor.kind === 'workstation' ? processor : undefined;
   localWorkstationQueue.cancelWaiting(destinationChanged());
   if (processor.kind === 'server') sessionStorage.setItem(remoteKey, getStudioApiBaseUrl());
@@ -184,6 +208,8 @@ function selectProcessor(processor: Processor) {
 export interface PublicationProcessorSession {
   readonly kind: Processor['kind'];
   readonly batchSliceSupported?: boolean;
+  /** Opaque identity of this local pairing and API base, never a credential. */
+  readonly renderReuseScope?: object;
   assertCurrent(): void;
   post(path: string, contentType: string, accept: string, body: BodyInit, signal?: AbortSignal): Promise<Response>;
 }
@@ -217,6 +243,7 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
   return Object.freeze({
     kind: processor.kind,
     batchSliceSupported: processor.kind === 'workstation' && processor.batchSliceSupported,
+    ...(processor.kind === 'workstation' ? { renderReuseScope: currentRenderReuseScope(api) } : {}),
     assertCurrent,
     async post(path: string, contentType: string, accept: string, body: BodyInit, jobSignal?: AbortSignal) {
       jobSignal?.throwIfAborted();

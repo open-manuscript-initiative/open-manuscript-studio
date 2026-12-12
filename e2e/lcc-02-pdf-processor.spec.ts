@@ -374,3 +374,57 @@ test('LCC-09d: corrupt local batch never returns partial artifacts or falls back
   expect(jobs).toEqual(['/slice/pdf-batch']);
   expect(remotePosts()).toBe(0);
 });
+
+
+test('LCC-09f: exact local artifact reuse sends no second request and is invalidated on re-pairing', async ({page}) => {
+  const {headers,remotePosts}=await setup(page);
+  const localJobs:string[]=[];
+  await page.route(endpoint+'/**',route=>{
+    const req=route.request();
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBe('Bearer '+code);
+    const path=new URL(req.url()).pathname;
+    if(path==='/capability')return route.fulfill({headers,body:'omi-workstation-pdf/1'});
+    expect(path).toBe('/render/pdf');
+    localJobs.push(String(req.postDataJSON().html));
+    return route.fulfill({headers:{...headers,'X-OMI-PDF-Renderer':'vivliostyle-cli',
+      'X-OMI-PDF-Renderer-Version':'11.0.4'},contentType:'application/pdf',body:fullPdf});
+  });
+  const result=await page.evaluate(async code=>{
+    const {connectWorkstation,capturePublicationProcessor,subscribeRenderReuseInvalidation,clearPublicationProcessorSelection}=await import('/src/services/publicationProcessor.ts');
+    const {renderPdfArtifact}=await import('/src/services/vivliostylePdfApi.ts');
+    const {bindLocalPdfRenderReuseLifecycle,LocalPdfRenderReuse}=await import('/src/services/localPdfRenderReuse.ts');
+    const cache=new LocalPdfRenderReuse();
+    const unsubscribe=subscribeRenderReuseInvalidation(cache.clear);
+    const stopLifecycle=bindLocalPdfRenderReuseLifecycle(cache);
+    const source={};
+    const run=async(html:string,enabled=true)=>{
+      const processor=await capturePublicationProcessor();
+      return cache.render({enabled,source,html,fileName:'test.pdf',processor,assertCurrent(){}},
+        ()=>renderPdfArtifact(html,'test.pdf',undefined,processor));
+    };
+    try{
+      await connectWorkstation(code,AbortSignal.timeout(10000));
+      const first=await run('<p>A</p>');
+      const repeated=await run('<p>A</p>');
+      const changed=await run('<p>B</p>');
+      await connectWorkstation(code,AbortSignal.timeout(10000));
+      const repaired=await run('<p>B</p>');
+      const fresh=await run('<p>B</p>',false);
+      clearPublicationProcessorSelection();
+      await connectWorkstation(code,AbortSignal.timeout(10000));
+      const cleared=await run('<p>B</p>');
+      window.dispatchEvent(new Event('pagehide'));
+      const hidden=await run('<p>B</p>');
+      const hiddenAgain=await run('<p>B</p>');
+      window.dispatchEvent(new Event('pageshow'));
+      const shown=await run('<p>B</p>');
+      const shownAgain=await run('<p>B</p>');
+      return {hits:[first,repeated,changed,repaired,fresh,cleared,hidden,hiddenAgain,shown,shownAgain].map(item=>item.reused),
+        identical:first.artifact.blob===repeated.artifact.blob};
+    }finally{unsubscribe();stopLifecycle();}
+  },code);
+  expect(result).toEqual({hits:[false,true,false,false,false,false,false,false,false,true],identical:true});
+  expect(localJobs).toEqual(['<p>A</p>', ...Array(7).fill('<p>B</p>')]);
+  expect(remotePosts()).toBe(0);
+});
