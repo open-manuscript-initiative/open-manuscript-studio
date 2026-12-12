@@ -116,6 +116,48 @@ with cloning and from 1.5 to 1.8 ms with transfer. Geometry bytes exclude
 metadata, note heights and the reconstructed objects in the worker.
 Only correctness is asserted in CI. Timings depend on the host and browser.
 
+## LCC-09u — Live memory during line placement
+
+The styled and footnote paginators now expand measured lines as they place
+them. The reader stops at each candidate checkpoint, so a successful rejoin
+can still skip the remaining blocks. The reader saves its position just
+after the first line of a keep group. It retains up to 128 units while
+checking the group's height. If a longer group fits, it replays the group
+for placement. A group that overflows, including after reserving footnotes,
+releases its first line and resumes with the next. An ordinary keep-with-next
+chain can reuse its end position as successive paragraphs are released.
+
+This limits speculative expansion. A group that fits can still require
+more than 128 units. Line normalization can allocate a sorted copy of one
+block. Input measurements, completed placements, notes, page metrics and
+the incremental cache have separate costs.
+
+Run `node --expose-gc --experimental-strip-types scripts/benchmark-publication-line-memory.ts`.
+Use the same script with `src/components/publicationPageLayout.ts` from
+`51fd5f7` for the baseline. Each block contains four lines. Every twentieth
+block has a note on its second line, and every 83rd block has a keep-with-next
+rule. The styled case uses a page metrics callback with the same page size.
+The script compares every sampled layout to an uninstrumented full pass.
+
+The table reports median increases in live JavaScript heap in MiB from
+just before uncached pagination. It samples after forced garbage collection
+at the first, middle and last footnote lookups. Each cell gives the baseline
+and revised values from seven passes after one warm-up on Linux x64 with
+Node 24.24.0.
+
+| Blocks | Pages | Page metrics | First note (MiB) | Middle note (MiB) | Last note (MiB) |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 2,000 | 184 | Fixed | 1.234 → 0.002 | 1.305 → 0.124 | 1.425 → 0.206 |
+| 2,000 | 184 | Styled | 1.235 → 0.003 | 1.313 → 0.129 | 1.391 → 0.198 |
+| 10,000 | 917 | Fixed | 6.172 → 0.002 | 6.565 → 0.410 | 6.886 → 0.737 |
+| 10,000 | 917 | Styled | 6.173 → 0.003 | 6.529 → 0.383 | 6.853 → 0.752 |
+| 20,000 | 1,834 | Fixed | 12.440 → 0.001 | 13.101 → 0.683 | 13.762 → 1.344 |
+| 20,000 | 1,834 | Styled | 12.441 → 0.002 | 13.125 → 0.703 | 13.791 → 1.369 |
+
+These samples exclude the already allocated input and do not capture peak
+memory, total allocations or the browser's working set. Collections perturb
+timing, so run the numeric and browser timing benchmarks separately.
+
 ## Browser evidence
 
 Run `npx playwright test e2e/publication-workspace-performance.spec.ts --project=desktop-chromium --workers=1`. The existing 300-block real editor regression attaches `workspace-browser-performance.json` to the Playwright report. Samples at initial ready, fixed-scale quiet baseline, scroll completion and final state include mounted editor/guide counts, DOM size, optional Chromium heap estimates and cumulative long-task count/total/maximum. Unsupported APIs report null. Elapsed time includes Playwright automation and polling; heap samples are not peak memory, and long tasks do not measure keypress-to-paint latency. Existing correctness and no-repagination assertions remain mandatory. Compare the same browser, viewport, build and host; no hardware-dependent threshold.
