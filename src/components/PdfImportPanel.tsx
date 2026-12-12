@@ -7,6 +7,7 @@ import { clearDocumentClosedState } from '../app/documentCloseState';
 import { ExternalDocumentSourceReview } from './ExternalDocumentSourceReview';
 import { applyPdfImportResult } from '../app/pdfImportActions';
 import { useTranslation } from '../i18n';
+import { ServerComputePolicyStatus, useServerComputePolicy } from './ServerComputePolicyStatus';
 import {
   importPdfForStudio,
   type PdfImportDestination,
@@ -25,6 +26,8 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [destination, setDestination] = useState<PdfImportDestination>('workstation');
+  const serverPolicy = useServerComputePolicy(destination === 'server');
+  const serverImportAllowed = serverPolicy.state.status === 'ready' && serverPolicy.state.policy.operations.importPdf;
   const operation = useRef<AbortController | null>(null);
   useEffect(() => () => {
     operation.current?.abort();
@@ -39,7 +42,7 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
   const [includeSource, setIncludeSource] = useState(false);
 
   async function handleFile(file: File | undefined): Promise<void> {
-    if (!file || operation.current) return;
+    if (!file || operation.current || (destination === 'server' && !serverImportAllowed)) return;
     const controller = new AbortController();
     operation.current = controller;
     setBusy(true);
@@ -117,19 +120,21 @@ export function PdfImportPanel({ onImported, workflowRole = 'general' }: PdfImpo
         </select>
       </label>
       <p className="docx-import-hint">{destination === 'workstation' ? copy.localHelp : copy.serverHelp}</p>
+      {destination === 'server' && <ServerComputePolicyStatus locale={locale} {...serverPolicy} operation="importPdf" />}
 
       <input
         ref={inputRef}
         className="docx-import-file-input"
         type="file"
         accept=".pdf,application/pdf"
+        disabled={busy || (destination === 'server' && !serverImportAllowed)}
         onChange={(event) => void handleFile(event.target.files?.[0])}
       />
 
       <button
         type="button"
         className="studio-menu-secondary-action"
-        disabled={busy}
+        disabled={busy || (destination === 'server' && !serverImportAllowed)}
         onClick={() => inputRef.current?.click()}
       >
         {busy ? (

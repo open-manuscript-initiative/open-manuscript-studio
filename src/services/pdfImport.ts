@@ -1,4 +1,5 @@
 import { getStudioApiBaseUrl } from './studioServer';
+import { captureServerComputeIdentity, requireServerComputeOperation } from './serverComputePolicy';
 import { isTauri } from '@tauri-apps/api/core';
 
 export interface PdfImportWarning {
@@ -76,6 +77,9 @@ export async function importPdfForStudio(
   onProgress?: (progress: PdfImportProgress) => void,
   options: { destination?: PdfImportDestination; signal?: AbortSignal } = {},
 ): Promise<PdfImportResult> {
+  // Capture before the first file-read await; the original document must not
+  // migrate to a different server or native account while being inspected.
+  const server = options.destination === 'server' ? captureImportServer() : undefined;
   const signal = AbortSignal.any([AbortSignal.timeout(600_000), ...(options.signal ? [options.signal] : [])]);
   signal.throwIfAborted();
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('A PDF file is required.');
@@ -84,9 +88,9 @@ export async function importPdfForStudio(
   }
   signal.throwIfAborted();
   let result: PdfImportResult;
-  if (options.destination === 'server') {
+  if (server) {
     // Only the explicit import destination authorizes upload to the Studio API.
-    result = await importPdfOnServer(file, signal, onProgress);
+    result = await importPdfOnServer(file, server, signal, onProgress);
   } else {
     const { capturePublicationProcessor } = await import('./publicationProcessor');
     const processor = await capturePublicationProcessor(signal, 'workstation');
@@ -154,18 +158,37 @@ async function readImportResult(response: Response, signal: AbortSignal): Promis
   return result;
 }
 
-async function importPdfOnServer(file: File, signal: AbortSignal, onProgress?: (progress: PdfImportProgress) => void): Promise<PdfImportResult> {
+function captureImportServer() {
   const api = getStudioApiBaseUrl();
+  const identityCurrent = captureServerComputeIdentity();
+  const native = isTauri();
+  const token = native ? globalThis.localStorage?.getItem(NATIVE_SESSION_KEY) ?? null : null;
+  return {
+    api,
+    headers: (input: HeadersInit) => buildPdfImportHeaders(input, native, token),
+    assertCurrent() {
+      if (api !== getStudioApiBaseUrl() || !identityCurrent() || native !== isTauri() ||
+          (native && token !== (globalThis.localStorage?.getItem(NATIVE_SESSION_KEY) ?? null))) {
+        throw new Error('Studio server or account changed during PDF import.');
+      }
+    },
+  };
+}
+
+async function importPdfOnServer(file: File, server: ReturnType<typeof captureImportServer>, signal: AbortSignal, onProgress?: (progress: PdfImportProgress) => void): Promise<PdfImportResult> {
+  const api = server.api;
   const assertCurrent = () => {
     signal.throwIfAborted();
-    if (api !== getStudioApiBaseUrl()) throw new Error('Studio server changed during PDF import.');
+    server.assertCurrent();
   };
+  assertCurrent();
+  await requireServerComputeOperation('importPdf', api, signal);
   assertCurrent();
   const started = await fetch(`${api}/api/import/pdf`, {
     method: 'POST',
     credentials: 'include',
     redirect: 'error',
-    headers: buildPdfImportHeaders({
+    headers: server.headers({
       Accept: 'application/json',
       'Content-Type': 'application/pdf',
       'X-OMI-File-Name': encodeURIComponent(file.name),
@@ -182,7 +205,7 @@ async function importPdfOnServer(file: File, signal: AbortSignal, onProgress?: (
     assertCurrent();
     const response = await fetch(`${api}/api/import/pdf/${encodeURIComponent(jobId)}`, {
       method: 'GET', credentials: 'include', redirect: 'error',
-      headers: buildPdfImportHeaders({ Accept: 'application/json' }), cache: 'no-store', signal,
+      headers: server.headers({ Accept: 'application/json' }), cache: 'no-store', signal,
     });
     assertCurrent();
     if (!response.ok) throw await createApiError(response);
@@ -192,7 +215,7 @@ async function importPdfOnServer(file: File, signal: AbortSignal, onProgress?: (
     if (payload.job.status !== 'completed') continue;
     const resultResponse = await fetch(`${api}/api/import/pdf/${encodeURIComponent(jobId)}/result`, {
       method: 'GET', credentials: 'include', redirect: 'error',
-      headers: buildPdfImportHeaders({ Accept: 'application/json' }), cache: 'no-store', signal,
+      headers: server.headers({ Accept: 'application/json' }), cache: 'no-store', signal,
     });
     assertCurrent();
     if (!resultResponse.ok) throw await createApiError(resultResponse);

@@ -96,6 +96,14 @@ export async function installMockStudioApi(
     const url = new URL(request.url());
     const requestKey = `${request.method()} ${url.pathname}`;
 
+    if (request.method() === 'GET' && url.pathname === '/api/publication/compute-policy') {
+      await fulfillJson(route, 200, {
+        protocol: 'omi-server-compute-policy/1', mode: 'shared',
+        operations: { renderPdf: true, pressPdf: true, pressProof: true, inspectPdf: true, slicePdf: true, importPdf: true, validateJats: true },
+      });
+      return;
+    }
+
     if (request.method() === 'GET' && ['/api/server-registry/servers', '/api/v1/server-registry/servers'].includes(url.pathname)) {
       await fulfillJson(route, 200, { servers: [] });
       return;

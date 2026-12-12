@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
 import { readValidationResponse } from './validationResponse';
+import { captureServerComputeIdentity, requireServerComputeOperation, serverOperationForPublicationPath } from './serverComputePolicy';
 import { parseWorkstationCapabilities, type WorkstationCapabilities, parseWorkstationResources, type WorkstationResourceReport } from './workstationCapabilities';
 
 import { localWorkstationQueue, localOperation, localQueueBody, holdLocalResponse } from './localWorkstationQueue';
@@ -225,6 +226,9 @@ function selectedProcessor(api: string): Processor | undefined {
  */
 export async function capturePublicationProcessor(signal?: AbortSignal, requiredKind?: Processor['kind']): Promise<PublicationProcessorSession> {
   const api = getStudioApiBaseUrl();
+  const identityCurrent = captureServerComputeIdentity();
+  const native = isTauri();
+  const nativeToken = native ? globalThis.localStorage?.getItem('omi_native_session_token') ?? null : null;
   const selected = selectedProcessor(api);
   // A local-only import must never inherit an earlier shared-server choice.
   const processor = selected && (!requiredKind || selected.kind === requiredKind)
@@ -235,6 +239,8 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
   function assertCurrent() {
     const current = selectedProcessor(api);
     if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || !current || current.kind !== processor.kind ||
+        (processor.kind === 'server' && (!identityCurrent() || native !== isTauri() ||
+          (native && nativeToken !== (globalThis.localStorage?.getItem('omi_native_session_token') ?? null)))) ||
         (processor.kind === 'workstation' && (current.kind !== 'workstation' || current.code !== processor.code))) {
       throw destinationChanged();
     }
@@ -293,11 +299,14 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
           if (permit) void releaseWorkstationPermit(processor.code, permit);
         }
       }
-      // Shared-server requests are unchanged and never join the local queue.
-      if (isTauri()) {
+      // Recheck each upload independently. Policy discovery carries no document
+      // data and must not authorize a lease invalidated while discovery awaits.
+      await requireServerComputeOperation(serverOperationForPublicationPath(path), api, jobSignal);
+      jobSignal?.throwIfAborted();
+      assertCurrent();
+      if (native) {
         headers.set('X-OMI-Native-Client', '1');
-        const token = globalThis.localStorage?.getItem('omi_native_session_token');
-        if (token) headers.set('Authorization', 'Bearer ' + token);
+        if (nativeToken) headers.set('Authorization', 'Bearer ' + nativeToken);
       }
       const response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
         cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });

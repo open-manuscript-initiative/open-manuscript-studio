@@ -61,3 +61,8 @@ remain tracked under #1391 and LCC-09/LCC-12.
 LCC-09a starts the measurement baseline in
 [Local compute performance evidence](local-compute-performance.md), using
 the same staged workstation candidate and its resource reporting contract.
+
+LCC-11a adds [server document-processing policy](server-compute-policy.md):
+operators can disable standalone shared processing while retaining the
+coordination and publication trust boundaries. Local operations remain
+independent of server policy discovery.

@@ -73,6 +73,7 @@ import { directSubmissionRouter } from './routes/directSubmissionRoutes.js';
 import { userIntegrationRouter } from './routes/userIntegrationRoutes.js';
 import { transkribusRouter } from './routes/transkribusRoutes.js';
 import { requireSession } from './middleware/requireSession.js';
+import { createServerComputePolicyRouter } from './routes/serverComputePolicyRoutes.js';
 
 export const app = express();
 
@@ -97,6 +98,10 @@ app.use('/api/auth', authRateLimit);
 app.use('/api/v1/auth', authRateLimit);
 app.use('/integrations', integrationRateLimit);
 app.use(cookieOriginGuard(allowedOrigins));
+
+// Policy refusal precedes every JSON/raw parser, even when a caller sends the
+// wrong media type to a binary endpoint. Authentication still runs first.
+app.use(createServerComputePolicyRouter());
 
 // Large document-parsing endpoints all require an authenticated session
 // before allocating/parsing request bodies. The PKP service-authorized OMP
