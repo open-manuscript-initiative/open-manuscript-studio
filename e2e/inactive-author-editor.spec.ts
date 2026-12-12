@@ -196,3 +196,42 @@ test('publication keeps the author view suspended through a responsive preview a
     expect(await author.evaluate(element => (element as HTMLElement & { editor: Editor }).editor.isEditable)).toBe(true);
   }
 });
+
+test('visual blocks synchronize in the publication and resumed author views without nested React commits', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (/flushSync was called|Cannot update a component|Maximum update depth/.test(message.text())) errors.push(message.text());
+  });
+  const author = await prepare(page);
+  await expect(author.locator('[data-block-id="source-90"]')).toBeAttached();
+  const saved = await author.evaluateHandle(element => {
+    const editor = (element as HTMLElement & { editor: Editor }).editor;
+    let start = 0;
+    editor.state.doc.forEach((node, offset) => { if (node.attrs.omiBlockId === 'source-90') start = offset + 1; });
+    editor.commands.setTextSelection({ from: start, to: start + 9 });
+    return { editor, element };
+  });
+  const publication = await openPublication(page);
+  await expect(publication.locator('p[data-block-id="source-0"]')).toBeVisible();
+  expect(await page.evaluate(async () => {
+    const { stageInsertBlocks } = await import('/src/app/visualBlockActions.ts');
+    const { createTableBlock } = await import('/src/model/visualBlocks.ts');
+    return stageInsertBlocks('source-section', 1, [createTableBlock([['A', 'B'], ['One', 'Two']], {}, 'synced-table')]);
+  })).toBe(true);
+  const table = '[data-block-id="synced-table"] .omi-table-editor';
+  await expect(publication.locator(table)).toHaveCount(1);
+  await expect(publication.locator(table).locator('textarea').last()).toHaveValue('Two');
+  expect(await saved.evaluate(({ editor }) => editor.state.doc.content.content.some(node => node.attrs.omiBlockId === 'synced-table'))).toBe(false);
+  await returnToAuthor(page);
+  await expect(author.locator(table)).toHaveCount(1);
+  await expect(author.locator(table).locator('textarea').last()).toHaveValue('Two');
+  expect(await saved.evaluate(({ editor, element }) => ({
+    sameView: editor.view.dom === element,
+    block: editor.state.selection.$anchor.node(1).attrs.omiBlockId,
+    selected: editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to),
+    canUndo: editor.can().undo(),
+  }))).toEqual({ sameView: true, block: 'source-90', selected: 'Paragraph', canUndo: false });
+  await saved.dispose();
+  expect(errors).toEqual([]);
+});

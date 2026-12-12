@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { loadVisualFixtureModules } from './support/visualFixture';
 
 test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
 
@@ -98,10 +99,8 @@ test(`workspace switcher print and HTML retain the study editor and its native h
 test('shared study projection retains table node views, note identity and print-only row pagination', async ({ page }) => {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createTableBlock } = await import('/src/model/visualBlocks.ts');
-    const { createNoteAnnotation } = await import('/src/model/notes.ts');
+  const modules = await loadVisualFixtureModules(page);
+  await modules.evaluate(({ store: { useStudioStore }, blocks: { createTableBlock }, notes: { createNoteAnnotation } }) => {
     const state = useStudioStore.getState();
     state.loadManuscript({ ...state.manuscript, title: 'Shared table and note', sections: [{ id: 'shared-table-section', title: '', blocks: [
       { id: 'shared-note-block', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
@@ -109,7 +108,7 @@ test('shared study projection retains table node views, note identity and print-
       ] }] }) },
       createTableBlock([['Name', 'Text'], ...Array.from({ length: 30 }, (_, i) => [`Row ${i}`, 'Long cell text. '.repeat(5)])], {}, 'shared-table'),
     ] }], annotations: [createNoteAnnotation({ id: 'shared-note', anchorId: 'shared-anchor', targetBlockId: 'shared-note-block', body: 'Shared footnote body' })] });
-  });
+  }).finally(() => modules.dispose());
   const author = page.locator('.omi-authoring-workspace .omi-continuous-tiptap-editor');
   await expect(author).toBeVisible();
   await author.evaluate(element => element.setAttribute('data-rich-shared-owner', 'original'));
