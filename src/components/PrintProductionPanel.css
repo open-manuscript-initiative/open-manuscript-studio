@@ -206,3 +206,8 @@ dialog.print-production-preview-dialog[open] { display: flex; flex-direction: co
 .press-pdf-viewer--fullscreen canvas { flex: none; }
 
 .local-publication-pages { flex: 1 1 0; width: 100%; min-height: 0; border: 0; }
+.offline-print-settings { max-width: 100%; font-size: .9rem; }
+.offline-print-settings summary { cursor: pointer; padding: .35rem; text-decoration: underline; }
+.offline-print-settings[open] { flex: 1 0 100%; max-height: 34dvh; overflow: auto; }
+.offline-print-settings p { margin: .25rem .4rem; max-width: 65ch; }
+.offline-print-settings :is(a, button) { display: inline-block; margin: .25rem .4rem; }
