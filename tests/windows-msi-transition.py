@@ -34,7 +34,9 @@ def msi_command(package, operation):
 
 
 def verify_msi_acl(location):
-    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
+    # Match the workflow's PowerShell 7 host. Through Python, Windows
+    # PowerShell inherits PS7 module paths and cannot load its Get-Acl module.
+    subprocess.run(['pwsh.exe', '-NoProfile', '-NonInteractive', '-File',
                     'tests/windows-msi-acl.ps1', '-InstallDirectory', str(location)],
                    timeout=60, check=True)
 
