@@ -6561,6 +6561,10 @@
       "endChapter": "Jokaisen luvun lopussa",
       "endStudy": "Jokaisen artikkelin lopussa"
     },
-    "pageTitle": "Open Manuscript Studio – Tieteellinen kirjoittaminen ja julkaiseminen"
+    "pageTitle": "Open Manuscript Studio – Tieteellinen kirjoittaminen ja julkaiseminen",
+    "publicationVerification": {
+      "busy": "Tällä välilehdellä tarkistetaan toista vientiä. Yritä uudelleen, kun tarkistus on valmis.",
+      "size": "Tämä vienti ylittää paikallisen tarkistuksen kokorajan. Pienennä tiedostoa ja yritä uudelleen."
+    }
   }
 }

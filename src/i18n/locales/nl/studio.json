@@ -6561,6 +6561,10 @@
       "endChapter": "Aan het einde van elk hoofdstuk",
       "endStudy": "Aan het einde van elke bijdrage"
     },
-    "pageTitle": "Open Manuscript Studio – Wetenschappelijk schrijven en publiceren"
+    "pageTitle": "Open Manuscript Studio – Wetenschappelijk schrijven en publiceren",
+    "publicationVerification": {
+      "busy": "Op dit tabblad wordt een andere export gecontroleerd. Probeer het opnieuw zodra de controle klaar is.",
+      "size": "Deze export overschrijdt de limiet voor lokale controle. Verklein het bestand en probeer het opnieuw."
+    }
   }
 }

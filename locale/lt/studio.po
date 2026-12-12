@@ -28725,3 +28725,13 @@ msgstr "Vietinis mokslinių tyrimų projektas"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Rankraščių tinklas"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Šioje kortelėje tikrinamas kitas eksportas. Bandykite dar kartą, kai tikrinimas bus baigtas."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Šis eksportas viršija vietinio tikrinimo ribą. Sumažinkite failo dydį ir bandykite dar kartą."

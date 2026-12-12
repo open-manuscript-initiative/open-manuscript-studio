@@ -96,6 +96,9 @@ jobs:
       - name: Test PDF delivery invalidation through sidecar preparation and native save
         run: node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-delivery-currentness.test.ts
 
+      - name: Test publication verification admission and native resource lifetime
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-provenance-budget.test.ts tests/publication-provenance-admission.test.ts tests/publication-blob-admission.test.ts
+
       - name: Test asynchronous publication provenance and snapshot identity
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-build-async.test.ts
 
@@ -360,6 +363,9 @@ jobs:
       - run: npm ci
       - run: npm run i18n:po:compile
       - run: npx playwright install chromium
+
+      - name: Verify publication verification backpressure and recovery without retries
+        run: npx playwright test e2e/lcc-09-provenance-admission.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify native metadata digests and guarded PDF delivery without retries
         run: npx playwright test e2e/lcc-09-metadata-provenance.spec.ts --project=desktop-chromium --workers=1 --retries=0

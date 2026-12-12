@@ -6561,6 +6561,10 @@
       "endChapter": "No fim de cada capítulo",
       "endStudy": "No fim de cada estudo"
     },
-    "pageTitle": "Open Manuscript Studio – Redação e publicação académicas"
+    "pageTitle": "Open Manuscript Studio – Redação e publicação académicas",
+    "publicationVerification": {
+      "busy": "Está a ser verificada outra exportação neste separador. Tente novamente quando a verificação terminar.",
+      "size": "Esta exportação excede o limite de verificação local. Reduza o tamanho do ficheiro e tente novamente."
+    }
   }
 }

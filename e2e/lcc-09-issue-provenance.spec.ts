@@ -410,3 +410,45 @@ test('LCC-09l: processor invalidation during the parent digest rejects the plan 
   expect(remotePosts).toEqual([]);
   expect(api.unhandledRequests).toEqual([]);
 });
+
+for (const stage of ['parent', 'batch integrity', 'slice provenance'] as const) {
+  test(`LCC-09o: ${stage} shares the tab limit with independent exports until verification completes`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'deviceMemory', { configurable: true, value: 2 });
+    });
+    const { jobs, renders, remotePosts, api } = await setup(page, true);
+    await holdDigest(page, stage === 'parent' ? 'parent' : 'first', stage === 'slice provenance' ? 2 : 1);
+    try {
+      if (stage !== 'parent') expect(await preparePlan(page)).toEqual({ ok: true, pages: 2 });
+      const pending = stage === 'parent' ? preparePlan(page) : extract(page);
+      await waitForDigest(page);
+      const competing = await page.evaluate(async () => {
+        const { preparePublicationArtifactWithBuildSidecar } = await import('/src/services/publicationBuildSidecar.ts');
+        const { resolvePublicationProfile } = await import('/src/model/publicationProfile.ts');
+        const { localWorkstationQueue } = await import('/src/services/localWorkstationQueue.ts');
+        const { source } = (window as IssueWindow).__lcc09Issue;
+        const artifact = new Blob(['other']);
+        let read = false;
+        artifact.arrayBuffer = async () => { read = true; throw new Error('Unexpected artifact read'); };
+        try {
+          await preparePublicationArtifactWithBuildSidecar({
+            manuscript: source, profile: resolvePublicationProfile(source), artifact, format: 'html', fileName: 'other.html',
+            mediaType: 'text/html', renderer: 'test-html', rendererVersion: '1',
+          });
+          return { read };
+        } catch (error) {
+          return { read, active: localWorkstationQueue.getSnapshot().active,
+            name: error instanceof Error ? error.name : String(error) };
+        }
+      });
+      expect(competing).toEqual({ read: false, active: null, name: 'PublicationProvenanceBudgetError' });
+      await releaseDigest(page);
+      expect((await pending).ok).toBe(true);
+    } finally { await restoreDigest(page); }
+    if (stage === 'parent') expect(await extract(page)).toEqual({ ok: true, count: 2 });
+    expect(jobs).toEqual(['/render/pdf', '/inspect/pdf-pages', ...expectedExtractionJobs(true)]);
+    await assertCompleteParity(page, renders[0]!.html);
+    expect(remotePosts).toEqual([]);
+    expect(api.unhandledRequests).toEqual([]);
+  });
+}

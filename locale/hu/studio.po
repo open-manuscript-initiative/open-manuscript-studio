@@ -28624,3 +28624,13 @@ msgstr "Helyi kutatási projekt"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Kéziratba ágyazott hálózat"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Ezen a lapon egy másik export ellenőrzése folyik. Ha befejeződött, próbáld újra."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Az export mérete meghaladja a helyi ellenőrzés keretét. Csökkentsd a fájl méretét, majd próbáld újra."

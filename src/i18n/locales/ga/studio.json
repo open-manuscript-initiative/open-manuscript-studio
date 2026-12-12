@@ -6561,6 +6561,10 @@
       "endChapter": "Ag deireadh gach caibidle",
       "endStudy": "Ag deireadh gach staidéir"
     },
-    "pageTitle": "Open Manuscript Studio – Scríbhneoireacht agus foilsiú acadúil"
+    "pageTitle": "Open Manuscript Studio – Scríbhneoireacht agus foilsiú acadúil",
+    "publicationVerification": {
+      "busy": "Tá easpórtáil eile á seiceáil sa chluaisín seo. Bain triail eile as nuair a bheidh an tseiceáil críochnaithe.",
+      "size": "Sáraíonn an easpórtáil seo an teorainn don tseiceáil áitiúil. Laghdaigh méid an chomhaid agus bain triail eile as."
+    }
   }
 }

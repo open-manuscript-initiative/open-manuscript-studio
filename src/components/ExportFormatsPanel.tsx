@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 
@@ -184,6 +186,7 @@ export function ExportFormatsPanel() {
       window.setTimeout(resolve, 0);
     });
     try {
+      if (id === 'pdf' || id === 'html' || id === 'jats') publicationProvenanceBudget.assertAvailable();
       checkpoint('export');
       const manuscript = useStudioStore.getState().manuscript;
       job = await ExportExchangeSession.begin(id, JSON.stringify(manuscript));
@@ -291,7 +294,7 @@ export function ExportFormatsPanel() {
       }
     } catch (cause) {
       if (job) setExchangeReport(job.fail());
-      setError(cause instanceof Error && cause.message ? cause.message : copy.failed);
+      setError(publicationErrorMessage(locale, cause, copy.failed));
     } finally {
       setBusy(null);
     }

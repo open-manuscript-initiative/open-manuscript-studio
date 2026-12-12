@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -50,9 +52,11 @@ export function OmpChapterPrintedPagePanel({ connections, disabled }: { connecti
   const rows = current ? inspection.rows : [];
   let valid = false;
   try { if (current) { reviewedOmpChapterRanges(rows); valid = true; } } catch { /* incomplete review */ }
-  const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
+  const fail = (cause: unknown) => setError(publicationErrorMessage(locale, cause, String(cause)));
   async function inspect() {
     if (lock.current || disabled || uncertain || !connection) return;
+    try { publicationProvenanceBudget.assertAvailable(); }
+    catch (cause) { fail(cause); return; }
     lock.current = true; setBusy(true); setError(''); setInspection(undefined); setConfirmed(false); setReceipts([]);
     try {
       if (!listOmpChapterTransferTargets(source).length) throw new Error(copy[17]);

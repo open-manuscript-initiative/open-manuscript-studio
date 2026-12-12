@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { translateCatalog } from '../i18n/translate';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
@@ -53,8 +55,12 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
     try { reviewedIssuePdfRanges(plan.pageCount, plan.proposals.map(item => item.rootSectionId), rows); valid = true; }
     catch { /* Unreviewed or invalid input. */ }
   }
+  function canStartVerification() {
+    try { publicationProvenanceBudget.assertAvailable(); return true; }
+    catch (cause) { setError(publicationErrorMessage(locale, cause, String(cause))); return false; }
+  }
   async function prepare() {
-    if (lock.current || !latest.current.active) return;
+    if (lock.current || !latest.current.active || !canStartVerification()) return;
     lock.current = true; onBusyChange?.(true);
     setBusy('prepare'); setError(''); setPlan(undefined); setRows([]); setOutputs([]); onApproved?.(null);
     try {
@@ -67,11 +73,11 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
       assertCurrent(result, server);
       setOrigin(server);
       setPlan(result); setRows(createIssuePdfReviewRows(result.proposals));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(publicationErrorMessage(locale, cause, String(cause))); }
     finally { lock.current = false; setBusy(null); onBusyChange?.(false); }
   }
   async function extract() {
-    if (lock.current || !plan || !valid) return;
+    if (lock.current || !plan || !valid || !canStartVerification()) return;
     lock.current = true; onBusyChange?.(true);
     setBusy('extract'); setError(''); setOutputs([]); onApproved?.(null);
     try {
@@ -85,7 +91,7 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
       assertCurrent(plan, origin);
       setOutputs(result);
       onApproved?.({ plan, origin, outputs: result });
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(publicationErrorMessage(locale, cause, String(cause))); }
     finally { lock.current = false; setBusy(null); onBusyChange?.(false); }
   }
   function save(blob: Blob, fileName: string) {

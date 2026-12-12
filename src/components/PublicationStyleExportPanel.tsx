@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { LocalPublicationPages } from './LocalPublicationPages';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { printProductionCopy } from '../i18n/printProduction';
@@ -192,6 +194,7 @@ export function PublicationStyleExportPanel() {
     setMessage('');
     setWebDownload(null);
     try {
+      publicationProvenanceBudget.assertAvailable();
       await externalizeActiveManuscriptAssets();
       checkpoint('export');
       const committed = useStudioStore.getState().manuscript;
@@ -232,7 +235,7 @@ export function PublicationStyleExportPanel() {
         rendererVersion: standalone ? OMI_STANDALONE_HTML_VERSION : OMI_PUBLISHER_HTML_PACKAGE_VERSION,
       }, copy.htmlReady);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : copy.exportError);
+      setMessage(publicationErrorMessage(locale, error, copy.exportError));
     } finally {
       setBusy(null);
     }
@@ -258,6 +261,7 @@ export function PublicationStyleExportPanel() {
     };
     try {
       assertOpen();
+      if (!preview) publicationProvenanceBudget.assertAvailable();
       await externalizeActiveManuscriptAssets();
       assertOpen();
       checkpoint('export');
@@ -314,7 +318,7 @@ export function PublicationStyleExportPanel() {
     } catch (error) {
       setWebDownload(null);
       setReusedPdf(false);
-      setMessage(error instanceof Error ? error.message : copy.exportError);
+      setMessage(publicationErrorMessage(locale, error, copy.exportError));
     } finally {
       pdfInFlight.current = false;
       setBusy(null);

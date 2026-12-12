@@ -6561,6 +6561,10 @@
       "endChapter": "I slutet av varje kapitel",
       "endStudy": "I slutet av varje bidrag"
     },
-    "pageTitle": "Open Manuscript Studio – Vetenskapligt skrivande och publicering"
+    "pageTitle": "Open Manuscript Studio – Vetenskapligt skrivande och publicering",
+    "publicationVerification": {
+      "busy": "En annan export kontrolleras på den här fliken. Försök igen när kontrollen är klar.",
+      "size": "Den här exporten överskrider gränsen för lokal kontroll. Minska filstorleken och försök igen."
+    }
   }
 }

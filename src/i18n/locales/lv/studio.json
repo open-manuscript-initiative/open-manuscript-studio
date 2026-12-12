@@ -6561,6 +6561,10 @@
       "endChapter": "Katras nodaļas beigās",
       "endStudy": "Katra pētījuma beigās"
     },
-    "pageTitle": "Open Manuscript Studio – Zinātnisko tekstu rakstīšana un publicēšana"
+    "pageTitle": "Open Manuscript Studio – Zinātnisko tekstu rakstīšana un publicēšana",
+    "publicationVerification": {
+      "busy": "Šajā cilnē tiek pārbaudīts cits eksports. Mēģiniet vēlreiz, kad pārbaude būs pabeigta.",
+      "size": "Šis eksports pārsniedz vietējās pārbaudes ierobežojumu. Samaziniet faila lielumu un mēģiniet vēlreiz."
+    }
   }
 }

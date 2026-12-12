@@ -28725,3 +28725,13 @@ msgstr "Τοπικό ερευνητικό πρόγραμμα"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Δίκτυο χειρωνακτικών χειρωνακτικών"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Σε αυτή την καρτέλα ελέγχεται μια άλλη εξαγωγή. Δοκιμάστε ξανά μόλις ολοκληρωθεί ο έλεγχος."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Αυτή η εξαγωγή υπερβαίνει το όριο τοπικού ελέγχου. Μειώστε το μέγεθος του αρχείου και δοκιμάστε ξανά."

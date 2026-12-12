@@ -32,7 +32,7 @@ export interface IssuePdfSliceBuildResult {
 }
 
 interface PreparedSlice {
-  manifest: CreatePublicationBuildManifestInput;
+  manifest: Omit<CreatePublicationBuildManifestInput, 'artifact'>;
   derivation: IssuePdfSliceDerivation;
   derivationText: string;
   parentProfileDigest: string;
@@ -41,7 +41,8 @@ interface PreparedSlice {
 
 export function buildIssuePdfSlice(input: IssuePdfSliceBuildInput): IssuePdfSliceBuildResult {
   const prepared = prepareSlice(input);
-  return assembleSlice(prepared, createPublicationBuildManifest(prepared.manifest));
+  validateSliceBytes(input.bytes);
+  return assembleSlice(prepared, createPublicationBuildManifest({ ...prepared.manifest, artifact: input.bytes }));
 }
 
 /** Hash the exact extracted bytes and derivation with the same snapshot rules
@@ -49,17 +50,26 @@ export function buildIssuePdfSlice(input: IssuePdfSliceBuildInput): IssuePdfSlic
  * and a caller guard can discard obsolete work after native hashing settles.
  */
 export async function buildIssuePdfSliceAsync(
-  input: IssuePdfSliceBuildInput,
+  input: Omit<IssuePdfSliceBuildInput, 'bytes'> & { bytes: Uint8Array | Blob },
   assertCurrent?: () => void,
 ): Promise<IssuePdfSliceBuildResult> {
   assertCurrent?.();
   const prepared = prepareSlice(input);
-  const build = await createPublicationBuildManifestAsync(prepared.manifest, assertCurrent);
+  const build = await createPublicationBuildManifestAsync(
+    { ...prepared.manifest, artifact: input.bytes }, assertCurrent, validateSliceBytes,
+  );
   assertCurrent?.();
   return assembleSlice(prepared, build);
 }
 
-function prepareSlice(input: IssuePdfSliceBuildInput): PreparedSlice {
+function validateSliceBytes(bytes: Uint8Array) {
+  if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-' ||
+      !new TextDecoder().decode(bytes.subarray(-1024)).includes('%%EOF')) {
+    throw new Error('Invalid study PDF derivation.');
+  }
+}
+
+function prepareSlice(input: Omit<IssuePdfSliceBuildInput, 'bytes'>): PreparedSlice {
   const parent = input.parentBuild;
   if (parent.output.format !== 'pdf-print' || parent.manuscript.id !== input.source.id ||
       parent.manuscript.revisionId !== input.source.headRevisionId ||
@@ -67,9 +77,7 @@ function prepareSlice(input: IssuePdfSliceBuildInput): PreparedSlice {
       !/^[a-f0-9]{64}$/.test(input.layoutKey) ||
       !Number.isSafeInteger(input.pageCount) || input.pageCount > 2000 ||
       !Number.isSafeInteger(input.firstPage) || !Number.isSafeInteger(input.lastPage) ||
-      input.firstPage < 1 || input.lastPage < input.firstPage || input.lastPage > input.pageCount ||
-      new TextDecoder().decode(input.bytes.subarray(0, 5)) !== '%PDF-' ||
-      !new TextDecoder().decode(input.bytes.subarray(-1024)).includes('%%EOF')) {
+      input.firstPage < 1 || input.lastPage < input.firstPage || input.lastPage > input.pageCount) {
     throw new Error('Invalid study PDF derivation.');
   }
   let chapterIdentity: Omit<OmpChapterTransferTarget, 'title'> | undefined;
@@ -96,8 +104,8 @@ function prepareSlice(input: IssuePdfSliceBuildInput): PreparedSlice {
   // Keep that instruction separately available for audit; do not claim the
   // article was rendered independently or invent a qpdf executable version.
   const derivationText = JSON.stringify(derivation);
-  const manifest: CreatePublicationBuildManifestInput = {
-    manuscript: input.source, profile: input.profile, artifact: input.bytes,
+  const manifest: PreparedSlice['manifest'] = {
+    manuscript: input.source, profile: input.profile,
     rendererInput: { value: derivationText, mediaType: 'application/json' },
     output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: input.fileName },
     generator: { applicationVersion: input.applicationVersion, renderer: chapterIdentity ? 'open-manuscript-studio-omp-chapter-pdf-slice' : 'open-manuscript-studio-issue-pdf-slice', rendererVersion: '1' },

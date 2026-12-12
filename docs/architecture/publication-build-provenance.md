@@ -81,10 +81,12 @@ Both builders validate the committed revision and profile through shared
 internal code; callers cannot substitute a self-reported artifact digest.
 
 The asynchronous builder captures canonical bytes, metadata and expected digest
-declarations before submitting up to five native hashes without yielding, using
-WebCrypto's byte snapshots. Later mutations cannot alter the
-accepted manifest. When the caller supplies an export-currentness guard, it is
-rechecked after hashing and before delivery. Native sidecar saving also retains
+declarations before its first await. It accepts a string, a byte view or an
+immutable Blob. For a Blob it reserves the inputs before calling
+`arrayBuffer()`, snapshots any mutable renderer view and checks the returned
+length. A caller-supplied guard runs again after the read. The builder then
+submits up to five native hashes together using WebCrypto's byte snapshots.
+The guard also runs after hashing and before delivery. Native sidecar saving also retains
 the original Blob and filename throughout preparation. Native digest failures
 stop preparation, and an already submitted digest cannot be cancelled; a stale
 result is rejected on completion. Semantic-state/profile canonicalization and
@@ -98,6 +100,29 @@ jobs can already be in progress when a semantic mismatch is discovered, but a
 failed check prevents manifest assembly and delivery. The concurrent canonical
 byte snapshots add memory pressure; this change does not impose a total-memory
 limit or make canonical serialization asynchronous.
+
+All asynchronous manifest callers in one browser tab share an admission budget.
+It limits concurrent builds and the sum of exact native input bytes; the policy
+uses the browser's optional device-memory hint, without treating it as available
+RAM. A caller acquires a slot synchronously before canonicalization, reserves
+raw artifact/renderer sizes before preparing metadata, and reserves each
+canonical UTF-8 size before encoding it. There is no deferred queue of mutable
+inputs. A busy or oversized attempt fails locally with a retry/size message.
+The synchronous compatibility API is unchanged. See the [LCC-09n policy and
+limits](local-compute-performance.md#lcc-09n--shared-provenance-admission-and-backpressure).
+
+A rejected native digest reports its error promptly, but the build retains its
+entire reservation until every submitted native promise settles. This prevents
+retries from accumulating still-running siblings. Preparation failures release
+immediately, and successful or stale completed attempts release after settlement.
+No timer releases an active native snapshot, and no retry or remote fallback is
+automatic. Raw views have captured offsets/lengths; later buffer growth cannot
+increase the admitted input, and shrinkage before submission rejects the build.
+The artifact length is counted once across the read and native hashing.
+Physical copies, source clones, canonical JSON strings, native snapshots and
+other operations still consume additional memory. The [Blob admission
+rules](local-compute-performance.md#lcc-09o--reserve-before-reading-publication-files)
+also apply to each transport digest in a local PDF batch.
 
 Whole-issue preparation and reviewed article/chapter extraction also use the
 asynchronous byte-hashing path. Each extracted PDF retains a separate derivation

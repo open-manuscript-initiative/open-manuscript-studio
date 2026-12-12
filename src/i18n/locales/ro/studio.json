@@ -6561,6 +6561,10 @@
       "endChapter": "La sfârșitul fiecărui capitol",
       "endStudy": "La sfârșitul fiecărui studiu"
     },
-    "pageTitle": "Open Manuscript Studio – Redactare și publicare academică"
+    "pageTitle": "Open Manuscript Studio – Redactare și publicare academică",
+    "publicationVerification": {
+      "busy": "În această filă se verifică un alt export. Încercați din nou după finalizarea verificării.",
+      "size": "Acest export depășește limita de verificare locală. Reduceți dimensiunea fișierului și încercați din nou."
+    }
   }
 }

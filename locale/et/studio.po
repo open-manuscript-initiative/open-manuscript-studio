@@ -28725,3 +28725,13 @@ msgstr "Kohalik uurimisprojekt"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Käsikirjaline võrk"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Sellel vahekaardil kontrollitakse teist eksporti. Proovige pärast kontrolli lõppu uuesti."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "See eksport ületab kohaliku kontrolli mahupiirangu. Vähendage faili suurust ja proovige uuesti."

@@ -28624,3 +28624,13 @@ msgstr "Lokaal onderzoeksproject"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Manuscript netwerk"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Op dit tabblad wordt een andere export gecontroleerd. Probeer het opnieuw zodra de controle klaar is."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Deze export overschrijdt de limiet voor lokale controle. Verklein het bestand en probeer het opnieuw."

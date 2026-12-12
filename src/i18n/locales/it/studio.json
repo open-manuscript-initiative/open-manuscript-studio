@@ -6561,6 +6561,10 @@
       "endChapter": "Alla fine di ogni capitolo",
       "endStudy": "Alla fine di ogni studio"
     },
-    "pageTitle": "Open Manuscript Studio – Scrittura ed editoria scientifica"
+    "pageTitle": "Open Manuscript Studio – Scrittura ed editoria scientifica",
+    "publicationVerification": {
+      "busy": "In questa scheda è in corso la verifica di un’altra esportazione. Riprova al termine della verifica.",
+      "size": "Questa esportazione supera il limite per la verifica locale. Riduci le dimensioni del file e riprova."
+    }
   }
 }

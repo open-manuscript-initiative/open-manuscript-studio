@@ -28725,3 +28725,13 @@ msgstr "Proġett ta’ riċerka lokali"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Network tal-manuskritt"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Qed tiġi vverifikata esportazzjoni oħra f’din it-tab. Erġa’ pprova meta tintemm il-verifika."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Din l-esportazzjoni taqbeż il-limitu għall-verifika lokali. Naqqas id-daqs tal-fajl u erġa’ pprova."
