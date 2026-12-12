@@ -73,6 +73,49 @@ benchmark with the paginator from `9551fba` and the revised paginator.
 These are synthetic numeric results for an edit that settles within the
 document. They exclude browser measurement, painting and PDF generation.
 
+## LCC-09t — Sending measured pages to the browser worker
+
+The publication canvas measures paragraphs and lines on the main thread.
+For large publications the client packs the measurements into a fresh
+`Float64Array` and transfers ownership of its buffer to the worker. Block
+records hold the top, height and line count. Each line uses the same three
+slots for its top, height and text offset. Consecutive blocks can share
+section and flow properties. Line notes use a sparse map. The worker
+reconstructs the original pagination inputs, including inserted pages.
+The canvas keeps its measurements so that it can finish locally if the
+worker fails.
+
+The temporary geometry buffer is limited to 8 MiB and the two maps together
+to 16,384 entries. Beyond either limit the client uses the existing structured
+clone request. These limits apply to the extra packing step. They do not
+bound total browser memory. The retained layout cache still has a separate
+budget. The worker response format and local processing policy are unchanged.
+
+Run `npx playwright test e2e/publication-pagination-transfer.spec.ts --project=desktop-chromium --workers=1`.
+The test sends both formats to the same worker with cache reuse disabled.
+Each block has four measured lines, with a footnote on every twentieth
+block. The test changes a line offset before each pair, alternates the order
+and compares both results, including the page metrics, with fresh pagination.
+It checks that the sender loses ownership of the buffer. After a warm-up pair
+it records seven pairs per size in the `publication-transfer.json` attachment.
+
+The table reports the median of three independent run medians on Linux x64
+with headless Chromium 158.0.8127.0. Send time includes packing and the
+synchronous call to `postMessage`. Round trip includes sending, worker
+pagination and receiving the result. Times exclude DOM measurement, paint
+and PDF generation.
+
+| Blocks | Geometry bytes | Clone send (ms) | Transfer send (ms) | Clone round trip (ms) | Transfer round trip (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | 36,000 | 0.5 | 0.2 | 2.1 | 1.7 |
+| 2,000 | 240,000 | 3.3 | 0.4 | 12.2 | 5.1 |
+| 10,000 | 1,200,000 | 32.5 | 1.5 | 70.0 | 26.3 |
+
+For 10,000 blocks the three send medians ranged from 30.2 to 35.6 ms
+with cloning and from 1.5 to 1.8 ms with transfer. Geometry bytes exclude
+metadata, note heights and the reconstructed objects in the worker.
+Only correctness is asserted in CI. Timings depend on the host and browser.
+
 ## Browser evidence
 
 Run `npx playwright test e2e/publication-workspace-performance.spec.ts --project=desktop-chromium --workers=1`. The existing 300-block real editor regression attaches `workspace-browser-performance.json` to the Playwright report. Samples at initial ready, fixed-scale quiet baseline, scroll completion and final state include mounted editor/guide counts, DOM size, optional Chromium heap estimates and cumulative long-task count/total/maximum. Unsupported APIs report null. Elapsed time includes Playwright automation and polling; heap samples are not peak memory, and long tasks do not measure keypress-to-paint latency. Existing correctness and no-repagination assertions remain mandatory. Compare the same browser, viewport, build and host; no hardware-dependent threshold.
