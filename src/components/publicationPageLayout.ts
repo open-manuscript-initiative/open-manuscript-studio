@@ -702,25 +702,79 @@ function paginateFixedPublicationBlocks(
   return layout;
 }
 
-/** Materialize just one range between safe lookahead boundaries. Both
- * layout engines must use the same block indices and normalized line order. */
-function complexUnits(blocks: readonly PublicationFlowBlock[], from: number, end = blocks.length) {
-  const units = [];
-  for (let blockIndex = from; blockIndex < end; blockIndex++) {
+const KEEP_GROUP_PROBE_LIMIT = 128;
+
+/** Expand lines on demand. A keep group can span blocks and can be
+ * rejected after measuring the notes, so lookahead must be replayable. */
+function createPaginationUnitReader(blocks: readonly PublicationFlowBlock[], styled: boolean, from: number, end = blocks.length) {
+  const noNotes: readonly string[] = [];
+  let blockIndex = from, lineIndex = 0;
+  let lines: readonly PublicationFlowLine[] | undefined;
+  const read = () => {
+    if (blockIndex >= end) return;
     const block = blocks[blockIndex]!;
-    const measured = block.splittable && !block.keepTogether ? normalizeLines(block.lines, block.height) : undefined;
-    const lines = measured?.length ? measured : [{ top: 0, height: block.height, textOffset: 0, noteIds: block.noteIds }];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!, first = i === 0, last = i === lines.length - 1;
-      units.push({ blockIndex, sectionId: block.sectionId, textOffset: line.textOffset, top: nonNegative(block.top) + line.top,
-        height: line.height, noteIds: line.noteIds ?? [], first,
-        forceBreak: first && block.forcePageBreakBefore, keepNext: last && block.keepWithNext,
-        insertedPagesBefore: first ? block.insertedPagesBefore : undefined,
-        insertedPagesAfter: last ? block.insertedPagesAfter : undefined,
-        keepSectionId: block.keepSectionId ?? block.sectionId });
+    const first = lineIndex === 0;
+    if (first) lines = block.splittable && !block.keepTogether ? normalizeLines(block.lines, block.height) : undefined;
+    const line = lines?.[lineIndex];
+    const last = lineIndex + 1 >= (lines?.length ?? 0);
+    // An unsplit block or a block without valid lines contributes one unit.
+    const unit = { blockIndex, sectionId: block.sectionId, textOffset: line?.textOffset ?? 0,
+      top: nonNegative(block.top) + (line?.top ?? 0), height: line?.height ?? block.height,
+      noteIds: (line ? line.noteIds : block.noteIds) ?? noNotes, first,
+      forceBreak: first && block.forcePageBreakBefore, keepNext: last && block.keepWithNext,
+      insertedPagesBefore: first ? block.insertedPagesBefore : undefined,
+      insertedPagesAfter: last ? block.insertedPagesAfter : undefined,
+      keepSectionId: block.keepSectionId ?? block.sectionId };
+    if (last) { blockIndex++; lineIndex = 0; }
+    else lineIndex++;
+    return unit;
+  };
+
+  type Unit = NonNullable<ReturnType<typeof read>>;
+  const group: Unit[] = [];
+  let savedBlock = from, savedLine = 0, savedLines: typeof lines;
+  const splitGroup = () => {
+    blockIndex = savedBlock;
+    lineIndex = savedLine;
+    lines = savedLines;
+    group.length = 1;
+  };
+  let chainEnd = -1, chainBottom = 0;
+  function collect(first: Unit, bodyHeight: number, keepSection = false) {
+    // A previous group is committed once the caller requests the next.
+    savedLines = undefined;
+    group[0] = first;
+    if (group.length > 1) group.length = 1;
+    if (!first.keepNext && !keepSection) return group;
+    // Every suffix of an ordinary keep-with-next chain has the same end.
+    // Avoid rescanning an oversized chain for every paragraph it releases.
+    if (!keepSection && first.blockIndex < chainEnd && chainBottom - first.top > bodyHeight) return group;
+
+    savedBlock = blockIndex;
+    savedLine = lineIndex;
+    savedLines = lineIndex ? lines : undefined;
+    let last = first, count = 1;
+    while (blockIndex < end && (last.keepNext || keepSection)) {
+      const next = blocks[blockIndex]!;
+      if (styled && (last.insertedPagesAfter?.length
+        || (lineIndex === 0 && (next.forcePageBreakBefore || next.insertedPagesBefore?.length))
+        || (!last.keepNext && (next.keepSectionId ?? next.sectionId) !== first.keepSectionId))) break;
+      last = read()!;
+      count++;
+      // Keep short groups in one pass. Probe longer sections without
+      // retaining every expanded line while deciding if they fit.
+      if (count <= KEEP_GROUP_PROBE_LIMIT) group.push(last);
     }
+    const bottom = last.top + last.height;
+    if (!keepSection) { chainEnd = last.blockIndex; chainBottom = bottom; }
+    if (bottom - first.top > bodyHeight) splitGroup();
+    else if (count > group.length) {
+      splitGroup();
+      while (group.length < count) group.push(read()!);
+    }
+    return group;
   }
-  return units;
+  return { read, collect, splitGroup };
 }
 
 /** Variable-height page masters share the same measured-line/footnote model as
@@ -752,13 +806,13 @@ function paginateStyledPages(
   const reservation = (index: number) => pageNotes[index]?.length
     ? separator + (pageNoteHeights[index] ?? 0) : 0;
   const capacity = (index: number) => Math.max(lineHeight, Math.floor((metrics(index, pageSectionIds[index]).bodyHeight * 0.55 - separator) / lineHeight) * lineHeight);
-  // Expand measured lines only up to the next safe point. The previous
-  // section at a window boundary still belongs to the preceding block.
+  // Keep speculative reads on this side of the next reusable checkpoint.
   const tail = resume?.tail;
   let boundary = tail?.candidates.shift();
-  let units = complexUnits(blocks, startBlock, boundary?.blockIndex);
-  for (let index = 0; index < units.length || boundary; index += 1) {
-    if (boundary && index === units.length && resume && tail) {
+  let units = createPaginationUnitReader(blocks, true, startBlock, boundary?.blockIndex);
+  while (true) {
+    let next = units.read();
+    if (boundary && !next && resume && tail) {
       const { blockIndex } = boundary;
       const joined = rejoinPagination(resume, boundary, { blockIndex, page, position, naturalBottom,
         inlineHeight, previousDelta, pageNotes, pageNoteHeights, seen, placements, flowBreaks, pageSectionIds,
@@ -773,10 +827,11 @@ function paginateStyledPages(
           i => metrics(i, joined.pageSectionIds![i]), prior.movedSections) };
       }
       boundary = tail.candidates.shift();
-      units = complexUnits(blocks, blockIndex, boundary?.blockIndex);
-      index = 0;
+      units = createPaginationUnitReader(blocks, true, blockIndex, boundary?.blockIndex);
+      next = units.read();
     }
-    const first = units[index]!;
+    if (!next) break;
+    const first = next;
     if (resume && first.first && first.blockIndex > startBlock && wantsComplexCheckpoint(resume, blocks, first.blockIndex, keepSections)) {
       retainComplexCheckpoint(resume, { blockIndex: first.blockIndex, page, position, naturalBottom, inlineHeight, previousDelta,
         pageNotes: pageNotes.map(fragments => fragments.slice()), pageNoteHeights: pageNoteHeights.slice(), seen: new Set(seen),
@@ -796,27 +851,22 @@ function paginateStyledPages(
         advance();
       }
     }
-    const previous = index > 0 ? units[index - 1] : blocks[first.blockIndex - 1];
-    const previousSectionId = previous?.sectionId;
-    const previousKeepSectionId = previous?.keepSectionId ?? previousSectionId;
-    const atBeginning = index === 0 && first.blockIndex === 0;
-    const sectionStart = first.sectionId !== undefined && (atBeginning || previousSectionId !== first.sectionId);
-    const keepSection = (atBeginning || previousKeepSectionId !== first.keepSectionId) && blocks[first.blockIndex]!.keepSectionTogether;
-    const group = [first];
-    while (units[index + group.length] && !units[index + group.length]!.forceBreak && !units[index + group.length]!.insertedPagesBefore?.length
-      && !group.at(-1)!.insertedPagesAfter?.length
-      && ((keepSection && units[index + group.length]!.keepSectionId === first.keepSectionId) || group.at(-1)!.keepNext)) group.push(units[index + group.length]!);
-    if (group.at(-1)!.top + group.at(-1)!.height - first.top > metrics(page, pageSectionIds[page]).bodyHeight) group.splice(1);
+    const previous = blocks[first.blockIndex - 1];
+    const sectionStart = first.first && first.sectionId !== undefined && previous?.sectionId !== first.sectionId;
+    const keepSection = first.first && blocks[first.blockIndex]!.keepSectionTogether
+      && (!previous || (previous.keepSectionId ?? previous.sectionId) !== first.keepSectionId);
+    const group = units.collect(first, metrics(page, pageSectionIds[page]).bodyHeight, keepSection);
+    const candidate = group[group.length - 1]!;
     const groupNotes = () => group.length === 1 && !first.noteIds.length ? []
       : [...new Set(group.flatMap(unit => unit.noteIds))].filter(id => !seen.has(id) && notes?.heights.has(id));
     let ids = groupNotes();
     let newNoteHeight = ids.reduce((sum, id) => sum + nonNegative(notes?.heights.get(id) ?? 0), 0);
-    if (group.length > 1 && group.at(-1)!.top + group.at(-1)!.height - first.top + Math.min(capacity(page), newNoteHeight) + (newNoteHeight ? separator : 0) > metrics(page, pageSectionIds[page]).bodyHeight - 2) {
-      group.splice(1);
+    if (group.length > 1 && candidate.top + candidate.height - first.top + Math.min(capacity(page), newNoteHeight) + (newNoteHeight ? separator : 0) > metrics(page, pageSectionIds[page]).bodyHeight - 2) {
+      units.splitGroup();
       ids = groupNotes();
       newNoteHeight = ids.reduce((sum, id) => sum + nonNegative(notes?.heights.get(id) ?? 0), 0);
     }
-    const last = group.at(-1)!, height = last.top + last.height - first.top;
+    const last = group[group.length - 1]!, height = last.top + last.height - first.top;
     position += Math.max(0, first.top - naturalBottom);
     if (first.forceBreak && position > 0.5) advance();
     const reserved = () => newNoteHeight ? separator + Math.min(capacity(page), Math.max(0, reservation(page) - separator) + newNoteHeight) : reservation(page);
@@ -856,7 +906,7 @@ function paginateStyledPages(
       }
       previousDelta = delta;
     }
-    position += height; naturalBottom = last.top + last.height; index += group.length - 1;
+    position += height; naturalBottom = last.top + last.height;
     if (last.insertedPagesAfter?.length) {
       if (position > 0.5) advance();
       while (reservation(page) > 0) advance();
@@ -1093,31 +1143,26 @@ function paginateWithFootnotes(
 
   const tail = resume?.tail;
   let boundary = tail?.candidates.shift();
-  let units = complexUnits(blocks, startBlock, boundary?.blockIndex);
-  for (let index = 0; index < units.length || boundary; index += 1) {
-    if (boundary && index === units.length && resume && tail) {
+  let units = createPaginationUnitReader(blocks, false, startBlock, boundary?.blockIndex);
+  while (true) {
+    let next = units.read();
+    if (boundary && !next && resume && tail) {
       const { blockIndex } = boundary;
       const joined = rejoinPagination(resume, boundary, { blockIndex, page, position, naturalBottom,
         inlineHeight, previousDelta, pageNotes, pageNoteHeights, seen, placements, flowBreaks });
       if (joined) return joined;
       boundary = tail.candidates.shift();
-      units = complexUnits(blocks, blockIndex, boundary?.blockIndex);
-      index = 0;
+      units = createPaginationUnitReader(blocks, false, blockIndex, boundary?.blockIndex);
+      next = units.read();
     }
-    const first = units[index]!;
+    if (!next) break;
+    const first = next;
     if (resume && first.first && first.blockIndex > startBlock && wantsComplexCheckpoint(resume, blocks, first.blockIndex)) {
       retainComplexCheckpoint(resume, { blockIndex: first.blockIndex, page, position, naturalBottom, inlineHeight, previousDelta,
         pageNotes: pageNotes.map(fragments => fragments.slice()), pageNoteHeights: pageNoteHeights.slice(), seen: new Set(seen),
         placements: placements.slice(), flowBreaks: flowBreaks.slice() });
     }
-    const group = [first];
-    while (group[group.length - 1]!.keepNext && units[index + group.length]) {
-      group.push(units[index + group.length]!);
-    }
-    // Impossible keep chains must not force ordinary text outside a sheet.
-    if (group[group.length - 1]!.top + group[group.length - 1]!.height - first.top > bodyHeight) {
-      group.splice(1);
-    }
+    const group = units.collect(first, bodyHeight);
     const last = group[group.length - 1]!;
     const height = last.top + last.height - first.top;
     const ids = group.length === 1 && !first.noteIds.length ? []
@@ -1185,7 +1230,6 @@ function paginateWithFootnotes(
     }
     position += height;
     naturalBottom = last.top + last.height;
-    index += group.length - 1;
   }
   return { pageCount: Math.max(1, page + 1, pageNotes.length), placements, flowBreaks, pageNotes };
 }

@@ -116,6 +116,62 @@ test('automatic continuation can be disabled without deleting text or placed pag
   assert.ok(flowFrameStories(result, measure).overflow.length);
 });
 
+test('the first note is reserved before expanding the remaining lines of a long paragraph', () => {
+  for (const styled of [false, true]) {
+    let expanded = 0, atFirstNote: number | undefined;
+    const heights = new class extends Map<string, number> {
+      override has(id: string) { atFirstNote ??= expanded; return super.has(id); }
+    }([['start', 10], ['end', 10]]);
+    const lines = Array.from({ length: 4000 }, (_, i) => ({
+      top: 10 * i, height: 10, textOffset: 70 * i,
+      get noteIds() { expanded++; return i === 0 ? ['start'] : i === 3999 ? ['end'] : undefined; },
+    }));
+    const layout = paginatePublicationBlocks([{ top: 0, height: 40_000, splittable: true, lines, noteIds: ['start', 'end'] }],
+      100, 20, { heights, lineHeight: 5, separatorHeight: 0 }, styled ? metrics : undefined);
+    assert.equal(atFirstNote, 1);
+    assert.equal(expanded, lines.length);
+    assert.deepEqual(layout.pageNotes!.flat().map(note => note.id), ['start', 'end']);
+    assert.equal(layout.flowBreaks.at(-1)!.pageIndex, layout.pageCount - 1);
+  }
+});
+
+test('long kept sections replay complete lines and can split after the note reservation changes', () => {
+  const blocks: PublicationFlowBlock[] = [
+    { top: 0, height: 70, sectionId: 'intro' },
+    { top: 70, height: 150, sectionId: 'b', splittable: true, keepSectionTogether: true,
+      lines: Array.from({ length: 150 }, (_, i) => ({ top: i, height: 1, textOffset: i, noteIds: i === 143 ? ['n'] : [] })),
+      insertedPagesAfter: [{ id: 'p', styleId: 'plate' }] },
+    { top: 220, height: 20, sectionId: 'c' },
+  ];
+  for (const height of [5, 80]) {
+    const layout = paginatePublicationBlocks(blocks, 200, 20,
+      { heights: new Map([['n', height]]), lineHeight: 5, separatorHeight: 0 },
+      i => ({ bodyHeight: 200, bodyTop: 220 * i }));
+    assert.deepEqual(layout.placements.map(p => p.pageIndex), height === 5 ? [0, 1, 3] : [0, 0, 3]);
+    assert.deepEqual(layout.flowBreaks, height === 5 ? [] : [{ pageIndex: 1, blockIndex: 1, textOffset: 128, height: 22 }]);
+    assert.deepEqual(layout.pageNotes!.flat(), [{ id: 'n', offset: 0, height }]);
+    assert.deepEqual(layout.insertedPages, [{ pageIndex: 2, id: 'p', styleId: 'plate' }]);
+    assert.equal(layout.sectionWarnings![0]!.reason, height === 5 ? 'moved' : 'continued');
+  }
+});
+
+test('an oversized keep-with-next chain releases one block at a time until its tail fits', () => {
+  for (const styled of [false, true]) {
+    let reads = 0;
+    const blocks = Array.from({ length: 1503 }, (_, i) => ({
+      get top() { reads++; return 10 * i; }, height: 10, keepWithNext: i < 1502, noteIds: i === 0 ? ['start'] : [],
+    }));
+    const layout = paginatePublicationBlocks(blocks, 102, 18,
+      { heights: new Map([['start', 10]]), lineHeight: 5, separatorHeight: 0 },
+      styled ? i => ({ bodyHeight: 102, bodyTop: 120 * i }) : undefined);
+    assert.equal(layout.pageCount, 151);
+    assert.equal(layout.placements.length, blocks.length);
+    assert.equal(layout.placements.at(-11)!.pageIndex, 149);
+    assert.ok(layout.placements.slice(-10).every(placement => placement.pageIndex === 150));
+    assert.ok(reads < 3 * blocks.length, 'the remaining chain should not be expanded again for every starting block');
+  }
+});
+
 test('a section that fits a fresh page moves together; a longer section continues and reports its range', () => {
   const blocks: PublicationFlowBlock[] = [
     { sectionId: 'a', top: 0, height: 70 },
