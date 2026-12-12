@@ -51,6 +51,8 @@ on:
       - 'tests/windows-msi-transition.py'
       - 'tests/windows-exe-to-msi.py'
       - 'tests/windows-exe-to-msi-test.py'
+      - 'tests/windows-msi-acl.ps1'
+      - 'tests/windows-msi-template.test.mjs'
       - 'src/i18n/storage.ts'
       - 'src/main.tsx'
       - 'src/languages/languagePreferences.ts'
@@ -282,6 +284,15 @@ jobs:
           }
           if ($test.ExitCode) { throw "NSIS language test failed at stage $($test.ExitCode)." }
 
+      - name: Verify pinned WiX template and machine install ACL guard
+        if: matrix.artifact == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test tests/windows-msi-template.test.mjs
+          if ($LASTEXITCODE) { throw 'WiX template security checks failed.' }
+          & './tests/windows-msi-acl.ps1' -SelfTest
+
       - name: Build Tauri bundles
         shell: bash
         env:
@@ -406,9 +417,14 @@ jobs:
             throw "MSI installation failed with exit code $($install.ExitCode)."
           }
 
-          $uninstall = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $quotedMsi, '/qn', '/norestart') -Wait -PassThru
-          if ($uninstall.ExitCode -notin @(0, 3010)) {
-            throw "MSI uninstall failed with exit code $($uninstall.ExitCode)."
+          try {
+            $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+            & './tests/windows-msi-acl.ps1' -InstallDirectory (Join-Path $programFiles 'Open Manuscript Studio')
+          } finally {
+            $uninstall = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $quotedMsi, '/qn', '/norestart') -Wait -PassThru
+            if ($uninstall.ExitCode -notin @(0, 3010)) {
+              throw "MSI uninstall failed with exit code $($uninstall.ExitCode)."
+            }
           }
 
       - name: Verify migration from the pinned public MSI to the candidate EXE
@@ -428,6 +444,18 @@ jobs:
           }
           python -u tests/windows-msi-transition.py $previous $nsis[0].FullName
           if ($LASTEXITCODE) { throw 'MSI-to-EXE migration regression failed.' }
+
+      - name: Verify upgrade from the pinned public MSI to the candidate MSI
+        if: matrix.artifact == 'windows-x86_64'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' -File)
+          if ($msi.Count -ne 1) { throw 'Expected a single candidate MSI.' }
+          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-x64.msi'
+          python -u tests/windows-msi-transition.py $previous $msi[0].FullName
+          if ($LASTEXITCODE) { throw 'MSI-to-MSI version-upgrade regression failed.' }
 
       - name: Verify migration from the pinned public EXE to the candidate MSI
         if: matrix.artifact == 'windows-x86_64'
