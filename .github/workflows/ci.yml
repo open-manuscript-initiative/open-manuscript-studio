@@ -96,6 +96,9 @@ jobs:
       - name: Test PDF delivery invalidation through sidecar preparation and native save
         run: node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-delivery-currentness.test.ts
 
+      - name: Test bounded PDF response streaming and queue recovery
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/bounded-response-blob.test.ts tests/pdf-response-budgets.test.ts
+
       - name: Validate GitHub Actions workflow YAML
         run: |
           ruby -rpsych -e 'Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |file| Psych.parse_file(file) or abort("Empty YAML: #{file}"); puts "Parsed #{file}" }'
@@ -351,6 +354,9 @@ jobs:
       - run: npm ci
       - run: npm run i18n:po:compile
       - run: npx playwright install chromium
+
+      - name: Verify streamed PDF response budgets and cancellation without retries
+        run: npx playwright test e2e/lcc-09-response-budgets.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify Office recovery transactions and process termination without retries
         run: npm run test:office-recovery:e2e
