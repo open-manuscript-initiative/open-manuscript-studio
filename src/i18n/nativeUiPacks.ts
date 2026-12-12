@@ -12,6 +12,23 @@ export function uiSelection(values: unknown, preferred: unknown): UiSelection | 
   return { locales, active: active && locales.includes(active) ? active : locales[0] };
 }
 
+// The first NSIS installer wrote just a comma-separated list. New installers
+// also record the explicit default. An incomplete write must reopen setup.
+export function readInstallerSelection(source: string, preferred: Locale): UiSelection | undefined {
+  const value = source.trim();
+  if (!value || value.length > 1024) return;
+  if (/^[A-Za-z,-]+$/.test(value)) return uiSelection(value.split(','), preferred);
+  try {
+    const input = JSON.parse(value);
+    const result = uiSelection(input?.locales, input?.active);
+    if (result && result.active === input.active && result.locales.length === input.locales.length) {
+      return result;
+    }
+  } catch {
+    // Invalid local preferences never block the in-app chooser.
+  }
+}
+
 // Only native bootstrap opts into per-device setup. The website continues to use
 // its existing locale preferences, including the full list on account forms.
 let selection: UiSelection | undefined;

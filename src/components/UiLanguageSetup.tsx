@@ -24,18 +24,21 @@ export function UiLanguageSetup({ initial, onAccept, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [title, search, primary, install, save, cancel] = setupLabels[active];
-  const [hint, empty, error, partial] = setupNotes[active] ?? setupNotes.en!;
+  const [hint, empty, error, partial, required] = setupNotes[active];
   const rows = useMemo(() => {
-    const language = initial.active;
-    const names = typeof Intl.DisplayNames === 'function'
-      ? new Intl.DisplayNames(language, { type: 'language' }) : null;
+    const display = (locale: Locale) => typeof Intl.DisplayNames === 'function'
+      ? new Intl.DisplayNames(locale, { type: 'language' }) : null;
+    const names = display(active);
+    const originalNames = initial.active === active ? names : display(initial.active);
     return supportedLocales.map(tag => {
       const label = localeLabels[tag];
       const name = names?.of(tag) ?? label;
-      return { tag, label, name, search: fold([tag, name, label].join(' ')) };
+      // Keep the search and row order stable when previewing another default.
+      const original = originalNames?.of(tag) ?? label;
+      return { tag, label, name, original, search: fold([tag, name, original, label].join(' ')) };
     }).sort((a, b) => Number(initial.locales.includes(b.tag)) - Number(initial.locales.includes(a.tag))
-      || a.name.localeCompare(b.name, language));
-  }, [initial]);
+      || a.original.localeCompare(b.original, initial.active));
+  }, [initial, active]);
   const filter = fold(query.trim());
   const visible = rows.filter(row => row.search.includes(filter));
 
@@ -80,7 +83,7 @@ export function UiLanguageSetup({ initial, onAccept, onCancel }: {
         <strong>{active === 'hu' ? 'OMI Stúdió' : 'OMI Studio'}</strong>
       </div>
       <h1 id="ui-setup-title" tabIndex={-1}>{title}</h1>
-      {setupNotes[active] && <p>{hint}</p>}
+      <p role="status">{locales.length ? hint : required}</p>
       <label className="ui-setup-search">
         <Search size={18} aria-hidden="true" />
         <input type="search" aria-label={search} placeholder={search} value={query}
@@ -94,7 +97,7 @@ export function UiLanguageSetup({ initial, onAccept, onCancel }: {
               disabled={busy} onChange={() => toggle(tag)} />
             <span>
               <bdi lang={tag}>{label}</bdi>
-              <small lang={initial.active}>{fold(name) === fold(label) ? tag : name}</small>
+              <small>{fold(name) === fold(label) ? <bdi dir="ltr">{tag}</bdi> : name}</small>
             </span>
           </label>
         ))}

@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
+import { setupLabels, setupNotes } from '../src/i18n/uiSetupCopy.ts';
 import { STUDIO_UI_LOCALES, localeLabels } from '../src/i18n/platformLocales.ts';
 
 const installer = new URL('../src-tauri/installer/', import.meta.url);
@@ -64,12 +65,29 @@ artwork('wix-dialog', 493, 312, 0, 158, 108, 48);
 artwork('wix-banner', 493, 58, 419, 74, 48, 5);
 
 const languages = [...STUDIO_UI_LOCALES].sort((a, b) => localeLabels[a].localeCompare(localeLabels[b], 'en'));
+// Literal text is shared with first launch. Reject NSIS interpolation, quotes
+// and line breaks rather than compiling translation data as script commands.
+function literal(text) {
+  if (!text?.trim() || /["$\r\n]/.test(text)) throw Error('Invalid installer text');
+  return '"' + text + '"';
+}
+
 const lines = languages.map((tag, index) => {
-  if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(tag) || /["$\r\n]/.test(localeLabels[tag])) throw Error('Invalid installer language');
-  return '  !insertmacro ${operation} ' + index + ' "' + tag + '" "' + localeLabels[tag] + '"';
+  if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(tag)) throw Error('Invalid installer language');
+  return '  !insertmacro ${operation} ' + index + ' ' + literal(tag) + ' ' + literal(localeLabels[tag]);
 });
+function pageCopy(tag) {
+  const [title, , primary] = setupLabels[tag];
+  const [hint, , , , missing] = setupNotes[tag];
+  return '  !insertmacro StudioStrings ' + [title, hint, primary, missing].map(literal).join(' ');
+}
 writeFileSync(new URL('setup.nsh', output), [
   '\uFEFF!define STUDIO_ENGLISH_INDEX ' + languages.indexOf('en'),
   '!macro StudioLocales operation', ...lines, '!macroend',
+  '!macro StudioPageCopy', pageCopy('en'),
+  ...languages.filter(tag => tag !== 'en').flatMap(tag => [
+    '  ${If} $StudioLocale == ' + literal(tag), pageCopy(tag), '  ${EndIf}',
+  ]),
+  '!macroend',
   readFileSync(new URL('languages.nsh', installer), 'utf8'),
 ].join('\n'));

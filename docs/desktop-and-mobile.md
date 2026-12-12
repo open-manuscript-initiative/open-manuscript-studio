@@ -48,13 +48,15 @@ Typical outputs are:
 
 ## Installing interface languages
 
-The interactive Windows EXE offers multiple selections before Finish. The local main window reads only the selected locale codes from the per-user installer file. Silent installs, updates and unattended deployments do not stop for this page. On first launch without a usable selection, including MSI, Store, Linux, macOS and mobile installs, Studio opens a local setup dialog before sign-in. A previously customized list is preselected on upgrade. The website keeps its existing language controls.
+In the interactive Windows EXE, click or press Space to select one or more interface languages before Finish. Choose the startup language from the selected languages. Adding another language preserves the default. Removing the default selects the first remaining language. The language page uses the Windows locale where supported and English otherwise. Silent installations and updates skip this page.
+
+The EXE saves only the selected interface codes and the default in the per-user `installer-ui-languages.txt` file. Studio also accepts the comma-separated list from older installers. Once saved in Studio, the device preferences take precedence on later launches. With no usable selection, including MSI, Store, Linux, macOS and mobile installs, Studio opens a local setup dialog before sign-in. A previously customized list is preselected on upgrade. The website keeps its existing language controls.
 
 Choose one or more interface languages and a default. Reopen the last item in the language switcher on the sign-in page or use Settings to change the selection later. At least one language must remain. Manuscript, metadata, proofreading, hyphenation and translation preferences are separate.
 
 The signed package retains its offline sources, so selecting fewer languages does not reduce the installer download. Studio unpacks the chosen catalogs into a dedicated device store. English remains the built-in fallback, even when hidden from the switcher. Languages with partial coverage reuse English strings and any available platform translations. The Play catalog is read at runtime. Missing or older local copies are refreshed from the bundle on use.
 
-`npm run icons:generate` also builds the Windows bitmaps, the NSIS list from the UI registry, and the macOS disk image background. Exercise first launch, relaunch, switching, removal and failed writes with `npx playwright test e2e/ui-language-installation.spec.ts`. On Windows, also check an interactive EXE installation and a silent upgrade with an existing selection.
+`npm run icons:generate` also builds the Windows bitmaps, the NSIS list and localized text from the shared setup translations, and the macOS disk image background. Exercise first launch, relaunch, switching, removal and failed writes with `npx playwright test e2e/ui-language-installation.spec.ts`. The Windows build compiles and runs `tests/installer-language-page.nsi` against the generated controls and checks the saved file. For release testing, also check an interactive EXE installation and a silent upgrade with an existing selection.
 
 ## GitHub Actions desktop builds
 
