@@ -73,6 +73,21 @@ HTML ZIP timestamps are derived from the committed revision timestamp rather
 than the current clock so identical committed input produces identical package
 bytes and therefore a stable artifact digest.
 
+Sidecar preparation hashes artifact and renderer-input bytes with native
+asynchronous SHA-256. The synchronous manifest builder remains available and
+produces the same identity and serialized content for fixed inputs and time.
+Both builders validate the committed revision and profile through shared
+internal code; callers cannot substitute a self-reported artifact digest.
+
+The asynchronous builder captures metadata and submits both byte views before
+yielding, using WebCrypto's byte snapshots. Later mutations cannot alter the
+accepted manifest. When the caller supplies an export-currentness guard, it is
+rechecked after hashing and before delivery. Native sidecar saving also retains
+the original Blob and filename throughout preparation. Native digest failures
+stop preparation, and an already submitted digest cannot be cancelled; a stale
+result is rejected on completion. Semantic-state/profile canonicalization and
+the final manifest-identity hash remain synchronous.
+
 ## Artifact verification
 
 Consumers can verify an exported file against the manifest using its declared

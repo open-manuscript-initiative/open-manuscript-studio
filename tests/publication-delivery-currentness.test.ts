@@ -115,6 +115,77 @@ test('invalidation during sidecar preparation stops native delivery before the s
   assert.deepEqual(writes, []);
 });
 
+test('invalidation during native hashing rejects sidecar delivery before opening a picker', async t => {
+  const input = fixture();
+  const current = lease();
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'digest', async (...args: Parameters<typeof digest>) => {
+    const result = digest(...args);
+    entered.resolve();
+    const [bytes] = await Promise.all([result, release.promise]);
+    return bytes;
+  });
+  const saved = savePublicationArtifactWithBuildSidecar(input, current.assertCurrent);
+  const rejected = assert.rejects(saved, /Export source changed/);
+  try {
+    await entered.promise;
+    assert.equal(pickers.length, 0);
+    current.invalidate();
+  } finally {
+    release.resolve();
+  }
+  await rejected;
+  assert.equal(pickers.length, 0);
+  assert.deepEqual(writes, []);
+});
+
+test('native hashing failure prevents delivery and a fresh export can recover', async t => {
+  const input = fixture();
+  const current = lease();
+  const failure = new Error('Native SHA-256 unavailable');
+  const digest = t.mock.method(crypto.subtle, 'digest', async () => { throw failure; });
+  await assert.rejects(savePublicationArtifactWithBuildSidecar(input, current.assertCurrent), error => error === failure);
+  assert.equal(pickers.length, 0);
+  assert.deepEqual(writes, []);
+  digest.mock.restore();
+  const result = await savePublicationArtifactWithBuildSidecar(input, current.assertCurrent);
+  assert.equal(result.delivery.saved, true);
+  assert.equal(result.delivery.sidecarSaved, true);
+  const manifest = JSON.parse(new TextDecoder().decode(files.get('/exports/article.pdf.omi-build.json')));
+  assert.equal(verifyPublicationBuildArtifact(manifest, files.get('/exports/article.pdf')!), true);
+});
+
+test('native delivery retains the accepted Blob and filename during asynchronous hashing', async t => {
+  const input = fixture();
+  const acceptedBytes = new Uint8Array(await input.artifact.arrayBuffer());
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'digest', async (...args: Parameters<typeof digest>) => {
+    const result = digest(...args);
+    entered.resolve();
+    const [bytes] = await Promise.all([result, release.promise]);
+    return bytes;
+  });
+  const saved = savePublicationArtifactWithBuildSidecar(input);
+  try {
+    await entered.promise;
+    input.artifact = new Blob(['%PDF-1.7\nReplacement\n%%EOF\n']);
+    input.fileName = 'replacement.pdf';
+  } finally {
+    release.resolve();
+  }
+  const result = await saved;
+  assert.equal(result.delivery.saved, true);
+  assert.deepEqual(writes.map(item => item.path), ['/exports/article.pdf', '/exports/article.pdf.omi-build.json']);
+  assert.deepEqual(files.get('/exports/article.pdf'), acceptedBytes);
+  const manifest = JSON.parse(result.sidecarText);
+  assert.equal(manifest.output.fileName, 'article.pdf');
+  assert.equal(verifyPublicationBuildArtifact(manifest, files.get('/exports/article.pdf')!), true);
+});
+
 test('invalidation while native modules load prevents opening a stale save dialog', async () => {
   const current = lease();
   const input = fixture();

@@ -452,3 +452,45 @@ pending aborts and cancellation failures. Public PDF API tests exercise the real
 and queue with synthetic streaming loopback responses, check successful local
 recovery and assert no shared-server processing request. They establish client
 transport behavior, not independent renderer or physical-device acceptance.
+
+## LCC-09k — Asynchronous sidecar byte digests
+
+Publication sidecar preparation uses native asynchronous SHA-256 for the exported
+artifact and its optional renderer input. Large PDF and HTML byte hashing no
+longer runs through the synchronous JavaScript SHA-256 loop in this path. The
+synchronous manifest API remains available to other callers. Both APIs share
+private metadata validation and identity assembly, retaining the exact manifest
+schema, build identifier and serialized fields for the same inputs and timestamp.
+
+Revision integrity, the required export checkpoint and the publication-profile
+digest are checked before submitting either native hash. All metadata and byte
+lengths are captured before yielding. WebCrypto receives both exact byte views
+before the first await and snapshots their contents; later caller mutations
+cannot change the accepted build. No public API accepts caller-asserted artifact
+digests as a replacement for hashing the bytes. Native hashing errors propagate
+without synchronous hashing or remote-processing fallback.
+
+The optional currentness guard is rechecked after hashing and before delivery.
+The styled PDF panel therefore retains its document/account/processor checks
+through the new asynchronous boundary. Other sidecar callers retain their
+existing optional-guard behavior. Native delivery captures the artifact Blob
+and filename before preparation so replacing caller input properties cannot
+pair the manifest with a different saved artifact. Page visibility changes still
+only suspend optional reuse; they do not cancel explicit exports.
+
+This removes one additional full JavaScript copy of the artifact on the sidecar
+path. It does not impose a total-memory ceiling: Blob.arrayBuffer still
+materializes the bytes and WebCrypto takes its own internal snapshot. Native
+hashing cannot be interrupted after submission; obsolete results are rejected
+when it finishes. Semantic-state extraction/canonicalization, profile hashing,
+UTF-8 encoding and the small manifest-identity hash remain synchronous.
+
+Regression coverage compares the asynchronous output with a captured legacy
+manifest and independent SHA-256 results, including exact offset views and
+mutations during a delayed native digest. Native save tests cover invalidation,
+hashing failure/recovery and artifact/filename replacement. Browser tests use
+the actual PDF export panel, queue controls, local processor transport and
+downloads, with a genuine WebCrypto digest whose completion can be held by the
+test. They prove UI event processing during the wait, exact sidecar parity,
+stale-delivery suppression and local recovery. These synthetic regressions do
+not constitute a device performance benchmark or renderer acceptance evidence.
