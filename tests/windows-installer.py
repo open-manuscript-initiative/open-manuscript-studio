@@ -4,6 +4,7 @@ from ctypes import wintypes as wt
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ visible = api('IsWindowVisible', wt.BOOL, wt.HWND)
 enabled = api('IsWindowEnabled', wt.BOOL, wt.HWND)
 control_id = api('GetDlgCtrlID', win.c_int, wt.HWND)
 get_class = api('GetClassNameW', win.c_int, wt.HWND, wt.LPWSTR, win.c_int)
+get_title = api('GetWindowTextW', win.c_int, wt.HWND, wt.LPWSTR, win.c_int)
 parent = api('GetParent', wt.HWND, wt.HWND)
 item = api('GetDlgItem', wt.HWND, wt.HWND, win.c_int)
 send = api('SendMessageW', wt.LPARAM, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
@@ -115,15 +117,27 @@ def install(setup, location):
 
 
 def launch(app, profile, expected):
-    # The port is chosen by WebView2, scoped to this test process and profile.
-    for path in (profile, profile / 'EBWebView'):
-        (path / 'DevToolsActivePort').unlink(missing_ok=True)
-    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(profile),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=0')
-    studio = subprocess.Popen([app], env=env)
+    # WebView2 does not reliably create Chromium's DevToolsActivePort file.
+    # Give this instance a fresh loopback port and reuse only its test profile.
+    with socket.socket() as reservation:
+        reservation.bind(('127.0.0.1', 0))
+        port = reservation.getsockname()[1]
+    profile.mkdir(exist_ok=True)
+    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(profile.resolve()),
+               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}')
+    studio = subprocess.Popen([app], cwd=app.parent, env=env)
     try:
-        subprocess.run(['node', 'tests/windows-installed-ui.mjs', profile, expected], timeout=65, check=True)
+        subprocess.run(['node', 'tests/windows-installed-ui.mjs', str(port), expected], timeout=75, check=True)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        print('Studio exit status:', studio.poll(), 'WebView2 profile created:', any(profile.iterdir()))
+        for kind, handles in windows(studio.pid).items():
+            for handle in handles:
+                title = win.create_unicode_buffer(120)
+                get_title(handle, title, len(title))
+                print('Test window:', kind, ascii(title.value))
+        raise
     finally:
+        probe_failed = sys.exc_info()[0] is not None
         for handles in windows(studio.pid).values():
             for handle in handles:
                 post(handle, WM_CLOSE, 0, 0)
@@ -132,7 +146,8 @@ def launch(app, profile, expected):
         except subprocess.TimeoutExpired:
             studio.kill()
             studio.wait()
-            raise
+            if not probe_failed:
+                raise
 
 
 def run(setup):

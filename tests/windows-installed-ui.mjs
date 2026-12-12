@@ -1,26 +1,22 @@
 // Probe the installed WebView2 login screen before and after the silent update.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 
-const [, , profile, expected] = process.argv;
-assert.ok(profile && ['hu', 'de'].includes(expected));
+const [, , port, expected] = process.argv;
+assert.match(port, /^[1-9]\d{0,4}$/);
+assert.ok(Number(port) <= 65535 && ['hu', 'de'].includes(expected));
 
 async function connect() {
+  const url = 'http://127.0.0.1:' + port;
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
-    for (const root of [join(profile, 'EBWebView'), profile]) {
-      const file = await readFile(join(root, 'DevToolsActivePort'), 'utf8').catch(() => '');
-      const port = Number(file.split(/\r?\n/)[0]);
-      if (Number.isInteger(port) && port > 0 && port <= 65535) {
-        return chromium.connectOverCDP('http://127.0.0.1:' + port, { timeout: 10000 });
-      }
-    }
+    const ready = await fetch(url + '/json/version', { signal: AbortSignal.timeout(1500) })
+      .then(response => response.ok).catch(() => false);
+    if (ready) return chromium.connectOverCDP(url, { timeout: 10000 });
     await delay(200);
   }
-  throw Error('Installed Studio did not start its WebView2 test profile');
+  throw Error('Installed Studio did not start its WebView2 test endpoint');
 }
 
 const browser = await connect();
