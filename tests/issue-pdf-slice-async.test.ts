@@ -195,8 +195,8 @@ test('pending native hashes retain exact bytes, captured parent expectations, ra
   });
   const pending = buildIssuePdfSliceAsync(input);
   try {
-    assert.equal(submitted.length, 2);
-    const artifactView = submitted[0] as Uint8Array;
+    assert.equal(submitted.length, 5);
+    const artifactView = submitted[3] as Uint8Array;
     assert.equal(artifactView.buffer, padded.buffer);
     assert.equal(artifactView.byteOffset, input.bytes.byteOffset);
     assert.equal(artifactView.byteLength, input.bytes.byteLength);
@@ -271,18 +271,19 @@ test('stale slice callers fail before preparation and are checked again after ha
   });
 });
 
-test('either native slice digest failure propagates without synchronous fallback', async t => {
-  for (const failAt of [1, 2]) {
-    await t.test(`digest ${failAt}`, async child => {
+test('any native semantic, profile or slice digest failure propagates without synchronous fallback', async t => {
+  const jobs = ['committed state', 'working state', 'profile', 'artifact', 'derivation'];
+  for (const [index, name] of jobs.entries()) {
+    await t.test(name, async child => {
       const realDigest = crypto.subtle.digest.bind(crypto.subtle);
       const failure = new Error('Synthetic native digest failure');
       let calls = 0;
       child.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
         calls++;
-        return calls === failAt ? Promise.reject(failure) : realDigest(algorithm, bytes);
+        return calls === index + 1 ? Promise.reject(failure) : realDigest(algorithm, bytes);
       });
       await assert.rejects(buildIssuePdfSliceAsync(studyFixture()), error => error === failure);
-      assert.equal(calls, 2);
+      assert.equal(calls, jobs.length);
     });
   }
 });

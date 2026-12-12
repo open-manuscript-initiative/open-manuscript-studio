@@ -361,6 +361,9 @@ jobs:
       - run: npm run i18n:po:compile
       - run: npx playwright install chromium
 
+      - name: Verify native metadata digests and guarded PDF delivery without retries
+        run: npx playwright test e2e/lcc-09-metadata-provenance.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
       - name: Verify asynchronous issue PDF provenance and sequential extraction without retries
         run: npx playwright test e2e/lcc-09-issue-provenance.spec.ts --project=desktop-chromium --workers=1 --retries=0
 

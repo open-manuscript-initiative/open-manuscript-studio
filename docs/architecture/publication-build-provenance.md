@@ -73,20 +73,31 @@ HTML ZIP timestamps are derived from the committed revision timestamp rather
 than the current clock so identical committed input produces identical package
 bytes and therefore a stable artifact digest.
 
-Sidecar preparation hashes artifact and renderer-input bytes with native
+Sidecar preparation hashes the committed state, current working state,
+publication profile, artifact and optional renderer input with native
 asynchronous SHA-256. The synchronous manifest builder remains available and
 produces the same identity and serialized content for fixed inputs and time.
 Both builders validate the committed revision and profile through shared
 internal code; callers cannot substitute a self-reported artifact digest.
 
-The asynchronous builder captures metadata and submits both byte views before
-yielding, using WebCrypto's byte snapshots. Later mutations cannot alter the
+The asynchronous builder captures canonical bytes, metadata and expected digest
+declarations before submitting up to five native hashes without yielding, using
+WebCrypto's byte snapshots. Later mutations cannot alter the
 accepted manifest. When the caller supplies an export-currentness guard, it is
 rechecked after hashing and before delivery. Native sidecar saving also retains
 the original Blob and filename throughout preparation. Native digest failures
 stop preparation, and an already submitted digest cannot be cancelled; a stale
 result is rejected on completion. Semantic-state/profile canonicalization and
 the final manifest-identity hash remain synchronous.
+
+Both builders share declaration-compatibility rules. Unsupported declarations
+fail before native submission; actual committed-state and working-state checks
+finish after the asynchronous hashes. A missing optional declaration remains
+supported, and a valid declared value retains its original letter case. Native
+jobs can already be in progress when a semantic mismatch is discovered, but a
+failed check prevents manifest assembly and delivery. The concurrent canonical
+byte snapshots add memory pressure; this change does not impose a total-memory
+limit or make canonical serialization asynchronous.
 
 Whole-issue preparation and reviewed article/chapter extraction also use the
 asynchronous byte-hashing path. Each extracted PDF retains a separate derivation

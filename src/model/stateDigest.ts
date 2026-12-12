@@ -90,18 +90,7 @@ export function verifyManuscriptStateDigest(
 ): OmiStateDigestVerification {
   if (!digest) return { status: 'missing' };
 
-  if (
-    digest.algorithm !== OMI_STATE_DIGEST_ALGORITHM ||
-    digest.canonicalization !== OMI_STATE_DIGEST_CANONICALIZATION ||
-    digest.scope !== OMI_STATE_DIGEST_SCOPE ||
-    digest.mediaType !== OMI_STATE_DIGEST_MEDIA_TYPE ||
-    digest.schema !== state.schema ||
-    !Array.isArray(digest.exclusions) ||
-    digest.exclusions.length !== 2 ||
-    digest.exclusions[0] !== 'versioning-envelope' ||
-    digest.exclusions[1] !== 'asset-backed-image-authoring-preview-src' ||
-    !/^[a-f0-9]{64}$/i.test(digest.value)
-  ) {
+  if (!isSupportedManuscriptStateDigestDeclaration(state, digest)) {
     return { status: 'unsupported', expected: digest.value };
   }
 
@@ -109,6 +98,25 @@ export function verifyManuscriptStateDigest(
   return actual.toLowerCase() === digest.value.toLowerCase()
     ? { status: 'verified', expected: digest.value, actual }
     : { status: 'mismatch', expected: digest.value, actual };
+}
+
+/** Check declaration compatibility only. This does not verify its digest value
+ * against the state; synchronous and asynchronous consumers must still hash it.
+ */
+export function isSupportedManuscriptStateDigestDeclaration(
+  state: OmiManuscriptState,
+  digest: OmiStateDigest,
+): boolean {
+  return digest.algorithm === OMI_STATE_DIGEST_ALGORITHM &&
+    digest.canonicalization === OMI_STATE_DIGEST_CANONICALIZATION &&
+    digest.scope === OMI_STATE_DIGEST_SCOPE &&
+    digest.mediaType === OMI_STATE_DIGEST_MEDIA_TYPE &&
+    digest.schema === state.schema &&
+    Array.isArray(digest.exclusions) &&
+    digest.exclusions.length === 2 &&
+    digest.exclusions[0] === 'versioning-envelope' &&
+    digest.exclusions[1] === 'asset-backed-image-authoring-preview-src' &&
+    /^[a-f0-9]{64}$/i.test(digest.value);
 }
 
 /** Synchronous SHA-256 for revision commits, which are synchronous today. */
