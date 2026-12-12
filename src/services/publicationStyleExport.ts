@@ -1065,7 +1065,12 @@ function fillPublisherTemplate(template: string, values: Record<string, string>)
   return template.replace(/\{\{([a-zA-Z][a-zA-Z0-9]*)\}\}/g, (_match, key: string) => values[key] ?? '');
 }
 
-type StyleRenderContext = { style: PublicationStyle; identity: PublicationPublisherIdentity; embedAssets?: boolean };
+type StyleRenderContext = {
+  style: PublicationStyle;
+  identity: PublicationPublisherIdentity;
+  embedAssets?: boolean;
+  readAsset?: typeof import('./assetRepository').getAssetPayload;
+};
 
 export function renderStyleBasedHtml(
   manuscript: OmiManuscript,
@@ -1130,7 +1135,8 @@ async function renderStyledPublication(
   if (target === 'print') html = withPrintRunningHeader(html, manuscript, style, identity);
   if (target === 'print') html = withInsertedPublicationPages(html, style);
   return target === 'print' || context?.embedAssets
-    ? inlinePublicationArtifactImages(html, manuscript, target === 'print' ? 48 * 1024 * 1024 : 8 * 1024 * 1024, target === 'print')
+    ? inlinePublicationArtifactImages(html, manuscript, target === 'print' ? 48 * 1024 * 1024 : 8 * 1024 * 1024,
+      target === 'print', manuscript.id, context?.readAsset)
     : html;
 }
 

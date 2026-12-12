@@ -84,3 +84,41 @@ test('labelled figures embed the verified background without rewriting ordinary 
   await putAssetPayload(manuscript.id, asset.id, Uint8Array.of(3, 2, 1));
   await assert.rejects(buildPublicationHtmlArtifact(manuscript), /integrity/);
 });
+
+test('offline printing reads only the selected container and never borrows a previous document’s images', async () => {
+  const { buildOmiContainer } = await import('../src/services/omiContainer.ts');
+  const { toPortableOmiManuscript } = await import('../src/services/omiPortableFormat.ts');
+  const { extractManuscriptState, createInitialVersioningEnvelope } = await import('../src/model/versioning.ts');
+  const { readOfflinePrintFile } = await import('../src/offlinePrint/read.ts');
+  const state = extractManuscriptState(createHtmlGalleyStudy());
+  const bytes = Uint8Array.of(1, 2, 3);
+  const asset = await createAssetMetadata(bytes, { id: 'local-plate', mediaType: 'image/png' });
+  state.assets = [asset];
+  state.sections[0]!.blocks.push(createImageBlock({
+    assetId: asset.id, src: '', mediaType: asset.mediaType, alt: 'Plate', textBoxes: [createTextBox('Caption')],
+  }));
+  const manuscript = { ...state, ...createInitialVersioningEnvelope(state, { summary: 'Test', timestamp: state.updatedAt }) };
+  const output = await buildOmiContainer(manuscript, async () => bytes);
+  await putAssetPayload(manuscript.id, asset.id, Uint8Array.of(3, 2, 1));
+  const result = await readOfflinePrintFile(new File([output.blob], 'study.omi'));
+  assert.match(result.html, /<image href="data:image\/png;base64,AQID"/);
+  assert.match(result.html, /Caption/);
+  assert.equal(result.defaultStyle, true);
+  // Even an identical payload outside this file must not be used by a JSON-only print job.
+  await putAssetPayload(manuscript.id, asset.id, bytes);
+  const json = JSON.stringify(toPortableOmiManuscript(manuscript));
+  await assert.rejects(readOfflinePrintFile(new File([json], 'study.omi.json')), /integrity/);
+});
+
+test('offline file admission rejects unsupported or oversized inputs before reading', async () => {
+  const { offlineLimits, readOfflinePrintFile } = await import('../src/offlinePrint/read.ts');
+  for (const [name, size] of [['bad.omi', offlineLimits.package + 1], ['bad.omi.json', offlineLimits.json + 1],
+    ['other.html', 1], ['empty.omi', 0]] as const) {
+    let accessed = false;
+    await assert.rejects(readOfflinePrintFile({ name, size, arrayBuffer() {
+      accessed = true;
+      throw new Error('Unexpected read');
+    } } as File), /File size|Unsupported file/);
+    assert.equal(accessed, false);
+  }
+});

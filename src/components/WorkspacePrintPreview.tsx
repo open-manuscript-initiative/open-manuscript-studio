@@ -4,6 +4,7 @@ import { useTranslation } from '../i18n';
 import { printProductionCopy } from '../i18n/printProduction';
 import { LocalPublicationPages } from './LocalPublicationPages';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
+import { OfflinePrintSettings } from './OfflinePrintSettings';
 import './PrintProductionPanel.css';
 
 export function WorkspacePrintPreview({ title, onClose }: { title: string; onClose: () => void }) {
@@ -30,7 +31,8 @@ export function WorkspacePrintPreview({ title, onClose }: { title: string; onClo
   }, []);
   return <PrintProductionPreviewDialog title={title} closeLabel={copy.closePreview} onClose={onClose}>
     {error !== null ? <p role="alert">{copy.previewFailed} {error}</p>
-      : result ? <LocalPublicationPages html={result} title={title} locale={locale} />
+      : result ? <LocalPublicationPages html={result} title={title} locale={locale} copy={copy}
+        tools={<OfflinePrintSettings locale={locale} />} />
       : <p role="status">{copy.preparingSource}</p>}
   </PrintProductionPreviewDialog>;
 }
