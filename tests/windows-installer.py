@@ -95,38 +95,122 @@ def button_text(button):
     return buffer.value.replace('&', '').strip()
 
 
-def select_in_place_upgrade(buttons):
-    """Choose Tauri's English in-place upgrade option, never uninstall by default."""
+def select_upgrade(buttons, *, uninstall_first=False):
+    """Choose the explicit maintenance operation, never rely on the default."""
     radios = [button for button in buttons if button_kind(button) in RADIO_STYLES]
     if not radios:
         return False
     labels = {button_text(button): button for button in radios}
     if len(radios) != 2 or set(labels) != {'Uninstall before installing', 'Do not uninstall'}:
         raise RuntimeError(f'Unexpected Windows upgrade choices: {list(labels)}')
-    uninstall = labels['Uninstall before installing']
-    keep = labels['Do not uninstall']
-    if not enabled(keep):
-        raise RuntimeError('The in-place upgrade option is disabled')
-    # Do not rely on the default: the first radio opts into uninstallation.
-    send(uninstall, BM_SETCHECK, 0, 0)
-    send(keep, BM_SETCHECK, 1, 0)
-    send(parent(keep), WM_COMMAND, control_id(keep), keep)
-    if send(uninstall, BM_GETCHECK, 0, 0) != 0 or send(keep, BM_GETCHECK, 0, 0) != 1:
-        raise RuntimeError('Could not select the in-place upgrade option')
-    print('Selected Do not uninstall in the interactive upgrade wizard', flush=True)
+    choice = 'Uninstall before installing' if uninstall_first else 'Do not uninstall'
+    target = labels[choice]
+    other = next(button for button in radios if button != target)
+    if not enabled(target):
+        raise RuntimeError(f'The {choice} upgrade option is disabled')
+    send(other, BM_SETCHECK, 0, 0)
+    send(target, BM_SETCHECK, 1, 0)
+    send(parent(target), WM_COMMAND, control_id(target), target)
+    if send(other, BM_GETCHECK, 0, 0) != 0 or send(target, BM_GETCHECK, 0, 0) != 1:
+        raise RuntimeError(f'Could not select {choice}')
+    print(f'Selected {choice} in the interactive upgrade wizard', flush=True)
     return True
 
 
-def install(setup, *, upgrade=False):
+def keep_application_data(buttons):
+    """The historical uninstaller must offer, but not select, data deletion."""
+    matches = [button for button in buttons if button_kind(button) in CHECKBOX_STYLES
+               and button_text(button) == 'Delete the application data']
+    if len(matches) != 1:
+        raise RuntimeError('Expected exactly one application-data deletion checkbox')
+    checkbox = matches[0]
+    if send(checkbox, BM_GETCHECK, 0, 0) != 0:
+        if not enabled(checkbox):
+            raise RuntimeError('Application-data deletion cannot be unchecked')
+        send(checkbox, BM_SETCHECK, 0, 0)
+    if send(checkbox, BM_GETCHECK, 0, 0) != 0:
+        raise RuntimeError('Application-data deletion is still selected')
+    print('Verified that the historical uninstaller will retain application data', flush=True)
+
+
+def uninstaller_child(wizard_pid, expected):
+    """Find only the exact old EXE spawned by Tauri with _?= during maintenance."""
+    raw = subprocess.check_output([
+        'powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; '
+        f"Get-CimInstance Win32_Process -Filter \"ParentProcessId = {wizard_pid} AND Name = 'uninstall.exe'\" "
+        '| Select-Object ProcessId, ExecutablePath | ConvertTo-Json -Compress',
+    ], encoding='utf-8-sig', timeout=15).strip()
+    if not raw:
+        return None
+    entries = json.loads(raw)
+    if entries is None:
+        return None
+    if isinstance(entries, dict):
+        entries = [entries]
+    if not entries:
+        return None
+    if len(entries) != 1 or not entries[0].get('ExecutablePath'):
+        raise RuntimeError('Unexpected child uninstaller process')
+    child = entries[0]
+    if Path(child['ExecutablePath']).resolve() != expected.resolve():
+        raise RuntimeError('Child uninstaller executable path does not match the previous Studio')
+    return int(child['ProcessId'])
+
+
+def advance_uninstaller(pid, confirmed):
+    """Drive the old uninstaller; never confirm any other process or dialog."""
+    for dialog in windows(pid).get('#32770', []):
+        forward = item(dialog, 1)
+        if not forward or not visible(forward) or not enabled(forward):
+            continue
+        caption = button_text(forward)
+        controls = windows(pid, dialog)
+        if caption == 'Uninstall' and not confirmed:
+            keep_application_data(controls.get('button', []))
+            if not post(dialog, WM_COMMAND, 1, forward):
+                raise RuntimeError('Could not confirm the historical uninstaller')
+            return True
+        if caption == 'Close' and confirmed:
+            if not post(dialog, WM_COMMAND, 1, forward):
+                raise RuntimeError('Could not close the completed historical uninstaller')
+            break
+    return confirmed
+
+
+def install(setup, *, upgrade=False, uninstall_first=None, after_uninstall=None):
+    if uninstall_first is not None:
+        if not upgrade or after_uninstall is None or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+            raise RuntimeError('Uninstall-first is restricted to the disposable upgrade test')
+    elif after_uninstall is not None:
+        raise RuntimeError('Unexpected uninstall checkpoint')
     wizard = subprocess.Popen([setup, '/NS'])
     selected = False
-    selection = 'in-place upgrade' if upgrade else 'language selection'
+    confirmed = False
+    completed_uninstall = False
+    selection = ('uninstall-first upgrade' if uninstall_first is not None else
+                 'in-place upgrade' if upgrade else 'language selection')
     deadline = time.monotonic() + 120
     try:
         while wizard.poll() is None:
             if time.monotonic() >= deadline:
                 raise TimeoutError(f'Windows installer stalled, {selection} seen={selected}')
             time.sleep(0.35)
+            if uninstall_first is not None and selected and not completed_uninstall:
+                child = uninstaller_child(wizard.pid, uninstall_first)
+                if child is not None:
+                    confirmed = advance_uninstaller(child, confirmed)
+                    continue
+                # A maintenance click alone is not proof of uninstallation.
+                if not confirmed:
+                    continue
+                # ExecWait returns to the candidate only after the old
+                # uninstaller exits. Verify the removal and retained data
+                # before letting the candidate advance past this boundary.
+                if not windows(wizard.pid).get('#32770'):
+                    continue
+                after_uninstall()
+                completed_uninstall = True
             for dialog in windows(wizard.pid).get('#32770', []):
                 forward = item(dialog, 1)  # NSIS Next, Install or Finish
                 if not forward or not visible(forward) or not enabled(forward):
@@ -136,7 +220,9 @@ def install(setup, *, upgrade=False):
                 if upgrade:
                     if language_page:
                         raise RuntimeError('Upgrade unexpectedly reopened the installer language page')
-                    if select_in_place_upgrade(controls.get('button', [])):
+                    if select_upgrade(controls.get('button', []), uninstall_first=uninstall_first is not None):
+                        if completed_uninstall:
+                            raise RuntimeError('The maintenance page reopened after uninstall')
                         selected = True
                     elif selected:
                         # Suppress Finish-page run/shortcut options, not maintenance radios.
@@ -156,10 +242,15 @@ def install(setup, *, upgrade=False):
                 break
         if wizard.returncode or not selected:
             raise RuntimeError(f'Windows setup exit={wizard.returncode}, {selection} seen={selected}')
+        if uninstall_first is not None and not completed_uninstall:
+            raise RuntimeError('Historical uninstall and data-retention boundary was not observed')
     finally:
         if wizard.poll() is None:
-            wizard.kill()
-            wizard.wait()
+            if uninstall_first is not None:
+                subprocess.run(['taskkill', '/PID', str(wizard.pid), '/T', '/F'], timeout=15, check=False)
+            if wizard.poll() is None:
+                wizard.kill()
+            wizard.wait(timeout=10)
 
 
 def native_window(app):
