@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { staticViewerSource, localPublicationViewer, type ViewerFrameSource } from '../services/localPublicationViewer';
 import { printProductionCopy } from '../i18n/printProduction';
 
 const labels = {
@@ -12,6 +13,7 @@ type Phase = 'loading' | 'connecting' | 'rendering' | 'ready' | 'failed';
 type Props = { html: string; title: string; locale: string; preparePrint?: boolean };
 const initialState: PreviewState = { current: 1, ready: false, printable: false, last: false, total: null };
 const STARTUP_TIMEOUT_MS = 15_000;
+const EMBEDDED_HANDSHAKE_MS = 1500;
 const FIRST_PAGE_TIMEOUT_MS = 90_000;
 const FULL_PAGINATION_TIMEOUT_MS = 180_000;
 
@@ -31,15 +33,20 @@ function readState(value: unknown, all: boolean): PreviewState | null {
 export function LocalPublicationPages({ html, title, locale, preparePrint = false }: Props) {
   const [all, setAll] = useState(preparePrint);
   const [attempt, setAttempt] = useState(0);
-  return <LocalPublicationSession key={String(all) + ':' + attempt} html={html} title={title} locale={locale}
+  const [staticViewer, setStaticViewer] = useState(false);
+  return <LocalPublicationSession key={String(all) + ':' + attempt + ':' + staticViewer} html={html} title={title} locale={locale}
+    staticViewer={staticViewer} onStaticViewer={() => setStaticViewer(true)}
     all={all} onPrepare={() => setAll(true)} onCancel={() => setAll(false)}
     onRetry={() => setAttempt(value => value + 1)} />;
 }
 
-function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel, onRetry }: Omit<Props, 'preparePrint'> & {
+function LocalPublicationSession({ html, title, locale, all, staticViewer, onStaticViewer, onPrepare, onCancel, onRetry }: Omit<Props, 'preparePrint'> & {
+  staticViewer: boolean; onStaticViewer: () => void;
   all: boolean; onPrepare: () => void; onCancel: () => void; onRetry: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [viewer, setViewer] = useState<ViewerFrameSource | null>(null);
+  const loading = useRef<AbortController | null>(null);
   const channel = useRef<MessagePort | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const phase = useRef<Phase>('loading');
@@ -51,6 +58,8 @@ function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel
   const dispose = useCallback(() => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
+    loading.current?.abort();
+    loading.current = null;
     channel.current?.close();
     channel.current = null;
   }, []);
@@ -65,11 +74,22 @@ function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => fail('timeout'), milliseconds);
   }, [fail]);
-  useLayoutEffect(() => {
+  useEffect(() => {
     phase.current = 'loading';
     armDeadline(STARTUP_TIMEOUT_MS);
+    if (staticViewer) {
+      setViewer(staticViewerSource);
+    } else {
+      const controller = new AbortController();
+      loading.current = controller;
+      void localPublicationViewer(controller.signal).then(source => {
+        if (!controller.signal.aborted) setViewer(source);
+      }, () => {
+        if (!controller.signal.aborted) fail('error');
+      });
+    }
     return dispose;
-  }, [armDeadline, dispose]);
+  }, [armDeadline, dispose, fail, staticViewer]);
 
   function connect() {
     if (phase.current !== 'loading') {
@@ -82,7 +102,18 @@ function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel
     phase.current = 'connecting';
     const { port1, port2 } = new MessageChannel();
     channel.current = port1;
-    armDeadline(STARTUP_TIMEOUT_MS);
+    if (viewer && 'srcDoc' in viewer && navigator.onLine !== false) {
+      // A host CSP can forbid even a hash-pinned script in srcdoc. Only
+      // switch to the static sandbox before sending any manuscript content.
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => {
+        if (phase.current === 'connecting' && channel.current === port1) {
+          if (navigator.onLine === false) { fail('timeout'); return; }
+          dispose();
+          onStaticViewer();
+        }
+      }, EMBEDDED_HANDSHAKE_MS);
+    } else armDeadline(STARTUP_TIMEOUT_MS);
     port1.onmessageerror = () => fail('error');
     port1.onmessage = ({ data }) => {
       if (channel.current !== port1 || phase.current === 'failed') return;
@@ -131,8 +162,8 @@ function LocalPublicationSession({ html, title, locale, all, onPrepare, onCancel
     </div>
     {failure ? <p role="alert">{failure === 'timeout' ? label.timeout : copy.previewFailed}</p> :
       busy && <p role="status">{copy.preparingSource}</p>}
-    {!failure && <iframe ref={frame} className="local-publication-pages" title={title} referrerPolicy="no-referrer"
+    {!failure && viewer && <iframe ref={frame} className="local-publication-pages" title={title} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox"
-      src={import.meta.env.BASE_URL + 'local-typesetter/index.html'} onLoad={connect} />}
+      {...viewer} onLoad={connect} />}
   </>;
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* global window, parent, document, DOMParser, location, URL */
+/* global window, parent, document, DOMParser, URL */
 // Runs in a sandboxed document with an opaque origin, without Studio privileges.
 // One immutable document per frame. Full pagination uses a fresh frame, never
 // stale readiness events from the preceding on-demand rendering pass.
@@ -56,7 +56,7 @@ window.addEventListener('message', function connect(event) {
         all = data.preparePrint === true;
         const doc = new DOMParser().parseFromString(data.html, 'text/html');
         document.title = doc.title || 'Publication';
-        viewer.loadDocument({ url: new URL('publication.html', location.href).href },
+        viewer.loadDocument({ url: new URL('publication.html', document.baseURI).href },
           { documentObject: doc }, { renderAllPages: all, allowScripts: false });
       } else if (data?.type === 'print' && pageState().printable) {
         window.print();
