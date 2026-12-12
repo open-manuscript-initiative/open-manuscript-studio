@@ -1129,24 +1129,51 @@ test('web print preview prepares a fresh isolated print session after going offl
     if (request.url().includes('/local-typesetter/')) programs.push(request.url());
   });
   await setTitle('Before disconnect');
-  await page.evaluate(async () => {
-    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-    const {createAssetMetadata} = await import('/src/model/assets.ts');
-    const {createImageBlock} = await import('/src/model/visualBlocks.ts');
-    const {createTextBox} = await import('/src/model/textBoxes.ts');
-    const {putAssetPayload} = await import('/src/services/assetRepository.ts');
-    const {manuscript, loadManuscript} = useStudioStore.getState();
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = '#008080';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), c => c.charCodeAt(0));
-    const asset = await createAssetMetadata(bytes, { id: 'preview-plate', mediaType: 'image/png' });
-    await putAssetPayload(manuscript.id, asset.id, bytes);
-    const figure = createImageBlock({ assetId: asset.id, src: '', mediaType: asset.mediaType,
-      alt: 'Plate', width: canvas.width, height: canvas.height, textBoxes: [createTextBox('Map legend')] });
-    loadManuscript({ ...manuscript, assets: [asset], sections: [{id: 'chapter', title: 'Chapter', blocks: [figure]}] });
+  // Keep the actual asynchronous fixture task reachable in the browser until
+  // it settles. Chromium CDP can collect an unretained evaluation promise.
+  // Poll the outcome, not the setup operation: never retry a partial write.
+  const fixture = await page.evaluateHandle(() => {
+    const state = { complete: false, stage: 'module imports', error: '' };
+    const work = (async () => {
+      const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+      const {createAssetMetadata} = await import('/src/model/assets.ts');
+      const {createImageBlock} = await import('/src/model/visualBlocks.ts');
+      const {createTextBox} = await import('/src/model/textBoxes.ts');
+      const {putAssetPayload} = await import('/src/services/assetRepository.ts');
+      const {manuscript, loadManuscript} = useStudioStore.getState();
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = '#008080';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), c => c.charCodeAt(0));
+      state.stage = 'asset checksum';
+      const asset = await createAssetMetadata(bytes, { id: 'preview-plate', mediaType: 'image/png' });
+      state.stage = 'asset repository';
+      await putAssetPayload(manuscript.id, asset.id, bytes);
+      state.stage = 'load manuscript';
+      const figure = createImageBlock({ assetId: asset.id, src: '', mediaType: asset.mediaType,
+        alt: 'Plate', width: canvas.width, height: canvas.height, textBoxes: [createTextBox('Map legend')] });
+      loadManuscript({ ...manuscript, assets: [asset], sections: [{id: 'chapter', title: 'Chapter', blocks: [figure]}] });
+    })();
+    void work.then(() => {
+      state.complete = true;
+    }, error => {
+      state.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      state.complete = true;
+    });
+    return { state, work };
   });
+  try {
+    await expect.poll(() => fixture.evaluate(({state}) => state), {
+      timeout: 20000,
+      message: 'The offline print image fixture must finish preparing',
+    }).toMatchObject({ complete: true });
+    expect(await fixture.evaluate(({state}) => state)).toEqual({
+      complete: true, stage: 'load manuscript', error: '',
+    });
+  } finally {
+    await fixture.dispose();
+  }
   await open();
   expect(programs).toHaveLength(1);
   expect(programs[0]).toMatch(/\/local-typesetter\/viewer-[a-f0-9]{64}\.html$/);
