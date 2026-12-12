@@ -43,6 +43,7 @@ on:
       - 'src/i18n/uiSetupCopy.ts'
       - 'tests/installer-language-page.nsi'
       - 'tests/windows-installer.py'
+      - 'tests/windows-upgrade-wizard-test.py'
       - 'tests/windows-installed-ui.mjs'
       - 'tests/windows-login-heading.ps1'
       - 'tests/windows-upgrade.py'
@@ -339,6 +340,10 @@ jobs:
           )
           test -x "$extract_dir/squashfs-root/AppRun"
 
+      - name: Test Windows upgrade wizard selection guards
+        if: matrix.artifact == 'windows-x86_64'
+        run: python tests/windows-upgrade-wizard-test.py
+
       - name: Verify upgrade from the pinned public Windows EXE
         if: matrix.artifact == 'windows-x86_64'
         timeout-minutes: 20
@@ -371,6 +376,18 @@ jobs:
           $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
           python -u tests/windows-upgrade.py $previous $nsis[0].FullName --mode interactive
           if ($LASTEXITCODE) { throw 'Interactive Windows version-upgrade regression failed.' }
+
+      - name: Verify interactive uninstall-first upgrade retaining user data
+        if: matrix.artifact == 'windows-x86_64'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
+          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
+          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
+          python -u tests/windows-upgrade.py $previous $nsis[0].FullName --mode uninstall-first
+          if ($LASTEXITCODE) { throw 'Windows uninstall-first upgrade regression failed.' }
 
       - name: Verify Windows MSI install round trip
         if: matrix.artifact == 'windows-x86_64'
