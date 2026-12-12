@@ -150,25 +150,27 @@ interface FixedLayoutSnapshot {
   layout: PublicationPageLayout;
 }
 
-function sameFixedBlock(left: PublicationFlowBlock, right: PublicationFlowBlock): boolean {
+function sameFixedBlock(left: PublicationFlowBlock, right: PublicationFlowBlock, checkOffsets = true): boolean {
   if (left === right) return true;
   return left.top === right.top && left.height === right.height
     && left.leadingHeight === right.leadingHeight && left.splittable === right.splittable
     && left.keepWithNext === right.keepWithNext && left.keepTogether === right.keepTogether
     && left.forcePageBreakBefore === right.forcePageBreakBefore
-    && (left.lines?.length ?? 0) === (right.lines?.length ?? 0)
-    && (left.lines ?? []).every((line, index) => {
-      const other = right.lines?.[index];
-      return other?.textOffset === line.textOffset && other.top === line.top && other.height === line.height;
-    });
+    && sameOrdered(left.lines, right.lines, (line, other) =>
+      other.top === line.top && other.height === line.height && (!checkOffsets || other.textOffset === line.textOffset));
 }
 
 function sameOrdered<T>(left: readonly T[] | undefined, right: readonly T[] | undefined, equal: (a: T, b: T) => boolean): boolean {
-  return (left?.length ?? 0) === (right?.length ?? 0) && (left ?? []).every((item, index) => equal(item, right![index]!));
+  if (left === right) return true;
+  const length = left?.length ?? 0;
+  if (length !== (right?.length ?? 0)) return false;
+  for (let i = 0; i < length; i++) if (!equal(left![i]!, right![i]!)) return false;
+  return true;
 }
 
-function sameComplexBlock(left: PublicationFlowBlock, right: PublicationFlowBlock): boolean {
-  return sameFixedBlock(left, right) && left.sectionId === right.sectionId
+function sameComplexBlock(left: PublicationFlowBlock, right: PublicationFlowBlock, checkOffsets = true): boolean {
+  if (left === right) return true;
+  return sameFixedBlock(left, right, checkOffsets) && left.sectionId === right.sectionId
     && left.keepSectionTogether === right.keepSectionTogether && left.keepSectionId === right.keepSectionId
     && sameOrdered(left.noteIds, right.noteIds, (a, b) => a === b)
     && sameOrdered(left.lines, right.lines, (a, b) => sameOrdered(a.noteIds, b.noteIds, (x, y) => x === y))
@@ -180,7 +182,6 @@ function sameComplexBlock(left: PublicationFlowBlock, right: PublicationFlowBloc
  * annotations may change independently without invalidating the layout. */
 function sameReferencedFootnoteGeometry(left: PublicationFootnotes | undefined, right: PublicationFootnotes | undefined,
   blocks: readonly PublicationFlowBlock[]): boolean {
-  if (!sameNotePolicy(left, right)) return false;
   if (!left || !right) return left === right;
   const checked = new Set<string>();
   const equal = (id: string) => {
@@ -188,8 +189,13 @@ function sameReferencedFootnoteGeometry(left: PublicationFootnotes | undefined, 
     checked.add(id);
     return left.heights.has(id) === right.heights.has(id) && left.heights.get(id) === right.heights.get(id);
   };
-  return blocks.every(block => (block.noteIds ?? []).every(equal)
-    && (block.lines ?? []).every(line => (line.noteIds ?? []).every(equal)));
+  for (const block of blocks) {
+    if (block.noteIds && !block.noteIds.every(equal)) return false;
+    if (block.lines) for (const line of block.lines) {
+      if (line.noteIds && !line.noteIds.every(equal)) return false;
+    }
+  }
+  return true;
 }
 
 interface ComplexPaginationCheckpoint {
@@ -309,6 +315,53 @@ interface ComplexLayoutSnapshot {
   layout: PublicationPageLayout;
 }
 
+/** Editing a word can move line starts without moving any line boxes. In
+ * complex pagination only continuation breaks expose those character offsets.
+ * The breaks are in block/line order and each checkpoint stores a prefix. */
+function reuseComplexLayout(previous: ComplexLayoutSnapshot, blocks: readonly PublicationFlowBlock[],
+  notes?: PublicationFootnotes): ComplexLayoutSnapshot | undefined {
+  if (previous.blocks.length !== blocks.length || !sameNotePolicy(previous.footnotes, notes)) return;
+  const original = previous.layout.flowBreaks;
+  let updated: PublicationFlowBreak[] | undefined;
+  let cursor = 0, firstChange = original.length;
+  for (let index = 0; index < blocks.length; index++) {
+    const before = previous.blocks[index]!, after = blocks[index]!;
+    if (sameComplexBlock(before, after)) continue;
+    if (!sameComplexBlock(before, after, false)) return;
+    if (!after.splittable || after.keepTogether) continue;
+
+    // Normalization sorts equal tops by offset and drops overlapping rows.
+    // A changed tie can select a different line or footnote anchor.
+    const oldLines = normalizeLines(before.lines, before.height);
+    const newLines = normalizeLines(after.lines, after.height);
+    if (oldLines.length !== newLines.length) return;
+    while (cursor < original.length && original[cursor]!.blockIndex < index) cursor++;
+    for (let i = 0; i < oldLines.length; i++) {
+      const oldLine = oldLines[i]!, newLine = newLines[i]!;
+      if (oldLine.top !== newLine.top || oldLine.height !== newLine.height
+        || !sameOrdered(oldLine.noteIds, newLine.noteIds, (a, b) => a === b)
+        || (i > 0 && (oldLine.textOffset <= oldLines[i - 1]!.textOffset
+          || newLine.textOffset <= newLines[i - 1]!.textOffset))) return;
+      const point = original[cursor];
+      if (point?.blockIndex !== index || point.textOffset !== oldLine.textOffset) continue;
+      if (point.textOffset !== newLine.textOffset) {
+        if (!updated) { updated = original.slice(); firstChange = cursor; }
+        updated[cursor] = { ...point, textOffset: newLine.textOffset };
+      }
+      cursor++;
+    }
+    if (original[cursor]?.blockIndex === index) return;
+  }
+  if (!sameReferencedFootnoteGeometry(previous.footnotes, notes, blocks)) return;
+  if (!updated) return { ...previous, blocks };
+  // Commit only after checking the entire input. A later real reflow may
+  // resume from any retained checkpoint, including one after this edit.
+  const flowBreaks = updated;
+  return { ...previous, blocks, layout: { ...previous.layout, flowBreaks },
+    checkpoints: previous.checkpoints.map(cp => cp.flowBreaks.length <= firstChange ? cp
+      : { ...cp, flowBreaks: flowBreaks.slice(0, cp.flowBreaks.length) }) };
+}
+
 export interface PublicationPreparedMetrics {
   /** Identifies all inputs affecting page geometry, stable for one canvas effect. */
   key: object;
@@ -364,15 +417,14 @@ export function createIncrementalPublicationPaginator() {
       if (pageMetrics || (footnotes && blocks.some((block) => block.noteIds?.length || block.lines?.some((line) => line.noteIds?.length)))) {
         previous = undefined;
         const canCache = !pageMetrics || !!preparedMetrics;
-        if (canCache && complex && complex.geometryKey === (pageMetrics ? preparedMetrics?.key : undefined)
-          && complex.bodyHeight === usablePageHeight && complex.pageOverhead === pageOverhead
-          && sameOrdered(complex.blocks, blocks, sameComplexBlock)
-          && sameReferencedFootnoteGeometry(complex.footnotes, footnotes, blocks)) {
-          if (complex.metricsState) preparedMetrics?.restore(complex.metricsState);
-          return complex.layout;
-        }
         const compatible = canCache && complex && complex.geometryKey === (pageMetrics ? preparedMetrics?.key : undefined)
           && complex.bodyHeight === usablePageHeight && complex.pageOverhead === pageOverhead ? complex : undefined;
+        const reused = compatible && reuseComplexLayout(compatible, blocks, footnotes);
+        if (reused) {
+          if (reused.metricsState) preparedMetrics?.restore(reused.metricsState);
+          complex = reused;
+          return reused.layout;
+        }
         const resume = canCache ? complexResume(compatible, blocks, footnotes, preparedMetrics,
           Math.min(MAX_COMPLEX_CHECKPOINT_BYTES, Math.floor((budgetBytes - inputBytes) / 2))) : undefined;
         const layout = pageMetrics ? paginateStyledPages(blocks, pageMetrics, footnotes, resume)

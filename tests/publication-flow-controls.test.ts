@@ -609,3 +609,92 @@ test('background pagination releases idle workers and lets active results finish
   client.close();
   assert.equal(terminated, 3);
 });
+
+test('offset-only edits reuse complex pages and update continuation anchors in every later checkpoint', () => {
+  for (const styled of [false, true]) {
+    const paginator = createIncrementalPublicationPaginator();
+    const key = {};
+    const geometry = (index: number, section?: string, inserted?: string) => ({
+      height: inserted ? 170 : section === 'b' ? 140 : 120,
+      bodyHeight: inserted ? 130 : section === 'b' ? 100 : 80, topMargin: 20 + index % 2,
+    });
+    const blocks: PublicationFlowBlock[] = Array.from({ length: 160 }, (_, i) => ({
+      top: i * 120, height: 120, sectionId: i < 80 ? 'a' : 'b', splittable: true,
+      insertedPagesBefore: i === 80 ? [{ id: 'plate', styleId: 'wide' }] : undefined,
+      keepWithNext: i % 17 === 0,
+      lines: Array.from({ length: 12 }, (_, line) => ({ top: line * 10, height: 10, textOffset: line * 60,
+        noteIds: line === 1 && i % 10 === 0 ? ['n' + i] : [] })),
+    }));
+    const notes = { heights: new Map(Array.from({ length: 16 }, (_, i) => ['n' + i * 10, 105] as const)),
+      lineHeight: 5, separatorHeight: 5 };
+    const run = (input: PublicationFlowBlock[], cold = false) => {
+      const resolver = createPublicationPageMetricsResolver(geometry, 10, 20);
+      const metrics = styled ? resolver.metrics : undefined;
+      const layout = cold ? paginatePublicationBlocks(input, 80, 40, notes, metrics)
+        : paginator.paginate(input, 80, 40, notes, metrics, styled ? { key, snapshot: resolver.snapshot, restore: resolver.restore } : undefined);
+      return { layout, state: resolver.snapshot() };
+    };
+    const original = run(blocks);
+    const before = structuredClone(original);
+    const edited = structuredClone(blocks);
+    for (const i of [0, 60, 137]) {
+      for (const line of edited[i]!.lines!) if (line.textOffset) line.textOffset += 3;
+    }
+    const next = run(edited);
+    assert.deepEqual(next, run(edited, true));
+    assert.deepEqual(original, before);
+    assert.notDeepEqual(next.layout.flowBreaks, original.layout.flowBreaks);
+    assert.strictEqual(next.layout.placements, original.layout.placements);
+    assert.strictEqual(next.layout.pageNotes, original.layout.pageNotes);
+    assert.strictEqual(next.layout.pageSectionIds, original.layout.pageSectionIds);
+    assert.strictEqual(run(structuredClone(edited)).layout, next.layout);
+    // A real late reflow must resume with the new early character offsets.
+    notes.heights.set('n150', 195);
+    const reflow = run(edited);
+    assert.deepEqual(reflow, run(edited, true));
+    assert.strictEqual(reflow.layout.placements[0], next.layout.placements[0]);
+    assert.notStrictEqual(reflow.layout.placements[150], next.layout.placements[150]);
+  }
+});
+
+test('equal line tops cannot hide a change to the selected footnote anchor', () => {
+  const paginator = createIncrementalPublicationPaginator();
+  const blocks = [{ top: 0, height: 80, splittable: true, lines: [
+    { top: 0, height: 40, textOffset: 0 },
+    { top: 40, height: 40, textOffset: 10, noteIds: ['a'] },
+    { top: 40, height: 40, textOffset: 11, noteIds: ['b'] },
+  ] }];
+  const notes = { heights: new Map([['a', 10], ['b', 100]]), lineHeight: 5, separatorHeight: 5 };
+  const first = paginator.paginate(blocks, 100, 10, notes);
+  const edited = structuredClone(blocks);
+  edited[0]!.lines[1]!.textOffset = 12;
+  const next = paginator.paginate(edited, 100, 10, notes);
+  assert.notDeepEqual(next.pageNotes, first.pageNotes);
+  assert.deepEqual(next, paginatePublicationBlocks(edited, 100, 10, notes));
+});
+
+test('offset reuse rejects moved notes, ambiguous rows, changed dimensions and stale checkpoints', () => {
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 120 }, (_, i) => ({
+    top: i * 100, height: 100, splittable: true,
+    lines: Array.from({ length: 5 }, (_, j) => ({ top: j * 20, height: 20, textOffset: j * 30,
+      noteIds: j === 1 && i === 90 ? ['note'] : [] })),
+  }));
+  const notes = { heights: new Map([['note', 55]]), lineHeight: 5, separatorHeight: 5 };
+  for (const change of ['anchor', 'height', 'offset', 'line', 'policy', 'budget']) {
+    const paginator = createIncrementalPublicationPaginator();
+    const original = paginator.paginate(blocks, 80, 10, notes);
+    const input = structuredClone(blocks);
+    const currentNotes = { ...notes, heights: new Map(notes.heights), allowPageContinuation: change === 'policy' ? false : undefined };
+    input[0]!.lines![3]!.textOffset++;
+    const lines = input[90]!.lines!;
+    if (change === 'anchor') { lines[1]!.noteIds = []; lines[4]!.noteIds = ['note']; }
+    if (change === 'height') currentNotes.heights.set('note', 170);
+    if (change === 'offset') lines[3]!.textOffset = lines[2]!.textOffset;
+    if (change === 'line') lines[4]!.height += 3;
+    if (change === 'budget') paginator.setBudget(0);
+    const next = paginator.paginate(input, 80, 10, currentNotes);
+    assert.deepEqual(next, paginatePublicationBlocks(input, 80, 10, currentNotes), change);
+    assert.notStrictEqual(next.placements, original.placements, change);
+    assert.deepEqual(paginator.paginate(blocks, 80, 10, notes), original, change);
+  }
+});

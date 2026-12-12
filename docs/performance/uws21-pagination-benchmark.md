@@ -2,6 +2,39 @@
 
 Run `npm run benchmark:pagination` (default 300, 2000 and 10000 blocks) or `npm run benchmark:pagination -- 300 2000`. Use Node 24 and the same machine for comparisons. Each size runs fixed and footnote layouts, seven repetitions, cold cache, identical input, late line-offset edit and full recomputation. Every result must equal the independent cold layout. Cache hits are actual object identity matches; large fixtures may exceed the default cache budget. Report median and nearest-rank p95, sampled heap/RSS deltas, page count and runtime environment. GC is requested before each sample, not timed. These are not peak memory or end-to-end browser latency measurements. Do not treat hardware-dependent durations as CI thresholds. Compare against a separately measured baseline on the same host. Browser performance validation remains separate.
 
+## LCC-09r — Editing a paragraph across a page boundary
+
+The footnote workloads also move character offsets at the first measured
+continuation break and clone all measured blocks, as in a worker message.
+The benchmark verifies that at least one break actually changes. It compares
+the entire result with fresh pagination. `continuationEdit` reports the
+timings and memory samples. `reusedPlacements` counts runs that retained the
+previous placement array. The fixed fixture has no such break because
+exactly twelve whole paragraphs fit on each sheet.
+
+The screen paginator can retain placements, footnote fragments, section
+warnings and page masters when measured lines keep their geometry and
+note anchors. It maps the changed offsets to continuation breaks in both
+the current layout and its saved checkpoints. This matters when a later
+edit changes the height of a footnote and resumes pagination partway through
+the document. A changed reference, altered line box, ambiguous offset or
+changed normalized row order takes the ordinary pagination path. The cache
+still observes its existing memory budget and page geometry identity.
+
+One Linux x64 host running Node 24.24.0 produced the following seven-run
+medians. Both runs used the extended benchmark. For the baseline, run the
+same script with `src/components/publicationPageLayout.ts` from `639e413`.
+
+| Blocks | Pages with notes | Baseline edit (ms) | LCC-09r edit (ms) | Placement reuse before / after |
+| ---: | ---: | ---: | ---: | ---: |
+| 300 | 28 | 1.10 | 0.18 | 0/7 → 7/7 |
+| 2,000 | 184 | 4.04 | 1.00 | 0/7 → 7/7 |
+| 10,000 | 917 | 17.05 | 2.87 | 0/7 → 7/7 |
+
+These samples cover numeric layout after measurement. The paginator still
+checks the input across the document. Browser measurement, message transfer,
+painting, PDF generation and editing that changes page geometry have separate costs.
+
 ## Browser evidence
 
 Run `npx playwright test e2e/publication-workspace-performance.spec.ts --project=desktop-chromium --workers=1`. The existing 300-block real editor regression attaches `workspace-browser-performance.json` to the Playwright report. Samples at initial ready, fixed-scale quiet baseline, scroll completion and final state include mounted editor/guide counts, DOM size, optional Chromium heap estimates and cumulative long-task count/total/maximum. Unsupported APIs report null. Elapsed time includes Playwright automation and polling; heap samples are not peak memory, and long tasks do not measure keypress-to-paint latency. Existing correctness and no-repagination assertions remain mandatory. Compare the same browser, viewport, build and host; no hardware-dependent threshold.
