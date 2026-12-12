@@ -81,19 +81,32 @@ export function PublicationStyleExportPanel() {
   const reuseCopy = reuseLabels[locale as keyof typeof reuseLabels] ?? reuseLabels.en;
   const mounted = useRef(false);
   const pdfInFlight = useRef(false);
+  const openGeneration = useRef(0);
+  const sourceGeneration = useRef(0);
   useEffect(() => {
     mounted.current = true;
+    const invalidateOpen = () => { openGeneration.current++; };
     const stopProcessor = subscribeRenderReuseInvalidation(pdfReuse.clear);
     const stopDocument = useStudioStore.subscribe((state, previous) => {
-      if (!state.hasOpenDocument || state.manuscript !== previous.manuscript) pdfReuse.clear();
+      if (state.hasOpenDocument !== previous.hasOpenDocument || state.manuscript.id !== previous.manuscript.id) {
+        invalidateOpen();
+      }
+      if (!state.hasOpenDocument || state.manuscript !== previous.manuscript) {
+        sourceGeneration.current++;
+        pdfReuse.clear();
+      }
     });
     const stopAccount = useAuthStore.subscribe((state, previous) => {
       if (state.session?.userId !== previous.session?.userId ||
-          state.session?.createdAt !== previous.session?.createdAt) pdfReuse.clear();
+          state.session?.createdAt !== previous.session?.createdAt) {
+        invalidateOpen();
+        pdfReuse.clear();
+      }
     });
     const stopLifecycle = bindLocalPdfRenderReuseLifecycle(pdfReuse);
     return () => {
       mounted.current = false;
+      invalidateOpen();
       stopProcessor(); stopDocument(); stopAccount();
       stopLifecycle();
     };
@@ -114,23 +127,32 @@ export function PublicationStyleExportPanel() {
   async function deliverPublication(
     input: PublicationArtifactSidecarInput,
     successMessage: string,
+    options?: { assertCurrent(): void; onReady(): void },
   ): Promise<void> {
+    const assertCurrent = options?.assertCurrent;
     if (!isNativeStudio()) {
-      const prepared = await preparePublicationArtifactWithBuildSidecar(input);
+      const prepared = await preparePublicationArtifactWithBuildSidecar(input, assertCurrent);
+      assertCurrent?.();
       setWebDownload({
         artifact: input.artifact,
         fileName: input.fileName,
         sidecarText: prepared.sidecarText,
         sidecarFileName: prepared.sidecarFileName,
       });
+      options?.onReady();
       return;
     }
-    const saved = await savePublicationArtifactWithBuildSidecar(input);
+    const saved = await savePublicationArtifactWithBuildSidecar(input, assertCurrent);
+    // The native save commits at its first write and finishes the matching
+    // sidecar. A later context change must not label that saved snapshot as
+    // failed or publish its success into a different document/account.
+    try { assertCurrent?.(); } catch { return; }
     setMessage(
       saved.delivery.saved && saved.delivery.sidecarSaved
         ? successMessage
         : copy.saveCancelled,
     );
+    if (saved.delivery.saved && saved.delivery.sidecarSaved) options?.onReady();
   }
 
   async function prepareHandoff(): Promise<void> {
@@ -224,10 +246,12 @@ export function PublicationStyleExportPanel() {
     setWebDownload(null);
     setReusedPdf(false);
     const account = useAuthStore.getState().session;
+    const expectedOpenGeneration = openGeneration.current;
     const assertOpen = () => {
       const current = useAuthStore.getState().session;
       const state = useStudioStore.getState();
-      if (!mounted.current || !state.hasOpenDocument || state.manuscript.id !== manuscriptId ||
+      if (!mounted.current || openGeneration.current !== expectedOpenGeneration ||
+          !state.hasOpenDocument || state.manuscript.id !== manuscriptId ||
           current?.userId !== account?.userId || current?.createdAt !== account?.createdAt) {
         throw new Error(reuseCopy.changed);
       }
@@ -238,9 +262,13 @@ export function PublicationStyleExportPanel() {
       assertOpen();
       checkpoint('export');
       const committed = useStudioStore.getState().manuscript;
+      const expectedSourceGeneration = sourceGeneration.current;
       const assertCurrent = () => {
         assertOpen();
-        if (useStudioStore.getState().manuscript !== committed) throw new Error(reuseCopy.changed);
+        // Returning to a previous tab can restore the same manuscript object.
+        // It must not reactivate an export invalidated while the tab was away.
+        if (sourceGeneration.current !== expectedSourceGeneration ||
+            useStudioStore.getState().manuscript !== committed) throw new Error(reuseCopy.changed);
       };
       const profile = resolvePublicationProfile(committed);
       const html = pdfContentMode === 'publication'
@@ -265,7 +293,10 @@ export function PublicationStyleExportPanel() {
       }, () => renderPdfArtifact(html, fileName, undefined, processor));
       assertCurrent();
       processor.assertCurrent();
-      setReusedPdf(reused);
+      const assertDeliveryCurrent = () => {
+        assertCurrent();
+        processor.assertCurrent();
+      };
       await deliverPublication({
         manuscript: committed,
         profile,
@@ -279,8 +310,10 @@ export function PublicationStyleExportPanel() {
           value: html,
           mediaType: 'text/html;charset=utf-8',
         },
-      }, copy.pdfReady);
+      }, copy.pdfReady, { assertCurrent: assertDeliveryCurrent, onReady: () => setReusedPdf(reused) });
     } catch (error) {
+      setWebDownload(null);
+      setReusedPdf(false);
       setMessage(error instanceof Error ? error.message : copy.exportError);
     } finally {
       pdfInFlight.current = false;

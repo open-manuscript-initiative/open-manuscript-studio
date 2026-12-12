@@ -378,3 +378,39 @@ The browser transport case asserts that no hidden-page reuse or shared
 server fallback occurs. Native OS process suspension without a browser
 lifecycle event still relies on the existing expiry checks; physical
 platform acceptance remains outstanding.
+
+## LCC-09i — Guarded PDF preparation and delivery
+
+The PDF export panel keeps its manuscript, account and processor checks active
+through publication-build sidecar preparation and final delivery. Reading the
+artifact for its digest is asynchronous; an export invalidated during that read
+is rejected before hashing or exposing a download. Separate operation generations
+also remember intervening document/session changes. Switching away and returning
+to the same manuscript object or account session cannot reactivate pending work.
+Expected asset externalization and the export checkpoint happen before the
+committed source generation is captured.
+
+On the web, the PDF and verification JSON buttons and the reuse-success message
+appear together only after guarded preparation succeeds. A stale completion
+offers neither file. Hiding the page still only suspends optional cache retention;
+it does not cancel an explicit export or revoke an already prepared download.
+
+Native delivery rechecks the supplied guard after loading its platform modules,
+after choosing a path and after reading the PDF bytes, immediately before the
+first write. That first write accepts the snapshot for delivery. Later document
+changes do not deliberately interrupt the matching sidecar save; success UI is
+suppressed when the original panel context is no longer current. This is not an
+atomic two-file transaction: IO errors and cancellation of a mobile sidecar
+picker can still leave a partial pair. The existing save-result flags report
+those outcomes. The optional guard preserves compatibility for other exporters.
+
+The browser regression uses the actual export panel, its reuse checkbox and
+separate download buttons. It checks one local render for two unchanged exports,
+the downloaded PDF bytes, both output and renderer-input digests, original
+renderer identity, and zero shared-server processing requests. Delayed-sidecar
+cases cover manuscript, account and pairing changes, including change-and-return
+sequences, followed by successful fresh exports. Native module mocks exercise
+invalidations before the picker and first write, cancellation, and completion of
+the accepted desktop/Android PDF and its digest-matched sidecar. These synthetic
+transport and native-adapter regressions do not establish renderer conformance or
+physical-device save-dialog acceptance.

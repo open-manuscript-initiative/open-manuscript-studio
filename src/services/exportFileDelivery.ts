@@ -59,13 +59,20 @@ export async function saveExportBlob(
  * path once and write the sidecar next to it using the final selected filename.
  * Mobile document providers do not expose a sibling filesystem path, so they
  * receive a second save dialog for the sidecar.
+ *
+ * Callers may invalidate a pending export until its first artifact write.
+ * Once that write starts, finish saving its matching sidecar: a later change
+ * must not deliberately strand an artifact without its provenance. This is
+ * not an atomic two-file save; IO errors and cancellation still apply.
  */
 export async function saveExportBlobWithSidecar(
   blob: Blob,
   fileName: string,
   sidecarText: string,
   sidecarFileName: string,
+  assertCurrent?: () => void,
 ): Promise<ExportWithSidecarDeliveryResult> {
+  assertCurrent?.();
   const sidecarBlob = new Blob([sidecarText], {
     type: 'application/json;charset=utf-8',
   });
@@ -79,6 +86,7 @@ export async function saveExportBlobWithSidecar(
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeFile, readFile } = await import('@tauri-apps/plugin-fs');
   const platform = getStudioPlatform();
+  assertCurrent?.();
   const selected = await save({
     defaultPath: fileName,
     filters: [dialogFilter(fileName, platform)],
@@ -86,7 +94,9 @@ export async function saveExportBlobWithSidecar(
 
   if (!selected) return { saved: false, sidecarSaved: false };
 
+  assertCurrent?.();
   const artifactBytes = new Uint8Array(await blob.arrayBuffer());
+  assertCurrent?.();
   await writeFile(selected, artifactBytes);
   if (platform === 'android') await verifySavedBytes(selected, artifactBytes, readFile);
 
