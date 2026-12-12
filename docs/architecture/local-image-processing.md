@@ -52,6 +52,31 @@ identifiers and provenance remain untouched. Existing print/DPI preflight
 and publication asset checksum checks remain authoritative for their
 respective scopes.
 
+## Mobile publication reader
+
+The read-only reader resolves images in document order, including the image
+behind SVG text labels. A figure with a missing source or asset record keeps
+its caption and labels. The reader reports a partial preview if it skips an
+image. Other rendering errors still stop the preview. HTML and print exports
+keep their existing validation rules.
+
+Each refresh reads a registered image at most once, verifies its size and
+raw-byte SHA-256, and reuses the result for repeated figures. PNG, JPEG and
+WebP use the screen pipeline above. The reader allows 8 MiB of input for
+registered images and decoded legacy rasters together. It skips registered
+files whose declared size exceeds the remaining allowance before reading
+them. Embedded GIF and SVG data URLs pass through without resampling.
+
+The reader counts the UTF-8 bytes of the page without image sources first.
+Each inserted data URL and its attribute must fit in the space left under
+8 MiB, including repeated uses. If the text and markup already exceed this
+limit, the reader keeps them and omits the images. These allowances do not
+bound total browser memory or the decoded size of GIF and SVG images.
+
+Changing the manuscript, refreshing or leaving the reader cancels pending
+work. The sandboxed frame receives only the current result. The reader
+does not download missing artwork or write preview copies back to the document.
+
 ## Verification
 
 The unit regressions check bounded PNG/JPEG/WebP header evidence, original

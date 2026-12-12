@@ -8,6 +8,7 @@ import { collectPublicationResources } from '../src/model/publicationResources.t
 import { createTestManuscript } from './testManuscriptFixture.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { createImageBlock } from '../src/model/visualBlocks.ts';
+import { resolvePublicationProfile } from '../src/model/publicationProfile.ts';
 import { createPublicationMatter, PUBLICATION_MATTER_EXTENSION } from '../src/model/publicationMatter.ts';
 import { publicationCharacterGroups, publicationCodePointLabel, publicationUnicodeCharacter } from '../src/model/publicationUnicodeCharacters.ts';
 import { DEFAULT_PUBLICATION_VIEW_OPTIONS, normalizeGridSpacing } from '../src/components/publicationViewOptions.ts';
@@ -1367,4 +1368,24 @@ test('LCC-07: screen worker responses use a versioned protocol and bounded raste
   assert.equal(decodeScreenImageWorkerReply({kind:'screen-raster/1',status:'completed',blob:new Blob(['svg'],{type:'image/svg+xml'})}),undefined);
   assert.deepEqual(decodeScreenImageWorkerReply({kind:'screen-raster/1',status:'unsupported'}),
     {kind:'screen-raster/1',status:'unsupported'});
+});
+
+test('only the mobile reader tolerates unresolved figures and it still enforces the output profile', async () => {
+  const { renderMobileReaderHtml, renderStyleBasedHtml } = await import('../src/services/publicationStyleExport.ts');
+  const manuscript = createTestManuscript();
+  manuscript.sections[0]!.blocks.push(createImageBlock({
+    assetId: 'absent', src: 'https://images.invalid/no-fallback', mediaType: 'image/png',
+    alt: 'Unavailable plate', caption: 'Retained caption',
+  }));
+  const profile = resolvePublicationProfile(manuscript);
+  const html = await renderMobileReaderHtml(manuscript, profile);
+  assert.match(html, /<figcaption>Retained caption<\/figcaption>/);
+  assert.match(html, /<img src="" alt="Unavailable plate"/);
+  assert.doesNotMatch(html, /images\.invalid/);
+  for (const target of ['html', 'print'] as const) {
+    await assert.rejects(renderStyleBasedHtml(manuscript, profile, target), /missing asset metadata absent/);
+  }
+  await assert.rejects(renderMobileReaderHtml(manuscript, {
+    ...profile, rules: { ...profile.rules, outputs: profile.rules.outputs.filter(format => format !== 'html') },
+  }), /does not declare HTML output support/);
 });
