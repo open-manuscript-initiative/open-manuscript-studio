@@ -251,11 +251,12 @@ jobs:
       - name: Test Windows interface language selection
         if: matrix.artifact == 'windows-x86_64'
         shell: pwsh
+        working-directory: tests
         run: |
           $compiler = Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'
-          & $compiler /WX /V2 tests\installer-language-page.nsi
+          & $compiler /WX /V2 installer-language-page.nsi
           if ($LASTEXITCODE) { throw 'NSIS language test failed to compile.' }
-          $test = Start-Process -FilePath '.\tests\installer-language-test.exe' -PassThru
+          $test = Start-Process -FilePath '.\installer-language-test.exe' -PassThru
           if (-not $test.WaitForExit(30000)) {
             $test.Kill()
             throw 'NSIS language test did not exit.'

@@ -2,7 +2,7 @@
 Unicode true
 RequestExecutionLevel user
 !include "MUI2.nsh"
-!include "../src-tauri/installer/generated/setup.nsh"
+!include "..\src-tauri\installer\generated\setup.nsh"
 
 Var PassiveMode
 Var UpdateMode
