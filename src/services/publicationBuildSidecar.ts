@@ -3,7 +3,7 @@ import type { OmiPublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
 import { BUILD_INFO } from '../version';
 import {
-  createPublicationBuildManifest,
+  createPublicationBuildManifestAsync,
   publicationBuildManifestFileName,
   serializePublicationBuildManifest,
 } from './publicationBuildManifest';
@@ -50,7 +50,7 @@ export async function preparePublicationArtifactWithBuildSidecar(
   // Reading a large artifact yields to document/account/processor changes.
   // Reject obsolete work before hashing it or offering it for delivery.
   assertCurrent?.();
-  const build = createPublicationBuildManifest({
+  const build = await createPublicationBuildManifestAsync({
     manuscript: input.manuscript,
     profile: input.profile,
     artifact: bytes,
@@ -67,9 +67,10 @@ export async function preparePublicationArtifactWithBuildSidecar(
       renderer: input.renderer,
       rendererVersion: input.rendererVersion,
     },
-  });
+  }, assertCurrent);
+  assertCurrent?.();
   const sidecarText = serializePublicationBuildManifest(build);
-  const sidecarFileName = publicationBuildManifestFileName(input.fileName);
+  const sidecarFileName = publicationBuildManifestFileName(build.output.fileName);
   return {
     buildId: build.id,
     sidecarFileName,
@@ -86,10 +87,13 @@ export async function savePublicationArtifactWithBuildSidecar(
   input: PublicationArtifactSidecarInput,
   assertCurrent?: () => void,
 ): Promise<PublicationArtifactSidecarResult> {
-  const prepared = await preparePublicationArtifactWithBuildSidecar(input, assertCurrent);
+  // Keep the accepted Blob and filename paired with the manifest even if a
+  // caller replaces properties on its input while native hashing is pending.
+  const captured = { ...input };
+  const prepared = await preparePublicationArtifactWithBuildSidecar(captured, assertCurrent);
   const delivery = await saveExportBlobWithSidecar(
-    input.artifact,
-    input.fileName,
+    captured.artifact,
+    captured.fileName,
     prepared.sidecarText,
     prepared.sidecarFileName,
     assertCurrent,

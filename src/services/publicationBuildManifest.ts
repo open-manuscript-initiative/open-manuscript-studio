@@ -17,6 +17,7 @@ import {
 } from '../model/publicationBuild';
 import type { OmiPublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
+import { sha256Hex } from '../model/assets';
 
 export interface PublicationBuildGeneratorInput {
   applicationVersion: string;
@@ -58,6 +59,71 @@ export interface CreatePublicationBuildManifestInput {
 export function createPublicationBuildManifest(
   input: CreatePublicationBuildManifestInput,
 ): OmiPublicationBuild {
+  const metadata = prepareBuildMetadata(input);
+  const artifactBytes = toBytes(input.artifact);
+  const rendererBytes = input.rendererInput
+    ? toBytes(input.rendererInput.value)
+    : undefined;
+  return assembleBuildManifest(
+    metadata,
+    fingerprint(artifactBytes.byteLength, sha256HexSync(artifactBytes)),
+    rendererBytes
+      ? fingerprint(rendererBytes.byteLength, sha256HexSync(rendererBytes))
+      : undefined,
+  );
+}
+
+/**
+ * Creates the same provenance with native asynchronous SHA-256 for the artifact
+ * and renderer input. Semantic-state and profile validation remain synchronous.
+ *
+ * Metadata is captured before yielding. WebCrypto snapshots each BufferSource
+ * synchronously when digest is called, so both calls start before the first
+ * await and subsequent caller mutations cannot change the accepted inputs.
+ * Native hashing cannot be cancelled; the optional guard rejects a stale result
+ * after it settles, before callers may offer or write the artifact.
+ */
+export async function createPublicationBuildManifestAsync(
+  input: CreatePublicationBuildManifestInput,
+  assertCurrent?: () => void,
+): Promise<OmiPublicationBuild> {
+  assertCurrent?.();
+  const metadata = prepareBuildMetadata(input);
+  const artifactBytes = digestBytes(input.artifact);
+  const rendererBytes = input.rendererInput
+    ? digestBytes(input.rendererInput.value)
+    : undefined;
+  const artifactByteLength = artifactBytes.byteLength;
+  const rendererByteLength = rendererBytes?.byteLength;
+  // Finish all fallible input preparation before starting either promise. Both
+  // rejections are observed immediately, even if the other digest is pending.
+  const [artifactDigest, rendererDigest] = await Promise.all([
+    sha256Hex(artifactBytes),
+    rendererBytes ? sha256Hex(rendererBytes) : undefined,
+  ]);
+  assertCurrent?.();
+  return assembleBuildManifest(
+    metadata,
+    fingerprint(artifactByteLength, artifactDigest),
+    rendererByteLength !== undefined && rendererDigest !== undefined
+      ? fingerprint(rendererByteLength, rendererDigest)
+      : undefined,
+  );
+}
+
+interface BuildMetadata {
+  manuscript: OmiPublicationBuild['manuscript'];
+  profile: OmiPublicationBuild['profile'];
+  generator: OmiPublicationBuild['generator'];
+  output: Pick<OmiPublicationBuild['output'], 'format' | 'mediaType' | 'fileName'>;
+  rendererInput?: Pick<NonNullable<OmiPublicationBuild['rendererInput']>, 'mediaType'>;
+  createdAt?: string;
+}
+
+type ByteFingerprint = Pick<OmiPublicationBuild['output'], 'byteLength' | 'digest'>;
+
+/** Validate once and retain only primitive metadata, never caller-owned objects. */
+function prepareBuildMetadata(input: CreatePublicationBuildManifestInput): BuildMetadata {
   const head = input.manuscript.revisionHistory.revisions.find(
     (revision) => revision.id === input.manuscript.headRevisionId,
   );
@@ -89,8 +155,6 @@ export function createPublicationBuildManifest(
     );
   }
 
-  const artifactBytes = toBytes(input.artifact);
-  const outputDigest = sha256HexSync(artifactBytes);
   const profileDigest = calculatePublicationProfileDigest(input.profile);
   const generator = {
     application: 'open-manuscript-studio' as const,
@@ -110,14 +174,9 @@ export function createPublicationBuildManifest(
     format: input.output.format,
     mediaType: requireValue(input.output.mediaType, 'mediaType'),
     fileName: requireValue(input.output.fileName, 'fileName'),
-    byteLength: artifactBytes.byteLength,
-    digest: {
-      algorithm: 'sha256' as const,
-      value: outputDigest,
-    },
   };
   const rendererInput = input.rendererInput
-    ? createRendererInput(input.rendererInput.value, input.rendererInput.mediaType)
+    ? { mediaType: requireValue(input.rendererInput.mediaType, 'rendererInput.mediaType') }
     : undefined;
   const profile = {
     id: requireValue(input.profile.id, 'profile.id'),
@@ -137,6 +196,19 @@ export function createPublicationBuildManifest(
       canonicalization: stateDigest.canonicalization,
     },
   };
+  return { manuscript, profile, generator, output, rendererInput, createdAt: input.createdAt };
+}
+
+function assembleBuildManifest(
+  metadata: BuildMetadata,
+  artifact: ByteFingerprint,
+  renderer: ByteFingerprint | undefined,
+): OmiPublicationBuild {
+  const { manuscript, profile, generator } = metadata;
+  const output = { ...metadata.output, ...artifact };
+  const rendererInput = metadata.rendererInput && renderer
+    ? { ...metadata.rendererInput, ...renderer }
+    : undefined;
   const identity = {
     model: OMI_PUBLICATION_BUILD_MODEL,
     version: OMI_PUBLICATION_BUILD_VERSION,
@@ -154,7 +226,7 @@ export function createPublicationBuildManifest(
     model: OMI_PUBLICATION_BUILD_MODEL,
     version: OMI_PUBLICATION_BUILD_VERSION,
     id: `urn:omi:publication-build:sha256:${identityDigest}`,
-    createdAt: input.createdAt ?? new Date().toISOString(),
+    createdAt: metadata.createdAt ?? new Date().toISOString(),
     manuscript,
     profile,
     output,
@@ -163,18 +235,10 @@ export function createPublicationBuildManifest(
   };
 }
 
-function createRendererInput(
-  value: string | Uint8Array,
-  mediaType: string,
-): NonNullable<OmiPublicationBuild['rendererInput']> {
-  const bytes = toBytes(value);
+function fingerprint(byteLength: number, value: string): ByteFingerprint {
   return {
-    mediaType: requireValue(mediaType, 'rendererInput.mediaType'),
-    byteLength: bytes.byteLength,
-    digest: {
-      algorithm: 'sha256',
-      value: sha256HexSync(bytes),
-    },
+    byteLength,
+    digest: { algorithm: 'sha256', value },
   };
 }
 
@@ -217,6 +281,11 @@ function toBytes(value: string | Uint8Array): Uint8Array {
   const copy = new Uint8Array(value.byteLength);
   copy.set(value);
   return copy;
+}
+
+function digestBytes(value: string | Uint8Array): Uint8Array {
+  // sha256Hex gives WebCrypto the exact view without another full JS copy.
+  return typeof value === 'string' ? new TextEncoder().encode(value) : value;
 }
 
 function requireValue(value: string, field: string): string {
