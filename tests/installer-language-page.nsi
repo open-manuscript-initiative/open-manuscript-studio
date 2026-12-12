@@ -45,6 +45,14 @@ SectionEnd
   ${EndIf}
 !macroend
 
+!macro filter query expected
+  ${NSD_SetText} $StudioSearch "${query}"
+  ${NSD_LB_GetCount} $StudioList $6
+  ${If} $6 != ${expected}
+    Quit
+  ${EndIf}
+!macroend
+
 Function ExerciseLanguagePage
   SetErrorLevel 1
   System::Call 'kernel32::GetCurrentProcessId() i.s'
@@ -60,10 +68,25 @@ Function ExerciseLanguagePage
   !insertmacro check 0 ""
   SetErrorLevel 3
   !insertmacro choose "Magyar  (hu)" 1
+  !insertmacro filter "deUTSCH" 1
   !insertmacro choose "Deutsch  (de)" 1
   !insertmacro check 2 "Magyar  (hu)"
   ${NSD_CB_SetSelectionIndex} $StudioPrimary 0
+  SetErrorLevel 6
+  !insertmacro filter "zz-no-match" 0
+  ${NSD_GetText} $StudioHelp $7
+  ${If} $7 != "Nincs találat."
+    Quit
+  ${EndIf}
+  !insertmacro check 2 "Deutsch  (de)"
+  !insertmacro filter "francais" 1
+  !insertmacro filter "(en)" 1
   !insertmacro choose "English  (en)" 1
+  !insertmacro filter "" 47
+  ${NSD_GetText} $StudioCount $7
+  ${If} $7 != "3 / 47"
+    Quit
+  ${EndIf}
   !insertmacro check 3 "Deutsch  (de)"
   SetErrorLevel 4
   !insertmacro choose "Deutsch  (de)" 0
@@ -71,6 +94,7 @@ Function ExerciseLanguagePage
   !insertmacro choose "Deutsch  (de)" 1
   !insertmacro check 3 "English  (en)"
   SetErrorLevel 5
+  !insertmacro filter "magyar" 1
   Call StudioLanguageLeave
   FileOpen $0 "$LOCALAPPDATA\${BUNDLEID}\installer-ui-languages.txt" r
   FileRead $0 $1

@@ -77,9 +77,9 @@ const lines = languages.map((tag, index) => {
   return '  !insertmacro ${operation} ' + index + ' ' + literal(tag) + ' ' + literal(localeLabels[tag]);
 });
 function pageCopy(tag) {
-  const [title, , primary] = setupLabels[tag];
-  const [hint, , , , missing] = setupNotes[tag];
-  return '  !insertmacro StudioStrings ' + [title, hint, primary, missing].map(literal).join(' ');
+  const [title, search, primary] = setupLabels[tag];
+  const [hint, empty, , , missing] = setupNotes[tag];
+  return '  !insertmacro StudioStrings ' + [title, hint, search, empty, primary, missing].map(literal).join(' ');
 }
 writeFileSync(new URL('setup.nsh', output), [
   '\uFEFF!define STUDIO_ENGLISH_INDEX ' + languages.indexOf('en'),
