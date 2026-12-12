@@ -197,7 +197,7 @@ def remove_test_install(location, app, data, roaming):
 
 
 def run(previous, candidate, mode='silent'):
-    require(mode in ('silent', 'interactive'), 'Unknown upgrade mode')
+    require(mode in ('silent', 'interactive', 'uninstall-first'), 'Unknown upgrade mode')
     root = Path(os.environ['LOCALAPPDATA'])
     location = root / PRODUCT
     data = root / BUNDLE_ID
@@ -251,7 +251,18 @@ def run(previous, candidate, mode='silent'):
             native_phase(app, 'old-restart', fixture, checkpoint)
             check_files()
             require(not handoff.exists(), 'Baseline launch unexpectedly wrote installer handoff')
-            if mode == 'interactive':
+            if mode == 'uninstall-first':
+                def check_uninstalled():
+                    require(not app.exists() and not installations(),
+                            'The historical version was not removed before reinstall')
+                    require(data.is_dir() and not handoff.exists(),
+                            'The old uninstaller removed or changed the native user profile')
+                    check_files()
+                    print('Verified old program removal and surviving files before reinstall', flush=True)
+
+                install(candidate, upgrade=True, uninstall_first=location / 'uninstall.exe',
+                        after_uninstall=check_uninstalled)
+            elif mode == 'interactive':
                 install(candidate, upgrade=True)
             else:
                 subprocess.run([candidate, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
@@ -274,6 +285,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('previous', type=Path)
     parser.add_argument('candidate', type=Path)
-    parser.add_argument('--mode', choices=('silent', 'interactive'), default='silent')
+    parser.add_argument('--mode', choices=('silent', 'interactive', 'uninstall-first'), default='silent')
     args = parser.parse_args()
     run(args.previous.resolve(strict=True), args.candidate.resolve(strict=True), args.mode)
