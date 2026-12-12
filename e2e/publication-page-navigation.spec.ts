@@ -1,5 +1,5 @@
 import { openPublicationWorkspace } from './support/publicationWorkspace';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } });
@@ -60,27 +60,29 @@ test('body thumbnails navigate, move complete studies, insert after the last pag
   await expect(blank).toHaveAttribute('data-thumbnail-style', 'plate');
   await expect(blank.locator('[data-style-letter]')).toHaveText('B');
   await expect(editor.locator('[data-inserted-page]')).toHaveCount(1);
-  // Capture the actual browser drag/drop sequence if the native drag fails
-  // while Chromium auto-scrolls the vertically docked thumbnails.
-  await page.evaluate(() => {
-    (window as typeof window & { __omiPageDragEvents?: string[] }).__omiPageDragEvents = [];
-    for (const type of ['dragstart', 'dragover', 'drop', 'dragend']) document.addEventListener(type, (event) => {
-      const target = event.target instanceof Element ? event.target.closest('[data-thumbnail-id]') : null;
-      if (target && type !== 'dragover') (window as typeof window & { __omiPageDragEvents?: string[] }).__omiPageDragEvents?.push(`${type}:${target.getAttribute('data-thumbnail-id')}`);
-    }, { capture: true, once: false });
-  });
-  // Both ends must be visible before the HTML5 drag starts. Otherwise
-  // Chromium scrolls the list underneath the starting pointer and may drag
-  // a neighbouring page rather than the requested inserted sheet.
-  await thumbnails().first().scrollIntoViewIfNeeded();
-  await blank.scrollIntoViewIfNeeded();
-  await expect(thumbnails().first()).toBeInViewport();
-  await expect(blank).toBeInViewport();
-  const draggedId = await blank.getAttribute('data-thumbnail-id');
-  await blank.dragTo(thumbnails().first(), { sourcePosition: { x: 20, y: 20 }, targetPosition: { x: 20, y: 20 } });
-  const events = await page.evaluate(
-    () => (window as typeof window & { __omiPageDragEvents?: string[] }).__omiPageDragEvents ?? []);
-  expect(events.find((event) => event.startsWith('dragstart:'))).toBe(`dragstart:${draggedId}`);
+  // The action buttons can scroll the first page out of view. If Chromium
+  // scrolls it back under the pointer during dragTo, a neighbouring sheet
+  // can receive dragstart. Check the actual source on every native drag.
+  async function dragToFront(source: Locator) {
+    const first = thumbnails().first();
+    await first.scrollIntoViewIfNeeded();
+    await source.scrollIntoViewIfNeeded();
+    await expect(first).toBeInViewport();
+    await expect(source).toBeInViewport();
+    const expectedId = await source.getAttribute('data-thumbnail-id');
+    const drag = await page.evaluateHandle(() => {
+      let id: string | null = null;
+      document.addEventListener('dragstart', event => {
+        if (event.target instanceof Element) id = event.target.closest('[data-thumbnail-id]')?.getAttribute('data-thumbnail-id') ?? null;
+      }, { capture: true, once: true });
+      return () => id;
+    });
+    try {
+      await source.dragTo(first, { sourcePosition: { x: 20, y: 20 }, targetPosition: { x: 20, y: 20 } });
+      expect(await drag.evaluate(getId => getId())).toBe(expectedId);
+    } finally { await drag.dispose(); }
+  }
+  await dragToFront(blank);
   await expect(thumbnails().first()).toHaveAttribute('data-thumbnail-id', /^inserted:/);
   await navigator.getByRole('button', { name: 'Move page later', exact: true }).click();
   await expect(thumbnails().first()).not.toHaveAttribute('data-thumbnail-id', /^inserted:/);
@@ -88,7 +90,7 @@ test('body thumbnails navigate, move complete studies, insert after the last pag
   await expect(thumbnails()).toHaveCount(originalCount);
   await expect(editor.locator('[data-inserted-page]')).toHaveCount(0);
   // Move the last study to the front by dragging one of its page thumbnails.
-  await thumbnails().last().dragTo(thumbnails().first());
+  await dragToFront(thumbnails().last());
   await expect.poll(() => page.evaluate(async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     return useStudioStore.getState().manuscript.sections.map((section) => section.id);
@@ -98,7 +100,7 @@ test('body thumbnails navigate, move complete studies, insert after the last pag
   await navigator.getByRole('button', { name: 'Add page before', exact: true }).click();
   await expect(navigator.locator('[data-thumbnail-id^="inserted:"]')).toHaveCount(1);
   // A leading blank is also a usable drop target for a complete study.
-  await thumbnails().last().dragTo(thumbnails().first());
+  await dragToFront(thumbnails().last());
   await expect.poll(() => page.evaluate(async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     return useStudioStore.getState().manuscript.sections.map((section) => section.id);
