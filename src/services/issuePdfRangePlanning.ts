@@ -1,3 +1,4 @@
+import { publicationProvenanceBudget } from './publicationProvenanceBudget';
 import type { OmiPublicationBuild } from '../model/publicationBuild';
 import { resolvePublicationProfile, type OmiPublicationProfile } from '../model/publicationProfile';
 import { createPublicationBuildManifestAsync } from './publicationBuildManifest';
@@ -64,6 +65,7 @@ export async function prepareIssuePdfRangePlan(
 ): Promise<IssuePdfRangePlan> {
   if (getDocumentStructureProfile(source).kind !== 'volume') throw new Error('Select an edited volume or journal issue.');
   if (scope === 'omp-chapters') requireCompleteOmpChapterMapping(source);
+  publicationProvenanceBudget.assertAvailable();
   const snapshot = structuredClone(context);
   const profile = { ...resolvePublicationProfile(source), publicationStyle: snapshot.style };
   const html = await renderStyleBasedHtml(source, profile, 'print', { ...snapshot, embedAssets: true });
@@ -73,11 +75,10 @@ export async function prepareIssuePdfRangePlan(
   const processor = await capturePublicationProcessor();
   const rendered = await renderPdfArtifact(rendererInput, pdfFileName(source, 'print'), undefined, processor);
   const pages = await inspectRenderedIssuePages(rendered.blob, processor);
-  const bytes = new Uint8Array(await rendered.blob.arrayBuffer());
   const assertProcessorCurrent = () => processor.assertCurrent();
   assertProcessorCurrent();
   const parentBuild = await createPublicationBuildManifestAsync({
-    manuscript: source, profile, artifact: bytes,
+    manuscript: source, profile, artifact: rendered.blob,
     rendererInput: { value: rendererInput, mediaType: 'text/html;charset=utf-8' },
     output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: pdfFileName(source, 'print') },
     generator: { applicationVersion: BUILD_INFO.version, renderer: rendered.renderer, rendererVersion: rendered.rendererVersion },
@@ -117,6 +118,7 @@ export async function extractReviewedIssuePdfRanges(
     ? MAX_ISSUE_BATCH_RANGES : 1;
   for (let offset = 0; offset < reviewed.length; offset += batchSize) {
     assertCurrent();
+    publicationProvenanceBudget.assertAvailable();
     const group = reviewed.slice(offset, offset + batchSize);
     const first = group[0]!;
     const pdfs = group.length > 1
@@ -129,14 +131,12 @@ export async function extractReviewedIssuePdfRanges(
       const chapter = chapterTargets?.find(item => item.rootSectionId === range.rootSectionId);
       if (chapterTargets && !chapter) throw new Error('Unmapped OMP chapter.');
       const fileName = chapter ? `chapter-${chapter.chapterId}.pdf` : `study-${result.length + 1}.pdf`;
-      const bytes = new Uint8Array(await pdf.arrayBuffer());
-      assertCurrent();
       // Await each slice's provenance before moving to the next range. The
       // transport batch limit must not become a parallel hashing fan-out.
       const evidence = await buildIssuePdfSliceAsync({
         source: plan.source, profile: plan.profile, parentBuild: plan.parentBuild, layoutKey: plan.layoutKey,
         rootSectionId: range.rootSectionId, firstPage: range.firstPage, lastPage: range.lastPage,
-        pageCount: plan.pageCount, bytes, fileName,
+        pageCount: plan.pageCount, bytes: pdf, fileName,
         applicationVersion: BUILD_INFO.version, ...(chapter ? { ompChapter: chapter } : {}),
       }, assertCurrent);
       assertCurrent();

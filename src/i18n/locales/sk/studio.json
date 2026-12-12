@@ -6561,6 +6561,10 @@
       "endChapter": "Na konci každej kapitoly",
       "endStudy": "Na konci každej štúdie"
     },
-    "pageTitle": "Open Manuscript Studio – Odborné písanie a publikovanie"
+    "pageTitle": "Open Manuscript Studio – Odborné písanie a publikovanie",
+    "publicationVerification": {
+      "busy": "Na tejto karte sa overuje iný export. Po dokončení overenia to skúste znova.",
+      "size": "Tento export prekračuje limit miestneho overenia. Zmenšite súbor a skúste to znova."
+    }
   }
 }

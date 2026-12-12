@@ -54,8 +54,15 @@ export class PublicationProvenanceBudget {
   get activeBuilds(): number { return this.active; }
   get inputBytes(): number { return this.bytes; }
 
+  /** Advisory before rendering. Always acquire again at the actual read. */
+  assertAvailable(): void {
+    if (this.active >= this.limits.maxActiveBuilds || this.bytes >= this.limits.maxInputBytes) {
+      throw new PublicationProvenanceBudgetError('busy');
+    }
+  }
+
   acquire(): PublicationProvenanceReservation {
-    if (this.active >= this.limits.maxActiveBuilds) throw new PublicationProvenanceBudgetError('busy');
+    this.assertAvailable();
     this.active++;
     let ownedBytes = 0;
     let released = false;

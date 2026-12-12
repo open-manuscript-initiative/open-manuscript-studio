@@ -308,3 +308,178 @@ test('LCC-09m: a native profile digest failure permits no partial delivery or fa
   expect(remotePosts).toEqual([]);
   expect(api.unhandledRequests).toEqual([]);
 });
+
+async function setVerificationMemory(page: Page, deviceMemory: number) {
+  await page.addInitScript(memory => {
+    Object.defineProperty(navigator, 'deviceMemory', { configurable: true, value: memory });
+  }, deviceMemory);
+}
+
+async function prepareCompetingExport(page: Page) {
+  return page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resolvePublicationProfile } = await import('/src/model/publicationProfile.ts');
+    const { preparePublicationArtifactWithBuildSidecar } = await import('/src/services/publicationBuildSidecar.ts');
+    const manuscript = useStudioStore.getState().manuscript;
+    const artifact = new Blob(['<p>Independent HTML export</p>']);
+    let reads = 0;
+    const read = artifact.arrayBuffer.bind(artifact);
+    artifact.arrayBuffer = () => { reads++; return read(); };
+    try {
+      const prepared = await preparePublicationArtifactWithBuildSidecar({
+        manuscript, profile: resolvePublicationProfile(manuscript), artifact, format: 'html', fileName: 'other.html',
+        mediaType: 'text/html', renderer: 'test-html', rendererVersion: '1',
+      });
+      return { reads, digest: JSON.parse(prepared.sidecarText).output.digest.value };
+    } catch (error) {
+      return { reads, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+}
+
+const busyMessage = 'Another export is being verified in this tab. Try again when it finishes.';
+
+test('LCC-09o: after transport drains a pending PDF hash still blocks a second Blob read on a small device', async ({ page }) => {
+  await setVerificationMemory(page, 2);
+  const { panel, renders, remotePosts, downloads, api } = await openLocalExportPanel(page);
+  await holdMetadataDigest(page);
+  try {
+    await panel.getByRole('button', { name: 'Create PDF', exact: true }).click();
+    await waitForMetadata(page);
+    expect(await page.evaluate(async () => {
+      const { localWorkstationQueue } = await import('/src/services/localWorkstationQueue.ts');
+      return localWorkstationQueue.getSnapshot().active;
+    })).toBeNull();
+    expect(await prepareCompetingExport(page)).toEqual({ reads: 0, error: expect.stringMatching(/another publication export is still being verified/i) });
+    await assertSubmittedDigests(page);
+    expect(downloads).toEqual([]);
+    await releaseMetadata(page);
+    await expect(panel.getByRole('button', { name: /^Download document/ })).toBeVisible();
+  } finally { await restoreMetadata(page); }
+  expect(await prepareCompetingExport(page)).toEqual({ reads: 1, digest: digest('<p>Independent HTML export</p>') });
+  expect(renders).toHaveLength(1);
+  expect(remotePosts).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-09o: contention is visible before PDF rendering, preview stays available and explicit retry recovers', async ({ page }) => {
+  await setVerificationMemory(page, 2);
+  const { panel, renders, remotePosts, downloads, api } = await openLocalExportPanel(page);
+  const create = panel.getByRole('button', { name: 'Create PDF', exact: true });
+  await holdMetadataDigest(page, 'profile');
+  const pending = prepareCompetingExport(page);
+  try {
+    await waitForMetadata(page);
+    await create.click();
+    await expect(panel.locator('.publication-style-export-message')).toHaveText(busyMessage);
+    await expect(panel.getByRole('button', { name: /^Download document/ })).toHaveCount(0);
+    await panel.getByRole('button', { name: 'print', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'print', exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('iframe')).toBeVisible();
+    await dialog.locator('header button').click();
+    await expect(dialog).toHaveCount(0);
+    expect(renders).toEqual([]);
+    expect(downloads).toEqual([]);
+  } finally { await restoreMetadata(page); }
+  expect(await pending).toEqual({ reads: 1, digest: digest('<p>Independent HTML export</p>') });
+  expect(renders).toEqual([]);
+  await create.click();
+  const result = await readPreparedExport(page, panel);
+  expect(result.build.output.digest.value).toBe(digest(fullPdf));
+  expect(renders).toHaveLength(1);
+  expect(remotePosts).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-09o: a second small export fits alongside a pending digest on the higher tier', async ({ page }) => {
+  await setVerificationMemory(page, 8);
+  const { panel, renders, remotePosts, api } = await openLocalExportPanel(page);
+  await holdMetadataDigest(page);
+  try {
+    await panel.getByRole('button', { name: 'Create PDF', exact: true }).click();
+    await waitForMetadata(page);
+    expect(await prepareCompetingExport(page)).toEqual({ reads: 1, digest: digest('<p>Independent HTML export</p>') });
+    await expect(panel.getByRole('button', { name: /^Download document/ })).toHaveCount(0);
+    await releaseMetadata(page);
+    await expect(panel.getByRole('button', { name: /^Download document/ })).toBeVisible();
+  } finally { await restoreMetadata(page); }
+  expect(renders).toHaveLength(1);
+  expect(remotePosts).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-09o: an oversized verification fails without downloads and a fresh check can reuse the local render', async ({ page }) => {
+  const { panel, renders, remotePosts, downloads, api } = await openLocalExportPanel(page);
+  // Shrink the real byte ceiling for this page only. No large allocation or
+  // fabricated digest is needed to reproduce a single-export overflow.
+  await page.evaluate(async () => {
+    const { publicationProvenanceBudget, PublicationProvenanceBudget } = await import('/src/services/publicationProvenanceBudget.ts');
+    const small = new PublicationProvenanceBudget({ maxActiveBuilds: 1, maxInputBytes: 32 });
+    publicationProvenanceBudget.acquire = small.acquire.bind(small);
+  });
+  const create = panel.getByRole('button', { name: 'Create PDF', exact: true });
+  await create.click();
+  await expect(panel.locator('.publication-style-export-message')).toHaveText(
+    'This export exceeds the local verification limit. Reduce the file size and try again.',
+  );
+  expect(downloads).toEqual([]);
+  await expect(panel.getByRole('button', { name: /^Download document/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Download verification JSON', exact: true })).toHaveCount(0);
+  await page.evaluate(async () => {
+    const { publicationProvenanceBudget } = await import('/src/services/publicationProvenanceBudget.ts');
+    Reflect.deleteProperty(publicationProvenanceBudget, 'acquire');
+  });
+  await create.click();
+  await expect(panel.getByText(reusedMessage, { exact: true })).toBeVisible();
+  expect((await readPreparedExport(page, panel)).build.output.digest.value).toBe(digest(fullPdf));
+  expect(renders).toHaveLength(1);
+  expect(remotePosts).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-09o: a Blob from another same-origin window retains its exact content and size', async ({ page }) => {
+  const { renders, remotePosts, downloads, api } = await openLocalExportPanel(page);
+  const result = await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resolvePublicationProfile } = await import('/src/model/publicationProfile.ts');
+    const { preparePublicationArtifactWithBuildSidecar } = await import('/src/services/publicationBuildSidecar.ts');
+    const manuscript = useStudioStore.getState().manuscript;
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    try {
+      const other = frame.contentWindow as Window & typeof globalThis;
+      const artifact = new other.Blob(['<p>árvíz 😀</p>']);
+      const prepared = await preparePublicationArtifactWithBuildSidecar({
+        manuscript, profile: resolvePublicationProfile(manuscript), artifact, format: 'html', fileName: 'frame.html',
+        mediaType: 'text/html', renderer: 'test-html', rendererVersion: '1',
+      });
+      return { sameRealm: artifact instanceof Blob, output: JSON.parse(prepared.sidecarText).output };
+    } finally { frame.remove(); }
+  });
+  const expected = Buffer.from('<p>árvíz 😀</p>');
+  expect(result.sameRealm).toBe(false);
+  expect(result.output.byteLength).toBe(expected.length);
+  expect(result.output.digest.value).toBe(digest(expected));
+  expect(renders).toEqual([]);
+  expect(remotePosts).toEqual([]);
+  expect(downloads).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-09o: Hungarian verification errors distinguish waiting from downsizing and preserve unrelated failures', async ({ page }) => {
+  await openLocalExportPanel(page);
+  const messages = await page.evaluate(async () => {
+    const { loadTranslationDictionary } = await import('/src/i18n/config.ts');
+    const { publicationErrorMessage } = await import('/src/i18n/publicationVerification.ts');
+    const { PublicationProvenanceBudgetError } = await import('/src/services/publicationProvenanceBudget.ts');
+    await loadTranslationDictionary('hu');
+    return [new PublicationProvenanceBudgetError('busy'), new PublicationProvenanceBudgetError('size'),
+      new Error('Processor disconnected')].map(error => publicationErrorMessage('hu', error, 'fallback'));
+  });
+  expect(messages).toEqual([
+    'Ezen a lapon egy másik export ellenőrzése folyik. Ha befejeződött, próbáld újra.',
+    'Az export mérete meghaladja a helyi ellenőrzés keretét. Csökkentsd a fájl méretét, majd próbáld újra.',
+    'Processor disconnected',
+  ]);
+});

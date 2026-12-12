@@ -6561,6 +6561,10 @@
       "endChapter": "Kiekvieno skyriaus pabaigoje",
       "endStudy": "Kiekvieno straipsnio pabaigoje"
     },
-    "pageTitle": "Open Manuscript Studio – Mokslinių tekstų rengimas ir leidyba"
+    "pageTitle": "Open Manuscript Studio – Mokslinių tekstų rengimas ir leidyba",
+    "publicationVerification": {
+      "busy": "Šioje kortelėje tikrinamas kitas eksportas. Bandykite dar kartą, kai tikrinimas bus baigtas.",
+      "size": "Šis eksportas viršija vietinio tikrinimo ribą. Sumažinkite failo dydį ir bandykite dar kartą."
+    }
   }
 }

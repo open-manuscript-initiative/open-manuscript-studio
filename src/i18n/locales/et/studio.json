@@ -6561,6 +6561,10 @@
       "endChapter": "Iga peatüki lõpus",
       "endStudy": "Iga uurimuse lõpus"
     },
-    "pageTitle": "Open Manuscript Studio – Teaduslik kirjutamine ja kirjastamine"
+    "pageTitle": "Open Manuscript Studio – Teaduslik kirjutamine ja kirjastamine",
+    "publicationVerification": {
+      "busy": "Sellel vahekaardil kontrollitakse teist eksporti. Proovige pärast kontrolli lõppu uuesti.",
+      "size": "See eksport ületab kohaliku kontrolli mahupiirangu. Vähendage faili suurust ja proovige uuesti."
+    }
   }
 }

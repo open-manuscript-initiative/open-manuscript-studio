@@ -6561,6 +6561,10 @@
       "endChapter": "At the end of every chapter",
       "endStudy": "At the end of every study"
     },
-    "pageTitle": "Open Manuscript Studio – Scholarly Writing & Publishing"
+    "pageTitle": "Open Manuscript Studio – Scholarly Writing & Publishing",
+    "publicationVerification": {
+      "busy": "Another export is being verified in this tab. Try again when it finishes.",
+      "size": "This export exceeds the local verification limit. Reduce the file size and try again."
+    }
   }
 }

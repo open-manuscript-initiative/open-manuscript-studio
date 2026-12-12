@@ -28725,3 +28725,13 @@ msgstr "Vietējās pētniecības projekts"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Manuskriptu tīkls"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Šajā cilnē tiek pārbaudīts cits eksports. Mēģiniet vēlreiz, kad pārbaude būs pabeigta."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Šis eksports pārsniedz vietējās pārbaudes ierobežojumu. Samaziniet faila lielumu un mēģiniet vēlreiz."

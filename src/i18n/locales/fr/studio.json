@@ -6561,6 +6561,10 @@
       "endChapter": "À la fin de chaque chapitre",
       "endStudy": "À la fin de chaque étude"
     },
-    "pageTitle": "Open Manuscript Studio – Rédaction et publication scientifiques"
+    "pageTitle": "Open Manuscript Studio – Rédaction et publication scientifiques",
+    "publicationVerification": {
+      "busy": "Une autre exportation est en cours de vérification dans cet onglet. Réessayez une fois la vérification terminée.",
+      "size": "Cette exportation dépasse la limite de vérification locale. Réduisez la taille du fichier et réessayez."
+    }
   }
 }

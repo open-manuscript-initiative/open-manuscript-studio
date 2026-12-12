@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import './PrintProductionPanel.css';
 import { useEffect, useRef, useState } from 'react';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
@@ -165,6 +167,9 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       generation.current.activeSourceKey = null;
       setReview(null); setError(c.stale); setPhase('error'); return;
     }
+    // A busy tab can be retried without rebuilding the reviewed preview.
+    try { publicationProvenanceBudget.assertAvailable(); }
+    catch (error) { setError(publicationErrorMessage(locale, error, c.invalid)); return; }
     const finalizer = new AbortController();
     const ticket = generation.current.ticket;
     generation.current.finalizer = finalizer;
@@ -191,7 +196,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       }, c.ready);
       setReview(null); setDialogOpen(false);
     } catch (e) {
-      if (generation.current.mounted) { generation.current.activeSourceKey = null; setReview(null); setPhase('error'); setError(finalizer.signal.aborted ? c.stale : e instanceof Error ? e.message : c.invalid); }
+      if (generation.current.mounted) { generation.current.activeSourceKey = null; setReview(null); setPhase('error'); setError(finalizer.signal.aborted ? c.stale : publicationErrorMessage(locale, e, c.invalid)); }
     } finally { generation.current.finalizer = undefined; if (generation.current.mounted) onBusy(false); }
   }
   return <fieldset className="print-production-panel" disabled={disabled}>

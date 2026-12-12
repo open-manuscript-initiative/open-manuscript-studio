@@ -45,15 +45,10 @@ export async function preparePublicationArtifactWithBuildSidecar(
   input: PublicationArtifactSidecarInput,
   assertCurrent?: () => void,
 ): Promise<PreparedPublicationArtifactSidecar> {
-  assertCurrent?.();
-  const bytes = new Uint8Array(await input.artifact.arrayBuffer());
-  // Reading a large artifact yields to document/account/processor changes.
-  // Reject obsolete work before hashing it or offering it for delivery.
-  assertCurrent?.();
   const build = await createPublicationBuildManifestAsync({
     manuscript: input.manuscript,
     profile: input.profile,
-    artifact: bytes,
+    artifact: input.artifact,
     rendererInput: input.rendererInput,
     output: {
       format: input.format,

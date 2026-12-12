@@ -14,7 +14,7 @@ const servicePdf = Buffer.from('%PDF-1.7\nPublication admission service specimen
 const serviceHtml = '<html><body>Publication admission service specimen</body></html>';
 const nativeFailure = 'Synthetic admission native digest failure';
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const busyMessage = /another publication export is still being verified/i;
+const busyMessage = /another export is being verified in this tab/i;
 
 type DigestKind = 'state' | 'profile' | 'panel' | 'service' | 'serviceRenderer';
 interface DigestGate {
@@ -238,9 +238,9 @@ test('LCC-09n: a service sidecar and the real export panel share admission, with
     await expect(panel.locator('.publication-style-export-message')).toContainText(busyMessage);
     await expect(createPdf).toBeEnabled();
     await assertNoDelivery(panel, downloads);
-    // Rendering preceded provenance admission; denial must not submit another
-    // native group, queue a retry, or redirect work to the shared server.
-    expect(renders).toHaveLength(1);
+    // A saturated slot is already visible before rendering. Do not start a
+    // local render, queue a retry, or redirect work to the shared server.
+    expect(renders).toHaveLength(0);
     expect(await digestCalls(page)).toEqual(calls);
     expect(await budgetState(page)).toEqual(held);
     expect(remotePosts).toEqual([]);
@@ -253,13 +253,13 @@ test('LCC-09n: a service sidecar and the real export panel share admission, with
     expect(serviceBuild.rendererInput?.digest.value).toBe(digest(serviceHtml));
     await expectDrained(page);
     await assertNoDelivery(panel, downloads);
-    expect(renders).toHaveLength(1);
+    expect(renders).toHaveLength(0);
   } finally { await restoreDigest(page); await pending; }
 
   await createPdf.click();
   await expect(panel.getByRole('button', { name: /^Download document/ })).toBeVisible();
-  expect(renders).toHaveLength(2);
-  await assertPreparedDownload(page, panel, renders[1]!.html, downloads);
+  expect(renders).toHaveLength(1);
+  await assertPreparedDownload(page, panel, renders[0]!.html, downloads);
   expect(remotePosts).toEqual([]);
   expect(api.unhandledRequests).toEqual([]);
 });
@@ -285,18 +285,18 @@ test('LCC-09n: a failed native job retains admission until its held sibling sett
     await assertNoDelivery(panel, downloads);
     expect(await digestCalls(page)).toEqual(calls);
     expect(await budgetState(page)).toEqual(held);
-    expect(renders).toHaveLength(1);
+    expect(renders).toHaveLength(0);
     expect(remotePosts).toEqual([]);
     await releaseDigest(page);
     await expectDrained(page);
     await assertNoDelivery(panel, downloads);
-    expect(renders).toHaveLength(1);
+    expect(renders).toHaveLength(0);
   } finally { await restoreDigest(page); await pending; }
 
   await createPdf.click();
   await expect(panel.getByRole('button', { name: /^Download document/ })).toBeVisible();
-  expect(renders).toHaveLength(2);
-  await assertPreparedDownload(page, panel, renders[1]!.html, downloads);
+  expect(renders).toHaveLength(1);
+  await assertPreparedDownload(page, panel, renders[0]!.html, downloads);
   expect(remotePosts).toEqual([]);
   expect(api.unhandledRequests).toEqual([]);
 });
@@ -362,7 +362,7 @@ test('LCC-09n: stale held panel work keeps its reservation, rejects late deliver
     const contender = await prepareServiceSidecar(page);
     expect(contender.ok).toBe(false);
     if (contender.ok) throw new Error('An occupied publication slot admitted a competing service call.');
-    expect(contender.error).toMatch(busyMessage);
+    expect(contender.error).toMatch(/another publication export is still being verified/i);
     expect(await digestCalls(page)).toEqual(calls);
     expect(await budgetState(page)).toEqual(held);
     await assertNoDelivery(panel, downloads);

@@ -6561,6 +6561,10 @@
       "endChapter": "Am Ende jedes Kapitels",
       "endStudy": "Am Ende jedes Beitrags"
     },
-    "pageTitle": "Open Manuscript Studio – Wissenschaftliches Schreiben und Publizieren"
+    "pageTitle": "Open Manuscript Studio – Wissenschaftliches Schreiben und Publizieren",
+    "publicationVerification": {
+      "busy": "In diesem Tab wird gerade ein anderer Export geprüft. Versuchen Sie es nach Abschluss der Prüfung erneut.",
+      "size": "Dieser Export überschreitet das Limit für die lokale Prüfung. Verkleinern Sie die Datei und versuchen Sie es erneut."
+    }
   }
 }

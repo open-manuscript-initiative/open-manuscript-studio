@@ -28725,3 +28725,13 @@ msgstr "Tionscadal taighde áitiúil"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Líonra na lámhscríbhinne"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Tá easpórtáil eile á seiceáil sa chluaisín seo. Bain triail eile as nuair a bheidh an tseiceáil críochnaithe."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Sáraíonn an easpórtáil seo an teorainn don tseiceáil áitiúil. Laghdaigh méid an chomhaid agus bain triail eile as."

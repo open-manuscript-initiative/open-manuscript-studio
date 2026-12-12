@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -58,6 +60,7 @@ export function JatsExportPanel() {
   const [schemaState, setSchemaState] = useState<SchemaValidationState | null>(null);
   const [schemaError, setSchemaError] = useState<SchemaValidationErrorState | null>(null);
   const [schemaBusy, setSchemaBusy] = useState(false);
+  const [downloadError, setDownloadError] = useState<{ manuscriptId: string; message: string } | null>(null);
   const errors = result.diagnostics.filter(
     (diagnostic) => diagnostic.severity === 'error',
   );
@@ -109,6 +112,8 @@ export function JatsExportPanel() {
   async function downloadJats(): Promise<void> {
     if (!supported || hasBlockingDiagnostics || schemaBusy) return;
 
+    setDownloadError(null);
+    publicationProvenanceBudget.assertAvailable();
     checkpoint('export');
     const committedManuscript = useStudioStore.getState().manuscript;
     const committedProfile = resolvePublicationProfile(committedManuscript);
@@ -352,13 +357,16 @@ export function JatsExportPanel() {
           type="button"
           className="studio-menu-primary-action"
           disabled={!supported || hasBlockingDiagnostics || schemaBusy}
-          onClick={() => void downloadJats()}
+          onClick={() => void downloadJats().catch(error => setDownloadError({
+            manuscriptId: manuscript.id, message: publicationErrorMessage(locale, error, copy.exportHasErrors),
+          }))}
         >
           <Download size={16} aria-hidden="true" />
           {schemaBusy ? copy.validatingSchema : copy.download}
         </button>
       </div>
 
+      {downloadError?.manuscriptId === manuscript.id && <p role="alert">{downloadError.message}</p>}
       {previewOpen ? (
         <pre className="jats-export-preview" aria-label={copy.preview}>
           <code>{result.xml}</code>

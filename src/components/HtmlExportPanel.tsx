@@ -1,3 +1,5 @@
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -65,6 +67,7 @@ export function HtmlExportPanel() {
     setWebDownload(null);
 
     try {
+      publicationProvenanceBudget.assertAvailable();
       await externalizeActiveManuscriptAssets();
       checkpoint('export');
       const committedManuscript = useStudioStore.getState().manuscript;
@@ -107,7 +110,7 @@ export function HtmlExportPanel() {
     } catch (cause) {
       setPackageDiagnostics([{
         code: 'html-export-failed', severity: 'error',
-        message: cause instanceof Error ? cause.message : 'HTML export failed.',
+        message: publicationErrorMessage(locale, cause, htmlCopy.failed),
       }]);
     } finally {
       setBusy(false);

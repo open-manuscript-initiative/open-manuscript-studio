@@ -6561,6 +6561,10 @@
       "endChapter": "Fl-aħħar ta’ kull kapitlu",
       "endStudy": "Fl-aħħar ta’ kull studju"
     },
-    "pageTitle": "Open Manuscript Studio – Kitba u pubblikazzjoni akkademika"
+    "pageTitle": "Open Manuscript Studio – Kitba u pubblikazzjoni akkademika",
+    "publicationVerification": {
+      "busy": "Qed tiġi vverifikata esportazzjoni oħra f’din it-tab. Erġa’ pprova meta tintemm il-verifika.",
+      "size": "Din l-esportazzjoni taqbeż il-limitu għall-verifika lokali. Naqqas id-daqs tal-fajl u erġa’ pprova."
+    }
   }
 }

@@ -28725,3 +28725,13 @@ msgstr "Místní výzkumný projekt"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Rukopisová síť"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Na této kartě se ověřuje jiný export. Zkuste to znovu po dokončení ověření."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Tento export překračuje limit pro místní ověření. Zmenšete soubor a zkuste to znovu."

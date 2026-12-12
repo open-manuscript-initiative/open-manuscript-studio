@@ -82,22 +82,33 @@ export function createPublicationBuildManifest(
   );
 }
 
+type AsyncBuildInput = Omit<CreatePublicationBuildManifestInput, 'artifact'> & {
+  artifact: string | Uint8Array | Blob;
+};
+
+// instanceof Blob is false for a Blob from another same-origin window.
+// Never treat one as a typed view and accidentally hash an empty buffer.
+function isBlobArtifact(value: AsyncBuildInput['artifact']): value is Blob {
+  return typeof value !== 'string' && !ArrayBuffer.isView(value);
+}
+
 /**
  * Creates the same provenance with native asynchronous SHA-256 for the committed
  * and working states, profile, artifact and renderer input. Canonicalization and
  * byte encoding remain synchronous, as does the small final identity hash.
  *
- * Metadata is captured before yielding. WebCrypto snapshots each BufferSource
- * synchronously when digest is called, so all calls start before the first
- * await and subsequent caller mutations cannot change the accepted inputs.
+ * Metadata is captured before yielding. Direct inputs still submit all jobs
+ * before the first await. Blob inputs reserve the full build before reading
+ * bytes, with a private snapshot of any mutable renderer view across the read.
  * Native hashing cannot be cancelled; the optional guard rejects a stale result
  * after it settles, before callers may offer or write the artifact.
  * Shared admission limits concurrent preparation and native input bytes. A
  * rejected attempt does not queue or retain a mutable source for later work.
  */
 export async function createPublicationBuildManifestAsync(
-  input: CreatePublicationBuildManifestInput,
+  input: AsyncBuildInput,
   assertCurrent?: () => void,
+  validateArtifact?: (bytes: Uint8Array) => void,
 ): Promise<OmiPublicationBuild> {
   assertCurrent?.();
   const reservation = publicationProvenanceBudget.acquire();
@@ -114,10 +125,14 @@ export async function createPublicationBuildManifestAsync(
       value: declared.value,
       canonicalization: declared.canonicalization,
     } : undefined;
-    const artifactValue = captureByteInput(input.artifact);
+    const artifact = input.artifact;
+    const artifactValue = isBlobArtifact(artifact) ? artifact : captureByteInput(artifact);
     const rendererValue = input.rendererInput ? captureByteInput(input.rendererInput.value) : undefined;
-    const artifactByteLength = inputByteLength(artifactValue);
+    const artifactByteLength = isBlobArtifact(artifactValue) ? artifactValue.size : inputByteLength(artifactValue);
     const rendererByteLength = rendererValue !== undefined ? inputByteLength(rendererValue) : undefined;
+    if (!Number.isSafeInteger(artifactByteLength) || artifactByteLength < 0) {
+      throw new Error('Invalid publication artifact length.');
+    }
     // Account for immutable strings/exact views before canonicalization or any
     // encoded raw copy. Other active builds share this same numeric budget.
     reservation.reserve(artifactByteLength + (rendererByteLength ?? 0));
@@ -126,9 +141,19 @@ export async function createPublicationBuildManifestAsync(
     const committedBytes = reservedCanonicalBytes(canonicalizeManuscriptState(head.snapshot.state), reservation);
     const workingBytes = reservedCanonicalBytes(canonicalizeManuscriptState(extractManuscriptState(input.manuscript)), reservation);
     const profileBytes = reservedCanonicalBytes(canonicalJson(input.profile), reservation);
-    const artifactBytes = digestBytes(artifactValue);
-    const rendererBytes = rendererValue !== undefined ? digestBytes(rendererValue) : undefined;
-    // Keep call-time snapshots: do not await admission or stagger native calls.
+    let rendererBytes = rendererValue !== undefined ? digestBytes(rendererValue) : undefined;
+    let artifactBytes: Uint8Array;
+    if (isBlobArtifact(artifactValue)) {
+      // Only a caller-owned renderer view needs copying across this await.
+      if (rendererBytes && typeof rendererValue !== 'string') rendererBytes = rendererBytes.slice();
+      artifactBytes = new Uint8Array(await artifactValue.arrayBuffer());
+      assertCurrent?.();
+      if (artifactBytes.byteLength !== artifactByteLength) throw new Error('Invalid publication artifact length.');
+    } else {
+      artifactBytes = digestBytes(artifactValue);
+    }
+    validateArtifact?.(artifactBytes);
+    // Submit the complete group together without yielding between calls.
     const jobs = [
       sha256Hex(committedBytes),
       sha256Hex(workingBytes),
@@ -223,7 +248,7 @@ function assertWorkingStateMatches(actual: string, expected: string): void {
 }
 
 /** Retain only newly allocated metadata and primitive values across awaits. */
-function captureBuildFields(input: CreatePublicationBuildManifestInput, revisionId: string): BuildFields {
+function captureBuildFields(input: AsyncBuildInput, revisionId: string): BuildFields {
   const generator = {
     application: 'open-manuscript-studio' as const,
     applicationVersion: requireValue(

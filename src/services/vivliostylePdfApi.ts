@@ -1,3 +1,4 @@
+import { publicationProvenanceBudget } from './publicationProvenanceBudget';
 import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
 import { validationSha256 } from './validationResponse';
 import { readBoundedResponseBlob } from './boundedResponseBlob';
@@ -145,9 +146,15 @@ export async function decodeLocalIssuePdfBatch(blob: Blob, ranges: readonly PdfR
     }
     const artifact = blob.slice(offset, offset + length, 'application/pdf');
     await checkPdf(artifact);
-    if (await validationSha256(new Uint8Array(await artifact.arrayBuffer())) !== hex(header.subarray(entry + 12, entry + 44))) {
-      throw new Error('Local PDF batch artifact digest mismatch.');
-    }
+    const reservation = publicationProvenanceBudget.acquire();
+    try {
+      reservation.reserve(length);
+      const bytes = new Uint8Array(await artifact.arrayBuffer());
+      if (bytes.byteLength !== length) throw new Error('Invalid local PDF batch entry.');
+      if (await validationSha256(bytes) !== hex(header.subarray(entry + 12, entry + 44))) {
+        throw new Error('Local PDF batch artifact digest mismatch.');
+      }
+    } finally { reservation.release(); }
     results.push(artifact);
     offset += length;
     total += length;

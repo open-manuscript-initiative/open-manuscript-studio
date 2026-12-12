@@ -6561,6 +6561,10 @@
       "endChapter": "Minden fejezet végén",
       "endStudy": "Minden tanulmány végén"
     },
-    "pageTitle": "Open Manuscript Studio – Tudományos írás és publikálás"
+    "pageTitle": "Open Manuscript Studio – Tudományos írás és publikálás",
+    "publicationVerification": {
+      "busy": "Ezen a lapon egy másik export ellenőrzése folyik. Ha befejeződött, próbáld újra.",
+      "size": "Az export mérete meghaladja a helyi ellenőrzés keretét. Csökkentsd a fájl méretét, majd próbáld újra."
+    }
   }
 }

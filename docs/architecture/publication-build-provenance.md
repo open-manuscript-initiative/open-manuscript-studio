@@ -81,10 +81,12 @@ Both builders validate the committed revision and profile through shared
 internal code; callers cannot substitute a self-reported artifact digest.
 
 The asynchronous builder captures canonical bytes, metadata and expected digest
-declarations before submitting up to five native hashes without yielding, using
-WebCrypto's byte snapshots. Later mutations cannot alter the
-accepted manifest. When the caller supplies an export-currentness guard, it is
-rechecked after hashing and before delivery. Native sidecar saving also retains
+declarations before its first await. It accepts a string, a byte view or an
+immutable Blob. For a Blob it reserves the inputs before calling
+`arrayBuffer()`, snapshots any mutable renderer view and checks the returned
+length. A caller-supplied guard runs again after the read. The builder then
+submits up to five native hashes together using WebCrypto's byte snapshots.
+The guard also runs after hashing and before delivery. Native sidecar saving also retains
 the original Blob and filename throughout preparation. Native digest failures
 stop preparation, and an already submitted digest cannot be cancelled; a stale
 result is rejected on completion. Semantic-state/profile canonicalization and
@@ -116,8 +118,11 @@ immediately, and successful or stale completed attempts release after settlement
 No timer releases an active native snapshot, and no retry or remote fallback is
 automatic. Raw views have captured offsets/lengths; later buffer growth cannot
 increase the admitted input, and shrinkage before submission rejects the build.
-Blob materialization, source clones, canonical JSON strings, native copies and
-other operations still consume memory outside this input-accounting budget.
+The artifact length is counted once across the read and native hashing.
+Physical copies, source clones, canonical JSON strings, native snapshots and
+other operations still consume additional memory. The [Blob admission
+rules](local-compute-performance.md#lcc-09o--reserve-before-reading-publication-files)
+also apply to each transport digest in a local PDF batch.
 
 Whole-issue preparation and reviewed article/chapter extraction also use the
 asynchronous byte-hashing path. Each extracted PDF retains a separate derivation

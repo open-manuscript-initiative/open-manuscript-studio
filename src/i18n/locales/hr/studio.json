@@ -6561,6 +6561,10 @@
       "endChapter": "Na kraju svakog poglavlja",
       "endStudy": "Na kraju svakog rada"
     },
-    "pageTitle": "Open Manuscript Studio – Znanstveno pisanje i izdavaštvo"
+    "pageTitle": "Open Manuscript Studio – Znanstveno pisanje i izdavaštvo",
+    "publicationVerification": {
+      "busy": "Na ovoj se kartici provjerava drugi izvoz. Pokušajte ponovno nakon završetka provjere.",
+      "size": "Ovaj izvoz premašuje ograničenje za lokalnu provjeru. Smanjite veličinu datoteke i pokušajte ponovno."
+    }
   }
 }

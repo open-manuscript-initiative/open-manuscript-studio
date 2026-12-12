@@ -6561,6 +6561,10 @@
       "endChapter": "Na końcu każdego rozdziału",
       "endStudy": "Na końcu każdego artykułu"
     },
-    "pageTitle": "Open Manuscript Studio – Pisanie i publikowanie prac naukowych"
+    "pageTitle": "Open Manuscript Studio – Pisanie i publikowanie prac naukowych",
+    "publicationVerification": {
+      "busy": "Na tej karcie trwa weryfikacja innego eksportu. Spróbuj ponownie po jej zakończeniu.",
+      "size": "Ten eksport przekracza limit weryfikacji lokalnej. Zmniejsz rozmiar pliku i spróbuj ponownie."
+    }
   }
 }

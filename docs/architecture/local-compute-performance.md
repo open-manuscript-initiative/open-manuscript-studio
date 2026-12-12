@@ -619,7 +619,7 @@ processing destination. The policy can reject an artifact/HTML combination even
 when each transport size is separately valid; transport limits remain unchanged.
 Raw typed-array offsets and lengths are captured without a full copy. Buffer
 growth cannot increase the amount submitted; a view shortened before hashing is
-rejected. All native calls still start before the first await.
+rejected. Direct string and byte inputs submit all native calls before the first await.
 
 After native submission, an independent all-settled cleanup owns the reservation.
 One native failure is reported promptly, while the slot and bytes stay reserved
@@ -630,8 +630,8 @@ not cancellable. A never-settling native operation keeps its reservation for tha
 tab lifetime rather than being falsely treated as released by a timer.
 
 This bounds admitted build count and aggregate native input bytes, not browser
-RSS or all allocations. Blob materialization happens before manifest admission;
-source extraction/cloning and canonical JSON string construction remain
+RSS or all allocations. LCC-09o below brings Blob reads under admission.
+Source extraction/cloning and canonical JSON string construction remain
 synchronous and can allocate before the corresponding byte reservation. Each
 submitted input length is counted once; encoded arrays and WebCrypto's internal
 snapshots can coexist, so physical copies are not summed or bounded. Renderer
@@ -648,3 +648,40 @@ shared admission through the real export panel, held genuine native digests,
 aggregate byte pressure and matching PDF/sidecar downloads after an explicit
 retry. These establish bounded admission and recovery behavior, not measured
 peak-memory reduction or physical-device performance.
+
+## LCC-09o — Reserve before reading publication files
+
+An export can finish receiving its PDF while another export is still verifying
+a file. Previously both could allocate full artifact buffers before checking
+the shared budget. Sidecars, whole issues, articles and chapters now pass the
+immutable Blob to the asynchronous builder. The builder acquires the same
+per-tab slot defined above and reserves the artifact size, renderer input and
+canonical metadata before the full Blob read. It charges the artifact once
+across the read and hashing. An oversized input or a busy tab can therefore
+fail before the browser allocates another full artifact buffer.
+
+The builder captures the accepted metadata before yielding. If the renderer
+input is a mutable view, the Blob path copies its exact byte range before
+waiting. Strings and direct byte inputs retain their previous submission
+behavior. After reading, the builder rechecks currentness and length, and the
+slice path checks the PDF header and end marker on the actual bytes being
+hashed. Failed reads, invalid slices and stale work release their reservations
+without submitting native jobs. Once submitted, all native siblings must settle
+before the reservation is released, including after an early error.
+
+Local batch transport checks acquire and release one reservation per extracted
+file, in sequence. The later derivation check uses a fresh reservation. Neither
+phase holds one slot while requesting another, so the one-slot policy also
+supports complete batches. No partial article or chapter list is delivered.
+
+Export panels check for saturation before starting expensive work. The check
+does not hold a slot across rendering, a save dialog or human review. A later
+admission check remains authoritative if capacity changes or the final size
+is unknown. The interface distinguishes a temporary conflict from an export
+that exceeds its own limit in all 25 complete catalogs. There is no automatic
+retry or change of destination. Local print preview remains independent.
+
+The accounting covers verification inputs. It does not bound the browser's
+total memory, renderer processes, transport storage, archive construction,
+downloads or other tabs. Tests use synthetic PDFs and real browser hashing.
+Physical-device memory and timing still require separate measurement.

@@ -28725,3 +28725,13 @@ msgstr "Lokalni istraživački projekt"
 msgctxt "/interface/genealogy/manuscriptNetwork"
 msgid "Manuscript network"
 msgstr "Rukopisna mreža"
+
+#. OMI translation key: /interface/publicationVerification/busy
+msgctxt "/interface/publicationVerification/busy"
+msgid "Another export is being verified in this tab. Try again when it finishes."
+msgstr "Na ovoj se kartici provjerava drugi izvoz. Pokušajte ponovno nakon završetka provjere."
+
+#. OMI translation key: /interface/publicationVerification/size
+msgctxt "/interface/publicationVerification/size"
+msgid "This export exceeds the local verification limit. Reduce the file size and try again."
+msgstr "Ovaj izvoz premašuje ograničenje za lokalnu provjeru. Smanjite veličinu datoteke i pokušajte ponovno."
