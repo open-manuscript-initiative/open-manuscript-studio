@@ -519,6 +519,48 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const visiblePageEnd = Math.min(pageCount, Math.max(firstVisiblePage + 1, visiblePageRange.end));
 
   useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content || !active || previewOnly || presentation) return;
+    const fields = Array.from(content.querySelectorAll<HTMLTextAreaElement>('.publication-document-front-matter textarea'));
+    const widths = new Map<Element, number>();
+    const pending = new Set<HTMLTextAreaElement>();
+    let frame: number | null = null;
+
+    // Writing textarea heights during resize delivery can invalidate the
+    // front-matter box that pagination is observing in the same delivery.
+    // Collect only changed widths and measure the current text next frame.
+    const schedule = (field: HTMLTextAreaElement) => {
+      pending.add(field);
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        const visible = [...pending].filter(element => element.isConnected && element.clientWidth > 0);
+        pending.clear();
+        resizePublicationFields(visible);
+      });
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+      entries.forEach(({ target, contentRect }) => {
+        const width = widths.get(target);
+        const nextWidth = contentRect.width;
+        if (nextWidth === width) return;
+        widths.set(target, nextWidth);
+        if (nextWidth > 0) schedule(target as HTMLTextAreaElement);
+      });
+    });
+    fields.forEach(field => observer?.observe(field));
+    const fonts = content.ownerDocument.fonts;
+    const onFontsLoaded = () => fields.forEach(schedule);
+    fonts?.addEventListener('loadingdone', onFontsLoaded);
+    return () => {
+      observer?.disconnect();
+      fonts?.removeEventListener('loadingdone', onFontsLoaded);
+      if (frame !== null) cancelAnimationFrame(frame);
+      pending.clear();
+    };
+  }, [active, previewOnly, presentation]);
+
+  useLayoutEffect(() => {
     if (!active || viewMode !== 'print' || zoom !== 'fit') return;
     const stage = stageRef.current;
     if (!stage) return;
@@ -1867,30 +1909,8 @@ function AutoGrowPublicationField({
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    resizePublicationField(element);
+    resizePublicationFields([element]);
   }, [value, layoutKey, previewOnly]);
-
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    // A height change must not trigger another measurement. Only width changes
-    // (wrapping) or newly loaded fonts require measuring an unchanged value.
-    let width = element.clientWidth;
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
-      const nextWidth = element.clientWidth;
-      if (nextWidth === width) return;
-      width = nextWidth;
-      resizePublicationField(element);
-    });
-    observer?.observe(element);
-    const fonts = element.ownerDocument.fonts;
-    const onFontsLoaded = () => resizePublicationField(element);
-    fonts?.addEventListener('loadingdone', onFontsLoaded);
-    return () => {
-      observer?.disconnect();
-      fonts?.removeEventListener('loadingdone', onFontsLoaded);
-    };
-  }, [previewOnly]);
 
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>): void {
     onChange(event.target.value.replace(/[\r\n]+/g, ' '));
@@ -1914,9 +1934,11 @@ function AutoGrowPublicationField({
   );
 }
 
-function resizePublicationField(element: HTMLTextAreaElement): void {
-  element.style.height = 'auto';
-  element.style.height = `${element.scrollHeight}px`;
+function resizePublicationFields(fields: HTMLTextAreaElement[]): void {
+  // Reset together so shrinking fields can reflow in the same layout pass.
+  for (const field of fields) field.style.height = 'auto';
+  const heights = fields.map(field => field.scrollHeight);
+  fields.forEach((field, index) => { field.style.height = `${heights[index]}px`; });
 }
 
 function parseZoom(value: string): PublicationZoom {
