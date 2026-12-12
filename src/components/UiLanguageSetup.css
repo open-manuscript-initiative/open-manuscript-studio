@@ -1,0 +1,101 @@
+.ui-setup {
+  width: min(38rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: clamp(1rem, 3.5vw, 2rem);
+  border: 1px solid var(--omi-academic-line);
+  border-radius: 1.3rem;
+  color: var(--omi-academic-ink);
+  background: var(--omi-academic-paper);
+  box-shadow: 0 1.5rem 4rem rgb(61 45 39 / 14%), 0 .2rem .8rem rgb(61 45 39 / 5%);
+  overscroll-behavior: contain;
+  overflow: auto;
+}
+.ui-setup[open] {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  z-index: 10000;
+}
+.ui-setup > :not(.ui-setup-list) { flex-shrink: 0; }
+.ui-setup::backdrop { background: rgb(39 25 25 / 38%); }
+.auth-page-login + .ui-setup::backdrop { background: transparent; }
+.ui-setup-brand, .ui-setup-search, .ui-setup-list label, .ui-setup-default, .ui-setup-actions,
+.ui-setup-actions button {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+}
+.ui-setup-brand {
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--omi-academic-line);
+  font-size: 1.4rem;
+  letter-spacing: -.035em;
+}
+.ui-setup-brand img { border-radius: .65rem; }
+.ui-setup h1 { margin: 0; outline: none; font-size: clamp(1.35rem, 4vw, 1.8rem); letter-spacing: -.025em; }
+.ui-setup p { margin: .45rem 0 0; color: #565352; font-size: .92rem; line-height: 1.45; }
+.ui-setup p[role="alert"] { color: #a21326; }
+.ui-setup-search, .ui-setup-default select, .ui-setup-actions button, .ui-setup-list label {
+  border: 1px solid var(--omi-academic-line-strong);
+  border-radius: .65rem;
+  background: white;
+  padding: .5rem .75rem;
+  min-height: 2.8rem;
+}
+.ui-setup-search { margin-block: 1rem .7rem; }
+.ui-setup-search input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: inherit; }
+.ui-setup-search span { white-space: nowrap; font-size: .88rem; font-weight: 650; color: var(--omi-academic-burgundy); }
+.ui-setup-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-content: start;
+  gap: .45rem;
+  min-height: 6rem;
+  grid-auto-rows: minmax(3.3rem, auto);
+  height: 18.7rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .2rem;
+  margin: -.2rem;
+  scrollbar-color: #b6a9a0 transparent;
+}
+.ui-setup-list label { cursor: pointer; border-color: var(--omi-academic-line); font-weight: 650; line-height: 1.3; }
+.ui-setup-list label:hover { background: var(--omi-academic-panel); }
+.ui-setup-list label:has(input:checked) {
+  color: var(--omi-academic-burgundy);
+  background: var(--omi-academic-burgundy-soft);
+  border-color: var(--omi-academic-burgundy);
+}
+.ui-setup-list input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--omi-academic-burgundy); }
+.ui-setup-list small { display: block; color: #655f5d; font-weight: 400; }
+.ui-setup-default { flex-wrap: wrap; margin-top: 1rem; font-weight: 600; font-size: .94rem; }
+.ui-setup-default select { flex: 1; min-width: 8rem; color: inherit; }
+.ui-setup-actions { justify-content: flex-end; margin-top: 1rem; flex-wrap: wrap; }
+.ui-setup-actions button { justify-content: center; padding-inline: 1.25rem; font-weight: 650; color: inherit; }
+.ui-setup-actions button:last-child, .ui-setup-manage {
+  color: white;
+  background: var(--omi-academic-burgundy);
+  border: 0;
+  border-radius: .65rem;
+  padding: .7rem 1rem;
+}
+.ui-setup-actions button:last-child:not(:disabled):hover, .ui-setup-manage:hover { background: var(--omi-academic-burgundy-dark); }
+.ui-setup-actions button:only-child { width: 100%; }
+.ui-setup-search:focus-within, .ui-setup :is(button, select):focus-visible, .ui-setup-list label:focus-within {
+  outline: 2px solid var(--omi-academic-focus);
+  outline-offset: 1px;
+}
+@media (max-width: 34rem), (max-height: 42rem) {
+  .ui-setup { padding: 1rem; width: calc(100vw - 1rem); }
+  .ui-setup-brand { padding-bottom: .6rem; margin-bottom: .65rem; font-size: 1.2rem; }
+  .ui-setup-brand img { width: 2rem; height: 2rem; }
+  .ui-setup-search, .ui-setup-default, .ui-setup-actions { margin-top: .65rem; }
+  .ui-setup-default select { flex-basis: 100%; }
+  .ui-setup-list { height: 14.95rem; }
+}

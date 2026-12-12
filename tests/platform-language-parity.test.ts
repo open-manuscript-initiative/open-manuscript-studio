@@ -140,3 +140,21 @@ test('Hebrew base strings match catalog keys and cover each account form', async
     }
   }
 });
+
+test('installer controls are available for every selectable language before any pack is loaded', async () => {
+  const { setupLabels } = await import('../src/i18n/uiSetupCopy.ts');
+  assert.deepEqual(Object.keys(setupLabels).sort(), [...STUDIO_UI_LOCALES].sort());
+  for (const tag of STUDIO_UI_LOCALES) {
+    assert.equal(setupLabels[tag].length, 6);
+    assert.ok(setupLabels[tag].every(label => label.trim()));
+  }
+});
+
+test('native UI selection rejects malformed values, deduplicates and never selects a missing language', async () => {
+  const { uiSelection } = await import('../src/i18n/nativeUiPacks.ts');
+  assert.equal(uiSelection('hu', 'hu'), undefined);
+  assert.equal(uiSelection([null, 'arbitrary', '../'], 'en'), undefined);
+  assert.deepEqual(uiSelection(['hu', 'de', 'hu', 'unknown'], 'hu-HU'), { locales: ['de', 'hu'], active: 'hu' });
+  assert.deepEqual(uiSelection(['uk'], 'ru'), { locales: ['uk'], active: 'uk' });
+  assert.deepEqual(uiSelection(['zh-TW', 'zh-HK'], 'zh-Hant-TW'), { locales: ['zh-HK', 'zh-TW'], active: 'zh-TW' });
+});

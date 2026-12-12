@@ -1,3 +1,4 @@
+import { setupLabels } from '../i18n/uiSetupCopy';
 import { CircleHelp, Settings2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -19,7 +20,7 @@ export function AssignmentStudioMenu({
   open: boolean;
   onClose: () => void;
 }) {
-  const { t, locale, enabledLocales, setLocaleEnabled } = useTranslation();
+  const { t, locale, enabledLocales, manageUiLanguages, setLocaleEnabled } = useTranslation();
   const helpCopy = getHelpCopy(locale);
   const platform = getStudioPlatform();
   const nativeMobile = platform === 'android' || platform === 'ios';
@@ -106,40 +107,50 @@ export function AssignmentStudioMenu({
                   <div className="studio-settings-card-header">
                     <div>
                       <h4 id="assignment-interface-languages-title">{t('studio.settings.interfaceLanguages')}</h4>
-                      <p>{t('studio.settings.interfaceLanguagesDescription')}</p>
+                      <p>{manageUiLanguages
+                        ? enabledLocales.map(tag => localeLabels[tag]).join(', ')
+                        : t('studio.settings.interfaceLanguagesDescription')}</p>
                     </div>
                   </div>
-                  <div className="studio-language-preference-list">
-                    {supportedLocales.map((supportedLocale) => {
-                      const enabled = enabledLocales.includes(supportedLocale);
-                      const current = supportedLocale === locale;
-                      return (
-                        <label
-                          className={`studio-language-preference${current ? ' studio-language-preference--current' : ''}`}
-                          key={supportedLocale}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={enabled}
-                            disabled={current}
-                            onChange={(event) => setLocaleEnabled(supportedLocale, event.target.checked)}
-                          />
-                          <span className="studio-language-preference-copy">
-                            <strong>{localeLabels[supportedLocale]}</strong>
-                            <small>
-                              {current
-                                ? t('studio.settings.currentLanguage')
-                                : enabled
-                                  ? t('studio.settings.enabledLanguage')
-                                  : t('studio.settings.disabledLanguage')}
-                            </small>
-                          </span>
-                          <code>{supportedLocale}</code>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <p className="studio-settings-hint">{t('studio.settings.currentLanguageHint')}</p>
+                  {manageUiLanguages ? (
+                    <button type="button" className="ui-setup-manage" onClick={manageUiLanguages}>
+                      {setupLabels[locale][0]}…
+                    </button>
+                  ) : (
+                    <>
+                      <div className="studio-language-preference-list">
+                        {supportedLocales.map((supportedLocale) => {
+                          const enabled = enabledLocales.includes(supportedLocale);
+                          const current = supportedLocale === locale;
+                          return (
+                            <label
+                              className={`studio-language-preference${current ? ' studio-language-preference--current' : ''}`}
+                              key={supportedLocale}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={enabled}
+                                disabled={current}
+                                onChange={(event) => setLocaleEnabled(supportedLocale, event.target.checked)}
+                              />
+                              <span className="studio-language-preference-copy">
+                                <strong>{localeLabels[supportedLocale]}</strong>
+                                <small>
+                                  {current
+                                    ? t('studio.settings.currentLanguage')
+                                    : enabled
+                                      ? t('studio.settings.enabledLanguage')
+                                      : t('studio.settings.disabledLanguage')}
+                                </small>
+                              </span>
+                              <code>{supportedLocale}</code>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p className="studio-settings-hint">{t('studio.settings.currentLanguageHint')}</p>
+                    </>
+                  )}
                 </section>
                 <div className="studio-settings-future-note">{t('studio.settings.futureLanguages')}</div>
               </section>

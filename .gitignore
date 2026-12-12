@@ -169,3 +169,6 @@ omi-schema-source/
 
 # Isolated production native-save fault-injection builds
 tests/native-safe-save/target/
+
+# Generated from the Studio icon and UI locale registry.
+src-tauri/installer/generated/

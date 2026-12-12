@@ -76,9 +76,22 @@
     "category": "Productivity",
     "shortDescription": "Portable scholarly manuscript authoring and publishing studio",
     "longDescription": "Open Manuscript Studio is the reference authoring environment for portable, structured scholarly manuscripts using the Open Manuscript Initiative model.",
+    "macOS": {
+      "dmg": {
+        "background": "installer/generated/studio-dmg.png"
+      }
+    },
     "windows": {
       "wix": {
-        "version": "1.0.11.0"
+        "version": "1.0.11.0",
+        "bannerPath": "installer/generated/wix-banner.bmp",
+        "dialogImagePath": "installer/generated/wix-dialog.bmp"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/generated/nsis-header.bmp",
+        "sidebarImage": "installer/generated/nsis-sidebar.bmp",
+        "installerHooks": "installer/generated/setup.nsh"
       }
     }
   }

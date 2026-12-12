@@ -1,3 +1,4 @@
+import { setupLabels } from '../i18n/uiSetupCopy';
 import { Languages } from 'lucide-react';
 
 import {
@@ -17,11 +18,12 @@ export function LanguageSwitcher({
   const {
     locale,
     enabledLocales,
+    manageUiLanguages,
     setLocale,
     t,
   } = useTranslation();
 
-  const locales = showAllLocales
+  const locales = showAllLocales && !manageUiLanguages
     ? supportedLocales
     : enabledLocales;
 
@@ -37,9 +39,10 @@ export function LanguageSwitcher({
       <select
         value={locale}
         aria-label={t('studio.languageSwitcher')}
-        onChange={(event) =>
-          setLocale(event.target.value as SupportedLocale)
-        }
+        onChange={event => {
+          if (event.target.value === 'manage') manageUiLanguages?.();
+          else setLocale(event.target.value as SupportedLocale);
+        }}
       >
         {locales.map((availableLocale) => (
           <option
@@ -49,6 +52,7 @@ export function LanguageSwitcher({
             {localeLabels[availableLocale]}
           </option>
         ))}
+        {manageUiLanguages && <option value="manage">{setupLabels[locale][0]}…</option>}
       </select>
     </label>
   );
