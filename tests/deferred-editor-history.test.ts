@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Schema, type Node } from '@tiptap/pm/model';
-import { AllSelection, EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { AllSelection, EditorState, NodeSelection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { history, redo, redoDepth, undo, undoDepth } from '@tiptap/pm/history';
-import { reconcileDeferredEditorHistory } from '../src/editor/deferredEditorHistory';
+import { reconcileDeferredEditorHistory, synchronizeExternalEditorDocument } from '../src/editor/deferredEditorHistory';
 
 const attrs = { omiBlockId: { default: null }, align: { default: null } };
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' }, text: { group: 'inline' },
   paragraph: { group: 'block', content: 'inline*', attrs },
   heading: { group: 'block', content: 'inline*', attrs },
+  omiVisualBlock: { group: 'block', atom: true, attrs },
   figure: { group: 'block', atom: true, attrs },
   note: { group: 'inline', inline: true, atom: true, attrs: { noteId: {} } },
   quote: { group: 'block', content: 'block+', attrs },
@@ -196,4 +197,84 @@ test('mark reconciliation splits runs and removes old marks without text replace
   const tr = reconcileDeferredEditorHistory(state, after)!;
   assert.ok(state.apply(tr).doc.eq(after));
   assert.ok(tr.steps.every(step => step.getMap().map(1) === 1 && step.getMap().map(5) === 5 && step.toJSON().stepType !== 'replace'));
+});
+
+function externalView() {
+  const view = {
+    state: fixture(), isDestroyed: false, dispatched: 0,
+    dispatch(transaction: Transaction) {
+      this.dispatched++;
+      assert.equal(transaction.getMeta('preventUpdate'), true);
+      assert.equal(transaction.getMeta('addToHistory'), false);
+      this.state = this.state.apply(transaction);
+    },
+  };
+  return view;
+}
+const visual = (id: string) => schema.node('omiVisualBlock', { omiBlockId: id });
+
+test('external text updates remain synchronous and equal content emits no transaction', () => {
+  const view = externalView();
+  const next = doc(p('a', 'New text'), p('b', 'Beta'), p('c', 'Gamma'));
+  assert.equal(synchronizeExternalEditorDocument(view, next), undefined);
+  assert.ok(view.state.doc.eq(next));
+  synchronizeExternalEditorDocument(view, next);
+  assert.equal(view.dispatched, 1);
+});
+
+test('a visual inside a nested block also waits for the React commit', async () => {
+  const view = externalView();
+  const next = doc(schema.node('quote', { omiBlockId: 'q' }, [p('a', 'Alpha'), visual('image')]));
+  synchronizeExternalEditorDocument(view, next);
+  assert.equal(view.dispatched, 0);
+  await Promise.resolve();
+  assert.ok(view.state.doc.eq(next));
+  assert.equal(view.dispatched, 1);
+});
+
+test('queued visual updates map the latest selection and preserve author undo and redo', async () => {
+  const view = externalView();
+  view.state = view.state.apply(view.state.tr.insertText('!', pos(view.state, 'b') + 4));
+  const next = doc(p('a', 'Alpha'), visual('table'), p('b', 'Beta!'), p('c', 'Gamma'));
+  synchronizeExternalEditorDocument(view, next);
+  assert.equal(view.dispatched, 0);
+  const start = pos(view.state, 'b');
+  view.state = view.state.apply(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, start + 4)));
+  await Promise.resolve();
+  assert.equal(view.dispatched, 1);
+  assert.ok(view.state.doc.eq(next));
+  assert.equal(view.state.selection.from, pos(view.state, 'b'));
+  assert.equal(view.state.selection.to, pos(view.state, 'b') + 4);
+  assert.equal(undoDepth(view.state), 1);
+  assert.ok(undo(view.state, tr => { view.state = view.state.apply(tr); }));
+  assert.equal(text(view.state, 'b'), 'Beta');
+  assert.equal(view.state.doc.child(1).attrs.omiBlockId, 'table');
+  assert.ok(redo(view.state, tr => { view.state = view.state.apply(tr); }));
+  assert.ok(view.state.doc.eq(next));
+});
+
+test('effect cleanup discards a superseded visual snapshot before dispatch', async () => {
+  const view = externalView();
+  const cancel = synchronizeExternalEditorDocument(view, doc(p('a', 'Old'), visual('figure')));
+  assert.ok(cancel);
+  cancel();
+  const latest = doc(p('a', 'Current'), visual('table'));
+  synchronizeExternalEditorDocument(view, latest);
+  await Promise.resolve();
+  assert.equal(view.dispatched, 1);
+  assert.ok(view.state.doc.eq(latest));
+});
+
+test('visual synchronization cannot replace a newer edit or touch a destroyed view', async () => {
+  for (const reason of ['edit', 'destroy', 'suspend']) {
+    const view = externalView();
+    const cancel = synchronizeExternalEditorDocument(view, doc(p('a', 'Old'), visual('figure')));
+    if (reason === 'edit') view.state = view.state.apply(view.state.tr.insertText('!', pos(view.state, 'a')));
+    if (reason === 'destroy') view.isDestroyed = true;
+    if (reason === 'suspend') cancel?.();
+    const current = view.state;
+    await Promise.resolve();
+    assert.equal(view.dispatched, 0, reason);
+    assert.equal(view.state, current, reason);
+  }
 });

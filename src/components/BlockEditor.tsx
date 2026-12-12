@@ -21,7 +21,7 @@ import { useSharedStudySurface, useSharedStudySurfaceState } from '../workspace/
 import { TablePaginationContext } from './TablePaginationContext';
 import { setContinuousPublicationPolicy } from '../editor/continuousPublicationPolicy';
 import { usePublicationReaderActive } from '../editor/publicationEditorActivity';
-import { reconcileDeferredEditorHistory } from '../editor/deferredEditorHistory';
+import { synchronizeExternalEditorDocument } from '../editor/deferredEditorHistory';
 import { collectChangedWorkspaceReferences } from '../editor/changedWorkspaceReferences';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
@@ -753,11 +753,10 @@ function BlockEditorComponent({
     if (!editor || collaboration || suspendExternalUpdates || !resumeSelectionRef.current) return;
     resumeSelectionRef.current = false;
     resumedContentRef.current = content;
-    const incomingDocument = parseStoredContent(content);
-    if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
+    const incomingDocument = editor.schema.nodeFromJSON(parseStoredContent(content));
+    if (editor.state.doc.eq(incomingDocument)) return;
     recentLocalContentRef.current.clear();
-    const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
-    if (transaction) editor.view.dispatch(transaction);
+    return synchronizeExternalEditorDocument(editor.view, incomingDocument);
   }, [content, editor, suspendExternalUpdates, collaboration]);
 
   useEffect(() => {
@@ -775,13 +774,12 @@ function BlockEditorComponent({
     }
     recentLocalContent.clear();
     const incomingDocument = parseStoredContent(content);
-    if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
-
+    // Continuous views compare ProseMirror documents during reconciliation.
+    // Avoid serializing the current manuscript and the parsed input again.
     if (reconcileLocalContinuousHistory) {
-      const transaction = reconcileDeferredEditorHistory(editor.state, editor.schema.nodeFromJSON(incomingDocument));
-      if (transaction) editor.view.dispatch(transaction);
-      return;
+      return synchronizeExternalEditorDocument(editor.view, editor.schema.nodeFromJSON(incomingDocument));
     }
+    if (documentsAreEqual(editor.getJSON(), incomingDocument)) return;
 
     const formattingActive = useFormattingStore.getState().target?.editor === editor
       && Boolean(document.activeElement?.closest('[data-editor-formatting-controls], .omi-rich-text-toolbar'));

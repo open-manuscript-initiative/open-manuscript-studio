@@ -1,6 +1,8 @@
 import { Fragment, type Node } from '@tiptap/pm/model';
 import { closeHistory } from '@tiptap/pm/history';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
+import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
 import { remapDeferredEditorSelection } from './deferredEditorSelection';
 
 interface Block { node: Node; position: number; key: string | null }
@@ -111,4 +113,35 @@ export function reconcileDeferredEditorHistory(state: EditorState, incoming: Nod
     .setMeta('addToHistory', false)
     // Same update suppression as Tiptap setContent({ emitUpdate: false }).
     .setMeta('preventUpdate', true);
+}
+
+function containsVisualBlock(node: Node): boolean {
+  // Visuals are block nodes. Skip all inline text, marks and note anchors.
+  return node.type.name === OMI_VISUAL_NODE
+    || (!node.isTextblock && node.content.content.some(containsVisualBlock));
+}
+
+/** Tiptap mounts React node views synchronously. An external update that
+ * can create one must run after the React commit that supplied the content.
+ * React calls the returned cleanup on replacement, suspension or unmount. */
+export function synchronizeExternalEditorDocument(
+  view: Pick<EditorView, 'state' | 'dispatch' | 'isDestroyed'>,
+  incoming: Node,
+): (() => void) | undefined {
+  const apply = () => {
+    const transaction = reconcileDeferredEditorHistory(view.state, incoming);
+    if (transaction) view.dispatch(transaction);
+  };
+  if (!containsVisualBlock(incoming)) {
+    apply();
+    return;
+  }
+  const original = view.state.doc;
+  let cancelled = false;
+  queueMicrotask(() => {
+    // A newer edit wins. Selection and decoration changes keep the same
+    // document, so build the transaction against the latest state.
+    if (!cancelled && !view.isDestroyed && view.state.doc === original) apply();
+  });
+  return () => { cancelled = true; };
 }
