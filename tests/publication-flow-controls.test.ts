@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPublicationPaginationEngine, publicationWorkerSections, type PublicationWorkerRequest, type PublicationWorkerResponse } from '../src/components/publicationPaginationEngine.ts';
+import { packPublicationBlocks, unpackPublicationBlocks } from '../src/components/publicationPaginationTransfer.ts';
 import { createPublicationPaginationWorkerClient, type PublicationWorkerPort } from '../src/components/publicationPaginationWorkerClient.ts';
 import { canvasPageGeometry } from '../src/components/publicationPageGeometry.ts';
 import { createFrameLayout, flowFrameStories, FRAME_LAYOUT_EXTENSION, linkFrames, unlinkFrames, updateFrameStoryText, validateFrameLayout, RECTANGLE_POINTS, type PublicationFrame } from '../src/model/publicationFrames.ts';
@@ -397,6 +398,7 @@ test('publication worker client reuses one worker and falls back on failure or c
       postMessage(message: PublicationWorkerRequest) {
         if (message.kind === 'configure') { configured += 1; return; }
         if (message.kind === 'clear') { engine.clear(); return; }
+        assert.equal(message.kind, 'paginate');
         if (hang) return;
         const response: PublicationWorkerResponse = fail ? { id: message.id, failed: true }
           : { id: message.id, result: engine(message.blocks, message.footnotes, message.budgetBytes) };
@@ -423,6 +425,100 @@ test('publication worker client reuses one worker and falls back on failure or c
   assert.equal(await pending, null);
   const unavailable = createPublicationPaginationWorkerClient(config, () => { throw new Error('Worker unavailable'); });
   assert.equal(await unavailable.paginate(blocks, notes), null);
+});
+
+test('packed pagination keeps fractional measurements, flow rules and note anchors across a real transfer', () => {
+  const blocks: PublicationFlowBlock[] = Array.from({ length: 300 }, (_, i) => ({
+    top: i * 72.125, height: 72.125, sectionId: i < 160 ? 's' : 'next', splittable: true, leadingHeight: 18.03125,
+    lines: Array.from({ length: 4 }, (_, j) => ({ top: 18.03125 * j, height: 18.03125, textOffset: 70001 * j })),
+  }));
+  blocks[0] = { top: 0, height: 72.125, lines: [], keepWithNext: true, splittable: false };
+  blocks[1] = { ...blocks[1]!, leadingHeight: 0, noteIds: ['a'], keepTogether: true, lines: undefined };
+  blocks[2]!.lines![3]!.noteIds = ['b', 'a', 'c'];
+  blocks[3]!.lines![0]!.noteIds = ['c'];
+  blocks[14]!.insertedPagesBefore = [{ id: 'recto', styleId: 'special' }, { id: 'blank' }];
+  blocks[15]!.insertedPagesAfter = [{ id: 'verso' }];
+  blocks[17]!.forcePageBreakBefore = true;
+  blocks[18]!.forcePageBreakBefore = false;
+  blocks[19]!.keepWithNext = true;
+  for (let i = 159; i <= 161; i++) {
+    blocks[i]!.keepSectionId = 'group';
+    blocks[i]!.keepSectionTogether = true;
+  }
+  const original = structuredClone(blocks);
+  const packet = packPublicationBlocks(blocks)!;
+  assert.ok(packet.properties.size < 30);
+  assert.equal(packet.lineNotes.size, 2);
+  const received = structuredClone(packet, { transfer: [packet.geometry.buffer] });
+  assert.equal(packet.geometry.byteLength, 0);
+  assert.deepEqual(blocks, original);
+  const decoded = unpackPublicationBlocks(received);
+  // Compare every known field, ignoring only absent vs explicitly undefined keys.
+  const defined = (entry: object) => Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined));
+  const normalize = (block: PublicationFlowBlock) => defined({ ...block, lines: block.lines?.map(defined) });
+  assert.deepEqual(decoded.map(normalize), blocks.map(normalize));
+  const style = clonePublicationStyleTemplate();
+  style.pageStyles = { version: 1, styles: [], sections: [], pages: [] };
+  const notes = { heights: new Map([['a', 60], ['b', 500], ['c', 35]]), lineHeight: 10, separatorHeight: 5 };
+  for (const styled of [true, false]) {
+    const config = { style: styled ? style : clonePublicationStyleTemplate(), sections: [],
+      scale: 1, pageGap: 20, topMargin: 20, usablePageHeight: 100, pageOverhead: 40 };
+    assert.deepEqual(createPublicationPaginationEngine(config)(decoded, notes, 0),
+      createPublicationPaginationEngine(config)(blocks, notes, 0));
+  }
+});
+
+test('pagination packets bound temporary geometry and metadata and reject corrupt dimensions', () => {
+  const line = { top: 0, height: 20, textOffset: 0 };
+  const block = { top: 0, height: 20, lines: [line] };
+  const blocks = Array<PublicationFlowBlock>(300).fill(block);
+  const packet = packPublicationBlocks(blocks)!;
+  assert.equal(packet.properties.size, 1);
+  assert.throws(() => unpackPublicationBlocks({ ...packet, blockCount: 299 }), /trailing/);
+  assert.throws(() => unpackPublicationBlocks({ ...packet, geometry: packet.geometry.subarray(0, -1) }), /line count/);
+  assert.throws(() => unpackPublicationBlocks({ ...packet, properties: new Map() }), /geometry/);
+  for (const invalid of [-2, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER]) {
+    packet.geometry[2] = invalid;
+    assert.throws(() => unpackPublicationBlocks(packet), /line count/);
+  }
+  // The repeated references keep these fixtures small even at the limits.
+  blocks[0] = { ...block, lines: Array(350_000).fill(line) };
+  assert.equal(packPublicationBlocks(blocks), undefined);
+  blocks[0] = { ...block, lines: Array(16_384).fill({ ...line, noteIds: ['n'] }) };
+  assert.equal(packPublicationBlocks(blocks), undefined);
+});
+
+test('worker transfers only fresh geometry and can still paginate locally after a failed response', async () => {
+  const config = { style: clonePublicationStyleTemplate(), sections: [], scale: 1, pageGap: 20,
+    topMargin: 20, usablePageHeight: 100, pageOverhead: 40 };
+  const blocks = Array.from({ length: 300 }, (_, i) => ({ top: i * 20, height: 20, splittable: true,
+    lines: [{ top: 0, height: 20, textOffset: 0, noteIds: i === 150 ? ['note'] : undefined }] }));
+  const notes = { heights: new Map([['note', 30]]), lineHeight: 5, separatorHeight: 5 };
+  const engine = createPublicationPaginationEngine(config);
+  const expected = engine(blocks, notes, 0);
+  const requests: PublicationWorkerRequest[] = [];
+  let transferred = false;
+  const port: PublicationWorkerPort = {
+    onmessage: null, onerror: null, onmessageerror: null, terminate() {},
+    postMessage(data, transfer) {
+      if (data.kind !== 'paginate-packed') return;
+      requests.push(structuredClone(data, { transfer }));
+      transferred = transfer?.length === 1 && data.packet.geometry.byteLength === 0;
+      queueMicrotask(() => port.onmessage?.({ data: { id: data.id, failed: true } } as MessageEvent<PublicationWorkerResponse>));
+    },
+  };
+  const client = createPublicationPaginationWorkerClient(config, () => port, 250);
+  const pending = client.paginate(blocks, notes, 0);
+  assert.equal(await client.paginate(blocks, notes), null);
+  assert.equal(await pending, null);
+  assert.equal(requests.length, 1);
+  assert.equal(transferred, true);
+  const request = requests[0]!;
+  assert.equal(request.kind, 'paginate-packed');
+  assert.equal(request.budgetBytes, 0);
+  assert.deepEqual(engine(unpackPublicationBlocks(request.packet), request.footnotes, 0), expected);
+  assert.equal(client.available, false);
+  assert.deepEqual(engine(blocks, notes, 0), expected);
 });
 
 test('fixed-page pagination stops when the unchanged suffix has identical carried state', () => {

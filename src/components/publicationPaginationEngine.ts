@@ -1,3 +1,4 @@
+import type { PublicationPaginationTransfer } from './publicationPaginationTransfer';
 import type { OmiSection } from '../types/omi';
 import type { PublicationStyle } from '../services/publicationStyleExport';
 import { createPublicationPageStyleResolver } from '../model/publicationPageStyles';
@@ -49,5 +50,6 @@ export function createPublicationPaginationEngine(configuration: PublicationPagi
 export type PublicationWorkerRequest =
   | { kind: 'configure'; configuration: PublicationPaginationConfiguration }
   | { kind: 'clear' }
+  | { kind: 'paginate-packed'; id: number; packet: PublicationPaginationTransfer; footnotes: PublicationFootnotes; budgetBytes?: number }
   | { kind: 'paginate'; id: number; blocks: readonly PublicationFlowBlock[]; footnotes: PublicationFootnotes; budgetBytes?: number };
 export type PublicationWorkerResponse = { id: number; result: PublicationPaginationResult } | { id: number; failed: true };

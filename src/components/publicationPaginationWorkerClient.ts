@@ -1,3 +1,4 @@
+import { packPublicationBlocks } from './publicationPaginationTransfer';
 import type { PublicationFlowBlock, PublicationFootnotes } from './publicationPageLayout';
 import type { PublicationPaginationConfiguration, PublicationPaginationResult, PublicationWorkerRequest, PublicationWorkerResponse } from './publicationPaginationEngine';
 
@@ -5,7 +6,7 @@ export interface PublicationWorkerPort {
   onmessage: ((event: MessageEvent<PublicationWorkerResponse>) => void) | null;
   onerror: ((event: Event) => void) | null;
   onmessageerror: ((event: MessageEvent) => void) | null;
-  postMessage(message: PublicationWorkerRequest): void;
+  postMessage(message: PublicationWorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
 }
 
@@ -68,8 +69,11 @@ export function createPublicationPaginationWorkerClient(
       return new Promise(resolve => {
         const id = ++nextId;
         pending = { id, resolve, timer: setTimeout(stop, timeoutMs) };
-        try { port.postMessage({ kind: 'paginate', id, blocks, footnotes, budgetBytes }); }
-        catch { stop(); }
+        try {
+          const packet = packPublicationBlocks(blocks);
+          if (packet) port.postMessage({ kind: 'paginate-packed', id, packet, footnotes, budgetBytes }, [packet.geometry.buffer]);
+          else port.postMessage({ kind: 'paginate', id, blocks, footnotes, budgetBytes });
+        } catch { stop(); }
       });
     },
     // Structural invalidation is not a worker failure. Restart lazily on the next pass.
