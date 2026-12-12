@@ -15,7 +15,7 @@ import winreg
 
 # Reuse the packaged EXE smoke test's process-scoped Win32 window helpers.
 _smoke = runpy.run_path(str(Path(__file__).with_name('windows-installer.py')))
-windows, post, WM_CLOSE = (_smoke[key] for key in ('windows', 'post', 'WM_CLOSE'))
+windows, post, WM_CLOSE, install = (_smoke[key] for key in ('windows', 'post', 'WM_CLOSE', 'install'))
 
 BASELINE = '0.3.0-beta.13'
 BASELINE_SHA256 = '3b36fa8fb356c62ee2a282102908d214319ba004f656728ae5764f53f3d0d3e7'
@@ -196,7 +196,8 @@ def remove_test_install(location, app, data, roaming):
         wait_until(removed, f'Test-only directory could not be removed: {path.name}')
 
 
-def run(previous, candidate):
+def run(previous, candidate, mode='silent'):
+    require(mode in ('silent', 'interactive'), 'Unknown upgrade mode')
     root = Path(os.environ['LOCALAPPDATA'])
     location = root / PRODUCT
     data = root / BUNDLE_ID
@@ -250,17 +251,20 @@ def run(previous, candidate):
             native_phase(app, 'old-restart', fixture, checkpoint)
             check_files()
             require(not handoff.exists(), 'Baseline launch unexpectedly wrote installer handoff')
-            subprocess.run([candidate, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
+            if mode == 'interactive':
+                install(candidate, upgrade=True)
+            else:
+                subprocess.run([candidate, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
             new_binary = installed_version(version, location, app)
             require(old_binary != new_binary, 'Upgrade did not replace the application binary')
-            require(not handoff.exists(), 'Silent version upgrade created an installer language handoff')
+            require(not handoff.exists(), 'Version upgrade created an installer language handoff')
             check_files()
             native_phase(app, 'upgrade', fixture, checkpoint, *docs)
             check_files()
             native_phase(app, 'new-restart', fixture, checkpoint, *docs)
             check_files()
             require(not handoff.exists(), 'Upgrade fabricated an installer language handoff')
-            print(f'PASS: official {BASELINE} -> {version}; native settings, recovered session, '
+            print(f'PASS: official {BASELINE} -> {version} ({mode}); native settings, recovered session, '
                   'local OMI files, language migration and restart', flush=True)
         finally:
             remove_test_install(location, app, data, roaming)
@@ -270,5 +274,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('previous', type=Path)
     parser.add_argument('candidate', type=Path)
+    parser.add_argument('--mode', choices=('silent', 'interactive'), default='silent')
     args = parser.parse_args()
-    run(args.previous.resolve(strict=True), args.candidate.resolve(strict=True))
+    run(args.previous.resolve(strict=True), args.candidate.resolve(strict=True), args.mode)
