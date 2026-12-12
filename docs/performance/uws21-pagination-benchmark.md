@@ -35,6 +35,44 @@ These samples cover numeric layout after measurement. The paginator still
 checks the input across the document. Browser measurement, message transfer,
 painting, PDF generation and editing that changes page geometry have separate costs.
 
+## LCC-09s — A taller footnote moves body text
+
+The opening article has twenty short paragraphs that each fit on a single
+sheet. Changing the first note from 90 to 135 layout units moves paragraph
+ten from sheet one to sheet two. The next article starts on a new sheet.
+The benchmark checks the move and compares the entire edited result with
+fresh pagination, including every note fragment. `noteReflow` reports the
+cost of this edit. `reusedTails` counts runs in which the final block
+retained its earlier placement object.
+
+The screen paginator measures the unchanged range from each end. It only
+considers existing checkpoints with a matching, index-aligned remainder.
+It expands lines up to one safe boundary at a time, keeping related blocks
+together. Reuse requires the same page, position, accumulated spacing, note
+identities and reservations, including fragments on future sheets. Styled
+layouts also compare section assignments, inserted pages and page geometry.
+Earlier placements, breaks and closed-page notes come from the new pass.
+The paginator updates later checkpoints with that prefix and recomputes
+section warnings against the revised document.
+
+If a later edit changes the remaining inputs, if a checkpoint cuts through a
+group, or if the carried state differs, pagination continues. A change to
+block count or a persistent shift in measured block tops can still require
+processing to the end. The existing limit of three checkpoints and the
+per-canvas memory budget still apply.
+
+Seven-run medians on Linux x64 and Node 24.24.0, using the same extended
+benchmark with the paginator from `9551fba` and the revised paginator.
+
+| Blocks | Pages with notes | Previous edit (ms) | LCC-09s edit (ms) | Last placement reused before / after |
+| ---: | ---: | ---: | ---: | ---: |
+| 300 | 28 | 1.27 | 0.50 | 0/7 → 7/7 |
+| 2,000 | 184 | 3.78 | 2.22 | 0/7 → 7/7 |
+| 10,000 | 917 | 18.81 | 9.78 | 0/7 → 7/7 |
+
+These are synthetic numeric results for an edit that settles within the
+document. They exclude browser measurement, painting and PDF generation.
+
 ## Browser evidence
 
 Run `npx playwright test e2e/publication-workspace-performance.spec.ts --project=desktop-chromium --workers=1`. The existing 300-block real editor regression attaches `workspace-browser-performance.json` to the Playwright report. Samples at initial ready, fixed-scale quiet baseline, scroll completion and final state include mounted editor/guide counts, DOM size, optional Chromium heap estimates and cumulative long-task count/total/maximum. Unsupported APIs report null. Elapsed time includes Playwright automation and polling; heap samples are not peak memory, and long tasks do not measure keypress-to-paint latency. Existing correctness and no-repagination assertions remain mandatory. Compare the same browser, viewport, build and host; no hardware-dependent threshold.

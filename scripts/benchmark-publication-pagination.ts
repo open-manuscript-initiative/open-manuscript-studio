@@ -42,7 +42,21 @@ for (const size of sizes) for (const withNotes of [false, true]) {
     assert.notDeepEqual(expectedRevised.flowBreaks, expectedChanged.flowBreaks);
     return { revised, expectedRevised };
   })() : undefined;
-  const cold = [], warm = [], incremental = [], changedCold = [], continuationEdit = [];
+  // The opening article has twenty short, unsplit paragraphs. A longer note
+  // moves a paragraph onto sheet two. The next article starts on a new sheet.
+  const reflow = notes ? (() => {
+    const article = blocks.map((block, i) => i < 20
+      ? { ...block, keepTogether: true, noteIds: i === 0 ? ['note-0'] : [] }
+      : i === 20 ? { ...block, forcePageBreakBefore: true } : block);
+    const revised = structuredClone(article);
+    const taller = { ...notes, heights: new Map(notes.heights).set('note-0', 135) };
+    const initial = paginatePublicationBlocks(article, body, overhead, notes);
+    const expectedTaller = paginatePublicationBlocks(revised, body, overhead, taller);
+    assert.notEqual(initial.placements[9]!.pageIndex, expectedTaller.placements[9]!.pageIndex);
+    return { article, revised, taller, expectedTaller };
+  })() : undefined;
+  const cold = [], warm = [], incremental = [], changedCold = [], continuationEdit = [], noteReflow = [];
+  let reusedTails = 0;
   let cacheHits = 0, reusedPlacements = 0;
   for (let i = 0; i < repeats; i++) {
     const paginator = createIncrementalPublicationPaginator();
@@ -60,6 +74,14 @@ for (const size of sizes) for (const withNotes of [false, true]) {
       if (result.placements === edit.result.placements) reusedPlacements++;
       continuationEdit.push(sample);
     }
+    if (reflow) {
+      paginator.clear();
+      const initial = paginator.paginate(reflow.article, body, overhead, notes);
+      const { result, ...sample } = measure(() => paginator.paginate(reflow.revised, body, overhead, reflow.taller));
+      assert.deepEqual(result, reflow.expectedTaller);
+      if (result.placements.at(-1) === initial.placements.at(-1)) reusedTails++;
+      noteReflow.push(sample);
+    }
     if (hit.result === first.result) cacheHits++;
     for (const [target, sample] of [[cold, first], [warm, hit], [incremental, edit], [changedCold, full]] as const) {
       target.push({ ms: sample.ms, heapDeltaBytes: sample.heapDeltaBytes, rssDeltaBytes: sample.rssDeltaBytes });
@@ -68,6 +90,7 @@ for (const size of sizes) for (const withNotes of [false, true]) {
   }
   results.push({ blocks: size, withNotes, pages: expected.pageCount, cacheHits, cold: summarize(cold), warm: summarize(warm),
     incremental: summarize(incremental), changedCold: summarize(changedCold),
-    ...(continuation ? { continuationEdit: summarize(continuationEdit), reusedPlacements } : {}) });
+    ...(continuation ? { continuationEdit: summarize(continuationEdit), reusedPlacements,
+      noteReflow: summarize(noteReflow), noteReflowPages: reflow!.expectedTaller.pageCount, reusedTails } : {}) });
 }
 console.log(JSON.stringify({ scope: 'Synthetic numeric pagination only; excludes DOM, worker messaging, paint and peak memory', node: process.version, platform: process.platform, arch: process.arch, repeats, results }, null, 2));
