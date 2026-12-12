@@ -685,3 +685,63 @@ The accounting covers verification inputs. It does not bound the browser's
 total memory, renderer processes, transport storage, archive construction,
 downloads or other tabs. Tests use synthetic PDFs and real browser hashing.
 Physical-device memory and timing still require separate measurement.
+
+## LCC-09p — Incremental publication metadata admission
+
+The asynchronous export path now checks the shared byte budget while it visits
+the committed state, working manuscript and publication profile. It reads a
+shallow view of the working manuscript synchronously, with the same portable
+scalar conversions as revision snapshots. Image preview exclusion applies only
+to asset-backed block visuals, including nested blocks. The editor keeps its
+original objects. No reference to that view enters a queue or cache.
+
+The writer sorts each object's keys in code-unit order and preserves array order.
+It splits large strings and keys before JSON escaping, keeping surrogate pairs
+together. Each escape operation takes at most 8,192 UTF-16 code units. Once a
+fragment reaches 8,192 units or the source ends, its exact UTF-8 length is
+charged before retaining it. One escaped token can exceed the flush threshold.
+A denied fragment stops the traversal and releases the build's partial
+reservation before encoding, reading the file or submitting a native hash.
+When another build occupies capacity, contention can be detected before the
+full size of the new export is known.
+
+After all three sources fit, the writer encodes fragments directly into
+exact-length arrays. When every working fragment equals the corresponding
+committed fragment and the counts match, one JavaScript byte array serves both
+independent WebCrypto submissions. The budget still charges both full lengths.
+Neither revision identity nor equal lengths alone allow reuse. A change in the
+last fragment still requires a checkpoint. The synchronous builder remains the
+compatibility reference.
+
+### Reproducing the metadata measurement
+
+Run the following commands in separate Node 24 processes from the repository
+root after dependency installation. For a comparison with the parent revision,
+use the same script in both worktrees.
+
+```sh
+node --expose-gc --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/benchmark-publication-metadata.ts normal
+node --expose-gc --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/benchmark-publication-metadata.ts busy
+```
+
+The fixture contains 12,000 synthetic multilingual paragraphs and a fixed
+revision ID. The busy case holds a numeric reservation with 64 KiB left and
+one slot free. Each process warms up once, then reports five observations.
+Timing stops when the asynchronous call returns its promise. File completion,
+native digest completion, rendering, checkpoint creation and download fall
+outside the measurement.
+
+| Median on one Linux environment, Node 24.24.0 | Parent 4c51216 | LCC-09p |
+| --- | ---: | ---: |
+| Normal preparation | 172.35 ms | 107.18 ms |
+| Normal ArrayBuffer delta | 16,639,519 bytes | 8,320,427 bytes |
+| Refusal under contention | 117.81 ms | 0.75 ms |
+
+Both normal runs produced build digest
+`a1977ec9845073cd7bd0f609c18495aae618dacf069b49594b8c3ff2aad34d82`.
+These samples describe one synthetic workload. Garbage collection and machine
+load affect the measurements. The ArrayBuffer delta measures the change
+between two samples. Peak RSS, browser responsiveness on physical devices and
+end-to-end PDF speed need separate measurements. Accepted text fragments,
+sorted key lists, final buffers and WebCrypto snapshots can coexist. Traversal
+still runs on the calling thread.

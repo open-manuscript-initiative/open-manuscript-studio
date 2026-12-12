@@ -4,7 +4,6 @@ import {
 } from '../model/revisionIntegrity';
 import {
   calculateManuscriptStateDigestValue,
-  canonicalizeManuscriptState,
   createManuscriptStateDigest,
   isSupportedManuscriptStateDigestDeclaration,
   OMI_STATE_DIGEST_ALGORITHM,
@@ -22,10 +21,10 @@ import {
 import type { OmiPublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
 import { sha256Hex } from '../model/assets';
+import { capturePublicationMetadataBytes } from './publicationMetadataBytes';
 import {
   publicationProvenanceBudget,
   utf8ByteLength,
-  type PublicationProvenanceReservation,
 } from './publicationProvenanceBudget';
 
 export interface PublicationBuildGeneratorInput {
@@ -138,9 +137,9 @@ export async function createPublicationBuildManifestAsync(
     reservation.reserve(artifactByteLength + (rendererByteLength ?? 0));
     // Capture every canonical source and scalar before submitting any job. Neither
     // hashing nor completion may reread caller-owned manuscript/profile objects.
-    const committedBytes = reservedCanonicalBytes(canonicalizeManuscriptState(head.snapshot.state), reservation);
-    const workingBytes = reservedCanonicalBytes(canonicalizeManuscriptState(extractManuscriptState(input.manuscript)), reservation);
-    const profileBytes = reservedCanonicalBytes(canonicalJson(input.profile), reservation);
+    const { committedBytes, workingBytes, profileBytes } = capturePublicationMetadataBytes(
+      head.snapshot.state, input.manuscript, input.profile, reservation,
+    );
     let rendererBytes = rendererValue !== undefined ? digestBytes(rendererValue) : undefined;
     let artifactBytes: Uint8Array;
     if (isBlobArtifact(artifactValue)) {
@@ -400,11 +399,6 @@ async function hashCapturedBytes(value: Uint8Array, byteLength: number): Promise
 
 function inputByteLength(value: string | Uint8Array): number {
   return typeof value === 'string' ? utf8ByteLength(value) : value.byteLength;
-}
-
-function reservedCanonicalBytes(value: string, reservation: PublicationProvenanceReservation): Uint8Array {
-  reservation.reserve(utf8ByteLength(value));
-  return new TextEncoder().encode(value);
 }
 
 function requireValue(value: string, field: string): string {

@@ -97,7 +97,7 @@ jobs:
         run: node --test --experimental-test-module-mocks --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-delivery-currentness.test.ts
 
       - name: Test publication verification admission and native resource lifetime
-        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-provenance-budget.test.ts tests/publication-provenance-admission.test.ts tests/publication-blob-admission.test.ts
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-provenance-budget.test.ts tests/publication-provenance-admission.test.ts tests/publication-blob-admission.test.ts tests/publication-metadata-bytes.test.ts
 
       - name: Test asynchronous publication provenance and snapshot identity
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/publication-build-async.test.ts
