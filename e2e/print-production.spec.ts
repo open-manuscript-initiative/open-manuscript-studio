@@ -970,6 +970,42 @@ for (const runtime of ['web', 'android'] as const) {
   });
 }
 
+test('the preview paints above the editor when fullscreen is granted or denied', async ({page}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name:/^New OMI study/}).click();
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Fullscreen paint specimen');
+  });
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  const dialog = page.getByRole('dialog', {name:'Print preview'});
+  for (const denied of [false, true]) {
+    if (denied) await page.evaluate(() => {
+      document.documentElement.requestFullscreen = async () => { throw new TypeError('Denied'); };
+    });
+    await switcher.getByRole('button', {name:/^Workspace:/}).click();
+    await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
+    await expect(dialog.getByRole('button', {name:'Prepare all pages for printing'})).toBeEnabled();
+    if (await page.evaluate(() => document.fullscreenEnabled))
+      expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(!denied);
+    // A modal behind the fullscreen root still passes visibility and hit tests.
+    // Sample its painted header, independent of fonts, translations or theme.
+    await dialog.locator('header').evaluate(el => { el.style.background = 'rgb(25, 115, 215)'; });
+    const pixel = await page.screenshot({clip:{x:4, y:4, width:1, height:1}, scale:'css'});
+    expect(await page.evaluate(async bytes => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    }, [...pixel])).toEqual([25, 115, 215, 255]);
+    await dialog.getByRole('button', {name:'Close preview'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  }
+});
+
 test('closing the workspace print preview cancels a pending render and keeps the selected workspace', async ({page}) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
