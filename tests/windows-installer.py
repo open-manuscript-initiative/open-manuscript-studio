@@ -1,0 +1,183 @@
+"""Exercise the actual Tauri wizard and its handoff on a clean Windows CI VM."""
+import ctypes as win
+from ctypes import wintypes as wt
+import json
+import os
+from pathlib import Path
+import tempfile
+import subprocess
+import sys
+import time
+
+user = win.WinDLL('user32', use_last_error=True)
+callback = win.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+
+def api(name, result, *arguments):
+    fn = getattr(user, name)
+    fn.restype = result
+    fn.argtypes = arguments
+    return fn
+
+
+enumerate_windows = api('EnumWindows', wt.BOOL, callback, wt.LPARAM)
+enumerate_children = api('EnumChildWindows', wt.BOOL, wt.HWND, callback, wt.LPARAM)
+owner = api('GetWindowThreadProcessId', wt.DWORD, wt.HWND, win.POINTER(wt.DWORD))
+visible = api('IsWindowVisible', wt.BOOL, wt.HWND)
+enabled = api('IsWindowEnabled', wt.BOOL, wt.HWND)
+control_id = api('GetDlgCtrlID', win.c_int, wt.HWND)
+get_class = api('GetClassNameW', win.c_int, wt.HWND, wt.LPWSTR, win.c_int)
+parent = api('GetParent', wt.HWND, wt.HWND)
+item = api('GetDlgItem', wt.HWND, wt.HWND, win.c_int)
+send = api('SendMessageW', wt.LPARAM, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+post = api('PostMessageW', wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+WM_COMMAND, WM_SETTEXT, WM_CLOSE = 0x111, 0x0C, 0x10
+LB_SETSEL, LB_GETCOUNT, LBN_SELCHANGE = 0x185, 0x18B, 1
+CB_GETCOUNT, CB_GETCURSEL = 0x146, 0x147
+BM_GETCHECK, BM_SETCHECK = 0xF0, 0xF1
+
+
+def windows(pid, dialog=None):
+    """Only address visible controls owned by the process we just launched."""
+    result = {}
+
+    @callback
+    def visit(handle, _):
+        process = wt.DWORD()
+        owner(handle, win.byref(process))
+        if process.value == pid and visible(handle):
+            name = win.create_unicode_buffer(128)
+            get_class(handle, name, len(name))
+            result.setdefault(name.value.lower(), []).append(handle)
+        return True
+
+    if dialog:
+        enumerate_children(dialog, visit, 0)
+    else:
+        enumerate_windows(visit, 0)
+    return result
+
+
+def choose(controls):
+    box, = controls['listbox']
+    search, = controls['edit']
+    default, = controls['combobox']
+
+    def select(index, checked):
+        send(box, LB_SETSEL, checked, index)
+        send(parent(box), WM_COMMAND, control_id(box) | (LBN_SELCHANGE << 16), box)
+
+    select(-1, False)
+    for query in ('magyar', '(de)'):
+        text = win.create_unicode_buffer(query)
+        send(search, WM_SETTEXT, 0, win.addressof(text))
+        if send(box, LB_GETCOUNT, 0, 0) != 1:
+            raise RuntimeError(f'Unexpected results for {query}')
+        select(0, True)
+    # Hungarian was selected first. German now sorts before it.
+    if send(default, CB_GETCOUNT, 0, 0) != 2 or send(default, CB_GETCURSEL, 0, 0) != 1:
+        raise RuntimeError('Filtering lost the hidden selection or changed the default')
+
+
+def install(setup):
+    wizard = subprocess.Popen([setup, '/NS'])
+    selected = False
+    deadline = time.monotonic() + 120
+    try:
+        while wizard.poll() is None:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f'Windows installer stalled, languages selected={selected}')
+            time.sleep(0.35)
+            for dialog in windows(wizard.pid).get('#32770', []):
+                forward = item(dialog, 1)  # NSIS Next, Install or Finish
+                if not forward or not visible(forward) or not enabled(forward):
+                    continue
+                controls = windows(wizard.pid, dialog)
+                if 'listbox' in controls and 'combobox' in controls and not selected:
+                    choose(controls)
+                    selected = True
+                    print('Selected Hungarian and German through the installer search', flush=True)
+                elif selected:
+                    # Launch the installed executable separately below.
+                    for button in controls.get('button', []):
+                        if send(button, BM_GETCHECK, 0, 0) == 1:
+                            send(button, BM_SETCHECK, 0, 0)
+                post(dialog, WM_COMMAND, 1, forward)
+                break
+        if wizard.returncode or not selected:
+            raise RuntimeError(f'Windows setup exit={wizard.returncode}, languages selected={selected}')
+    finally:
+        if wizard.poll() is None:
+            wizard.kill()
+            wizard.wait()
+
+
+def native_window(app):
+    """Start the installed binary as shipped, with no debugging flags."""
+    studio = subprocess.Popen([app], cwd=app.parent)
+    try:
+        deadline = time.monotonic() + 30
+        while not (handles := windows(studio.pid).get('tauri window')):
+            if studio.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError('Installed Studio did not open its main window')
+            time.sleep(0.25)
+        print('Installed Studio opened its native window')
+        # Some hosted desktops do not expose WebView2 to UI Automation.
+        # When available, verify the actual heading in addition to the handoff test.
+        try:
+            subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
+                            'tests/windows-login-heading.ps1', str(handles[0])], timeout=30, check=True)
+        except subprocess.TimeoutExpired:
+            print('::warning::Windows UI Automation did not respond for the installed window.')
+    finally:
+        for handle in windows(studio.pid).get('tauri window', []):
+            post(handle, WM_CLOSE, 0, 0)
+        try:
+            studio.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            print('::warning::The hosted desktop did not close the test window. Stopping the test process.')
+            studio.kill()
+            studio.wait()
+
+
+def check_handoff(data, profile, expected):
+    subprocess.run(['node', 'tests/windows-installed-ui.mjs', data, profile, expected],
+                   timeout=90, check=True)
+
+
+def run(setup):
+    root = Path(os.environ['LOCALAPPDATA'])
+    data = root / 'org.openmanuscript.studio'
+    location = root / 'Open Manuscript Studio'
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or data.exists() or location.exists():
+        raise RuntimeError('This install test requires a fresh GitHub-hosted Windows runner.')
+    handoff = data / 'installer-ui-languages.txt'
+    app = location / 'open-manuscript-studio.exe'
+    uninstall = location / 'uninstall.exe'
+    try:
+        install(setup)
+        initial = handoff.read_bytes()
+        if json.loads(initial) != {'active': 'hu', 'locales': ['de', 'hu']}:
+            raise RuntimeError('Windows setup saved the wrong default or language set')
+        native_window(app)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+            check_handoff(data, profile, 'hu')  # Also switch to German in the production frontend.
+            subprocess.run([setup, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
+            if handoff.read_bytes() != initial:
+                raise RuntimeError('Unattended update replaced installer preferences')
+            check_handoff(data, profile, 'de')
+    finally:
+        if uninstall.is_file():
+            subprocess.run([uninstall, '/S'], timeout=60, check=True)
+            for _ in range(100):
+                if not app.exists():
+                    break
+                time.sleep(0.2)
+            if app.exists():
+                raise RuntimeError('Studio was not removed')
+    print('Verified EXE install, language handoff, silent update, restart and removal.')
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve(strict=True))

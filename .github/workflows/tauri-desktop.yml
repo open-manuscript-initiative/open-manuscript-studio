@@ -42,6 +42,12 @@ on:
       - 'src/i18n/platformLocales.ts'
       - 'src/i18n/uiSetupCopy.ts'
       - 'tests/installer-language-page.nsi'
+      - 'tests/windows-installer.py'
+      - 'tests/windows-installed-ui.mjs'
+      - 'tests/windows-login-heading.ps1'
+      - 'src/i18n/nativeUiPacks.ts'
+      - 'src/components/UiLanguageSetup.*'
+      - 'e2e/ui-language-installation.spec.ts'
       - 'tests/native-orcid-handoff.test.ts'
       - 'src-tauri/icons/icon.svg'
       - 'src-tauri/Cargo.toml'
@@ -330,12 +336,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $msi = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\src-tauri\target" -Recurse -Filter '*.msi' |
             Select-Object -First 1
-          $nsis = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\src-tauri\target" -Recurse -Filter '*.exe' |
-            Where-Object { $_.FullName -match '\\bundle\\nsis\\' } |
-            Select-Object -First 1
-
           if (-not $msi) { throw 'No MSI installer was produced.' }
-          if (-not $nsis) { throw 'No NSIS installer was produced.' }
 
           $quotedMsi = '"' + $msi.FullName + '"'
           $install = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $quotedMsi, '/qn', '/norestart') -Wait -PassThru
@@ -348,8 +349,14 @@ jobs:
             throw "MSI uninstall failed with exit code $($uninstall.ExitCode)."
           }
 
-          if ($nsis.Length -le 0) { throw 'NSIS installer is empty.' }
-          Write-Host "Verified MSI install/uninstall and NSIS artifact: $($nsis.Name)"
+      - name: Verify Windows EXE, language handoff, silent update and removal
+        if: matrix.artifact == 'windows-x86_64'
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
+          if ($nsis.Count -ne 1) { throw 'Expected a single Windows setup EXE.' }
+          python -u tests/windows-installer.py $nsis[0].FullName
 
       - name: Upload desktop installers
         id: installers

@@ -382,8 +382,10 @@ test('the common OJS template and a journal copy render the linked issue across 
   Object.assign(localIdentity.issue, { volume: 'stale', number: 'stale', year: '1997' });
   const style = standard.profile.publicationStyle!;
   const header = withPrintRunningHeader('<head></head>', manuscript, style, localIdentity);
-  assert.match(header, /Folyóirat 26\/4 \(2026\)/);
-  assert.doesNotMatch(header, /stale|1997/);
+  // Section UUIDs in CSS selectors can contain "1997". Check the running text instead.
+  const runningText = (header.match(/\b(?:content|string-set):[^;}]+/g) ?? []).join('\n');
+  assert.match(runningText, /Folyóirat 26\/4 \(2026\)/);
+  assert.doesNotMatch(runningText, /stale|1997/);
   assert.equal(localIdentity.issue.year, '1997');
 
   const template = await capturePublicationTemplate(manuscript, style, 'House layout', 'Folyóirat');
