@@ -45,6 +45,15 @@ on:
       - 'tests/windows-installer.py'
       - 'tests/windows-installed-ui.mjs'
       - 'tests/windows-login-heading.ps1'
+      - 'tests/windows-upgrade.py'
+      - 'tests/windows-upgrade-ui.mjs'
+      - 'src/i18n/storage.ts'
+      - 'src/main.tsx'
+      - 'src/languages/languagePreferences.ts'
+      - 'src/services/deviceStorageMode.ts'
+      - 'src/app/lastSessionPersistence.ts'
+      - 'src/app/documentCloseState.ts'
+      - 'src/services/omiPortableFormat.ts'
       - 'src/i18n/nativeUiPacks.ts'
       - 'src/components/UiLanguageSetup.*'
       - 'e2e/ui-language-installation.spec.ts'
@@ -328,6 +337,27 @@ jobs:
             "$appimage" --appimage-extract >/dev/null
           )
           test -x "$extract_dir/squashfs-root/AppRun"
+
+      - name: Verify upgrade from the pinned public Windows EXE
+        if: matrix.artifact == 'windows-x86_64'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
+          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
+          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
+          curl.exe --fail --location --retry 3 --retry-max-time 180 --connect-timeout 20 --max-time 150 `
+            --output $previous 'https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v0.3.0-beta.13/Open-Manuscript-Studio-Windows-x64-Setup.exe'
+          if ($LASTEXITCODE) { throw 'Could not download the pinned public installer.' }
+          if ((Get-FileHash -Algorithm SHA256 $previous).Hash.ToLowerInvariant() -ne '3b36fa8fb356c62ee2a282102908d214319ba004f656728ae5764f53f3d0d3e7') {
+            throw 'Pinned public installer digest mismatch.'
+          }
+          git fetch --no-tags --depth=1 origin refs/tags/v0.3.0-beta.13
+          if ($LASTEXITCODE) { throw 'Could not fetch the historical fixture commit.' }
+          if ((git rev-parse FETCH_HEAD) -ne 'df3366ea6c1f916b4b74f16ee33ca00494345a8f') { throw 'Pinned release tag changed.' }
+          python -u tests/windows-upgrade.py $previous $nsis[0].FullName
+          if ($LASTEXITCODE) { throw 'Windows version-upgrade regression failed.' }
 
       - name: Verify Windows MSI install round trip
         if: matrix.artifact == 'windows-x86_64'

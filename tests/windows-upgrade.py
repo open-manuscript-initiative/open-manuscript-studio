@@ -1,0 +1,233 @@
+"""Upgrade the pinned public EXE to the candidate on a disposable Windows VM."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import winreg
+
+# Reuse the packaged EXE smoke test's process-scoped Win32 window helpers.
+_smoke = runpy.run_path(str(Path(__file__).with_name('windows-installer.py')))
+windows, post, WM_CLOSE = (_smoke[key] for key in ('windows', 'post', 'WM_CLOSE'))
+
+BASELINE = '0.3.0-beta.13'
+BASELINE_SHA256 = '3b36fa8fb356c62ee2a282102908d214319ba004f656728ae5764f53f3d0d3e7'
+BASELINE_FIXTURE_BLOB = '7480c3ecb0cd34cb06004631c6f8ba6112e37d69'
+BASELINE_COMMIT = 'df3366ea6c1f916b4b74f16ee33ca00494345a8f'
+PRODUCT = 'Open Manuscript Studio'
+BUNDLE_ID = 'org.openmanuscript.studio'
+UNINSTALL_KEY = r'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+FIXTURE = 'tests/fixtures/reference-manuscript-all-features.omi.json'
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def installations():
+    """Studio registrations, deduplicated across the 32/64-bit registry views."""
+    found = set()
+    for hive, label in ((winreg.HKEY_CURRENT_USER, 'user'), (winreg.HKEY_LOCAL_MACHINE, 'machine')):
+        for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            access = winreg.KEY_READ | view
+            try:
+                parent = winreg.OpenKey(hive, UNINSTALL_KEY, 0, access)
+            except FileNotFoundError:
+                continue
+            with parent:
+                for index in range(winreg.QueryInfoKey(parent)[0]):
+                    with winreg.OpenKey(parent, winreg.EnumKey(parent, index), 0, access) as entry:
+                        try:
+                            if winreg.QueryValueEx(entry, 'DisplayName')[0] != PRODUCT:
+                                continue
+                        except FileNotFoundError:
+                            continue
+                        # A matching but incomplete registration still blocks a fresh test.
+                        version = winreg.QueryValueEx(entry, 'DisplayVersion')[0]
+                        location = winreg.QueryValueEx(entry, 'InstallLocation')[0].strip('"')
+                        found.add((label, version, os.path.normcase(os.path.normpath(location))))
+    return found
+
+
+def installed_version(expected, location, app):
+    require(app.is_file() and app.stat().st_size > 0, 'Installed Studio executable is missing')
+    require(installations() == {('user', expected, os.path.normcase(os.path.normpath(location)))},
+            f'Expected one NSIS registration at {expected}, found {installations()}')
+    return digest(app)
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        return listener.getsockname()[1]
+
+
+def port_closed(port):
+    with socket.socket() as client:
+        client.settimeout(0.2)
+        return client.connect_ex(('127.0.0.1', port)) != 0
+
+
+def wait_until(predicate, message, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(message)
+        time.sleep(0.25)
+
+
+def native_phase(app, phase, fixture, checkpoint, *documents):
+    """Use the real default WebView2 profile; never substitute Edge/localStorage."""
+    require(port_closed(9), 'Expected the test-only loopback proxy port to be closed')
+    port = free_port()
+    env = os.environ.copy()
+    # Debugging is process-local, loopback-only, and never enabled in the bundle.
+    # External web requests go to a closed local proxy; the app's local IPC stays local.
+    env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = (
+        f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
+        '--proxy-server=http://127.0.0.1:9 '
+        '--proxy-bypass-list=tauri.localhost;ipc.localhost;asset.localhost;localhost;127.0.0.1'
+    )
+    env.pop('WEBVIEW2_USER_DATA_FOLDER', None)
+    env['HTTP_PROXY'] = env['HTTPS_PROXY'] = env['ALL_PROXY'] = 'http://127.0.0.1:9'
+    env['NO_PROXY'] = '127.0.0.1,localhost,tauri.localhost,ipc.localhost,asset.localhost'
+    started = time.time_ns() // 1_000_000
+    studio = subprocess.Popen([app], cwd=app.parent, env=env)
+    try:
+        subprocess.run([
+            'node', '--experimental-strip-types', '--import', './tests/register-ts-extension-loader.mjs',
+            'tests/windows-upgrade-ui.mjs', str(port), phase, str(started), fixture, checkpoint, *documents,
+        ], env=env, timeout=100, check=True)
+        require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
+    finally:
+        for handle in windows(studio.pid).get('tauri window', []):
+            post(handle, WM_CLOSE, 0, 0)
+        try:
+            studio.wait(timeout=15)
+        except subprocess.TimeoutExpired as error:
+            subprocess.run(['taskkill', '/PID', str(studio.pid), '/T', '/F'],
+                           timeout=15, check=False)
+            studio.wait(timeout=10)
+            raise RuntimeError('Studio did not shut down cleanly; storage flush is unverified') from error
+        wait_until(lambda: port_closed(port), 'WebView2 debug listener survived shutdown')
+    require(studio.returncode == 0, f'Studio exited with {studio.returncode} in {phase}')
+
+
+def historical_fixture(destination):
+    # Read the exact fixture from the old release commit, not a mutable main file.
+    raw = subprocess.check_output(['git', 'show', f'{BASELINE_COMMIT}:{FIXTURE}'])
+    blob = hashlib.sha1(f'blob {len(raw)}\0'.encode('ascii') + raw).hexdigest()
+    require(blob == BASELINE_FIXTURE_BLOB, 'Historical OMI fixture does not match the pinned blob')
+    destination.write_bytes(raw)
+
+
+def remove_test_install(location, app, data, roaming):
+    uninstall = location / 'uninstall.exe'
+    if uninstall.is_file():
+        subprocess.run([uninstall, '/S', '/DELETEAPPDATA'], timeout=60, check=True)
+        wait_until(lambda: not app.exists() and not uninstall.exists() and not installations(),
+                   'Test uninstall failed')
+    else:
+        require(not app.exists() and not installations(), 'Missing uninstaller for a partial installation')
+    # These exact directories were absent before the test, on a GitHub-hosted VM.
+    # Wait for the NSIS self-deleting uninstaller and WebView2 filesystem handles.
+    for path in (location, data, roaming):
+        def removed():
+            try:
+                shutil.rmtree(path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False
+            return not path.exists()
+        wait_until(removed, f'Test-only directory could not be removed: {path.name}')
+
+
+def run(previous, candidate):
+    root = Path(os.environ['LOCALAPPDATA'])
+    location = root / PRODUCT
+    data = root / BUNDLE_ID
+    roaming = Path(os.environ['APPDATA']) / BUNDLE_ID
+    app = location / 'open-manuscript-studio.exe'
+    handoff = data / 'installer-ui-languages.txt'
+    require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted',
+            'Upgrade regression requires a disposable GitHub-hosted Windows runner')
+    require(not any(path.exists() for path in (location, data, roaming)) and not installations(),
+            'Refusing to overwrite an existing Studio install or user profile')
+    require(digest(previous) == BASELINE_SHA256, 'Public installer SHA-256 mismatch')
+    require(digest(candidate) != BASELINE_SHA256, 'Candidate is the same EXE as the baseline')
+    config = json.loads(Path('src-tauri/tauri.conf.json').read_text(encoding='utf8'))
+    version = config['version']
+    require(config['identifier'] == BUNDLE_ID and config['productName'] == PRODUCT,
+            'Installer identity changed; review this migration test explicitly')
+    require(version != BASELINE, 'Candidate version must differ from the official baseline')
+    require(tuple(map(int, version.split('-')[0].split('.'))) > (0, 3, 0),
+            'Expected an upgrade to a newer Studio version')
+    # Windows can redirect the Documents known folder; use the actual OS location.
+    documents_root = Path(subprocess.check_output([
+        'powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; '
+        '[Environment]::GetFolderPath("MyDocuments")',
+    ], encoding='utf8').strip())
+    require(documents_root.is_absolute(), 'Windows Documents folder is unavailable')
+    documents_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='omi-upgrade-') as scratch, \
+            tempfile.TemporaryDirectory(prefix='omi-upgrade-', dir=documents_root) as user_docs:
+        scratch = Path(scratch)
+        fixture = scratch / 'baseline.omi.json'
+        checkpoint = scratch / 'session.json'
+        historical_fixture(fixture)
+        try:
+            subprocess.run([previous, '/S', '/NS'], timeout=120, check=True)
+            old_binary = installed_version(BASELINE, location, app)
+            require(not handoff.exists(), 'Baseline unexpectedly has an installer language handoff')
+            private_docs = data / 'upgrade-test-documents'
+            private_docs.mkdir(parents=True, exist_ok=False)
+            docs = [Path(user_docs) / 'Kézirat.omi.json', private_docs / 'Arbeitskopie.omi.json']
+            for document in docs:
+                shutil.copyfile(fixture, document)
+            before = {document: digest(document) for document in docs}
+
+            def check_files():
+                for document, expected in before.items():
+                    require(document.is_file(), f'Local document disappeared: {document.name}')
+                    require(digest(document) == expected, f'Local document bytes changed: {document.name}')
+
+            native_phase(app, 'seed', fixture, checkpoint)
+            native_phase(app, 'old-restart', fixture, checkpoint)
+            check_files()
+            require(not handoff.exists(), 'Baseline launch unexpectedly wrote installer handoff')
+            subprocess.run([candidate, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
+            new_binary = installed_version(version, location, app)
+            require(old_binary != new_binary, 'Upgrade did not replace the application binary')
+            require(not handoff.exists(), 'Silent version upgrade created an installer language handoff')
+            check_files()
+            native_phase(app, 'upgrade', fixture, checkpoint, *docs)
+            check_files()
+            native_phase(app, 'new-restart', fixture, checkpoint, *docs)
+            check_files()
+            require(not handoff.exists(), 'Upgrade fabricated an installer language handoff')
+            print(f'PASS: official {BASELINE} -> {version}; native settings, recovered session, '
+                  'local OMI files, language migration and restart', flush=True)
+        finally:
+            remove_test_install(location, app, data, roaming)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('previous', type=Path)
+    parser.add_argument('candidate', type=Path)
+    args = parser.parse_args()
+    run(args.previous.resolve(strict=True), args.candidate.resolve(strict=True))
