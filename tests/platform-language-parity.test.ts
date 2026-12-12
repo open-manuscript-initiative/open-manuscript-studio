@@ -142,12 +142,37 @@ test('Hebrew base strings match catalog keys and cover each account form', async
 });
 
 test('installer controls are available for every selectable language before any pack is loaded', async () => {
-  const { setupLabels } = await import('../src/i18n/uiSetupCopy.ts');
+  const { setupLabels, setupNotes } = await import('../src/i18n/uiSetupCopy.ts');
   assert.deepEqual(Object.keys(setupLabels).sort(), [...STUDIO_UI_LOCALES].sort());
+  assert.deepEqual(Object.keys(setupNotes).sort(), [...STUDIO_UI_LOCALES].sort());
   for (const tag of STUDIO_UI_LOCALES) {
     assert.equal(setupLabels[tag].length, 6);
-    assert.ok(setupLabels[tag].every(label => label.trim()));
+    assert.equal(setupNotes[tag].length, 5);
+    for (const text of [...setupLabels[tag], ...setupNotes[tag]]) {
+      assert.ok(text.trim(), tag);
+      assert.doesNotMatch(text, /["$\r\n]/, tag);
+    }
   }
+});
+
+test('Windows setup respects an explicit default, including a non-device language, and reads older lists', async () => {
+  const { readInstallerSelection } = await import('../src/i18n/nativeUiPacks.ts');
+  for (const active of STUDIO_UI_LOCALES) {
+    const locales = [...STUDIO_UI_LOCALES];
+    assert.deepEqual(readInstallerSelection(JSON.stringify({ active, locales }), 'hu'), { active, locales });
+  }
+  assert.deepEqual(readInstallerSelection('hu,de,hu,unknown\r\n', 'hu'), { active: 'hu', locales: ['de', 'hu'] });
+  assert.deepEqual(readInstallerSelection('uk,ru', 'uk'), { active: 'uk', locales: ['ru', 'uk'] });
+});
+
+test('damaged, incomplete or inconsistent installer preferences return to setup', async () => {
+  const { readInstallerSelection } = await import('../src/i18n/nativeUiPacks.ts');
+  for (const value of [
+    '', 'null', '[]', 'unknown', '{"active":"hu","locales":["hu"', '{"locales":["hu"]}',
+    '{"active":"hu","locales":"hu"}', '{"active":"hu","locales":["de"]}',
+    '{"active":"hu","locales":["hu","hu"]}', '{"active":"hu","locales":["hu","unknown"]}',
+    '{"active":"hu","locales":["hu",null]}', 'hu,'.repeat(500),
+  ]) assert.equal(readInstallerSelection(value, 'hu'), undefined, value);
 });
 
 test('native UI selection rejects malformed values, deduplicates and never selects a missing language', async () => {

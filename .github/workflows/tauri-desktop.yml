@@ -37,6 +37,11 @@ on:
       - 'app-link-site/**'
       - 'public/android-chrome-512x512.png'
       - 'public/studio-icon.svg'
+      - 'src-tauri/installer/**'
+      - 'scripts/installer-assets.mjs'
+      - 'src/i18n/platformLocales.ts'
+      - 'src/i18n/uiSetupCopy.ts'
+      - 'tests/installer-language-page.nsi'
       - 'tests/native-orcid-handoff.test.ts'
       - 'src-tauri/icons/icon.svg'
       - 'src-tauri/Cargo.toml'
@@ -242,6 +247,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-native-ci-downloads.mjs bundler
+
+      - name: Test Windows interface language selection
+        if: matrix.artifact == 'windows-x86_64'
+        shell: pwsh
+        working-directory: tests
+        run: |
+          $compiler = Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'
+          & $compiler /WX /V2 installer-language-page.nsi
+          if ($LASTEXITCODE) { throw 'NSIS language test failed to compile.' }
+          $test = Start-Process -FilePath '.\installer-language-test.exe' -PassThru
+          if (-not $test.WaitForExit(30000)) {
+            $test.Kill()
+            throw 'NSIS language test did not exit.'
+          }
+          if ($test.ExitCode) { throw "NSIS language test failed at stage $($test.ExitCode)." }
 
       - name: Build Tauri bundles
         shell: bash

@@ -6,7 +6,7 @@ import ReactDOM from 'react-dom/client';
 import { PublicationProcessorDialog } from './components/PublicationProcessorDialog';
 import { UiLanguageSetup } from './components/UiLanguageSetup';
 import { isNativeStudioRuntime } from './platform/nativeServerSelection';
-import { installUiPacks, startUiInstallation, uiSelection } from './i18n/nativeUiPacks';
+import { installUiPacks, readInstallerSelection, startUiInstallation } from './i18n/nativeUiPacks';
 import { App } from './App';
 import { getOjsIssueProgressToken, getOmpVolumeProgressToken, OjsIssueImportProgress } from './components/OjsIssueImportProgress';
 import { initializeLastSessionPersistence } from './app/lastSessionPersistence';
@@ -94,7 +94,7 @@ async function setupInterface(): Promise<void> {
     try {
       const { readTextFile, BaseDirectory } = await import('@tauri-apps/plugin-fs');
       const saved = await readTextFile('installer-ui-languages.txt', { baseDir: BaseDirectory.AppLocalData });
-      const windows = uiSelection(saved.trim().split(','), active);
+      const windows = readInstallerSelection(saved, active);
       if (windows) {
         initial = windows;
         await installUiPacks(windows, unpackUiDictionary);

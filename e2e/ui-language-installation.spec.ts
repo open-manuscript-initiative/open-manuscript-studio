@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi } from './support/mockStudioApi';
 import { installMockAndroidRuntime } from './support/mockAndroidRuntime';
 import { STUDIO_UI_LOCALES } from '../src/i18n/platformLocales';
+import { setupLabels, setupNotes } from '../src/i18n/uiSetupCopy';
 
 const profile = 'omi-studio-ui-installation-v1';
 const switcher = '.auth-language-switcher select';
@@ -58,11 +59,15 @@ test.describe('Hungarian device', () => {
     await expect(dialog).toBeVisible();
     await box('hu').uncheck();
     await expect(submit).toBeDisabled();
+    await expect(dialog.locator('select')).toBeDisabled();
+    await expect(dialog).toContainText('Válassz legalább egy nyelvet.');
     await box('hu').check();
     await dialog.getByRole('searchbox').fill('nemet');
     await box('de').check();
     await dialog.locator('select').selectOption('de');
     await expect(submit).toHaveText('Installieren');
+    await expect(box('de')).toBeVisible();
+    await expect(dialog).toContainText(setupNotes.de[0]);
     await submit.click();
     await expect(page.locator(switcher)).toHaveValue('de');
     expect(await languages(page)).toEqual(['de', 'hu']);
@@ -93,27 +98,45 @@ test.describe('Hungarian device', () => {
     ])).toEqual(['["it"]', '["nl"]']);
   });
 
-  test('NSIS selections skip the second dialog and survive changes on the next launch', async ({ page }) => {
+  async function windows(page: Page, selection: string) {
     await native(page);
-    await page.addInitScript(() => {
+    await page.addInitScript(saved => {
       Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
       Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {
         invoke: async (cmd: string, args: { path?: string }) => {
           if (cmd === 'plugin:fs|read_text_file' && args.path === 'installer-ui-languages.txt') {
-            return new TextEncoder().encode('hu,de,hu,unknown');
+            return new TextEncoder().encode(saved);
           }
           throw Error(cmd);
         },
       } });
-    });
+    }, selection);
     await page.goto('/');
-    await expect(page.locator(switcher)).toHaveValue('hu');
-    expect(await languages(page)).toEqual(['de', 'hu']);
-    await expect(page.locator('.ui-setup')).toHaveCount(0);
-    await page.locator(switcher).selectOption('de');
-    await expect(page.locator('html')).toHaveAttribute('lang', 'de');
-    await page.reload();
-    await expect(page.locator(switcher)).toHaveValue('de');
+  }
+
+  for (const [version, saved, active, next] of [
+    ['legacy', 'hu,de,hu,unknown', 'hu', 'de'],
+    ['explicit default', '{"active":"de","locales":["de","hu"]}', 'de', 'hu'],
+  ]) {
+    test('NSIS ' + version + ' skips setup and respects later changes', async ({ page }) => {
+      await windows(page, saved);
+      await expect(page.locator(switcher)).toHaveValue(active);
+      expect(await languages(page)).toEqual(['de', 'hu']);
+      expect(await packs(page)).toEqual(['de', 'hu']);
+      await expect(page.locator('.ui-setup')).toHaveCount(0);
+      await page.reload();
+      await expect(page.locator(switcher)).toHaveValue(active);
+      await page.locator(switcher).selectOption(next);
+      await expect(page.locator('html')).toHaveAttribute('lang', next);
+      await page.reload();
+      await expect(page.locator(switcher)).toHaveValue(next);
+    });
+  }
+
+  test('an invalid NSIS default reopens local setup without installing anything', async ({ page }) => {
+    await windows(page, '{"active":"de","locales":["hu"]}');
+    await expect(page.locator('.ui-setup')).toHaveAccessibleName('A kezelőfelület nyelvei');
+    expect(await page.evaluate(key => localStorage.getItem(key), profile)).toBeNull();
   });
 });
 
@@ -153,4 +176,26 @@ test('a failed write cannot publish a partial selection and English remains usab
   await dialog.locator('input[value="de"]').uncheck();
   await dialog.getByRole('button').click();
   await expect(page.locator(switcher)).toHaveValue('en');
+});
+
+
+test('the setup dialog previews labels, help and empty search results in every language', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await native(page);
+  await page.goto('/');
+  const dialog = page.locator('.ui-setup');
+  await expect(dialog).toBeVisible();
+  for (const tag of STUDIO_UI_LOCALES) {
+    await dialog.locator('input[type=checkbox][value="' + tag + '"]').check();
+  }
+  await dialog.getByRole('searchbox').fill('zz-no-match');
+  for (const tag of STUDIO_UI_LOCALES) {
+    await dialog.locator('select').selectOption(tag);
+    await expect(dialog).toHaveAttribute('lang', tag);
+    await expect(dialog).toHaveAttribute('dir', tag === 'he' ? 'rtl' : 'ltr');
+    await expect(dialog).toHaveAccessibleName(setupLabels[tag][0]);
+    await expect(dialog).toContainText(setupNotes[tag][0]);
+    await expect(dialog.locator('.ui-setup-list')).toHaveText(setupNotes[tag][1]);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), tag).toBe(true);
+  }
 });
