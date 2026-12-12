@@ -27,15 +27,19 @@ visible = api('IsWindowVisible', wt.BOOL, wt.HWND)
 enabled = api('IsWindowEnabled', wt.BOOL, wt.HWND)
 control_id = api('GetDlgCtrlID', win.c_int, wt.HWND)
 get_class = api('GetClassNameW', win.c_int, wt.HWND, wt.LPWSTR, win.c_int)
+get_style = api('GetWindowLongW', win.c_long, wt.HWND, win.c_int)
 parent = api('GetParent', wt.HWND, wt.HWND)
 item = api('GetDlgItem', wt.HWND, wt.HWND, win.c_int)
 send = api('SendMessageW', wt.LPARAM, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 post = api('PostMessageW', wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
-WM_COMMAND, WM_SETTEXT, WM_CLOSE = 0x111, 0x0C, 0x10
+WM_COMMAND, WM_SETTEXT, WM_GETTEXT, WM_CLOSE = 0x111, 0x0C, 0x0D, 0x10
 LB_SETSEL, LB_GETCOUNT, LBN_SELCHANGE = 0x185, 0x18B, 1
 CB_GETCOUNT, CB_GETCURSEL = 0x146, 0x147
 BM_GETCHECK, BM_SETCHECK = 0xF0, 0xF1
+GWL_STYLE, BS_TYPEMASK = -16, 0xF
+RADIO_STYLES = (4, 9)  # BS_RADIOBUTTON, BS_AUTORADIOBUTTON
+CHECKBOX_STYLES = (2, 3, 5, 6)  # checkbox, autocheckbox, 3state, auto3state
 
 
 def windows(pid, dialog=None):
@@ -80,21 +84,66 @@ def choose(controls):
         raise RuntimeError('Filtering lost the hidden selection or changed the default')
 
 
-def install(setup):
+def button_kind(button):
+    return get_style(button, GWL_STYLE) & BS_TYPEMASK
+
+
+def button_text(button):
+    # WM_GETTEXT, rather than GetWindowText, reads a control in another process.
+    buffer = win.create_unicode_buffer(512)
+    send(button, WM_GETTEXT, len(buffer), win.addressof(buffer))
+    return buffer.value.replace('&', '').strip()
+
+
+def select_in_place_upgrade(buttons):
+    """Choose Tauri's English in-place upgrade option, never uninstall by default."""
+    radios = [button for button in buttons if button_kind(button) in RADIO_STYLES]
+    if not radios:
+        return False
+    labels = {button_text(button): button for button in radios}
+    if len(radios) != 2 or set(labels) != {'Uninstall before installing', 'Do not uninstall'}:
+        raise RuntimeError(f'Unexpected Windows upgrade choices: {list(labels)}')
+    uninstall = labels['Uninstall before installing']
+    keep = labels['Do not uninstall']
+    if not enabled(keep):
+        raise RuntimeError('The in-place upgrade option is disabled')
+    # Do not rely on the default: the first radio opts into uninstallation.
+    send(uninstall, BM_SETCHECK, 0, 0)
+    send(keep, BM_SETCHECK, 1, 0)
+    send(parent(keep), WM_COMMAND, control_id(keep), keep)
+    if send(uninstall, BM_GETCHECK, 0, 0) != 0 or send(keep, BM_GETCHECK, 0, 0) != 1:
+        raise RuntimeError('Could not select the in-place upgrade option')
+    print('Selected Do not uninstall in the interactive upgrade wizard', flush=True)
+    return True
+
+
+def install(setup, *, upgrade=False):
     wizard = subprocess.Popen([setup, '/NS'])
     selected = False
+    selection = 'in-place upgrade' if upgrade else 'language selection'
     deadline = time.monotonic() + 120
     try:
         while wizard.poll() is None:
             if time.monotonic() >= deadline:
-                raise TimeoutError(f'Windows installer stalled, languages selected={selected}')
+                raise TimeoutError(f'Windows installer stalled, {selection} seen={selected}')
             time.sleep(0.35)
             for dialog in windows(wizard.pid).get('#32770', []):
                 forward = item(dialog, 1)  # NSIS Next, Install or Finish
                 if not forward or not visible(forward) or not enabled(forward):
                     continue
                 controls = windows(wizard.pid, dialog)
-                if 'listbox' in controls and 'combobox' in controls and not selected:
+                language_page = 'listbox' in controls and 'combobox' in controls
+                if upgrade:
+                    if language_page:
+                        raise RuntimeError('Upgrade unexpectedly reopened the installer language page')
+                    if select_in_place_upgrade(controls.get('button', [])):
+                        selected = True
+                    elif selected:
+                        # Suppress Finish-page run/shortcut options, not maintenance radios.
+                        for button in controls.get('button', []):
+                            if button_kind(button) in CHECKBOX_STYLES and send(button, BM_GETCHECK, 0, 0) == 1:
+                                send(button, BM_SETCHECK, 0, 0)
+                elif language_page and not selected:
                     choose(controls)
                     selected = True
                     print('Selected Hungarian and German through the installer search', flush=True)
@@ -106,7 +155,7 @@ def install(setup):
                 post(dialog, WM_COMMAND, 1, forward)
                 break
         if wizard.returncode or not selected:
-            raise RuntimeError(f'Windows setup exit={wizard.returncode}, languages selected={selected}')
+            raise RuntimeError(f'Windows setup exit={wizard.returncode}, {selection} seen={selected}')
     finally:
         if wizard.poll() is None:
             wizard.kill()
