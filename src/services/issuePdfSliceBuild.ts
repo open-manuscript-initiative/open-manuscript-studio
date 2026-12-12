@@ -2,7 +2,11 @@ import type { OmiManuscript } from '../types/omi';
 import type { OmiPublicationBuild } from '../model/publicationBuild';
 import type { OmiPublicationProfile } from '../model/publicationProfile';
 import { listOmpChapterTransferTargets, type OmpChapterTransferTarget } from '../model/ompChapterTransferTargets';
-import { createPublicationBuildManifest } from './publicationBuildManifest';
+import {
+  createPublicationBuildManifest,
+  createPublicationBuildManifestAsync,
+  type CreatePublicationBuildManifestInput,
+} from './publicationBuildManifest';
 
 export interface IssuePdfSliceDerivation {
   protocol: 'omi-issue-pdf-slice/1';
@@ -14,12 +18,48 @@ export interface IssuePdfSliceDerivation {
   lastPhysicalPage: number;
   layoutKey: string;
 }
-export function buildIssuePdfSlice(input: {
+export interface IssuePdfSliceBuildInput {
   source: OmiManuscript; profile: OmiPublicationProfile; parentBuild: OmiPublicationBuild;
   layoutKey: string; rootSectionId: string; firstPage: number; lastPage: number; pageCount: number;
   bytes: Uint8Array; fileName: string; applicationVersion: string;
   ompChapter?: OmpChapterTransferTarget;
-}) {
+}
+
+export interface IssuePdfSliceBuildResult {
+  build: OmiPublicationBuild;
+  derivation: IssuePdfSliceDerivation;
+  derivationText: string;
+}
+
+interface PreparedSlice {
+  manifest: CreatePublicationBuildManifestInput;
+  derivation: IssuePdfSliceDerivation;
+  derivationText: string;
+  parentProfileDigest: string;
+  parentStateDigest: string;
+}
+
+export function buildIssuePdfSlice(input: IssuePdfSliceBuildInput): IssuePdfSliceBuildResult {
+  const prepared = prepareSlice(input);
+  return assembleSlice(prepared, createPublicationBuildManifest(prepared.manifest));
+}
+
+/** Hash the exact extracted bytes and derivation with the same snapshot rules
+ * as ordinary PDF exports. Parent expectations are captured before yielding,
+ * and a caller guard can discard obsolete work after native hashing settles.
+ */
+export async function buildIssuePdfSliceAsync(
+  input: IssuePdfSliceBuildInput,
+  assertCurrent?: () => void,
+): Promise<IssuePdfSliceBuildResult> {
+  assertCurrent?.();
+  const prepared = prepareSlice(input);
+  const build = await createPublicationBuildManifestAsync(prepared.manifest, assertCurrent);
+  assertCurrent?.();
+  return assembleSlice(prepared, build);
+}
+
+function prepareSlice(input: IssuePdfSliceBuildInput): PreparedSlice {
   const parent = input.parentBuild;
   if (parent.output.format !== 'pdf-print' || parent.manuscript.id !== input.source.id ||
       parent.manuscript.revisionId !== input.source.headRevisionId ||
@@ -56,13 +96,21 @@ export function buildIssuePdfSlice(input: {
   // Keep that instruction separately available for audit; do not claim the
   // article was rendered independently or invent a qpdf executable version.
   const derivationText = JSON.stringify(derivation);
-  const build = createPublicationBuildManifest({
+  const manifest: CreatePublicationBuildManifestInput = {
     manuscript: input.source, profile: input.profile, artifact: input.bytes,
     rendererInput: { value: derivationText, mediaType: 'application/json' },
     output: { format: 'pdf-print', mediaType: 'application/pdf', fileName: input.fileName },
     generator: { applicationVersion: input.applicationVersion, renderer: chapterIdentity ? 'open-manuscript-studio-omp-chapter-pdf-slice' : 'open-manuscript-studio-issue-pdf-slice', rendererVersion: '1' },
-  });
-  if (build.profile.digest.value !== parent.profile.digest.value ||
-      build.manuscript.stateDigest.value !== parent.manuscript.stateDigest.value) throw new Error('Issue build snapshot changed.');
-  return { build, derivation, derivationText };
+  };
+  return {
+    manifest, derivation, derivationText,
+    parentProfileDigest: parent.profile.digest.value,
+    parentStateDigest: parent.manuscript.stateDigest.value,
+  };
+}
+
+function assembleSlice(prepared: PreparedSlice, build: OmiPublicationBuild): IssuePdfSliceBuildResult {
+  if (build.profile.digest.value !== prepared.parentProfileDigest ||
+      build.manuscript.stateDigest.value !== prepared.parentStateDigest) throw new Error('Issue build snapshot changed.');
+  return { build, derivation: prepared.derivation, derivationText: prepared.derivationText };
 }

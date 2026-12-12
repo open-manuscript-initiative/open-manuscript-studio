@@ -4,7 +4,11 @@ import {
 } from '../model/revisionIntegrity';
 import {
   calculateManuscriptStateDigestValue,
+  canonicalizeManuscriptState,
   createManuscriptStateDigest,
+  isSupportedManuscriptStateDigestDeclaration,
+  OMI_STATE_DIGEST_ALGORITHM,
+  OMI_STATE_DIGEST_CANONICALIZATION,
   sha256HexSync,
 } from '../model/stateDigest';
 import { extractManuscriptState } from '../model/versioning';
@@ -74,11 +78,12 @@ export function createPublicationBuildManifest(
 }
 
 /**
- * Creates the same provenance with native asynchronous SHA-256 for the artifact
- * and renderer input. Semantic-state and profile validation remain synchronous.
+ * Creates the same provenance with native asynchronous SHA-256 for the committed
+ * and working states, profile, artifact and renderer input. Canonicalization and
+ * byte encoding remain synchronous, as does the small final identity hash.
  *
  * Metadata is captured before yielding. WebCrypto snapshots each BufferSource
- * synchronously when digest is called, so both calls start before the first
+ * synchronously when digest is called, so all calls start before the first
  * await and subsequent caller mutations cannot change the accepted inputs.
  * Native hashing cannot be cancelled; the optional guard rejects a stale result
  * after it settles, before callers may offer or write the artifact.
@@ -88,20 +93,48 @@ export async function createPublicationBuildManifestAsync(
   assertCurrent?: () => void,
 ): Promise<OmiPublicationBuild> {
   assertCurrent?.();
-  const metadata = prepareBuildMetadata(input);
+  const head = requireCommittedHead(input.manuscript);
+  const declared = getRevisionStateDigest(head);
+  if (declared != null && !isSupportedManuscriptStateDigestDeclaration(head.snapshot.state, declared)) {
+    throw new Error(`Publication build cannot use revision ${head.id}: state digest is unsupported.`);
+  }
+  const fields = captureBuildFields(input, head.id);
+  const declaredStateDigest = declared != null ? {
+    algorithm: declared.algorithm,
+    value: declared.value,
+    canonicalization: declared.canonicalization,
+  } : undefined;
+  // Capture every canonical source and scalar before submitting any job. Neither
+  // hashing nor completion may reread caller-owned manuscript/profile objects.
+  const committedBytes = digestBytes(canonicalizeManuscriptState(head.snapshot.state));
+  const workingBytes = digestBytes(canonicalizeManuscriptState(extractManuscriptState(input.manuscript)));
+  const profileBytes = digestBytes(canonicalJson(input.profile));
   const artifactBytes = digestBytes(input.artifact);
   const rendererBytes = input.rendererInput
     ? digestBytes(input.rendererInput.value)
     : undefined;
   const artifactByteLength = artifactBytes.byteLength;
   const rendererByteLength = rendererBytes?.byteLength;
-  // Finish all fallible input preparation before starting either promise. Both
-  // rejections are observed immediately, even if the other digest is pending.
-  const [artifactDigest, rendererDigest] = await Promise.all([
+  // A fixed set of at most five native jobs preserves raw-byte snapshot ownership
+  // without another full JS artifact copy. Observe every rejection immediately.
+  const [committedDigest, workingDigest, profileDigest, artifactDigest, rendererDigest] = await Promise.all([
+    sha256Hex(committedBytes),
+    sha256Hex(workingBytes),
+    sha256Hex(profileBytes),
     sha256Hex(artifactBytes),
     rendererBytes ? sha256Hex(rendererBytes) : undefined,
   ]);
   assertCurrent?.();
+  if (declaredStateDigest && committedDigest.toLowerCase() !== declaredStateDigest.value.toLowerCase()) {
+    throw new Error(`Publication build cannot use revision ${fields.manuscript.revisionId}: state digest is mismatch.`);
+  }
+  const stateDigest = declaredStateDigest ?? {
+    algorithm: OMI_STATE_DIGEST_ALGORITHM,
+    value: committedDigest,
+    canonicalization: OMI_STATE_DIGEST_CANONICALIZATION,
+  };
+  assertWorkingStateMatches(workingDigest, stateDigest.value);
+  const metadata = attachBuildDigests(fields, stateDigest, profileDigest);
   return assembleBuildManifest(
     metadata,
     fingerprint(artifactByteLength, artifactDigest),
@@ -120,19 +153,28 @@ interface BuildMetadata {
   createdAt?: string;
 }
 
+interface BuildFields extends Omit<BuildMetadata, 'manuscript' | 'profile'> {
+  manuscript: Pick<BuildMetadata['manuscript'], 'id' | 'revisionId'>;
+  profile: Pick<BuildMetadata['profile'], 'id' | 'version'>;
+}
+
 type ByteFingerprint = Pick<OmiPublicationBuild['output'], 'byteLength' | 'digest'>;
 
-/** Validate once and retain only primitive metadata, never caller-owned objects. */
-function prepareBuildMetadata(input: CreatePublicationBuildManifestInput): BuildMetadata {
-  const head = input.manuscript.revisionHistory.revisions.find(
-    (revision) => revision.id === input.manuscript.headRevisionId,
+/** Resolve the declared head before either hashing path prepares its metadata. */
+function requireCommittedHead(manuscript: OmiManuscript) {
+  const head = manuscript.revisionHistory.revisions.find(
+    (revision) => revision.id === manuscript.headRevisionId,
   );
   if (!head) {
     throw new Error(
-      `Publication build requires committed head revision ${input.manuscript.headRevisionId}.`,
+      `Publication build requires committed head revision ${manuscript.headRevisionId}.`,
     );
   }
+  return head;
+}
 
+function prepareBuildMetadata(input: CreatePublicationBuildManifestInput): BuildMetadata {
+  const head = requireCommittedHead(input.manuscript);
   const integrity = inspectRevisionStateIntegrity(head);
   if (integrity.status === 'mismatch' || integrity.status === 'unsupported') {
     throw new Error(
@@ -146,16 +188,21 @@ function prepareBuildMetadata(input: CreatePublicationBuildManifestInput): Build
   const workingStateDigest = calculateManuscriptStateDigestValue(
     extractManuscriptState(input.manuscript),
   );
-  if (
-    workingStateDigest.toLowerCase() !==
-    stateDigest.value.toLowerCase()
-  ) {
+  assertWorkingStateMatches(workingStateDigest, stateDigest.value);
+  const profileDigest = calculatePublicationProfileDigest(input.profile);
+  return attachBuildDigests(captureBuildFields(input, head.id), stateDigest, profileDigest);
+}
+
+function assertWorkingStateMatches(actual: string, expected: string): void {
+  if (actual.toLowerCase() !== expected.toLowerCase()) {
     throw new Error(
       'Publication build requires a checkpoint: the working manuscript differs from the committed head revision.',
     );
   }
+}
 
-  const profileDigest = calculatePublicationProfileDigest(input.profile);
+/** Retain only newly allocated metadata and primitive values across awaits. */
+function captureBuildFields(input: CreatePublicationBuildManifestInput, revisionId: string): BuildFields {
   const generator = {
     application: 'open-manuscript-studio' as const,
     applicationVersion: requireValue(
@@ -181,22 +228,28 @@ function prepareBuildMetadata(input: CreatePublicationBuildManifestInput): Build
   const profile = {
     id: requireValue(input.profile.id, 'profile.id'),
     version: requireValue(input.profile.version, 'profile.version'),
-    digest: {
-      algorithm: 'sha256' as const,
-      value: profileDigest,
-      canonicalization: OMI_PUBLICATION_PROFILE_DIGEST_CANONICALIZATION,
-    },
   };
   const manuscript = {
     id: requireValue(input.manuscript.id, 'manuscript.id'),
-    revisionId: head.id,
-    stateDigest: {
-      algorithm: stateDigest.algorithm,
-      value: stateDigest.value,
-      canonicalization: stateDigest.canonicalization,
-    },
+    revisionId,
   };
   return { manuscript, profile, generator, output, rendererInput, createdAt: input.createdAt };
+}
+
+function attachBuildDigests(
+  fields: BuildFields,
+  stateDigest: OmiPublicationBuild['manuscript']['stateDigest'],
+  profileDigest: string,
+): BuildMetadata {
+  return {
+    ...fields,
+    manuscript: { ...fields.manuscript, stateDigest: {
+      algorithm: stateDigest.algorithm, value: stateDigest.value, canonicalization: stateDigest.canonicalization,
+    } },
+    profile: { ...fields.profile, digest: {
+      algorithm: 'sha256', value: profileDigest, canonicalization: OMI_PUBLICATION_PROFILE_DIGEST_CANONICALIZATION,
+    } },
+  };
 }
 
 function assembleBuildManifest(

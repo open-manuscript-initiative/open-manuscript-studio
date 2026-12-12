@@ -7,6 +7,8 @@ import {
   ensureManuscriptRevisionStateDigests,
   getRevisionStateDigest,
 } from '../src/model/revisionIntegrity.ts';
+import { canonicalizeManuscriptState } from '../src/model/stateDigest.ts';
+import { extractManuscriptState } from '../src/model/versioning.ts';
 import {
   createPublicationBuildManifest,
   createPublicationBuildManifestAsync,
@@ -17,6 +19,7 @@ import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 
 const encode = (value: string) => new TextEncoder().encode(value);
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+const DIGEST_JOBS = ['committed state', 'working state', 'profile', 'artifact', 'renderer input'] as const;
 
 function fixture(): CreatePublicationBuildManifestInput {
   const manuscript = ensureManuscriptRevisionStateDigests(createVersionedTestManuscript());
@@ -115,16 +118,30 @@ test('async digests match synchronous manifests and independent hashes for Unico
     { name: 'absent renderer input', artifact: 'standalone artifact' },
   ];
   for (const candidate of cases) {
-    await t.test(candidate.name, async () => {
+    await t.test(candidate.name, async child => {
       const input = fixture();
       input.artifact = candidate.artifact;
       input.rendererInput = candidate.rendererInput === undefined ? undefined : {
         value: candidate.rendererInput, mediaType: 'application/octet-stream',
       };
       const expected = createPublicationBuildManifest(input);
+      const submitted: Uint8Array[] = [];
+      const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+      child.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+        assert.ok(ArrayBuffer.isView(bytes));
+        submitted.push(bytes as Uint8Array);
+        return realDigest(algorithm, bytes);
+      });
       const actual = await createPublicationBuildManifestAsync(input);
+      assert.equal(submitted.length, candidate.rendererInput === undefined ? 4 : 5);
       assert.deepEqual(actual, expected);
       assert.equal(serializePublicationBuildManifest(actual), serializePublicationBuildManifest(expected));
+      assert.equal(new TextDecoder().decode(submitted[0]), canonicalizeManuscriptState(input.manuscript.revisionHistory.revisions[0]!.snapshot.state));
+      assert.equal(new TextDecoder().decode(submitted[1]), canonicalizeManuscriptState(extractManuscriptState(input.manuscript)));
+      assert.deepEqual(JSON.parse(new TextDecoder().decode(submitted[2])), input.profile);
+      assert.equal(actual.manuscript.stateDigest.value, hash(submitted[0]!));
+      assert.equal(actual.manuscript.stateDigest.value, hash(submitted[1]!));
+      assert.equal(actual.profile.digest.value, hash(submitted[2]!));
       assert.equal(actual.output.digest.value, hash(candidate.artifact));
       assert.equal(actual.output.byteLength, typeof candidate.artifact === 'string'
         ? encode(candidate.artifact).byteLength : candidate.artifact.byteLength);
@@ -145,8 +162,68 @@ test('a missing optional revision digest remains supported without mutating the 
   const before = structuredClone(input.manuscript);
   const expected = createPublicationBuildManifest(input);
   assert.deepEqual(await createPublicationBuildManifestAsync(input), expected);
+  assert.equal(expected.manuscript.stateDigest.value, hash(canonicalizeManuscriptState(head.snapshot.state)));
   assert.deepEqual(input.manuscript, before);
   assert.equal(getRevisionStateDigest(head), undefined);
+});
+
+test('an explicit null revision digest retains the legacy optional-evidence behavior', async () => {
+  const input = fixture();
+  const head = input.manuscript.revisionHistory.revisions[0]!;
+  Reflect.set(head, 'stateDigest', null);
+  const before = structuredClone(input.manuscript);
+  const expected = createPublicationBuildManifest(input);
+  assert.deepEqual(await createPublicationBuildManifestAsync(input), expected);
+  assert.equal(expected.manuscript.stateDigest.value, hash(canonicalizeManuscriptState(head.snapshot.state)));
+  assert.deepEqual(input.manuscript, before);
+  assert.equal(getRevisionStateDigest(head), null);
+});
+
+test('uppercase supported revision evidence preserves its original spelling and manifest identity', async () => {
+  const input = fixture();
+  const digest = getRevisionStateDigest(input.manuscript.revisionHistory.revisions[0]!)!;
+  const lowercase = digest.value;
+  digest.value = lowercase.toUpperCase();
+  const before = structuredClone(input);
+  const expected = createPublicationBuildManifest(input);
+  const actual = await createPublicationBuildManifestAsync(input);
+  assert.deepEqual(actual, expected);
+  assert.equal(actual.manuscript.stateDigest.value, lowercase.toUpperCase());
+  assert.equal(actual.manuscript.stateDigest.value.toLowerCase(), hash(canonicalizeManuscriptState(input.manuscript.revisionHistory.revisions[0]!.snapshot.state)));
+  assert.notEqual(actual.id, createPublicationBuildManifest({ ...input, manuscript: fixture().manuscript }).id);
+  assert.deepEqual(input, before);
+});
+
+test('native semantic hashes preserve canonical nested image preview exclusions', async t => {
+  const input = fixture();
+  const figure = {
+    id: 'nested-figure', type: 'image', content: '',
+    visual: {
+      kind: 'image' as const, assetId: 'asset-1', src: 'blob:committed-authoring-preview',
+      mediaType: 'image/png', fileName: 'figure.png', alt: 'Árvíz 😀',
+    },
+  };
+  input.manuscript.sections[0]!.blocks[0]!.children = [figure];
+  const head = input.manuscript.revisionHistory.revisions[0]!;
+  head.snapshot.state = extractManuscriptState(input.manuscript);
+  const canonicalState = canonicalizeManuscriptState(head.snapshot.state);
+  getRevisionStateDigest(head)!.value = hash(canonicalState);
+  figure.visual.src = 'blob:current-authoring-preview';
+  const before = structuredClone(input);
+  const submitted: Uint8Array[] = [];
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+    submitted.push(bytes as Uint8Array);
+    return realDigest(algorithm, bytes);
+  });
+  const actual = await createPublicationBuildManifestAsync(input);
+  assert.deepEqual(actual, createPublicationBuildManifest(input));
+  assert.equal(submitted.length, DIGEST_JOBS.length);
+  assert.equal(new TextDecoder().decode(submitted[0]), canonicalState);
+  assert.equal(new TextDecoder().decode(submitted[1]), canonicalState);
+  assert.equal(actual.manuscript.stateDigest.value, hash(canonicalState));
+  assert.equal(JSON.parse(canonicalState).sections[0].blocks[0].children[0].visual.src, '');
+  assert.deepEqual(input, before);
 });
 
 test('async build identity changes with output, renderer source, profile and generator while excluding creation time', async t => {
@@ -173,23 +250,24 @@ test('async build identity changes with output, renderer source, profile and gen
   assert.notEqual(later.createdAt, baseline.createdAt);
 });
 
-test('invalid committed state and required metadata are rejected before any raw-byte crypto job starts', async t => {
+test('invalid structure and required metadata are rejected before any crypto job starts', async t => {
   let digests = 0;
   t.mock.method(crypto.subtle, 'digest', () => {
     digests++;
-    return Promise.reject(new Error('Unexpected raw-byte digest during invalid input validation'));
+    return Promise.reject(new Error('Unexpected digest during invalid input validation'));
   });
   const cases: Array<[string, RegExp, (input: CreatePublicationBuildManifestInput) => void]> = [
     ['missing head', /requires committed head revision/i, input => { input.manuscript.headRevisionId = 'missing-revision'; }],
-    ['tampered committed snapshot', /state digest is mismatch/i, input => {
-      input.manuscript.revisionHistory.revisions[0]!.snapshot.state.title = 'Tampered committed title';
-    }],
-    ['unsupported declared digest', /state digest is unsupported/i, input => {
-      Object.assign(getRevisionStateDigest(input.manuscript.revisionHistory.revisions[0]!)!, { algorithm: 'sha1' });
-    }],
-    ['uncheckpointed changes', /requires a checkpoint/i, input => { input.manuscript.title = 'Uncommitted title'; }],
     ['empty output filename', /fileName must not be empty/i, input => { input.output.fileName = '  '; }],
+    ['empty output media type', /mediaType must not be empty/i, input => { input.output.mediaType = '  '; }],
     ['empty renderer version', /rendererVersion must not be empty/i, input => { input.generator.rendererVersion = ' '; }],
+    ['empty application version', /applicationVersion must not be empty/i, input => { input.generator.applicationVersion = ' '; }],
+    ['empty renderer input media type', /rendererInput.mediaType must not be empty/i, input => { input.rendererInput!.mediaType = ' '; }],
+    ['empty profile identifier', /profile.id must not be empty/i, input => { input.profile.id = ' '; }],
+    ['non-finite committed state', /non-finite/i, input => {
+      Reflect.set(input.manuscript.revisionHistory.revisions[0]!.snapshot.state, 'invalidNumber', Number.NaN);
+    }],
+    ['non-finite profile', /non-finite/i, input => { Reflect.set(input.profile, 'invalidNumber', Number.POSITIVE_INFINITY); }],
   ];
   for (const [name, message, change] of cases) {
     await t.test(name, async () => {
@@ -201,13 +279,101 @@ test('invalid committed state and required metadata are rejected before any raw-
   }
 });
 
-test('both byte views and all manifest metadata are captured before pending digest resolution', async t => {
+test('every unsupported revision digest declaration is rejected without native hashing', async t => {
+  let digests = 0;
+  t.mock.method(crypto.subtle, 'digest', () => {
+    digests++;
+    return Promise.reject(new Error('Unexpected digest for unsupported declaration'));
+  });
+  const declarations = [
+    ['algorithm', { algorithm: 'sha1' }],
+    ['canonicalization', { canonicalization: 'unknown-v2' }],
+    ['scope', { scope: 'whole-document' }],
+    ['media type', { mediaType: 'application/json' }],
+    ['schema', { schema: 'unsupported-schema' }],
+    ['non-array exclusions', { exclusions: 'versioning-envelope' }],
+    ['missing exclusion', { exclusions: ['versioning-envelope'] }],
+    ['extra exclusion', { exclusions: ['versioning-envelope', 'asset-backed-image-authoring-preview-src', 'title'] }],
+    ['reordered exclusions', { exclusions: ['asset-backed-image-authoring-preview-src', 'versioning-envelope'] }],
+    ['wrong exclusion', { exclusions: ['versioning-envelope', 'other'] }],
+    ['short digest', { value: 'a'.repeat(63) }],
+    ['non-hex digest', { value: 'g'.repeat(64) }],
+  ] as const;
+  for (const [name, declaration] of declarations) {
+    await t.test(name, async () => {
+      const input = fixture();
+      Object.assign(getRevisionStateDigest(input.manuscript.revisionHistory.revisions[0]!)!, declaration);
+      assert.throws(() => createPublicationBuildManifest(input), /state digest is unsupported/i);
+      await assert.rejects(createPublicationBuildManifestAsync(input), /state digest is unsupported/i);
+      assert.equal(digests, 0);
+    });
+  }
+});
+
+test('present falsy revision digest declarations are rejected before hashing rather than treated as missing', async t => {
+  let digests = 0;
+  t.mock.method(crypto.subtle, 'digest', () => {
+    digests++;
+    return Promise.reject(new Error('Unexpected digest for malformed declaration'));
+  });
+  for (const [name, declaration] of [['zero', 0], ['false', false], ['empty string', ''], ['NaN', Number.NaN]] as const) {
+    await t.test(name, async () => {
+      const input = fixture();
+      Reflect.set(input.manuscript.revisionHistory.revisions[0]!, 'stateDigest', declaration);
+      assert.throws(() => createPublicationBuildManifest(input));
+      await assert.rejects(createPublicationBuildManifestAsync(input), /state digest is unsupported/i);
+      assert.equal(digests, 0);
+    });
+  }
+});
+
+test('native semantic verification rejects changed state with committed integrity checked before checkpoint equality', async t => {
+  const cases: Array<[string, RegExp, (input: CreatePublicationBuildManifestInput) => void]> = [
+    ['tampered committed snapshot', /state digest is mismatch/i, input => {
+      input.manuscript.revisionHistory.revisions[0]!.snapshot.state.title = 'Tampered committed title';
+    }],
+    ['mismatched declared digest', /state digest is mismatch/i, input => {
+      getRevisionStateDigest(input.manuscript.revisionHistory.revisions[0]!)!.value = '0'.repeat(64);
+    }],
+    ['uncheckpointed title', /requires a checkpoint/i, input => { input.manuscript.title = 'Uncommitted title'; }],
+    ['semantic collection reordering', /requires a checkpoint/i, input => { input.manuscript.keywords.reverse(); }],
+    ['both committed and working snapshots differ', /state digest is mismatch/i, input => {
+      input.manuscript.revisionHistory.revisions[0]!.snapshot.state.title = 'Tampered committed title';
+      input.manuscript.title = 'Uncommitted title';
+    }],
+    ['missing declaration with uncheckpointed changes', /requires a checkpoint/i, input => {
+      Reflect.deleteProperty(input.manuscript.revisionHistory.revisions[0]!, 'stateDigest');
+      input.manuscript.title = 'Uncommitted title';
+    }],
+  ];
+  for (const [name, message, change] of cases) {
+    await t.test(name, async child => {
+      const input = fixture();
+      change(input);
+      assert.throws(() => createPublicationBuildManifest(input), message);
+      const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+      let digests = 0;
+      child.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+        digests++;
+        return realDigest(algorithm, bytes);
+      });
+      const rejected = assert.rejects(createPublicationBuildManifestAsync(input), message);
+      assert.equal(digests, DIGEST_JOBS.length, 'all native inputs are submitted before awaiting semantic verification');
+      await rejected;
+    });
+  }
+});
+
+test('all canonical metadata and both byte views are captured before pending digest resolution', async t => {
   const input = fixture();
   const artifact = Uint8Array.of(0xee, 0xdd, 0, 0xff, 0x80, 0x61, 0xcc);
   const renderer = Uint8Array.of(0xaa, 0, 0x80, 0xff, 0xbb);
   input.artifact = artifact.subarray(2, 6);
   input.rendererInput = { value: renderer.subarray(1, 4), mediaType: 'application/octet-stream' };
   const expected = createPublicationBuildManifest(input);
+  const expectedHead = canonicalizeManuscriptState(input.manuscript.revisionHistory.revisions[0]!.snapshot.state);
+  const expectedWorking = canonicalizeManuscriptState(extractManuscriptState(input.manuscript));
+  const expectedProfile = structuredClone(input.profile);
   const gate = deferred();
   const submitted: BufferSource[] = [];
   const realDigest = crypto.subtle.digest.bind(crypto.subtle);
@@ -219,10 +385,13 @@ test('both byte views and all manifest metadata are captured before pending dige
   });
   const pending = createPublicationBuildManifestAsync(input);
   try {
-    assert.equal(submitted.length, 2, 'both raw inputs must be submitted before the first await');
+    assert.equal(submitted.length, DIGEST_JOBS.length, 'all native inputs must be submitted before the first await');
+    assert.equal(new TextDecoder().decode(submitted[0]), expectedHead);
+    assert.equal(new TextDecoder().decode(submitted[1]), expectedWorking);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(submitted[2])), expectedProfile);
     for (const [index, original] of [input.artifact, input.rendererInput.value].entries()) {
-      assert.ok(ArrayBuffer.isView(submitted[index]));
-      const view = submitted[index] as Uint8Array;
+      assert.ok(ArrayBuffer.isView(submitted[index + 3]));
+      const view = submitted[index + 3] as Uint8Array;
       assert.equal(view.buffer, (original as Uint8Array).buffer, 'ordinary ArrayBuffer input needs no extra full JS copy');
       assert.equal(view.byteOffset, (original as Uint8Array).byteOffset);
       assert.equal(view.byteLength, (original as Uint8Array).byteLength);
@@ -247,7 +416,11 @@ test('both byte views and all manifest metadata are captured before pending dige
     input.manuscript.title = 'Late manuscript change';
     const head = input.manuscript.revisionHistory.revisions[0]!;
     head.id = 'changed-revision';
-    getRevisionStateDigest(head)!.value = 'a'.repeat(64);
+    head.snapshot.state.title = 'Late committed snapshot change';
+    head.snapshot.state.keywords.reverse();
+    Object.assign(getRevisionStateDigest(head)!, {
+      algorithm: 'sha1', canonicalization: 'late-canonicalization', value: 'a'.repeat(64),
+    });
     input.createdAt = '2099-01-01T00:00:00.000Z';
   } finally { gate.resolve(); }
   const result = await pending;
@@ -255,9 +428,72 @@ test('both byte views and all manifest metadata are captured before pending dige
   assert.equal(serializePublicationBuildManifest(result), serializePublicationBuildManifest(expected));
 });
 
-test('failure of either WebCrypto digest propagates without synchronous hashing fallback', async t => {
-  for (const failingCall of [1, 2]) {
-    await t.test(`digest ${failingCall}`, async child => {
+test('canonical snapshots and expected declarations are fixed before the first native submission', async t => {
+  const input = fixture();
+  const expected = createPublicationBuildManifest(input);
+  const originalWorking = canonicalizeManuscriptState(extractManuscriptState(input.manuscript));
+  const originalProfile = structuredClone(input.profile);
+  const submitted: Uint8Array[] = [];
+  const gate = deferred();
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+    // The mutation occurs while the other four jobs have not yet been called.
+    // Each job must use already captured bytes and expectations nevertheless.
+    const digest = realDigest(algorithm, bytes);
+    submitted.push(bytes as Uint8Array);
+    if (submitted.length === 1) {
+      input.manuscript.revisionHistory.revisions[0]!.snapshot.state.title = 'Changed inside native submission';
+      input.manuscript.title = 'Changed working state inside native submission';
+      input.profile.description += ' Changed inside native submission.';
+      getRevisionStateDigest(input.manuscript.revisionHistory.revisions[0]!)!.value = '0'.repeat(64);
+    }
+    return Promise.all([digest, gate.promise]).then(([result]) => result);
+  });
+  const pending = createPublicationBuildManifestAsync(input);
+  try {
+    assert.equal(submitted.length, DIGEST_JOBS.length);
+    assert.equal(new TextDecoder().decode(submitted[1]), originalWorking);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(submitted[2])), originalProfile);
+  } finally { gate.resolve(); }
+  assert.deepEqual(await pending, expected);
+});
+
+test('repairing semantic state or a declaration while hashing cannot change the captured verification result', async t => {
+  for (const field of ['declared digest', 'committed state', 'working state'] as const) {
+    await t.test(field, async child => {
+      const input = fixture();
+      const head = input.manuscript.revisionHistory.revisions[0]!;
+      const declared = getRevisionStateDigest(head)!;
+      const originalDigest = declared.value;
+      const originalTitle = head.snapshot.state.title;
+      if (field === 'declared digest') declared.value = '0'.repeat(64);
+      else if (field === 'committed state') head.snapshot.state.title = 'Tampered committed state';
+      else input.manuscript.title = 'Uncommitted working state';
+      const gate = deferred();
+      const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+      let digests = 0;
+      child.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+        const digest = realDigest(algorithm, bytes);
+        digests++;
+        return Promise.all([digest, gate.promise]).then(([result]) => result);
+      });
+      const rejected = assert.rejects(createPublicationBuildManifestAsync(input),
+        field === 'working state' ? /requires a checkpoint/i : /state digest is mismatch/i);
+      try {
+        assert.equal(digests, DIGEST_JOBS.length);
+        declared.value = originalDigest;
+        head.snapshot.state.title = originalTitle;
+        input.manuscript.title = originalTitle;
+      } finally { gate.resolve(); }
+      await rejected;
+    });
+  }
+});
+
+test('failure of any semantic, profile or raw WebCrypto digest propagates without synchronous fallback', async t => {
+  for (const [index, name] of DIGEST_JOBS.entries()) {
+    const failingCall = index + 1;
+    await t.test(name, async child => {
       const failure = new Error(`Synthetic WebCrypto failure ${failingCall}`);
       const realDigest = crypto.subtle.digest.bind(crypto.subtle);
       let calls = 0;
@@ -266,7 +502,7 @@ test('failure of either WebCrypto digest propagates without synchronous hashing 
         return calls === failingCall ? Promise.reject(failure) : realDigest(algorithm, bytes);
       });
       await assert.rejects(createPublicationBuildManifestAsync(fixture()), error => error === failure);
-      assert.equal(calls, 2);
+      assert.equal(calls, DIGEST_JOBS.length);
     });
   }
 });
@@ -301,9 +537,28 @@ test('currentness is checked again after pending digests and obsolete results ar
     if (!current) throw reason;
   });
   const rejected = assert.rejects(pending, error => error === reason);
-  assert.equal(digests, 2);
+  assert.equal(digests, DIGEST_JOBS.length);
   current = false;
   gate.resolve();
   await rejected;
   assert.ok(checks >= 2);
+});
+
+test('a late currentness failure takes precedence over a captured semantic mismatch', async t => {
+  const input = fixture();
+  input.manuscript.revisionHistory.revisions[0]!.snapshot.state.title = 'Tampered committed state';
+  const gate = deferred();
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, 'digest', (algorithm: AlgorithmIdentifier, bytes: BufferSource) => {
+    const digest = realDigest(algorithm, bytes);
+    return Promise.all([digest, gate.promise]).then(([result]) => result);
+  });
+  const reason = new Error('Export document changed before semantic verification completed');
+  let current = true;
+  const rejected = assert.rejects(createPublicationBuildManifestAsync(input, () => {
+    if (!current) throw reason;
+  }), error => error === reason);
+  current = false;
+  gate.resolve();
+  await rejected;
 });

@@ -483,7 +483,8 @@ path. It does not impose a total-memory ceiling: Blob.arrayBuffer still
 materializes the bytes and WebCrypto takes its own internal snapshot. Native
 hashing cannot be interrupted after submission; obsolete results are rejected
 when it finishes. Semantic-state extraction/canonicalization, profile hashing,
-UTF-8 encoding and the small manifest-identity hash remain synchronous.
+UTF-8 encoding and the small manifest-identity hash remained synchronous in this
+increment; LCC-09m below subsequently moves state/profile SHA-256 to WebCrypto.
 
 Regression coverage compares the asynchronous output with a captured legacy
 manifest and independent SHA-256 results, including exact offset views and
@@ -494,3 +495,91 @@ downloads, with a genuine WebCrypto digest whose completion can be held by the
 test. They prove UI event processing during the wait, exact sidecar parity,
 stale-delivery suppression and local recovery. These synthetic regressions do
 not constitute a device performance benchmark or renderer acceptance evidence.
+
+## LCC-09l — Asynchronous whole-issue and slice provenance
+
+Whole-issue planning now uses the asynchronous manifest builder for the exact
+rendered parent PDF and renderer HTML. Extracted study and OMP chapter PDFs use
+an asynchronous slice builder with the same derivation validation as the
+retained synchronous API. This extends LCC-09k beyond the single-artifact sidecar
+path to the parent-and-slices publication workflow. No new rendering pass is
+introduced, and the original renderer identity, physical ranges, parent PDF
+digest, layout key and OMP chapter identities remain bound to the output.
+
+Slice preparation captures the expected parent profile/state digests and every
+derivation field before yielding. The native hash snapshots the accepted bytes;
+later changes to caller-owned parent objects cannot alter the accepted expected
+values or extraction evidence. The asynchronous and synchronous slice APIs
+produce the same build identity and derivation JSON for identical inputs.
+
+The planner checks its captured processor after reading the parent bytes and
+again after asynchronous provenance. Existing panels continue to check current
+manuscript/layout context before exposing a prepared plan. Extraction carries
+its existing reviewed-source/layout/processor guard through the slice byte read
+and asynchronous hash. A stale result or digest failure rejects the operation;
+the result list remains private until every reviewed range has succeeded.
+No partial list is exposed and no automatic retry or destination change occurs.
+
+Slice provenance remains sequential. Even when the workstation returns one
+negotiated batch, each slice's provenance finishes before hashing the next
+slice; the batch response does not trigger parallel hashing of all artifacts.
+Workstations without batch support retain the existing serial request path.
+The response-size and range-count limits are unchanged. Metadata extraction,
+canonicalization and profile/state hashing remained synchronous at this stage;
+LCC-09m below moves those hashes to WebCrypto. No total browser-memory or
+device-speed guarantee is implied.
+
+Unit regressions cover exact slice provenance, chapter identity, invalid ranges,
+parent/profile/state mismatch, later caller mutations and native hashing errors.
+Browser regressions exercise the actual issue importer, planner, processor and
+extractor with synthetic loopback PDF responses. Delayed genuine WebCrypto
+results distinguish transport-batch verification from provenance computation
+and test sequential progress, stale-result rejection, local recovery and zero
+shared-server processing requests. These establish client orchestration and
+artifact identity, not independent renderer or physical-device acceptance.
+
+## LCC-09m — Native asynchronous semantic and profile digests
+
+The asynchronous manifest path now also hashes the committed head snapshot,
+current working state and publication profile with native WebCrypto SHA-256.
+This applies to the sidecar, whole-issue and slice paths introduced above. The
+synchronous manifest and revision-commit APIs retain their existing behavior.
+Both paths use the same manuscript canonicalization, including stable key
+ordering and asset-backed authoring-preview exclusions, and preserve the exact
+manifest schema, serialized identity and declared digest letter case.
+
+Declaration compatibility is checked through a shared helper before native work
+starts. It checks algorithm, canonicalization, scope, media type, schema,
+exclusions and digest syntax; it does not attest that the state matches the
+declared value. Missing heads, unsupported declarations and invalid required
+fields fail before submission. A missing optional declaration remains supported.
+Actual committed-state integrity and working-state equality are checked against
+native hash results before manifest assembly, with committed mismatch taking
+precedence over a missing export checkpoint. Raw byte jobs may therefore have
+started before a semantic mismatch becomes known, but no failed result reaches
+delivery.
+
+All canonical byte sources, metadata and expected declarations are captured
+before submitting the fixed set of jobs. At most five native hashes run per
+build: head, working state, profile, artifact and optional renderer input. Their
+promises are observed together, and later caller mutations or attempts to repair
+an initially invalid declaration cannot change the captured verification result.
+The currentness guard is rechecked after completion. Native errors propagate
+without synchronous or remote fallback; already submitted work cannot be
+cancelled. Sequential slice preparation remains in effect.
+
+This is a responsiveness tradeoff, not a memory reduction: canonical UTF-8 bytes
+and WebCrypto's internal snapshots coexist with artifact/renderer bytes. Existing
+transport limits are unchanged and are not a total browser-memory ceiling.
+Semantic-state extraction/cloning, canonical serialization, UTF-8 encoding,
+revision checkpoints and the small final manifest-identity hash remain
+synchronous. Other callers of the synchronous manifest API are unaffected.
+
+Regressions retain the captured legacy manifest and independent SHA-256 checks,
+exercise all native failure positions, declaration variants, missing/uppercase
+digests, canonical preview exclusions and mutations during pending work. Browser
+cases gate genuine native state/profile digests in the actual export panel,
+exercise UI events while pending and check stale-result suppression, exact
+delivery, explicit recovery and zero shared-server processing. These synthetic
+tests establish execution boundaries and integrity behavior, not physical-device
+performance or renderer conformance.
