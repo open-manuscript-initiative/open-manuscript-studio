@@ -30,8 +30,20 @@ for (const size of sizes) for (const withNotes of [false, true]) {
   const changed = blocks.map((block, i) => i === Math.floor(size * 0.8) ? { ...block, lines: block.lines!.map((line, j) => j === 2 ? { ...line, textOffset: line.textOffset + 1 } : line) } : block);
   const expected = paginatePublicationBlocks(blocks, body, overhead, notes);
   const expectedChanged = paginatePublicationBlocks(changed, body, overhead, notes);
-  const cold = [], warm = [], incremental = [], changedCold = [];
-  let cacheHits = 0;
+  // Change character positions across an actual early page boundary without
+  // changing line boxes. Clone the measurements as a worker message would.
+  // Without notes this fixture has exactly twelve whole blocks per sheet.
+  const continuation = withNotes ? (() => {
+    const crossing = expectedChanged.flowBreaks.find(point => point.textOffset > 0);
+    assert.ok(crossing);
+    const revised = structuredClone(changed);
+    for (const line of revised[crossing.blockIndex]!.lines!) if (line.textOffset >= crossing.textOffset) line.textOffset++;
+    const expectedRevised = paginatePublicationBlocks(revised, body, overhead, notes);
+    assert.notDeepEqual(expectedRevised.flowBreaks, expectedChanged.flowBreaks);
+    return { revised, expectedRevised };
+  })() : undefined;
+  const cold = [], warm = [], incremental = [], changedCold = [], continuationEdit = [];
+  let cacheHits = 0, reusedPlacements = 0;
   for (let i = 0; i < repeats; i++) {
     const paginator = createIncrementalPublicationPaginator();
     const first = measure(() => paginator.paginate(blocks, body, overhead, notes));
@@ -42,12 +54,20 @@ for (const size of sizes) for (const withNotes of [false, true]) {
     assert.deepEqual(hit.result, expected);
     assert.deepEqual(edit.result, expectedChanged);
     assert.deepEqual(full.result, expectedChanged);
+    if (continuation) {
+      const { result, ...sample } = measure(() => paginator.paginate(continuation.revised, body, overhead, notes));
+      assert.deepEqual(result, continuation.expectedRevised);
+      if (result.placements === edit.result.placements) reusedPlacements++;
+      continuationEdit.push(sample);
+    }
     if (hit.result === first.result) cacheHits++;
     for (const [target, sample] of [[cold, first], [warm, hit], [incremental, edit], [changedCold, full]] as const) {
       target.push({ ms: sample.ms, heapDeltaBytes: sample.heapDeltaBytes, rssDeltaBytes: sample.rssDeltaBytes });
     }
     paginator.clear();
   }
-  results.push({ blocks: size, withNotes, pages: expected.pageCount, cacheHits, cold: summarize(cold), warm: summarize(warm), incremental: summarize(incremental), changedCold: summarize(changedCold) });
+  results.push({ blocks: size, withNotes, pages: expected.pageCount, cacheHits, cold: summarize(cold), warm: summarize(warm),
+    incremental: summarize(incremental), changedCold: summarize(changedCold),
+    ...(continuation ? { continuationEdit: summarize(continuationEdit), reusedPlacements } : {}) });
 }
 console.log(JSON.stringify({ scope: 'Synthetic numeric pagination only; excludes DOM, worker messaging, paint and peak memory', node: process.version, platform: process.platform, arch: process.arch, repeats, results }, null, 2));
