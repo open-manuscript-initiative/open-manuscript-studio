@@ -1,4 +1,4 @@
-import { openPublicationWorkspace } from './support/publicationWorkspace';
+import { openPublicationWorkspace, watchPublicationResizeErrors } from './support/publicationWorkspace';
 import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -121,3 +121,92 @@ for (const facing of [false, true]) {
     }
   });
 }
+
+for (const mode of ['print', 'html']) {
+  test(`front matter rewraps and shrinks without observer feedback in ${mode}`, async ({ page }) => {
+    await installMockStudioApi(page);
+    await signInToStudio(page);
+    await page.getByRole('button', { name: /^New OMI study/ }).click();
+    const text = 'Egyháztörténeti tanulmány őű, Ελληνικά és العربية. '.repeat(2).trim();
+    await page.evaluate(async value => {
+      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+      const store = useStudioStore.getState();
+      store.loadManuscript({ ...store.manuscript, title: value, subtitle: value, motto: value, abstract: value });
+    }, text);
+    const workspace = await openPublicationWorkspace(page);
+    const canvas = workspace.locator('.publication-document-canvas');
+    if (mode === 'html') {
+      await canvas.getByRole('button', { name: 'HTML5 visual editor', exact: true }).click();
+      await expect(canvas.locator('.publication-document-content--html')).toBeVisible();
+    } else {
+      await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true');
+    }
+    const header = canvas.locator('.publication-document-front-matter');
+    const fields = header.locator('textarea');
+    await expect(fields).toHaveCount(4);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); });
+    });
+    const checkResize = await watchPublicationResizeErrors(page);
+    const measure = () => fields.evaluateAll(nodes => nodes.map(node => ({
+      value: (node as HTMLTextAreaElement).value,
+      height: node.clientHeight,
+      overflow: node.scrollHeight - node.clientHeight,
+    })));
+    const full = await measure();
+    // Change the available line width independently of the text, scale or
+    // paragraph style. An unchanged field can still wrap onto more lines.
+    await header.evaluate(element => { element.style.width = '38%'; });
+    await expect.poll(async () => (await measure()).every((field, i) =>
+      field.height > full[i]!.height && field.overflow <= 1 && field.value === text)).toBe(true);
+    await header.evaluate(element => { element.style.removeProperty('width'); });
+    await expect.poll(measure).toEqual(full);
+    await checkResize();
+  });
+}
+
+test('font notifications share a single front-matter measurement and height changes settle', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const canvas = (await openPublicationWorkspace(page)).locator('.publication-document-canvas');
+  await expect(canvas).toHaveAttribute('data-publication-layout-ready', 'true');
+  const fields = canvas.locator('.publication-document-front-matter textarea');
+  await expect(fields).toHaveCount(4);
+  const checkResize = await watchPublicationResizeErrors(page);
+  const result = await fields.evaluateAll(async nodes => {
+    const nextFrame = () => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); });
+    await document.fonts.ready;
+    await nextFrame();
+    await nextFrame();
+    const read = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')!.get!;
+    const reads = nodes.map(() => 0);
+    let batched = true;
+    const inputs = nodes as HTMLTextAreaElement[];
+    try {
+      inputs.forEach((field, index) => {
+        Object.defineProperty(field, 'scrollHeight', { configurable: true, get() {
+          reads[index]++;
+          batched &&= inputs.every(input => input.style.height === 'auto');
+          return read.call(field);
+        } });
+        // A font can change text height without a width notification.
+        field.style.lineHeight = '44px';
+      });
+      for (let i = 0; i < 3; i++) document.fonts.dispatchEvent(new Event('loadingdone'));
+      const immediate = [...reads];
+      await nextFrame();
+      await nextFrame();
+      await nextFrame();
+      return { immediate, reads, batched, heights: inputs.map(input => input.clientHeight) };
+    } finally {
+      inputs.forEach(field => { Reflect.deleteProperty(field, 'scrollHeight'); });
+    }
+  });
+  expect(result.immediate).toEqual([0, 0, 0, 0]);
+  expect(result.reads).toEqual([1, 1, 1, 1]);
+  expect(result.batched).toBe(true);
+  expect(result.heights.every(height => height >= 44)).toBe(true);
+  await checkResize();
+});

@@ -1,5 +1,5 @@
 import { installMockAndroidRuntime } from './support/mockAndroidRuntime';
-import { openPublicationWorkspace } from './support/publicationWorkspace';
+import { openPublicationWorkspace, watchPublicationResizeErrors } from './support/publicationWorkspace';
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
@@ -53,6 +53,7 @@ function reply(settings: Record<string, unknown>, badDigest = false, pdf = previ
 for (const badDigest of [false,true]) {
   test(`press settings stay draft and ${badDigest ? 'a mismatched artifact is rejected' : 'the reviewed PDF is finalized without rendering again'}`, async ({page}) => {
     const {menu,group}=await openPanel(page);
+    const checkResize = await watchPublicationResizeErrors(page);
     const original = await savedState(page);
     await group.getByRole('combobox',{name:'Finished page format',exact:true}).selectOption('a5');
     await group.getByRole('button',{name:'Add ink',exact:true}).click();
@@ -137,11 +138,13 @@ for (const badDigest of [false,true]) {
       await expect(menu.getByRole('button',{name:'Download verification JSON',exact:true})).toBeVisible();
     }
     expect(requests).toBe(1);
+    await checkResize();
   });
 }
 
 test('closing the preview revokes its PDF URL and allows draft settings to be edited without saving', async ({page}) => {
   const {group}=await openPanel(page); const original=await savedState(page);
+  const checkResize = await watchPublicationResizeErrors(page);
   await page.route('**/api/publication/render/press',async route => route.fulfill({json:reply(route.request().postDataJSON().settings)}));
   const preview=group.getByRole('button',{name:'Prepare print preview',exact:true});
   const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
@@ -163,6 +166,7 @@ test('closing the preview revokes its PDF URL and allows draft settings to be ed
   });
   await expect(dialog.getByRole('alert')).toContainText('changed');
   await expect(dialog.getByRole('button',{name:'Finalize settings and prepare package',exact:true})).toHaveCount(0);
+  await checkResize();
 });
 
 test('progress is visible immediately and a changed source shows an error instead of a stale result', async ({page}) => {
@@ -348,6 +352,7 @@ test('viewer module failure preserves the completed proof download and reports a
 
 test('press preview occupies the entire viewport across desktop, portrait and landscape sizes', async ({page}) => {
   const {group}=await openPanel(page);
+  const checkResize = await watchPublicationResizeErrors(page);
   const original=await savedState(page);
   let requests=0;
   await page.route('**/api/publication/render/press', route => {
@@ -430,6 +435,7 @@ test('press preview occupies the entire viewport across desktop, portrait and la
   expect(requests).toBe(2);
   await dialog.getByRole('button',{name:'Close preview',exact:true}).click();
   expect(await savedState(page)).toBe(original);
+  await checkResize();
 });
 
 test('independent validation evidence is displayed and inconsistent reports cannot be finalized', async ({page}) => {

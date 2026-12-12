@@ -745,3 +745,30 @@ between two samples. Peak RSS, browser responsiveness on physical devices and
 end-to-end PDF speed need separate measurements. Accepted text fragments,
 sorted key lists, final buffers and WebCrypto snapshots can coexist. Traversal
 still runs on the calling thread.
+
+## LCC-09q — Front matter resizing during press preview
+
+Closing a preview or applying a different page width can rewrap the title,
+subtitle, motto and abstract. The editor used to change each textarea's
+height inside its resize callback. That changed the front matter box while
+pagination was observing the same layout. Chromium reported undelivered
+resize notifications when the parent changed again within that pass.
+
+The editable canvas now collects changed field widths from one observer.
+The observer records fractional content widths and schedules work without
+reading layout or writing styles. Font completion joins the same pending
+set. On the next animation frame the canvas resets the affected visible
+fields together, measures their current scroll heights and then applies
+the new heights. A height-only notification does not request another pass.
+Typing and paragraph style changes still update the edited field during
+React layout. Leaving the editing surface disconnects the observer and
+cancels the queued work.
+
+The browser regressions listen for resize errors without suppressing them.
+They exercise closing and finalizing a press preview, narrowing and widening
+multilingual front matter in print and HTML, and repeated font notifications.
+The font case checks that each of the four fields is measured once after
+three notifications in one turn. Existing pagination checks still require
+same-line typing to avoid body measurement and genuine wrapping to reposition
+the body. The change is confined to the editor. It leaves PDF content,
+delivery checks and the selected processing destination unchanged.
