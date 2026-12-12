@@ -9,14 +9,15 @@ assert.ok(Number(port) <= 65535 && ['hu', 'de'].includes(expected));
 
 async function connect() {
   const url = 'http://127.0.0.1:' + port;
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 85000;
+  let status;
   while (Date.now() < deadline) {
-    const ready = await fetch(url + '/json/version', { signal: AbortSignal.timeout(1500) })
-      .then(response => response.ok).catch(() => false);
-    if (ready) return chromium.connectOverCDP(url, { timeout: 10000 });
+    status = await fetch(url + '/json/version', { signal: AbortSignal.timeout(1500) })
+      .then(response => response.status).catch(error => error.cause?.code ?? error.name);
+    if (status === 200) return chromium.connectOverCDP(url, { timeout: 10000 });
     await delay(200);
   }
-  throw Error('Installed Studio did not start its WebView2 test endpoint');
+  throw Error('WebView2 did not become ready, last status ' + status);
 }
 
 const browser = await connect();

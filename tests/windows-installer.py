@@ -7,7 +7,6 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 
 user = win.WinDLL('user32', use_last_error=True)
@@ -82,9 +81,8 @@ def choose(controls):
         raise RuntimeError('Filtering lost the hidden selection or changed the default')
 
 
-def install(setup, location):
-    # NSIS requires /D to be the final argument with no quotes around the path.
-    wizard = subprocess.Popen(f'"{setup}" /NS /D={location}')
+def install(setup):
+    wizard = subprocess.Popen([setup, '/NS'])
     selected = False
     deadline = time.monotonic() + 120
     try:
@@ -122,14 +120,19 @@ def launch(app, profile, expected):
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1', 0))
         port = reservation.getsockname()[1]
-    profile.mkdir(exist_ok=True)
-    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(profile.resolve()),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}')
+    # Use the normal per-user data directory, on a fresh VM with no Studio
+    # installation. The VM has no hardware GPU.
+    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+        f'--remote-debugging-port={port} --disable-gpu --enable-logging --log-level=2'))
     studio = subprocess.Popen([app], cwd=app.parent, env=env)
     try:
-        subprocess.run(['node', 'tests/windows-installed-ui.mjs', str(port), expected], timeout=75, check=True)
+        subprocess.run(['node', 'tests/windows-installed-ui.mjs', str(port), expected], timeout=135, check=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        print('Studio exit status:', studio.poll(), 'WebView2 profile created:', any(profile.iterdir()))
+        print('Studio exit status:', studio.poll(), 'Test data:', [p.name for p in profile.iterdir()])
+        for log in profile.rglob('chrome_debug.log'):
+            errors = [line[:220] for line in log.read_text(errors='replace').splitlines()
+                      if 'ERROR:' in line and '://' not in line]
+            print('WebView2 startup errors:', ascii(errors[-5:]))
         for kind, handles in windows(studio.pid).items():
             for handle in handles:
                 title = win.create_unicode_buffer(120)
@@ -138,9 +141,8 @@ def launch(app, profile, expected):
         raise
     finally:
         probe_failed = sys.exc_info()[0] is not None
-        for handles in windows(studio.pid).values():
-            for handle in handles:
-                post(handle, WM_CLOSE, 0, 0)
+        for handle in windows(studio.pid).get('tauri window', []):
+            post(handle, WM_CLOSE, 0, 0)
         try:
             studio.wait(timeout=12)
         except subprocess.TimeoutExpired:
@@ -151,35 +153,34 @@ def launch(app, profile, expected):
 
 
 def run(setup):
-    data = Path(os.environ['LOCALAPPDATA']) / 'org.openmanuscript.studio'
-    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or data.exists():
+    root = Path(os.environ['LOCALAPPDATA'])
+    data = root / 'org.openmanuscript.studio'
+    location = root / 'Open Manuscript Studio'
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or data.exists() or location.exists():
         raise RuntimeError('This install test requires a fresh GitHub-hosted Windows runner.')
     handoff = data / 'installer-ui-languages.txt'
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        location = Path(folder) / 'Studio'
-        profile = Path(folder) / 'profile'
-        app = location / 'open-manuscript-studio.exe'
-        uninstall = location / 'uninstall.exe'
-        try:
-            install(setup, location)
-            initial = handoff.read_bytes()
-            if json.loads(initial) != {'active': 'hu', 'locales': ['de', 'hu']}:
-                raise RuntimeError('Windows setup saved the wrong default or language set')
-            launch(app, profile, 'hu')  # Also switch to German in the running app.
-            subprocess.run(f'"{setup}" /S /UPDATE /NS /D={location}', timeout=120, check=True)
-            if handoff.read_bytes() != initial:
-                raise RuntimeError('Unattended update replaced installer preferences')
-            launch(app, profile, 'de')
-        finally:
-            if uninstall.is_file():
-                subprocess.run([uninstall, '/S'], timeout=60, check=True)
-                for _ in range(100):
-                    if not app.exists():
-                        break
-                    time.sleep(0.2)
-                if app.exists():
-                    raise RuntimeError('Studio was not removed')
-        print('Verified EXE install, language handoff, silent update, restart and removal.')
+    app = location / 'open-manuscript-studio.exe'
+    uninstall = location / 'uninstall.exe'
+    try:
+        install(setup)
+        initial = handoff.read_bytes()
+        if json.loads(initial) != {'active': 'hu', 'locales': ['de', 'hu']}:
+            raise RuntimeError('Windows setup saved the wrong default or language set')
+        launch(app, data, 'hu')  # Also switch to German in the running app.
+        subprocess.run([setup, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
+        if handoff.read_bytes() != initial:
+            raise RuntimeError('Unattended update replaced installer preferences')
+        launch(app, data, 'de')
+    finally:
+        if uninstall.is_file():
+            subprocess.run([uninstall, '/S'], timeout=60, check=True)
+            for _ in range(100):
+                if not app.exists():
+                    break
+                time.sleep(0.2)
+            if app.exists():
+                raise RuntimeError('Studio was not removed')
+    print('Verified EXE install, language handoff, silent update, restart and removal.')
 
 
 if __name__ == '__main__':
