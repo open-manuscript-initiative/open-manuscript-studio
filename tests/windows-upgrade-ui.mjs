@@ -115,15 +115,23 @@ async function restoredSession(page) {
 }
 
 async function connect() {
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + 45000;
+  let lastError;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return await chromium.connectOverCDP(endpoint, { timeout: 5000 });
-    } catch { /* WebView2 is still starting. */ }
+      const response = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1500) });
+      if (!response.ok) throw Error(`CDP HTTP ${response.status}`);
+      const info = await response.json();
+      assert.ok(info.webSocketDebuggerUrl, 'CDP version response has no WebSocket endpoint');
+      const browser = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
+      console.log(`${phase}: attached to installed WebView2 (${info.Browser ?? 'unknown runtime'})`);
+      return browser;
+    } catch (error) {
+      lastError = error;
+    }
     await delay(250);
   }
-  throw Error('Installed WebView2 CDP endpoint unavailable');
+  throw Error(`Installed WebView2 CDP endpoint unavailable in ${phase} on ${endpoint}`, { cause: lastError });
 }
 
 const browser = await connect();

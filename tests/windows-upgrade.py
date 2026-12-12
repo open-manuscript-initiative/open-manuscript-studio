@@ -1,5 +1,6 @@
 """Upgrade the pinned public EXE to the candidate on a disposable Windows VM."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ PRODUCT = 'Open Manuscript Studio'
 BUNDLE_ID = 'org.openmanuscript.studio'
 UNINSTALL_KEY = r'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 FIXTURE = 'tests/fixtures/reference-manuscript-all-features.omi.json'
+WEBVIEW_POLICY = r'Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
 
 
 def require(condition, message):
@@ -88,41 +90,80 @@ def wait_until(predicate, message, seconds=20):
         time.sleep(0.25)
 
 
+@contextmanager
+def webview_policy(app, arguments):
+    """Temporary app-scoped policy on the disposable x64 runner, not an app setting."""
+    require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted',
+            'WebView2 test policy is restricted to a GitHub-hosted runner')
+    # WebView2 150+ ignores environment/HKCU overrides for elevated hosts.
+    # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+    # HKLM is the documented admin-controlled channel; never set a wildcard.
+    names = (app.name, BUNDLE_ID)
+    access = winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, WEBVIEW_POLICY, 0, access) as key:
+        for name in (*names, '*'):
+            try:
+                winreg.QueryValueEx(key, name)
+            except FileNotFoundError:
+                continue
+            raise RuntimeError(f'Refusing to overwrite an existing WebView2 policy: {name}')
+        written = []
+        try:
+            for name in names:
+                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, arguments)
+                written.append(name)
+            yield
+        finally:
+            for name in written:
+                winreg.DeleteValue(key, name)
+
+
 def native_phase(app, phase, fixture, checkpoint, *documents):
     """Use the real default WebView2 profile; never substitute Edge/localStorage."""
     require(port_closed(9), 'Expected the test-only loopback proxy port to be closed')
     port = free_port()
+    require(port_closed(port), 'Expected an unused loopback CDP port')
     env = os.environ.copy()
-    # Debugging is process-local, loopback-only, and never enabled in the bundle.
-    # External web requests go to a closed local proxy; the app's local IPC stays local.
-    env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = (
+    # Use the same app-scoped admin policy for all phases, with a new loopback
+    # port for each launch. A closed local proxy blocks external web requests.
+    arguments = (
         f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
         '--proxy-server=http://127.0.0.1:9 '
         '--proxy-bypass-list=tauri.localhost;ipc.localhost;asset.localhost;localhost;127.0.0.1'
     )
+    # An environment override can shadow registry values on non-elevated hosts.
+    env.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', None)
     env.pop('WEBVIEW2_USER_DATA_FOLDER', None)
     env['HTTP_PROXY'] = env['HTTPS_PROXY'] = env['ALL_PROXY'] = 'http://127.0.0.1:9'
     env['NO_PROXY'] = '127.0.0.1,localhost,tauri.localhost,ipc.localhost,asset.localhost'
-    started = time.time_ns() // 1_000_000
-    studio = subprocess.Popen([app], cwd=app.parent, env=env)
-    try:
-        subprocess.run([
-            'node', '--experimental-strip-types', '--import', './tests/register-ts-extension-loader.mjs',
-            'tests/windows-upgrade-ui.mjs', str(port), phase, str(started), fixture, checkpoint, *documents,
-        ], env=env, timeout=100, check=True)
-        require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
-    finally:
-        for handle in windows(studio.pid).get('tauri window', []):
-            post(handle, WM_CLOSE, 0, 0)
+    with webview_policy(app, arguments):
+        started = time.time_ns() // 1_000_000
+        studio = subprocess.Popen([app], cwd=app.parent, env=env)
+        print(f'{phase}: launched installed Studio (pid={studio.pid}, loopback CDP port={port})', flush=True)
         try:
-            studio.wait(timeout=15)
-        except subprocess.TimeoutExpired as error:
-            subprocess.run(['taskkill', '/PID', str(studio.pid), '/T', '/F'],
-                           timeout=15, check=False)
-            studio.wait(timeout=10)
-            raise RuntimeError('Studio did not shut down cleanly; storage flush is unverified') from error
-        wait_until(lambda: port_closed(port), 'WebView2 debug listener survived shutdown')
-    require(studio.returncode == 0, f'Studio exited with {studio.returncode} in {phase}')
+            def window_ready():
+                require(studio.poll() is None, f'Studio exited during {phase} startup: {studio.returncode}')
+                return bool(windows(studio.pid).get('tauri window'))
+
+            wait_until(window_ready, f'Studio main window did not appear in {phase}', seconds=30)
+            print(f'{phase}: native main window is visible', flush=True)
+            subprocess.run([
+                'node', '--experimental-strip-types', '--import', './tests/register-ts-extension-loader.mjs',
+                'tests/windows-upgrade-ui.mjs', str(port), phase, str(started), fixture, checkpoint, *documents,
+            ], env=env, timeout=150, check=True)
+            require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
+        finally:
+            for handle in windows(studio.pid).get('tauri window', []):
+                post(handle, WM_CLOSE, 0, 0)
+            try:
+                studio.wait(timeout=15)
+            except subprocess.TimeoutExpired as error:
+                subprocess.run(['taskkill', '/PID', str(studio.pid), '/T', '/F'],
+                               timeout=15, check=False)
+                studio.wait(timeout=10)
+                raise RuntimeError('Studio did not shut down cleanly; storage flush is unverified') from error
+            wait_until(lambda: port_closed(port), 'WebView2 debug listener survived shutdown')
+        require(studio.returncode == 0, f'Studio exited with {studio.returncode} in {phase}')
 
 
 def historical_fixture(destination):
