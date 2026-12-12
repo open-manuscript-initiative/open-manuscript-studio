@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installMockStudioApi, signInToStudio } from "./support/mockStudioApi";
+import { loadVisualFixtureModules } from "./support/visualFixture";
 for (const width of [1440, 393]) {
   test(`edit and reopen image overlays and standalone graphical text (${width}px)`, async ({
     page,
@@ -10,14 +11,11 @@ for (const width of [1440, 393]) {
     await installMockStudioApi(page);
     await signInToStudio(page);
     await page.getByRole("button", { name: /^New OMI study/ }).click();
-    // Wait for the newly created manuscript editor before importing fixture modules.
-    await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
-    await page.evaluate(async () => {
-      const { useStudioStore } = await import("/src/app/useStudioStore.ts");
-      const { createImageBlock, createTextBoxBlock } =
-        await import("/src/model/visualBlocks.ts");
-      const { createTextBox } = await import("/src/model/textBoxes.ts");
-      const { decodeTextBoxContent, encodeTextBoxContent } = await import("/src/model/textBoxContent.ts");
+    const modules = await loadVisualFixtureModules(page);
+    await modules.evaluate(([
+      { useStudioStore }, { createImageBlock, createTextBoxBlock },
+      { createTextBox }, { decodeTextBoxContent, encodeTextBoxContent },
+    ]) => {
       const box = {
         ...createTextBox("English label"),
         x: 20,
@@ -68,7 +66,7 @@ for (const width of [1440, 393]) {
           },
         ],
       });
-    });
+    }).finally(() => modules.dispose());
     const image = page.locator("section.editor .omi-visual-block--image");
     await expect(image.locator(".omi-text-box-rendered")).toHaveText(
       "English label",

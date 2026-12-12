@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { addManuscriptTranslation, archiveTranslationAlignment, removeManuscriptTranslation, saveTranslationAlignment, synchronizeManuscriptTranslation } from '../app/translationActions';
 import { translateCatalog, useTranslation } from '../i18n';
@@ -99,6 +99,15 @@ function AlignmentEditor({ variant, alignment, profile, freshness, onSave, onArc
   const { locale } = useTranslation();
   const [paragraphs, setParagraphs] = useState(() => translationTargetUnits(alignment));
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
+  const splitFocus = useRef<string | null>(null);
+  // Focus the new field as it mounts. A later animation frame could steal
+  // focus back from the notes field after the translator has moved on.
+  useLayoutEffect(() => {
+    const id = splitFocus.current;
+    if (id === null) return;
+    splitFocus.current = null;
+    fields.current.get(id)?.focus();
+  }, [paragraphs]);
   const initial = translationTargetUnits(alignment);
   const targetChanged = initial.length !== paragraphs.length
     || paragraphs.some((part, i) => part.id !== initial[i].id || part.text !== initial[i].text);
@@ -109,9 +118,9 @@ function AlignmentEditor({ variant, alignment, profile, freshness, onSave, onArc
     const part = paragraphs[index];
     const cursor = fields.current.get(part.id)?.selectionStart ?? part.text.length;
     const id = crypto.randomUUID();
+    splitFocus.current = id;
     setParagraphs([...paragraphs.slice(0, index), {...part, text: part.text.slice(0, cursor)},
       { id, text: part.text.slice(cursor) }, ...paragraphs.slice(index + 1)]);
-    requestAnimationFrame(() => fields.current.get(id)?.focus());
   }
   const [notes, setNotes] = useState(alignment.notes);
   const [equivalence, setEquivalence] = useState(alignment.equivalence);

@@ -1,24 +1,46 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+async function prepareParagraphSplit(page: Page) {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.evaluate(async () => {
+    const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Original title' }));
+  });
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Translations', exact: true }).click();
+  const panel = page.locator('.omi-translation-panel');
+  await panel.getByRole('button', { name: 'Create translation', exact: true }).click();
+  const row = panel.locator('.omi-translation-alignment').first();
+  const target = row.getByLabel('Target text', { exact: true });
+  await target.fill('First.Second.');
+  await target.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(6, 6));
+  return { panel, row };
+}
+
+test('splitting a translation paragraph does not reclaim focus from translator notes', async ({ page }) => {
+  const { row } = await prepareParagraphSplit(page);
+  const notes = row.getByLabel('Translator notes', { exact: true });
+  const add = row.getByRole('button', { name: 'Add paragraph', exact: true });
+  // Move on immediately after React commits the split, before the next paint.
+  // Separate Playwright actions can miss this window on fast machines.
+  const focus = await add.evaluate(async (button: HTMLButtonElement, field) => {
+    button.click();
+    await Promise.resolve();
+    const afterSplit = document.activeElement?.getAttribute('aria-label');
+    field.focus();
+    await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); });
+    return { afterSplit, keptNotes: document.activeElement === field };
+  }, await notes.elementHandle());
+  expect(focus).toEqual({ afterSplit: 'Target text 2', keptNotes: true });
+});
 
 for (const width of [1440, 393]) {
   test(`translation review, source edit, and portable reopen (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await installMockStudioApi(page);
-    await signInToStudio(page);
-    await page.evaluate(async () => {
-      const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
-      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-      useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Original title' }));
-    });
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Translations', exact: true }).click();
-    const panel = page.locator('.omi-translation-panel');
-    await panel.getByRole('button', { name: 'Create translation', exact: true }).click();
-    const row = panel.locator('.omi-translation-alignment').first();
-    const target = row.getByLabel('Target text', { exact: true });
-    await target.fill('First.Second.');
-    await target.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(6, 6));
+    const { panel, row } = await prepareParagraphSplit(page);
     await row.getByRole('button', { name: 'Add paragraph', exact: true }).click();
     await expect(row.getByLabel('Target text 1', { exact: true })).toHaveValue('First.');
     await expect(row.getByLabel('Target text 2', { exact: true })).toHaveValue('Second.');
@@ -40,6 +62,7 @@ for (const width of [1440, 393]) {
     await expect(row.getByLabel('Target text 1', { exact: true })).toHaveValue('First.');
     const second = row.getByLabel('Target text 2', { exact: true });
     await expect(second).toHaveValue('Second.');
+    await expect(row.getByLabel('Translator notes', { exact: true })).toHaveValue('Reviewed terminology');
     await second.fill('Second, edited.');
     await row.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(row.getByText('History (1)', { exact: true })).toBeVisible();
