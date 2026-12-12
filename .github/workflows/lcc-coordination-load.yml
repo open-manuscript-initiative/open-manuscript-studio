@@ -1,0 +1,84 @@
+name: LCC coordination load evidence
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lcc-coordination-load.yml'
+      - 'scripts/benchmark-coordination-load.mjs'
+      - 'scripts/lcc-load/**'
+      - 'tests/lcc-coordination-*.test.mjs'
+      - 'server/src/**'
+      - 'server/prisma/**'
+      - 'server/prisma*.config.ts'
+      - 'server/tsconfig.json'
+      - 'server/package*.json'
+      - 'package*.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lcc-coordination-load-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coordination-load:
+    name: Measure 20, 50 and 100 simultaneous coordination clients
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix server ci
+
+      - name: Build the production API and Prisma clients
+        env:
+          # Generation only. The benchmark creates its own cluster and URLs.
+          DATABASE_URL: postgresql://not_used:not_used@127.0.0.1:1/not_used
+          IDENTITY_DATABASE_URL: postgresql://not_used:not_used@127.0.0.1:1/not_used
+        run: npm --prefix server run build
+
+      - name: Ensure PostgreSQL 16 binaries are available
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ] || [ ! -x /usr/lib/postgresql/16/bin/postgres ]; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y postgresql-16
+          fi
+
+      - name: Verify workload, evidence and process cleanup contracts
+        run: node --test tests/lcc-coordination-*.test.mjs
+
+      - name: Measure the complete fixed coordination workload
+        run: node scripts/benchmark-coordination-load.mjs --output benchmark-results/lcc-coordination
+
+      - name: Publish the observed summary
+        if: always()
+        run: |
+          if [ -f benchmark-results/lcc-coordination/summary.md ]; then
+            cat benchmark-results/lcc-coordination/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain numerical evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcc-coordination-load-${{ github.run_attempt }}
+          path: |
+            benchmark-results/lcc-coordination/evidence.json
+            benchmark-results/lcc-coordination/summary.md
+          if-no-files-found: warn
+          retention-days: 30

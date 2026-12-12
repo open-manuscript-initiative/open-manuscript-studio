@@ -66,3 +66,9 @@ LCC-11a adds [server document-processing policy](server-compute-policy.md):
 operators can disable standalone shared processing while retaining the
 coordination and publication trust boundaries. Local operations remain
 independent of server policy discovery.
+
+LCC-12a adds the [coordination load benchmark](coordination-load-benchmark.md),
+with fixed 20/50/100-actor trials against the real API, Hocuspocus and an owned
+PostgreSQL cluster. Its process, traffic and convergence evidence covers
+coordination; browser/device measurements and document-processing comparisons
+remain further LCC-12 work.
