@@ -917,6 +917,10 @@ for (const runtime of ['web', 'android'] as const) {
       const {useStudioStore} = await import('/src/app/useStudioStore.ts');
       useStudioStore.getState().setTitle('Fit page specimen');
     });
+    if (runtime === 'android') {
+      // The IPC mock alone does not set Tauri's native-runtime flag.
+      await page.evaluate(() => Object.defineProperty(window, 'isTauri', { value: true }));
+    }
     await page.evaluate(async () => {
       const { useStudioStore } = await import('/src/app/useStudioStore.ts');
       const store = useStudioStore.getState();
@@ -942,6 +946,9 @@ for (const runtime of ['web', 'android'] as const) {
       })).toBe(true);
     }
     await checkFit();
+    if (runtime === 'android') {
+      await expect(dialog.locator('iframe')).toHaveAttribute('src', '/local-typesetter/index.html');
+    }
     if (await page.evaluate(() => document.fullscreenEnabled))
       await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
     await dialog.getByRole('button', {name:'Next page'}).click();
@@ -963,6 +970,42 @@ for (const runtime of ['web', 'android'] as const) {
   });
 }
 
+test('the preview paints above the editor when fullscreen is granted or denied', async ({page}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name:/^New OMI study/}).click();
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Fullscreen paint specimen');
+  });
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  const dialog = page.getByRole('dialog', {name:'Print preview'});
+  for (const denied of [false, true]) {
+    if (denied) await page.evaluate(() => {
+      document.documentElement.requestFullscreen = async () => { throw new TypeError('Denied'); };
+    });
+    await switcher.getByRole('button', {name:/^Workspace:/}).click();
+    await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
+    await expect(dialog.getByRole('button', {name:'Prepare all pages for printing'})).toBeEnabled();
+    if (await page.evaluate(() => document.fullscreenEnabled))
+      expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(!denied);
+    // A modal behind the fullscreen root still passes visibility and hit tests.
+    // Sample its painted header, independent of fonts, translations or theme.
+    await dialog.locator('header').evaluate(el => { el.style.background = 'rgb(25, 115, 215)'; });
+    const pixel = await page.screenshot({clip:{x:4, y:4, width:1, height:1}, scale:'css'});
+    expect(await page.evaluate(async bytes => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    }, [...pixel])).toEqual([25, 115, 215, 255]);
+    await dialog.getByRole('button', {name:'Close preview'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  }
+});
+
 test('closing the workspace print preview cancels a pending render and keeps the selected workspace', async ({page}) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
@@ -974,7 +1017,7 @@ test('closing the workspace print preview cancels a pending render and keeps the
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let started = false;
-  await page.route('**/local-typesetter/viewer.js', async route => {
+  await page.route('**/local-typesetter/viewer-*.html', async route => {
     started = true;
     await gate;
     await route.abort().catch(() => {});
@@ -1001,6 +1044,12 @@ test('local preview isolates pagination attempts, cancels and retries without re
   await page.evaluate(async () => {
     const {useStudioStore} = await import('/src/app/useStudioStore.ts');
     useStudioStore.getState().setTitle('Local pagination lifecycle specimen');
+    // Simulate a host policy which only allows external scripts. The viewer
+    // must use the static sandbox before the first manuscript handoff.
+    const policy = document.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "script-src 'self'";
+    document.head.append(policy);
   });
   let requests = 0;
   let loads = 0;
@@ -1058,7 +1107,129 @@ test('local preview isolates pagination attempts, cancels and retries without re
   await expect(dialog).toHaveCount(0);
 });
 
-test('the whole issue paginates locally and keeps each opening DOI on its own physical page', async ({page}) => {
+test('web print preview prepares a fresh isolated print session after going offline', async ({page, context}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name: /^New OMI study/}).click();
+  const setTitle = (title: string) => page.evaluate(async title => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle(title);
+  }, title);
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  const dialog = page.getByRole('dialog', {name:'Print preview'});
+  const viewer = dialog.frameLocator('iframe.local-publication-pages');
+  const paper = viewer.locator('[data-vivliostyle-page-container]').first();
+  const open = async () => {
+    await switcher.getByRole('button', {name:/^Workspace:/}).click();
+    await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
+    await expect(paper).toBeVisible();
+  };
+  const programs: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/local-typesetter/')) programs.push(request.url());
+  });
+  await setTitle('Before disconnect');
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    const {createAssetMetadata} = await import('/src/model/assets.ts');
+    const {createImageBlock} = await import('/src/model/visualBlocks.ts');
+    const {createTextBox} = await import('/src/model/textBoxes.ts');
+    const {putAssetPayload} = await import('/src/services/assetRepository.ts');
+    const {manuscript, loadManuscript} = useStudioStore.getState();
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#008080';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), c => c.charCodeAt(0));
+    const asset = await createAssetMetadata(bytes, { id: 'preview-plate', mediaType: 'image/png' });
+    await putAssetPayload(manuscript.id, asset.id, bytes);
+    const figure = createImageBlock({ assetId: asset.id, src: '', mediaType: asset.mediaType,
+      alt: 'Plate', width: canvas.width, height: canvas.height, textBoxes: [createTextBox('Map legend')] });
+    loadManuscript({ ...manuscript, assets: [asset], sections: [{id: 'chapter', title: 'Chapter', blocks: [figure]}] });
+  });
+  await open();
+  expect(programs).toHaveLength(1);
+  expect(programs[0]).toMatch(/\/local-typesetter\/viewer-[a-f0-9]{64}\.html$/);
+  expect(await paper.evaluate(() => window.origin)).toBe('null');
+  expect(await dialog.locator('iframe').evaluate((frame: HTMLIFrameElement) =>
+    frame.srcdoc.includes("script-src 'sha256-") && !frame.srcdoc.includes('Before disconnect'))).toBe(true);
+  await expect(paper).toContainText('Before disconnect');
+  const unexpected: string[] = [];
+  page.on('request', request => {
+    if (/\/local-typesetter\/|\/media\/images\/|\/api\/publication\/|127\.0\.0\.1:43871/.test(request.url())) unexpected.push(request.url());
+  });
+  await context.setOffline(true);
+  await dialog.getByRole('button', {name:'Prepare all pages for printing'}).click();
+  await expect(dialog.getByRole('button', {name:'Print / Save as PDF'})).toBeEnabled();
+  await expect(paper).toContainText('Before disconnect');
+  await expect(paper).toContainText('Map legend');
+  expect(await paper.locator('svg image').evaluate(image =>
+    (image.getAttribute('href') ?? image.getAttribute('xlink:href'))?.startsWith('data:image/png;base64,'))).toBe(true);
+  await paper.evaluate(() => { window.print = () => document.body.setAttribute('data-print-called', 'yes'); });
+  await dialog.getByRole('button', {name:'Print / Save as PDF'}).click();
+  await expect(viewer.locator('body')).toHaveAttribute('data-print-called', 'yes');
+  await dialog.getByRole('button', {name:'Close preview'}).click();
+  await setTitle('After disconnect');
+  await page.evaluate(async () => {
+    const { loadPublicationStyle, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
+    const style = loadPublicationStyle();
+    style.fonts.body.family = 'Courier New';
+    style.styles.articleTitlePrimary.fontSize = 21;
+    localStorage.setItem(PUBLICATION_STYLE_STORAGE_KEY, JSON.stringify(style));
+  });
+  await open();
+  await expect(paper).toContainText('After disconnect');
+  const heading = paper.locator('h1').first();
+  expect(await heading.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(28, 1);
+  await expect(heading).toHaveCSS('font-family', /Courier New/);
+  await expect(paper).not.toContainText('Before disconnect');
+  expect(unexpected).toEqual([]);
+});
+
+test('a missing, damaged or oversized viewer never receives a manuscript and explicit retry restores the preview', async ({page}) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name: /^New OMI study/}).click();
+  await page.evaluate(async () => {
+    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Viewer integrity specimen');
+  });
+  let attempts = 0;
+  const unexpected: string[] = [];
+  page.on('request', request => {
+    if (/\/local-typesetter\/(?:index\.html|viewer\.js)|\/api\/publication\/|127\.0\.0\.1:43871/.test(request.url())) unexpected.push(request.url());
+  });
+  await page.route('**/local-typesetter/viewer-*.html', async route => {
+    const request = route.request();
+    expect(request.method()).toBe('GET');
+    expect(request.postData()).toBeNull();
+    expect(request.headers().authorization).toBeUndefined();
+    expect(request.headers().referer).toBeUndefined();
+    attempts++;
+    if (attempts === 1) return route.abort('internetdisconnected');
+    const response = await route.fetch();
+    const body = await response.body();
+    expect(request.url()).toContain(createHash('sha256').update(body).digest('hex'));
+    if (attempts === 2) body[0] ^= 1;
+    return route.fulfill({ contentType: 'text/html', body: attempts === 3 ? Buffer.concat([body, Buffer.from(' ')]) : body });
+  });
+  const switcher = page.locator('.focus-workspace-switcher:visible');
+  await switcher.getByRole('button', {name:/^Workspace:/}).click();
+  await switcher.getByRole('menuitem', {name:'Print preview', exact:true}).click();
+  const dialog = page.getByRole('dialog', {name:'Print preview'});
+  for (const attempt of [1, 2, 3]) {
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    expect(attempts).toBe(attempt);
+    await expect(dialog.locator('iframe')).toHaveCount(0);
+    await expect(dialog.getByRole('button', {name:'Prepare all pages for printing'})).toBeDisabled();
+    await dialog.getByRole('button', {name:'Retry local preview'}).click();
+  }
+  await expect(dialog.frameLocator('iframe').locator('[data-vivliostyle-page-container]').first()).toContainText('Viewer integrity specimen');
+  expect(attempts).toBe(4);
+  expect(unexpected).toEqual([]);
+});
+
+test('the whole issue paginates locally and keeps each opening DOI on its own physical page after going offline', async ({page}) => {
   test.setTimeout(120_000);
   const { createLongRunningIssueFixture } = await import('../tests/fixtures/ojsIssueHandoff');
   await installMockStudioApi(page);
@@ -1085,13 +1256,18 @@ test('the whole issue paginates locally and keeps each opening DOI on its own ph
   const pages = dialog.frameLocator('iframe').locator('[data-vivliostyle-page-container]');
   await expect(pages.first()).toBeVisible();
   expect(await pages.count()).toBeLessThan(8);
+  await page.context().setOffline(true);
   await dialog.getByRole('button', {name: 'Prepare all pages for printing'}).click();
   await expect(dialog.getByRole('button', {name: 'Print / Save as PDF'})).toBeEnabled({timeout:90_000});
   const evidence = await pages.evaluateAll(nodes => nodes.map((el, i) => ({
+    notes: (el.textContent?.replaceAll('\u00ad', '').match(/Forrásmegjelölés/g) ?? []).length,
     page: i+1, heading: el.querySelector('h2 .section-title')?.textContent,
     links: [...el.querySelectorAll('[data-vivliostyle-page-margin-box] a')].map(a => a.getAttribute('href')),
   })));
   expect(evidence.length).toBeGreaterThan(32);
+  const notes = evidence.reduce((total, page) => total + page.notes, 0);
+  console.log('Offline issue pages', evidence.length, 'footnotes', notes);
+  expect(notes).toBe(152);
   await expect(dialog.getByLabel('PDF page')).toHaveText('1 / ' + evidence.length);
   await dialog.getByRole('button', {name:'Next page', exact:true}).click();
   await expect(dialog.getByLabel('PDF page')).toHaveText('2 / ' + evidence.length);

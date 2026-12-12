@@ -30,6 +30,7 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
   const [open, setOpen] = useState(false);
   const documentId = useStudioStore(state => state.hasOpenDocument ? state.manuscript.id : null);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [enteringFullscreen, setEnteringFullscreen] = useState(false);
   useEffect(() => { setPreviewId(null); }, [documentId]);
   const fullscreenRequest = useRef<Promise<void> | null>(null);
   useEffect(() => {
@@ -146,22 +147,27 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
             ref={element => { itemRefs.current[workspaceIds.length] = element; }}
             onKeyDown={event => handleItemKey(event, workspaceIds.length)}
             onClick={() => {
-              if (!documentId) return;
+              if (!documentId || previewId) return;
               closeMenu(true);
-              // Request native fullscreen in the click gesture. The dialog also
-              // fills the visual viewport on devices that do not grant it.
+              // Keep the user gesture, but open the modal only after the root
+              // enters the top layer. Otherwise it can paint over the dialog.
               if (document.fullscreenEnabled && !document.fullscreenElement) {
                 const request = document.documentElement.requestFullscreen({ navigationUI: 'hide' });
                 fullscreenRequest.current = request;
-                void request.catch(() => {});
-              }
+                setEnteringFullscreen(true);
+                const settled = () => {
+                  if (fullscreenRequest.current === request) setEnteringFullscreen(false);
+                };
+                // A denied request still gets the viewport-filling dialog.
+                void request.then(settled, settled);
+              } else setEnteringFullscreen(false);
               setPreviewId(documentId);
             }}>
             <Printer size={17} aria-hidden="true" /><span>{copy.printPreview}</span>
           </button>
         </div>
       ) : null}
-      {previewId && previewId === documentId &&
+      {previewId && previewId === documentId && !enteringFullscreen &&
         <WorkspacePrintPreview title={copy.printPreview} onClose={() => setPreviewId(null)} />}
     </div>
   );

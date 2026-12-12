@@ -49,6 +49,48 @@ publication-build foundation:
 The authoritative source remains the committed OMI manuscript. PDF is a derived
 publication artifact.
 
+## LCC-10a — Continue printing in an open browser tab after a disconnect
+
+Open the workspace print preview while connected. Once the first page appears
+in a supported browser, **Prepare all pages for printing** and **Print / Save
+as PDF** can run in that tab without another viewer download. You can also
+close the preview, edit the manuscript and reopen the preview using the
+already loaded application modules, language patterns and local assets.
+
+The build emits one self-contained viewer alongside the installed app's static
+viewer. Its filename identifies the exact SHA-256 of the entire file. The
+browser makes a same-origin GET without credentials, redirects or referrer,
+limits the response to the size recorded at build time (at most 2 MiB), and
+checks the length and SHA-256 before creating the frame. An interrupted,
+oversized or mismatched response enables an explicit local retry. Closing a
+pending preview cancels its download. A new build selects a new file whenever
+the viewer program or template changes.
+
+Print preparation embeds the checked original image for both ordinary figures
+and the SVG backgrounds behind text labels. It counts every use against the
+output size limit before encoding, reads each referenced asset once and
+rejects missing or changed artwork. Ordinary hyperlinks remain untouched.
+
+The tab keeps only the verified viewer program in memory. This works on
+shared devices without saving manuscript data, rendering results or session
+credentials in a new persistent cache. Each attempt starts in a fresh opaque
+sandbox with one allowed script identified by its hash. The document travels
+over the private port after the handshake. Reopening the dialog regenerates
+the source and reevaluates the publication style and fonts.
+
+Installed apps use the packaged static viewer. Browsers without Web Crypto
+or iframe `srcdoc` use the static viewer too. Some hosts restrict scripts in
+embedded documents. If the embedded viewer loads but cannot connect within
+1.5 seconds while online, Studio tries the static sandbox before sending any
+manuscript. That path can require connectivity for each new frame. No failure
+selects a remote processing service.
+
+This covers a running tab. Reloading Studio offline, loading new language
+patterns and generating a press PDF are separate operations. The browser
+regressions exercise a disconnect after the first page of a complete issue,
+footnote and DOI placement, a change of title and typography, cancellation,
+host restrictions and recovery from a missing or damaged program.
+
 ## Rendering pipeline
 
 The Studio client:

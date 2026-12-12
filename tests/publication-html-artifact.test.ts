@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAssetMetadata } from '../src/model/assets.ts';
+import { createTextBox } from '../src/model/textBoxes.ts';
+import { createImageBlock } from '../src/model/visualBlocks.ts';
+import { assetPath, createAssetMetadata } from '../src/model/assets.ts';
 import { createDocumentStructureProfile } from '../src/model/documentProfile.ts';
 import { putAssetPayload } from '../src/services/assetRepository.ts';
-import { buildPublicationHtmlArtifact } from '../src/services/publicationHtmlArtifact.ts';
+import { buildPublicationHtmlArtifact, inlinePublicationArtifactImages } from '../src/services/publicationHtmlArtifact.ts';
 import { createHtmlGalleyStudy } from './fixtures/htmlGalleyStudy.ts';
 
 test('demo study produces a portable semantic HTML publication artifact', async () => {
@@ -53,4 +55,32 @@ test('does not render an edited volume through the study HTML publication render
   const manuscript = createHtmlGalleyStudy();
   manuscript.documentStructure = createDocumentStructureProfile('volume');
   await assert.rejects(buildPublicationHtmlArtifact(manuscript), /standalone study/);
+});
+
+test('labelled figures embed the verified background without rewriting ordinary hyperlinks', async () => {
+  const manuscript = createHtmlGalleyStudy();
+  const bytes = Uint8Array.of(1, 2, 3);
+  const asset = await createAssetMetadata(bytes, { id: 'annotated', mediaType: 'image/png' });
+  manuscript.assets = [asset];
+  manuscript.sections[0]!.blocks.push(createImageBlock({
+    assetId: asset.id, src: '', mediaType: asset.mediaType, alt: 'Plate', textBoxes: [createTextBox('Legend')],
+  }));
+  await assert.rejects(buildPublicationHtmlArtifact(manuscript), /integrity/);
+  await putAssetPayload(manuscript.id, asset.id, bytes);
+  const html = await buildPublicationHtmlArtifact(manuscript);
+  assert.match(html, /<image href="data:image\/png;base64,AQID"/);
+  assert.match(html, /Legend/);
+  assert.doesNotMatch(html, /href="media\//);
+
+  const link = `<a href="${assetPath(asset)}">Eredeti ábra</a>`;
+  const mixed = link + `<img src="${assetPath(asset)}"><svg><image width="80" href="${assetPath(asset)}"/></svg>`;
+  const embedded = await inlinePublicationArtifactImages(mixed, manuscript);
+  assert.ok(embedded.startsWith(link));
+  assert.equal(embedded.match(/data:image\/png;base64,AQID/g)?.length, 2);
+  const limit = Buffer.byteLength(embedded);
+  assert.equal(await inlinePublicationArtifactImages(mixed, manuscript, limit), embedded);
+  await assert.rejects(inlinePublicationArtifactImages(mixed, manuscript, limit - 1), /exceeds/);
+  await assert.rejects(inlinePublicationArtifactImages('<svg><image href="https://example.test/plate"/></svg>', manuscript), /Import remote images/);
+  await putAssetPayload(manuscript.id, asset.id, Uint8Array.of(3, 2, 1));
+  await assert.rejects(buildPublicationHtmlArtifact(manuscript), /integrity/);
 });
