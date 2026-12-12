@@ -47,6 +47,7 @@ on:
       - 'tests/windows-login-heading.ps1'
       - 'tests/windows-upgrade.py'
       - 'tests/windows-upgrade-ui.mjs'
+      - 'tests/windows-msi-transition.py'
       - 'src/i18n/storage.ts'
       - 'src/main.tsx'
       - 'src/languages/languagePreferences.ts'
@@ -390,6 +391,24 @@ jobs:
           if ($uninstall.ExitCode -notin @(0, 3010)) {
             throw "MSI uninstall failed with exit code $($uninstall.ExitCode)."
           }
+
+      - name: Verify migration from the pinned public MSI to the candidate EXE
+        if: matrix.artifact == 'windows-x86_64'
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
+          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
+          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-x64.msi'
+          curl.exe --fail --location --retry 3 --retry-max-time 180 --connect-timeout 20 --max-time 150 `
+            --output $previous 'https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v0.3.0-beta.13/Open-Manuscript-Studio-Windows-x64.msi'
+          if ($LASTEXITCODE) { throw 'Could not download the pinned public MSI.' }
+          if ((Get-FileHash -Algorithm SHA256 $previous).Hash.ToLowerInvariant() -ne '2974f792b0317bd9f4415da464cd03873bab50544cf16822ad43f98899d1a724') {
+            throw 'Pinned public MSI digest mismatch.'
+          }
+          python -u tests/windows-msi-transition.py $previous $nsis[0].FullName
+          if ($LASTEXITCODE) { throw 'MSI-to-EXE migration regression failed.' }
 
       - name: Verify Windows EXE, language handoff, silent update and removal
         if: matrix.artifact == 'windows-x86_64'
