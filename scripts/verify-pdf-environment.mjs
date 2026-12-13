@@ -1,13 +1,13 @@
-/** Offline consistency check for the three downloaded files and an optional archived declaration. */
+/** Offline consistency check for the three downloaded files and optional archived declaration and request. */
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { parsePdfEnvironment, PDF_ENVIRONMENT_MAX_BYTES } from '../src/services/pdfEnvironmentProtocol.ts';
 import { parsePdfEnvironmentReceipt, PDF_ENVIRONMENT_BUILD_MAX_BYTES, PDF_ENVIRONMENT_RECEIPT_MAX_BYTES } from '../src/services/pdfEnvironmentReceipt.ts';
-import { INSTITUTIONAL_INPUT_BYTES, INSTITUTIONAL_OUTPUT_BYTES } from '../src/services/institutionalPdfProtocol.ts';
-import { PERSONAL_LIMITS } from '../src/services/personalPdfProtocol.ts';
+import { INSTITUTIONAL_FILE, INSTITUTIONAL_INPUT_BYTES, INSTITUTIONAL_OUTPUT_BYTES } from '../src/services/institutionalPdfProtocol.ts';
+import { PERSONAL_FILE, PERSONAL_LIMITS } from '../src/services/personalPdfProtocol.ts';
 
-const usage = 'Usage: node scripts/verify-pdf-environment.mjs PDF BUILD_JSON RECEIPT_JSON [PROVIDER_DECLARATION_JSON]';
+const usage = 'Usage: node scripts/verify-pdf-environment.mjs PDF BUILD_JSON RECEIPT_JSON [PROVIDER_DECLARATION_JSON] [--input REQUEST_JSON]';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const text = value => typeof value === 'string' && value.trim().length > 0;
 
@@ -86,7 +86,20 @@ function verifyBuild(bytes, receipt) {
   // Studio emits pretty JSON with a final LF. Round-tripping also rejects duplicate keys.
   check(raw === JSON.stringify(build, null, 2) + '\n');
   check(id === 'urn:omi:publication-build:sha256:' + sha256(canonical(identity)));
-  return output.byteLength;
+  return { length: output.byteLength, htmlLength: rendererInput.byteLength, inputLimit };
+}
+
+// Read the exact pre-approval review copy. Never render or log its private HTML.
+function verifyInput(path, receipt, { inputLimit, htmlLength }) {
+  const bytes = read(path, inputLimit);
+  check(sha256(bytes) === receipt.requestSha256);
+  const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const request = JSON.parse(raw);
+  fields(request, ['html', 'fileName']);
+  const { html, fileName } = request;
+  check(fileName === (receipt.provider === 'personal' ? PERSONAL_FILE : INSTITUTIONAL_FILE));
+  check(typeof html === 'string' && Buffer.byteLength(html) === htmlLength &&
+    sha256(html) === receipt.rendererInputSha256 && raw === JSON.stringify({ html, fileName }));
 }
 
 function verifyDeclaration(bytes, receipt) {
@@ -100,24 +113,30 @@ function verifyDeclaration(bytes, receipt) {
   check(isDeepStrictEqual(match ? { version: match.version, sha256: match.sha256 } : null, icc));
 }
 
-function verify([pdfPath, buildPath, receiptPath, declarationPath]) {
+function verify([pdfPath, buildPath, receiptPath, declarationPath], inputPath) {
   const receipt = parsePdfEnvironmentReceipt(read(receiptPath, PDF_ENVIRONMENT_RECEIPT_MAX_BYTES));
-  const length = verifyBuild(read(buildPath, PDF_ENVIRONMENT_BUILD_MAX_BYTES), receipt);
+  const build = verifyBuild(read(buildPath, PDF_ENVIRONMENT_BUILD_MAX_BYTES), receipt);
   if (declarationPath !== undefined) verifyDeclaration(read(declarationPath, PDF_ENVIRONMENT_MAX_BYTES), receipt);
+  if (inputPath !== undefined) verifyInput(inputPath, receipt, build);
+  const { length } = build;
   const pdf = read(pdfPath, length);
   check(pdf.length === length && pdf.subarray(0, 5).toString() === '%PDF-' &&
     /%%EOF[\t\n\f\r ]*$/.test(pdf.subarray(-1024).toString()) && sha256(pdf) === receipt.pdfSha256);
   console.log('PDF, build and environment receipt agree.');
   console.log(declarationPath !== undefined ? 'Archived provider declaration matches.' : 'Provider declaration not checked.');
+  if (inputPath !== undefined) console.log('Archived request and renderer HTML match.');
 }
 
 const args = process.argv.slice(2);
+const inputIndex = args.indexOf('--input');
+const paths = inputIndex === -1 ? args : args.slice(0, inputIndex);
 if (args.length === 1 && args[0] === '--help') console.log(usage);
-else if (args.length !== 3 && args.length !== 4) {
+else if (![3, 4].includes(paths.length) ||
+    (inputIndex !== -1 && (args.length !== inputIndex + 2 || args.at(-1) === '--input'))) {
   console.error(usage);
   process.exitCode = 2;
 } else {
-  try { verify(args); }
+  try { verify(paths, inputIndex === -1 ? undefined : args.at(-1)); }
   catch {
     // Files, JSON fragments, native diagnostics and paths may be private.
     console.error('PDF environment verification failed. Check the original files and their digests.');

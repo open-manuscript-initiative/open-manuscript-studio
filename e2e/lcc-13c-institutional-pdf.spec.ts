@@ -175,7 +175,8 @@ async function prepare(page: Page, mode: Mode) {
   }
   expect(calls).toEqual([]);
   await panel.getByTestId('inst-pdf-prepare').click();
-  if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel, manifest };
+  let reviewPath: string | undefined;
+  if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel, manifest, reviewPath };
   const input = panel.getByTestId('inst-pdf-input');
   await expect(input).toContainText(/[a-f0-9]{64}/);
   transfer.input = (await input.innerText()).match(/[a-f0-9]{64}/)![0];
@@ -186,6 +187,7 @@ async function prepare(page: Page, mode: Mode) {
   await expect(start).toBeDisabled();
   if (mode === 'complete') {
     const local = await download(page, panel.getByTestId('inst-pdf-review'));
+    reviewPath = local.path;
     expect(local.fileName).toBe('institutional-pdf-input.json');
     expect(digest(local.bytes)).toBe(transfer.input);
     expect(JSON.parse(local.bytes.toString()).html).toContain(title);
@@ -217,14 +219,18 @@ async function prepare(page: Page, mode: Mode) {
   await expect(panel.getByTestId('inst-pdf-environment-download')).toHaveCount(0);
   await expect(start).toBeEnabled();
   await start.click();
-  return { api, calls, fallback, transfer, panel, manifest };
+  return { api, calls, fallback, transfer, panel, manifest, reviewPath };
 }
 
 test('LCC-13c: one approved snapshot goes directly to the institutional provider and yields a matching PDF and build record', async ({ page }) => {
-  const { api, calls, fallback, transfer, panel } = await prepare(page, 'complete');
+  const { api, calls, fallback, transfer, panel, reviewPath } = await prepare(page, 'complete');
   await expect(panel.getByTestId('inst-pdf-success')).toBeVisible();
   const { artifact, sidecar, receipt, build, storage } = await checkPdfDownloads(page, panel, 'institutional', transfer, 'publication');
   expect(artifact.bytes).toEqual(pdf);
+  expect(reviewPath).toBeTruthy();
+  await promisify(execFile)(process.execPath, [
+    'scripts/verify-pdf-environment.mjs', artifact.path, sidecar.path, receipt.path, '--input', reviewPath!,
+  ], { timeout: 10_000 });
   const source = await page.evaluate(async () => {
     const { manuscript } = (await import('/src/app/useStudioStore.ts')).useStudioStore.getState();
     return { id: manuscript.id, revisionId: manuscript.headRevisionId };
