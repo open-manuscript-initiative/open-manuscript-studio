@@ -124,8 +124,13 @@ test('a full inventory stays bounded and an incomplete review still requires ack
 test('the receipt parser rejects altered encoding, duplicate fields and inconsistent rehashed claims', async () => {
   const raw = createPdfEnvironmentReceipt(await setup(environment.manifest));
   assert.ok(raw);
+  // A normal JSON reader silently discards the first provider. Verify the
+  // duplicate is rejected even though the decoded fields and checksum match.
+  const duplicate = '{"provider":"personal",' + raw.slice(1);
+  assert.deepEqual(JSON.parse(duplicate), JSON.parse(raw));
+  assert.throws(() => parse(duplicate));
   for (const invalid of ['', raw.slice(0, -1), '\ufeff' + raw, raw.replace('institutional', 'personal'),
-    raw.replace('{', '{"provider":"personal",'), raw.replace('65537', '65536')]) {
+    raw.replace('65537', '65536')]) {
     assert.throws(() => parse(invalid));
   }
   assert.throws(() => parsePdfEnvironmentReceipt(Buffer.from([0xff])));
