@@ -39,6 +39,20 @@ publication gates.
 
 Enter the session pairing code printed in the terminal. The processor binds to 127.0.0.1:43871, accepts only the configured Studio origin and processes one job at a time. If the browser requests local network access, allow it for your Studio origin. Closing the terminal ends the session. A connection or rendering failure never retries against the Studio server. The server is available as an explicit choice for installations that provide it.
 
+## Checking which PDF request produced a result
+
+Pair with the updated workstation and reopen **PDF processing** to see the
+current verification mode. Studio checks the job ID and SHA-256 digests of
+the exact request and returned PDF for every new standard PDF render. If
+verification fails, Studio discards the result. Check the pairing and tool
+versions before starting a new export.
+
+Earlier workstations still work without this extra check. To enable it,
+stop the old process, download the updated `workstation.mjs`, start it and
+pair again. An unknown advertised protocol blocks rendering before upload.
+See the [render-pdf/1 contract](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/architecture/pdf-compute-provider.md)
+for compatibility, limits and the distinction from print validation.
+
 ## LCC-02: one processing destination for a reviewed issue
 
 Studio captures the selected processing destination before generating the full

@@ -92,7 +92,8 @@ jobs:
       matrix:
         include:
           - target: linux-x64
-            runner: ubuntu-22.04
+            # The article extractor requires qpdf JSON v2 (qpdf 11+).
+            runner: ubuntu-24.04
           - target: windows-x64
             runner: windows-latest
           - target: macos-arm64
@@ -159,6 +160,8 @@ jobs:
           if [ "$TARGET" = linux-x64 ]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends qpdf poppler-utils
+            qpdf --version
+            qpdf --empty --json=2 --json-key=qpdf --json-object=trailer >/dev/null
             npx --no-install playwright install --with-deps chromium
           else
             npx --no-install playwright install chromium

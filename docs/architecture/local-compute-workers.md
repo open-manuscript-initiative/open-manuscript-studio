@@ -87,3 +87,7 @@ LCC-12d adds [live collaborative reader export](collaborative-revision-export.md
 Two real browser users edit an actual OMI study, export revision-bound PDFs
 through local/shared processors, reject a pending export after a peer deletion,
 and verify the recovered PDF, sidecar and persisted collaborative state.
+
+LCC-13a introduces the [local PDF compute provider](pdf-compute-provider.md).
+An updated workstation and Studio verify the specific request and PDF bytes
+for each render while retaining compatibility with older installations.

@@ -17,7 +17,7 @@ signature. A digest or successful bootstrap is not a redistribution license.
 
 | Target | CI runner | Upstream archive |
 | --- | --- | --- |
-| Linux x64 (glibc) | ubuntu-22.04 | linux-x64.tar.xz |
+| Linux x64 (glibc) | ubuntu-24.04 | linux-x64.tar.xz |
 | Windows x64 | windows-latest | win-x64.zip |
 | macOS Apple Silicon | macos-15 | darwin-arm64.tar.xz |
 | macOS Intel | macos-15-intel | darwin-x64.tar.xz |
@@ -90,7 +90,8 @@ The isolated candidate runs the real Vivliostyle CLI and JATS DTD/WASM through
 authenticated loopback using only synthetic specimens. The smoke checks PDF
 bytes and renderer version, valid and invalid JATS with exact XML digests,
 unsafe entity rejection and refusal of a non-embedded remote PDF resource.
-Linux also exercises qpdf/Poppler page inspection, physical page extraction and
+The Linux runner checks qpdf JSON v2 support (qpdf 11 or later) before
+installing Chromium. It exercises qpdf/Poppler page inspection, physical page extraction and
 semantic PDF import through the same workstation. The other platforms explicitly
 report those three operations as not tested; runner-installed Linux PDF tools
 are not bundled. Receipt hashes bind the bootstrap, candidate lock evidence,
