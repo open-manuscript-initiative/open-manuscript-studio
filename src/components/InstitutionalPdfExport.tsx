@@ -6,7 +6,7 @@ import { useAuthStore } from '../store/authStore';
 import { downloadBlobInBrowser } from '../services/browserBlobDownload';
 import { buildSelectedPdfSource, pdfFileName, type PdfContentMode, type PdfExportMode } from '../services/exportPdf';
 import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../services/institutionalPdf';
-import { PersonalPdfLimitError, preparePersonalPdf, defaultPersonalPdfSettings, type PersonalPdfSession, type PersonalPdfSettings } from '../services/personalPdf';
+import { inspectPersonalPdf, type PersonalPdfOffer, PersonalPdfLimitError, preparePersonalPdf, defaultPersonalPdfSettings, type PersonalPdfSession, type PersonalPdfSettings } from '../services/personalPdf';
 import { PERSONAL_SECRET } from '../services/personalPdfProtocol';
 import { preparePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
 import { createPdfEnvironmentReceipt } from '../services/pdfEnvironmentReceipt';
@@ -14,7 +14,7 @@ import { InvalidPdfReference, readPdfReference, reviewPdfEnvironment, type PdfEn
 import { loadPublicationStyle } from '../services/publicationStyleExport';
 import { environmentCopy, PdfEnvironmentReport } from './PdfEnvironmentReport';
 import { PdfEnvironmentError, RemotePdfError, type RemotePdfProgress } from '../services/remotePdfJob';
-import { personalFee, personalPdfCopy, PersonalPdfFields, PersonalPdfQuote } from './PersonalPdfSettings';
+import { personalFee, personalPdfCopy, PersonalPdfFields, PersonalPdfInspection, PersonalPdfQuote } from './PersonalPdfSettings';
 import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import './ExternalPdfProbe.css';
 
@@ -114,6 +114,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   const localReference = useRef<HTMLInputElement>(null);
   const [hasReference, setHasReference] = useState(false);
   const environmentLabels = environmentCopy(locale);
+  const [offer, setOffer] = useState<PersonalPdfOffer>();
   const [prepared, setPrepared] = useState<Prepared>();
   const [consent, setConsent] = useState(false);
   const [acceptSubstitution, setAcceptSubstitution] = useState(false);
@@ -131,7 +132,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     if (busy) return;
     active.current?.abort();
     active.current = null;
-    setSettings(next); setPrepared(undefined); setConsent(false); setHasKey(false);
+    setOffer(undefined); setSettings(next); setPrepared(undefined); setConsent(false); setHasKey(false);
     setError(undefined); setDownload(undefined); setCleanup(null);
   }
 
@@ -151,6 +152,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     function invalidate() {
       if (!active.current) return;
       discard();
+      setOffer(undefined);
       setProgress(undefined); setBusy(false); setConsent(false);
       setPrepared(undefined); setDownload(undefined); setCleanup(null); setError('consent');
     }
@@ -184,16 +186,23 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', expire); };
   }, [prepared]);
 
-  async function prepare() {
+  async function prepare(inspectOnly = false) {
     if (busy || disabled) return;
     active.current?.abort();
     const request = new AbortController();
     active.current = request;
+    setOffer(undefined);
     setAcceptSubstitution(false);
     setBusy(true); setConsent(false); setHasKey(false); setPrepared(undefined); setDownload(undefined);
     setError(undefined); setCleanup(null); setProgress(undefined);
     const { signal } = request;
     try {
+      if (personal && inspectOnly) {
+        const result = await inspectPersonalPdf(settings, signal);
+        signal.throwIfAborted();
+        if (active.current === request && panel.current?.open) setOffer(result);
+        return;
+      }
       const selected = localReference.current?.files?.[0];
       if (hasReference && !selected) throw new InvalidPdfReference();
       const reference = selected ? await readPdfReference(selected) : undefined;
@@ -279,6 +288,9 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   return <div className="external-pdf-probe__body">
     <p>{copy.intro}</p>
     {personal && <PersonalPdfFields settings={settings} onChange={changeSettings} copy={copy} disabled={busy || disabled} />}
+    {personal && !busy && !prepared && <button type="button" className="studio-menu-secondary-action"
+      data-testid="personal-pdf-inspect" disabled={disabled} onClick={() => void prepare(true)}>{copy.inspect}</button>}
+    {offer && <PersonalPdfInspection offer={offer} locale={locale} />}
     <details className="pdf-environment-reference">
       <summary data-testid={prefix + '-reference-toggle'}>{environmentLabels.reference}</summary>
       <p>{environmentLabels.hint}</p>
@@ -321,7 +333,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
       <button type="button" data-testid={prefix + '-cancel'} onClick={() => active.current?.abort()}>{copy.cancel}</button>
     </div>}
     {error && <p role="alert" data-testid={prefix + '-error'}>{error instanceof PersonalPdfLimitError ? <>
-      {copy.refused}<br />{error.offer.region} · {error.bytes.toLocaleString(locale)} B<br />
+      {copy.refused}<br />{error.offer.region}{error.bytes !== undefined && <> · {error.bytes.toLocaleString(locale)} B</>}<br />
       <PersonalPdfQuote copy={copy} terms={error.offer} locale={locale} />
     </> : error instanceof InvalidPdfReference ? environmentLabels.invalid :
       error instanceof PdfEnvironmentError ? environmentLabels.error : error === 'authorization' ? copy.denied :

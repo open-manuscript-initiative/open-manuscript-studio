@@ -1,8 +1,10 @@
-import type { PersonalPdfSettings } from '../services/personalPdf';
+import { environmentCopy } from './PdfEnvironmentReport';
+import type { PersonalPdfOffer, PersonalPdfSettings } from '../services/personalPdf';
 import { PERSONAL_REGIONS, type PersonalPdfCapabilities } from '../services/personalPdfProtocol';
 
 const labels = {
   hu: {
+    inspect: 'Szolgáltató ellenőrzése kézirat nélkül', inspectionHint: 'A kézirat méretét és a helyi referenciát a Studio csak az export előkészítésekor ellenőrzi.',
     title: 'Egyszeri PDF-export saját VPS-en vagy külső szolgáltatónál',
     intro: 'Személyes Studio-telepítésen használható. Az előkészítés helyben történik. A Studio ellenőrzi a jogosultságodat, majd a böngésző lekéri a szolgáltató feltételeit. A beállítások csak a panel bezárásáig maradnak meg.',
     origin: 'Szolgáltató címe (HTTPS)', region: 'Feldolgozás országa (EU)', price: 'Díjhatár exportonként (0–100 EUR)',
@@ -20,6 +22,7 @@ const labels = {
     duration: 'Tördelés', availability: 'Megőrzés',
   },
   en: {
+    inspect: 'Check provider without a manuscript', inspectionHint: 'Studio checks the manuscript size and local reference only when you prepare the export.',
     title: 'One-time PDF export on your VPS or external provider',
     intro: 'For personal Studio deployments. Studio prepares the document locally and checks your access. The browser then requests the provider’s terms. Closing the panel clears these settings.',
     origin: 'Provider origin (HTTPS)', region: 'Processing country (EU)', price: 'Fee limit per export (0–100 EUR)',
@@ -37,6 +40,7 @@ const labels = {
     duration: 'Rendering', availability: 'Retention',
   },
   de: {
+    inspect: 'Anbieter ohne Manuskript prüfen', inspectionHint: 'Studio prüft die Manuskriptgröße und die lokale Referenz erst bei der Exportvorbereitung.',
     title: 'Einmaliger PDF-Export auf eigenem VPS oder bei einem externen Anbieter',
     intro: 'Für persönliche Studio-Installationen. Studio bereitet das Dokument lokal vor und prüft deinen Zugang. Der Browser fragt danach die Bedingungen des Anbieters ab. Beim Schließen werden die Einstellungen gelöscht.',
     origin: 'Adresse des Anbieters (HTTPS)', region: 'Verarbeitungsland (EU)', price: 'Kostenlimit pro Export (0–100 EUR)',
@@ -94,4 +98,26 @@ export function PersonalPdfQuote({ copy, terms, locale }: { copy: Copy; terms: P
     <strong>{personalFee(terms, locale)}</strong> · {copy.duration} ≤ {terms.maxRenderSeconds} s · {copy.availability} ≤ {terms.retentionSeconds} s
     <br />JSON ≤ {terms.maxInputBytes.toLocaleString(locale)} B · PDF ≤ {terms.maxOutputBytes.toLocaleString(locale)} B
   </>;
+}
+
+export function PersonalPdfInspection({ offer, locale }: { offer: PersonalPdfOffer; locale: string }) {
+  const copy = personalPdfCopy(locale);
+  const labels = environmentCopy(locale);
+  const { origin, capabilities, environment } = offer;
+  return <section className="pdf-environment-report" data-testid="personal-pdf-offer">
+    <strong role="status">{origin} · {capabilities.region}</strong>
+    <p>{copy.terms}<br /><PersonalPdfQuote copy={copy} terms={capabilities} locale={locale} /></p>
+    <p>{capabilities.renderer} {capabilities.rendererVersion}</p>
+    {environment ? <details>
+      <summary>{labels.details} ({environment.manifest.fonts.length} · ICC {environment.manifest.iccProfiles.length})</summary>
+      {environment.manifest.fonts.map(({ family, versions }) => <p key={family}><bdi>{family}</bdi> · {versions.map(value =>
+        value ? (value / 65536).toLocaleString(locale, { maximumFractionDigits: 5 }) : '–').join(' / ')}</p>)}
+      {environment.manifest.iccProfiles.map(profile => <p key={profile.condition}>
+        ICC · {profile.condition.toUpperCase()} · v{profile.version} · SHA-256<br /><code>{profile.sha256}</code>
+      </p>)}
+      <p>{environment.manifest.protocol} · SHA-256<br /><code>{environment.digest}</code></p>
+      <p>{labels.caution}</p>
+    </details> : <p>{labels.unknown}</p>}
+    <p>{copy.inspectionHint}</p>
+  </section>;
 }

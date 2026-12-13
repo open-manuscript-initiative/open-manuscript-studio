@@ -8,6 +8,28 @@ leaves local rendering, shared processing,
 [institutional approval](institutional-pdf-export.md), PDF/X and OJS/OMP
 publication unchanged.
 
+## Check a provider before preparing a snapshot
+
+In **Print and visual export**, open the personal provider panel. Enter the
+HTTPS origin, country and limits described below. Select **Check provider
+without a manuscript** to review pricing, retention, time and size limits,
+and the renderer version. Expand **Font revisions and digests** to inspect
+the provider's declared fonts and ICC profiles when available. A declaration
+does not establish which fonts will be used or certify PDF/X compliance.
+
+This optional check runs only on request. Studio checks personal access
+with a bodyless GET. If allowed, the browser requests the public capabilities
+directly from the provider. It fetches the environment only for compatible
+terms with an advertised digest. The provider sees the browser Origin and
+network metadata. These GETs send no Studio credentials to the provider.
+The check never prepares HTML, reads the local reference, computes a
+manuscript digest, asks for a PDF key or starts a job.
+
+Changing a setting or closing the panel clears the result. The displayed
+offer is informational. **Prepare snapshot** checks the account, terms and
+environment again and evaluates the actual input size, document fonts and
+any local reference. Confirm the new offer separately for each export.
+
 ## Review and export
 
 1. In **Print and visual export**, select the PDF and view. Open **One-time PDF export

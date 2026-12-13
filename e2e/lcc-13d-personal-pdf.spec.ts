@@ -33,7 +33,7 @@ const failures = {
   tampered: { reason: 'an altered artifact', calls: [...rechecked, 'HEAD', 'PUT', 'artifact', 'DELETE'] },
 };
 
-async function openPersonal(page: Page, mode: 'paid' | 'edit' | 'missingFont' | 'editorial' | 'changedEnvironment' | keyof typeof failures) {
+async function openPersonal(page: Page, mode: 'inspect' | 'paid' | 'edit' | 'missingFont' | 'editorial' | 'changedEnvironment' | keyof typeof failures) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const studio = new URL(page.url()).origin;
@@ -44,7 +44,7 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | 'missingFont' | 
   ]);
   const paid = mode === 'paid' || mode === 'requoted' || mode === 'overBudget';
   const quote = personalCapabilities({ ...PERSONAL_LIMITS, region: 'HU', costMicros: paid ? 250_000 : 0 });
-  const environment = ['missingFont', 'editorial', 'changedEnvironment'].includes(mode) ? digest(manifest) : undefined;
+  const environment = ['inspect', 'missingFont', 'editorial', 'changedEnvironment'].includes(mode) ? digest(manifest) : undefined;
   const advertised: Record<string, string> = environment ? { [environmentHeader]: environment } : {};
   const calls: string[] = [];
   const transfer = { input: '', authorization: '', job: '', html: '' };
@@ -199,6 +199,7 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | 'missingFont' | 
     await expect(field('start')).toBeEnabled();
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(key);
   }
+  if (mode === 'inspect') return { api, calls, panel, field, approve, transfer };
   await field('prepare').click();
   if (mode !== 'denied' && mode !== 'overBudget') {
     await approve();
@@ -282,3 +283,29 @@ for (const mode of Object.keys(failures) as Array<keyof typeof failures>) {
     expect(api.unhandledRequests).toEqual([]);
   });
 }
+
+test('LCC-13h: inspect a provider without preparing or approving a manuscript', async ({ page }) => {
+  const { calls, field, api } = await openPersonal(page, 'inspect');
+  await field('inspect').click();
+  const offer = field('offer');
+  await expect(offer).toContainText(provider);
+  await expect(offer).toContainText('0.00 EUR');
+  await expect(offer).toContainText('vivliostyle-cli 11.0.4');
+  await offer.locator('summary').click();
+  await expect(offer).toContainText('Georgia');
+  await expect(offer).toContainText('FOGRA52');
+  await expect(offer).toContainText(digest(manifest));
+  for (const name of ['input', 'key', 'consent', 'review', 'start']) await expect(field(name)).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment']);
+  await field('price').fill('0.25');
+  await expect(offer).toHaveCount(0);
+  await field('inspect').click();
+  await expect(offer).toBeVisible();
+  await field('prepare').click();
+  await expect(field('input')).toBeVisible();
+  await expect(offer).toHaveCount(0);
+  await expect(field('consent')).not.toBeChecked();
+  await expect(field('start')).toBeDisabled();
+  expect(calls).toEqual(Array(3).fill(['policy', 'discover', 'environment']).flat());
+  expect(api.unhandledRequests).toEqual([]);
+});
