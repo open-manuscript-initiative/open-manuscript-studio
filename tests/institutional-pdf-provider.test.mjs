@@ -137,7 +137,11 @@ test('signed input must still be byte-exact, bounded, offline and use the fixed 
     assert.equal((await send('PUT', auth, { headers })).status, 400);
   }
   assert.equal((await send('PUT', auth, { source: body + ' ' })).status, 422);
-  for (const source of [body + ' ', body.replace(INSTITUTIONAL_FILE, 'other.pdf'), body.replace('{', '{"html":"other",'),
+  const wrongFileName = JSON.stringify({ html, fileName: 'other.pdf' });
+  // An ordinary JSON parser keeps the last value and hides the duplicate.
+  const duplicateHtml = '{"html":"other",' + body.slice(1);
+  assert.equal(JSON.stringify(JSON.parse(duplicateHtml)), body);
+  for (const source of [body + ' ', wrongFileName, duplicateHtml,
     ...['', '<script>private</script>', '<img src="https://private.example.test">', '\ud800']
       .map(html => JSON.stringify({ html, fileName: INSTITUTIONAL_FILE }))]) {
     const response = await send('PUT', grant({ hash: digest(source) }), { source });
