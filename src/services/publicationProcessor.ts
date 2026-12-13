@@ -1,5 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
+import { readBoundedResponseBlob } from './boundedResponseBlob';
+import { PDF_COMPUTE_PROFILE, workstationPdfProvider, type PdfComputeProvider, type PdfJobBinding } from './pdfComputeProvider';
 import { readValidationResponse } from './validationResponse';
 import { captureServerComputeIdentity, requireServerComputeOperation, serverOperationForPublicationPath } from './serverComputePolicy';
 import { parseWorkstationCapabilities, type WorkstationCapabilities, parseWorkstationResources, type WorkstationResourceReport } from './workstationCapabilities';
@@ -45,7 +47,10 @@ function requireLocalResources(response: Response) {
   }
 }
 const remoteKey = 'omi.publication.processor.server';
-type Processor = { kind: 'workstation'; code: string; queueSupported: boolean; batchSliceSupported: boolean } | { kind: 'server' };
+type Processor = {
+  kind: 'workstation'; code: string; queueSupported: boolean; batchSliceSupported: boolean;
+  pdfProfile: PdfComputeProvider['profile'] | 'legacy';
+} | { kind: 'server' };
 let workstation: Processor | undefined;
 let selectionEpoch = 0;
 let renderReuseScope: { api: string; key: object } | undefined;
@@ -98,15 +103,25 @@ export function configureProcessor() { void choose().catch(() => {}); }
 export function cancelProcessorChoice() { [...waiting].forEach(finish => finish(null)); }
 export async function connectWorkstation(code: string, signal: AbortSignal) {
   if (!/^[0-9a-f]{64}$/.test(code)) throw new Error('Invalid code');
+  const epoch = selectionEpoch;
   const response = await fetch(endpoint + '/capability', {
     headers: { Authorization: 'Bearer ' + code }, credentials: 'omit', redirect: 'error',
     referrerPolicy: 'no-referrer', cache: 'no-store', signal,
   });
-  if (!response.ok || await response.text() !== 'omi-workstation-pdf/1') throw new Error('Connection failed');
+  if (response.status !== 200 || response.redirected) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error('Connection failed');
+  }
+  const handshake = await readBoundedResponseBlob(response, 64, signal);
+  if (await handshake.text() !== 'omi-workstation-pdf/1') throw new Error('Connection failed');
+  const profile = response.headers.get('X-OMI-Compute-Profile');
   signal.throwIfAborted();
+  if (epoch !== selectionEpoch) throw destinationChanged();
   selectProcessor({ kind: 'workstation', code, queueSupported: response.headers.get('X-OMI-Workstation-Queue') === '1',
+    pdfProfile: profile === null ? 'legacy' : profile === PDF_COMPUTE_PROFILE ? profile : 'unsupported',
     batchSliceSupported: response.headers.get('X-OMI-Workstation-Pdf-Batch') === '1' });
 }
+export const pairedPdfProfile = () => workstation?.kind === 'workstation' ? workstation.pdfProfile : undefined;
 export const hasPairedWorkstation = () => workstation?.kind === 'workstation';
 
 // Body-free negotiation with the exact paired loopback worker. Older workers
@@ -148,6 +163,7 @@ export function invalidatePairedWorkstation() {
     selectionEpoch++;
     invalidateRenderReuse();
     localWorkstationQueue.cancelWaiting(destinationChanged());
+    notify();
   }
 }
 
@@ -194,6 +210,7 @@ export function clearPublicationProcessorSelection() {
   workstation = undefined;
   localWorkstationQueue.cancelWaiting(destinationChanged());
   globalThis.sessionStorage?.removeItem(remoteKey);
+  notify();
 }
 function selectProcessor(processor: Processor) {
   selectionEpoch++;
@@ -209,6 +226,7 @@ function selectProcessor(processor: Processor) {
 export interface PublicationProcessorSession {
   readonly kind: Processor['kind'];
   readonly batchSliceSupported?: boolean;
+  readonly pdfProvider?: PdfComputeProvider;
   /** Opaque identity of this local pairing and API base, never a credential. */
   readonly renderReuseScope?: object;
   assertCurrent(): void;
@@ -241,86 +259,106 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
     if (api !== getStudioApiBaseUrl() || epoch !== selectionEpoch || !current || current.kind !== processor.kind ||
         (processor.kind === 'server' && (!identityCurrent() || native !== isTauri() ||
           (native && nativeToken !== (globalThis.localStorage?.getItem('omi_native_session_token') ?? null)))) ||
-        (processor.kind === 'workstation' && (current.kind !== 'workstation' || current.code !== processor.code))) {
+        (processor.kind === 'workstation' && current !== processor)) {
       throw destinationChanged();
     }
   }
   assertCurrent();
+  async function send(path: string, contentType: string, accept: string, body: BodyInit,
+      jobSignal?: AbortSignal, binding?: PdfJobBinding) {
+    jobSignal?.throwIfAborted();
+    assertCurrent();
+    // This extension is intentionally unavailable through the shared API.
+    if (path.split('?')[0] === '/slice/pdf-batch' && (processor.kind !== 'workstation' || !processor.batchSliceSupported)) {
+      throw new Error('Local PDF batch capability unavailable. No document was transmitted.');
+    }
+    const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
+    if (processor.kind === 'workstation') {
+      const operation = localOperation(path);
+      if (operation === 'other' || (operation === 'render' && processor.pdfProfile !== 'legacy' && !binding)) {
+        throw new Error('Unsupported or unbound workstation request. No document was sent.');
+      }
+      if (binding) {
+        headers.set('X-OMI-Compute-Profile', PDF_COMPUTE_PROFILE);
+        headers.set('X-OMI-Compute-Job', binding.job);
+        headers.set('X-OMI-Compute-Input', binding.input);
+      }
+      const captured = localQueueBody(body);
+      const release = await localWorkstationQueue.acquire(operation, captured.bytes, jobSignal);
+      let response: Response | undefined;
+      let permit: string | undefined;
+      try {
+        // A queued job is bound to the exact original selection epoch,
+        // including a re-pair to the same code. Never upload after a change.
+        jobSignal?.throwIfAborted();
+        assertCurrent();
+        headers.set('Authorization', 'Bearer ' + processor.code);
+        if (processor.queueSupported && localWorkstationQueue.getSnapshot().enabled) {
+          const wait = localWorkstationQueue.beginAdmission();
+          try {
+            const signal = AbortSignal.any([wait.signal, AbortSignal.timeout(95_000), ...(jobSignal ? [jobSignal] : [])]);
+            permit = await reserveWorkstation(processor.code, signal);
+            signal.throwIfAborted();
+            assertCurrent();
+            headers.set('X-OMI-Workstation-Permit', permit);
+          } finally { wait.finish(); }
+        }
+        jobSignal?.throwIfAborted();
+        assertCurrent();
+        const ownSignal = localWorkstationQueue.beginTransfer();
+        const transferSignal = jobSignal ? AbortSignal.any([ownSignal, jobSignal]) : ownSignal;
+        transferSignal.throwIfAborted();
+        response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
+          referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: transferSignal });
+        transferSignal.throwIfAborted();
+        assertCurrent();
+        if (response.redirected) throw new Error('Unexpected workstation redirect.');
+        requireLocalResources(response);
+        return holdLocalResponse(response, release, transferSignal);
+      } catch (error) {
+        void response?.body?.cancel().catch(() => {});
+        release();
+        throw error;
+      } finally {
+        if (permit) void releaseWorkstationPermit(processor.code, permit);
+      }
+    }
+    // Recheck each upload independently. Policy discovery carries no document
+    // data and must not authorize a lease invalidated while discovery awaits.
+    await requireServerComputeOperation(serverOperationForPublicationPath(path), api, jobSignal);
+    jobSignal?.throwIfAborted();
+    assertCurrent();
+    if (native) {
+      headers.set('X-OMI-Native-Client', '1');
+      if (nativeToken) headers.set('Authorization', 'Bearer ' + nativeToken);
+    }
+    // Only the validator connection has a v1 POST. Never replay a specimen
+    // check against the legacy alias, even if the v1 route is unavailable.
+    const base = path.split('?')[0] === '/validate/press-connection' ? '/api/v1/publication' : '/api/publication';
+    const response = await fetch(api + base + path, { method: 'POST', credentials: 'include',
+      cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
+    try {
+      jobSignal?.throwIfAborted();
+      assertCurrent();
+    } catch (error) {
+      void response.body?.cancel().catch(() => {});
+      throw error;
+    }
+    return response;
+  }
+
+  const pdfProvider = processor.kind === 'workstation' && processor.pdfProfile !== 'legacy'
+    ? workstationPdfProvider(processor.pdfProfile, assertCurrent, (body, binding, signal) =>
+      send('/render/pdf', 'application/json', 'application/pdf', body, signal, binding))
+    : undefined;
   return Object.freeze({
     kind: processor.kind,
     batchSliceSupported: processor.kind === 'workstation' && processor.batchSliceSupported,
     ...(processor.kind === 'workstation' ? { renderReuseScope: currentRenderReuseScope(api) } : {}),
     assertCurrent,
-    async post(path: string, contentType: string, accept: string, body: BodyInit, jobSignal?: AbortSignal) {
-      jobSignal?.throwIfAborted();
-      assertCurrent();
-      // This extension is intentionally unavailable through the shared API.
-      if (path.split('?')[0] === '/slice/pdf-batch' && (processor.kind !== 'workstation' || !processor.batchSliceSupported)) {
-        throw new Error('Local PDF batch capability unavailable. No document was transmitted.');
-      }
-      const headers = new Headers({ Accept: accept, 'Content-Type': contentType });
-      if (processor.kind === 'workstation') {
-        const captured = localQueueBody(body);
-        const release = await localWorkstationQueue.acquire(localOperation(path), captured.bytes, jobSignal);
-        let response: Response | undefined;
-        let permit: string | undefined;
-        try {
-          // A queued job is bound to the exact original selection epoch,
-          // including a re-pair to the same code. Never upload after a change.
-          jobSignal?.throwIfAborted();
-          assertCurrent();
-          headers.set('Authorization', 'Bearer ' + processor.code);
-          if (processor.queueSupported && localWorkstationQueue.getSnapshot().enabled) {
-            const wait = localWorkstationQueue.beginAdmission();
-            try {
-              const signal = AbortSignal.any([wait.signal, AbortSignal.timeout(95_000), ...(jobSignal ? [jobSignal] : [])]);
-              permit = await reserveWorkstation(processor.code, signal);
-              signal.throwIfAborted();
-              assertCurrent();
-              headers.set('X-OMI-Workstation-Permit', permit);
-            } finally { wait.finish(); }
-          }
-          jobSignal?.throwIfAborted();
-          assertCurrent();
-          const ownSignal = localWorkstationQueue.beginTransfer();
-          const transferSignal = jobSignal ? AbortSignal.any([ownSignal, jobSignal]) : ownSignal;
-          transferSignal.throwIfAborted();
-          response = await fetch(endpoint + path, { method: 'POST', credentials: 'omit', redirect: 'error',
-            referrerPolicy: 'no-referrer', cache: 'no-store', headers, body: captured.body, signal: transferSignal });
-          transferSignal.throwIfAborted();
-          assertCurrent();
-          requireLocalResources(response);
-          return holdLocalResponse(response, release, transferSignal);
-        } catch (error) {
-          void response?.body?.cancel().catch(() => {});
-          release();
-          throw error;
-        } finally {
-          if (permit) void releaseWorkstationPermit(processor.code, permit);
-        }
-      }
-      // Recheck each upload independently. Policy discovery carries no document
-      // data and must not authorize a lease invalidated while discovery awaits.
-      await requireServerComputeOperation(serverOperationForPublicationPath(path), api, jobSignal);
-      jobSignal?.throwIfAborted();
-      assertCurrent();
-      if (native) {
-        headers.set('X-OMI-Native-Client', '1');
-        if (nativeToken) headers.set('Authorization', 'Bearer ' + nativeToken);
-      }
-      // Only the validator connection has a v1 POST. Never replay a specimen
-      // check against the legacy alias, even if the v1 route is unavailable.
-      const base = path.split('?')[0] === '/validate/press-connection' ? '/api/v1/publication' : '/api/publication';
-      const response = await fetch(api + base + path, { method: 'POST', credentials: 'include',
-        cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
-      try {
-        jobSignal?.throwIfAborted();
-        assertCurrent();
-      } catch (error) {
-        void response.body?.cancel().catch(() => {});
-        throw error;
-      }
-      return response;
+    pdfProvider,
+    post(path: string, contentType: string, accept: string, body: BodyInit, jobSignal?: AbortSignal) {
+      return send(path, contentType, accept, body, jobSignal);
     },
   });
 }

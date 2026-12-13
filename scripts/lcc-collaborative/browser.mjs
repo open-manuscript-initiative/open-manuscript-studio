@@ -34,6 +34,26 @@ export function captureRenderRequest(url, method, body, origin) {
   return { kind: shared ? 'shared' : 'local', html: payload.html, fileName: payload.fileName };
 }
 
+// Independently compare the HTTP exchange with the actual intercepted bytes.
+// Never copy the pairing code, job identifier or headers into the receipt.
+export function checkRenderBinding(mode, request, response, pdf, seen) {
+  const keys = ['x-omi-compute-profile', 'x-omi-compute-job', 'x-omi-compute-input'];
+  const output = 'x-omi-compute-output';
+  const sent = request.headers(), received = response.headers();
+  const invalid = 'LCC_BROWSER_RENDER_RESPONSE';
+  if (mode === 'shared') {
+    requireValue([...keys, output].every(key => sent[key] === undefined && received[key] === undefined), invalid);
+    return;
+  }
+  const job = sent[keys[1]];
+  requireValue(mode === 'local' && sent[keys[0]] === 'render-pdf/1' &&
+    typeof job === 'string' && /^[a-f0-9]{32}$/.test(job) && !seen.has(job) &&
+    sent[keys[2]] === hash(request.postDataBuffer()) && sent[output] === undefined &&
+    keys.every(key => received[key] === sent[key]) && received[output] === hash(pdf) &&
+    received['content-length'] === String(pdf.length), invalid);
+  seen.add(job);
+}
+
 export function isProcessingPost(url, method, origin) {
   if (method !== 'POST') return false;
   const parsed = new URL(url);
@@ -196,7 +216,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     }
     const [owner, editor] = pages;
     owner.on('download', item => { downloads.push(item.suggestedFilename()); });
-    const byRequest = new Map();
+    const byRequest = new Map(), seenJobs = new Set();
     owner.on('request', request => {
       try {
         const captured = captureRenderRequest(request.url(), request.method(), request.postDataBuffer(), origin);
@@ -222,6 +242,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
         requireValue(await response.finished() === null, 'LCC_BROWSER_RENDER_RESPONSE');
         const bytes = await response.body();
         requireValue(bytes.length > 5 && bytes.length <= MAX_PDF_BYTES, 'LCC_BROWSER_RENDER_RESPONSE');
+        checkRenderBinding(mode, response.request(), response, bytes, seenJobs);
         record.responseSha256 = hash(bytes); record.successful = true;
       })().catch(() => { observerFailure ??= new Error('LCC_BROWSER_RENDER_RESPONSE'); });
       observations.push(observed);
@@ -271,6 +292,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     }
     active();
     phase = mode === 'local' ? 'LOCAL_PROCESSOR_PAIRING' : 'SHARED_PROCESSOR_SELECTION';
+    if (mode === 'local') await owner.context().grantPermissions(['local-network-access'], { origin });
     await owner.evaluate(async ({ mode, pairingCode }) => {
       const { connectWorkstation, selectServerProcessor } = await import('/src/services/publicationProcessor.ts');
       if (mode === 'local') await connectWorkstation(pairingCode, AbortSignal.timeout(10000));
