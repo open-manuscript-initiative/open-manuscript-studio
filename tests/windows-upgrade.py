@@ -118,7 +118,7 @@ def webview_policy(app, arguments):
                 winreg.DeleteValue(key, name)
 
 
-def native_phase(app, phase, fixture, checkpoint, *documents):
+def native_ui_check(app, phase, command):
     """Use the real default WebView2 profile; never substitute Edge/localStorage."""
     require(port_closed(9), 'Expected the test-only loopback proxy port to be closed')
     port = free_port()
@@ -147,10 +147,7 @@ def native_phase(app, phase, fixture, checkpoint, *documents):
 
             wait_until(window_ready, f'Studio main window did not appear in {phase}', seconds=30)
             print(f'{phase}: native main window is visible', flush=True)
-            subprocess.run([
-                'node', '--experimental-strip-types', '--import', './tests/register-ts-extension-loader.mjs',
-                'tests/windows-upgrade-ui.mjs', str(port), phase, str(started), fixture, checkpoint, *documents,
-            ], env=env, timeout=150, check=True)
+            subprocess.run(command(port, started), env=env, timeout=150, check=True)
             require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
         finally:
             for handle in windows(studio.pid).get('tauri window', []):
@@ -164,6 +161,13 @@ def native_phase(app, phase, fixture, checkpoint, *documents):
                 raise RuntimeError('Studio did not shut down cleanly; storage flush is unverified') from error
             wait_until(lambda: port_closed(port), 'WebView2 debug listener survived shutdown')
         require(studio.returncode == 0, f'Studio exited with {studio.returncode} in {phase}')
+
+
+def native_phase(app, phase, fixture, checkpoint, *documents):
+    return native_ui_check(app, phase, lambda port, started: [
+        'node', '--experimental-strip-types', '--import', './tests/register-ts-extension-loader.mjs',
+        'tests/windows-upgrade-ui.mjs', str(port), phase, str(started), fixture, checkpoint, *documents,
+    ])
 
 
 def historical_fixture(destination):
