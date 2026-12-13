@@ -47,6 +47,20 @@ its own block identity and retains its manuscript dimensions.
 
 ## Gephi exchange
 
+On Android, open **Relationship networks** and use the file field under
+**Import GEDCOM / JSON**. Choose a single `.graphml` file from Downloads or
+another provider in the system picker. If prompted, confirm the selection.
+Review **Entities / relationships** and any warnings in **Import preview**.
+Choose **Add to this project** to keep existing records. **Replace this
+project** replaces the current graph and asks for confirmation if it contains
+data.
+
+To check the workflow, open the [GraphML example](../tests/fixtures/gephi-917-mixed.graphml)
+in an empty project. The preview should show **3 / 4**. After adding the
+graph, check for **Sárospatak**. The [Android emulator run](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/49096235015/job/151025073461)
+exercised the system picker and import on the RC13 pull request. Check other
+providers on the devices you support.
+
 Choose a GEXF 1.2/1.3 file, a GraphML file or both Gephi CSV tables in the file
 picker. The CSV headers identify the node table (`Id`) and the edge table
 (`Source`, `Target`), in either selection order. The preview reports direction,

@@ -3,6 +3,7 @@
 - Reopen a local manuscript for offline printing after a browser restart. Export a collaborative reader revision as a PDF with its matching verification file.
 - Choose local or shared processing, check server permissions before uploading, and test a configured PDF/X validator with an installed sample.
 - Prepare OJS issue galleys and article JATS images, select interface languages during Windows setup, and preserve local documents and preferences across tested upgrade paths.
+- Give a new device language store time to open and retry a transient write once before reporting failure. The Windows migration test checks the saved profile after restart. The Android emulator test imports GraphML through the system file picker.
 - Automatically send signed Android updates to Google Play internal testing after CI passes on a version bump. See the [RC13 release notes](docs/release/1.0.0-rc.13.md) for platform versions and distribution steps.
 
 ## 1.0.0-rc.12 — 2026-12-10
