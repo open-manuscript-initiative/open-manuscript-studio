@@ -431,6 +431,68 @@ if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
 }
 
 if (process.env.OMI_RUN_VIVLIOSTYLE_SMOKE === '1') {
+  test('article PDF slices preserve named footnote links and rebase only their own targets', async t => {
+    const { execFileSync, spawnSync } = await import('node:child_process');
+    if (spawnSync('qpdf', ['--version']).status !== 0) return t.skip('qpdf unavailable');
+    const { createHash } = await import('node:crypto');
+    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { executeIssuePdfSlice, executeIssuePdfSliceRange, executeIssuePdfSliceBatch, encodeIssuePdfSlice } =
+      await import('../server/dist/services/issuePdfSlice.js');
+    const dir = await mkdtemp(join(tmpdir(), 'omi-note-links-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // Each heading is a real destination, but only the other article links to it.
+    const articles = [1, 2].map(n => `<section><h1 id="heading-${n}">Study ${n}</h1>
+      <p><a href="https://doi.org/10.1234/fig${n}">DOI</a> Text<sup><a role="doc-noteref" href="#note-${n}">${n}</a></sup></p>
+      <p><a href="#heading-${3 - n}">Other study</a></p>
+      <p style="break-before:page">Notes</p><p role="doc-footnote" id="note-${n}">${n} Note text.</p></section>`).join('');
+    const pdf = await renderVivliostylePdf(`<!doctype html><html><head><style>@page{size:A5;margin:15mm}
+      section + section{break-before:page}</style></head><body>${articles}</body></html>`);
+    const source = Buffer.from(pdf.bytes);
+    async function inspect(bytes: Buffer, studies: number[]) {
+      const path = join(dir, 'check.pdf');
+      await writeFile(path, bytes);
+      const { pages, qpdf } = JSON.parse(execFileSync('qpdf', [
+        '--json=2', '--json-key=pages', '--json-key=qpdf', '--json-stream-data=none', path,
+      ], { encoding: 'utf8' }));
+      const object = (ref: string) => qpdf[1]['obj:' + ref].value;
+      const dests = object(qpdf[1].trailer.value['/Root'])['/Dests'];
+      assert.ok(dests, 'missing destination dictionary');
+      const targets = typeof dests === 'string' ? object(dests) : dests;
+      assert.equal(pages.length, 2 * studies.length);
+      return studies.map((n, index) => {
+        const links = object(pages[2 * index].object)['/Annots'].map(object);
+        const note = links.find((link: Record<string, string>) => link['/Dest']?.endsWith('note-' + n));
+        assert.equal(note?.['/Subtype'], '/Link');
+        const name = note['/Dest'];
+        const target = targets[name];
+        assert.equal(target[0], pages[2 * index + 1].object);
+        assert.equal(target[1], '/XYZ');
+        assert.ok(links.some((link: Record<string, Record<string, string>>) =>
+          link['/A']?.['/URI'] === 'u:https://doi.org/10.1234/fig' + n));
+        if (studies.length === 1) assert.deepEqual(Object.keys(targets), [name]);
+        else assert.ok(Object.keys(targets).some(key => key.endsWith('heading-' + n)));
+        return { name, coordinates: target.slice(2) };
+      });
+    }
+    const expected = await inspect(source, [1, 2]);
+    const first = await executeIssuePdfSlice(encodeIssuePdfSlice(source, 1, 2));
+    const second = await executeIssuePdfSliceRange(source, 3, 4);
+    assert.deepEqual(await inspect(first, [1]), [expected[0]]);
+    assert.deepEqual(await inspect(second, [2]), [expected[1]]);
+    const query = new URLSearchParams({
+      ranges: '1-2,3-4', pageCount: '4', sha256: createHash('sha256').update(source).digest('hex'),
+    });
+    const batch = await executeIssuePdfSliceBatch(source, query, () => true);
+    let offset = 48 + 2 * 44;
+    for (const index of [0, 1]) {
+      const length = batch.readUInt32BE(48 + index * 44 + 8);
+      assert.deepEqual(await inspect(batch.subarray(offset, offset + length), [index + 1]), [expected[index]]);
+      offset += length;
+    }
+  });
+
   test('issue PDF resolves short article titles and opening-only DOI and open access footers', async t => {
     const { createJournalIssueFromOjsHandoff } = await import('../src/integrations/ojs/importOjsIssue.ts');
     const { createOjsIssueHandoffFixture } = await import('./fixtures/ojsIssueHandoff.ts');

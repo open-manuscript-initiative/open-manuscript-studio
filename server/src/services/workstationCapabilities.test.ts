@@ -13,7 +13,7 @@ import { createWorkstationProcessor, workstationMemoryReserve, workstationResour
 const yes = async () => true;
 const no = async () => false;
 const fixture: WorkstationProbes = {
-  qpdf: yes, poppler: no, renderer: no, jats: yes,
+  qpdf: yes, qpdfJson: yes, poppler: no, renderer: no, jats: yes,
   async epub() { throw new Error('/private/local/path and diagnostic must not leave the agent'); },
 };
 
@@ -31,6 +31,13 @@ test('report distinguishes dependencies and never treats press or pairing as con
   });
   assert.equal(report.protocol, 'omi-workstation-capabilities/1');
   assert.ok(!JSON.stringify(report).includes('/private/'));
+});
+
+test('an older qpdf still supports inspection and import while link-preserving extraction is unavailable', async () => {
+  const { operations } = await collectWorkstationCapabilities({ ...fixture, qpdfJson: no, poppler: yes });
+  assert.equal(operations.inspectPdf, 'detected');
+  assert.equal(operations.importPdf, 'detected');
+  assert.equal(operations.slicePdf, 'missing-or-incompatible');
 });
 
 test('real CI qpdf, Poppler and installed JATS version pins are detected', async () => {
@@ -127,10 +134,10 @@ test('workstation dependency probes run sequentially even when a probe fails', a
       return true;
     } finally { active--; }
   };
-  const report = await collectWorkstationCapabilities({ qpdf: probe('qpdf'), poppler: probe('poppler', true),
+  const report = await collectWorkstationCapabilities({ qpdf: probe('qpdf'), qpdfJson: probe('qpdfJson'), poppler: probe('poppler', true),
     renderer: probe('renderer'), jats: probe('jats'), epub: probe('epub') });
   assert.equal(peak, 1);
-  assert.deepEqual(order, ['qpdf', 'poppler', 'renderer', 'jats', 'epub']);
+  assert.deepEqual(order, ['qpdf', 'qpdfJson', 'poppler', 'renderer', 'jats', 'epub']);
   assert.equal(report.operations.inspectPdf, 'missing-or-incompatible');
 });
 

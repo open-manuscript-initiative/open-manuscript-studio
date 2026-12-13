@@ -7,7 +7,8 @@ For automatic PDF downloads, OJS/OMP transfers with reviewed physical page range
 | Operation | Local tools |
 | --- | --- |
 | Render a PDF for download or transfer | Vivliostyle CLI 11.0.4 and Chromium |
-| Inspect and extract issue pages | qpdf and Poppler (pdftotext) |
+| Inspect issue pages | qpdf and Poppler (pdftotext) |
+| Extract articles with internal footnote links | qpdf 11 or later with JSON v2 support |
 | Validate JATS 1.4 Article Authoring XML | libxml2-wasm 0.7.2 and @jats4r/dtds 0.0.10 |
 | Validate EPUB locally before export | Java and EPUBCheck 5.3.0 |
 | Produce PDF/X and press proofs | The Studio press toolchain, including Ghostscript 10, Python with pypdf 5 or newer, and the configured ICC output profile |
@@ -53,7 +54,15 @@ The client checks the PDF media type, signature and 96 MiB size limit on
 rendered and extracted artifacts; page evidence is limited to 16 MiB and must
 contain a consistent physical page count (1–2000) and string entries. This
 is a transport sanity check, not independent PDF or PDF/X conformance.
-The existing worker verifies physical slice counts using qpdf. Build and
+The worker checks physical page counts with qpdf. It keeps DOI links and
+restores Chromium's named footnote targets when the link and destination
+both fall inside the article. It maps target pages to the new PDF and
+preserves the original coordinates. Links to other articles cannot jump
+outside the extracted file. Review any notes crossing an article boundary
+before transfer. Install qpdf 11 or newer and rerun the dependency check
+if extraction is unavailable while inspection still works.
+
+Build and
 derivation manifests retain artifact and parent PDF digests; processor
 credentials remain in memory and are not written into the manifests.
 
@@ -136,7 +145,7 @@ these explicit validator checks.
 
 A **Munkaterület → Nyomtatási előnézet** a böngészőben tördel. Az összes oldal előkészítése után a nyomtatási párbeszédablakban PDF-ként is menthető a lapszám.
 
-A közvetlen PDF-letöltéshez, az OJS/OMP-átadáshoz és a nyomdai csomaghoz töltsd le a **workstation.mjs** fájlt a **PDF-feldolgozás** ablakból. Az asztali gépen indítsd el Node.js 24-gyel, a fenti paranccsal és a saját Studio-példányod címével. A terminálban kapott munkamenetkódot másold be a Stúdióba. A lapszám oldalainak kivágásához a helyi gépen qpdf és Poppler szükséges. A nyomdai PDF/X-hez a helyi gép ICC-profilját és nyomdai eszközeit kell beállítani. A böngészős előnézethez ezek telepítése elhagyható.
+A közvetlen PDF-letöltéshez, az OJS/OMP-átadáshoz és a nyomdai csomaghoz töltsd le a **workstation.mjs** fájlt a **PDF-feldolgozás** ablakból. Az asztali gépen indítsd el Node.js 24-gyel, a fenti paranccsal és a saját Studio-példányod címével. A terminálban kapott munkamenetkódot másold be a Stúdióba. Az oldalak vizsgálatához qpdf és Poppler szükséges. A cikkek külön mentéséhez legalább 11-es verziójú, JSON v2-t támogató qpdf kell. A cikken belül maradó lábjegyzethivatkozások a külön PDF-ben is a jegyzethez ugranak. Átadás előtt ellenőrizd a cikkhatáron átnyúló jegyzeteket. A nyomdai PDF/X-hez a helyi gép ICC-profilját és nyomdai eszközeit kell beállítani. A böngészős előnézethez ezek telepítése elhagyható.
 
 ## LCC-08: explicit dependency inventory and installation recipe
 
