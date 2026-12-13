@@ -10,11 +10,12 @@ import sys
 import time
 
 user = win.WinDLL('user32', use_last_error=True)
+kernel = win.WinDLL('kernel32', use_last_error=True)
 callback = win.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
 
-def api(name, result, *arguments):
-    fn = getattr(user, name)
+def api(name, result, *arguments, library=user):
+    fn = getattr(library, name)
     fn.restype = result
     fn.argtypes = arguments
     return fn
@@ -32,6 +33,31 @@ parent = api('GetParent', wt.HWND, wt.HWND)
 item = api('GetDlgItem', wt.HWND, wt.HWND, win.c_int)
 send = api('SendMessageW', wt.LPARAM, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 post = api('PostMessageW', wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+
+class PROCESSENTRY32W(win.Structure):
+    _fields_ = [
+        ('dwSize', wt.DWORD), ('cntUsage', wt.DWORD), ('th32ProcessID', wt.DWORD),
+        ('th32DefaultHeapID', win.c_size_t), ('th32ModuleID', wt.DWORD),
+        ('cntThreads', wt.DWORD), ('th32ParentProcessID', wt.DWORD),
+        ('pcPriClassBase', wt.LONG), ('dwFlags', wt.DWORD), ('szExeFile', wt.WCHAR * 260),
+    ]
+
+
+create_snapshot = api('CreateToolhelp32Snapshot', wt.HANDLE, wt.DWORD, wt.DWORD, library=kernel)
+first_process = api('Process32FirstW', wt.BOOL, wt.HANDLE, win.POINTER(PROCESSENTRY32W), library=kernel)
+next_process = api('Process32NextW', wt.BOOL, wt.HANDLE, win.POINTER(PROCESSENTRY32W), library=kernel)
+open_process = api('OpenProcess', wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD, library=kernel)
+query_process_image = api('QueryFullProcessImageNameW', wt.BOOL, wt.HANDLE, wt.DWORD,
+                          wt.LPWSTR, win.POINTER(wt.DWORD), library=kernel)
+wait_process = api('WaitForSingleObject', wt.DWORD, wt.HANDLE, wt.DWORD, library=kernel)
+close_handle = api('CloseHandle', wt.BOOL, wt.HANDLE, library=kernel)
+
+TH32CS_SNAPPROCESS = 0x2
+INVALID_HANDLE_VALUE = win.c_void_p(-1).value
+ERROR_NO_MORE_FILES, ERROR_INVALID_PARAMETER = 18, 87
+PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE = 0x1000, 0x100000
+WAIT_OBJECT_0, WAIT_TIMEOUT = 0, 258
 
 WM_COMMAND, WM_SETTEXT, WM_GETTEXT, WM_CLOSE = 0x111, 0x0C, 0x0D, 0x10
 LB_SETSEL, LB_GETCOUNT, LBN_SELCHANGE = 0x185, 0x18B, 1
@@ -133,29 +159,82 @@ def keep_application_data(buttons):
     print('Verified that the historical uninstaller will retain application data', flush=True)
 
 
+def process_entries():
+    """Take a native process snapshot without starting PowerShell or WMI per poll."""
+    snapshot = create_snapshot(TH32CS_SNAPPROCESS, 0)
+    if snapshot == INVALID_HANDLE_VALUE:
+        raise win.WinError(win.get_last_error())
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = win.sizeof(entry)
+        found = []
+        present = first_process(snapshot, win.byref(entry))
+        while present:
+            found.append((entry.th32ProcessID, entry.th32ParentProcessID, entry.szExeFile))
+            present = next_process(snapshot, win.byref(entry))
+        error = win.get_last_error()
+        if error != ERROR_NO_MORE_FILES:
+            raise win.WinError(error)
+        return found
+    finally:
+        close_handle(snapshot)
+
+
+def process_image(pid):
+    """Read an owned child's image, tolerating only a confirmed process exit."""
+    process = open_process(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid)
+    if not process:
+        error = win.get_last_error()
+        if error == ERROR_INVALID_PARAMETER:  # Exited between the snapshot and OpenProcess.
+            return None
+        raise win.WinError(error)
+    try:
+        def exited():
+            status = wait_process(process, 0)
+            if status == WAIT_OBJECT_0:
+                return True
+            if status != WAIT_TIMEOUT:
+                raise win.WinError(win.get_last_error())
+            return False
+
+        if exited():
+            return None
+        image = win.create_unicode_buffer(32768)
+        size = wt.DWORD(len(image))
+        if not query_process_image(process, 0, image, win.byref(size)):
+            error = win.get_last_error()
+            if exited():
+                return None
+            raise win.WinError(error)
+        if not image.value or not size.value:
+            raise RuntimeError('Child process executable path is empty')
+        return image.value
+    finally:
+        close_handle(process)
+
+
+def exact_child_process(parent_pid, expected):
+    """Match one direct child by basename and full image path, or fail closed."""
+    matches = [pid for pid, parent_pid_entry, name in process_entries()
+               if parent_pid_entry == parent_pid and name.casefold() == expected.name.casefold()]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise RuntimeError('Unexpected duplicate child process')
+    pid, = matches
+    image = process_image(pid)
+    if image is None:
+        return None
+    if Path(image).resolve() != expected.resolve():
+        raise RuntimeError('Child executable path does not match the expected installation')
+    return pid
+
+
 def uninstaller_child(wizard_pid, expected):
     """Find only the exact old EXE spawned by Tauri with _?= during maintenance."""
-    raw = subprocess.check_output([
-        'powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; '
-        f"Get-CimInstance Win32_Process -Filter \"ParentProcessId = {wizard_pid} AND Name = 'uninstall.exe'\" "
-        '| Select-Object ProcessId, ExecutablePath | ConvertTo-Json -Compress',
-    ], encoding='utf-8-sig', timeout=15).strip()
-    if not raw:
-        return None
-    entries = json.loads(raw)
-    if entries is None:
-        return None
-    if isinstance(entries, dict):
-        entries = [entries]
-    if not entries:
-        return None
-    if len(entries) != 1 or not entries[0].get('ExecutablePath'):
-        raise RuntimeError('Unexpected child uninstaller process')
-    child = entries[0]
-    if Path(child['ExecutablePath']).resolve() != expected.resolve():
-        raise RuntimeError('Child uninstaller executable path does not match the previous Studio')
-    return int(child['ProcessId'])
+    if expected.name.casefold() != 'uninstall.exe':
+        raise RuntimeError('Expected the historical Studio uninstaller')
+    return exact_child_process(wizard_pid, expected)
 
 
 def advance_uninstaller(pid, confirmed):
