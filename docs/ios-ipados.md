@@ -7,11 +7,10 @@ Open Manuscript Studio uses the same React/TypeScript application core, OMI manu
 - Bundle identifier: `org.openmanuscript.studio`
 - Minimum iOS/iPadOS version: 14.0
 - Native shell: Tauri 2
-- App Store short version: `0.3.0`
-- Current beta build number: `25`
-- Public Studio development line: `0.3.0-beta.13`
+- App Store short version and build number: `version` and `bundle.iOS.bundleVersion` in [the iOS configuration](../src-tauri/tauri.ios.conf.json)
+- Studio application version: [package.json](../package.json)
 
-The numeric Apple short version is intentionally separated from the prerelease label because Apple bundle version fields require store-compatible version values. The Studio UI and release metadata identify this development line as `0.3.0-beta.13` while the Apple short version remains numeric.
+The Apple short version stays numeric. The Studio UI shows the full prerelease label. Check both identities in the [current candidate notes](release/README.md) before uploading a new build.
 
 ## Development prerequisites
 

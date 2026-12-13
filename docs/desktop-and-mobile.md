@@ -176,7 +176,7 @@ Build a signed App Store Connect IPA after configuring the required Apple signin
 npm run ios:build:app-store
 ```
 
-The iOS-specific Tauri configuration uses the bundle identifier `org.openmanuscript.studio`, minimum system version 14.0, App Store short version `0.3.0` and build number `25`. The Studio release line is `0.3.0-beta.13` in product/release metadata.
+The [iOS-specific Tauri configuration](../src-tauri/tauri.ios.conf.json) sets the minimum system version (14.0), numeric App Store version and build number. The bundle identifier is `org.openmanuscript.studio`. See the [current candidate notes](release/README.md) for the corresponding Studio prerelease version.
 
 ### iOS/iPadOS document storage
 

@@ -76,44 +76,113 @@ def linux_picker():
 
 
 def android_picker():
+    studio = 'org.openmanuscript.studio'
+    launcher_waits = 0
+
     def snapshot():
+        nonlocal launcher_waits
         # During cold start and activity transitions Android briefly has no accessibility root.
         try:
-            run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
-            return ET.fromstring(run('adb', 'shell', 'cat', '/sdcard/network-window.xml'))
+            # A failed dump can leave the preceding activity's XML on disk.
+            path = '/sdcard/network-window.xml'
+            run('adb', 'shell', 'rm', '-f', path)
+            run('adb', 'shell', 'uiautomator', 'dump', path)
+            tree = ET.fromstring(run('adb', 'shell', 'cat', path))
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
             return ET.Element('hierarchy')
+
+        # A cold Pixel emulator can put the launcher's ANR over either activity.
+        # Never clear a Studio or DocumentsUI failure, or tap the Close app button.
+        system = [n for n in tree.iter('node') if n.get('package') == 'android']
+        wait_button = next((n for n in system if n.get('resource-id') == 'android:id/aerr_wait'), None)
+        if wait_button is not None:
+            title = next((n.get('text') for n in system if n.get('resource-id') == 'android:id/alertTitle'), None)
+            if title != "Pixel Launcher isn't responding" or launcher_waits >= 2:
+                raise RuntimeError(f'Android application not responding: {title}')
+            if tap(wait_button):
+                launcher_waits += 1
+                print('Waiting for Pixel Launcher after cold boot:', launcher_waits, flush=True)
+            return ET.Element('hierarchy')
+        return tree
 
     def reported(label):
         log = run('adb', 'logcat', '-d', '-t', '3500')
         return '[network-picker] ' + label in log
 
-    def find(label):
-        for node in snapshot().iter('node'):
-            if label in (node.get('text'), node.get('content-desc')):
-                return node
-        return None
+    def tap(node, file_input=False):
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if not bounds or node.get('enabled') == 'false':
+            return False
+        x1, y1, x2, y2 = map(int, bounds.groups())
+        if x2 <= x1 or y2 <= y1:
+            return False
+        # Hit the file-selector button near the top left of the tall HTML input.
+        x = x1 + (x2 - x1) // (5 if file_input else 2)
+        y = y1 + (y2 - y1) // (8 if file_input else 2)
+        run('adb', 'shell', 'input', 'tap', str(x), str(y))
+        return True
 
-    def tap(node):
-        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
-        run('adb', 'shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+    def provider(node):
+        return node.get('package', '').endswith('.documentsui')
 
-    run('adb', 'push', str(fixture), '/sdcard/Download/' + fixture.name)
+    # sys.boot_completed can precede writable emulated storage. Verify the small
+    # fixture on the device before asking the media scanner to index it.
+    destination = '/sdcard/Download/' + fixture.name
+    expected = fixture.read_bytes()
+
+    def stage_fixture():
+        try:
+            run('adb', 'shell', 'mkdir', '-p', '/sdcard/Download')
+            run('adb', 'push', str(fixture), destination)
+            actual = subprocess.check_output(['adb', 'exec-out', 'cat', destination], timeout=20)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return False
+        if actual != expected:
+            raise RuntimeError('GraphML fixture in Android Downloads differs from the original')
+        return True
+
+    wait(stage_fixture, 'writable Android Downloads and verified GraphML fixture', seconds=60)
     run('adb', 'shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
-        '-d', 'file:///sdcard/Download/' + fixture.name)
-    run('adb', 'shell', 'monkey', '-p', 'org.openmanuscript.studio', '1')
-    wait(lambda: reported(ready) or find(ready) is not None, ready)
-    width, height = map(int, re.findall(r'(\d+)x(\d+)', run('adb', 'shell', 'wm', 'size'))[-1])
-    run('adb', 'shell', 'input', 'tap', str(width//2), str(height//2))
+        '-d', 'file://' + destination)
+    run('adb', 'shell', 'monkey', '-p', studio, '1')
+    attempts, next_attempt = 0, 0
+
+    def open_provider():
+        nonlocal attempts, next_attempt
+        nodes = list(snapshot().iter('node'))
+        if any(provider(n) for n in nodes):
+            return True
+        # Require a fresh, ready Studio view before each activation. A logcat
+        # message alone can arrive before the first interactive WebView frame.
+        if time.monotonic() < next_attempt or attempts >= 3:
+            return False
+        app = [n for n in nodes if n.get('package') == studio]
+        if not any(ready in (n.get('text'), n.get('content-desc')) for n in app):
+            return False
+        for node in app:
+            if (node.get('class') != 'android.widget.Button' or node.get('clickable') != 'true'
+                    or node.get('enabled') != 'true' or not any(node.get(key, '').startswith('Import GEDCOM / JSON')
+                                                               for key in ('text', 'content-desc'))):
+                continue
+            if attempts == 1 and node.get('focused') == 'true':
+                run('adb', 'shell', 'input', 'keyevent', 'KEYCODE_SPACE')
+            elif not tap(node, file_input=True):
+                continue
+            attempts += 1
+            next_attempt = time.monotonic() + 5
+            print('Activated Android file input:', attempts, node.get('bounds'), flush=True)
+            break
+        return False
+
+    wait(open_provider, 'Android DocumentsUI to open')
+
     def choose():
-        tree = snapshot()
-        nodes = list(tree.iter('node'))
+        nodes = [n for n in snapshot().iter('node') if provider(n)]
         file = next((n for n in nodes if fixture.name in (n.get('text'), n.get('content-desc'))), None)
         if file is not None:
-            tap(file)
-            return True
+            return tap(file)
         for label in ('Downloads', 'Show roots', 'Show navigation drawer'):
-            target = next((n for n in nodes if label in (n.get('text'), n.get('content-desc')) and n.get('package','').endswith('documentsui')), None)
+            target = next((n for n in nodes if label in (n.get('text'), n.get('content-desc'))), None)
             if target is not None:
                 tap(target)
                 break
@@ -126,7 +195,7 @@ def android_picker():
         for node in tree.iter('node'):
             if passed in (node.get('text'), node.get('content-desc')):
                 return True
-            if node.get('text') in ('OPEN', 'SELECT') and node.get('package','').endswith('documentsui'):
+            if node.get('text') in ('OPEN', 'SELECT') and provider(node):
                 tap(node)
         return False
     wait(approved, passed)

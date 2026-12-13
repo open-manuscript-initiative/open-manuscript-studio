@@ -1,6 +1,10 @@
 name: Android Release
 
 on:
+  workflow_run:
+    workflows: ['OMI Studio CI/CD']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish_to_play:
@@ -21,31 +25,76 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: android-release-${{ github.ref }}
-  cancel-in-progress: false
-
 env:
   ANDROID_PACKAGE_NAME: org.openmanuscript.studio
   GOOGLE_CLOUD_PROJECT_ID: open-manuscript-studio-508703
   ANDROID_NDK_VERSION: '27.3.13750724'
 
 jobs:
+  select:
+    name: Select a tested Android version
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_sha == github.sha)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      track: ${{ steps.plan.outputs.track }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /scripts/android-release-plan.mjs
+            /src-tauri/tauri.android.conf.json
+            /src/services/studioVersion.ts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check version bump or manual test track
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/android-release-plan.mjs
+
   build:
     name: Build signed Android release
+    needs: select
+    # A rerun reuses the same versionCode. Recover with a fresh manual dispatch.
+    if: needs.select.outputs.build == 'true' && (github.event_name == 'workflow_dispatch' || github.run_attempt == 1)
+    concurrency:
+      group: android-release-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-22.04
     timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       # Branch protection forbids mutating main from a workflow. The run number
-      # makes each manually dispatched release version distinct in the build copy.
+      # gives automatic and manual releases a single sequence of build codes.
       - name: Set Android version code for this release run
         id: android_version
         env:
-          ANDROID_VERSION_CODE_RUN_OFFSET: '5500'
+          ANDROID_VERSION_CODE_RUN_OFFSET: '6000'
         run: node scripts/prepare-android-version-code.mjs
 
       - name: Set up Node.js
@@ -245,7 +294,7 @@ jobs:
             src-tauri/gen/android/app/build/outputs/apk/**/*.apk
 
       - name: Validate Google Play credentials
-        if: ${{ inputs.publish_to_play }}
+        if: needs.select.outputs.track != ''
         shell: bash
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
@@ -292,15 +341,15 @@ jobs:
 
       # A new versionCode must never require a manually applied Play Console link patch.
       - name: Verify verified App Links before Play publication
-        if: ${{ inputs.publish_to_play }}
+        if: needs.select.outputs.track != ''
         run: python3 scripts/verify_android_assetlinks.py
 
       - name: Upload AAB to Google Play
-        if: ${{ inputs.publish_to_play }}
-        uses: r0adkll/upload-google-play@v1.1.5
+        if: needs.select.outputs.track != ''
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ env.ANDROID_PACKAGE_NAME }}
           releaseFiles: artifacts/play/*.aab
-          tracks: ${{ inputs.play_track }}
+          tracks: ${{ needs.select.outputs.track }}
           status: completed

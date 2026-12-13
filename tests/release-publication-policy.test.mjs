@@ -5,6 +5,55 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { shouldAttemptPublication } from '../scripts/release-publication-policy.mjs';
+import { androidReleasePlan } from '../scripts/android-release-plan.mjs';
+
+const repository = 'synthetic/studio';
+const sha = 'a'.repeat(40);
+function playPlan(run = {}, current = { version: '1.0.0-rc.13', code: 6000 }, overrides = {}) {
+  return androidReleasePlan({
+    eventName: 'workflow_run', repository, sha,
+    event: { workflow_run: {
+      id: 32, event: 'push', head_repository: { full_name: repository }, path: '.github/workflows/ci.yml',
+      head_branch: 'main', head_sha: sha, conclusion: 'success', run_attempt: 1, ...run,
+    } },
+    readVersion: ref => ref === 'HEAD^1' ? { version: '1.0.0-rc.12', code: 5500 } : current,
+    ...overrides,
+  });
+}
+
+test('only a new, CI-tested Android version goes to internal Play testing', () => {
+  assert.deepEqual(playPlan(), { build: true, track: 'internal' });
+  const skipped = { build: false, track: '' };
+  for (const change of [
+    { event: 'pull_request' }, { event: 'workflow_dispatch' }, { head_branch: 'feature' },
+    { head_repository: { full_name: 'fork/studio' } }, { head_sha: 'b'.repeat(40) },
+    { path: '.github/workflows/other.yml' }, { conclusion: 'failure' }, { conclusion: 'cancelled' },
+  ]) assert.deepEqual(playPlan(change), skipped);
+  for (const version of ['1.0.0-rc.12', '1.0.0-rc.12+metadata', '1.0.0-rc.9']) {
+    assert.deepEqual(playPlan({}, { version, code: 6000 }), skipped);
+  }
+  assert.throws(() => playPlan({}, { version: '1.0.0-rc.13', code: 5500 }), /versionCode/);
+});
+
+test('CI recovery releases once and later successful CI replays do not publish again', () => {
+  const priorConclusion = (id, attempt) => {
+    assert.equal(id, 32);
+    return attempt === 2 ? 'success' : 'failure';
+  };
+  assert.equal(playPlan({ run_attempt: 2 }, undefined, { priorConclusion }).track, 'internal');
+  assert.equal(playPlan({ run_attempt: 4 }, undefined, { priorConclusion }).build, false);
+});
+
+test('manual Android runs default to artifacts and cannot select a production or empty track', () => {
+  const dispatch = inputs => androidReleasePlan({ eventName: 'workflow_dispatch', event: { inputs } });
+  assert.deepEqual(dispatch({ publish_to_play: 'false', play_track: 'beta' }), { build: true, track: '' });
+  for (const track of ['internal', 'alpha', 'beta']) {
+    assert.deepEqual(dispatch({ publish_to_play: 'true', play_track: track }), { build: true, track });
+  }
+  for (const track of [undefined, '', 'production', 'internal,production']) {
+    assert.throws(() => dispatch({ publish_to_play: 'true', play_track: track }), /testing track/);
+  }
+});
 
 test('RC and 1.0 main/tag builds remain evidence-only until explicit main dispatch', () => {
   for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0']) {
