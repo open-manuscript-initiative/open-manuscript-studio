@@ -77,17 +77,33 @@ def linux_picker():
 
 def android_picker():
     studio = 'org.openmanuscript.studio'
+    launcher_waits = 0
 
     def snapshot():
+        nonlocal launcher_waits
         # During cold start and activity transitions Android briefly has no accessibility root.
         try:
             # A failed dump can leave the preceding activity's XML on disk.
-            result = run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
-            if '/sdcard/network-window.xml' not in result:
-                return ET.Element('hierarchy')
-            return ET.fromstring(run('adb', 'shell', 'cat', '/sdcard/network-window.xml'))
+            path = '/sdcard/network-window.xml'
+            run('adb', 'shell', 'rm', '-f', path)
+            run('adb', 'shell', 'uiautomator', 'dump', path)
+            tree = ET.fromstring(run('adb', 'shell', 'cat', path))
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
             return ET.Element('hierarchy')
+
+        # A cold Pixel emulator can put the launcher's ANR over either activity.
+        # Never clear a Studio or DocumentsUI failure, or tap the Close app button.
+        system = [n for n in tree.iter('node') if n.get('package') == 'android']
+        wait_button = next((n for n in system if n.get('resource-id') == 'android:id/aerr_wait'), None)
+        if wait_button is not None:
+            title = next((n.get('text') for n in system if n.get('resource-id') == 'android:id/alertTitle'), None)
+            if title != "Pixel Launcher isn't responding" or launcher_waits >= 2:
+                raise RuntimeError(f'Android application not responding: {title}')
+            if tap(wait_button):
+                launcher_waits += 1
+                print('Waiting for Pixel Launcher after cold boot:', launcher_waits, flush=True)
+            return ET.Element('hierarchy')
+        return tree
 
     def reported(label):
         log = run('adb', 'logcat', '-d', '-t', '3500')
