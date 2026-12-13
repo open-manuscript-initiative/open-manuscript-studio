@@ -136,3 +136,7 @@ offline against the PDF, build JSON and an archived provider declaration.
 LCC-13 remains open for general third-party delegation, native support and
 broader tool discovery. The Studio API must never relay provider job content
 or credentials.
+
+[LCC-13h](personal-pdf-export.md#check-a-provider-before-preparing-a-snapshot)
+adds a read-only check for personal provider terms and rendering inventory.
+This check is independent of snapshot preparation and grants no upload permission.

@@ -2,7 +2,7 @@ import {
   PERSONAL_FILE, PERSONAL_PROTOCOL, PERSONAL_SECRET, personalCapabilities, personalProofMessage,
   type PersonalPdfCapabilities, type PersonalPdfTerms,
 } from './personalPdfProtocol';
-import { pdfAccess, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
+import { pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
 import {
   checkPdfCapabilities, discoverPersonalPdf, PdfEnvironmentError, providerOrigin, readPdfEnvironment,
   RemotePdfError, renderRemotePdf, type RemotePdfProgress,
@@ -18,8 +18,8 @@ export type PersonalPdfSession = Awaited<ReturnType<typeof preparePersonalPdf>>;
 // Provider error bodies and arbitrary strings never reach the panel.
 export class PersonalPdfLimitError extends RemotePdfError {
   readonly offer: PersonalPdfCapabilities;
-  readonly bytes: number;
-  constructor(offer: PersonalPdfCapabilities, bytes: number) {
+  readonly bytes?: number;
+  constructor(offer: PersonalPdfCapabilities, bytes?: number) {
     super('capability');
     this.offer = offer;
     this.bytes = bytes;
@@ -67,6 +67,32 @@ async function importKey(secret: string) {
   } finally { bytes.fill(0); }
 }
 
+async function inspectOffer(origin: string, budget: PersonalPdfTerms, signal: AbortSignal,
+    userId: string, current: () => void, bytes?: number) {
+  await checkAccount(userId, signal);
+  current();
+  const { profile: capabilities, digest } = await discoverPersonalPdf(origin, signal);
+  current();
+  if (capabilities.region !== budget.region || capabilities.costMicros > budget.costMicros ||
+      (bytes !== undefined && bytes > capabilities.maxInputBytes) || capabilities.maxOutputBytes > budget.maxOutputBytes ||
+      capabilities.retentionSeconds > budget.retentionSeconds || capabilities.maxRenderSeconds > budget.maxRenderSeconds) {
+    throw new PersonalPdfLimitError(capabilities, bytes);
+  }
+  const environment = await readPdfEnvironment(origin, capabilities, digest, signal);
+  current();
+  return Object.freeze({ origin, capabilities, environment, digest });
+}
+
+// Informational only. No snapshot, input digest, approval or job handle.
+export async function inspectPersonalPdf(settings: PersonalPdfSettings, signal: AbortSignal) {
+  const origin = providerOrigin(settings.origin);
+  const budget = limits(settings);
+  const { userId, current } = privatePdfContext(signal, () => {});
+  return inspectOffer(origin, budget, signal, userId, current);
+}
+
+export type PersonalPdfOffer = Awaited<ReturnType<typeof inspectPersonalPdf>>;
+
 export async function preparePersonalPdf(html: string, settings: PersonalPdfSettings, signal: AbortSignal, assertDocument: () => void) {
   const origin = providerOrigin(settings.origin);
   const budget = limits(settings);
@@ -74,17 +100,7 @@ export async function preparePersonalPdf(html: string, settings: PersonalPdfSett
   if (!caller || caller === 'null') throw new RemotePdfError('authorization');
   const { userId, current, review, input, bytes } =
     await privatePdfSnapshot(html, PERSONAL_FILE, budget.maxInputBytes, signal, assertDocument);
-  await checkAccount(userId, signal);
-  current();
-  const { profile: capabilities, digest } = await discoverPersonalPdf(origin, signal);
-  if (capabilities.region !== budget.region || capabilities.costMicros > budget.costMicros ||
-      bytes > capabilities.maxInputBytes || capabilities.maxOutputBytes > budget.maxOutputBytes ||
-      capabilities.retentionSeconds > budget.retentionSeconds || capabilities.maxRenderSeconds > budget.maxRenderSeconds) {
-    throw new PersonalPdfLimitError(capabilities, bytes);
-  }
-
-  current();
-  const environment = await readPdfEnvironment(origin, capabilities, digest, signal);
+  const { capabilities, environment, digest } = await inspectOffer(origin, budget, signal, userId, current, bytes);
   const { expiresAt, fresh, reviewCopy, consume } = review(origin, environment?.digest);
   return Object.freeze({
     origin, capabilities, input, bytes, expiresAt, reviewCopy, environment,

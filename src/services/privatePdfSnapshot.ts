@@ -37,7 +37,7 @@ export async function pdfAccess(signal: AbortSignal, request: { kind: 'personal'
 
 export type PdfApproval = { approved: boolean; origin: string; input: string; environmentDigest?: string };
 
-export async function privatePdfSnapshot(html: string, fileName: string, limit: number, signal: AbortSignal, assertDocument: () => void) {
+export function privatePdfContext(signal: AbortSignal, assertDocument: () => void) {
   const api = getStudioApiBaseUrl();
   const identity = captureServerComputeIdentity();
   const userId = useAuthStore.getState().session?.userId;
@@ -51,6 +51,11 @@ export async function privatePdfSnapshot(html: string, fileName: string, limit: 
     assertDocument();
   };
   current();
+  return { userId, current };
+}
+
+export async function privatePdfSnapshot(html: string, fileName: string, limit: number, signal: AbortSignal, assertDocument: () => void) {
+  const { userId, current } = privatePdfContext(signal, assertDocument);
   if (!html || html.length > limit) throw new RemotePdfError('capability');
   const serialize = () => JSON.stringify({ html, fileName });
   const reservation = publicationProvenanceBudget.acquire();

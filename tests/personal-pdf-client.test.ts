@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
-import { preparePersonalPdf } from '../src/services/personalPdf.ts';
+import { inspectPersonalPdf, preparePersonalPdf } from '../src/services/personalPdf.ts';
 import {
   PERSONAL_FILE, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities,
 } from '../src/services/personalPdfProtocol.ts';
@@ -237,4 +237,47 @@ test('cleanup time does not consume the render budget after verification', async
   assert.equal(ready.sha256, output);
   assert.equal(ready.cleanupConfirmed, true);
   assert.deepEqual(calls.slice(-4), ['HEAD', 'PUT', 'GET', 'DELETE']);
+});
+
+test('inspection returns terms only and never authorizes or caches a later export', async t => {
+  const { calls, responses, prepare } = fixture(t);
+  const offer = await inspectPersonalPdf(settings, new AbortController().signal);
+  assert.deepEqual(offer, { origin, capabilities: quote, digest: null, environment: null });
+  assert.equal(Object.isFrozen(offer), true);
+  assert.deepEqual(calls, ['policy', 'discover']);
+  responses.capabilities = () => Response.json({ ...quote, costMicros: 10_000 });
+  await assert.rejects(prepare(), { reason: 'capability' });
+  assert.deepEqual(calls, ['policy', 'discover', 'policy', 'discover']);
+});
+
+test('inspection enforces account policy, region, cost and timing without a PDF key', async t => {
+  const { calls, responses } = fixture(t);
+  const inspect = (changes = {}) => inspectPersonalPdf({ ...settings, ...changes }, new AbortController().signal);
+  await assert.rejects(inspect({ origin: 'http://example.test' }), { reason: 'origin' });
+  assert.deepEqual(calls, []);
+  for (const changes of [{ region: 'DE' }, { runtime: '30' }, { retention: '200' }, { outputLimit: '8' }]) {
+    await assert.rejects(inspect(changes), { reason: 'capability' });
+  }
+  responses.capabilities = () => Response.json({ ...quote, costMicros: 250_000 });
+  await assert.rejects(inspect(), { reason: 'capability', bytes: undefined });
+  assert.equal((await inspect({ price: '0,25' })).capabilities.costMicros, 250_000);
+  responses.policy = () => Response.json(policy, { status: 403 });
+  await assert.rejects(inspect(), { reason: 'authorization' });
+  assert.deepEqual(calls, [...Array(6).fill(['policy', 'discover']).flat(), 'policy']);
+});
+
+test('inspection drops a delayed offer after a session change or cancellation', async t => {
+  const { calls, responses } = fixture(t);
+  const controller = new AbortController();
+  responses.capabilities = () => {
+    controller.abort();
+    return Response.json(quote);
+  };
+  await assert.rejects(inspectPersonalPdf(settings, controller.signal));
+  responses.capabilities = () => {
+    useAuthStore.setState({ session: null });
+    return Response.json(quote);
+  };
+  await assert.rejects(inspectPersonalPdf(settings, new AbortController().signal), { reason: 'consent' });
+  assert.deepEqual(calls, ['policy', 'discover', 'policy', 'discover']);
 });
