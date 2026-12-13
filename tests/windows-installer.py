@@ -4,7 +4,7 @@ from ctypes import wintypes as wt
 import json
 import os
 from pathlib import Path
-import tempfile
+import runpy
 import subprocess
 import sys
 import time
@@ -281,17 +281,25 @@ def native_window(app):
             studio.wait()
 
 
-def check_handoff(data, profile, expected):
-    subprocess.run(['node', 'tests/windows-installed-ui.mjs', data, profile, expected],
-                   timeout=90, check=True)
+def check_handoff(app, expected, native_ui_check):
+    native_ui_check(app, f'installer-{expected}', lambda port, _started: [
+        'node', 'tests/windows-installed-ui.mjs', str(port), expected,
+    ])
 
 
 def run(setup):
     root = Path(os.environ['LOCALAPPDATA'])
     data = root / 'org.openmanuscript.studio'
     location = root / 'Open Manuscript Studio'
-    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or data.exists() or location.exists():
+    roaming = Path(os.environ['APPDATA']) / 'org.openmanuscript.studio'
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted' or any(
+            path.exists() for path in (data, location, roaming)):
         raise RuntimeError('This install test requires a fresh GitHub-hosted Windows runner.')
+    # Load lazily: the shared native launcher imports this file's Win32 helpers.
+    shared = runpy.run_path(str(Path(__file__).with_name('windows-upgrade.py')))
+    if shared['installations']():
+        raise RuntimeError('Refusing to overwrite an existing Studio installation.')
+    native_ui_check = shared['native_ui_check']
     handoff = data / 'installer-ui-languages.txt'
     app = location / 'open-manuscript-studio.exe'
     uninstall = location / 'uninstall.exe'
@@ -301,12 +309,11 @@ def run(setup):
         if json.loads(initial) != {'active': 'hu', 'locales': ['de', 'hu']}:
             raise RuntimeError('Windows setup saved the wrong default or language set')
         native_window(app)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-            check_handoff(data, profile, 'hu')  # Also switch to German in the production frontend.
-            subprocess.run([setup, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
-            if handoff.read_bytes() != initial:
-                raise RuntimeError('Unattended update replaced installer preferences')
-            check_handoff(data, profile, 'de')
+        check_handoff(app, 'hu', native_ui_check)  # Switch the installed application to German.
+        subprocess.run([setup, '/S', '/UPDATE', '/NS'], timeout=120, check=True)
+        if handoff.read_bytes() != initial:
+            raise RuntimeError('Unattended update replaced installer preferences')
+        check_handoff(app, 'de', native_ui_check)  # Reopen the same real WebView2 profile.
     finally:
         if uninstall.is_file():
             subprocess.run([uninstall, '/S'], timeout=60, check=True)

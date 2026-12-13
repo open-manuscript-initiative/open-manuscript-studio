@@ -1,49 +1,74 @@
-// Check the production UI with the bytes written by the actual installer.
-// Only bridge the native file read. Keep the same browser profile across the update.
+// Check the actual installed application and retain its native profile across update.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
-import { BaseDirectory } from '@tauri-apps/api/path';
-import { preview } from 'vite';
 
-const [, , data, profile, expected] = process.argv;
-assert.ok(profile && ['hu', 'de'].includes(expected));
-const handoff = await readFile(join(data, 'installer-ui-languages.txt'), 'utf8');
-const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
+const [, , port, expected] = process.argv;
+assert.ok(Number.isInteger(Number(port)) && Number(port) > 0 && Number(port) <= 65535);
+assert.ok(['hu', 'de'].includes(expected));
+const origin = 'http://tauri.localhost';
+const endpoint = `http://127.0.0.1:${port}`;
+const profileKey = 'omi-studio-ui-installation-v1';
 let browser;
+let page;
+const diagnostics = { pageErrors: [], failedAppRequests: [], appHttpErrors: [] };
+
+function record(list, value) {
+  if (list.length < 20) list.push(value);
+}
+
+async function connect() {
+  const deadline = Date.now() + 45000;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1500) });
+      if (!response.ok) throw Error(`CDP HTTP ${response.status}`);
+      const info = await response.json();
+      assert.ok(info.webSocketDebuggerUrl, 'CDP version response has no WebSocket endpoint');
+      const connection = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
+      console.log(`Installer ${expected}: attached to installed WebView2 (${info.Browser ?? 'unknown runtime'})`);
+      return connection;
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(250);
+  }
+  throw Error(`Installed WebView2 CDP endpoint unavailable for installer ${expected}`, { cause: lastError });
+}
+
 try {
-  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  browser = await chromium.launchPersistentContext(profile, {
-    ...(executablePath ? { executablePath } : { channel: 'msedge' }),
-    locale: 'en-US',
+  browser = await connect();
+  const context = browser.contexts()[0];
+  assert.ok(context, 'Missing installed WebView2 context');
+  await expect.poll(() => {
+    page = context.pages().find(candidate => candidate.url().startsWith(origin + '/'));
+    return Boolean(page);
+  }, { timeout: 20000 }).toBe(true);
+  assert.equal(new URL(page.url()).origin, origin);
+  assert.ok(await page.evaluate(() => Boolean(globalThis.__TAURI_INTERNALS__)), 'Not a native Tauri WebView');
+
+  page.on('pageerror', error => record(diagnostics.pageErrors, (error.stack ?? error.message).slice(0, 2000)));
+  page.on('requestfailed', request => {
+    if (new URL(request.url()).origin === origin) {
+      record(diagnostics.failedAppRequests, { url: request.url(), failure: request.failure() });
+    }
   });
-  const page = browser.pages()[0];
-  const base = 'http://127.0.0.1:' + server.httpServer.address().port;
-  await page.route('**/*', async route => {
+  page.on('response', response => {
+    if (new URL(response.url()).origin === origin && response.status() >= 400) {
+      record(diagnostics.appHttpErrors, { url: response.url(), status: response.status() });
+    }
+  });
+  // The native launcher blocks external traffic before this connection is ready.
+  // Keep the installed frontend and native IPC intact; do not mock or seed storage.
+  await context.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin !== 'http://tauri.localhost') return route.abort();
-    const response = await route.fetch({ url: base + url.pathname + url.search });
-    await route.fulfill({ response });
+    return (['data:', 'blob:'].includes(url.protocol) ||
+      [origin, 'http://ipc.localhost', 'http://asset.localhost'].includes(url.origin))
+      ? route.continue() : route.abort();
   });
-  await page.addInitScript(({ text, directory }) => {
-    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
-    globalThis.installerReads = 0;
-    globalThis.__TAURI_INTERNALS__ = {
-      invoke: async (command, args) => {
-        if (command === 'plugin:fs|read_text_file' && args.path === 'installer-ui-languages.txt'
-            && args.options.baseDir === directory) {
-          globalThis.installerReads++;
-          return new TextEncoder().encode(text);
-        }
-        throw Error('Unavailable in installer test: ' + command);
-      },
-    };
-  }, { text: handoff, directory: BaseDirectory.AppLocalData });
-  await page.goto('http://tauri.localhost/');
   const picker = page.locator('.auth-language-switcher select');
   const heading = page.locator('.auth-login-header h1');
-  const profileKey = 'omi-studio-ui-installation-v1';
 
   async function check(locale) {
     await expect(picker).toHaveValue(locale, { timeout: 10000 });
@@ -53,18 +78,37 @@ try {
     const codes = await picker.locator('option:not([value=manage])')
       .evaluateAll(rows => rows.map(row => row.value).sort());
     assert.deepEqual(codes, ['de', 'hu']);
-    const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), profileKey);
+    const saved = await page.evaluate(key => JSON.parse(globalThis.localStorage.getItem(key)), profileKey);
     assert.deepEqual(saved, { active: locale, locales: ['de', 'hu'] });
-    console.log('Verified production login with Windows installer preferences in', locale);
+    console.log('Verified installed WebView2 login with Windows installer preferences in', locale);
   }
 
   await check(expected);
-  assert.equal(await page.evaluate(() => globalThis.installerReads), expected === 'hu' ? 1 : 0);
   if (expected === 'hu') {
     await picker.selectOption('de');
     await check('de');
   }
+} catch (error) {
+  let timer;
+  let state;
+  try {
+    state = await Promise.race([
+      page?.evaluate(key => ({
+        url: globalThis.location.href,
+        readyState: globalThis.document.readyState,
+        installation: globalThis.localStorage.getItem(key),
+        setupVisible: Boolean(globalThis.document.querySelector('.ui-setup')),
+        body: globalThis.document.body?.innerText.slice(0, 4000),
+      }), profileKey).catch(reason => ({ inspectionError: String(reason) })),
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve({ inspectionError: 'Native page inspection timed out' }), 2000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  console.error('Windows installer handoff diagnostics:', JSON.stringify({ ...diagnostics, state }, null, 2));
+  throw error;
 } finally {
   await browser?.close();
-  await new Promise(resolve => { server.httpServer.close(resolve); });
 }
