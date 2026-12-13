@@ -64,10 +64,18 @@ and PDF artifacts after the export checkpoint succeeds. The same behavior is
 used by the standard export surface and the dedicated JATS/HTML and live
 publication export surfaces.
 
-On the web the artifact and sidecar are downloaded together. Desktop Tauri
-builds ask for the artifact path once and write the sidecar next to the final
-selected path. Mobile document providers require a second save operation
-because they do not expose a writable sibling filesystem path.
+The web Publication Editor offers separate downloads for the artifact
+and sidecar. Desktop Tauri builds ask for the artifact path once and write
+the sidecar next to the final selected path. Mobile document providers
+require a second save operation because they do not expose a writable
+sibling filesystem path.
+
+For personal and institutional PDF exports on the web, a separate
+[environment receipt](pdf-environment.md#save-and-verify-an-environment-receipt)
+links the reviewed rendering environment to the build ID and the exact
+bytes of both downloads. This optional `.omi-environment.json` file leaves
+the `omi-publication-build@0.1.0` schema, identity and OJS/OMP approval
+rules unchanged.
 
 HTML ZIP timestamps are derived from the committed revision timestamp rather
 than the current clock so identical committed input produces identical package

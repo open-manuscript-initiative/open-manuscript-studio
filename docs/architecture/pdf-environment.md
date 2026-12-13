@@ -1,4 +1,4 @@
-# Check a PDF provider's rendering environment (LCC-13e)
+# Check and record a PDF provider's rendering environment (LCC-13e and LCC-13f)
 
 The web Publication Editor can compare a manuscript's font choices and print
 settings with the environment declared by a [personal](personal-pdf-export.md)
@@ -74,6 +74,58 @@ A missing provider manifest or failed reference check stops the export
 before upload. The substitution checkbox cannot override it. Selecting
 another file or choosing **Remove reference** discards the prepared
 snapshot and its approvals. Prepare and review a new snapshot to proceed.
+
+## Save and verify an environment receipt
+
+After a successful personal or institutional web export, download the PDF
+and its [verification JSON](publication-build-provenance.md). Choose
+**Download environment JSON** to save the reviewed environment as
+`<artifact filename>.omi-environment.json`. The browser creates the receipt
+locally without another provider request. Each download requires a separate
+click. If an unusually long title or identifier makes the build JSON exceed
+64 KiB, Studio still offers the PDF and build JSON and explains why the
+additional receipt is unavailable.
+
+Keep the three original files together. To check them offline, run the
+[verifier](../../scripts/verify-pdf-environment.mjs) from the Studio
+checkout with Node 24. For a PDF called `article.pdf`, run
+
+```sh
+node scripts/verify-pdf-environment.mjs article.pdf \
+  article.pdf.omi-build.json article.pdf.omi-environment.json
+```
+
+The verifier checks the PDF bytes, build identity and receipt together.
+If you archived the exact provider declaration, append its path as the
+fourth argument to check its digest, the recorded font revisions and the
+selected ICC profile. A local reference may differ from that declaration.
+Use regular files up to 32 MiB for the PDF, 64 KiB each for the build and
+declaration, and 128 KiB for the receipt. An error gives a nonzero exit
+status. Check that the files came from the same export and that no program
+reformatted the JSON.
+
+The [receipt](../../src/services/pdfEnvironmentReceipt.ts) uses UTF-8 JSON
+with two-space indentation and one trailing LF. Keep its fields in this order.
+
+| Fields | Meaning |
+| --- | --- |
+| `protocol`, `provider`, `view` | `omi-pdf-environment-receipt/1`, personal or institutional workflow and editorial or publication view. |
+| `buildId`, `buildSha256` | Existing build identifier and SHA-256 of the entire original `.omi-build.json`, including its final LF. |
+| `requestSha256`, `rendererInputSha256`, `pdfSha256` | Separate digests of the approved JSON request, the self-contained HTML and the final PDF. |
+| `renderer`, `rendererVersion` | Renderer recorded in the build, currently `vivliostyle-cli` and `11.0.4`. |
+| `declarationSha256`, `fonts` | Digest of the provider declaration and only the matched families in declaration order, with the original integer revisions. |
+| `missingFamilies`, `incomplete`, `substitutionAccepted` | Count of unlisted families, whether the review was incomplete and whether the user accepted possible substitution. A legacy provider gives `null` for both the declaration digest and the count, with an empty font list. |
+| `reference` | Scope of the local comparison, one of `none`, `fonts`, `icc` or `fonts-and-icc`. |
+| `printPreset`, `iccApplied` | Saved or default standard and condition, with the declared ICC version and digest if available. Ordinary PDF export always sets `iccApplied` to `false`. |
+| `receiptSha256` | SHA-256 of the compact UTF-8 `JSON.stringify` encoding of all preceding fields in file order, without the trailing LF. |
+
+Review the receipt before sharing it. Font names and digests can link
+exports. It omits unlisted names, unrelated inventory, file paths, the
+reference file, provider address, account, job ID and credentials.
+The receipt is unsigned. The verifier has no request or HTML bytes to
+hash independently. It cannot authenticate the author, attest to the running
+worker, establish which fonts appeared in the PDF or certify PDF/X compliance.
+Publication approval and provider deployment remain unchanged.
 
 ## Create a declaration on the worker
 

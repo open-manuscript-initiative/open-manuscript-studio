@@ -89,6 +89,44 @@ def windows(pid, dialog=None):
     return result
 
 
+def close_studio(studio, timeout):
+    """Request a normal close and wait for the launched process within one deadline."""
+    deadline = time.monotonic() + timeout
+    queued = set()
+    last_error = None
+    seen = False
+    while studio.poll() is None:
+        if time.monotonic() >= deadline:
+            if queued:
+                reason = 'WM_CLOSE queued but Studio did not exit'
+            elif last_error is not None:
+                reason = f'WM_CLOSE rejected (Win32 error {last_error})'
+            elif seen:
+                reason = 'Studio window remained disabled'
+            else:
+                reason = 'No visible Studio window found'
+            raise TimeoutError(f'{reason} within {timeout}s')
+
+        # A window can disappear between enumeration and PostMessageW. Only
+        # retry a rejected post or a new window belonging to this process.
+        # Never act on a modal dialog or queue a second close for a handle.
+        for handle in windows(studio.pid).get('tauri window', []):
+            seen = True
+            if handle in queued or not enabled(handle):
+                continue
+            if post(handle, WM_CLOSE, 0, 0):
+                queued.add(handle)
+            else:
+                last_error = win.get_last_error()
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            try:
+                return studio.wait(timeout=min(0.25, remaining))
+            except subprocess.TimeoutExpired:
+                pass
+    return studio.returncode
+
+
 def choose(controls):
     box, = controls['listbox']
     search, = controls['edit']
@@ -350,12 +388,10 @@ def native_window(app):
         except subprocess.TimeoutExpired:
             print('::warning::Windows UI Automation did not respond for the installed window.')
     finally:
-        for handle in windows(studio.pid).get('tauri window', []):
-            post(handle, WM_CLOSE, 0, 0)
         try:
-            studio.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            print('::warning::The hosted desktop did not close the test window. Stopping the test process.')
+            close_studio(studio, timeout=10)
+        except TimeoutError as error:
+            print(f'::warning::{error}. Stopping the test process.')
             studio.kill()
             studio.wait()
 

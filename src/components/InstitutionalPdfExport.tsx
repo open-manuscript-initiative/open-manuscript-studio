@@ -9,6 +9,7 @@ import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../servic
 import { PersonalPdfLimitError, preparePersonalPdf, defaultPersonalPdfSettings, type PersonalPdfSession, type PersonalPdfSettings } from '../services/personalPdf';
 import { PERSONAL_SECRET } from '../services/personalPdfProtocol';
 import { preparePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
+import { createPdfEnvironmentReceipt } from '../services/pdfEnvironmentReceipt';
 import { InvalidPdfReference, readPdfReference, reviewPdfEnvironment, type PdfEnvironmentReview } from '../services/pdfEnvironmentReview';
 import { loadPublicationStyle } from '../services/publicationStyleExport';
 import { environmentCopy, PdfEnvironmentReport } from './PdfEnvironmentReport';
@@ -71,10 +72,11 @@ const labels = {
 interface Options {
   locale: string; mode: PdfExportMode; content: PdfContentMode; selection: string; disabled: boolean;
 }
+type PrivatePdfDownload = WebPublicationDownload & { receipt: string | null };
 type Prepared = {
   report: PdfEnvironmentReview;
   session: InstitutionalPdfSession | PersonalPdfSession; title: string;
-  submit: (key: string, onProgress: (progress: RemotePdfProgress) => void) => Promise<WebPublicationDownload>;
+  submit: (key: string, substitutionAccepted: boolean, onProgress: (progress: RemotePdfProgress) => void) => Promise<PrivatePdfDownload>;
 };
 
 export function PrivatePdfExports(props: Options) {
@@ -118,7 +120,8 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   const needsReview = prepared?.report.blocked || (prepared?.report.needsAcknowledgement && !acceptSubstitution);
   const [progress, setProgress] = useState<RemotePdfProgress>();
   const [busy, setBusy] = useState(false);
-  const [download, setDownload] = useState<WebPublicationDownload>();
+  const [download, setDownload] = useState<PrivatePdfDownload>();
+  const receiptText = download?.receipt;
   const [cleanup, setCleanup] = useState<boolean | null>(null);
   const [error, setError] = useState<RemotePdfError['reason'] | PersonalPdfLimitError | PdfEnvironmentError | InvalidPdfReference>();
   const active = useRef<AbortController | null>(null);
@@ -215,10 +218,11 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
       const session = personal ? await preparePersonalPdf(html, settings, signal, current) :
         await prepareInstitutionalPdf(html, signal, current);
       current();
+      const report = reviewPdfEnvironment(manuscript, content, style, html, session.environment, reference);
       setPrepared({
-        report: reviewPdfEnvironment(manuscript, content, style, html, session.environment, reference),
+        report,
         session, title: manuscript.title || manuscript.id,
-        async submit(key, onProgress) {
+        async submit(key, substitutionAccepted, onProgress) {
           const result = await session.run({
             approved: true, input: session.input, origin: session.origin, environmentDigest: session.environment?.digest,
           }, onProgress, key);
@@ -232,7 +236,11 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
             rendererInput: { value: html, mediaType: 'text/html;charset=utf-8' },
           }, current);
           current();
-          return { artifact: blob, fileName, sidecarFileName: sidecar.sidecarFileName, sidecarText: sidecar.sidecarText };
+          const receipt = createPdfEnvironmentReceipt({
+            provider: personal ? 'personal' : 'institutional', view: content, report, substitutionAccepted,
+            requestSha256: session.input, pdfSha256: result.sha256, sidecar,
+          });
+          return { artifact: blob, fileName, sidecarFileName: sidecar.sidecarFileName, sidecarText: sidecar.sidecarText, receipt };
         },
       });
     } catch (e) {
@@ -258,7 +266,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     if (secret.current) secret.current.value = '';
     setHasKey(false); setBusy(true); setPrepared(undefined); setConsent(false);
     try {
-      const ready = await prepared.submit(key, state => { if (active.current === request) setProgress(state); });
+      const ready = await prepared.submit(key, acceptSubstitution, state => { if (active.current === request) setProgress(state); });
       if (active.current === request && !request.signal.aborted) setDownload(ready);
     } catch (e) {
       if (active.current !== request) return;
@@ -323,6 +331,14 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     {download && <>
       <p data-testid={prefix + '-success'}>{copy.verified}</p>
       <WebPublicationDownloads download={download} />
+      {receiptText ? <>
+        <p>{environmentLabels.receiptHint}</p>
+        <button type="button" className="studio-menu-secondary-action" data-testid={prefix + '-environment-download'}
+          onClick={() => downloadBlobInBrowser(
+            new Blob([receiptText], { type: 'application/json;charset=utf-8' }),
+            download.fileName + '.omi-environment.json',
+          )}>{environmentLabels.receipt}</button>
+      </> : <p role="status">{environmentLabels.receiptUnavailable}</p>}
     </>}
   </div>;
 }

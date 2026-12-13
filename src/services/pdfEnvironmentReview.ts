@@ -86,11 +86,14 @@ export function reviewPdfEnvironment(
     (!target || !icc || target.version !== icc.version || target.sha256 !== icc.sha256);
   const blocked = !!reference && (!environment || iccMismatch || different.length > 0 ||
     (expected.size > 0 && incomplete) || (!target && !families.length));
+  // Keep the scope of the comparison without retaining the local file.
+  const checkedFonts = expected.size > 0 && families.length > 0;
+  const referenceScope = checkedFonts ? (target ? 'fonts-and-icc' : 'fonts') : (target ? 'icc' : 'none');
   return {
     environment, families, missing, incomplete, standard, condition, icc, different, iccMismatch,
-    compared: !!reference, blocked,
+    compared: !!reference, blocked, referenceScope,
     needsAcknowledgement: !blocked && (!environment || incomplete || missing.length > 0),
-  };
+  } as const;
 }
 
 export type PdfEnvironmentReview = ReturnType<typeof reviewPdfEnvironment>;
