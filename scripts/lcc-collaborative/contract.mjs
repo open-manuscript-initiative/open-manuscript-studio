@@ -47,9 +47,13 @@ function timestamp(value) {
 export function validateExport(value, recovered = false) {
   object(value, ['revisionId', 'stateSha256', 'profileSha256', 'htmlSha256', 'pdfSha256',
     'byteLength', 'sidecarSha256', 'buildId', 'pageCount', 'textSha256',
+    'normalizedTextSha256', 'textNormalization', 'softHyphenCount',
     'requiredMarkers', 'forbiddenMarkers', 'markersVerified']);
   requireValue(typeof value.revisionId === 'string' && ID.test(value.revisionId), 'revision');
-  for (const key of ['stateSha256', 'profileSha256', 'htmlSha256', 'pdfSha256', 'sidecarSha256', 'textSha256']) hash(value[key]);
+  for (const key of ['stateSha256', 'profileSha256', 'htmlSha256', 'pdfSha256', 'sidecarSha256', 'textSha256', 'normalizedTextSha256']) hash(value[key]);
+  requireValue(value.textNormalization === 'remove-u00ad-only/1', 'declared text normalization');
+  count(value.softHyphenCount, 4 * 1024 * 1024);
+  requireValue((value.textSha256 === value.normalizedTextSha256) === (value.softHyphenCount === 0), 'normalization identity');
   requireValue(/^urn:omi:publication-build:sha256:[a-f0-9]{64}$/.test(value.buildId), 'build identity');
   count(value.byteLength, 16 * 1024 * 1024); requireValue(value.byteLength > 5, 'PDF bytes');
   count(value.pageCount, 20); requireValue(value.pageCount > 0, 'PDF pages');
@@ -72,7 +76,7 @@ export function validateBrowserResult(value, mode) {
   requireValue(MODES.includes(mode) && value.mode === mode && value.contexts === 2, 'two real browser contexts');
   object(value.exports, ['initial', 'recovered']);
   validateExport(value.exports.initial); validateExport(value.exports.recovered, true);
-  for (const key of ['revisionId', 'stateSha256', 'htmlSha256', 'pdfSha256', 'textSha256', 'buildId']) {
+  for (const key of ['revisionId', 'stateSha256', 'htmlSha256', 'pdfSha256', 'textSha256', 'normalizedTextSha256', 'buildId']) {
     requireValue(value.exports.initial[key] !== value.exports.recovered[key], 'changed captured revision and output');
   }
   fixed(value.stale, { heldPdfRead: true, deletionOnly: true, stateVectorUnchanged: true,
@@ -169,7 +173,7 @@ export function renderSummary(value) {
     '| Placement | Status | Real render responses | Initial / recovered pages | Stale delivery suppressed | API processing requests | Persisted state agrees |',
     '| --- | --- | ---: | --- | --- | ---: | --- |',
     ...value.trials.map(row => `| ${row.mode} | ${row.status} | ${shown(row.browser?.requests.successfulRenderResponses)} | ${shown(row.browser?.exports.initial.pageCount)} / ${shown(row.browser?.exports.recovered.pageCount)} | ${shown(row.browser?.stale.deliverySuppressed)} | ${shown(row.apiTraffic?.processingRequests)} | ${shown(row.persistence?.valid)} |`), '',
-    'Each arm renders an initial export, a deliberately invalidated pending export, and an explicit recovery export. Initial and recovered PDFs pass qpdf/Poppler checks. Their sidecars bind the independently hashed captured revision state, publication profile, exact HTML and downloaded PDF bytes. The deletion-only case retains the state vector but changes the full Yjs update; no stale PDF or sidecar becomes downloadable.', '',
+    'Acceptance requires an initial export, a deliberately invalidated pending export, and an explicit recovery export in each arm. Initial and recovered PDFs must pass qpdf/Poppler checks, with sidecars binding the independently hashed captured revision state, publication profile, exact HTML and downloaded PDF bytes. Semantic marker matching removes only U+00AD discretionary soft hyphens; evidence retains raw and normalized text digests and the removed character count. The deletion-only case must retain the state vector while changing the full Yjs update, with no stale PDF or sidecar becoming downloadable.', '',
     'The race barrier holds only the full read of an already-rendered PDF used for provenance. It does not delay or replace rendering and does not claim that the peer deletion occurs during renderer execution. LCC-12c supplies separate operation-overlap evidence.', '',
     'This is a small synthetic browser correctness fixture on one Linux host. It does not establish physical-device acceptance, publication-wide semantic/visual fidelity, simultaneous rendering capacity, or complete LCC-12/release acceptance.', '',
     'Cleanup: ' + Object.entries(value.cleanup).map(([key, result]) => `${key}=**${result}**`).join(', ') + '.',

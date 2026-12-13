@@ -70,11 +70,25 @@ export function verifyMarkers(text, required, forbidden) {
     assert(Array.isArray(required) && required.length > 0 && required.length <= 8);
     assert(Array.isArray(forbidden) && forbidden.length <= 8);
     for (const marker of [...required, ...forbidden]) assert(typeof marker === 'string' && /^[A-Z0-9_]{3,80}$/.test(marker));
-    for (const marker of required) assert.equal(text.split(marker).length - 1, 1);
-    for (const marker of forbidden) assert(!text.includes(marker));
-    return { textSha256: sha256(text), requiredMarkers: required.length,
-      forbiddenMarkers: forbidden.length, markersVerified: true };
   } catch { throw new Error('LCC_COLLABORATIVE_PDF_MARKERS'); }
+  // The actual print path inserts discretionary soft hyphens into ordinary
+  // words. Ignore only that formatting character for semantic marker checks;
+  // retain raw extraction identity and never join lines or remove hard hyphens.
+  const normalized = text.replaceAll('\u00ad', '');
+  const occurrences = (value, marker) => value.split(marker).length - 1;
+  for (const [kind, markers, expected] of [['R', required, 1], ['F', forbidden, 0]]) {
+    for (const [index, marker] of markers.entries()) {
+      const observed = occurrences(normalized, marker);
+      if (observed !== expected) {
+        // Fixed indices and bounded counts, without document or marker text.
+        const raw = Math.min(9, occurrences(text, marker));
+        throw new Error(`LCC_COLLABORATIVE_PDF_MARKERS_${kind}${index}_RAW${raw}_SOFT${Math.min(9, observed)}`);
+      }
+    }
+  }
+  return { textSha256: sha256(text), normalizedTextSha256: sha256(normalized),
+    textNormalization: 'remove-u00ad-only/1', softHyphenCount: text.length - normalized.length,
+    requiredMarkers: required.length, forbiddenMarkers: forbidden.length, markersVerified: true };
 }
 
 export function createPdfVerifier(directory, signal) {

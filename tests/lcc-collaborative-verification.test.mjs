@@ -60,7 +60,27 @@ test('changed PDF bytes, filename, declared renderer or manifest identity are re
 
 test('independent PDF text must include the accepted edit and exclude the peer deletion', () => {
   assert.deepEqual(verifyMarkers('OMIKEEP OMIACCEPTED\n', ['OMIKEEP', 'OMIACCEPTED'], ['OMIREMOVE']),
-    { textSha256: sha256('OMIKEEP OMIACCEPTED\n'), requiredMarkers: 2, forbiddenMarkers: 1, markersVerified: true });
+    { textSha256: sha256('OMIKEEP OMIACCEPTED\n'), normalizedTextSha256: sha256('OMIKEEP OMIACCEPTED\n'),
+      textNormalization: 'remove-u00ad-only/1', softHyphenCount: 0,
+      requiredMarkers: 2, forbiddenMarkers: 1, markersVerified: true });
   assert.throws(() => verifyMarkers('OMIKEEP OMIREMOVE OMIACCEPTED', ['OMIKEEP', 'OMIACCEPTED'], ['OMIREMOVE']), /LCC_COLLABORATIVE_PDF_MARKERS/);
   assert.throws(() => verifyMarkers('OMIKEEP', ['OMIKEEP', 'OMIACCEPTED'], []), /LCC_COLLABORATIVE_PDF_MARKERS/);
+});
+
+test('semantic PDF checks ignore only soft hyphens and retain raw extraction identity', () => {
+  const text = 'OMI\u00adKEEP OMI\u00adAC\u00adCEPT\u00adED\n';
+  const proof = verifyMarkers(text, ['OMIKEEP', 'OMIACCEPTED'], ['OMIREMOVE']);
+  assert.equal(proof.textSha256, sha256(text));
+  assert.equal(proof.normalizedTextSha256, sha256('OMIKEEP OMIACCEPTED\n'));
+  assert.equal(proof.softHyphenCount, 4);
+  assert.notEqual(proof.textSha256, proof.normalizedTextSha256);
+  for (const invalid of ['OMI-KEEP OMIACCEPTED', 'OMI-\nKEEP OMIACCEPTED',
+    'OMI KEEP OMIACCEPTED', 'omikeep OMIACCEPTED', 'OMI\u200bKEEP OMIACCEPTED']) {
+    assert.throws(() => verifyMarkers(invalid, ['OMIKEEP', 'OMIACCEPTED'], []),
+      /LCC_COLLABORATIVE_PDF_MARKERS_R0_RAW0_SOFT0/);
+  }
+  assert.throws(() => verifyMarkers(text + 'OMI\u00adKEEP', ['OMIKEEP', 'OMIACCEPTED'], []),
+    /LCC_COLLABORATIVE_PDF_MARKERS_R0_RAW0_SOFT2/);
+  assert.throws(() => verifyMarkers(text + 'OMIRE\u00adMOVE', ['OMIKEEP', 'OMIACCEPTED'], ['OMIREMOVE']),
+    /LCC_COLLABORATIVE_PDF_MARKERS_F0_RAW0_SOFT1/);
 });

@@ -10,6 +10,7 @@ function exported(recovered = false) {
   return { revisionId: recovered ? 'revision-b' : 'revision-a', stateSha256: digest, profileSha256: hash(0),
     htmlSha256: digest, pdfSha256: digest, byteLength: 2000, sidecarSha256: digest,
     buildId: 'urn:omi:publication-build:sha256:' + digest, pageCount: 1, textSha256: digest,
+    normalizedTextSha256: digest, textNormalization: 'remove-u00ad-only/1', softHyphenCount: 0,
     requiredMarkers: recovered ? 2 : 3, forbiddenMarkers: recovered ? 1 : 0, markersVerified: true };
 }
 function browser(mode) { return { mode, contexts: 2, exports: { initial: exported(), recovered: exported(true) },
@@ -52,6 +53,8 @@ test('old snapshots, leaked processing and extra rerenders cannot pass acceptanc
     receipt => { receipt.trials[0].workerTraffic.renderRequests = 4; },
     receipt => { receipt.trials[0].browser.requests.localRenderPosts = 4; },
     receipt => { receipt.trials[0].browser.exports.recovered.stateSha256 = hash(1); },
+    receipt => { receipt.trials[0].browser.exports.initial.textNormalization = 'ignore-punctuation'; },
+    receipt => { receipt.trials[0].browser.exports.initial.normalizedTextSha256 = hash(8); },
   ];
   for (const mutate of mutations) { const receipt = completed(); mutate(receipt); assert.throws(() => validateReceipt(receipt)); }
 });
@@ -81,4 +84,6 @@ test('bounded failed receipts retain observed partial work without inventing suc
   receipt.cleanup.browserStopped = false; receipt.cleanup.temporaryDirectoryRemoved = false;
   assert.equal(validateReceipt(receipt), receipt);
   assert.match(renderSummary(receipt), /LCC_BROWSER_SCENARIO_FAILED/);
+  assert.match(renderSummary(receipt), /Acceptance requires/);
+  assert.doesNotMatch(renderSummary(receipt), /Initial and recovered PDFs pass/);
 });

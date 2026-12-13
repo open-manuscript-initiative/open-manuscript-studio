@@ -81,7 +81,11 @@ actual renderer-operation overlap at 20/50/100 protocol actors.
 For initial and recovered downloads, the controller requires qpdf structural
 inspection and a bounded positive physical page count. Poppler text extraction
 must contain each expected marker exactly once and omit the deleted marker
-from the recovered output.
+from the recovered output. Semantic matching removes only U+00AD discretionary
+soft hyphens inserted by the normal print hyphenator. It preserves hard hyphens,
+line breaks, whitespace, case and all other characters. Evidence retains both
+the raw and normalized text hashes and the exact soft-hyphen count. A failed
+marker check reports only fixed marker indices and bounded occurrence counts.
 
 Node SHA-256 independently checks captured canonical revision/profile strings,
 the exact outgoing HTML and downloaded PDF against the sidecar. The build
