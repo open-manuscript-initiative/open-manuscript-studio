@@ -34,6 +34,16 @@ async function openConnection(page: Page, options: {
 } = {}) {
   if (options.width) await page.setViewportSize({ width: options.width, height: 900 });
   const api = await installMockStudioApi(page);
+  // The integration workspace also loads its existing read-only registry and
+  // audit list. Keep these fixtures narrow so unexpected requests still fail.
+  await page.route('**/api/v1/integrations/extensions', route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ json: { extensions: [] } });
+  });
+  await page.route(/\/api\/integrations\/audit(?:\?.*)?$/, route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ json: { events: [] } });
+  });
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await page.evaluate(async title => {
