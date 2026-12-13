@@ -9,7 +9,7 @@ import {
   type NativeWorkstationCapability, type NativeWorkstationLaunch, type WorkstationPackageStatus, type WorkstationPackageOffer,
   workstationStoreIssue, type WorkstationStoreIssue, inspectNativeProcessResources, type NativeProcessResources,
 } from '../services/nativeWorkstation';
-import { cancelProcessorChoice, configureProcessor, connectWorkstation, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, WorkstationCleanupUnverifiedError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
+import { cancelProcessorChoice, configureProcessor, connectWorkstation, pairedPdfProfile, hasPairedWorkstation, clearPublicationProcessorSelection, inspectWorkstationCapabilities, inspectWorkstationResources, WorkstationLowMemoryError, WorkstationCpuPressureError, WorkstationCleanupUnverifiedError, needsProcessorChoice, selectServerProcessor, subscribeProcessorChoice } from '../services/publicationProcessor';
 
 import { workstationOperations, type WorkstationCapabilities, type WorkstationResourceReport } from '../services/workstationCapabilities';
 import { localWorkstationQueue } from '../services/localWorkstationQueue';
@@ -117,6 +117,24 @@ function capabilityStoreIssue(status: NativeWorkstationCapability['packageStoreS
     default: return null;
   }
 }
+
+const pdfProfileText = {
+  en: {
+    'render-pdf/1': 'For standard PDF exports, Studio checks the job ID and the SHA-256 digests of the request and PDF.',
+    legacy: 'This workstation uses the older PDF protocol. Update the workstation to enable per-job SHA-256 checks.',
+    unsupported: 'This workstation advertises an incompatible PDF protocol. Studio will block standard PDF exports before sending the document.',
+  },
+  hu: {
+    'render-pdf/1': 'Normál PDF-exportnál a Studio ellenőrzi a feladat azonosítóját, valamint a kérés és a PDF SHA-256-lenyomatát.',
+    legacy: 'Ez a munkaállomás a korábbi PDF-protokollt használja. A feladatonkénti SHA-256-ellenőrzéshez frissítsd a helyi feldolgozót.',
+    unsupported: 'A munkaállomás PDF-protokollja nem kompatibilis. A Studio még a dokumentum elküldése előtt leállítja a normál PDF-exportot.',
+  },
+  de: {
+    'render-pdf/1': 'Beim regulären PDF-Export prüft Studio die Auftrags-ID sowie die SHA-256-Prüfsummen der Anfrage und der PDF-Datei.',
+    legacy: 'Dieser Arbeitsplatz verwendet das ältere PDF-Protokoll. Aktualisiere den lokalen Prozessor für die SHA-256-Prüfung je Auftrag.',
+    unsupported: 'Das PDF-Protokoll dieses Arbeitsplatzes ist inkompatibel. Studio stoppt den regulären PDF-Export vor der Übertragung des Dokuments.',
+  },
+};
 
 const reportText = {
   en: {
@@ -304,6 +322,8 @@ function ProcessorChoice() {
   const language = locale.split('-')[0];
   const packageLabels = packageText[language as keyof typeof packageText] ?? packageText.en;
   const signedLabels = signedStoreText[locale.split('-')[0] as keyof typeof signedStoreText] ?? signedStoreText.en;
+  const pdfProfile = useSyncExternalStore(subscribeProcessorChoice, pairedPdfProfile);
+  const pdfLabels = pdfProfileText[language as keyof typeof pdfProfileText] ?? pdfProfileText.en;
   const reportLabels = reportText[locale.split('-')[0] as keyof typeof reportText] ?? reportText.en;
   const resourceLabels = resourceText[language as keyof typeof resourceText] ?? resourceText.en;
   const sharedQueueLabels = queueText[language as keyof typeof queueText] ?? queueText.en;
@@ -501,6 +521,7 @@ function ProcessorChoice() {
       <button disabled={busy || !code.trim()}>{labels[3]}</button>
       {error && <p role="alert">{labels[6]}</p>}
     </form>
+    {pdfProfile && !code.trim() && <p role="status">{pdfLabels[pdfProfile]}</p>}
     <LocalWorkstationQueueControls />
     <button type="button" disabled={busy || (!code.trim() && !hasPairedWorkstation())} onClick={() => { void checkDependencies(); }}>{reportLabels.check}</button>
     {reportError && <p role="alert">{reportError === 'low-memory' ? reportLabels.lowMemory : reportError === 'cpu-pressure' ? reportLabels.cpuPressure : reportError === 'cleanup-unverified' ? reportLabels.recovery : reportLabels.failed}</p>}

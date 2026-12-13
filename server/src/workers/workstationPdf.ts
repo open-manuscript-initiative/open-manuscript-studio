@@ -1,13 +1,17 @@
 import { existsSync } from 'node:fs';
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { availableParallelism, cpus, getPriority, setPriority, constants as osConstants } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { finished } from 'node:stream/promises';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, VivliostylePdfError, PdfOutputMemoryUnavailableError, type VivliostyleRenderTiming } from '../services/vivliostylePdfRenderer.js';
+import {
+  renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, MAX_VIVLIOSTYLE_PDF_BYTES,
+  VIVLIOSTYLE_PDF_RENDERER, VIVLIOSTYLE_PDF_RENDERER_VERSION, VivliostylePdfError,
+  PdfOutputMemoryUnavailableError, type VivliostyleRenderTiming,
+} from '../services/vivliostylePdfRenderer.js';
 import { executeIssuePdfSliceRange, executeIssuePdfSliceBatch, ISSUE_BATCH_MEDIA_TYPE, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError, MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
@@ -213,6 +217,46 @@ interface WorkstationJobResult {
   timing?: VivliostyleRenderTiming;
 }
 
+const computeProfile = 'render-pdf/1';
+const computeRequestHeaders = 'X-OMI-Compute-Profile, X-OMI-Compute-Job, X-OMI-Compute-Input';
+const computeErrors = {
+  COMPUTE_REQUEST_INVALID: [400, 'Invalid compute request headers.'],
+  COMPUTE_PROFILE_UNSUPPORTED: [422, 'Unsupported compute profile or operation.'],
+  COMPUTE_INPUT_MISMATCH: [422, 'Compute input digest mismatch.'],
+  COMPUTE_OUTPUT_INVALID: [503, 'Invalid compute output or renderer identity.'],
+} as const;
+
+function rejectCompute(res: ServerResponse, code: keyof typeof computeErrors) {
+  const [status, message] = computeErrors[code];
+  res.writeHead(status, { 'Content-Type': 'application/json', Connection: 'close' })
+    .end(JSON.stringify({ error: { code, message } }));
+}
+
+// Absence alone selects the legacy protocol. A partial extension, a new
+// version or a duplicate field must never fall through to an unbound job.
+function computeBinding(req: IncomingMessage) {
+  const keys = Object.keys(req.headers).filter(key => key.startsWith('x-omi-compute-'));
+  if (!keys.length) return undefined;
+  const profile = req.headers['x-omi-compute-profile'];
+  const job = req.headers['x-omi-compute-job'];
+  const input = req.headers['x-omi-compute-input'];
+  if (keys.length !== 3 || keys.some(key => req.headersDistinct[key]?.length !== 1) ||
+      typeof profile !== 'string' || !profile || typeof job !== 'string' || !/^[a-f0-9]{32}$/.test(job) ||
+      typeof input !== 'string' || !/^[a-f0-9]{64}$/.test(input)) return 'COMPUTE_REQUEST_INVALID';
+  if (req.method !== 'POST' || req.url !== '/render/pdf' || profile !== computeProfile) return 'COMPUTE_PROFILE_UNSUPPORTED';
+  return { job, input };
+}
+
+function computeOutputDigest(result: WorkstationJobResult): string | undefined {
+  const { body } = result;
+  if (result.type !== 'application/pdf' || result.renderer !== VIVLIOSTYLE_PDF_RENDERER ||
+      result.version !== VIVLIOSTYLE_PDF_RENDERER_VERSION || !(body instanceof Uint8Array) ||
+      body.byteLength < 5 || body.byteLength > MAX_VIVLIOSTYLE_PDF_BYTES ||
+      Buffer.from(body.subarray(0, 5)).toString('latin1') !== '%PDF-' ||
+      !/%%EOF[\t\n\f\r ]*$/.test(Buffer.from(body.subarray(-1024)).toString('latin1'))) return undefined;
+  return createHash('sha256').update(body).digest('hex');
+}
+
 async function processJob(path: string, query: URLSearchParams, input: Buffer, canAllocate: (bytes: number) => boolean): Promise<WorkstationJobResult> {
   workstationCancellationCheckpoint();
   switch (path) {
@@ -327,10 +371,11 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Render-Timing, X-OMI-Workstation-Status, X-OMI-Workstation-Queue, X-OMI-Workstation-Pdf-Batch');
+    res.setHeader('Access-Control-Expose-Headers', 'X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, X-OMI-Render-Timing, X-OMI-Workstation-Status, X-OMI-Workstation-Queue, X-OMI-Workstation-Pdf-Batch, ' +
+      computeRequestHeaders + ', X-OMI-Compute-Output, Content-Length');
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-OMI-Workstation-Permit');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-OMI-Workstation-Permit, ' + computeRequestHeaders);
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
       res.writeHead(204).end(); return;
     }
@@ -338,8 +383,11 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     if (received.length !== credential.length || !timingSafeEqual(received, credential)) {
       res.writeHead(401).end(); return;
     }
+    const binding = computeBinding(req);
+    if (typeof binding === 'string') { rejectCompute(res, binding); return; }
     if (req.method === 'GET' && req.url === '/capability') {
-      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-OMI-Workstation-Queue': '1', 'X-OMI-Workstation-Pdf-Batch': '1' }).end('omi-workstation-pdf/1'); return;
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-OMI-Workstation-Queue': '1',
+        'X-OMI-Workstation-Pdf-Batch': '1', 'X-OMI-Compute-Profile': computeProfile }).end('omi-workstation-pdf/1'); return;
     }
     // Reserve only admission, never a document. The single-use permit is
     // valid for one subsequent publication POST on this paired processor.
@@ -452,12 +500,24 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
+      if (binding && createHash('sha256').update(input).digest('hex') !== binding.input) {
+        rejectCompute(res, 'COMPUTE_INPUT_MISMATCH'); return;
+      }
       if (path === '/validate/press-connection') {
         const { parsePressValidationConnectionRequest } = await import('../services/pressValidationConnection.js');
         parsePressValidationConnectionRequest(input);
       }
       const result = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(() => execute(path, query, input, bytes => admits(resources, bytes))), attempt.requireRecovery);
       if (res.destroyed || attempt.signal.aborted) return;
+      if (binding) {
+        const output = computeOutputDigest(result);
+        if (!output) { rejectCompute(res, 'COMPUTE_OUTPUT_INVALID'); return; }
+        res.setHeader('X-OMI-Compute-Profile', computeProfile);
+        res.setHeader('X-OMI-Compute-Job', binding.job);
+        res.setHeader('X-OMI-Compute-Input', binding.input);
+        res.setHeader('X-OMI-Compute-Output', output);
+        res.setHeader('Content-Length', result.body.length);
+      }
       if (result.renderer && result.version) {
         res.setHeader('X-OMI-PDF-Renderer', result.renderer);
         res.setHeader('X-OMI-PDF-Renderer-Version', result.version);

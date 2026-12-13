@@ -2,8 +2,8 @@ import { publicationProvenanceBudget } from './publicationProvenanceBudget';
 import { capturePublicationProcessor, type PublicationProcessorSession } from './publicationProcessor';
 import { validationSha256 } from './validationResponse';
 import { readBoundedResponseBlob } from './boundedResponseBlob';
+import { MAX_PDF_BYTES, type PdfRenderResult } from './pdfComputeProvider';
 
-const MAX_PDF_BYTES = 96 * 1024 * 1024;
 const MAX_PAGE_EVIDENCE_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_BYTES = 64 * 1024;
 export const MAX_ISSUE_BATCH_RANGES = 8;
@@ -31,11 +31,7 @@ async function readPdf(response: Response, signal?: AbortSignal): Promise<Blob> 
 }
 
 
-export interface VivliostylePdfRenderResult {
-  blob: Blob;
-  renderer: string;
-  rendererVersion: string;
-}
+export type VivliostylePdfRenderResult = PdfRenderResult;
 
 export async function renderPdfArtifact(
   html: string,
@@ -44,6 +40,7 @@ export async function renderPdfArtifact(
   session?: PublicationProcessorSession,
 ): Promise<VivliostylePdfRenderResult> {
   const processor = session ?? await capturePublicationProcessor(signal);
+  if (processor.pdfProvider) return processor.pdfProvider.renderPdf(html, fileName, signal);
   const response = await processor.post('/render/pdf', 'application/json', 'application/pdf', JSON.stringify({ html, fileName }), signal);
 
   if (!response.ok) {

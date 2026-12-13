@@ -82,6 +82,13 @@ actual renderer-operation overlap at 20/50/100 protocol actors.
 
 ## Independent checks
 
+The [LCC-13a provider](pdf-compute-provider.md) check compares each local
+job ID, request digest and response digest with the observed exchange. All
+three IDs must be different and shared renders must carry no compute fields.
+Only the local owner test context receives local network permission for
+the isolated Studio origin. The test retains no job ID or request headers
+in the evidence files.
+
 For initial and recovered downloads, the controller requires qpdf structural
 inspection and a bounded positive physical page count. Poppler text extraction
 must contain each expected marker exactly once and omit the deleted marker

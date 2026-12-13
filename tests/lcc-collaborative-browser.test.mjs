@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as Y from 'yjs';
-import { captureRenderRequest, isProcessingPost } from '../scripts/lcc-collaborative/browser.mjs';
+import { createHash } from 'node:crypto';
+import { captureRenderRequest, isProcessingPost, checkRenderBinding } from '../scripts/lcc-collaborative/browser.mjs';
 import { canonicalJson, captureYjsState } from '../scripts/lcc-collaborative/browser-runtime.mjs';
 import { BLOCK_ID, INITIAL_TEXT, FINAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 
@@ -96,4 +97,26 @@ test('real local queue admission controls are distinct from extra processing req
   assert.equal(isProcessingPost(origin + '/api/v1/publication/compute-policy', 'GET', origin), false);
   assert.equal(isProcessingPost(origin + '/api/collaboration/documents', 'POST', origin), false);
   assert.equal(isProcessingPost(worker + '/render/pdf', 'OPTIONS', origin), false);
+});
+
+test('the live export observer requires distinct bound local jobs and no compute headers on shared renders', () => {
+  const body = Buffer.from('{"html":"árvíz","fileName":"test.pdf"}'), pdf = Buffer.from('%PDF-1.7');
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const sent = { 'x-omi-compute-profile': 'render-pdf/1', 'x-omi-compute-job': 'a'.repeat(32),
+    'x-omi-compute-input': hash(body) };
+  const received = { ...sent, 'x-omi-compute-output': hash(pdf), 'content-length': String(pdf.length) };
+  const seen = new Set();
+  const verify = (mode, input, result) => checkRenderBinding(mode,
+    { headers: () => input, postDataBuffer: () => body }, { headers: () => result }, pdf, seen);
+  verify('shared', {}, {});
+  assert.throws(() => verify('shared', sent, {}), /LCC_BROWSER_RENDER_RESPONSE/);
+  assert.throws(() => verify('shared', {}, received), /LCC_BROWSER_RENDER_RESPONSE/);
+  assert.throws(() => verify('local', {}, {}), /LCC_BROWSER_RENDER_RESPONSE/);
+  for (const key of Object.keys(received)) {
+    assert.throws(() => verify('local', sent, { ...received, [key]: '0' }), /LCC_BROWSER_RENDER_RESPONSE/);
+  }
+  const changed = { 'x-omi-compute-input': hash(Buffer.from('different source')) };
+  assert.throws(() => verify('local', { ...sent, ...changed }, { ...received, ...changed }), /LCC_BROWSER_RENDER_RESPONSE/);
+  verify('local', sent, received);
+  assert.throws(() => verify('local', sent, received), /LCC_BROWSER_RENDER_RESPONSE/);
 });
