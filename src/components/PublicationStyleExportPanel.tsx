@@ -1,5 +1,6 @@
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
+import { InstitutionalPdfExport } from './InstitutionalPdfExport';
 import { LocalPublicationPages } from './LocalPublicationPages';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { printProductionCopy } from '../i18n/printProduction';
@@ -23,8 +24,7 @@ import {
   OMI_PUBLISHER_HTML_PACKAGE_VERSION,
 } from '../services/exportPublisherHtmlPackage';
 import {
-  applyPdfInteractionMode,
-  buildPdfArtifactDocument,
+  buildSelectedPdfSource,
   pdfFileName,
   type PdfContentMode,
   type PdfExportMode,
@@ -32,7 +32,6 @@ import {
 import {
   buildPublicationStyleCss,
   loadPublicationStyle,
-  renderStyleBasedHtml,
 } from '../services/publicationStyleExport';
 import {
   preparePublicationArtifactWithBuildSidecar,
@@ -275,18 +274,7 @@ export function PublicationStyleExportPanel() {
             useStudioStore.getState().manuscript !== committed) throw new Error(reuseCopy.changed);
       };
       const profile = resolvePublicationProfile(committed);
-      const html = pdfContentMode === 'publication'
-        ? applyPdfInteractionMode(
-            await renderStyleBasedHtml(committed, profile, 'print'),
-            pdfMode,
-            'publication',
-          )
-        : await buildPdfArtifactDocument(
-            committed,
-            profile,
-            pdfMode,
-            'editorial',
-          );
+      const html = await buildSelectedPdfSource(committed, profile, pdfMode, pdfContentMode);
       assertCurrent();
       if (preview) { setPreviewHtml(html); return; }
       const fileName = pdfFileName(committed, pdfMode);
@@ -404,6 +392,13 @@ export function PublicationStyleExportPanel() {
           </button>
         </article>
       </div>
+
+      {!isNativeStudio() && <InstitutionalPdfExport
+        key={JSON.stringify([manuscriptId, pdfMode, pdfContentMode])}
+        locale={locale} mode={pdfMode} content={pdfContentMode} disabled={busy !== null}
+        selection={(pdfContentMode === 'publication' ? copy.pdfPublication : copy.pdfEditorial) +
+          ' · ' + (pdfMode === 'interactive' ? copy.pdfInteractive : copy.pdfPrint)}
+      />}
 
       <section className="publication-handoff-panel" aria-label={handoffCopy[0]}>
         <h4>{handoffCopy[0]}</h4>

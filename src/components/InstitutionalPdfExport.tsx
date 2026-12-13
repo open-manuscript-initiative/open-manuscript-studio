@@ -1,0 +1,235 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { externalizeActiveManuscriptAssets } from '../app/assetActions';
+import { useStudioStore } from '../app/useStudioStore';
+import { resolvePublicationProfile } from '../model/publicationProfile';
+import { useAuthStore } from '../store/authStore';
+import { downloadBlobInBrowser } from '../services/browserBlobDownload';
+import { buildSelectedPdfSource, pdfFileName, type PdfContentMode, type PdfExportMode } from '../services/exportPdf';
+import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../services/institutionalPdf';
+import { preparePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
+import { RemotePdfError, type RemotePdfProgress } from '../services/remotePdfJob';
+import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
+import './ExternalPdfProbe.css';
+
+const labels = {
+  hu: {
+    title: 'Egyszeri intézményi PDF-export',
+    intro: 'Az előkészítés helyben történik. A Studio lekérdezi az intézményi jogosultságodat és a szolgáltató feltételeit. Az alapértelmezett feldolgozó változatlan marad.',
+    saveInput: 'A küldendő adatok mentése helyi ellenőrzésre (JSON)',
+    prepare: 'Változat előkészítése', review: 'Ellenőrizd az adatokat. Az intézménynek ezt a SHA-256 lenyomatot kell engedélyeznie. A jóváhagyásra két perced van.',
+    provider: 'Intézményi szolgáltató', terms: 'A szolgáltató vállalása', free: 'Díjmentes. A feladat és a PDF legfeljebb 5 percig érhető el.',
+    consent: 'A dokumentum nem bizalmas. Megbízom a fenti szolgáltatóban, és engedélyezem, hogy egyszer megkapja a teljes HTML-dokumentumot a képekkel és a metaadatokkal. A Studio szervere az engedélyezéshez megkapja a lenyomatot.',
+    start: 'Engedélyezés és PDF készítése', cancel: 'Megszakítás', preparing: 'Előkészítés…',
+    phase: { submitting: 'Engedély ellenőrzése és küldés', queued: 'Várakozás', running: 'Tördelés', verifying: 'PDF ellenőrzése', cleaning: 'Feladat törlése' },
+    denied: 'Az intézmény vagy a szolgáltató nem engedélyezte az exportot. Ellenőrizd a tagságodat és a változat jóváhagyását.',
+    expired: 'A jóváhagyás lejárt vagy a dokumentum megváltozott. Készítsd elő újra.',
+    incompatible: 'A szolgáltató feltételei nem egyeznek, vagy a küldendő adat meghaladja a 16 MiB-ot.',
+    failed: 'Az intézményi PDF-export sikertelen. A Studio nem próbálkozott másik feldolgozóval.',
+    cancelled: 'Az export megszakadt.', verified: 'Az ellenőrzött PDF elkészült.',
+    deleted: 'A szolgáltató visszaigazolta a feladat törlését.', retained: 'A szolgáltató nem igazolta vissza a feladat törlését.',
+  },
+  en: {
+    title: 'One-time institutional PDF export',
+    intro: 'Studio prepares the document locally and checks your institutional access and the provider’s terms. Your default processor stays selected.',
+    saveInput: 'Save the exact input for local review (JSON)',
+    prepare: 'Prepare snapshot', review: 'Review these details. Your institution must approve this SHA-256 digest. You have two minutes to confirm.',
+    provider: 'Institutional provider', terms: 'Provider declaration', free: 'Free. Job and PDF available for up to 5 minutes.',
+    consent: 'This document is non-confidential. I trust this provider and authorize one transfer of the full HTML, including images and metadata. The Studio server receives the digest for authorization.',
+    start: 'Authorize and create PDF', cancel: 'Cancel', preparing: 'Preparing…',
+    phase: { submitting: 'Checking permission and sending', queued: 'Waiting', running: 'Rendering', verifying: 'Verifying PDF', cleaning: 'Deleting job' },
+    denied: 'Your institution or provider denied export. Check your membership and approval for this snapshot.',
+    expired: 'Approval expired or the document changed. Prepare it again.',
+    incompatible: 'The provider terms do not match or the input exceeds 16 MiB.',
+    failed: 'Institutional PDF export failed. Studio did not try another processor.',
+    cancelled: 'Export cancelled.', verified: 'The verified PDF is ready.',
+    deleted: 'The provider confirmed deletion of the job.', retained: 'The provider did not confirm deletion of the job.',
+  },
+  de: {
+    title: 'Einmaliger PDF-Export über die Einrichtung',
+    intro: 'Studio bereitet das Dokument lokal vor und prüft deinen Zugang und die Bedingungen des Anbieters. Der Standardprozessor bleibt ausgewählt.',
+    saveInput: 'Eingabedaten zur lokalen Prüfung speichern (JSON)',
+    prepare: 'Fassung vorbereiten', review: 'Prüfe die Angaben. Deine Einrichtung muss diese SHA-256-Prüfsumme freigeben. Du hast zwei Minuten für die Bestätigung.',
+    provider: 'Anbieter der Einrichtung', terms: 'Angaben des Anbieters', free: 'Kostenlos. Auftrag und PDF bis zu 5 Minuten abrufbar.',
+    consent: 'Das Dokument ist nicht vertraulich. Ich vertraue diesem Anbieter und erlaube die einmalige Übertragung des vollständigen HTML-Dokuments samt Bildern und Metadaten. Der Studio-Server erhält die Prüfsumme zur Freigabe.',
+    start: 'Freigeben und PDF erstellen', cancel: 'Abbrechen', preparing: 'Vorbereitung…',
+    phase: { submitting: 'Freigabe prüfen und senden', queued: 'Warten', running: 'Satz', verifying: 'PDF prüfen', cleaning: 'Auftrag löschen' },
+    denied: 'Einrichtung oder Anbieter hat den Export abgelehnt. Prüfe deine Mitgliedschaft und die Freigabe dieser Fassung.',
+    expired: 'Die Freigabe ist abgelaufen oder das Dokument wurde geändert. Bereite es erneut vor.',
+    incompatible: 'Die Bedingungen stimmen nicht überein oder die Eingabe überschreitet 16 MiB.',
+    failed: 'Der institutionelle PDF-Export ist fehlgeschlagen. Studio hat keinen anderen Prozessor verwendet.',
+    cancelled: 'Export abgebrochen.', verified: 'Das geprüfte PDF ist fertig.',
+    deleted: 'Der Anbieter hat die Löschung des Auftrags bestätigt.', retained: 'Der Anbieter hat die Löschung des Auftrags nicht bestätigt.',
+  },
+};
+
+interface Options {
+  locale: string; mode: PdfExportMode; content: PdfContentMode; selection: string; disabled: boolean;
+}
+type Copy = typeof labels.en;
+type Prepared = {
+  session: InstitutionalPdfSession; title: string;
+  submit: (onProgress: (progress: RemotePdfProgress) => void) => Promise<WebPublicationDownload>;
+};
+
+export function InstitutionalPdfExport(props: Options) {
+  const copy = labels[props.locale.split('-')[0] as keyof typeof labels] ?? labels.en;
+  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDetailsElement>(null);
+  return <details ref={panel} className="external-pdf-probe" data-testid="inst-pdf" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{copy.title}</summary>
+    {open && <ExportForm {...props} copy={copy} panel={panel} />}
+  </details>;
+}
+
+function ExportForm({ mode, content, selection, disabled, copy, panel }: Options & { copy: Copy; panel: RefObject<HTMLDetailsElement | null> }) {
+  const [prepared, setPrepared] = useState<Prepared>();
+  const [consent, setConsent] = useState(false);
+  const [progress, setProgress] = useState<RemotePdfProgress>();
+  const [busy, setBusy] = useState(false);
+  const [download, setDownload] = useState<WebPublicationDownload>();
+  const [cleanup, setCleanup] = useState<boolean | null>(null);
+  const [error, setError] = useState<RemotePdfError['reason']>();
+  const active = useRef<AbortController | null>(null);
+  const capturing = useRef(false);
+
+  useLayoutEffect(() => {
+    function discard() {
+      const current = active.current;
+      active.current = null;
+      current?.abort();
+    }
+    function invalidate() {
+      if (!active.current) return;
+      discard();
+      setProgress(undefined); setBusy(false); setConsent(false);
+      setPrepared(undefined); setDownload(undefined); setCleanup(null); setError('consent');
+    }
+    const documentChanged = useStudioStore.subscribe((next, prev) => {
+      if (next.hasOpenDocument !== prev.hasOpenDocument || next.manuscript.id !== prev.manuscript.id ||
+          (!capturing.current && next.manuscript !== prev.manuscript)) invalidate();
+    });
+    const accountChanged = useAuthStore.subscribe((next, prev) => {
+      if (next.session?.userId !== prev.session?.userId || next.session?.createdAt !== prev.session?.createdAt) invalidate();
+    });
+    window.addEventListener('pagehide', invalidate);
+    return () => {
+      window.removeEventListener('pagehide', invalidate);
+      documentChanged(); accountChanged(); discard();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!prepared) return;
+    const expire = () => {
+      if (Date.now() < prepared.session.expiresAt) return;
+      active.current?.abort();
+      setPrepared(undefined); setConsent(false); setError('consent');
+    };
+    const timer = window.setTimeout(expire, Math.max(0, prepared.session.expiresAt - Date.now()));
+    document.addEventListener('visibilitychange', expire);
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', expire); };
+  }, [prepared]);
+
+  async function prepare() {
+    if (busy || disabled) return;
+    active.current?.abort();
+    const request = new AbortController();
+    active.current = request;
+    setBusy(true); setConsent(false); setPrepared(undefined); setDownload(undefined);
+    setError(undefined); setCleanup(null); setProgress(undefined);
+    const { signal } = request;
+    try {
+      capturing.current = true;
+      try {
+        await externalizeActiveManuscriptAssets();
+        signal.throwIfAborted();
+        useStudioStore.getState().checkpoint('export');
+      } finally { capturing.current = false; }
+      const { manuscript, hasOpenDocument } = useStudioStore.getState();
+      if (!hasOpenDocument) throw new RemotePdfError('consent');
+      const current = () => {
+        signal.throwIfAborted();
+        if (!panel.current?.open || manuscript !== useStudioStore.getState().manuscript) throw new RemotePdfError('consent');
+      };
+      current();
+      const profile = resolvePublicationProfile(manuscript);
+      const html = await buildSelectedPdfSource(manuscript, profile, mode, content);
+      const session = await prepareInstitutionalPdf(html, signal, current);
+      current();
+      setPrepared({
+        session, title: manuscript.title || manuscript.id,
+        async submit(onProgress) {
+          const result = await session.run({ approved: true, input: session.input, origin: session.origin }, onProgress);
+          current();
+          setCleanup(result.cleanupConfirmed);
+          const fileName = pdfFileName(manuscript, mode);
+          const { blob, renderer, rendererVersion } = result.artifact;
+          const sidecar = await preparePublicationArtifactWithBuildSidecar({
+            manuscript, profile, fileName, artifact: blob, renderer, rendererVersion,
+            format: mode === 'print' ? 'pdf-print' : 'pdf-interactive', mediaType: 'application/pdf',
+            rendererInput: { value: html, mediaType: 'text/html;charset=utf-8' },
+          }, current);
+          current();
+          return { artifact: blob, fileName, sidecarFileName: sidecar.sidecarFileName, sidecarText: sidecar.sidecarText };
+        },
+      });
+    } catch (e) {
+      if (active.current === request) setError(signal.aborted ? 'cancelled' : e instanceof RemotePdfError ? e.reason : 'failed');
+    } finally { if (active.current === request) setBusy(false); }
+  }
+
+  function review() {
+    if (!prepared) return;
+    try {
+      downloadBlobInBrowser(prepared.session.reviewCopy(), 'institutional-pdf-input.json');
+    } catch {
+      setPrepared(undefined); setConsent(false); setError('consent');
+    }
+  }
+
+  async function submit() {
+    const request = active.current;
+    if (!request || !consent || !prepared || busy || disabled) return;
+    setBusy(true); setPrepared(undefined); setConsent(false);
+    try {
+      const ready = await prepared.submit(state => { if (active.current === request) setProgress(state); });
+      if (active.current === request && !request.signal.aborted) setDownload(ready);
+    } catch (e) {
+      if (active.current !== request) return;
+      if (e instanceof RemotePdfError && e.cleanupConfirmed !== null) setCleanup(e.cleanupConfirmed);
+      setError(request.signal.aborted ? 'cancelled' : e instanceof RemotePdfError ? e.reason : 'failed');
+    } finally { if (active.current === request) setBusy(false); }
+  }
+
+  return <div className="external-pdf-probe__body">
+    <p>{copy.intro}</p>
+    {!busy && !prepared && <button type="button" className="studio-menu-secondary-action" data-testid="inst-pdf-prepare" disabled={disabled} onClick={() => void prepare()}>{copy.prepare}</button>}
+    {prepared && <>
+      <strong>{prepared.title} · {selection}</strong>
+      <dl>
+        <div><dt>{copy.provider}</dt><dd>{prepared.session.origin} · {prepared.session.capabilities.region}</dd></div>
+        <div><dt>{copy.terms}</dt><dd>{copy.free}</dd></div>
+      </dl>
+      <p>{prepared.session.capabilities.renderer} {prepared.session.capabilities.rendererVersion} · {prepared.session.bytes.toLocaleString()} B</p>
+      <p>{copy.review}</p>
+      <code data-testid="inst-pdf-input">{prepared.session.input}</code>
+      <button type="button" className="studio-menu-secondary-action" data-testid="inst-pdf-review" onClick={review}>{copy.saveInput}</button>
+      <label className="external-pdf-probe__approval">
+        <input type="checkbox" data-testid="inst-pdf-consent" checked={consent} onChange={event => setConsent(event.target.checked)} />
+        {copy.consent}
+      </label>
+      <button type="button" className="studio-menu-primary-action" data-testid="inst-pdf-start" disabled={!consent || disabled} onClick={() => void submit()}>{copy.start}</button>
+    </>}
+    {busy && <div className="external-pdf-probe__row">
+      <span role="status">{progress ? copy.phase[progress.status] : copy.preparing}</span>
+      <button type="button" data-testid="inst-pdf-cancel" onClick={() => active.current?.abort()}>{copy.cancel}</button>
+    </div>}
+    {error && <p role="alert" data-testid="inst-pdf-error">{error === 'authorization' ? copy.denied :
+      error === 'consent' ? copy.expired : error === 'cancelled' ? copy.cancelled : error === 'capability' ? copy.incompatible : copy.failed}</p>}
+    {cleanup !== null && <p role={cleanup ? 'status' : 'alert'}>{cleanup ? copy.deleted : copy.retained}</p>}
+    {download && <>
+      <p data-testid="inst-pdf-success">{copy.verified}</p>
+      <WebPublicationDownloads download={download} />
+    </>}
+  </div>;
+}

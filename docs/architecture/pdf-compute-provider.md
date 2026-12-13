@@ -116,7 +116,10 @@ asynchronous job lifecycle for a fixed two-page test. Its diagnostic
 panel does not change the selected processor. A loopback pairing code
 must never be used for remote jobs.
 
-LCC-13 remains open for real manuscript delegation, institutional
-policy, revocable authorization, price limits and versioned discovery
-of fonts, tools and print profiles. The Studio API must never relay
-provider job content or credentials.
+[LCC-13c](institutional-pdf-export.md) permits a reviewed non-confidential
+snapshot to reach an institution's dedicated HTTPS provider after two
+approvals. Its web export uses the same artifact verifier and build manifest.
+
+LCC-13 remains open for general third-party delegation, configurable cost
+limits, native support and versioned discovery of fonts, tools and print
+profiles. The Studio API must never relay provider job content or credentials.

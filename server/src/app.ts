@@ -74,6 +74,7 @@ import { userIntegrationRouter } from './routes/userIntegrationRoutes.js';
 import { transkribusRouter } from './routes/transkribusRoutes.js';
 import { requireSession } from './middleware/requireSession.js';
 import { createServerComputePolicyRouter } from './routes/serverComputePolicyRoutes.js';
+import { createInstitutionalPdfRouter } from './routes/institutionalPdfRoutes.js';
 
 export const app = express();
 
@@ -98,6 +99,10 @@ app.use('/api/auth', authRateLimit);
 app.use('/api/v1/auth', authRateLimit);
 app.use('/integrations', integrationRateLimit);
 app.use(cookieOriginGuard(allowedOrigins));
+
+app.use(createInstitutionalPdfRouter());
+// Do not pass the signing key to subprocesses launched later by the API.
+delete process.env.STUDIO_INSTITUTIONAL_PDF_SIGNING_KEY;
 
 // Policy refusal precedes every JSON/raw parser, even when a caller sends the
 // wrong media type to a binary endpoint. Authentication still runs first.
