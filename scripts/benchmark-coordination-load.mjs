@@ -120,7 +120,7 @@ export function managedChild(script, args, { cwd, env }) {
   };
 }
 
-async function sourceIdentity() {
+export async function sourceIdentity() {
   const options = { cwd: repository, env: isolatedEnvironment(), maxBuffer: 1024 * 1024, timeout: 10000 };
   const commit = (await execute('/usr/bin/git', ['rev-parse', 'HEAD'], options)).stdout.trim();
   const dirty = Boolean((await execute('/usr/bin/git', ['status', '--porcelain'], options)).stdout.trim());
@@ -129,7 +129,7 @@ async function sourceIdentity() {
       serverSha256: digest(await readFile(join(repository, 'server/package-lock.json'))) } };
 }
 
-async function migrateDatabases(environment, cwd, signal) {
+export async function migrateDatabases(environment, cwd, signal) {
   const cli = join(repository, 'server/node_modules/prisma/build/index.js');
   for (const config of ['prisma.config.ts', 'prisma.identity.config.ts']) {
     await runCommand(process.execPath, [cli, 'migrate', 'deploy', '--config', join(repository, 'server', config)],

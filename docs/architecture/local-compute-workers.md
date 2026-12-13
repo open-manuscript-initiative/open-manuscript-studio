@@ -72,3 +72,8 @@ with fixed 20/50/100-actor trials against the real API, Hocuspocus and an owned
 PostgreSQL cluster. Its process, traffic and convergence evidence covers
 coordination; browser/device measurements and document-processing comparisons
 remain further LCC-12 work.
+
+LCC-12b adds the [local/shared PDF comparison](processing-placement-benchmark.md).
+It renders the same 74-page fixture through both real processing paths with
+identical warmup and reversed measurement order, recording separate API and
+renderer process trees plus independent PDF marker verification.
