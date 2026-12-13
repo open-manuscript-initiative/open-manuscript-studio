@@ -77,3 +77,8 @@ LCC-12b adds the [local/shared PDF comparison](processing-placement-benchmark.md
 It renders the same 74-page fixture through both real processing paths with
 identical warmup and reversed measurement order, recording separate API and
 renderer process trees plus independent PDF marker verification.
+
+LCC-12c adds the [combined coordination/processing benchmark](combined-coordination-processing-benchmark.md).
+It compares fresh baseline, shared-render and local-render arms at 20/50/100
+protocol actors, requiring all first-wave edits to be accepted and converged
+while the same actual production rendering invocation remains active.

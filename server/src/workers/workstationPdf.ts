@@ -260,6 +260,10 @@ async function processJob(path: string, query: URLSearchParams, input: Buffer, c
   }
 }
 
+// Reuse the production executor in isolated workload observation without
+// changing the factory's admission, cancellation or workspace handling.
+export { processJob as executeWorkstationJob };
+
 // This is an opt-in, single-user workstation application. The systemd worker
 // remains a separate service with a Unix socket and never listens on TCP.
 export function createWorkstationProcessor(origin: string, secret: string, discover = collectWorkstationCapabilities,

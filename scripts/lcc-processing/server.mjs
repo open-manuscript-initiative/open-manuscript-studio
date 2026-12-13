@@ -104,7 +104,7 @@ export function validateOwnedConfig(environment) {
   return Object.freeze({ runId, role, root, workspace, socketPath, origin: ORIGIN });
 }
 
-async function validateDirectories(config) {
+export async function validateDirectories(config) {
   if (process.platform !== 'linux' || process.getuid?.() === 0) invalidConfiguration();
   for (const directory of [config.root, config.workspace]) {
     const info = await lstat(directory);

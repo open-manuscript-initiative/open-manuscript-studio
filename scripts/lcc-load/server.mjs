@@ -161,12 +161,81 @@ function send(message) {
   });
 }
 
-async function closeApi(server) {
+export async function closeApi(server) {
   if (!server?.listening) return;
   await new Promise((resolveClosed, reject) => {
     server.close(error => error ? reject(error) : resolveClosed());
     server.closeIdleConnections();
   });
+}
+
+/** Trusted fixture setup outside every measured window. Both harnesses use
+ * actual registration and document creation, with no synthetic auth bypass. */
+export async function seedCoordinationFixture(config) {
+  const Y = await import('yjs');
+  const { prisma } = await import('../../server/dist/lib/prisma.js');
+  const { registerUser } = await import('../../server/dist/services/authService.js');
+  const { createCollaborativeDocument } = await import('../../server/dist/services/collaborationInvitationService.js');
+  const actors = [];
+  for (let index = 0; index < config.cohort; index++) {
+    const account = await registerUser({ email: `lcc-${config.runId}-${config.cohort}-${index}@example.test`,
+      password: 'Lcc0-' + randomBytes(24).toString('base64url'), fullName: 'Synthetic author ' + index });
+    actors.push({ index, userId: account.user.id, token: account.token });
+  }
+  const initial = new Y.Doc();
+  try {
+    initial.getText('synthetic-content').insert(0, SEED);
+    await createCollaborativeDocument(actors[0].userId, { documentId: config.documentId,
+      title: 'Synthetic coordination workload', initialState: Buffer.from(Y.encodeStateAsUpdate(initial)).toString('base64') });
+  } finally { initial.destroy(); }
+  await prisma.collaborationMember.createMany({ data: actors.slice(1).map(actor => ({
+    documentId: config.documentId, userId: actor.userId, role: 'EDITOR',
+  })) });
+  return { actors, fixture: fixture(config.cohort) };
+}
+
+/** Start the unchanged production API and authenticated collaboration server
+ * in one process. The caller owns observation and final persistence drain. */
+export async function startCoordinationBackend(network) {
+  const { app } = await import('../../server/dist/app.js');
+  const { startCollaborationServer, stopCollaborationServer } = await import('../../server/dist/collaboration/collaborationServer.js');
+  const ws = await startCollaborationServer();
+  let api;
+  try {
+    network?.attach(ws.httpServer, 'websocket');
+    api = app.listen(0, '127.0.0.1');
+    network?.attach(api, 'api');
+    await once(api, 'listening');
+    return { api, ws, stopCollaborationServer };
+  } catch (error) {
+    await closeApi(api).catch(() => {});
+    await stopCollaborationServer(ws).catch(() => {});
+    throw error;
+  }
+}
+
+/** Must be called after the real collaboration server has flushed its stores.
+ * Read the actual saved state independently from the clients' final proof. */
+export async function readPersistedCoordinationProof(config, expected) {
+  if (!HASH.test(expected?.textSha256 ?? '') || !HASH.test(expected?.stateVectorSha256 ?? '')) {
+    throw new Error('Invalid expected benchmark state.');
+  }
+  const Y = await import('yjs');
+  const { prisma } = await import('../../server/dist/lib/prisma.js');
+  const stored = await prisma.collaborativeDocumentState.findUniqueOrThrow({
+    where: { documentId: config.documentId }, select: { state: true },
+  });
+  if (!stored.state || stored.state.byteLength > 8 * 1024 * 1024) throw new Error('Invalid stored benchmark state.');
+  const restored = new Y.Doc();
+  try {
+    Y.applyUpdate(restored, stored.state);
+    const verified = verifyContent(restored.getText('synthetic-content').toString(), config.cohort, PROFILE.rounds);
+    const stateVectorSha256 = digest(Buffer.from(Y.encodeStateVector(restored)));
+    if (verified.textSha256 !== expected.textSha256 || stateVectorSha256 !== expected.stateVectorSha256) {
+      throw new Error('Persisted benchmark state differs from the clients.');
+    }
+    return { valid: true, ...verified, stateVectorSha256, snapshotBytes: stored.state.byteLength };
+  } finally { restored.destroy(); }
 }
 
 async function runChild(mode) {
@@ -195,45 +264,21 @@ async function runChild(mode) {
     if (!process.connected || typeof process.send !== 'function' || !['seed', 'serve'].includes(mode)) throw new Error('Invalid child invocation.');
     const config = validateOwnedConfig(process.env);
     stage = 'BOOTSTRAP';
-    const Y = await import('yjs');
     ({ prisma } = await import('../../server/dist/lib/prisma.js'));
     ({ identityPrisma } = await import('../../server/dist/lib/identityPrisma.js'));
     if (mode === 'seed') {
       stage = 'SEED';
-      const { registerUser } = await import('../../server/dist/services/authService.js');
-      const { createCollaborativeDocument } = await import('../../server/dist/services/collaborationInvitationService.js');
-      const actors = [];
-      for (let index = 0; index < config.cohort; index++) {
-        const account = await registerUser({ email: `lcc-${config.runId}-${config.cohort}-${index}@example.test`,
-          password: 'Lcc0-' + randomBytes(24).toString('base64url'), fullName: 'Synthetic author ' + index });
-        actors.push({ index, userId: account.user.id, token: account.token });
-      }
-      const initial = new Y.Doc();
-      try {
-        initial.getText('synthetic-content').insert(0, SEED);
-        await createCollaborativeDocument(actors[0].userId, { documentId: config.documentId,
-          title: 'Synthetic coordination workload', initialState: Buffer.from(Y.encodeStateAsUpdate(initial)).toString('base64') });
-      } finally { initial.destroy(); }
-      await prisma.collaborationMember.createMany({ data: actors.slice(1).map(actor => ({
-        documentId: config.documentId, userId: actor.userId, role: 'EDITOR',
-      })) });
+      const seeded = await seedCoordinationFixture(config);
       await cleanup();
       await send({ type: 'seeded', runId: config.runId, cohort: config.cohort,
-        documentId: config.documentId, actors, fixture: fixture(config.cohort) });
+        documentId: config.documentId, ...seeded });
       ending = true;
       process.disconnect();
       return;
     }
 
     stage = 'STARTUP';
-    const { app } = await import('../../server/dist/app.js');
-    const collaboration = await import('../../server/dist/collaboration/collaborationServer.js');
-    stopCollaborationServer = collaboration.stopCollaborationServer;
-    ws = await collaboration.startCollaborationServer();
-    network.attach(ws.httpServer, 'websocket');
-    api = app.listen(0, '127.0.0.1');
-    network.attach(api, 'api');
-    await once(api, 'listening');
+    ({ api, ws, stopCollaborationServer } = await startCoordinationBackend(network));
     state = 'ready';
     process.on('message', message => {
       void (async () => {
@@ -259,21 +304,7 @@ async function runChild(mode) {
         // independent persisted-state verification and connection shutdown.
         const owned = ws; ws = null;
         await stopCollaborationServer(owned);
-        const stored = await prisma.collaborativeDocumentState.findUniqueOrThrow({
-          where: { documentId: config.documentId }, select: { state: true },
-        });
-        if (!stored.state || stored.state.byteLength > 8 * 1024 * 1024) throw new Error('Invalid stored benchmark state.');
-        const restored = new Y.Doc();
-        let persistence;
-        try {
-          Y.applyUpdate(restored, stored.state);
-          const verified = verifyContent(restored.getText('synthetic-content').toString(), config.cohort, PROFILE.rounds);
-          const stateVectorSha256 = digest(Buffer.from(Y.encodeStateVector(restored)));
-          if (verified.textSha256 !== message.expected.textSha256 || stateVectorSha256 !== message.expected.stateVectorSha256) {
-            throw new Error('Persisted benchmark state differs from the clients.');
-          }
-          persistence = { valid: true, ...verified, stateVectorSha256, snapshotBytes: stored.state.byteLength };
-        } finally { restored.destroy(); }
+        const persistence = await readPersistedCoordinationProof(config, message.expected);
         stage = 'SHUTDOWN';
         await cleanup();
         const traffic = network.stop();
