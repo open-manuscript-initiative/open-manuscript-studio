@@ -1,0 +1,38 @@
+.external-pdf-probe {
+  margin-block: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.external-pdf-probe summary { cursor: pointer; }
+.external-pdf-probe__body {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 62rem;
+  padding: 0.85rem;
+  margin-top: 0.5rem;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border-inline-start: 3px solid #4776ac;
+  line-height: 1.4;
+}
+.external-pdf-probe__body > * { min-width: 0; }
+.external-pdf-probe__body :is(p, dl, dd) { margin: 0; }
+.external-pdf-probe__body :is(dl, .external-pdf-probe__row) {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.1rem;
+}
+.external-pdf-probe__body dl { align-items: start; }
+.external-pdf-probe__body dt { font-size: 0.875em; }
+.external-pdf-probe__row label { flex: 1 1 19rem; min-width: 0; max-width: 38rem; }
+.external-pdf-probe__body input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  max-width: 38rem;
+  box-sizing: border-box;
+  padding: 0.35rem;
+  margin-top: 0.25rem;
+}
+.external-pdf-probe__approval { display: flex; align-items: start; gap: 0.4rem; }
+.external-pdf-probe__approval input { flex-shrink: 0; margin-top: 0.3rem; }
+.external-pdf-probe__body button { justify-self: start; padding: 0.35rem 0.65rem; }
+.external-pdf-probe__body progress { max-width: 100%; align-self: center; }

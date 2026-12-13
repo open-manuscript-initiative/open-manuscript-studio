@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["node"], "noEmitOnError": true },
+  "include": [
+    "src/services/vivliostylePdfRenderer.ts",
+    "src/security/workstationCancellation.ts",
+    "src/security/workstationWorkspace.ts"
+  ]
+}
