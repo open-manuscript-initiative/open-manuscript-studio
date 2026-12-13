@@ -2,6 +2,31 @@ import { isTauri } from '@tauri-apps/api/core';
 
 export const NATIVE_SESSION_STORAGE_KEY = 'omi_native_session_token';
 const NATIVE_SERVER_STORAGE_KEY = 'omi_native_studio_api_origin';
+const selectionListeners = new Set<() => void>();
+
+function notifySelectionChanged(): void {
+  for (const listener of selectionListeners) {
+    // Observers must not change the result of a completed credential/origin write.
+    try { listener(); } catch { /* The owning operation checks its identity again. */ }
+  }
+}
+
+function observeSelectionStorage(event: StorageEvent): void {
+  if (event.key === null || event.key === NATIVE_SERVER_STORAGE_KEY || event.key === NATIVE_SESSION_STORAGE_KEY) {
+    notifySelectionChanged();
+  }
+}
+
+/** Includes same-tab changes, which do not dispatch the browser storage event.
+ * A generation observer must see A → B → A even if the final origin matches. */
+export function subscribeNativeServerSelection(listener: () => void): () => void {
+  if (!selectionListeners.size) globalThis.addEventListener?.('storage', observeSelectionStorage);
+  selectionListeners.add(listener);
+  return () => {
+    selectionListeners.delete(listener);
+    if (!selectionListeners.size) globalThis.removeEventListener?.('storage', observeSelectionStorage);
+  };
+}
 
 export interface NativeServerSelectionStorage {
   getItem(key: string): string | null;
@@ -36,10 +61,13 @@ export function persistNativeServerSelection(
 ): void {
   if (!storage) throw new Error('Native server selection storage is unavailable.');
   storage.removeItem(NATIVE_SESSION_STORAGE_KEY);
-  if (origin === null) storage.removeItem(NATIVE_SERVER_STORAGE_KEY);
-  else storage.setItem(NATIVE_SERVER_STORAGE_KEY, origin);
+  try {
+    if (origin === null) storage.removeItem(NATIVE_SERVER_STORAGE_KEY);
+    else storage.setItem(NATIVE_SERVER_STORAGE_KEY, origin);
+  } finally { notifySelectionChanged(); }
 }
 
 export function clearNativeServerOverride(): void {
   globalThis.localStorage?.removeItem(NATIVE_SERVER_STORAGE_KEY);
+  notifySelectionChanged();
 }

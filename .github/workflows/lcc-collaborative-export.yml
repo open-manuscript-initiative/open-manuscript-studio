@@ -1,0 +1,117 @@
+name: LCC live collaborative revision export
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lcc-collaborative-export.yml'
+      - 'scripts/verify-collaborative-export.mjs'
+      - 'scripts/lcc-collaborative/**'
+      - 'scripts/benchmark-coordination-load.mjs'
+      - 'scripts/lcc-load/**'
+      - 'scripts/lcc-processing/**'
+      - 'tests/lcc-collaborative-*.test.mjs'
+      - 'e2e/lcc-12-reader-export.spec.ts'
+      - 'e2e/mobile-publication-presentation.mobile.spec.ts'
+      - 'src/**'
+      - 'server/src/**'
+      - 'server/prisma/**'
+      - 'server/prisma*.config.ts'
+      - 'server/package*.json'
+      - 'package*.json'
+      - 'vite.config.ts'
+      - 'playwright.config.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lcc-collaborative-export-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  collaborative-export:
+    name: Verify live collaborative revisions in real local and shared PDFs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Install locked Studio dependencies
+        run: |
+          npm ci
+          npm --prefix server ci
+
+      - name: Compile the real API, collaboration and PDF handlers
+        env:
+          DATABASE_URL: postgresql://not_used:not_used@127.0.0.1:1/not_used
+          IDENTITY_DATABASE_URL: postgresql://not_used:not_used@127.0.0.1:1/not_used
+        run: npm --prefix server run build
+
+      - name: Install browser, owned database and independent PDF tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 qpdf poppler-utils fontconfig fonts-dejavu-core
+          npx --no-install playwright install --with-deps chromium
+
+      - name: Install the pinned renderer used by both placements
+        run: |
+          mkdir -p benchmark-results/lcc-processing-tools
+          npm install --prefix benchmark-results/lcc-processing-tools --package-lock-only --ignore-scripts --save-exact --no-audit --no-fund @vivliostyle/cli@11.0.4
+          npm ci --prefix benchmark-results/lcc-processing-tools --ignore-scripts --no-audit --no-fund
+
+      - name: Verify fixture, ownership, receipt and independent digest checks
+        id: contracts
+        run: node --test tests/lcc-collaborative-*.test.mjs tests/lcc-coordination-postgres.test.mjs tests/lcc-processing-server.test.mjs
+
+      # The ordinary Playwright dev server expands the committed translation
+      # overlay stub in predev. Run the exact-source gate first; its own Vite
+      # runner reads the committed files without rewriting those assets.
+      - name: Verify actual peer edits, PDFs, provenance, stale rejection and persisted state
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
+        run: node scripts/verify-collaborative-export.mjs --output benchmark-results/lcc-collaborative
+
+      - name: Verify reader export boundaries and read-only previews without retries
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
+        env:
+          CI: 'true'
+        run: npx --no-install playwright test e2e/lcc-12-reader-export.spec.ts e2e/mobile-publication-presentation.mobile.spec.ts --project=desktop-chromium --project=mobile-chrome --workers=1 --retries=0
+
+      - name: Publish the observed revision export evidence
+        if: always()
+        run: |
+          if [ -f benchmark-results/lcc-collaborative/summary.md ]; then
+            cat benchmark-results/lcc-collaborative/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain bounded numerical evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcc-collaborative-export-${{ github.run_attempt }}
+          path: |
+            benchmark-results/lcc-collaborative/evidence.json
+            benchmark-results/lcc-collaborative/summary.md
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Retain synthetic reader diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcc-reader-diagnostics-${{ github.run_attempt }}
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7

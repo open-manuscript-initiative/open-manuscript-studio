@@ -3,8 +3,17 @@ import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
+import { getExportFormatCopy } from '../i18n/exportFormats';
+import { publicationErrorMessage } from '../i18n/publicationVerification';
+import { subscribeNativeServerSelection } from '../platform/nativeServerSelection';
+import { isNativeStudio } from '../services/nativeManuscriptFile';
+import { preparePublicationArtifactWithBuildSidecar, savePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
+import { capturePublicationProcessor, subscribeRenderReuseInvalidation } from '../services/publicationProcessor';
+import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { getStudioApiBaseUrl } from '../services/studioServer';
+import { useAuthStore } from '../store/authStore';
 import type { OmiManuscript } from '../types/omi';
+import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import './MobilePublicationPresentation.css';
 
 const labels = {
@@ -27,33 +36,80 @@ const imageWarnings = {
   nl: 'Sommige afbeeldingen ontbreken in het lichte voorbeeld. Gebruik de afdruk-PDF.',
   pl: 'Niektóre obrazy są niedostępne w lekkim podglądzie. Użyj PDF do druku.',
 } as const;
+const exportChanged = {
+  en: 'The manuscript, account or PDF processor changed. Prepare the PDF again.',
+  hu: 'A kézirat, a fiók vagy a PDF-feldolgozó megváltozott. Készítsd elő újra a PDF-et.',
+  de: 'Manuskript, Konto oder PDF-Verarbeitung wurde geändert. Das PDF erneut vorbereiten.',
+} as const;
 
 /** A separate, scriptless reader. No publication canvas, editor, pagination
- * observer, style mutation, checkpoint, or publication-transfer workspace. */
+ * observer, style mutation, or publication-transfer workspace. Only an explicit
+ * PDF export checkpoints its source; opening and refreshing remain read-only. */
 export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?: () => void } = {}) {
   const { locale } = useTranslation();
   const copy = getCatalogSurface(locale, 'interface', 'mobilePublicationPresentationLabels') ?? labels[locale.split(/[-_]/)[0] as keyof typeof labels] ?? labels.en;
+  const exportCopy = getExportFormatCopy(locale);
+  const changedMessage = exportChanged[locale.split(/[-_]/)[0] as keyof typeof exportChanged] ?? copy[5];
   const current = useStudioStore(state => state.manuscript);
   const [source, setSource] = useState<OmiManuscript>(() => current);
   const [refresh, setRefresh] = useState(0);
   const [printOpen, setPrintOpen] = useState(false);
   const [html, setHtml] = useState('');
-  const [busy, setBusy] = useState<'html' | 'pdf' | null>('html');
-  const [error, setError] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(true);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [exportError, setExportError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [readyPdf, setReadyPdf] = useState<{ download: WebPublicationDownload; assertCurrent(): void } | null>(null);
   const [imageWarning, setImageWarning] = useState(false);
-  const mounted = useRef(true);
+  const mounted = useRef(false);
   const pdfLock = useRef(false);
+  const sourceGeneration = useRef(0);
+  const processorGeneration = useRef(0);
+  const activePdf = useRef<{ controller: AbortController; processorBound: boolean } | null>(null);
+  const busy = previewBusy || pdfBusy;
   const stale = current !== source;
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    setHtml(''); setError(''); setImageWarning(false);
+    mounted.current = true;
+    const clearDelivery = () => {
+      if (mounted.current) { setReadyPdf(null); setNotice(''); }
+    };
+    const invalidateSource = () => {
+      sourceGeneration.current++;
+      activePdf.current?.controller.abort();
+      clearDelivery();
+    };
+    const stopDocument = useStudioStore.subscribe((state, previous) => {
+      if (state.manuscript !== previous.manuscript || state.hasOpenDocument !== previous.hasOpenDocument) invalidateSource();
+    });
+    const stopAccount = useAuthStore.subscribe((state, previous) => {
+      if (state.session?.userId !== previous.session?.userId || state.session?.createdAt !== previous.session?.createdAt) invalidateSource();
+    });
+    const stopProcessor = subscribeRenderReuseInvalidation(() => {
+      processorGeneration.current++;
+      // Initial local lease capture can initialize its reuse scope. Bind only
+      // after that capture; later selection changes invalidate the export.
+      if (activePdf.current?.processorBound) activePdf.current.controller.abort();
+      clearDelivery();
+    });
+    const stopServer = subscribeNativeServerSelection(invalidateSource);
+    window.addEventListener('pagehide', invalidateSource);
+    return () => {
+      mounted.current = false;
+      invalidateSource();
+      stopDocument(); stopAccount(); stopProcessor(); stopServer();
+      window.removeEventListener('pagehide', invalidateSource);
+    };
+  }, []);
+  useEffect(() => {
+    setHtml(''); setPreviewError(''); setImageWarning(false);
     if (stale) {
-      setBusy(value => value === 'html' ? null : value);
+      setPreviewBusy(false);
       return;
     }
     const controller = new AbortController();
     const { signal } = controller;
-    setBusy('html');
+    setPreviewBusy(true);
     void (async () => {
       try {
         const [{ renderMobileReaderHtml }, { resolvePublicationProfile }, { prepareMobilePublicationPreview }] = await Promise.all([
@@ -67,35 +123,84 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
           setHtml(preview.html);
         }
       } catch (cause) {
-        if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+        if (!signal.aborted) setPreviewError(cause instanceof Error ? cause.message : String(cause));
       } finally {
-        if (!signal.aborted) setBusy(null);
+        if (!signal.aborted) setPreviewBusy(false);
       }
     })();
     return () => controller.abort();
   }, [source, refresh, stale]);
   async function savePrint() {
     if (busy || stale || pdfLock.current) return;
-    pdfLock.current = true; setBusy('pdf'); setError('');
+    pdfLock.current = true; setPdfBusy(true); setExportError(''); setNotice(''); setReadyPdf(null);
+    const account = useAuthStore.getState().session;
     const server = getStudioApiBaseUrl();
-    const stillCurrent = () => mounted.current && useStudioStore.getState().manuscript === source && getStudioApiBaseUrl() === server;
+    const assertOpen = () => {
+      const state = useStudioStore.getState(), session = useAuthStore.getState().session;
+      if (!mounted.current || !state.hasOpenDocument || state.manuscript.id !== source.id ||
+          session?.userId !== account?.userId || session?.createdAt !== account?.createdAt ||
+          getStudioApiBaseUrl() !== server) throw new Error(changedMessage);
+    };
     try {
-      const [{ renderStyleBasedHtml }, { resolvePublicationProfile }, { applyPdfInteractionMode, pdfFileName }, { renderPdfArtifact }, { saveExportBlob }] = await Promise.all([
+      assertOpen();
+      publicationProvenanceBudget.assertAvailable();
+      useStudioStore.getState().checkpoint('export');
+      assertOpen();
+      const committed = useStudioStore.getState().manuscript;
+      setSource(committed);
+      const generation = sourceGeneration.current;
+      const operation = { controller: new AbortController(), processorBound: false };
+      activePdf.current = operation;
+      const assertSourceCurrent = () => {
+        assertOpen();
+        if (operation.controller.signal.aborted || sourceGeneration.current !== generation ||
+            useStudioStore.getState().manuscript !== committed) throw new Error(changedMessage);
+      };
+      const processor = await capturePublicationProcessor(operation.controller.signal);
+      assertSourceCurrent();
+      operation.processorBound = true;
+      const processorEpoch = processorGeneration.current;
+      const assertCurrent = () => {
+        assertSourceCurrent();
+        if (processorGeneration.current !== processorEpoch) throw new Error(changedMessage);
+        processor.assertCurrent();
+      };
+      const [{ renderStyleBasedHtml }, { resolvePublicationProfile }, { applyPdfInteractionMode, pdfFileName }, { renderPdfArtifact }] = await Promise.all([
         import('../services/publicationStyleExport'), import('../model/publicationProfile'), import('../services/exportPdf'),
-        import('../services/vivliostylePdfApi'), import('../services/exportFileDelivery'),
+        import('../services/vivliostylePdfApi'),
       ]);
-      const input = applyPdfInteractionMode(await renderStyleBasedHtml(source, resolvePublicationProfile(source), 'print'), 'print', 'publication');
-      if (!stillCurrent()) return;
-      const filename = pdfFileName(source, 'print');
-      const artifact = await renderPdfArtifact(input, filename);
-      if (!stillCurrent()) return;
-      if (await artifact.blob.slice(0, 5).text() !== '%PDF-') throw new Error(copy[8]);
-      if (stillCurrent()) await saveExportBlob(artifact.blob, filename);
+      assertCurrent();
+      const profile = resolvePublicationProfile(committed);
+      const html = applyPdfInteractionMode(await renderStyleBasedHtml(committed, profile, 'print'), 'print', 'publication');
+      assertCurrent();
+      const fileName = pdfFileName(committed, 'print');
+      const artifact = await renderPdfArtifact(html, fileName, operation.controller.signal, processor);
+      assertCurrent();
+      const input = { manuscript: committed, profile, artifact: artifact.blob, fileName,
+        format: 'pdf-print' as const, mediaType: 'application/pdf', renderer: artifact.renderer,
+        rendererVersion: artifact.rendererVersion, rendererInput: { value: html, mediaType: 'text/html;charset=utf-8' } };
+      if (!isNativeStudio()) {
+        const prepared = await preparePublicationArtifactWithBuildSidecar(input, assertCurrent);
+        assertCurrent();
+        setReadyPdf({ download: { artifact: artifact.blob, fileName,
+          sidecarText: prepared.sidecarText, sidecarFileName: prepared.sidecarFileName }, assertCurrent });
+      } else {
+        const saved = await savePublicationArtifactWithBuildSidecar(input, assertCurrent);
+        // The native helper finishes the matching sidecar after its first
+        // artifact write. A later context change must not interrupt that pair.
+        try { assertCurrent(); } catch { return; }
+        setNotice(saved.delivery.saved && saved.delivery.sidecarSaved ? exportCopy.saved : exportCopy.cancelled);
+      }
     } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
+      if (mounted.current) {
+        setReadyPdf(null);
+        setExportError(activePdf.current?.controller.signal.aborted
+          ? changedMessage : publicationErrorMessage(locale, cause, exportCopy.failed));
+      }
     } finally {
+      activePdf.current = null;
       pdfLock.current = false;
-      if (mounted.current) setBusy(null);
+      if (mounted.current) setPdfBusy(false);
     }
   }
   return <section className="publication-style-editor publication-style-editor--preview mobile-publication-presentation" aria-labelledby="mobile-publication-title">
@@ -108,9 +213,18 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
     </div>
     {printOpen && !stale && <WorkspacePrintPreview title={copy[9]} onClose={() => setPrintOpen(false)} />}
     {stale ? <p role="status">{copy[5]}</p> : null}
-    {busy ? <p role="status">{copy[4]}</p> : null}
+    {busy ? <p role="status">{pdfBusy ? exportCopy.preparing : copy[4]}</p> : null}
     {imageWarning ? <p role="status">{getCatalogSurface(locale, 'interface', 'mobilePublicationPresentationImageWarnings') ?? imageWarnings[locale.split(/[-_]/)[0] as keyof typeof imageWarnings] ?? imageWarnings.en}</p> : null}
-    {error ? <p role="alert">{error}</p> : null}
+    {previewError ? <p role="alert">{previewError}</p> : null}
+    {exportError ? <p role="alert">{exportError}</p> : null}
+    {notice ? <p role="status">{notice}</p> : null}
+    {readyPdf ? <div onClickCapture={event => {
+      try { readyPdf.assertCurrent(); }
+      catch (cause) {
+        event.preventDefault(); event.stopPropagation(); setReadyPdf(null);
+        setExportError(publicationErrorMessage(locale, cause, exportCopy.failed));
+      }
+    }}><WebPublicationDownloads download={readyPdf.download} /></div> : null}
     {html && !stale ? <iframe title={copy[9]} sandbox="" referrerPolicy="no-referrer" srcDoc={html} /> : null}
   </section>;
 }
