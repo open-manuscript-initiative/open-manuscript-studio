@@ -18,6 +18,12 @@ const pdf = Buffer.from('%PDF-1.7\nSynthetic personal export\n%%EOF\n');
 const output = digest(pdf);
 const prepared = ['policy', 'discover'];
 const rechecked = [...prepared, ...prepared];
+const environmentHeader = 'X-OMI-Compute-Environment';
+const manifest = JSON.stringify({
+  protocol: 'omi-pdf-environment/1', renderer: 'vivliostyle-cli', rendererVersion: '11.0.4',
+  fonts: [{ family: 'Georgia', versions: [65536] }],
+  iccProfiles: [{ condition: 'fogra52', version: '4.3.0', sha256: 'a'.repeat(64) }],
+});
 const failures = {
   denied: { reason: 'institutional policy', calls: ['policy'] },
   overBudget: { reason: 'a paid offer under the default free-only cap', calls: prepared },
@@ -28,7 +34,7 @@ const failures = {
   tampered: { reason: 'an altered artifact', calls: [...rechecked, 'HEAD', 'PUT', 'artifact', 'DELETE'] },
 };
 
-async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof failures) {
+async function openPersonal(page: Page, mode: 'paid' | 'edit' | 'missingFont' | 'editorial' | 'changedEnvironment' | keyof typeof failures) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const studio = new URL(page.url()).origin;
@@ -39,6 +45,8 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
   ]);
   const paid = mode === 'paid' || mode === 'requoted' || mode === 'overBudget';
   const quote = personalCapabilities({ ...PERSONAL_LIMITS, region: 'HU', costMicros: paid ? 250_000 : 0 });
+  const environment = ['missingFont', 'editorial', 'changedEnvironment'].includes(mode) ? digest(manifest) : undefined;
+  const advertised: Record<string, string> = environment ? { [environmentHeader]: environment } : {};
   const calls: string[] = [];
   const transfer = { input: '', authorization: '', job: '', html: '' };
   await page.route(url => publicationApiRoute(url) || url.pathname.startsWith('/api/import/pdf') ||
@@ -51,6 +59,7 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
     expect(headers.cookie).toContain('omi_session=studio-only');
     expect(headers.authorization).toBeUndefined();
     expect(headers['x-omi-compute-input']).toBeUndefined();
+    expect(headers['x-omi-compute-environment']).toBeUndefined();
     expect(JSON.stringify(headers)).not.toContain(key);
     const denied = mode === 'denied' || (mode === 'revoked' && calls.includes('policy'));
     calls.push('policy');
@@ -60,8 +69,8 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
   const cors = {
     'Access-Control-Allow-Origin': studio,
     'Access-Control-Allow-Methods': 'OPTIONS, HEAD, GET, PUT, DELETE',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-OMI-Compute-Input',
-    'Access-Control-Expose-Headers': 'X-OMI-Compute-Admission, X-OMI-Compute-Profile, X-OMI-Compute-Job, X-OMI-Compute-Input, X-OMI-Compute-Output, X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, Content-Length',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-OMI-Compute-Input, X-OMI-Compute-Environment',
+    'Access-Control-Expose-Headers': 'X-OMI-Compute-Environment, X-OMI-Compute-Admission, X-OMI-Compute-Profile, X-OMI-Compute-Job, X-OMI-Compute-Input, X-OMI-Compute-Output, X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, Content-Length',
   };
   await page.route(provider + '/**', async route => {
     const request = route.request();
@@ -75,13 +84,19 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
     expect(JSON.stringify(headers)).not.toContain(key);
     const path = request.url().slice(provider.length);
     if (method !== 'PUT') expect(request.postDataBuffer()).toBeNull();
-    if (method === 'GET' && path === PERSONAL_PATH + '/capabilities') {
+    expect(headers['x-omi-compute-environment']).toBe(method === 'HEAD' || method === 'PUT' ? environment : undefined);
+    if (method === 'GET' && [PERSONAL_PATH + '/capabilities', PERSONAL_PATH + '/environment'].includes(path)) {
       expect(headers.authorization).toBeUndefined();
       expect(headers['x-omi-compute-input']).toBeUndefined();
+      if (path.endsWith('/environment')) {
+        calls.push('environment');
+        return route.fulfill({ headers: { ...cors, ...advertised }, body: manifest, contentType: 'application/json' });
+      }
       // Even a cheaper quote requires new consent.
       const changed = mode === 'requoted' && calls.includes('discover');
+      const current = mode === 'changedEnvironment' && calls.includes('discover') ? { [environmentHeader]: 'b'.repeat(64) } : advertised;
       calls.push('discover');
-      return route.fulfill({ headers: cors, json: changed ? personalCapabilities({ ...quote, costMicros: 240_000 }) : quote });
+      return route.fulfill({ headers: { ...cors, ...current }, json: changed ? personalCapabilities({ ...quote, costMicros: 240_000 }) : quote });
     }
     const { input } = transfer;
     expect(headers['x-omi-compute-input']).toBe(input);
@@ -98,7 +113,7 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
         .update(personalProofMessage(direction, studio, provider, quote, job, input, Number(token[1]))).digest('hex');
       expect(token[2]).toBe(sign('job'));
       return route.fulfill({ status: 204, headers: {
-        ...cors, 'X-OMI-Compute-Admission': mode === 'reflected' ? token[2] : sign('admit'),
+        ...cors, ...advertised, 'X-OMI-Compute-Admission': mode === 'reflected' ? token[2] : sign('admit'),
       } });
     }
     const { job } = transfer;
@@ -140,9 +155,10 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
   }, title);
   const workspace = await openPublicationWorkspace(page);
   await workspace.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
+  if (mode === 'editorial') await workspace.getByLabel('Print view').selectOption('editorial');
   const panel = workspace.getByTestId('personal-pdf');
   const field = (name: string) => panel.getByTestId('personal-pdf-' + name);
-  await panel.locator('summary').click();
+  await panel.locator(':scope > summary').click();
   await field('origin').fill(provider);
   await field('region').selectOption('HU');
   await expect(field('price')).toHaveValue('0');
@@ -153,7 +169,7 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
     await expect(field('input')).toContainText(/[a-f0-9]{64}/);
     transfer.input = (await field('input').innerText()).match(/[a-f0-9]{64}/)![0];
     const fee = paid ? '0.25 EUR' : '0.00 EUR';
-    await expect(panel.locator('dl')).toContainText(fee);
+    await expect(panel.locator('dl').filter({ hasText: provider })).toContainText(fee);
     await expect(panel.locator('label').getByText(`${provider} · HU · ${fee}`, { exact: true })).toBeVisible();
     await expect(field('key')).toHaveAttribute('type', 'password');
     await expect(field('key')).toHaveValue('');
@@ -169,13 +185,25 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof fai
     await expect(field('consent')).not.toBeChecked();
     await expect(field('start')).toBeDisabled();
     await field('consent').check();
+    await expect(field('environment')).toBeVisible();
+    if (environment) {
+      await expect(field('environment')).toContainText(mode === 'editorial' ? /Georgia/i : /EB Garamond/i);
+      await expect(field('environment')).toContainText(/FOGRA\s?51/i);
+      await expect(field('environment')).toContainText('No ICC profile listed for this condition.');
+    } else await expect(field('environment')).toContainText('no font or ICC inventory');
+    if (mode === 'editorial') await expect(field('environment-consent')).toHaveCount(0);
+    else {
+      await expect(field('start')).toBeDisabled();
+      await expect(field('environment-consent')).not.toBeChecked();
+      await field('environment-consent').check();
+    }
     await expect(field('start')).toBeEnabled();
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(key);
   }
   await field('prepare').click();
   if (mode !== 'denied' && mode !== 'overBudget') {
     await approve();
-    expect(calls).toEqual(prepared);
+    expect(calls).toEqual(environment ? [...prepared, 'environment'] : prepared);
     if (mode !== 'edit') await field('start').click();
   }
   return { api, calls, panel, field, approve, transfer };
@@ -218,7 +246,25 @@ test('LCC-13d: changing the budget or editing the manuscript discards consent an
   await field('prepare').click();
   await expect(field('key')).toHaveValue('');
   await expect(field('consent')).not.toBeChecked();
+  await expect(field('environment-consent')).not.toBeChecked();
   expect(calls).toEqual([...prepared, ...prepared, ...prepared]);
+});
+
+for (const mode of ['missingFont', 'editorial'] as const) {
+  const reason = mode === 'editorial' ? 'Georgia matches the editorial view' : 'missing EB Garamond requires acknowledgement';
+  test(`LCC-13e: ${reason} for the same personal provider`, async ({ page }) => {
+    const { api, calls, field } = await openPersonal(page, mode);
+    await expect(field('success')).toBeVisible();
+    expect(calls).toEqual([...prepared, 'environment', ...prepared, 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
+    expect(api.unhandledRequests).toEqual([]);
+  });
+}
+
+test('LCC-13e: a changed environment digest stops a personal export before authentication', async ({ page }) => {
+  const { api, calls, field } = await openPersonal(page, 'changedEnvironment');
+  await expect(field('error')).toBeVisible();
+  expect(calls).toEqual([...prepared, 'environment', ...prepared]);
+  expect(api.unhandledRequests).toEqual([]);
 });
 
 for (const mode of Object.keys(failures) as Array<keyof typeof failures>) {

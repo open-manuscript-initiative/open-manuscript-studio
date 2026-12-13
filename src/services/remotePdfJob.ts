@@ -10,6 +10,10 @@ import {
 import {
   PERSONAL_FILE, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities, type PersonalPdfCapabilities, type PersonalPdfTerms,
 } from './personalPdfProtocol';
+import {
+  parsePdfEnvironment, PDF_ENVIRONMENT_HEADER, PDF_ENVIRONMENT_MAX_BYTES, type ReviewedEnvironment,
+} from './pdfEnvironmentProtocol';
+import { validationSha256 } from './validationResponse';
 import { DEFAULT_STUDIO_API_ORIGIN, getStudioApiBaseUrl } from './studioServer';
 
 export type RemotePdfProgress = {
@@ -28,6 +32,10 @@ export class RemotePdfError extends Error {
     this.reason = reason;
     this.cleanupConfirmed = cleanupConfirmed;
   }
+}
+
+export class PdfEnvironmentError extends RemotePdfError {
+  constructor(cleanup: boolean | null = null) { super('capability', cleanup); }
 }
 
 // Require an explicit, unambiguous HTTPS DNS origin. Never accept a URL path,
@@ -61,13 +69,14 @@ function stop(response: Response) {
 // No generic Studio request helper, native bridge, credentials, URL from a
 // response or redirect. Only the protocol's closed set of paths reaches fetch.
 async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', signal: AbortSignal,
-    auth?: { token: string; input: string }, body?: string): Promise<Response> {
+    auth?: { token: string; input: string }, body?: string, environmentDigest?: string): Promise<Response> {
   signal.throwIfAborted();
   const headers = new Headers({ Accept: url.endsWith('/artifact') ? 'application/pdf' : 'application/json' });
   if (auth) {
     headers.set('Authorization', 'Bearer ' + auth.token);
     headers.set('X-OMI-Compute-Input', auth.input);
   }
+  if (environmentDigest) headers.set(PDF_ENVIRONMENT_HEADER, environmentDigest);
   if (method === 'PUT') headers.set('Content-Type', 'application/json');
   let response: Response;
   try {
@@ -83,6 +92,7 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
   if (!response.ok) {
     stop(response);
     if (response.status === 401 || response.status === 403) throw new RemotePdfError('authorization');
+    if (response.status === 412) throw new PdfEnvironmentError();
     if (response.status === 429) throw new RemotePdfError('busy');
     if ([502, 503, 504].includes(response.status)) throw new RemotePdfError('unavailable');
     throw new RemotePdfError('failed');
@@ -155,8 +165,44 @@ async function capabilities(origin: string, path: string, signal: AbortSignal) {
     if (response.status !== 200) { stop(response); throw new RemotePdfError('capability'); }
     const advertised = await json(response, bounded, 'capability', path === PERSONAL_PATH);
     bounded.throwIfAborted();
-    return advertised;
-  } catch (e) { throw new RemotePdfError(failure(e, bounded)); }
+    const digest = path === PROBE_PATH ? null : response.headers.get(PDF_ENVIRONMENT_HEADER);
+    if (digest !== null && !/^[a-f0-9]{64}$/.test(digest)) throw new PdfEnvironmentError();
+    return { advertised, digest };
+  } catch (e) {
+    if (e instanceof PdfEnvironmentError) throw e;
+    throw new RemotePdfError(failure(e, bounded));
+  }
+}
+
+// A fixed, public resource. The provider receives no family names, press
+// settings, hash of the manuscript, credentials or other selection data.
+export async function readPdfEnvironment(origin: string, profile: Exclude<Profile, typeof PROBE_CAPABILITIES>,
+    digest: string | null, signal: AbortSignal): Promise<ReviewedEnvironment> {
+  if (digest === null) return null;
+  if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
+  const path = profile.protocol === PERSONAL_PROTOCOL ? PERSONAL_PATH : INSTITUTIONAL_PATH;
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  let response: Response | undefined;
+  try {
+    response = await request(origin + path + '/environment', 'GET', bounded);
+    if (response.status !== 200 || response.headers.get(PDF_ENVIRONMENT_HEADER) !== digest ||
+        response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      throw new PdfEnvironmentError();
+    }
+    const blob = await readBoundedResponseBlob(response, PDF_ENVIRONMENT_MAX_BYTES, bounded);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (await validationSha256(bytes) !== digest) throw new PdfEnvironmentError();
+    const manifest = parsePdfEnvironment(bytes);
+    if (manifest.renderer !== profile.renderer || manifest.rendererVersion !== profile.rendererVersion) {
+      throw new PdfEnvironmentError();
+    }
+    bounded.throwIfAborted();
+    return Object.freeze({ digest, manifest });
+  } catch (error) {
+    if (response) stop(response);
+    if (bounded.aborted) throw new RemotePdfError(failure(error, bounded));
+    throw new PdfEnvironmentError();
+  }
 }
 
 function exactProfile(advertised: Record<string, unknown>, profile: Profile) {
@@ -168,20 +214,22 @@ function exactProfile(advertised: Record<string, unknown>, profile: Profile) {
 
 export async function checkPdfCapabilities(origin: string, profile: Profile, signal: AbortSignal) {
   const path = profile.specimenOnly ? PROBE_PATH : profile.protocol === PERSONAL_PROTOCOL ? PERSONAL_PATH : INSTITUTIONAL_PATH;
-  exactProfile(await capabilities(origin, path, signal), profile);
+  const { advertised, digest } = await capabilities(origin, path, signal);
+  exactProfile(advertised, profile);
+  return digest;
 }
 
 export async function discoverPersonalPdf(origin: string, signal: AbortSignal) {
-  const advertised = await capabilities(origin, PERSONAL_PATH, signal);
+  const { advertised, digest } = await capabilities(origin, PERSONAL_PATH, signal);
   try {
     // Validate all variable terms, then require exactly the canonical profile.
     const profile = personalCapabilities(advertised as unknown as PersonalPdfTerms);
     exactProfile(advertised, profile);
-    return profile;
+    return { profile, digest };
   } catch { throw new RemotePdfError('capability'); }
 }
 
-type Manuscript = { html: string; approvedInput: string; expiresAt: number };
+type Manuscript = { html: string; approvedInput: string; expiresAt: number; environment: ReviewedEnvironment };
 type Job = { kind: 'sample'; token: string } | (Manuscript & ({
   kind: 'institutional';
   region: string;
@@ -212,7 +260,7 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
   let submitted: { url: string; input: string } | undefined;
   let output = '';
   let artifact: PdfRenderResult | undefined;
-  let error: Reason | undefined;
+  let error: Reason | PdfEnvironmentError | undefined;
   let cleanup: boolean | null = null;
   const report = (status: RemotePdfProgress['status'], progress: number) => {
     try { onProgress({ status, progress }); } catch { /* A view cannot interrupt cleanup. */ }
@@ -235,12 +283,14 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     }
     const url = origin + path + '/jobs/' + binding.job;
     const auth = { token, input: binding.input };
+    const digest = job.kind === 'sample' ? undefined : job.environment?.digest;
     current();
     active.throwIfAborted();
     if (job.kind !== 'sample') {
       // Prove the provider accepts this permit before releasing any bytes.
-      const admission = await request(url, 'HEAD', active, auth);
+      const admission = await request(url, 'HEAD', active, auth, undefined, digest);
       stop(admission);
+      if (admission.headers.get(PDF_ENVIRONMENT_HEADER) !== (digest ?? null)) throw new PdfEnvironmentError();
       if (admission.status !== 204 || (verifyAdmission && !await verifyAdmission(admission.headers.get('X-OMI-Compute-Admission')))) {
         throw new RemotePdfError('authorization');
       }
@@ -252,7 +302,7 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     }
     submitted = { url, input: binding.input };
     let response: Response;
-    try { response = await request(url, 'PUT', active, auth, body); }
+    try { response = await request(url, 'PUT', active, auth, body, digest); }
     catch (e) {
       // The service may already have the job. Resolve one uncertain submission
       // by the same ID. Never re-send the body or switch processors.
@@ -290,8 +340,9 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     const provider = verifiedPdfProvider(PDF_COMPUTE_PROFILE, current, submit);
     artifact = await provider.renderPdf(document.html, document.fileName, signal);
     signal.throwIfAborted();
-  } catch (e) { error = failure(e, signal); }
-  finally {
+  } catch (e) {
+    error = e instanceof PdfEnvironmentError && !signal.aborted ? e : failure(e, signal);
+  } finally {
     if (submitted) {
       report('cleaning', artifact ? 100 : 0);
       // A caller abort must still allow one short, independently bounded DELETE.
@@ -308,6 +359,7 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     // caller cancellation and document changes still invalidate delivery.
     try { options.signal.throwIfAborted(); current(); } catch (e) { error = failure(e, options.signal); }
   }
+  if (error instanceof PdfEnvironmentError) throw new PdfEnvironmentError(cleanup);
   if (error || !artifact) throw new RemotePdfError(error ?? 'failed', cleanup);
   return Object.freeze({ artifact, sha256: output, cleanupConfirmed: cleanup === true });
 }

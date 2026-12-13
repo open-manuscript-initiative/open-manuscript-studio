@@ -1,0 +1,183 @@
+# Check a PDF provider's rendering environment (LCC-13e)
+
+The web Publication Editor can compare a manuscript's font choices and print
+settings with the environment declared by a [personal](personal-pdf-export.md)
+or [institutional](institutional-pdf-export.md) PDF provider. This check runs
+in the browser before upload. The provider publishes the same small JSON
+manifest for every manuscript. It never needs a list of the fonts or print
+conditions in the document to perform this check.
+
+## Review a snapshot
+
+Select the print or interactive PDF and view, then open the provider panel
+in **Print and visual export**. If you have an approved environment file,
+choose it under **Local reference (optional)** before pressing **Prepare
+snapshot**. Open **Font revisions and digests** in the **Rendering
+environment** report to see the details.
+
+Without a local reference, use the following review rules.
+
+| What Studio finds | What to do |
+| --- | --- |
+| All requested families appear in the manifest | Review the versions, then use the usual one-time approval. |
+| A requested family is absent or the font review is incomplete | Ask the operator to check the fonts, change the document, or explicitly accept possible substitution in the extra checkbox. |
+| A legacy provider advertises no manifest | Explicitly accept the unknown environment to continue. |
+| An advertised manifest is invalid, unavailable or changed | Studio stops the attempt. Check the provider and prepare a fresh snapshot. |
+
+The [local comparison](../../src/services/pdfEnvironmentReview.ts) reads the
+body, note and paragraph styles of the selected publication. It checks text
+and text frames on the enabled half-title, series, title, imprint and cover
+sheets present in this export. It skips standalone frame layouts, unused
+cover drafts and empty cover placeholders. The template can override author
+fonts. Otherwise Studio includes author font declarations retained in the
+HTML. The editorial view uses Georgia and retained author declarations.
+Generic CSS families such as `serif` are skipped. The review flags an
+incomplete list if a name exceeds 128 UTF-16 code units or the document
+requests more than 128 distinct families.
+
+Matching ignores case, repeated spaces and differences in Unicode NFC
+composition. An omitted family might still be installed. Even
+when names match, the declaration cannot guarantee a particular face, glyph
+coverage, embedding, fallback choice, pagination or visual fidelity. Check
+the finished PDF, especially line breaks, footnotes and multilingual text.
+
+When a manifest is available, Studio shows the saved print condition and
+standard, or the defaults (FOGRA51 and PDF/X-4), alongside the declared ICC
+version and SHA-256 for that condition when available. ICC information is
+advisory unless the local reference specifies ICC profiles. Every export
+here produces an ordinary PDF without ICC conversion. Use the separate
+[print production workflow](../print-production.md) for PDF/X conversion
+and validation.
+
+## Require a local reference
+
+Select an approved `omi-pdf-environment/1` JSON file from a trusted source.
+Studio reads it locally and never sends the file or its name to the Studio
+API or provider. It rejects malformed, empty or oversized files before
+making any export requests. A valid reference must fit the
+[wire format](#wire-contract) and contain at least one family or ICC profile.
+Both the reference and the provider must specify Vivliostyle CLI 11.0.4.
+
+| Reference contents | Requirements for this snapshot |
+| --- | --- |
+| Nonempty `fonts` | Every requested family must appear in both files with exactly the same set of raw revision numbers. Order is irrelevant. An unknown revision (`0`) or incomplete font check blocks export. Unrelated families are ignored. |
+| Nonempty `iccProfiles` | Both files must include the saved or default print condition with the same ICC version and SHA-256. Other conditions are ignored. |
+| Both lists populated | Both checks must pass. |
+
+Use an empty `fonts` array for an ICC-only check. The usual font substitution
+warning still applies. Use an empty `iccProfiles` array for a font-only
+check. That check requires at least one requested family. The displayed
+font revisions are rounded for readability. Studio compares the original
+integers.
+
+A missing provider manifest or failed reference check stops the export
+before upload. The substitution checkbox cannot override it. Selecting
+another file or choosing **Remove reference** discards the prepared
+snapshot and its approvals. Prepare and review a new snapshot to proceed.
+
+## Create a declaration on the worker
+
+Run the [offline inspector](../../scripts/inspect-pdf-environment.mjs) under
+the isolated worker's account with its renderer, fontconfig settings and
+profile access. Use Node 24 on Linux. Build the server modules first.
+The provider's renderer-only build suffices when no ICC profiles are
+configured. To inspect ICC profiles, use a full server build from a prepared
+checkout with the server dependencies and generated Prisma clients.
+
+```sh
+server/node_modules/.bin/tsc -p server/tsconfig.json
+```
+
+For each configured print condition, supply the worker's absolute ICC file
+path and independently approved SHA-256 pin. For example, FOGRA51 uses
+`PRINT_ICC_FOGRA51` and `PRINT_ICC_FOGRA51_SHA256`. The other suffixes are
+`FOGRA52`, `FOGRA39` and `PRINTER_CMYK`. The inspector uses
+`validatePressIcc` to check the CMYK printer profile header, size and digest.
+It includes the profile's version and digest in the public declaration.
+Omit both settings for an unconfigured condition.
+
+Choose the exact, case-sensitive family names to publish. For a worker
+with EB Garamond and Georgia installed, run the following from the checkout
+in the worker environment. Write to a new file and check the exit status
+before replacing a working declaration.
+
+```sh
+node scripts/inspect-pdf-environment.mjs 'EB Garamond' 'Georgia' > pdf-environment.next.json
+```
+
+The inspector checks Vivliostyle CLI 11.0.4 with `resolveRendererVersion`.
+It reads fontconfig's `fc-list` output locally and includes only explicitly
+requested names. A missing family fails inspection. To omit all font
+declarations, use `--no-fonts` as the sole argument. This skips font
+discovery and keeps the renderer and configured ICC checks.
+
+Treat every field as public. Review the output before installation. It
+contains no font files, ICC payloads or local paths. Keep host inventories,
+account details, secrets and manuscript data out of this file.
+
+## Publish and update
+
+Install the reviewed bytes as a regular file readable by the HTTPS service.
+Use a canonical absolute path without symlinks. Set the appropriate variable
+on the provider and restart it.
+
+| Provider | Environment variable | Route prefix |
+| --- | --- | --- |
+| Personal | `OMI_PERSONAL_PDF_ENVIRONMENT_FILE` | `/omi/personal-pdf/v1` |
+| Institutional | `OMI_INSTITUTIONAL_PDF_ENVIRONMENT_FILE` | `/omi/institutional-pdf/v1` |
+
+The provider loads and validates the file once at startup. An invalid
+configured file prevents startup. Regenerate, review, install and restart
+after changes to fonts, profiles or the renderer. The provider cannot
+detect unreported changes to the worker. Upgrade clients before enabling
+the manifest. A configured provider rejects older clients that omit the
+digest at admission. To return to legacy mode, unset the variable and restart.
+
+Test with a synthetic document before allowing exports. Compare
+`sha256sum pdf-environment.next.json` with the digest advertised by
+the provider. In the browser's network panel, confirm that preparation
+performs only the two anonymous provider GETs and that switching between
+documents does not generate per-family requests. Try an unlisted family
+and check that the export waits for acknowledgement.
+
+## Wire contract
+
+The [versioned parser](../../src/services/pdfEnvironmentProtocol.ts) accepts
+up to 65,536 bytes of compact UTF-8 JSON, optionally followed by one LF.
+It rejects duplicate keys, unknown fields and unsupported versions.
+The `omi-pdf-environment/1` record contains the renderer name and version,
+up to 128 distinct font families and at most one profile per condition.
+Each family lists 1–32 distinct unsigned 32-bit fontconfig revision numbers.
+The inspector records an unavailable revision as zero. Each ICC record
+identifies the condition, ICC version (2.x.x or 4.x.x) and lowercase SHA-256.
+
+This compact example illustrates the shared manifest and reference format.
+The revision numbers and all-zero ICC digest are synthetic test values.
+Use verified worker data for deployment.
+
+```json
+{"protocol":"omi-pdf-environment/1","renderer":"vivliostyle-cli","rendererVersion":"11.0.4","fonts":[{"family":"EB Garamond","versions":[65536,98304]}],"iccProfiles":[{"condition":"fogra51","version":"4.3.0","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
+```
+
+1. A provider with a declaration adds `X-OMI-Compute-Environment` to
+   `GET {prefix}/capabilities`. Its value is the 64 lowercase hex digits of
+   SHA-256 over the **exact file bytes**, including the final LF if present.
+2. The browser requests `GET {prefix}/environment` on the same origin. It
+   checks the response header, body digest, format and renderer. These two
+   GETs carry no credentials, user ID, source, requested family names or
+   document digest. The provider can see the browser Origin and network
+   metadata. The personal workflow rechecks the capabilities header before
+   admission.
+3. Both clients send the reviewed digest on the authenticated job `HEAD`
+   and single `PUT`. The browser requires the `HEAD` response to echo the
+   reviewed digest before sending the source. A removed declaration cannot
+   silently turn a reviewed job into a legacy job. The configured provider
+   checks the digest on both requests and refuses a mismatch with HTTP 412.
+   A change between admission and upload can still let bytes reach the
+   provider before it rejects the job.
+   Preserve this header through proxies and expose it to the browser via CORS.
+
+This comparison relies on HTTPS and the operator's declaration. The personal
+HMAC and institutional Ed25519 messages remain unchanged. Neither signs the
+environment digest. The digest confirms which declaration the browser
+reviewed. It cannot attest to the running worker or certify the output.

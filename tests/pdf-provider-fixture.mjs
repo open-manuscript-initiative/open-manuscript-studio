@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { request as requestTLS } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -61,7 +61,9 @@ export const smokeOptions = {
   timeout: 200_000,
 };
 
-export async function assertProviderCli(t, { provider, path, body, capabilities, environment, createGrant, checkAdmission }) {
+export async function assertProviderCli(t, {
+  provider, path, body, capabilities, environment, createGrant, checkAdmission, environmentBytes,
+}) {
   const input = digest(body);
   const { createPdfWorkerServer, executePdfWorkerJob } = await import('../server/dist/workers/pdfWorkerServer.js');
   const signal = AbortSignal.any([t.signal, AbortSignal.timeout(170_000)]);
@@ -97,12 +99,15 @@ export async function assertProviderCli(t, { provider, path, body, capabilities,
   const old = grant();
   const cli = fileURLToPath(new URL('../scripts/' + provider.toLowerCase() + '-pdf-provider.mjs', import.meta.url));
   const prefix = 'OMI_' + provider.toUpperCase() + '_PDF_';
+  const manifest = join(directory, 'environment.json');
+  if (environmentBytes) await writeFile(manifest, environmentBytes);
   const child = spawn(process.execPath, [cli], {
     cwd: directory, stdio: ['ignore', 'pipe', 'ignore'],
     env: {
       PATH: process.env.PATH, HOME: directory, TMPDIR: directory, LANG: 'C.UTF-8', PDF_WORKER_SOCKET: socket,
       [prefix + 'ORIGIN']: origin, [prefix + 'REGION']: capabilities.region, [prefix + 'HOST']: authority,
       [prefix + 'CERT']: cert, [prefix + 'KEY']: key, ...environment,
+      ...(environmentBytes && { [prefix + 'ENVIRONMENT_FILE']: manifest }),
     },
   });
   const exited = once(child, 'exit');
@@ -114,13 +119,26 @@ export async function assertProviderCli(t, { provider, path, body, capabilities,
   const [ready] = await Promise.race([once(child.stdout, 'data', { signal }), exited]);
   assert.ok(Buffer.isBuffer(ready) && ready.toString().startsWith(provider + ' PDF provider listening.'));
   const send = client(port, path, body, authority, { servername, ca: await readFile(cert), signal });
-  assert.deepEqual((await send('GET')).json(), capabilities);
-  assert.equal((await send('HEAD', old)).status, 401);
+  const header = 'x-omi-compute-environment';
+  const pin = environmentBytes && digest(environmentBytes);
+  const admissionOptions = pin ? { headers: { [header]: pin } } : {};
+  if (pin) {
+    // The running process must retain its startup snapshot.
+    await rm(manifest);
+    const snapshot = await send('GET', null, { route: '/environment' });
+    assert.deepEqual(snapshot.bytes, environmentBytes);
+    assert.equal(snapshot.headers[header], pin);
+  }
+  const advertised = await send('GET');
+  assert.deepEqual(advertised.json(), capabilities);
+  assert.equal(advertised.headers[header], pin);
+  assert.equal((await send('HEAD', old, admissionOptions)).status, 401);
   const auth = grant();
-  const admission = await send('HEAD', auth);
+  const admission = await send('HEAD', auth, admissionOptions);
   assert.equal(admission.status, 204);
+  assert.equal(admission.headers[header], pin);
   checkAdmission?.(admission, auth);
-  assert.equal((await send('PUT', auth)).status, 202);
+  assert.equal((await send('PUT', auth, admissionOptions)).status, 202);
   let receipt;
   do {
     await delay(250, undefined, { signal });
@@ -149,7 +167,7 @@ export async function assertProviderCli(t, { provider, path, body, capabilities,
   // Losing the worker must never invoke a renderer inside the HTTPS service.
   await new Promise(resolve => { worker.close(resolve); });
   const next = grant();
-  assert.equal((await send('HEAD', next)).status, 503);
-  assert.equal((await send('PUT', next)).status, 503);
+  assert.equal((await send('HEAD', next, admissionOptions)).status, 503);
+  assert.equal((await send('PUT', next, admissionOptions)).status, 503);
   assert.equal((await send('GET', next)).status, 404);
 }

@@ -1,4 +1,4 @@
-import { renderStyleBasedHtml, withPublicationStyleCss, withPrintRunningHeader, templatePublisherIdentity, loadPublicationPublisherIdentity } from './publicationStyleExport';
+import { type PublicationStyle, renderStyleBasedHtml, withPublicationStyleCss, withPrintRunningHeader, templatePublisherIdentity, loadPublicationPublisherIdentity } from './publicationStyleExport';
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
 import { assetPath, sha256Hex } from '../model/assets';
@@ -19,9 +19,10 @@ export type PdfContentMode = 'editorial' | 'publication';
 // downloads and explicitly delegated institutional exports.
 export async function buildSelectedPdfSource(
   manuscript: OmiManuscript, profile: OmiPublicationProfile, mode: PdfExportMode, content: PdfContentMode,
+  style?: PublicationStyle,
 ): Promise<string> {
   return content === 'publication'
-    ? applyPdfInteractionMode(await renderStyleBasedHtml(manuscript, profile, 'print'), mode, content)
+    ? applyPdfInteractionMode(await renderStyleBasedHtml(manuscript, profile, 'print', style && { style }), mode, content)
     : buildPdfArtifactDocument(manuscript, profile, mode, content);
 }
 

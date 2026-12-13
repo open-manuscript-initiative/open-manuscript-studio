@@ -4,7 +4,7 @@ import {
 } from './institutionalPdfProtocol';
 import { pdfAccess, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
 import {
-  checkPdfCapabilities, providerOrigin, RemotePdfError, renderRemotePdf, type RemotePdfProgress,
+  checkPdfCapabilities, providerOrigin, readPdfEnvironment, RemotePdfError, renderRemotePdf, type RemotePdfProgress,
 } from './remotePdfJob';
 import { validationSha256 } from './validationResponse';
 
@@ -23,16 +23,18 @@ export async function prepareInstitutionalPdf(html: string, signal: AbortSignal,
     throw new RemotePdfError('authorization');
   }
   const capabilities = institutionalCapabilities(region);
-  await checkPdfCapabilities(origin, capabilities, signal);
+  const digest = await checkPdfCapabilities(origin, capabilities, signal);
+  current();
+  const environment = await readPdfEnvironment(origin, capabilities, digest, signal);
   current();
 
-  const { expiresAt, fresh, reviewCopy, consume } = review(origin);
+  const { expiresAt, fresh, reviewCopy, consume } = review(origin, environment?.digest);
   return Object.freeze({
-    origin, capabilities, input, bytes, expiresAt, reviewCopy,
+    origin, capabilities, input, bytes, expiresAt, reviewCopy, environment,
     async run(consent: PdfApproval, onProgress: (state: RemotePdfProgress) => void) {
       consume(consent);
       return renderRemotePdf({
-        kind: 'institutional', html, region, approvedInput: input, expiresAt,
+        kind: 'institutional', html, region, approvedInput: input, expiresAt, environment,
         async authorize({ job }, active) {
           const nonce = crypto.getRandomValues(new Uint8Array(32));
           const proof = await validationSha256(nonce);

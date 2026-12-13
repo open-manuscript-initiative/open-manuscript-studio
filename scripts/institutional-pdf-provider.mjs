@@ -28,8 +28,8 @@ function providerConfig({ origin, host, region, verifyKey }) {
   return { origin, host, path: INSTITUTIONAL_PATH, fileName: INSTITUTIONAL_FILE, capabilities, authorize };
 }
 
-export function createInstitutionalPdfHandler({ render, notBefore, workerSocket, ...options }) {
-  return createPdfProviderHandler({ ...providerConfig(options), render, notBefore, workerSocket });
+export function createInstitutionalPdfHandler({ render, notBefore, workerSocket, environmentBytes, ...options }) {
+  return createPdfProviderHandler({ ...providerConfig(options), render, notBefore, workerSocket, environmentBytes });
 }
 
 async function main() {
@@ -39,6 +39,7 @@ async function main() {
     OMI_INSTITUTIONAL_PDF_KEY: keyPath } = process.env;
   await startPdfProvider(providerConfig({ origin, host, region, verifyKey }), {
     owner: 'institutional-pdf', bind, certPath, keyPath,
+    environmentFile: process.env.OMI_INSTITUTIONAL_PDF_ENVIRONMENT_FILE,
   });
   console.log('Institutional PDF provider listening.');
 }

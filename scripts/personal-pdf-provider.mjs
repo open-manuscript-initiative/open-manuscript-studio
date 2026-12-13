@@ -27,8 +27,8 @@ function providerConfig({ origin, host, secret, terms }) {
   return { origin, host, path: PERSONAL_PATH, fileName: PERSONAL_FILE, capabilities, authorize, admit };
 }
 
-export function createPersonalPdfHandler({ render, notBefore, workerSocket, ...options }) {
-  return createPdfProviderHandler({ ...providerConfig(options), render, notBefore, workerSocket });
+export function createPersonalPdfHandler({ render, notBefore, workerSocket, environmentBytes, ...options }) {
+  return createPdfProviderHandler({ ...providerConfig(options), render, notBefore, workerSocket, environmentBytes });
 }
 
 function integer(value, fallback) {
@@ -53,6 +53,7 @@ async function main() {
   };
   await startPdfProvider(providerConfig({ origin, host, secret, terms }), {
     owner: 'personal-pdf', bind, certPath, keyPath,
+    environmentFile: process.env.OMI_PERSONAL_PDF_ENVIRONMENT_FILE,
   });
   console.log('Personal PDF provider listening.');
 }

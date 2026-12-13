@@ -124,6 +124,11 @@ approvals. Its web export uses the same artifact verifier and build manifest.
 installation choose an HTTPS provider and set a per-job fee, size and time
 budget. Each export requires a separate review and explicit consent.
 
+[LCC-13e](pdf-environment.md) checks the renderer and requested font families
+before personal or institutional web exports. It shows font revisions and
+ICC details for review. The browser checks the declaration's digest again
+at admission.
+
 LCC-13 remains open for general third-party delegation, native support and
-versioned discovery of fonts, tools and print profiles. The Studio API must
-never relay provider job content or credentials.
+broader tool discovery. The Studio API must never relay provider job content
+or credentials.

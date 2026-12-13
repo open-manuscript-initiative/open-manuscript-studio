@@ -14,9 +14,10 @@ has no assigned OMI-SPEC number.
    print or interactive PDF and the typeset or editorial view. Expand
    **One-time institutional PDF export** and choose **Prepare snapshot**.
 2. Studio prepares the same self-contained HTML as regular PDF export. It
-   checks your membership at the Studio API. The provider receives only a
-   capability request with browser Origin and network metadata. Neither
-   request contains a manuscript, filename or document digest.
+   checks your membership at the Studio API. The browser requests provider
+   capabilities and the optional [rendering environment](pdf-environment.md).
+   The provider sees the browser Origin and network metadata. Discovery
+   sends no manuscript, filename or document digest.
 3. Review the title, mode, provider, country, terms, byte count and SHA-256.
    **Save the exact input for local review (JSON)** saves the entire request,
    including images and metadata, on your device. Treat this file as a copy
@@ -24,7 +25,9 @@ has no assigned OMI-SPEC number.
    The institution can verify its digest with `sha256sum institutional-pdf-input.json`.
    Follow the institution's review process before adding a digest. A digest
    by itself says nothing about confidentiality or the right to export.
-4. Only for approved, non-confidential material, check the confirmation box
+4. A missing manifest, incomplete font check or unlisted family triggers
+   an extra warning. Decide whether to accept possible substitution.
+   Only for approved, non-confidential material, check the confirmation box
    and choose **Authorize and create PDF**. An unused confirmation expires
    after two minutes. Prepare again if review takes longer. Changed bytes
    require a new institutional approval. Changing the manuscript, account,

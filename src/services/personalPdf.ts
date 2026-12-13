@@ -4,7 +4,8 @@ import {
 } from './personalPdfProtocol';
 import { pdfAccess, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
 import {
-  checkPdfCapabilities, discoverPersonalPdf, providerOrigin, RemotePdfError, renderRemotePdf, type RemotePdfProgress,
+  checkPdfCapabilities, discoverPersonalPdf, PdfEnvironmentError, providerOrigin, readPdfEnvironment,
+  RemotePdfError, renderRemotePdf, type RemotePdfProgress,
 } from './remotePdfJob';
 
 export const defaultPersonalPdfSettings = Object.freeze({
@@ -75,26 +76,28 @@ export async function preparePersonalPdf(html: string, settings: PersonalPdfSett
     await privatePdfSnapshot(html, PERSONAL_FILE, budget.maxInputBytes, signal, assertDocument);
   await checkAccount(userId, signal);
   current();
-  const capabilities = await discoverPersonalPdf(origin, signal);
+  const { profile: capabilities, digest } = await discoverPersonalPdf(origin, signal);
   if (capabilities.region !== budget.region || capabilities.costMicros > budget.costMicros ||
       bytes > capabilities.maxInputBytes || capabilities.maxOutputBytes > budget.maxOutputBytes ||
       capabilities.retentionSeconds > budget.retentionSeconds || capabilities.maxRenderSeconds > budget.maxRenderSeconds) {
     throw new PersonalPdfLimitError(capabilities, bytes);
   }
 
-  const { expiresAt, fresh, reviewCopy, consume } = review(origin);
+  current();
+  const environment = await readPdfEnvironment(origin, capabilities, digest, signal);
+  const { expiresAt, fresh, reviewCopy, consume } = review(origin, environment?.digest);
   return Object.freeze({
-    origin, capabilities, input, bytes, expiresAt, reviewCopy,
+    origin, capabilities, input, bytes, expiresAt, reviewCopy, environment,
     async run(consent: PdfApproval, onProgress: (state: RemotePdfProgress) => void, secret: string) {
       consume(consent);
       const key = await importKey(secret);
       fresh();
       return renderRemotePdf({
-        kind: 'personal', html, capabilities, approvedInput: input, expiresAt,
+        kind: 'personal', html, capabilities, approvedInput: input, expiresAt, environment,
         async authorize({ job }, active) {
           await checkAccount(userId, active);
           fresh();
-          await checkPdfCapabilities(origin, capabilities, active);
+          if (await checkPdfCapabilities(origin, capabilities, active) !== digest) throw new PdfEnvironmentError();
           fresh();
           const issued = Math.floor(Date.now() / 1000);
           const message = (direction: 'job' | 'admit') => new TextEncoder().encode(

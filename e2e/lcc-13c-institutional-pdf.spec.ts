@@ -16,8 +16,15 @@ const capabilities = institutionalCapabilities(region);
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const pdf = Buffer.from('%PDF-1.7\nSynthetic institutional export\n%%EOF\n');
 const output = digest(pdf);
+const environmentHeader = 'X-OMI-Compute-Environment';
+const environmentFailures = {
+  unsupported: 'an unknown manifest protocol',
+  forged: 'a manifest whose bytes disagree with the advertised digest',
+  drift: 'a changed digest at provider admission',
+};
+type Mode = 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | keyof typeof environmentFailures;
 
-async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper') {
+async function prepare(page: Page, mode: Mode) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const studio = new URL(page.url()).origin;
@@ -27,6 +34,14 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
   ]);
   const calls: string[] = [];
   const fallback: string[] = [];
+  const manifest = JSON.stringify({
+    protocol: mode === 'unsupported' ? 'omi-pdf-environment/2' : 'omi-pdf-environment/1',
+    renderer: capabilities.renderer, rendererVersion: capabilities.rendererVersion,
+    fonts: [{ family: 'eb garamond', versions: [65536] }],
+    iccProfiles: [{ condition: 'fogra51', version: '4.3.0', sha256: 'a'.repeat(64) }],
+  });
+  const environment = mode === 'compatible' || mode === 'reference' || mode in environmentFailures ? digest(manifest) : undefined;
+  const advertised: Record<string, string> = environment ? { [environmentHeader]: environment } : {};
   const userId = await page.evaluate(async () => (await import('/src/store/authStore.ts')).useAuthStore.getState().session!.userId);
   const transfer = { input: '', job: '', proof: '', permit: '', authorization: '', html: '' };
   await page.route(url => publicationApiRoute(url) || url.pathname.startsWith('/api/import/pdf') ||
@@ -39,6 +54,7 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
     const headers = await request.allHeaders();
     expect(headers.cookie).toContain('omi_session=studio-only');
     expect(headers.authorization).toBeUndefined();
+    expect(headers['x-omi-compute-environment']).toBeUndefined();
     if (request.method() === 'GET') {
       calls.push('policy');
       expect(request.postDataBuffer()).toBeNull();
@@ -64,8 +80,8 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
   const cors = {
     'Access-Control-Allow-Origin': studio,
     'Access-Control-Allow-Methods': 'OPTIONS, HEAD, GET, PUT, DELETE',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-OMI-Compute-Input',
-    'Access-Control-Expose-Headers': 'X-OMI-Compute-Profile, X-OMI-Compute-Job, X-OMI-Compute-Input, X-OMI-Compute-Output, X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, Content-Length',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-OMI-Compute-Input, X-OMI-Compute-Environment',
+    'Access-Control-Expose-Headers': 'X-OMI-Compute-Environment, X-OMI-Compute-Profile, X-OMI-Compute-Job, X-OMI-Compute-Input, X-OMI-Compute-Output, X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, Content-Length',
   };
   await page.route(origin + '/**', async route => {
     const request = route.request();
@@ -77,12 +93,18 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
     expect(headers.referer).toBeUndefined();
     expect(headers['x-omi-native-client']).toBeUndefined();
     const path = request.url().slice(origin.length);
-    if (method === 'GET' && path === INSTITUTIONAL_PATH + '/capabilities') {
-      calls.push('discover');
+    expect(headers['x-omi-compute-environment']).toBe(method === 'HEAD' || method === 'PUT' ? environment : undefined);
+    if (method === 'GET' && [INSTITUTIONAL_PATH + '/capabilities', INSTITUTIONAL_PATH + '/environment'].includes(path)) {
       expect(headers.authorization).toBeUndefined();
       expect(headers['x-omi-compute-input']).toBeUndefined();
       expect(request.postDataBuffer()).toBeNull();
-      return route.fulfill({ headers: cors, json: capabilities });
+      if (path.endsWith('/environment')) {
+        calls.push('environment');
+        const body = mode === 'forged' ? manifest.replace('65536', '65537') : manifest;
+        return route.fulfill({ headers: { ...cors, ...advertised }, body, contentType: 'application/json' });
+      }
+      calls.push('discover');
+      return route.fulfill({ headers: { ...cors, ...advertised }, json: capabilities });
     }
     const { input, job, proof, permit } = transfer;
     const target = INSTITUTIONAL_PATH + '/jobs/' + job;
@@ -97,7 +119,8 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
       expect(nonce).toMatch(/^[a-f0-9]{64}$/);
       expect(digest(Buffer.from(nonce, 'hex'))).toBe(proof);
       expect(transfer.authorization).toBe('Bearer omipdf2_' + permit + '.' + nonce);
-      return route.fulfill({ status: mode === 'revoked' ? 403 : 204, headers: cors });
+      const echoed = mode === 'drift' ? { [environmentHeader]: 'b'.repeat(64) } : advertised;
+      return route.fulfill({ status: mode === 'revoked' ? 403 : 204, headers: { ...cors, ...echoed } });
     }
     expect(headers.authorization).toBe(transfer.authorization);
     if (method === 'PUT') {
@@ -138,9 +161,16 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
   const workspace = await openPublicationWorkspace(page);
   await workspace.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
   const panel = workspace.getByTestId('inst-pdf');
-  await panel.locator('summary').click();
+  await panel.locator(':scope > summary').click();
+  if (mode === 'reference') {
+    await panel.getByTestId('inst-pdf-reference-toggle').click();
+    await panel.getByTestId('inst-pdf-reference').setInputFiles({
+      name: 'local-environment.json', mimeType: 'application/json', buffer: Buffer.from(manifest.replace('65536', '131072')),
+    });
+  }
   expect(calls).toEqual([]);
   await panel.getByTestId('inst-pdf-prepare').click();
+  if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel };
   const input = panel.getByTestId('inst-pdf-input');
   await expect(input).toContainText(/[a-f0-9]{64}/);
   transfer.input = (await input.innerText()).match(/[a-f0-9]{64}/)![0];
@@ -157,7 +187,29 @@ async function prepare(page: Page, mode: 'complete' | 'deny' | 'revoked' | 'chan
     await expect(consent).not.toBeChecked();
   }
   await consent.check();
-  expect(calls).toEqual(['policy', 'discover']);
+  const report = panel.getByTestId('inst-pdf-environment');
+  const acknowledge = panel.getByTestId('inst-pdf-environment-consent');
+  await expect(report).toBeVisible();
+  await expect(report).toContainText('without ICC conversion');
+  if (environment) {
+    await expect(report).toContainText(`${capabilities.renderer} ${capabilities.rendererVersion}`);
+    await expect(report).toContainText('The declared font families are listed.');
+    await expect(report).toContainText(/FOGRA\s?51/i);
+    await expect(report).toContainText('v4.3.0');
+    await report.locator('summary').click();
+    await expect(report.getByText(/EB Garamond · 1$/i)).toBeVisible();
+    await expect(report.getByText('a'.repeat(64), { exact: true })).toBeVisible();
+    await expect(report.getByText(environment, { exact: true })).toBeVisible();
+    await expect(acknowledge).toHaveCount(0);
+    expect(calls).toEqual(['policy', 'discover', 'environment']);
+  } else {
+    await expect(report).toContainText('no font or ICC inventory');
+    await expect(start).toBeDisabled();
+    await expect(acknowledge).not.toBeChecked();
+    await acknowledge.check();
+    expect(calls).toEqual(['policy', 'discover']);
+  }
+  await expect(start).toBeEnabled();
   await start.click();
   return { api, calls, fallback, transfer, panel };
 }
@@ -194,6 +246,44 @@ test('LCC-13c: one approved snapshot goes directly to the institutional provider
   expect(fallback).toEqual([]);
   expect(api.unhandledRequests).toEqual([]);
 });
+
+test('LCC-13e: matching font families need no extra approval for an ordinary PDF', async ({ page }) => {
+  const { calls, panel, fallback } = await prepare(page, 'compatible');
+  await expect(panel.getByTestId('inst-pdf-success')).toBeVisible();
+  expect(calls).toEqual(['policy', 'discover', 'environment', 'permit', 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
+  expect(fallback).toEqual([]);
+});
+
+test('LCC-13e: a local reference with a different font revision blocks approval until a new review', async ({ page }) => {
+  const { calls, panel, fallback } = await prepare(page, 'reference');
+  const field = (name: string) => panel.getByTestId('inst-pdf-' + name);
+  const discovery = ['policy', 'discover', 'environment'];
+  await expect(field('environment')).toBeVisible();
+  await expect(field('reference-error')).toBeVisible();
+  await expect(field('reference-error')).toContainText(/EB Garamond/i);
+  await expect(field('start')).toHaveCount(0);
+  expect(calls).toEqual(discovery);
+  await field('reference-clear').click();
+  await expect(field('environment')).toHaveCount(0);
+  await expect(field('start')).toHaveCount(0);
+  await field('prepare').click();
+  await expect(field('environment')).toBeVisible();
+  await expect(field('reference-error')).toHaveCount(0);
+  await expect(field('consent')).not.toBeChecked();
+  await expect(field('start')).toBeDisabled();
+  expect(calls).toEqual([...discovery, ...discovery]);
+  expect(fallback).toEqual([]);
+});
+
+for (const mode of Object.keys(environmentFailures) as Array<keyof typeof environmentFailures>) {
+  test(`LCC-13e: ${environmentFailures[mode]} blocks institutional upload`, async ({ page }) => {
+    const { calls, panel, fallback } = await prepare(page, mode);
+    await expect(panel.getByTestId('inst-pdf-error')).toBeVisible();
+    await expect(panel.getByTestId('inst-pdf-consent')).toHaveCount(0);
+    expect(calls).toEqual(['policy', 'discover', 'environment', ...(mode === 'drift' ? ['permit', 'HEAD'] : [])]);
+    expect(fallback).toEqual([]);
+  });
+}
 
 const failures = {
   deny: { reason: 'institutional refusal', calls: [] },
