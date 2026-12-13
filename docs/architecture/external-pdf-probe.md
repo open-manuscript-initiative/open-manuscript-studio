@@ -159,7 +159,7 @@ TLS over loopback and a real two-page PDF. Browser tests use controlled
 responses to exercise user approval, expiry, cancellation and credential
 isolation. These checks do not certify a third-party installation.
 
-Real manuscript transfer remains outside this profile. It will require
-institutional authorization, per-document consent, revocable scoped
-credentials, retention and region controls, price limits and separate
-conformance tests. Do not extend the test route to accept arbitrary HTML.
+The probe route accepts only the sample. [LCC-13c](institutional-pdf-export.md)
+provides a separate route for one reviewed, non-confidential snapshot with
+institutional authorization and explicit confirmation. Never reuse probe
+keys for manuscript transfer.

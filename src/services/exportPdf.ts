@@ -1,4 +1,4 @@
-import { withPublicationStyleCss, withPrintRunningHeader, templatePublisherIdentity, loadPublicationPublisherIdentity } from './publicationStyleExport';
+import { renderStyleBasedHtml, withPublicationStyleCss, withPrintRunningHeader, templatePublisherIdentity, loadPublicationPublisherIdentity } from './publicationStyleExport';
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
 import { assetPath, sha256Hex } from '../model/assets';
@@ -14,6 +14,16 @@ import { renderHtmlArticle } from './exportHtml';
 
 export type PdfExportMode = 'print' | 'interactive';
 export type PdfContentMode = 'editorial' | 'publication';
+
+// Keep the interactive and editorial choices identical across regular
+// downloads and explicitly delegated institutional exports.
+export async function buildSelectedPdfSource(
+  manuscript: OmiManuscript, profile: OmiPublicationProfile, mode: PdfExportMode, content: PdfContentMode,
+): Promise<string> {
+  return content === 'publication'
+    ? applyPdfInteractionMode(await renderStyleBasedHtml(manuscript, profile, 'print'), mode, content)
+    : buildPdfArtifactDocument(manuscript, profile, mode, content);
+}
 
 /**
  * Builds the isolated paged-media source used by browser print and PDF artifact output.
