@@ -154,7 +154,7 @@ class ProcessingDriverTests(unittest.TestCase):
                     events.join_thread()
 
     def invoke(self, config):
-        outcome = subprocess.run([sys.executable, str(DRIVER_PATH)], input=json.dumps(config).encode(),
+        outcome = subprocess.run([sys.executable, "-B", str(DRIVER_PATH)], input=json.dumps(config).encode(),
                                  cwd=config["verificationDirectory"], capture_output=True, timeout=15,
                                  env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
         self.assertEqual(outcome.returncode, 1, "A fake-PDF test may never claim completed evidence")
