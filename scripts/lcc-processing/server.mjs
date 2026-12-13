@@ -293,7 +293,7 @@ async function runChild() {
       const { registerUser } = await import('../../server/dist/services/authService.js');
       active();
       const account = await registerUser({ email: `lcc-${config.runId}-processing@example.test`,
-        password: randomBytes(24).toString('base64url'), fullName: 'Synthetic processing author' });
+        password: 'Lcc0-' + randomBytes(24).toString('base64url'), fullName: 'Synthetic processing author' });
       await cleanup();
       active();
       await send({ type: 'seeded', runId: config.runId, token: account.token });

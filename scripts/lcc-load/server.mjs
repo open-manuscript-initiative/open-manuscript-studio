@@ -205,7 +205,7 @@ async function runChild(mode) {
       const actors = [];
       for (let index = 0; index < config.cohort; index++) {
         const account = await registerUser({ email: `lcc-${config.runId}-${config.cohort}-${index}@example.test`,
-          password: randomBytes(24).toString('base64url'), fullName: 'Synthetic author ' + index });
+          password: 'Lcc0-' + randomBytes(24).toString('base64url'), fullName: 'Synthetic author ' + index });
         actors.push({ index, userId: account.user.id, token: account.token });
       }
       const initial = new Y.Doc();
