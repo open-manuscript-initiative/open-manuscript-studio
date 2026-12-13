@@ -75,6 +75,7 @@ import { transkribusRouter } from './routes/transkribusRoutes.js';
 import { requireSession } from './middleware/requireSession.js';
 import { createServerComputePolicyRouter } from './routes/serverComputePolicyRoutes.js';
 import { createInstitutionalPdfRouter } from './routes/institutionalPdfRoutes.js';
+import { createPersonalPdfRouter } from './routes/personalPdfRoutes.js';
 
 export const app = express();
 
@@ -100,6 +101,7 @@ app.use('/api/v1/auth', authRateLimit);
 app.use('/integrations', integrationRateLimit);
 app.use(cookieOriginGuard(allowedOrigins));
 
+app.use(createPersonalPdfRouter());
 app.use(createInstitutionalPdfRouter());
 // Do not pass the signing key to subprocesses launched later by the API.
 delete process.env.STUDIO_INSTITUTIONAL_PDF_SIGNING_KEY;

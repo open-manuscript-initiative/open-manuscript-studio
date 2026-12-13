@@ -1,0 +1,116 @@
+import {
+  PERSONAL_FILE, PERSONAL_PROTOCOL, PERSONAL_SECRET, personalCapabilities, personalProofMessage,
+  type PersonalPdfCapabilities, type PersonalPdfTerms,
+} from './personalPdfProtocol';
+import { pdfAccess, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
+import {
+  checkPdfCapabilities, discoverPersonalPdf, providerOrigin, RemotePdfError, renderRemotePdf, type RemotePdfProgress,
+} from './remotePdfJob';
+
+export const defaultPersonalPdfSettings = Object.freeze({
+  origin: '', region: '', price: '0', inputLimit: '16', outputLimit: '32', retention: '300', runtime: '120',
+});
+export type PersonalPdfSettings = Record<keyof typeof defaultPersonalPdfSettings, string>;
+export type PersonalPdfSession = Awaited<ReturnType<typeof preparePersonalPdf>>;
+
+// Only the fully validated, fixed-schema offer may be shown on refusal.
+// Provider error bodies and arbitrary strings never reach the panel.
+export class PersonalPdfLimitError extends RemotePdfError {
+  readonly offer: PersonalPdfCapabilities;
+  readonly bytes: number;
+  constructor(offer: PersonalPdfCapabilities, bytes: number) {
+    super('capability');
+    this.offer = offer;
+    this.bytes = bytes;
+  }
+}
+
+function integer(value: string) {
+  if (!/^[1-9]\d{0,2}$/.test(value)) throw new RemotePdfError('capability');
+  return Number(value);
+}
+
+// Parse decimal EUR as integer cents before converting to the wire unit.
+// Rounding a floating-point amount could silently increase a user's limit.
+function limits(settings: PersonalPdfSettings): PersonalPdfTerms {
+  const match = /^(0|[1-9]\d{0,2})(?:[.,](\d{1,2}))?$/.exec(settings.price);
+  if (!match) throw new RemotePdfError('capability');
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  try {
+    return personalCapabilities({
+      region: settings.region, costMicros: cents * 10_000,
+      maxInputBytes: integer(settings.inputLimit) * 1024 * 1024,
+      maxOutputBytes: integer(settings.outputLimit) * 1024 * 1024,
+      retentionSeconds: integer(settings.retention), maxRenderSeconds: integer(settings.runtime),
+    });
+  } catch { throw new RemotePdfError('capability'); }
+}
+
+async function checkAccount(userId: string, signal: AbortSignal) {
+  const policy = await pdfAccess(signal, { kind: 'personal' });
+  if (Object.keys(policy).length !== 3 || policy.protocol !== PERSONAL_PROTOCOL ||
+      policy.mode !== 'personal' || policy.userId !== userId) throw new RemotePdfError('authorization');
+}
+
+function decodeHex(value: string) {
+  const bytes = new Uint8Array(value.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(value.slice(2 * i, 2 * i + 2), 16);
+  return bytes;
+}
+
+async function importKey(secret: string) {
+  if (!PERSONAL_SECRET.test(secret)) throw new RemotePdfError('authorization');
+  const bytes = decodeHex(secret.slice('omipdf3_'.length));
+  try {
+    return await crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  } finally { bytes.fill(0); }
+}
+
+export async function preparePersonalPdf(html: string, settings: PersonalPdfSettings, signal: AbortSignal, assertDocument: () => void) {
+  const origin = providerOrigin(settings.origin);
+  const budget = limits(settings);
+  const caller = globalThis.location?.origin;
+  if (!caller || caller === 'null') throw new RemotePdfError('authorization');
+  const { userId, current, review, input, bytes } =
+    await privatePdfSnapshot(html, PERSONAL_FILE, budget.maxInputBytes, signal, assertDocument);
+  await checkAccount(userId, signal);
+  current();
+  const capabilities = await discoverPersonalPdf(origin, signal);
+  if (capabilities.region !== budget.region || capabilities.costMicros > budget.costMicros ||
+      bytes > capabilities.maxInputBytes || capabilities.maxOutputBytes > budget.maxOutputBytes ||
+      capabilities.retentionSeconds > budget.retentionSeconds || capabilities.maxRenderSeconds > budget.maxRenderSeconds) {
+    throw new PersonalPdfLimitError(capabilities, bytes);
+  }
+
+  const { expiresAt, fresh, reviewCopy, consume } = review(origin);
+  return Object.freeze({
+    origin, capabilities, input, bytes, expiresAt, reviewCopy,
+    async run(consent: PdfApproval, onProgress: (state: RemotePdfProgress) => void, secret: string) {
+      consume(consent);
+      const key = await importKey(secret);
+      fresh();
+      return renderRemotePdf({
+        kind: 'personal', html, capabilities, approvedInput: input, expiresAt,
+        async authorize({ job }, active) {
+          await checkAccount(userId, active);
+          fresh();
+          await checkPdfCapabilities(origin, capabilities, active);
+          fresh();
+          const issued = Math.floor(Date.now() / 1000);
+          const message = (direction: 'job' | 'admit') => new TextEncoder().encode(
+            personalProofMessage(direction, caller, origin, capabilities, job, input, issued),
+          );
+          const proof = await crypto.subtle.sign('HMAC', key, message('job'));
+          fresh();
+          return {
+            token: 'omipdf3_' + issued + '.' + Array.from(new Uint8Array(proof), b => b.toString(16).padStart(2, '0')).join(''),
+            async verifyAdmission(header: string | null) {
+              return !!header && /^[a-f0-9]{64}$/.test(header) &&
+                crypto.subtle.verify('HMAC', key, decodeHex(header), message('admit'));
+            },
+          };
+        },
+      }, origin, { signal, onProgress }, current);
+    },
+  });
+}
