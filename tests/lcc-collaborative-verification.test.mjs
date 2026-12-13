@@ -84,3 +84,33 @@ test('semantic PDF checks ignore only soft hyphens and retain raw extraction ide
   assert.throws(() => verifyMarkers(text + 'OMIRE\u00adMOVE', ['OMIKEEP', 'OMIACCEPTED'], ['OMIREMOVE']),
     /LCC_COLLABORATIVE_PDF_MARKERS_F0_RAW0_SOFT1/);
 });
+
+test('failed marker diagnostics distinguish bounded layout gaps from missing letters without accepting either', () => {
+  const prefix = 'LCC_COLLABORATIVE_PDF_MARKERS_R0_RAW0_SOFT0';
+  for (const gap of ['-\n', '\u2010\n', '\u2011\n', '-\r\n']) {
+    assert.throws(() => verifyMarkers('OMIAC' + gap + 'CEPTED', ['OMIACCEPTED'], []),
+      { message: prefix + '_G1_H1_L1_P5' });
+  }
+  for (const gap of ['\n', '\r\n', '\f']) {
+    assert.throws(() => verifyMarkers('OMIAC' + gap + 'CEPTED', ['OMIACCEPTED'], []),
+      { message: prefix + '_G1_H0_L1_P5' });
+  }
+  for (const gap of [' \t', ' '.repeat(8)]) {
+    assert.throws(() => verifyMarkers('OMIAC' + gap + 'CEPTED', ['OMIACCEPTED'], []),
+      { message: prefix + '_G1_H0_L0_P5' });
+  }
+  for (const missing of ['OMIAC-\nCPTED', 'OMIAC\u200bCEPTED', 'OMIAC\u00a0CEPTED',
+    'OMIAC' + ' '.repeat(9) + 'CEPTED']) {
+    assert.throws(() => verifyMarkers(missing, ['OMIACCEPTED'], []),
+      { message: prefix + '_G0_H0_L0_P0' });
+  }
+  assert.throws(() => verifyMarkers('OMIAC-\nCEPTED '.repeat(12), ['OMIACCEPTED'], []),
+    { message: prefix + '_G9_H9_L9_P5' });
+  const longest = 'A'.repeat(79) + 'B';
+  assert.throws(() => verifyMarkers('A'.repeat(79) + '-\nB', [longest], []), error => {
+    assert.equal(error.message, prefix + '_G1_H1_L1_P79');
+    assert.match(error.message, /^LCC_[A-Z0-9_]{1,70}$/);
+    assert(error.message.length <= 74);
+    return true;
+  });
+});

@@ -64,6 +64,25 @@ export function verifyBuild({ pdf, sidecarText, fileName, expected }) {
   } catch { throw new Error('LCC_COLLABORATIVE_BUILD_MISMATCH'); }
 }
 
+/** Failure-only diagnostics. Matching across these bounded layout gaps never
+ * makes a PDF acceptable and never returns document text or marker strings. */
+function markerGapDiagnostic(text, marker) {
+  const gap = '([\\u00ad \\t\\r\\n\\f\\-\\u2010\\u2011]{0,8})';
+  const pattern = new RegExp(Array.from(marker).join(gap), 'gu');
+  let matches = 0, hardHyphens = 0, lineBreaks = 0, position = 0;
+  for (const match of text.matchAll(pattern)) {
+    matches = Math.min(9, matches + 1);
+    for (let index = 1; index < match.length; index++) {
+      const observed = match[index];
+      if (observed.length && position === 0) position = index;
+      hardHyphens = Math.min(9, hardHyphens + (observed.match(/[-\u2010\u2011]/gu)?.length ?? 0));
+      // CRLF is one break; a PDF form feed is also a layout break.
+      lineBreaks = Math.min(9, lineBreaks + (observed.match(/\r\n|[\r\n\f]/gu)?.length ?? 0));
+    }
+  }
+  return `_G${matches}_H${hardHyphens}_L${lineBreaks}_P${position}`;
+}
+
 export function verifyMarkers(text, required, forbidden) {
   try {
     assert(typeof text === 'string' && Buffer.byteLength(text) <= 4 * 1024 * 1024);
@@ -82,7 +101,8 @@ export function verifyMarkers(text, required, forbidden) {
       if (observed !== expected) {
         // Fixed indices and bounded counts, without document or marker text.
         const raw = Math.min(9, occurrences(text, marker));
-        throw new Error(`LCC_COLLABORATIVE_PDF_MARKERS_${kind}${index}_RAW${raw}_SOFT${Math.min(9, observed)}`);
+        const diagnostic = markerGapDiagnostic(text, marker);
+        throw new Error(`LCC_COLLABORATIVE_PDF_MARKERS_${kind}${index}_RAW${raw}_SOFT${Math.min(9, observed)}${diagnostic}`);
       }
     }
   }
