@@ -1,4 +1,4 @@
-# Check and record a PDF provider's rendering environment (LCC-13e and LCC-13f)
+# Check and record a PDF provider's rendering environment (LCC-13e through LCC-13g)
 
 The web Publication Editor can compare a manuscript's font choices and print
 settings with the environment declared by a [personal](personal-pdf-export.md)
@@ -104,6 +104,31 @@ declaration, and 128 KiB for the receipt. An error gives a nonzero exit
 status. Check that the files came from the same export and that no program
 reformatted the JSON.
 
+### Check the approved input offline
+
+Before confirming export, choose **Save the exact input for local review
+(JSON)**. Keep this optional file private. It contains the manuscript HTML
+and embedded assets. Store it separately from any files you share.
+
+Append `--input` and the saved file path after the three required files
+and the optional provider declaration. For example, for an institutional
+export with an archived provider declaration, run
+
+```sh
+node scripts/verify-pdf-environment.mjs article.pdf \
+  article.pdf.omi-build.json article.pdf.omi-environment.json \
+  provider.json --input institutional-pdf-input.json
+```
+
+For a personal export, use `personal-pdf-input.json`. Both workflows accept
+up to 16 MiB. The verifier checks the original compact request bytes against
+`requestSha256`, validates the request format, then checks the UTF-8 length
+and SHA-256 of the decoded HTML against the build and receipt. It never
+renders or uploads the HTML. Without `--input`, the verifier only compares
+the recorded HTML digests and cannot independently check the request digest.
+
+### Receipt format
+
 The [receipt](../../src/services/pdfEnvironmentReceipt.ts) uses UTF-8 JSON
 with two-space indentation and one trailing LF. Keep its fields in this order.
 
@@ -122,8 +147,7 @@ with two-space indentation and one trailing LF. Keep its fields in this order.
 Review the receipt before sharing it. Font names and digests can link
 exports. It omits unlisted names, unrelated inventory, file paths, the
 reference file, provider address, account, job ID and credentials.
-The receipt is unsigned. The verifier has no request or HTML bytes to
-hash independently. It cannot authenticate the author, attest to the running
+The receipt is unsigned. The verifier cannot authenticate the author, attest to the running
 worker, establish which fonts appeared in the PDF or certify PDF/X compliance.
 Publication approval and provider deployment remain unchanged.
 

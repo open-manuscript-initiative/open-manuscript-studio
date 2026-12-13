@@ -149,3 +149,54 @@ test('rejects oversized, missing and non-regular inputs without exposing paths o
     write(fixture());
   }
 });
+
+test('checks exact personal and institutional input bytes and UTF-8 HTML with or without a declaration', t => {
+  const { run, write, reject } = verifier(t);
+  const html = '<p>Árvíz "📖"\n</p>';
+  const request = JSON.stringify({ html, fileName: 'manuscript.pdf' });
+  for (const provider of ['personal', 'institutional']) {
+    const files = fixture({
+      changeBuild(build) {
+        build.rendererInput.byteLength = Buffer.byteLength(html);
+        build.rendererInput.digest.value = hash(html);
+      },
+      changeReceipt(receipt) {
+        Object.assign(receipt, { provider, requestSha256: hash(request), rendererInputSha256: hash(html) });
+      },
+    });
+    const paths = write([...files, request]);
+    for (const count of [3, 4]) {
+      const result = run([...paths.slice(0, count), '--input', paths[4]]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /Archived request and renderer HTML match/);
+      assert.ok(!result.stdout.includes('Árvíz'));
+    }
+    assert.equal(run([...paths.slice(0, 3), '--input']).status, 2);
+    assert.equal(run([...paths.slice(0, 3), '--input', paths[4], '--input', paths[4]]).status, 2);
+    writeFileSync(paths[4], request + '\n');
+    reject([...paths.slice(0, 4), '--input', paths[4]]);
+    truncateSync(paths[4], 16 * 1024 * 1024 + 1);
+    reject([...paths.slice(0, 3), '--input', paths[4]]);
+  }
+});
+
+test('rejects rehashed requests with inconsistent HTML, byte counts or wire format without leaking input', t => {
+  const { reject, write } = verifier(t);
+  for (const [request, length = 4] of [
+    ['{"html":"edit","fileName":"manuscript.pdf"}'],
+    ['{"html":"html","fileName":"manuscript.pdf"}', 5],
+    ['{"html":"html","fileName":"private.pdf"}'],
+    ['{"html":"private","html":"html","fileName":"manuscript.pdf"}'],
+    ['{"fileName":"manuscript.pdf","html":"html"}'],
+    ['{"html":"html","fileName":"manuscript.pdf","extra":"private"}'],
+    ['{"html":"html","fileName":"manuscript.pdf"}\n'],
+    [Buffer.from([0xff])],
+  ]) {
+    const files = fixture({
+      changeBuild: build => { build.rendererInput.byteLength = length; },
+      changeReceipt: data => { data.requestSha256 = hash(request); },
+    });
+    const paths = write([...files, request]);
+    reject([...paths.slice(0, 4), '--input', paths[4]]);
+  }
+});

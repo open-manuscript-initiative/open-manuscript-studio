@@ -133,6 +133,10 @@ at admission.
 an optional environment receipt to these web exports. It can be checked
 offline against the PDF, build JSON and an archived provider declaration.
 
+[LCC-13g](pdf-environment.md#check-the-approved-input-offline) optionally
+checks the saved request and its embedded HTML against the receipt and
+build without contacting the provider.
+
 LCC-13 remains open for general third-party delegation, native support and
 broader tool discovery. The Studio API must never relay provider job content
 or credentials.
