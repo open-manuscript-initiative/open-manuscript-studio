@@ -55,6 +55,25 @@ test('manual Android runs default to artifacts and cannot select a production or
   }
 });
 
+test('Android Release uses the approved Play action ref and checks the reviewed commit before signing', () => {
+  const workflow = readFileSync('.github/workflows/android-release.yml', 'utf8');
+  // GitHub checks every uses: reference at startup, even on artifact-only dispatches.
+  const uploads = workflow.match(/^ +uses: r0adkll\/upload-google-play@\S+/gm) ?? [];
+  assert.deepEqual(uploads.map(line => line.trim()), ['uses: r0adkll/upload-google-play@v1.1.5']);
+  const guard = workflow.match(/- name: Verify Play upload action tag\n +if: needs\.select\.outputs\.track != ''\n +shell: bash\n +run: \|\n((?: {10}.*\n)+)/);
+  assert.ok(guard && guard.index < workflow.indexOf('secrets.ANDROID_KEYSTORE_BASE64'));
+  const script = guard[1].replace(/^ {10}/gm, '');
+  const gitStub = `git() {
+    [[ "$*" == "ls-remote --exit-code https://github.com/r0adkll/upload-google-play.git refs/tags/v1.1.5" ]] || return 1
+    printf '%s\\trefs/tags/v1.1.5\\n' "$TEST_TAG_SHA"
+  }\n`;
+  const verify = sha => execFileSync('bash', ['-c', gitStub + script], {
+    env: { ...process.env, TEST_TAG_SHA: sha }, stdio: 'pipe',
+  });
+  verify('e738b9dd8f2476ea806d921b64aacd24f34515a5');
+  assert.throws(() => verify('a'.repeat(40)), /Unexpected Play upload action tag/);
+});
+
 test('RC and 1.0 main/tag builds remain evidence-only until explicit main dispatch', () => {
   for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0']) {
     const context = { version, eventName: 'push', ref: 'refs/heads/main' };

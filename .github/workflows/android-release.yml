@@ -83,6 +83,21 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      # The repository allows the exact tag in uses:, but rejects a SHA there
+      # before any job starts. Check for tag drift before handling signing keys.
+      - name: Verify Play upload action tag
+        if: needs.select.outputs.track != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=e738b9dd8f2476ea806d921b64aacd24f34515a5
+          ref=refs/tags/v1.1.5
+          remote="$(git ls-remote --exit-code https://github.com/r0adkll/upload-google-play.git "$ref")"
+          if [[ "$remote" != "$expected"$'\t'"$ref" ]]; then
+            echo "::error::Unexpected Play upload action tag. Review v1.1.5 before releasing."
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -346,7 +361,7 @@ jobs:
 
       - name: Upload AAB to Google Play
         if: needs.select.outputs.track != ''
-        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        uses: r0adkll/upload-google-play@v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: ${{ env.ANDROID_PACKAGE_NAME }}

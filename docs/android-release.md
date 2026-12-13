@@ -89,11 +89,19 @@ run counter includes skipped builds, so allow for gaps.
 
 ### Manual build or recovery
 
-Open:
+Open **Actions → Android Release → Run workflow** and select the tested
+`main` branch. After a workflow fix, start a new run. **Re-run jobs** uses
+the old revision. A workflow-only merge does not count as a version bump.
 
-`Actions -> Android Release -> Run workflow`
+- To build the signed AAB and APK only, leave **Upload the signed AAB to Google Play after building** disabled.
+- To recover a missed internal release, check the last uploaded version code in
+  Play Console, enable that option and select **internal**. Confirm that
+  **Upload AAB to Google Play** succeeds before announcing the update.
 
-For the first test, leave **Upload the signed AAB to Google Play after building** disabled.
+If GitHub reports **Startup failure** with no jobs, check the run annotations.
+The repository allows `r0adkll/upload-google-play@v1.1.5` by tag. GitHub checks
+this reference even for a build without an upload. For Play runs the workflow
+also checks that the tag still points to the reviewed commit before signing.
 
 The workflow will:
 
