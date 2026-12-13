@@ -4,7 +4,7 @@ import { MODES, SCOPE, renderSummary, validateBrowserResult, validateReceipt } f
 
 const hash = n => String(n).repeat(64);
 function final() { return { updateSha256: hash(4), stateVectorSha256: hash(5), textSha256: hash(6),
-  rootIds: ['lcc-live-study'], blockIds: ['lcc-live-paragraph'], markerCounts: { OMIKEEP: 1, OMIACCEPTED: 1, OMIREMOVE: 0 } }; }
+  rootIds: ['lcc-live-study'], blockIds: ['lcc-live-paragraph'], markerCounts: { OMIKP: 1, OMIAC: 1, OMIRM: 0 } }; }
 function exported(recovered = false) {
   const digest = recovered ? hash(2) : hash(1);
   return { revisionId: recovered ? 'revision-b' : 'revision-a', stateSha256: digest, profileSha256: hash(0),

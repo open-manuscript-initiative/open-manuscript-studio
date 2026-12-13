@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { devices, expect } from '@playwright/test';
 import { validateLoopbackOrigin } from '../lcc-load/contract.mjs';
 import { validateBrowserResult } from './contract.mjs';
-import { BASE_TEXT, BLOCK_ID, FINAL_TEXT, INITIAL_TEXT, REMOVED_MARKER, REQUIRED_MARKERS, SECTION_ID } from './fixture.mjs';
+import { ACCEPTED_MARKER, BASE_TEXT, BLOCK_ID, FINAL_TEXT, INITIAL_TEXT, REMOVED_MARKER, REQUIRED_MARKERS, SECTION_ID } from './fixture.mjs';
 
 const LOCAL_ORIGIN = 'http://127.0.0.1:43871';
 const RUNTIME = '/scripts/lcc-collaborative/browser-runtime.mjs';
@@ -106,7 +106,7 @@ async function selectPeerText(page, remove) {
   // Selection is prepared without modifying the document. The actual change
   // enters through the focused production editor's keyboard handlers.
   if (remove) await page.keyboard.press('Backspace');
-  else await page.keyboard.type(' OMIACCEPTED');
+  else await page.keyboard.type(' ' + ACCEPTED_MARKER);
 }
 
 async function installPdfReadGate(page) {

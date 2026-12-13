@@ -1,3 +1,5 @@
+import { ACCEPTED_MARKER, KEPT_MARKER, REMOVED_MARKER } from './fixture.mjs';
+
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,160}$/;
 export const MODES = Object.freeze(['local', 'shared']);
@@ -67,7 +69,7 @@ export function validateFinal(value) {
   for (const key of ['updateSha256', 'stateVectorSha256', 'textSha256']) hash(value[key]);
   fixed(value.rootIds, ['lcc-live-study']);
   fixed(value.blockIds, ['lcc-live-paragraph']);
-  fixed(value.markerCounts, { OMIKEEP: 1, OMIACCEPTED: 1, OMIREMOVE: 0 });
+  fixed(value.markerCounts, { [KEPT_MARKER]: 1, [ACCEPTED_MARKER]: 1, [REMOVED_MARKER]: 0 });
   return value;
 }
 

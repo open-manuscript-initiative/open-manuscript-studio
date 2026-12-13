@@ -46,17 +46,21 @@ minimal role-specific environments.
 | Local | Browser to paired loopback workstation | 0 |
 | Shared | Browser to authenticated Studio API to owned Unix worker socket | 3 |
 
-Each placement uses one ordinary paragraph with fixed synthetic markers. A peer
-first appends `OMIACCEPTED`; the export owner's canonical manuscript must receive
-this change through the mounted collaboration bridge. The owner opens the actual
-publication reader, leaving its hidden authoring editor mounted.
+Each placement uses one ordinary paragraph with three fixed five-character
+markers: `OMIKP` is retained, `OMIAC` is appended, and `OMIRM` is removed. Their
+length stays below the production hyphenator's six-character minimum, so exact
+marker checks do not depend on discretionary word breaks. The ordinary prose,
+publication style and production hyphenation remain unchanged. A peer first
+appends `OMIAC`; the export owner's canonical manuscript must receive this change
+through the mounted collaboration bridge. The owner opens the actual publication
+reader, leaving its hidden authoring editor mounted.
 
 The fixed sequence is:
 
 1. Export an initial real PDF and its real build sidecar.
 2. Begin a second export and hold delivery of its full PDF Blob read during
    provenance preparation, after the renderer has already returned.
-3. Use the peer's real editor keyboard action to delete `OMIREMOVE `.
+3. Use the peer's real editor keyboard action to delete `OMIRM `.
 4. Require the owner's canonical manuscript to receive that deletion while its
    authoring view remains hidden behind the reader.
 5. Release the real Blob read and require no stale artifact or sidecar delivery.

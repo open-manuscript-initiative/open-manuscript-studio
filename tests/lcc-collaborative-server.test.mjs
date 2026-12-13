@@ -6,7 +6,7 @@ import test from 'node:test';
 import * as Y from 'yjs';
 
 import { digest } from '../scripts/lcc-load/contract.mjs';
-import { BLOCK_ID, FINAL_TEXT, INITIAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
+import { ACCEPTED_MARKER, BLOCK_ID, FINAL_TEXT, INITIAL_TEXT, KEPT_MARKER, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 import { collaborativeWorkspace, createProcessingObserver, inspectPersistedSnapshot,
   validateOwnedConfig } from '../scripts/lcc-collaborative/server.mjs';
 
@@ -111,14 +111,14 @@ test('fresh persisted-state proof detects deletion-only edits that do not alter 
   assert.deepEqual(proof, { valid: true, snapshotBytes: update.byteLength,
     updateSha256: digest(Buffer.from(update)), stateVectorSha256: digest(Buffer.from(vector)),
     textSha256: digest(FINAL_TEXT), rootIds: [SECTION_ID], blockIds: [BLOCK_ID],
-    markerCounts: { OMIKEEP: 1, OMIACCEPTED: 1, OMIREMOVE: 0 } });
+    markerCounts: { OMIKP: 1, OMIAC: 1, OMIRM: 0 } });
   assert.doesNotMatch(JSON.stringify(proof), /Synthetic collaborative publication proof/);
 });
 
 test('persistence inspection rejects unrelated roots, block identities, marks and extra/missing text', async t => {
   for (const [name, options] of [['root', { root: 'other' }], ['block', { block: 'other' }],
-    ['missing', { text: 'Synthetic collaborative publication proof OMIKEEP' }],
-    ['extra', { text: FINAL_TEXT + ' OMIACCEPTED' }]]) {
+    ['missing', { text: 'Synthetic collaborative publication proof ' + KEPT_MARKER }],
+    ['extra', { text: FINAL_TEXT + ' ' + ACCEPTED_MARKER }]]) {
     const { document } = fixtureDocument(t, { text: FINAL_TEXT, ...options });
     await assert.rejects(inspectPersistedSnapshot(Y.encodeStateAsUpdate(document)), undefined, name);
   }
