@@ -10,7 +10,9 @@ import { COHORTS, digest } from './contract.mjs';
 
 const { Client } = pg;
 export const POSTGRES_BIN = '/usr/lib/postgresql/16/bin';
-const DATABASE_SCOPES = Object.freeze([...COHORTS, 'processing']);
+const DATABASE_SCOPES = Object.freeze([...COHORTS, 'processing',
+  ...COHORTS.flatMap(count => ['baseline', 'shared', 'local'].map(mode => `combined_${count}_${mode}`)),
+]);
 export const COUNTERS = Object.freeze({
   xactCommit: 'xact_commit', xactRollback: 'xact_rollback', blocksRead: 'blks_read', blocksHit: 'blks_hit',
   tuplesReturned: 'tup_returned', tuplesFetched: 'tup_fetched', tuplesInserted: 'tup_inserted',

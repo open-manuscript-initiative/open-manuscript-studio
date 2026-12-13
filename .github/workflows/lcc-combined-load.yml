@@ -1,0 +1,99 @@
+name: LCC coordination during PDF processing
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/lcc-combined-load.yml'
+      - 'scripts/benchmark-combined-load.mjs'
+      - 'scripts/benchmark-coordination-load.mjs'
+      - 'scripts/benchmark-processing-placement.mjs'
+      - 'scripts/lcc-combined/**'
+      - 'scripts/lcc-load/**'
+      - 'scripts/lcc-processing/**'
+      - 'scripts/workstation-publication-candidate.py'
+      - 'scripts/workstation-benchmark-sampling.py'
+      - 'tests/lcc-combined-*.test.mjs'
+      - 'tests/lcc-coordination-*.test.mjs'
+      - 'tests/lcc-processing-*.test.mjs'
+      - 'tests/test_lcc_processing_*.py'
+      - 'server/src/**'
+      - 'server/prisma/**'
+      - 'server/prisma*.config.ts'
+      - 'server/package*.json'
+      - 'package*.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lcc-combined-load-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  combined-load:
+    name: Compare 20, 50 and 100 actors during real PDF processing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Install locked Studio dependencies
+        run: |
+          npm ci
+          npm --prefix server ci
+
+      - name: Compile the real API, collaboration and processing handlers
+        env:
+          DATABASE_URL: postgresql://not_used:not_used@127.0.0.1:1/not_used
+          IDENTITY_DATABASE_URL: postgresql://not_used:not_used@127.0.0.1:1/not_used
+        run: npm --prefix server run build
+
+      - name: Install database and independent PDF verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16 qpdf poppler-utils fontconfig fonts-dejavu-core
+          npx --no-install playwright install --with-deps chromium
+
+      - name: Install one shared renderer dependency tree for both placements
+        run: |
+          mkdir -p benchmark-results/lcc-processing-tools
+          npm install --prefix benchmark-results/lcc-processing-tools --package-lock-only --ignore-scripts --save-exact --no-audit --no-fund @vivliostyle/cli@11.0.4
+          npm ci --prefix benchmark-results/lcc-processing-tools --ignore-scripts --no-audit --no-fund
+
+      - name: Verify combined workload, overlap and previous benchmark contracts
+        run: |
+          node --test tests/lcc-combined-*.test.mjs tests/lcc-coordination-*.test.mjs tests/lcc-processing-*.test.mjs
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_lcc_processing_*.py'
+
+      - name: Measure all nine baseline and real processing arms
+        run: node scripts/benchmark-combined-load.mjs --output benchmark-results/lcc-combined
+
+      - name: Publish the observed comparison
+        if: always()
+        run: |
+          if [ -f benchmark-results/lcc-combined/summary.md ]; then
+            cat benchmark-results/lcc-combined/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain numerical evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcc-combined-load-${{ github.run_attempt }}
+          path: |
+            benchmark-results/lcc-combined/evidence.json
+            benchmark-results/lcc-combined/comparison.json
+            benchmark-results/lcc-combined/summary.md
+          if-no-files-found: warn
+          retention-days: 30

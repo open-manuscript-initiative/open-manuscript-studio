@@ -324,10 +324,33 @@ async function waitUntil(target, signal) {
   signal.throwIfAborted();
 }
 
+/** Import-side lifecycle hooks may hold a combined workload at a boundary.
+ * They never enter the private run instruction or alter the fixed schedule.
+ * A hook that does not settle must still release on the cohort's own deadline.
+ */
+async function lifecycleBoundary(hook, observation, signal) {
+  if (!hook) return;
+  signal.throwIfAborted();
+  let abort;
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    await Promise.race([cancelled, Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return hook(Object.freeze(observation), signal);
+    })]);
+    signal.throwIfAborted();
+  } finally { signal.removeEventListener('abort', abort); }
+}
+
 /** The driver holds N logical clients in one process. Its CPU/RSS observations
  * are aggregate Node-driver costs, never per-user or browser memory. */
-export async function runClients(instruction, externalSignal) {
+export async function runClients(instruction, externalSignal, lifecycle = {}) {
   const config = validateRunMessage(instruction, instruction?.runId);
+  if (!record(lifecycle) || Object.keys(lifecycle).some(key => !['afterReady', 'afterRound'].includes(key) ||
+      typeof lifecycle[key] !== 'function')) throw new ClientLoadError('invalid-lifecycle', 'input');
   const measure = startProcessMeasurement();
   const http = httpCounters(), websocket = websocketCounters();
   const clients = [], startup = [];
@@ -363,6 +386,7 @@ export async function runClients(instruction, externalSignal) {
     }
     await Promise.all(startup);
     controller.signal.throwIfAborted();
+    await lifecycleBoundary(lifecycle.afterReady, { readyActors, maxConnected, connectionAttempts }, controller.signal);
     const barrier = performance.now();
     for (let round = 0; round < PROFILE.rounds; round++) {
       await waitUntil(barrier + PROFILE.roundOffsetsMs[round], controller.signal);
@@ -381,6 +405,9 @@ export async function runClients(instruction, externalSignal) {
         for (const client of clients) client.insertRound(round);
         await convergence;
       } finally { row.elapsedMs = milliseconds(performance.now() - started); }
+      await lifecycleBoundary(lifecycle.afterRound, {
+        round, completedActors: row.completedActors, elapsedMs: row.elapsedMs,
+      }, controller.signal);
     }
     const proofs = clients.map(client => client.proof(config.cohort));
     if (!proofs.every(proof => proof.textSha256 === proofs[0].textSha256 && proof.stateVectorSha256 === proofs[0].stateVectorSha256 && proof.editCount === config.fixture.expectedEdits)) {
