@@ -12,13 +12,26 @@ assert.ok(profile && ['hu', 'de'].includes(expected));
 const handoff = await readFile(join(data, 'installer-ui-languages.txt'), 'utf8');
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
 let browser;
+let page;
+const diagnostics = { pageErrors: [], failedAppRequests: [], appHttpErrors: [] };
 try {
   const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   browser = await chromium.launchPersistentContext(profile, {
     ...(executablePath ? { executablePath } : { channel: 'msedge' }),
     locale: 'en-US',
   });
-  const page = browser.pages()[0];
+  page = browser.pages()[0];
+  page.on('pageerror', error => diagnostics.pageErrors.push(error.stack ?? error.message));
+  page.on('requestfailed', request => {
+    if (new URL(request.url()).origin === 'http://tauri.localhost') {
+      diagnostics.failedAppRequests.push({ url: request.url(), failure: request.failure() });
+    }
+  });
+  page.on('response', response => {
+    if (new URL(response.url()).origin === 'http://tauri.localhost' && response.status() >= 400) {
+      diagnostics.appHttpErrors.push({ url: response.url(), status: response.status() });
+    }
+  });
   const base = 'http://127.0.0.1:' + server.httpServer.address().port;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -64,6 +77,17 @@ try {
     await picker.selectOption('de');
     await check('de');
   }
+} catch (error) {
+  const state = await page?.evaluate(() => ({
+    url: location.href,
+    readyState: document.readyState,
+    installerReads: globalThis.installerReads,
+    installation: localStorage.getItem('omi-studio-ui-installation-v1'),
+    setupVisible: Boolean(document.querySelector('.ui-setup')),
+    body: document.body?.innerText.slice(0, 4000),
+  })).catch(reason => ({ inspectionError: String(reason) }));
+  console.error('Windows installer handoff diagnostics:', JSON.stringify({ ...diagnostics, state }, null, 2));
+  throw error;
 } finally {
   await browser?.close();
   await new Promise(resolve => { server.httpServer.close(resolve); });
