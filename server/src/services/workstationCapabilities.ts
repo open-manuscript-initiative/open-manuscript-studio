@@ -32,6 +32,7 @@ async function probe(command: string, args: string[], pattern: RegExp): Promise<
 
 export interface WorkstationProbes {
   qpdf(): Promise<boolean>;
+  qpdfJson(): Promise<boolean>;
   poppler(): Promise<boolean>;
   renderer(): Promise<boolean>;
   jats(): Promise<boolean>;
@@ -40,6 +41,7 @@ export interface WorkstationProbes {
 
 const defaultProbes: WorkstationProbes = {
   qpdf: () => probe('qpdf', ['--version'], /\bqpdf version \d+\.\d+/i),
+  qpdfJson: () => probe('qpdf', ['--empty', '--json=2', '--json-key=qpdf', '--json-object=trailer'], /"jsonversion"\s*:\s*2\b/),
   poppler: () => probe('pdftotext', ['-v'], /\bpdftotext version \d+\.\d+/i),
   async renderer() { await resolveRendererVersion(); return true; },
   async jats() { await verifyWorkstationJatsDependencies(); return true; },
@@ -71,6 +73,7 @@ export async function collectWorkstationCapabilities(probes: WorkstationProbes =
   // This is a user workstation, not a build server. Avoid starting
   // several external runtime probes at once.
   const qpdf = await detected(probes.qpdf);
+  const qpdfJson = qpdf && await detected(probes.qpdfJson);
   const poppler = await detected(probes.poppler);
   const renderer = await detected(probes.renderer);
   const jats = await detected(probes.jats);
@@ -83,7 +86,7 @@ export async function collectWorkstationCapabilities(probes: WorkstationProbes =
     operations: {
       renderPdf: state(renderer),
       inspectPdf: state(qpdf && poppler),
-      slicePdf: state(qpdf),
+      slicePdf: state(qpdfJson),
       importPdf: state(qpdf && poppler),
       validateJats: state(jats),
       validateEpub: state(epub),
