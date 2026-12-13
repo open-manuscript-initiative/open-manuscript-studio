@@ -48,6 +48,8 @@ Typical outputs are:
 
 ## Installing interface languages
 
+Save your open manuscripts before changing installers. To move from the per-user Windows EXE to the machine-wide MSI, close Studio, uninstall the EXE with **Delete the application data** unchecked, then install the MSI. The default destination is Program Files. Reopen Studio under the original Windows account and check the language list, startup language and your saved files. The MSI does not automatically remove an existing EXE installation.
+
 In the interactive Windows EXE, click or press Space to select one or more interface languages before Finish. Search by native name, Windows display name or language code. Search ignores case and accents. Filtering keeps the choices outside the results, and the counter shows the total number selected. Clear the search to review the full list.
 
 Choose the startup language from the selected languages. Adding another language preserves the default. Removing the default selects the first remaining language. The language page uses the Windows locale where supported and English otherwise. Silent installations and updates skip this page.
@@ -58,7 +60,13 @@ Choose one or more interface languages and a default. Reopen the last item in th
 
 The signed package retains its offline sources, so selecting fewer languages does not reduce the installer download. Studio unpacks the chosen catalogs into a dedicated device store. English remains the built-in fallback, even when hidden from the switcher. Languages with partial coverage reuse English strings and any available platform translations. The Play catalog is read at runtime. Missing or older local copies are refreshed from the bundle on use.
 
-`npm run icons:generate` also builds the Windows bitmaps, the NSIS list and localized text from the shared setup translations, and the macOS disk image background. Exercise first launch, relaunch, switching, removal and failed writes with `npx playwright test e2e/ui-language-installation.spec.ts`.
+If language setup reports a failure, keep your selection and retry after checking the device's available storage. Studio records the new selection only after the pack transaction commits. The language store is separate from manuscript recovery. Removing application data would also remove the profile you are trying to preserve.
+
+### How the upgrade is tested
+
+During installation, Studio allows up to eight seconds for the pack database to open. It retries the complete transaction once for `AbortError`, `UnknownError` or `TimeoutError`, reusing the unpacked dictionaries. A late open cannot write an obsolete selection. Ordinary cache lookups retain their three-second deadline.
+
+`npm run icons:generate` also builds the Windows bitmaps, the NSIS list and localized text from the shared setup translations, and the macOS disk image background. Run `npx playwright test e2e/ui-language-installation.spec.ts` to exercise first launch, switching, removal and failed writes. The migration case delays the first database open, aborts the first transaction, checks that the profile is still absent at the abort, then verifies both language packs and the startup language after a reload.
 
 The Windows build tests the generated controls in `tests/installer-language-page.nsi`. On a clean runner, `tests/windows-installer.py` drives the packaged EXE, selects Hungarian and German, and checks the saved file. The test first launches the installed application with its normal startup arguments. Where the runner exposes the WebView2 accessibility tree, Windows UI Automation provides an additional Hungarian greeting check. The mandatory native Playwright check also verifies that greeting when UI Automation is unavailable.
 
