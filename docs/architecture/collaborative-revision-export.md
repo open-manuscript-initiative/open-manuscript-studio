@@ -98,12 +98,17 @@ Use the locked Node 24, PostgreSQL 16, Vivliostyle 11.0.4, lock-selected Chromiu
 qpdf, Poppler and font prerequisites from
 [LCC-12b](processing-placement-benchmark.md#running-the-benchmark). The dedicated
 workflow `.github/workflows/lcc-collaborative-export.yml` installs them, compiles
-the server, and runs reader boundary regressions with one Playwright worker and
-zero retries before executing:
+the server, and executes the committed-source acceptance gate:
 
 ```sh
 node scripts/verify-collaborative-export.mjs --output benchmark-results/lcc-collaborative
 ```
+
+It then runs reader boundary regressions with one Playwright worker and zero
+retries. Their ordinary development server expands the tracked translation
+overlay stub during `predev`, so they run after the clean-source acceptance.
+Once the prerequisite contract checks pass, both gates run independently;
+a failure in either still fails the workflow.
 
 The checkout must be clean and committed; the output directory must be new.
 The gate owns fixed loopback frontend port 5317 and workstation port 43871;

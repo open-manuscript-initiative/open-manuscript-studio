@@ -74,14 +74,18 @@ jobs:
         id: contracts
         run: node --test tests/lcc-collaborative-*.test.mjs tests/lcc-coordination-postgres.test.mjs tests/lcc-processing-server.test.mjs
 
-      - name: Verify reader export boundaries and read-only previews without retries
-        env:
-          CI: 'true'
-        run: npx --no-install playwright test e2e/lcc-12-reader-export.spec.ts e2e/mobile-publication-presentation.mobile.spec.ts --project=desktop-chromium --project=mobile-chrome --workers=1 --retries=0
-
+      # The ordinary Playwright dev server expands the committed translation
+      # overlay stub in predev. Run the exact-source gate first; its own Vite
+      # runner reads the committed files without rewriting those assets.
       - name: Verify actual peer edits, PDFs, provenance, stale rejection and persisted state
         if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
         run: node scripts/verify-collaborative-export.mjs --output benchmark-results/lcc-collaborative
+
+      - name: Verify reader export boundaries and read-only previews without retries
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
+        env:
+          CI: 'true'
+        run: npx --no-install playwright test e2e/lcc-12-reader-export.spec.ts e2e/mobile-publication-presentation.mobile.spec.ts --project=desktop-chromium --project=mobile-chrome --workers=1 --retries=0
 
       - name: Publish the observed revision export evidence
         if: always()
