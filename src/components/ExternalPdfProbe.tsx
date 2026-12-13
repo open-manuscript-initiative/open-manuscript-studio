@@ -188,7 +188,7 @@ function ProbeControls({ copy, locale }: { copy: typeof labels.en; locale: strin
     <p>{copy.intro}</p>
     <div className="external-pdf-probe__row">
       <label>{copy.origin}
-        <input type="url" data-testid="pdf-probe-origin" placeholder="https://pdf.example.org" dir="ltr"
+        <input type="url" data-testid="pdf-probe-origin" dir="ltr"
           autoComplete="off" autoCapitalize="none" spellCheck={false} value={origin}
           disabled={busy} onChange={event => changeOrigin(event.currentTarget.value)} />
       </label>
