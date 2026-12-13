@@ -64,7 +64,7 @@ import {
 import { proofreadingRouter } from './routes/proofreadingRoutes.js';
 import { publishingConnectionRouter } from './routes/publishingConnectionRoutes.js';
 import { publicationVenueRouter } from './routes/publicationVenueRoutes.js';
-import { publicationPdfRouter } from './routes/publicationPdfRoutes.js';
+import { pressValidationConnectionRouter, publicationPdfRouter } from './routes/publicationPdfRoutes.js';
 import { publicationValidationRouter } from './routes/publicationValidationRoutes.js';
 import { referenceManagerRouter } from './routes/referenceManagerRoutes.js';
 import { reviewManuscriptRouter } from './routes/reviewManuscriptRoutes.js';
@@ -101,7 +101,9 @@ app.use(cookieOriginGuard(allowedOrigins));
 
 // Policy refusal precedes every JSON/raw parser, even when a caller sends the
 // wrong media type to a binary endpoint. Authentication still runs first.
-app.use(createServerComputePolicyRouter());
+app.use(createServerComputePolicyRouter(undefined, (successor) => {
+  console.info('publication-compute-legacy-route', { successor });
+}));
 
 // Large document-parsing endpoints all require an authenticated session
 // before allocating/parsing request bodies. The PKP service-authorized OMP
@@ -189,6 +191,7 @@ app.use(['/api/v1/native-editorial/production', '/api/native-editorial/productio
 app.use('/api/native-editorial', nativeEditorialWorkflowRouter);
 app.use('/api', proofreadingRouter);
 app.use('/api', publishingConnectionRouter);
+app.use('/api/v1/publication', pressValidationConnectionRouter);
 app.use('/api/publication', publicationPdfRouter);
 app.use('/api/publication', newsletterPublishingRouter);
 app.use('/api/v1/publications', webPublicationV1Router);

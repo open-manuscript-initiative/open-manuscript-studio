@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import type { OmiPublicationBuild } from '../src/model/publicationBuild';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 import { openPublicationWorkspace } from './support/publicationWorkspace';
 
 const endpoint = 'http://127.0.0.1:43871';
@@ -28,7 +28,7 @@ async function openLocalExportPanel(page: Page) {
   const downloads: string[] = [];
   page.on('download', item => downloads.push(item.suggestedFilename()));
   const renders: Array<{ html: string; fileName: string }> = [];
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() === 'POST') remotePosts.push(route.request().url());
     return route.abort();
   });

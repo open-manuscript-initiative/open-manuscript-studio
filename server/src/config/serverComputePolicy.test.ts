@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { readServerComputePolicy } from './serverComputePolicy.js';
+import { publicationComputeOpenApi } from '../contracts/publicationComputeOpenApi.js';
+import { readServerComputePolicy, serverComputePolicySchema } from './serverComputePolicy.js';
 
 const enabledOperations = {
   renderPdf: true,
@@ -12,6 +14,29 @@ const enabledOperations = {
   importPdf: true,
   validateJats: true,
 };
+
+test('published v1 compute snapshot matches the live DTOs and separates public and authenticated operations', () => {
+  const path = new URL('../../../docs/api/publication-compute-v1.openapi.json', import.meta.url);
+  const file = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(file, publicationComputeOpenApi());
+  assert.deepEqual(Object.keys(file.paths), ['/api/v1/publication/compute-policy', '/api/v1/publication/validate/press-connection']);
+  assert.deepEqual(file.paths['/api/v1/publication/compute-policy'].get.security, []);
+  assert.deepEqual(file.paths['/api/v1/publication/validate/press-connection'].post.security, [{ session: [] }, { bearer: [] }]);
+  const operations = file.components.schemas.ServerComputePolicy.properties?.operations;
+  assert.ok(operations && typeof operations === 'object');
+  assert.equal(operations.additionalProperties, false);
+  assert.equal(file.components.schemas.PressValidationConnectionReport.additionalProperties, false);
+});
+
+test('the public policy rejects operator details and contradictory permissions', () => {
+  const policy = readServerComputePolicy({});
+  for (const invalid of [
+    { ...policy, socket: '/private/socket' },
+    { ...policy, mode: 'coordination-only' },
+    { ...policy, operations: { ...enabledOperations, renderPdf: false } },
+    { ...policy, operations: { ...enabledOperations, unknown: true } },
+  ]) assert.equal(serverComputePolicySchema.safeParse(invalid).success, false);
+});
 
 test('default server policy preserves shared processing without exposing environment values', () => {
   const policy = readServerComputePolicy({ DATABASE_URL: 'private-database', PDF_WORKER_SOCKET: '/private/socket' });

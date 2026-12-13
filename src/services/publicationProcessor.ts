@@ -308,7 +308,10 @@ export async function capturePublicationProcessor(signal?: AbortSignal, required
         headers.set('X-OMI-Native-Client', '1');
         if (nativeToken) headers.set('Authorization', 'Bearer ' + nativeToken);
       }
-      const response = await fetch(api + '/api/publication' + path, { method: 'POST', credentials: 'include',
+      // Only the validator connection has a v1 POST. Never replay a specimen
+      // check against the legacy alias, even if the v1 route is unavailable.
+      const base = path.split('?')[0] === '/validate/press-connection' ? '/api/v1/publication' : '/api/publication';
+      const response = await fetch(api + base + path, { method: 'POST', credentials: 'include',
         cache: 'no-store', redirect: 'error', headers, body, signal: jobSignal });
       try {
         jobSignal?.throwIfAborted();

@@ -3,16 +3,12 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { COHORTS, PROFILE, SEED, digest, fixture, startProcessMeasurement, verifyContent } from './contract.mjs';
+import { COHORTS, LEGACY_POLICY_PATH, POLICY_PATH, PROFILE, SEED, digest, fixture, isServerProcessingPath,
+  startProcessMeasurement, verifyContent } from './contract.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const PROCESSING_PATHS = new Set([
-  '/api/publication/render/pdf', '/api/publication/render/press', '/api/publication/render/press-proof',
-  '/api/publication/inspect/pdf-pages', '/api/publication/slice/pdf', '/api/import/pdf',
-  '/api/publication/validate/jats',
-]);
 
 /** The controller additionally proves cluster ownership by creating it. A
  * loopback URL alone would not authorize touching an existing database. */
@@ -54,12 +50,12 @@ function safeRequestLabel(request, upgrade) {
   let path;
   try { path = new URL(request.url, 'http://127.0.0.1').pathname.toLowerCase().replace(/\/+$/, ''); }
   catch { return { label: 'OTHER', processing: false }; }
-  if (!upgrade && PROCESSING_PATHS.has(path)) return { label: 'PROCESSING', processing: true };
+  if (!upgrade && request.method === 'POST' && isServerProcessingPath(path)) return { label: 'PROCESSING', processing: true };
   if (upgrade) return { label: path === '/collaboration/ws' ? 'UPGRADE /collaboration/ws' : 'OTHER', processing: false };
   if (request.method === 'POST' && /^\/api\/collaboration\/documents\/[^/]+\/connection-ticket$/.test(path)) {
     return { label: 'POST /api/collaboration/documents/:documentId/connection-ticket', processing: false };
   }
-  if (request.method === 'GET' && ['/api/collaboration/status', '/api/publication/compute-policy'].includes(path)) {
+  if (request.method === 'GET' && ['/api/collaboration/status', POLICY_PATH, LEGACY_POLICY_PATH].includes(path)) {
     return { label: 'GET ' + path, processing: false };
   }
   return { label: 'OTHER', processing: false };

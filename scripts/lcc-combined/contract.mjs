@@ -1,4 +1,4 @@
-import { COHORTS, PROFILE as COORDINATION_PROFILE, fixture,
+import { COHORTS, LEGACY_POLICY_PATH, POLICY_PATH, PROFILE as COORDINATION_PROFILE, fixture,
   validateClientResult, validateServerResult as validateCoordinationServerResult } from '../lcc-load/contract.mjs';
 import { FIXTURE as PDF_FIXTURE, validateDriverResult, validateObservation } from '../lcc-processing/contract.mjs';
 
@@ -36,7 +36,6 @@ const COMMIT = /^[a-f0-9]{40}$/;
 const DATABASE_COUNTERS = ['xactCommit', 'xactRollback', 'blocksRead', 'blocksHit',
   'tuplesReturned', 'tuplesFetched', 'tuplesInserted', 'tuplesUpdated', 'tuplesDeleted', 'tempFiles', 'tempBytes', 'deadlocks'];
 const TICKET_PATH = 'POST /api/collaboration/documents/:documentId/connection-ticket';
-const POLICY_PATH = 'GET /api/publication/compute-policy';
 const WEBSOCKET_PATH = 'UPGRADE /collaboration/ws';
 
 function requireValue(ok, description) {
@@ -188,7 +187,11 @@ function completeNetwork(value, clientCount, mode, processing) {
   const { network } = value;
   const { api, websocket } = network;
   const rendering = mode === 'shared';
-  const expectedApi = { [TICKET_PATH]: clientCount, ...(rendering ? { [POLICY_PATH]: 1, PROCESSING: 1 } : {}) };
+  // Current drivers use v1. Historical /1 receipts retain the original GET
+  // label; either way a shared trial must have exactly one discovery request.
+  const policyLabel = Object.hasOwn(api.requestPathCounts, 'GET ' + POLICY_PATH)
+    ? 'GET ' + POLICY_PATH : 'GET ' + LEGACY_POLICY_PATH;
+  const expectedApi = { [TICKET_PATH]: clientCount, ...(rendering ? { [policyLabel]: 1, PROCESSING: 1 } : {}) };
   const expectedWebsocket = { [WEBSOCKET_PATH]: clientCount };
   for (const [counter, expected] of [[api, expectedApi], [websocket, expectedWebsocket]]) {
     for (const [key, countValue] of Object.entries(counter.requestPathCounts)) {

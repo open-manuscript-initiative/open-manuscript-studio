@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 test('LCC-06: local raster previews serialize decoding, cancel queued work and preserve the original', async ({page}) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
   let remotePosts = 0;
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() === 'POST') remotePosts++;
     return route.abort();
   });

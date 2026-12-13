@@ -16,6 +16,9 @@ import {
 } from '../services/vivliostylePdfRenderer.js';
 
 export const publicationPdfRouter = Router();
+// Expose only this operation under v1, with the same handler for older clients.
+export const pressValidationConnectionRouter = Router();
+publicationPdfRouter.use(pressValidationConnectionRouter);
 
 const requestSchema = z.object({
   html: z
@@ -186,7 +189,7 @@ publicationPdfRouter.post('/inspect/pdf-pages', requireSession,
 // Content-free connection discovery and an operator-installed specimen use the
 // same explicitly enabled press worker and per-owner quota as press production.
 // The API never executes the validator or accepts a tool/profile/sample path.
-publicationPdfRouter.post('/validate/press-connection', requireSession, requireServerCompute('pressPdf'), async (request, response) => {
+pressValidationConnectionRouter.post('/validate/press-connection', requireSession, requireServerCompute('pressPdf'), async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   let command;
   try {

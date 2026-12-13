@@ -89,7 +89,7 @@ mock.module(
   },
 );
 
-const { publicationPdfRouter } = await import(
+const { pressValidationConnectionRouter, publicationPdfRouter } = await import(
   '../server/dist/routes/publicationPdfRoutes.js'
 );
 
@@ -100,7 +100,8 @@ app.use('/publication/render/press-proof', (request, response, next) => {
   if (request.headers['x-test-preparsed'] !== '1') { next(); return; }
   express.raw({ type: 'application/octet-stream', limit: '1mb' })(request, response, next);
 });
-app.use('/publication', publicationPdfRouter);
+app.use('/api/v1/publication', pressValidationConnectionRouter);
+app.use(['/publication', '/api/publication'], publicationPdfRouter);
 const server = await new Promise((resolve) => {
   const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
 });
@@ -264,10 +265,10 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
   }
 });
 
-  await t.test('press connection accepts only content-free commands and validates exact worker evidence', async () => {
+  async function checkPressConnection(prefix) {
     const report = { protocol: 'omi-press-validation-connection/1', action: 'inspect', checkedAt: new Date().toISOString(),
       policy: 'required', status: 'not-configured', profiles: [] };
-    const post = (body, user = 'editor', query = '') => originalFetch(`http://127.0.0.1:${server.address().port}/publication/validate/press-connection${query}`, {
+    const post = (body, user = 'editor', query = '') => originalFetch(`http://127.0.0.1:${server.address().port}${prefix}/validate/press-connection${query}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...(user ? { 'x-test-user': user } : {}) }, body: JSON.stringify(body),
     });
     pressConnectionReport = report;
@@ -306,7 +307,11 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
       assert.equal(busy.headers.get('retry-after'), '3');
       assert.equal((await busy.json()).error.code, 'PRESS_VALIDATION_CONNECTION_BUSY');
     } finally { pressConnectionFailure = null; pressConnectionReport = null; }
-  });
+  }
+  for (const prefix of ['/api/v1/publication', '/api/publication']) {
+    await t.test(`${prefix} press connection accepts only content-free commands and validates exact worker evidence`,
+      () => checkPressConnection(prefix));
+  }
 
   await t.test('proof route is opt-in, authenticated, validates PDF binding and dispatches only to isolated worker', async () => {
     const previous = process.env.PRINT_PROOF_ENABLED;

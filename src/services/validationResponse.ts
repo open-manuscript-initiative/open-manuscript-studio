@@ -1,6 +1,15 @@
 /** Bound validation reports even when the response is chunked or compressed. */
 export async function readValidationResponse(response: Response, maxBytes: number, signal: AbortSignal): Promise<unknown> {
-  if (!response.ok || !response.body ||
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Invalid or unavailable publication validation response (HTTP ' + response.status + ').');
+  }
+  return readBoundedJsonBody(response, maxBytes, signal);
+}
+
+/** Callers must check the HTTP status before interpreting the body. */
+export async function readBoundedJsonBody(response: Response, maxBytes: number, signal: AbortSignal): Promise<unknown> {
+  if (!response.body ||
       response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
       Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel().catch(() => {});

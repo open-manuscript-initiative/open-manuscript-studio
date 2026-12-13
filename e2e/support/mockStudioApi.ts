@@ -62,6 +62,9 @@ interface MockCollaborationOptions {
   packageBase64?: string;
 }
 
+// Watch both API surfaces so local-only assertions catch unexpected v1 requests.
+export const publicationApiRoute = (url: URL) => /^\/api\/(?:v1\/)?publication\//i.test(url.pathname);
+
 export async function installMockStudioApi(
   page: Page,
   options: {
@@ -96,7 +99,7 @@ export async function installMockStudioApi(
     const url = new URL(request.url());
     const requestKey = `${request.method()} ${url.pathname}`;
 
-    if (request.method() === 'GET' && url.pathname === '/api/publication/compute-policy') {
+    if (request.method() === 'GET' && ['/api/v1/publication/compute-policy', '/api/publication/compute-policy'].includes(url.pathname)) {
       await fulfillJson(route, 200, {
         protocol: 'omi-server-compute-policy/1', mode: 'shared',
         operations: { renderPdf: true, pressPdf: true, pressProof: true, inspectPdf: true, slicePdf: true, importPdf: true, validateJats: true },

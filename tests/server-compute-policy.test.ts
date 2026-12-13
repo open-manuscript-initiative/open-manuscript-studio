@@ -60,6 +60,7 @@ test('policy snapshots distinguish permissions from tool health and reject incon
 test('only exact supported shared publication routes map to a permission', () => {
   assert.equal(serverOperationForPublicationPath('/slice/pdf?firstPage=2&lastPage=3'), 'slicePdf');
   assert.equal(serverOperationForPublicationPath('/render/press-proof'), 'pressProof');
+  assert.equal(serverOperationForPublicationPath('/validate/press-connection'), 'pressPdf');
   for (const path of ['/render/new', '/slice/pdf-batch', '/validate/epub', '/import/pdf', 'constructor',
     '/render/pdf/extra', '//render/pdf', '/render/pdf#fragment', '/render/%70df']) {
     assert.equal(serverOperationForPublicationPath(path), undefined);
@@ -81,7 +82,7 @@ test('every disabled publication operation and remote PDF import stop before doc
     undefined, { destination: 'server' }), { name: 'ServerComputePolicyError', reason: 'disabled', operation: 'importPdf' });
   assert.equal(calls.length, 7);
   for (const call of calls) {
-    assert.equal(call.url, '/api/publication/compute-policy');
+    assert.equal(call.url, '/api/v1/publication/compute-policy');
     assert.equal(call.init.method, 'GET');
     assert.equal(call.init.body, undefined);
     assert.equal(new Headers(call.init.headers).has('X-OMI-File-Name'), false);
@@ -116,9 +117,60 @@ test('mixed policy permits each operation independently and every upload recheck
   assert.equal(await (await session.post('/inspect/pdf-pages', 'application/pdf', 'application/json', 'pdf')).text(), 'allowed');
   current = denied();
   await assert.rejects(session.post('/validate/jats', 'application/json', 'application/json', '{}'), { reason: 'disabled' });
-  assert.deepEqual(calls, ['GET /api/publication/compute-policy', 'GET /api/publication/compute-policy',
-    'POST /api/publication/validate/jats', 'GET /api/publication/compute-policy', 'POST /api/publication/inspect/pdf-pages',
-    'GET /api/publication/compute-policy']);
+  assert.deepEqual(calls, ['GET /api/v1/publication/compute-policy', 'GET /api/v1/publication/compute-policy',
+    'POST /api/publication/validate/jats', 'GET /api/v1/publication/compute-policy', 'POST /api/publication/inspect/pdf-pages',
+    'GET /api/v1/publication/compute-policy']);
+});
+
+const missingRoute = () => Response.json({ error: { code: 'NOT_FOUND', message: 'The requested API endpoint was not found.' } }, { status: 404 });
+
+test('only a missing Studio v1 route permits one bounded legacy GET; recheck every upload', async t => {
+  const storage = environment(t, true);
+  storage.setItem('omi_native_session_token', 'one-session');
+  const calls: string[] = [];
+  const signals: AbortSignal[] = [];
+  let legacy = () => Response.json(policy());
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(init.method + ' ' + url);
+    if (init.method === 'POST') return new Response('allowed');
+    assert.equal(init.body, undefined);
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer one-session');
+    signals.push(init.signal!);
+    return url.includes('/api/v1/') ? missingRoute() : legacy();
+  });
+  const session = await capturePublicationProcessor();
+  const send = () => session.post('/render/pdf', 'application/json', 'application/pdf', 'private');
+  assert.equal(await (await send()).text(), 'allowed');
+  legacy = () => Response.json(denied());
+  await assert.rejects(send(), { reason: 'disabled' });
+  legacy = missingRoute;
+  await assert.rejects(send(), { reason: 'unavailable' });
+  const pair = ['GET https://first.example/api/v1/publication/compute-policy',
+    'GET https://first.example/api/publication/compute-policy'];
+  assert.deepEqual(calls, [...pair, 'POST https://first.example/api/publication/render/pdf', ...pair, ...pair]);
+  assert.ok(signals[0]);
+  assert.equal(signals[0], signals[1]);
+  assert.notEqual(signals[0], signals[2]);
+});
+
+test('a session change or abort after a v1 miss prevents even the legacy GET', async t => {
+  const storage = environment(t, true);
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    if (storage.getItem('omi_native_session_token') === 'original') {
+      storage.setItem('omi_native_session_token', 'replacement');
+    } else {
+      controller.abort();
+    }
+    return missingRoute();
+  });
+  storage.setItem('omi_native_session_token', 'original');
+  await assert.rejects(inspectServerComputePolicy(), { reason: 'unavailable' });
+  assert.equal(fetch.mock.callCount(), 1);
+  await assert.rejects(inspectServerComputePolicy(controller.signal), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 test('old, malformed, oversized, redirected or failed discovery never permits upload', async t => {
@@ -129,6 +181,8 @@ test('old, malformed, oversized, redirected or failed discovery never permits up
   const oversized = () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(4097)); },
     cancel() { cancelled++; } }), { headers: { 'Content-Type': 'application/json' } });
   const failures = [() => new Response('old server', { status: 404 }), () => Response.json({}),
+    () => Response.json({ error: { code: 'DENIED' } }, { status: 404 }),
+    ...[401, 403, 429, 503].map(status => () => Response.json({ error: { code: 'NOT_FOUND' } }, { status })),
     () => new Response('not json', { headers: { 'Content-Type': 'application/json' } }),
     () => new Response(JSON.stringify(policy()), { headers: { 'Content-Type': 'text/html' } }),
     () => Response.json(policy(), { headers: { 'Content-Length': '4097' } }), oversized,
@@ -198,7 +252,7 @@ test('native discovery binds credentials to the selected API and rejects a switc
   const session = await capturePublicationProcessor();
   await assert.rejects(session.post('/render/pdf', 'application/json', 'application/pdf', 'private'), { reason: 'unavailable' });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, 'https://first.example/api/publication/compute-policy');
+  assert.equal(calls[0].url, 'https://first.example/api/v1/publication/compute-policy');
   assert.equal(calls[0].headers.get('Authorization'), 'Bearer first-server-token');
   assert.equal(calls[0].headers.get('X-OMI-Native-Client'), '1');
   assert.equal(storage.getItem('omi_native_session_token'), null);
@@ -267,7 +321,7 @@ test('same-tab account replacement, session renewal and logout during discovery 
   useAuthStore.setState({ session: original });
   next = replacement;
   await assert.rejects(importPdfForStudio(new File(['%PDF-1.7\nprivate'], 'private.pdf'), undefined, { destination: 'server' }), { reason: 'unavailable' });
-  assert.deepEqual(calls, Array(4).fill('GET /api/publication/compute-policy'));
+  assert.deepEqual(calls, Array(4).fill('GET /api/v1/publication/compute-policy'));
 });
 
 test('activity touches preserve shared processing leases and remote import through polling', async t => {
@@ -281,7 +335,7 @@ test('activity touches preserve shared processing leases and remote import throu
     useAuthStore.getState().touchSession();
     assert.notEqual(useAuthStore.getState().session, before);
     assert.equal(useAuthStore.getState().session?.createdAt, original.createdAt);
-    if (url === '/api/publication/compute-policy') return Response.json(policy());
+    if (url === '/api/v1/publication/compute-policy') return Response.json(policy());
     if (url === '/api/publication/render/pdf') return new Response('allowed');
     if (url.endsWith('/result')) return Response.json({ result: {
       source: { fileName: 'private.pdf', pageCount: 1, kind: 'text' }, title: 'Imported document',
@@ -304,7 +358,7 @@ test('activity touches preserve shared processing leases and remote import throu
   });
   const result = await importPdfForStudio(new File(['%PDF-1.7\nprivate'], 'private.pdf'), undefined, { destination: 'server' });
   assert.equal(result.title, 'Imported document');
-  assert.deepEqual(calls, ['GET /api/publication/compute-policy', 'POST /api/publication/render/pdf',
-    'GET /api/publication/compute-policy', 'POST /api/publication/render/pdf', 'GET /api/publication/compute-policy',
+  assert.deepEqual(calls, ['GET /api/v1/publication/compute-policy', 'POST /api/publication/render/pdf',
+    'GET /api/v1/publication/compute-policy', 'POST /api/publication/render/pdf', 'GET /api/v1/publication/compute-policy',
     'POST /api/import/pdf', 'GET /api/import/pdf/import-job', 'GET /api/import/pdf/import-job/result']);
 });

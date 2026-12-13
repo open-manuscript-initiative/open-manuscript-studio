@@ -68,7 +68,7 @@ const { createServerComputePolicyRouter } = await import('../server/dist/routes/
 const { requireServerCompute } = await import('../server/dist/middleware/serverComputePolicy.js');
 const { requireSession } = await import('../server/dist/middleware/requireSession.js');
 const { cookieOriginGuard } = await import('../server/dist/middleware/cookieOriginGuard.js');
-const { publicationPdfRouter } = await import('../server/dist/routes/publicationPdfRoutes.js');
+const { publicationPdfRouter, pressValidationConnectionRouter } = await import('../server/dist/routes/publicationPdfRoutes.js');
 const { pdfImportRouter } = await import('../server/dist/routes/pdfImportRoutes.js');
 const { publicationValidationRouter } = await import('../server/dist/routes/publicationValidationRoutes.js');
 
@@ -76,6 +76,7 @@ const { publicationValidationRouter } = await import('../server/dist/routes/publ
 const operations = [
   ['renderPdf', '/api/publication/render/pdf', 'application/json', '{"html":"<html/>"}'],
   ['pressPdf', '/api/publication/render/press', 'application/json', '{"html":"<html/>","settings":{}}'],
+  ['pressPdf', '/api/v1/publication/validate/press-connection', 'application/json', '{"action":"inspect"}'],
   ['pressPdf', '/api/publication/validate/press-connection', 'application/json', '{"action":"inspect"}'],
   ['pressProof', '/api/publication/render/press-proof', 'application/octet-stream', 'proof-bytes-0000'],
   ['inspectPdf', '/api/publication/inspect/pdf-pages', 'application/pdf', '%PDF-1.7\n%%EOF\n'],
@@ -119,16 +120,44 @@ test('public policy is content-free, uncached and consistent with immutable star
   const app = express();
   app.use(createServerComputePolicyRouter());
   const send = await listen(t, app);
-  const response = await send('/api/publication/compute-policy', undefined, 'application/json', {});
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await response.json(), {
-    protocol: 'omi-server-compute-policy/1',
-    mode: 'coordination-only',
-    operations: Object.fromEntries(operations.map(([operation]) => [operation, false])),
-  });
+  for (const path of ['/api/v1/publication/compute-policy', '/api/publication/compute-policy']) {
+    const response = await send(path, undefined, 'application/json', {});
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      protocol: 'omi-server-compute-policy/1',
+      mode: 'coordination-only',
+      operations: Object.fromEntries(operations.map(([operation]) => [operation, false])),
+    });
+  }
   assert.ok(Object.isFrozen(serverComputePolicy));
   assert.ok(Object.isFrozen(serverComputePolicy.operations));
+});
+
+test('only the two compatibility routes advertise a successor and emit a fixed label', async (t) => {
+  const seen = [];
+  const app = express();
+  app.use(createServerComputePolicyRouter(serverComputePolicy, (...args) => seen.push(args)));
+  const send = await listen(t, app);
+  const ids = new Set();
+  for (const [suffix, body] of [['compute-policy', undefined], ['validate/press-connection', '{"action":"inspect"}']]) {
+    const successor = '/api/v1/publication/' + suffix;
+    for (const prefix of ['/api/v1', '/API']) {
+      const response = await send(prefix + '/publication/' + suffix + '/?ignored=private', body);
+      assert.equal(response.status, body ? 503 : 200);
+      assert.equal(response.headers.get('deprecation'), prefix === '/API' ? '@1797120000' : null);
+      assert.equal(response.headers.get('link'), prefix === '/API' ? `<${successor}>; rel="successor-version"` : null);
+      const id = response.headers.get('x-request-id');
+      assert.match(id, /^[0-9a-f-]{36}$/);
+      ids.add(id);
+      await response.arrayBuffer();
+    }
+  }
+  assert.equal(ids.size, 4);
+  const other = await send('/api/publication/render/pdf', '{}');
+  await assertDisabled(other, 'renderPdf');
+  assert.equal(other.headers.get('deprecation'), null);
+  assert.deepEqual(seen, [['/api/v1/publication/compute-policy'], ['/api/v1/publication/validate/press-connection']]);
 });
 
 test('disabled HTTP requests reject before any JSON/raw parser or executor, for every compute endpoint', async (t) => {
@@ -142,6 +171,7 @@ test('disabled HTTP requests reject before any JSON/raw parser or executor, for 
     parserEntries += 1;
     express.json({ limit: '1kb' })(request, response, next);
   });
+  app.use('/api/v1/publication', pressValidationConnectionRouter);
   app.use('/api/publication', publicationPdfRouter, publicationValidationRouter);
   app.use('/api/import', pdfImportRouter);
   const send = await listen(t, app);
@@ -179,6 +209,7 @@ test('independently mounted production routers also guard processing before raw 
   const app = express();
   // Do not install the global policy router: this exercises the guards on the
   // actual publication, import and validation route definitions themselves.
+  app.use('/api/v1/publication', pressValidationConnectionRouter);
   app.use('/api/publication', publicationPdfRouter, publicationValidationRouter);
   app.use('/api/import', pdfImportRouter);
   const send = await listen(t, app);
