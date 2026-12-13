@@ -5,6 +5,7 @@ export type IntegrationProviderKind =
   | 'storage'
   | 'publishing'
   | 'identity'
+  | 'prepress'
   | 'scholarly-service';
 
 export type IntegrationAuthenticationMode =

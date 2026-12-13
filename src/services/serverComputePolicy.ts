@@ -69,6 +69,7 @@ export function serverOperationForPublicationPath(path: string): ServerComputeOp
   switch (path.split('?')[0]) {
     case '/render/pdf': return 'renderPdf';
     case '/render/press': return 'pressPdf';
+    case '/validate/press-connection': return 'pressPdf';
     case '/render/press-proof': return 'pressProof';
     case '/inspect/pdf-pages': return 'inspectPdf';
     case '/slice/pdf': return 'slicePdf';

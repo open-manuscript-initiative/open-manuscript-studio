@@ -25,6 +25,9 @@ import { ReferenceManagerSettings } from './ReferenceManagerSettings';
 import { WebPublishingSettings } from './WebPublishingSettings';
 import { TranskribusConnectionSettings } from '../modules/transkribus/TranskribusConnectionSettings';
 import { getTranskribusCopy } from '../modules/transkribus/copy';
+import { pressValidationCopy } from '../i18n/pressValidation';
+import { PressValidationSettings } from './PressValidationSettings';
+import type { PressValidationConnectionStatus } from '../services/pressValidationConnection';
 import './IntegrationsPanel.css';
 
 export function IntegrationsPanel() {
@@ -58,6 +61,7 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
   const [publishingBaseUrl, setPublishingBaseUrl] = useState('');
   const [credentials, setCredentials] = useState<PublishingConnectionCredentials | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [pressStatus, setPressStatus] = useState<PressValidationConnectionStatus>();
 
   const isPublishing = entry.id === 'ojs' || entry.id === 'omp';
   const isCloudStorage = entry.id === 'cloud-storage';
@@ -65,6 +69,8 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
   const isReferenceManager = entry.id === 'zotero' || entry.id === 'mendeley';
   const isWebPublishing = entry.id === 'wordpress' || entry.id === 'web-publishing';
   const isTranskribus = entry.id === 'transkribus';
+  const isPressValidation = entry.id === 'press-validation';
+  const pressCopy = pressValidationCopy(locale);
   const transkribusCopy = getTranskribusCopy(locale);
 
   useEffect(() => {
@@ -106,14 +112,14 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
   }, [entry.id, expanded, isPublishing]);
 
   const connectedCount = connections.filter((connection) => connection.status === 'connected').length;
-  const statusLabel = isPublishing && connections.length > 0
+  const statusLabel = isPressValidation ? pressStatus ? pressCopy.statuses[pressStatus] : pressCopy.notChecked : isPublishing && connections.length > 0
     ? copy.connectedCount(connections.length, connectedCount)
     : entry.id === 'orcid' && orcid
       ? orcid.linked ? copy.status.connected : orcid.enabled ? copy.status.available : copy.status.notConfigured
       : remoteStatus
         ? remoteStatus.configured ? remoteStatus.healthy === false ? copy.status.error : copy.status.connected : copy.status.notConfigured
         : copy.status[entry.status];
-  const statusClass = isPublishing && connectedCount > 0
+  const statusClass = isPressValidation ? pressStatus === 'sample-passed' ? 'connected' : 'available' : isPublishing && connectedCount > 0
     ? 'connected'
     : entry.id === 'orcid' && orcid?.linked
       ? 'connected'
@@ -123,6 +129,7 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
           ? 'available'
           : entry.status;
   const configurableNow =
+    isPressValidation ||
     isTranskribus ||
     entry.id === 'deepl' ||
     entry.id === 'orcid' ||
@@ -251,24 +258,28 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
   }
 
   return (
-    <article className="omi-integration-card">
+    <article className="omi-integration-card" data-integration={entry.id}>
       <div className="omi-integration-card__header">
         <span className="omi-integration-card__icon" aria-hidden="true">{iconFor(entry.kind)}</span>
-        <div><span className="omi-integration-card__category">{isTranskribus ? transkribusCopy.category : entry.categoryLabel}</span><h4>{entry.displayName}</h4></div>
+        <div><span className="omi-integration-card__category">{isPressValidation ? pressCopy.category : isTranskribus ? transkribusCopy.category : entry.categoryLabel}</span><h4>{isPressValidation ? pressCopy.title : entry.displayName}</h4></div>
         <span className={`omi-integration-status omi-integration-status--${statusClass}`}>{statusLabel}</span>
       </div>
-      <p>{isTranskribus ? transkribusCopy.description : entry.description}</p>
-      <Meta label={copy.authentication}>
+      <p>{isPressValidation ? pressCopy.description : isTranskribus ? transkribusCopy.description : entry.description}</p>
+      {!isPressValidation && <Meta label={copy.authentication}>
         {isCloudStorage
           ? <code>{copy.cloudCredentials}</code>
           : entry.authenticationModes.map((mode) => <code key={mode} title={copy.authenticationHelp[mode]}>{copy.authenticationMode[mode]}{mode === entry.preferredAuthenticationMode ? ` · ${copy.preferred}` : ''}</code>)}
-      </Meta>
-      <Meta label={copy.permissions}>{entry.permissions.map((permission) => <code key={permission}>{permission}</code>)}</Meta>
+      </Meta>}
+      {!isPressValidation && <Meta label={copy.permissions}>{entry.permissions.map((permission) => <code key={permission}>{permission}</code>)}</Meta>}
       {entry.supportsMultipleConnections ? <p className="omi-integration-secret-note">{copy.multipleConnections}</p> : null}
       {entry.requiresServerSecret ? <p className="omi-integration-secret-note">{copy.serverSecret}</p> : null}
       <div className="omi-integration-card__actions">
-        {entry.configurable ? <button type="button" className="studio-menu-primary-action" disabled={!configurableNow} onClick={() => configurableNow && setExpanded((value) => !value)}>{configurableNow ? copy.configure : copy.comingSoon}</button> : null}
+        {entry.configurable ? <button type="button" className="studio-menu-primary-action" disabled={!configurableNow} onClick={() => {
+          if (configurableNow) { setPressStatus(undefined); setExpanded(value => !value); }
+        }}>{configurableNow ? copy.configure : copy.comingSoon}</button> : null}
       </div>
+
+      {isPressValidation && expanded ? <PressValidationSettings locale={locale} onState={setPressStatus} /> : null}
 
       {isPublishing && expanded ? (
         <div className="omi-integration-config">
@@ -402,6 +413,7 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
 
 function iconFor(kind: IntegrationCatalogEntry['kind']) {
   switch (kind) {
+    case 'prepress': return <ShieldCheck size={20} />;
     case 'translation': return <Languages size={20} />;
     case 'ai': return <Sparkles size={20} />;
     case 'agent': return <Bot size={20} />;

@@ -1,12 +1,13 @@
 import { pressRequestSchema, renderPressPdf, decodePressProofRequest } from '../services/pressPdf.js';
 import { Router, raw } from 'express';
 import type { IncomingMessage } from 'node:http';
-import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PdfWorkerHttpError, isPressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, PRESS_PROOF_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
+import { configuredPdfWorkerSocket, dispatchPdfWorkerTask, PdfWorkerHttpError, isPressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, PRESS_PROOF_TIMEOUT_MS, PRESS_VALIDATION_CONNECTION_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { encodeIssuePdfSlice, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
 import { z } from 'zod';
 
 import { requireSession, type AuthenticatedRequest } from '../middleware/requireSession.js';
 import { requireServerCompute } from '../middleware/serverComputePolicy.js';
+import { parsePressValidationConnectionRequest, validatePressValidationConnectionReport } from '../services/pressValidationConnection.js';
 import {
   MAX_VIVLIOSTYLE_HTML_BYTES,
   validateVivliostyleHtmlInput,
@@ -181,6 +182,35 @@ publicationPdfRouter.post('/inspect/pdf-pages', requireSession,
       response.status(503).json({ error: { code: 'PDF_PAGE_INSPECTION_FAILED', message: 'The isolated worker could not inspect the PDF pages.' } });
     }
   });
+
+// Content-free connection discovery and an operator-installed specimen use the
+// same explicitly enabled press worker and per-owner quota as press production.
+// The API never executes the validator or accepts a tool/profile/sample path.
+publicationPdfRouter.post('/validate/press-connection', requireSession, requireServerCompute('pressPdf'), async (request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
+  let command;
+  try {
+    if (Object.keys(request.query).length) throw new Error('Unexpected query.');
+    command = parsePressValidationConnectionRequest(Buffer.from(JSON.stringify(request.body ?? null)));
+  } catch {
+    response.status(400).json({ error: { code: 'INVALID_PRESS_VALIDATION_CONNECTION_REQUEST', message: 'Choose connection inspection or an installed test specimen.' } });
+    return;
+  }
+  const owner = (request as AuthenticatedRequest).authUserId;
+  if (!owner) { response.sendStatus(401); return; }
+  try {
+    const socket = configuredPdfWorkerSocket();
+    if (!socket) throw new Error('Missing isolated worker.');
+    const output = await dispatchPdfWorkerTask('press-validation', Buffer.from(JSON.stringify(command)), owner, socket, PRESS_VALIDATION_CONNECTION_TIMEOUT_MS);
+    const report = validatePressValidationConnectionReport(JSON.parse(output.toString('utf8')), command);
+    response.status(200).json(report);
+  } catch (error) {
+    const busy = error instanceof PdfWorkerHttpError && error.status === 503;
+    if (busy) response.setHeader('Retry-After', '3');
+    response.status(503).json({ error: { code: busy ? 'PRESS_VALIDATION_CONNECTION_BUSY' : 'PRESS_VALIDATION_CONNECTION_UNAVAILABLE',
+      message: 'The selected press worker could not verify the connection. Check its installed tools and settings.' } });
+  }
+});
 
 // PDF/X conversion remains inside the same network-denied worker and owner quota.
 publicationPdfRouter.post('/render/press', requireSession, requireServerCompute('pressPdf'), async (request, response) => {

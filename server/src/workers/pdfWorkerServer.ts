@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPdfWorkerEnvironment } from '../security/pdfWorkerEnvironment.js';
 import { executeEpubCheck } from '../services/epubCheckExecutor.js';
-import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS, PRESS_WORKER_CAPABILITY, PressStageError, isPressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, MAX_PRESS_PROOF_OUTPUT_BYTES, PRESS_PROOF_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
+import { MAX_EPUB_CHECK_BYTES, PRESS_WORKER_TIMEOUT_MS, PRESS_WORKER_CAPABILITY, PressStageError, isPressFailureCode, MAX_PRESS_PROOF_INPUT_BYTES, MAX_PRESS_PROOF_OUTPUT_BYTES, PRESS_PROOF_TIMEOUT_MS, MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES, MAX_PRESS_VALIDATION_CONNECTION_OUTPUT_BYTES, PRESS_VALIDATION_CONNECTION_TIMEOUT_MS } from '../security/pdfWorkerTransport.js';
 import { runPdfSubprocess } from '../security/pdfSubprocess.js';
 import { executeIssuePdfSlice, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES, MAX_ISSUE_PAGE_TEXT_BYTES } from '../services/issuePdfSlice.js';
 import { pdfRenderWorkerTimeoutMs, renderVivliostylePdfLocally } from '../services/vivliostylePdfRenderer.js';
@@ -15,10 +15,14 @@ const MAX_LAYOUT_BYTES = 128 * 1024 * 1024;
 const MAX_RENDER_PDF_BYTES = 96 * 1024 * 1024;
 const MAX_CONCURRENT = 2;
 const MAX_PER_OWNER = 1;
-export type PdfWorkerOperation = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check' | 'press' | 'press-proof';
+export type PdfWorkerOperation = 'import' | 'render' | 'slice' | 'page-text' | 'epub-check' | 'press' | 'press-proof' | 'press-validation';
 export type PdfJobExecutor = (kind: PdfWorkerOperation, bytes: Buffer) => Promise<Buffer>;
 
 export async function executePdfWorkerJob(kind: PdfWorkerOperation, bytes: Buffer): Promise<Buffer> {
+  if (kind === 'press-validation') {
+    const { executePressValidationConnection } = await import('../services/pressValidationConnection.js');
+    return executePressValidationConnection(bytes);
+  }
   if (kind === 'press-proof') {
     const { executePressProof } = await import('../services/pressPdf.js');
     return executePressProof(bytes);
@@ -92,7 +96,7 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
       ? 'import'
       : request.method === 'POST' && request.url === '/v1/render'
         ? 'render'
-        : request.method === 'POST' && request.url === '/v1/slice' ? 'slice' : request.method === 'POST' && request.url === '/v1/page-text' ? 'page-text' : request.method === 'POST' && request.url === '/v1/epub-check' ? 'epub-check' : request.method === 'POST' && request.url === '/v1/press' ? 'press' : request.method === 'POST' && request.url === '/v1/press-proof' ? 'press-proof' : null;
+        : request.method === 'POST' && request.url === '/v1/slice' ? 'slice' : request.method === 'POST' && request.url === '/v1/page-text' ? 'page-text' : request.method === 'POST' && request.url === '/v1/epub-check' ? 'epub-check' : request.method === 'POST' && request.url === '/v1/press' ? 'press' : request.method === 'POST' && request.url === '/v1/press-proof' ? 'press-proof' : request.method === 'POST' && request.url === '/v1/press-validation' ? 'press-validation' : null;
     if (!kind) { response.writeHead(404).end(); return; }
 
     if (kind === 'press' && request.headers['x-omi-press-capability'] !== undefined) {
@@ -113,7 +117,7 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
       response.writeHead(400).end('Invalid worker owner.'); return;
     }
     const lengthHeader = request.headers['content-length'];
-    const maxInput = kind === 'press-proof' ? MAX_PRESS_PROOF_INPUT_BYTES : kind === 'epub-check' ? MAX_EPUB_CHECK_BYTES : kind === 'import' ? MAX_IMPORT_BYTES : kind === 'slice' ? MAX_ISSUE_PDF_BYTES + 8 : kind === 'page-text' ? MAX_ISSUE_PDF_BYTES : MAX_RENDER_BYTES;
+    const maxInput = kind === 'press-validation' ? MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES : kind === 'press-proof' ? MAX_PRESS_PROOF_INPUT_BYTES : kind === 'epub-check' ? MAX_EPUB_CHECK_BYTES : kind === 'import' ? MAX_IMPORT_BYTES : kind === 'slice' ? MAX_ISSUE_PDF_BYTES + 8 : kind === 'page-text' ? MAX_ISSUE_PDF_BYTES : MAX_RENDER_BYTES;
     const length = typeof lengthHeader === 'string' ? Number(lengthHeader) : Number.NaN;
     if (!Number.isSafeInteger(length) || length < 1 || length > maxInput || request.headers['transfer-encoding']) {
       response.writeHead(413).end('Invalid worker input length.'); return;
@@ -140,8 +144,14 @@ export function createPdfWorkerServer(execute: PdfJobExecutor = executePdfWorker
       if (kind === 'render') response.setTimeout(pdfRenderWorkerTimeoutMs());
       if (kind === 'press') response.setTimeout(PRESS_WORKER_TIMEOUT_MS + 10_000);
       if (kind === 'press-proof') response.setTimeout(PRESS_PROOF_TIMEOUT_MS + 5_000);
-      const output = await execute(kind, Buffer.concat(parts, total));
-      const maxOutput = kind === 'press-proof' ? MAX_PRESS_PROOF_OUTPUT_BYTES : kind === 'epub-check' ? 4096 : kind === 'import' ? MAX_LAYOUT_BYTES : kind === 'page-text' ? MAX_ISSUE_PAGE_TEXT_BYTES : MAX_RENDER_PDF_BYTES;
+      if (kind === 'press-validation') response.setTimeout(PRESS_VALIDATION_CONNECTION_TIMEOUT_MS + 5_000);
+      const input = Buffer.concat(parts, total);
+      if (kind === 'press-validation') {
+        const { parsePressValidationConnectionRequest } = await import('../services/pressValidationConnection.js');
+        parsePressValidationConnectionRequest(input);
+      }
+      const output = await execute(kind, input);
+      const maxOutput = kind === 'press-validation' ? MAX_PRESS_VALIDATION_CONNECTION_OUTPUT_BYTES : kind === 'press-proof' ? MAX_PRESS_PROOF_OUTPUT_BYTES : kind === 'epub-check' ? 4096 : kind === 'import' ? MAX_LAYOUT_BYTES : kind === 'page-text' ? MAX_ISSUE_PAGE_TEXT_BYTES : MAX_RENDER_PDF_BYTES;
       if (!Buffer.isBuffer(output) || !output.length || output.byteLength > maxOutput) {
         throw new Error('Invalid PDF worker output.');
       }

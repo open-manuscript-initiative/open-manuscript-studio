@@ -15,6 +15,15 @@ const auth = (...items: IntegrationAuthenticationMode[]) => items;
 
 export const integrationCatalog: IntegrationCatalogEntry[] = [
   {
+    id: 'press-validation', kind: 'prepress', displayName: 'Print validation',
+    description: 'Connect the print validator installed on your workstation or institution’s Studio server.',
+    categoryLabel: 'Prepress', permissions: permissions(),
+    authenticationModes: auth('none'), preferredAuthenticationMode: 'none',
+    requiresServerSecret: false, supportsPerUserAuthentication: false,
+    supportsMultipleConnections: false, configurable: true, status: 'available',
+    documentationUrl: 'https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/main/docs/print-production.md',
+  },
+  {
     id: 'transkribus', kind: 'scholarly-service', displayName: 'Transkribus',
     description: 'Handwritten and printed text recognition with reviewed import into the manuscript.',
     categoryLabel: 'Text recognition',
