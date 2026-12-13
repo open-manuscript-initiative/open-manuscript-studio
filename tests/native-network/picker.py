@@ -125,9 +125,25 @@ def android_picker():
     def provider(node):
         return node.get('package', '').endswith('.documentsui')
 
-    run('adb', 'push', str(fixture), '/sdcard/Download/' + fixture.name)
+    # sys.boot_completed can precede writable emulated storage. Verify the small
+    # fixture on the device before asking the media scanner to index it.
+    destination = '/sdcard/Download/' + fixture.name
+    expected = fixture.read_bytes()
+
+    def stage_fixture():
+        try:
+            run('adb', 'shell', 'mkdir', '-p', '/sdcard/Download')
+            run('adb', 'push', str(fixture), destination)
+            actual = subprocess.check_output(['adb', 'exec-out', 'cat', destination], timeout=20)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return False
+        if actual != expected:
+            raise RuntimeError('GraphML fixture in Android Downloads differs from the original')
+        return True
+
+    wait(stage_fixture, 'writable Android Downloads and verified GraphML fixture', seconds=60)
     run('adb', 'shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
-        '-d', 'file:///sdcard/Download/' + fixture.name)
+        '-d', 'file://' + destination)
     run('adb', 'shell', 'monkey', '-p', studio, '1')
     attempts, next_attempt = 0, 0
 
