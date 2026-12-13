@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 test('LCC-07: raster previews use a real dedicated worker without main-thread bitmap decoding', async ({page}) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
   let remotePosts = 0;
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() === 'POST') remotePosts++;
     return route.abort();
   });

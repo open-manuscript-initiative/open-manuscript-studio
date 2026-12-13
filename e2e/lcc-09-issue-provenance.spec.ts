@@ -5,7 +5,7 @@ import type { OmiManuscript } from '../src/types/omi';
 import type { IssuePdfRangePlan, ReviewedIssuePdfArtifact } from '../src/services/issuePdfRangePlanning';
 import type { PublicationLayoutContext } from '../src/services/styledPublicationArtifact';
 import { createOjsIssueHandoffFixture } from '../tests/fixtures/ojsIssueHandoff';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 const endpoint = 'http://127.0.0.1:43871';
 const pairingCode = 'a'.repeat(64);
@@ -56,7 +56,7 @@ async function setup(page: Page, batchSupported: boolean) {
   const remotePosts: string[] = [];
   const jobs: string[] = [];
   const renders: Array<{ html: string; fileName: string }> = [];
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() === 'POST') remotePosts.push(route.request().url());
     return route.abort();
   });

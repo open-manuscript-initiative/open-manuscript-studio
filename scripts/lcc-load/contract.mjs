@@ -149,9 +149,23 @@ const COMMIT = /^[a-f0-9]{40}$/;
 const DATABASE_COUNTERS = ['xactCommit', 'xactRollback', 'blocksRead', 'blocksHit',
   'tuplesReturned', 'tuplesFetched', 'tuplesInserted', 'tuplesUpdated', 'tuplesDeleted',
   'tempFiles', 'tempBytes', 'deadlocks'];
+export const POLICY_PATH = '/api/v1/publication/compute-policy';
+export const LEGACY_POLICY_PATH = '/api/publication/compute-policy';
+// Keep the coordination and collaborative observers aligned. Both validator
+// routes dispatch processor work, even though neither accepts a manuscript.
+const PROCESSING_PATHS = new Set([
+  '/api/publication/render/pdf', '/api/publication/render/press', '/api/publication/render/press-proof',
+  '/api/publication/inspect/pdf-pages', '/api/publication/slice/pdf', '/api/import/pdf',
+  '/api/publication/validate/jats', '/api/publication/validate/press-connection',
+  '/api/v1/publication/validate/press-connection',
+]);
+export function isServerProcessingPath(path) {
+  return PROCESSING_PATHS.has(path);
+}
+
 const NETWORK_PATHS = [
   'POST /api/collaboration/documents/:documentId/connection-ticket',
-  'GET /api/collaboration/status', 'GET /api/publication/compute-policy',
+  'GET /api/collaboration/status', 'GET ' + POLICY_PATH, 'GET ' + LEGACY_POLICY_PATH,
   'UPGRADE /collaboration/ws', 'PROCESSING', 'OTHER',
 ];
 const RECEIPT_SCOPE = Object.freeze({

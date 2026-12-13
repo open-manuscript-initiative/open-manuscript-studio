@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 const endpoint = 'http://127.0.0.1:43871';
 const code = 'a'.repeat(64);
@@ -17,7 +17,7 @@ for (const standard of ['pdfx-4', 'pdfx-1a'] as const) {
     let remotePosts = 0;
     let localRenders = 0;
     const proofs: string[] = [];
-    await page.route('**/api/publication/**', route => {
+    await page.route(publicationApiRoute, route => {
       if (route.request().method() === 'POST') remotePosts++;
       return route.abort();
     });

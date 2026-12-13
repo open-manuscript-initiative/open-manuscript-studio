@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 const endpoint = 'http://127.0.0.1:43871';
 const pairingCode = 'd'.repeat(64);
@@ -52,7 +52,7 @@ async function openConnection(page: Page, options: {
   }, privateTitle);
 
   const requests: Probe[] = [], remotePosts: string[] = [];
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() !== 'POST') return route.fallback();
     remotePosts.push(route.request().url());
     return route.abort();
@@ -264,11 +264,15 @@ test('prepared connection evidence survives activity updates and is revoked by i
 
 test('shared-server policy denial prevents a validation probe from being sent', async ({ page }) => {
   const { panel, requests, remotePosts } = await openConnection(page, { local: false });
-  await page.route('**/api/publication/compute-policy', route => route.fulfill({ json: {
-    protocol: 'omi-server-compute-policy/1', mode: 'coordination-only',
-    operations: { renderPdf: false, pressPdf: false, pressProof: false,
-      inspectPdf: false, slicePdf: false, importPdf: false, validateJats: false },
-  } }));
+  const policyCalls: string[] = [];
+  await page.route('**/api/v1/publication/compute-policy', route => {
+    policyCalls.push(route.request().method());
+    return route.fulfill({ json: {
+      protocol: 'omi-server-compute-policy/1', mode: 'coordination-only',
+      operations: { renderPdf: false, pressPdf: false, pressProof: false,
+        inspectPdf: false, slicePdf: false, importPdf: false, validateJats: false },
+    } });
+  });
   await page.evaluate(async () => {
     const { selectServerProcessor } = await import('/src/services/publicationProcessor.ts');
     selectServerProcessor();
@@ -276,6 +280,7 @@ test('shared-server policy denial prevents a validation probe from being sent', 
   await panel.getByRole('button', { name: 'Check connection', exact: true }).click();
   await expect(panel.getByRole('alert')).toBeVisible();
   await expectNoSpecimenAction(panel);
+  expect(policyCalls).toEqual(['GET']);
   expect(requests).toEqual([]);
   expect(remotePosts).toEqual([]);
 });

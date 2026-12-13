@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 import { createOjsIssueHandoffFixture } from '../tests/fixtures/ojsIssueHandoff';
 
 const endpoint = 'http://127.0.0.1:43871';
@@ -32,7 +32,7 @@ async function setup(page: Page) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   let remotePosts = 0;
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() === 'POST') remotePosts++;
     return route.abort();
   });

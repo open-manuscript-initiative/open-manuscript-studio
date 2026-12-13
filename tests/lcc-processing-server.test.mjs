@@ -122,7 +122,7 @@ test('repeated passive TCP windows exclude setup bytes and preserve complete bod
   await send(destination, 'POST', '/setup?secret=hidden', 'setup-body', agent);
   const before = { read: observedSocket.bytesRead, written: observedSocket.bytesWritten };
   observer.start();
-  assert.equal(await send(destination, 'GET', '/api/publication/compute-policy', undefined, agent), 'complete-response');
+  assert.equal(await send(destination, 'GET', '/api/v1/publication/compute-policy', undefined, agent), 'complete-response');
   assert.equal(await send(destination, 'POST', '/api/publication/render/pdf', '{"html":"synthetic"}', agent), 'complete-response');
   const first = observer.finish();
   assert.deepEqual(first, { requests: 2, renderRequests: 1, controlRequests: 1, otherRequests: 0,

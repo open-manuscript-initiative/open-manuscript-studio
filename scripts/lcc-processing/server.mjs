@@ -5,6 +5,7 @@ import { access, chmod, lstat, realpath } from 'node:fs/promises';
 import { constants as osConstants, getPriority, setPriority } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { POLICY_PATH } from '../lcc-load/contract.mjs';
 
 const ROLES = new Set(['seed', 'api-shared', 'api-local', 'worker-shared', 'worker-local']);
 const WORKSPACE_NAMES = Object.freeze({ seed: 's', 'api-shared': 'a', 'api-local': 'b', 'worker-shared': 'w', 'worker-local': 'l' });
@@ -126,7 +127,7 @@ function requestKind(role, request) {
   const render = role.startsWith('api-') ? '/api/publication/render/pdf'
     : role === 'worker-local' ? '/render/pdf' : '/v1/render';
   if (request.method === 'POST' && request.url === render) return 'renderRequests';
-  const control = role.startsWith('api-') ? '/api/publication/compute-policy'
+  const control = role.startsWith('api-') ? POLICY_PATH
     : role === 'worker-local' ? '/capability' : null;
   if (control !== null && request.method === 'GET' && request.url === control) return 'controlRequests';
   return 'otherRequests';

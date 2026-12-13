@@ -125,6 +125,24 @@ test('passive observation counts upgrade bytes and compute attempts using only f
   assert.doesNotMatch(JSON.stringify(report), /private-unknown|token|hidden/);
 });
 
+test('policy GETs are controls while both validator POSTs count even on refusal', async t => {
+  const server = createServer((incoming, response) => { incoming.resume(); response.writeHead(503).end(); });
+  const observer = createNetworkObserver();
+  observer.attach(server, 'api');
+  const port = await listen(t, server);
+  observer.start();
+  for (const base of ['/api/publication', '/api/v1/publication']) {
+    const response = await fetch('http://127.0.0.1:' + port + base + '/compute-policy');
+    await response.body?.cancel();
+    await post(port, base + '/validate/press-connection?private=hidden', '{}', false);
+  }
+  const { api } = observer.stop();
+  assert.equal(api.processingRequests, 2);
+  assert.deepEqual(api.requestPathCounts, {
+    'GET /api/publication/compute-policy': 1, 'GET /api/v1/publication/compute-policy': 1, PROCESSING: 2,
+  });
+});
+
 test('invalid child configuration exits with a sanitized IPC failure before any production import', async t => {
   const child = fork(new URL('../scripts/lcc-load/server.mjs', import.meta.url), ['seed'], {
     execArgv: [], env: { ...configuration(), NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

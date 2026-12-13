@@ -88,7 +88,12 @@ test('real local queue admission controls are distinct from extra processing req
   for (const path of ['/render/pdf', '/render/press', '/pdf/inspect', '/unknown']) {
     assert.equal(isProcessingPost(worker + path, 'POST', origin), true);
   }
-  assert.equal(isProcessingPost(origin + '/api/publication/render/pdf', 'POST', origin), true);
+  for (const path of ['/api/publication/render/pdf', '/api/import/pdf?fileName=private',
+    '/api/publication/validate/press-connection', '/api/v1/publication/validate/press-connection',
+    '/API/V1/PUBLICATION/VALIDATE/PRESS-CONNECTION/']) {
+    assert.equal(isProcessingPost(origin + path, 'POST', origin), true);
+  }
+  assert.equal(isProcessingPost(origin + '/api/v1/publication/compute-policy', 'GET', origin), false);
   assert.equal(isProcessingPost(origin + '/api/collaboration/documents', 'POST', origin), false);
   assert.equal(isProcessingPost(worker + '/render/pdf', 'OPTIONS', origin), false);
 });

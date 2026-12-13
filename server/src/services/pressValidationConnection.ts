@@ -23,18 +23,18 @@ const resultFields = {
   profiles: z.array(profile).max(2),
   sample: sample.optional(),
 };
-const requestSchema = z.discriminatedUnion('action', [
+export const pressValidationConnectionRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('inspect') }).strict(),
   z.object({ action: z.literal('test'), standard }).strict(),
 ]);
-export type PressValidationConnectionRequest = z.infer<typeof requestSchema>;
+export type PressValidationConnectionRequest = z.infer<typeof pressValidationConnectionRequestSchema>;
 
 /** Fixed selectors only: no user paths, commands, credentials or PDF bytes. */
 export function parsePressValidationConnectionRequest(input: Buffer): PressValidationConnectionRequest {
   if (!Buffer.isBuffer(input) || input.length === 0 || input.length > MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES) {
     throw new Error('Invalid press validation connection request.');
   }
-  return requestSchema.parse(JSON.parse(input.toString('utf8')));
+  return pressValidationConnectionRequestSchema.parse(JSON.parse(input.toString('utf8')));
 }
 
 function coherent(value: z.infer<z.ZodObject<typeof resultFields>>): boolean {
@@ -58,18 +58,18 @@ function coherent(value: z.infer<z.ZodObject<typeof resultFields>>): boolean {
 const adapterSchema = z.object({ protocol: z.literal('omi-press-validator-adapter/1'), ...resultFields }).strict()
   .refine(coherent, 'Contradictory validator adapter evidence.')
   .refine(value => value.status !== 'not-configured' && value.status !== 'unavailable', 'Unavailable adapter evidence.');
-const reportSchema = z.object({
+export const pressValidationConnectionReportSchema = z.object({
   protocol: z.literal('omi-press-validation-connection/1'),
   checkedAt: z.string().datetime({ precision: 3 }),
   policy: z.enum(['optional', 'required', 'invalid']),
   ...resultFields,
 }).strict().refine(coherent, 'Contradictory validator connection evidence.')
   .refine(value => value.policy !== 'invalid' || value.status === 'unavailable', 'Invalid policy evidence.');
-export type PressValidationConnectionReport = z.infer<typeof reportSchema>;
+export type PressValidationConnectionReport = z.infer<typeof pressValidationConnectionReportSchema>;
 
 /** The API must revalidate the worker's bounded result against its exact request. */
 export function validatePressValidationConnectionReport(value: unknown, request: PressValidationConnectionRequest): PressValidationConnectionReport {
-  const report = reportSchema.parse(value);
+  const report = pressValidationConnectionReportSchema.parse(value);
   if (report.action !== request.action || report.standard !== (request.action === 'test' ? request.standard : undefined)) {
     throw new Error('Mismatched validator connection response.');
   }

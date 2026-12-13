@@ -246,7 +246,7 @@ test('OJS illustration transfer isolates identically named figure files and revi
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC',
   ];
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
-    if (_url === '/api/publication/compute-policy' && init.method === 'GET') return Response.json({
+    if (_url === '/api/v1/publication/compute-policy' && init.method === 'GET') return Response.json({
       protocol: 'omi-server-compute-policy/1', mode: 'shared',
       operations: { renderPdf: true, pressPdf: true, pressProof: true, inspectPdf: true, slicePdf: true, importPdf: true, validateJats: true },
     });

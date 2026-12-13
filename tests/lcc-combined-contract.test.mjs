@@ -47,7 +47,7 @@ function server(clientCount, mode) {
       excludesIpTcpHeaders: true, complete: true,
       api: transport(requests, requests, 0, shared ? 1 : 0,
         { 'POST /api/collaboration/documents/:documentId/connection-ticket': clientCount,
-          ...(shared ? { 'GET /api/publication/compute-policy': 1, PROCESSING: 1 } : {}) },
+          ...(shared ? { 'GET /api/v1/publication/compute-policy': 1, PROCESSING: 1 } : {}) },
         clientCount * 2 + (shared ? PDF_FIXTURE.jobBytes : 0) + requests * 512,
         clientCount * 500 + (shared ? 144473 + 256 : 0) + requests * 512),
       websocket: transport(clientCount, 0, clientCount, 0, { 'UPGRADE /collaboration/ws': clientCount },
@@ -148,6 +148,17 @@ test('valid complete receipt binds real coordination and rendering child contrac
   assert.equal(validateServerResult(value.trials[1].server, 20), value.trials[1].server);
   assert.equal(validateProcessingResult(value.trials[1].processing, 'shared'), value.trials[1].processing);
   assert.equal(validateProcessorResult(value.trials[1].processing.processor), value.trials[1].processing.processor);
+});
+
+test('historical policy receipts remain readable but a second discovery request fails the trial', () => {
+  const value = receipt();
+  const api = value.trials[1].server.network.api;
+  delete api.requestPathCounts['GET /api/v1/publication/compute-policy'];
+  api.requestPathCounts['GET /api/publication/compute-policy'] = 1;
+  assert.equal(validateReceipt(value), value);
+  api.requestPathCounts['GET /api/v1/publication/compute-policy'] = 1;
+  api.requestCount++;
+  assert.throws(() => validateReceipt(value), TypeError);
 });
 
 test('causal overlap requires both observed acceptance and convergence before active confirmation', () => {

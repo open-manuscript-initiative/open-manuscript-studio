@@ -45,10 +45,25 @@ procedure. This development change does not alter a deployed service's settings.
 
 ## Content-free discovery
 
-`GET /api/publication/compute-policy` returns a public, bounded configuration
+`GET /api/v1/publication/compute-policy` returns a public, bounded configuration
 document with `Cache-Control: no-store`. It contains no manuscript, account,
 credential, filesystem path or worker diagnostic. The protocol is the Studio
 implementation contract `omi-server-compute-policy/1`.
+
+Deploy the API first. Existing clients can still read the identical policy at
+`GET /api/publication/compute-policy`. A new client tries that alias once only
+when v1 returns Studio's HTTP 404 JSON error with code `NOT_FOUND`. Both reads
+share a five-second deadline, the selected server and session, and a 4096-byte
+limit per response. Denial, redirects, malformed responses, credential changes
+or unavailable discovery stop the operation. Neither a processing POST nor a
+validator probe is retried at a legacy address.
+
+The [OpenAPI document](../api/publication-compute-v1.openapi.json) covers these
+two v1 operations. Regenerate it after the server build with
+`node scripts/generate-publication-compute-openapi.mjs`. Both versions share
+handlers, a server-generated request ID per call and the same admission rules.
+Only legacy calls receive `Deprecation` and a successor `Link`. Their
+`publication-compute-legacy-route` event contains only the fixed successor path.
 
 ```json
 {
@@ -75,11 +90,17 @@ still apply to an allowed request.
 | --- | --- |
 | `renderPdf` | `POST /api/publication/render/pdf` |
 | `pressPdf` | `POST /api/publication/render/press` |
+| `pressPdf` | `POST /api/v1/publication/validate/press-connection` (legacy: `POST /api/publication/validate/press-connection`) |
 | `pressProof` | `POST /api/publication/render/press-proof` |
 | `inspectPdf` | `POST /api/publication/inspect/pdf-pages` |
 | `slicePdf` | `POST /api/publication/slice/pdf` |
 | `importPdf` | `POST /api/import/pdf` |
 | `validateJats` | `POST /api/publication/validate/jats` |
+
+[Validator inspection and specimen checks](press-validation-integration.md)
+reuse the press permission and isolated worker. Both paths count as processing
+in load and collaboration measurements; a discovery GET is control traffic.
+A successful sample is evidence for that specimen only.
 
 ## Admission and client behavior
 
@@ -134,7 +155,7 @@ PDF/X certification or the multiuser load comparison tracked in #1391.
 Configuration tests cover defaults, independent flags, the mode override and
 invalid values. HTTP regressions exercise the actual pre-parser admission
 middleware with authenticated malformed and oversized JSON/raw requests,
-anonymous requests, all seven processing paths and unaffected coordination
+anonymous requests, all seven permissions, both validator paths and unaffected coordination
 requests. Parser and executor observations distinguish policy denial from a
 later parser or worker failure.
 

@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getStudioApiBaseUrl } from './studioServer';
-import { readValidationResponse } from './validationResponse';
+import { readBoundedJsonBody, readValidationResponse } from './validationResponse';
 import { useAuthStore } from '../store/authStore';
 
 export const serverComputeOperations = [
@@ -93,20 +93,37 @@ export async function inspectServerComputePolicy(signal?: AbortSignal, api = get
       headers.set('X-OMI-Native-Client', '1');
       if (token) headers.set('Authorization', 'Bearer ' + token);
     }
-    const response = await fetch(api + '/api/publication/compute-policy', {
-      method: 'GET', headers, credentials: 'include', redirect: 'error', cache: 'no-store',
-      referrerPolicy: 'no-referrer', signal: bounded,
-    });
-    if (response.redirected) {
-      await response.body?.cancel().catch(() => {});
-      throw new ServerComputePolicyError('unavailable');
+    function assertCurrent() {
+      bounded.throwIfAborted();
+      if (api !== getStudioApiBaseUrl() || !identityCurrent() || native !== isTauri() ||
+          (native && token !== (globalThis.localStorage?.getItem('omi_native_session_token') ?? null))) {
+        throw new ServerComputePolicyError('unavailable');
+      }
+    }
+    async function discover(path: string) {
+      assertCurrent();
+      const response = await fetch(api + path, {
+        method: 'GET', headers, credentials: 'include', redirect: 'error', cache: 'no-store',
+        referrerPolicy: 'no-referrer', signal: bounded,
+      });
+      if (response.redirected) {
+        await response.body?.cancel().catch(() => {});
+        throw new ServerComputePolicyError('unavailable');
+      }
+      return response;
+    }
+    let response = await discover('/api/v1/publication/compute-policy');
+    // Only Studio's missing-route envelope permits one compatibility GET.
+    // Never retry a denial, a gateway error or a processing POST.
+    if (response.status === 404) {
+      const missing = await readBoundedJsonBody(response, 4096, bounded);
+      if (!record(missing) || !record(missing.error) || missing.error.code !== 'NOT_FOUND') {
+        throw new ServerComputePolicyError('unavailable');
+      }
+      response = await discover('/api/publication/compute-policy');
     }
     const policy = parseServerComputePolicy(await readValidationResponse(response, 4096, bounded));
-    bounded.throwIfAborted();
-    if (api !== getStudioApiBaseUrl() || !identityCurrent() || native !== isTauri() ||
-        (native && token !== (globalThis.localStorage?.getItem('omi_native_session_token') ?? null))) {
-      throw new ServerComputePolicyError('unavailable');
-    }
+    assertCurrent();
     return policy;
   } catch {
     signal?.throwIfAborted();

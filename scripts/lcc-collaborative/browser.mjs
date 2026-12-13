@@ -42,7 +42,9 @@ export function isProcessingPost(url, method, origin) {
   if (parsed.origin === LOCAL_ORIGIN && !parsed.search && !parsed.hash &&
       !parsed.username && !parsed.password &&
       ['/queue/reserve', '/queue/release'].includes(parsed.pathname)) return false;
-  return (parsed.origin === origin && parsed.pathname.startsWith('/api/publication/')) ||
+  const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+  return (parsed.origin === origin && (path.startsWith('/api/publication/') ||
+    path.startsWith('/api/v1/publication/') || path === '/api/import/pdf')) ||
     parsed.origin === LOCAL_ORIGIN;
 }
 

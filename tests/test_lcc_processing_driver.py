@@ -216,7 +216,7 @@ class ProcessingDriverTests(unittest.TestCase):
                 self.assertIsNone(receipt["request"])
                 self.assertEqual(receipt["failure"]["phase"], "control")
                 self.assertEqual([(row["method"], row["path"]) for row in self.drain(events)],
-                                 [("GET", "/api/publication/compute-policy")])
+                                 [("GET", "/api/v1/publication/compute-policy")])
 
     def test_actual_shared_render_binds_body_and_retains_only_failed_partial_proof(self):
         with self.instruction() as (config, events, _):
@@ -261,7 +261,7 @@ class ProcessingDriverTests(unittest.TestCase):
         lifetime = SimpleNamespace(deadline=time.monotonic() + 240, check=lambda: None)
         with self.instruction("slow-control") as (config, _, _):
             with self.assertRaises(driver.DriverError) as raised:
-                driver.http_request(config, "/api/publication/compute-policy", None, driver.MAX_CONTROL,
+                driver.http_request(config, "/api/v1/publication/compute-policy", None, driver.MAX_CONTROL,
                                     0.05, "control", lifetime)
             self.assertEqual(raised.exception.code, "LCC_DRIVER_HTTP_TIMEOUT")
         with tempfile.TemporaryDirectory() as directory:

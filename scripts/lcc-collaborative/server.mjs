@@ -5,7 +5,7 @@ import { constants as osConstants, getPriority, setPriority } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { digest } from '../lcc-load/contract.mjs';
+import { digest, isServerProcessingPath } from '../lcc-load/contract.mjs';
 import { closeApi, startCoordinationBackend } from '../lcc-load/server.mjs';
 import { validateDirectories } from '../lcc-processing/server.mjs';
 import { BLOCK_ID, FINAL_TEXT, REMOVED_MARKER, REQUIRED_MARKERS, SECTION_ID } from './fixture.mjs';
@@ -16,11 +16,6 @@ const REQUEST_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const ORIGIN = 'http://127.0.0.1:5317';
-const PROCESSING_PATHS = new Set([
-  '/api/publication/render/pdf', '/api/publication/render/press', '/api/publication/render/press-proof',
-  '/api/publication/inspect/pdf-pages', '/api/publication/slice/pdf', '/api/import/pdf',
-  '/api/publication/validate/jats',
-]);
 
 function invalidConfiguration() { throw new Error('Invalid isolated collaborative configuration.'); }
 
@@ -120,7 +115,8 @@ export function createProcessingObserver(server, role) {
     catch { path = ''; }
     const renderPath = role === 'api' ? '/api/publication/render/pdf' : role === 'worker-local' ? '/render/pdf' : '/v1/render';
     const rendering = request.method === 'POST' && path === renderPath;
-    const processing = request.method === 'POST' && (role === 'api' ? PROCESSING_PATHS.has(path) : rendering);
+    const queueControl = role === 'worker-local' && ['/queue/reserve', '/queue/release'].includes(request.url);
+    const processing = request.method === 'POST' && (role === 'api' ? isServerProcessingPath(path) : !queueControl);
     if (processing) processingRequests++;
     if (rendering) renderRequests++;
     const entry = {};

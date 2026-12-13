@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 const endpoint = 'http://127.0.0.1:43871';
 const code = 'b'.repeat(64);
@@ -8,7 +8,7 @@ test('LCC-08: explicit content-free capability discovery never authorizes or fal
   await installMockStudioApi(page);
   await signInToStudio(page);
   let remote = 0, probes = 0, invalid = false;
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     remote++;
     return route.abort();
   });

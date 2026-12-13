@@ -167,16 +167,29 @@ test('passive real HTTP counts distinguish PDF submissions from CORS and worksta
   observer.dispose();
 });
 
+test('worker-side validator checks count as processing, not as renders or queue controls', async t => {
+  for (const [role, path] of [['worker-local', '/validate/press-connection'], ['worker-shared', '/v1/press-validation']]) {
+    const server = createServer((incoming, response) => { incoming.resume(); response.end('complete'); });
+    const observer = createProcessingObserver(server, role);
+    const port = await listen(t, server);
+    await send(port, 'POST', path, '{}');
+    assert.deepEqual(observer.result(), { processingRequests: 1, renderRequests: 0 });
+    observer.dispose();
+  }
+});
+
 test('API counts all remote processing attempts and failed workers cannot confirm cleanup', async t => {
   const server = createServer((incoming, response) => { incoming.resume(); response.end('complete'); });
   const observer = createProcessingObserver(server, 'api');
   const port = await listen(t, server);
   await send(port, 'POST', '/api/collaboration/documents/private/connection-ticket', '{}');
   await send(port, 'GET', '/api/publication/compute-policy');
+  await send(port, 'GET', '/api/v1/publication/compute-policy');
   await send(port, 'OPTIONS', '/api/publication/render/pdf');
   for (const path of ['/API/PUBLICATION/RENDER/PDF/', '/api/import/pdf?fileName=private',
-    '/api/publication/validate/jats', '/api/publication/slice/pdf']) await send(port, 'POST', path, '{}');
-  assert.deepEqual(observer.result(), { processingRequests: 4, renderRequests: 1 });
+    '/api/publication/validate/jats', '/api/publication/slice/pdf', '/api/publication/validate/press-connection',
+    '/api/v1/publication/validate/press-connection']) await send(port, 'POST', path, '{}');
+  assert.deepEqual(observer.result(), { processingRequests: 6, renderRequests: 1 });
   assert.doesNotMatch(JSON.stringify(observer.result()), /private/);
   const failed = createServer((incoming, response) => { incoming.resume(); response.writeHead(503).end(); });
   const failedObserver = createProcessingObserver(failed, 'worker-shared');

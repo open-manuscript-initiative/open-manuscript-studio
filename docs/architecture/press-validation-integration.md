@@ -134,9 +134,13 @@ and [workstation press configuration](../../local-typesetter/workstation.md).
 
 ## Transport and evidence contract
 
-The selected processor accepts `POST /validate/press-connection`; the Studio
-API exposes the corresponding `/api/publication/validate/press-connection`
-route. The bounded request is exactly one of:
+The paired workstation accepts `POST /validate/press-connection`. For shared
+processing Studio checks the server’s `pressPdf` permission, then sends one
+`POST /api/v1/publication/validate/press-connection`. Deploy the API first:
+the legacy `POST /api/publication/validate/press-connection` remains available
+to older clients through the same authentication, permission checks and worker
+handler. The new client never replays a POST on the legacy route, even on a
+404. The bounded request is exactly one of:
 
 ```json
 {"action":"inspect"}

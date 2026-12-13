@@ -4,7 +4,7 @@ import { devices, expect, test, type Locator, type Page } from '@playwright/test
 
 import type { OmiPublicationBuild } from '../src/model/publicationBuild';
 import { installMockAndroidRuntime } from './support/mockAndroidRuntime';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 import { openPublicationWorkspace, switchEditorWorkspace } from './support/publicationWorkspace';
 
 test.use({ userAgent: devices['Pixel 7'].userAgent, hasTouch: true,
@@ -23,7 +23,7 @@ async function openReader(page: Page) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const remotePosts: string[] = [], renders: Array<{ html: string; fileName: string }> = [];
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     if (route.request().method() === 'POST') remotePosts.push(route.request().url());
     return route.abort();
   });

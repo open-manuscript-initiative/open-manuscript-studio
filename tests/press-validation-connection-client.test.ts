@@ -153,17 +153,27 @@ test('old, malformed and oversized responses fail without a remote retry', async
   assert.ok(calls.every(url => url.startsWith('http://127.0.0.1:43871/')));
 });
 
-test('a redirected shared response is rejected after the explicit server permission check', async t => {
+test('shared checks use v1 after discovery and never replay a failed specimen on the legacy route', async t => {
   environment(t); selectServerProcessor();
-  const methods: string[] = [];
+  const calls: string[] = [];
+  const commands: unknown[] = [];
   const redirected = Response.json(available()); Object.defineProperty(redirected, 'redirected', { value: true });
-  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    methods.push(init.method!);
-    return init.method === 'GET' ? Response.json({ protocol: 'omi-server-compute-policy/1', mode: 'shared',
-      operations: { renderPdf: true, pressPdf: true, pressProof: true, inspectPdf: true, slicePdf: true, importPdf: true, validateJats: true } }) : redirected;
+  const responses = [redirected, new Response(null, { status: 404 }), Response.json(passed())];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(init.method + ' ' + url);
+    if (init.method === 'GET') return Response.json({ protocol: 'omi-server-compute-policy/1', mode: 'shared',
+      operations: { renderPdf: true, pressPdf: true, pressProof: true, inspectPdf: true, slicePdf: true, importPdf: true, validateJats: true } });
+    assert.equal(init.redirect, 'error');
+    commands.push(JSON.parse(String(init.body)));
+    return responses.shift()!;
   });
-  await assert.rejects(requestPressValidationConnection(inspect, new AbortController().signal), /Invalid press validation/);
-  assert.deepEqual(methods, ['GET', 'POST']);
+  const signal = new AbortController().signal;
+  await assert.rejects(requestPressValidationConnection(inspect, signal), /Invalid press validation/);
+  await assert.rejects(requestPressValidationConnection(specimen, signal), /HTTP 404/);
+  assert.equal((await requestPressValidationConnection(specimen, signal)).report.status, 'sample-passed');
+  const pair = ['GET /api/v1/publication/compute-policy', 'POST /api/v1/publication/validate/press-connection'];
+  assert.deepEqual(calls, [...pair, ...pair, ...pair]);
+  assert.deepEqual(commands, [inspect, specimen, specimen]);
 });
 
 test('a processor change during response reading cannot return stale readiness', async t => {

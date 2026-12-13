@@ -270,7 +270,7 @@ def media_type(headers):
 
 def control_request(config, lifetime):
     local = config["mode"] == "local"
-    headers, data = http_request(config, "/capability" if local else "/api/publication/compute-policy",
+    headers, data = http_request(config, "/capability" if local else "/api/v1/publication/compute-policy",
                                  None, MAX_CONTROL, CONTROL_TIMEOUT, "control", lifetime)
     if local:
         if media_type(headers) != "text/plain" or data != b"omi-workstation-pdf/1":

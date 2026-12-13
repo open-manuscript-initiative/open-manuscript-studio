@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
 
 const endpoint = 'http://127.0.0.1:43871';
 const code = 'c'.repeat(64);
@@ -31,7 +31,7 @@ async function openImport(page: Page) {
 test('LCC-11: local dialog, pairing, PDF processing and PDF import make no server policy requests', async ({ page }) => {
   await setup(page);
   const remote: string[] = [], local: string[] = [];
-  await page.route(/\/api\/(?:publication|import\/pdf)(?:\/|$)/, route => {
+  await page.route(/\/api\/(?:(?:v1\/)?publication|import\/pdf)(?:\/|$)/, route => {
     remote.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
     return route.abort();
   });
@@ -77,10 +77,10 @@ test('LCC-11: local dialog, pairing, PDF processing and PDF import make no serve
 test('LCC-11: coordination-only server stays unselectable while manual local pairing remains available', async ({ page }) => {
   await setup(page);
   let probes = 0, posts = 0;
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     const request = route.request();
     if (request.method() === 'POST') { posts++; return route.abort(); }
-    expect(new URL(request.url()).pathname).toBe('/api/publication/compute-policy');
+    expect(new URL(request.url()).pathname).toBe('/api/v1/publication/compute-policy');
     expect(request.postData()).toBeNull();
     expect(request.headers().referer).toBeUndefined();
     probes++;
@@ -102,7 +102,7 @@ test('LCC-11: PDF import explains unknown and disabled permissions, retries expl
   let current: unknown = { oldServer: true };
   let probes = 0;
   const uploads: string[] = [];
-  await page.route('**/api/publication/compute-policy', route => {
+  await page.route('**/api/v1/publication/compute-policy', route => {
     probes++;
     expect(route.request().method()).toBe('GET');
     expect(route.request().postData()).toBeNull();
@@ -147,7 +147,7 @@ test('LCC-11: partial policy and later revocation block only the affected shared
   await setup(page);
   let current = mixed;
   const calls: string[] = [];
-  await page.route('**/api/publication/**', route => {
+  await page.route(publicationApiRoute, route => {
     const request = route.request();
     calls.push(`${request.method()} ${new URL(request.url()).pathname}`);
     if (request.method() === 'GET') return route.fulfill({ json: current });
@@ -170,8 +170,8 @@ test('LCC-11: partial policy and later revocation block only the affected shared
   current = disabled;
   expect(await run('/validate/jats')).toContain('does not permit');
   expect(await run('/future/operation')).toContain('not supported');
-  expect(calls).toEqual(['GET /api/publication/compute-policy', 'GET /api/publication/compute-policy',
-    'POST /api/publication/validate/jats', 'GET /api/publication/compute-policy']);
+  expect(calls).toEqual(['GET /api/v1/publication/compute-policy', 'GET /api/v1/publication/compute-policy',
+    'POST /api/publication/validate/jats', 'GET /api/v1/publication/compute-policy']);
 });
 
 test('LCC-11: processor selection changing during discovery invalidates the waiting document upload', async ({ page }) => {
@@ -179,13 +179,13 @@ test('LCC-11: processor selection changing during discovery invalidates the wait
   let release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
   let posts = 0;
-  await page.route('**/api/publication/**', async route => {
+  await page.route(publicationApiRoute, async route => {
     if (route.request().method() === 'POST') { posts++; return route.abort(); }
     expect(route.request().postData()).toBeNull();
     await waiting;
     return route.fulfill({ json: { ...mixed, operations: { ...mixed.operations, renderPdf: true } } });
   });
-  const discovery = page.waitForRequest('**/api/publication/compute-policy');
+  const discovery = page.waitForRequest('**/api/v1/publication/compute-policy');
   const result = page.evaluate(async () => {
     const { capturePublicationProcessor } = await import('/src/services/publicationProcessor.ts');
     const session = await capturePublicationProcessor();
