@@ -4,6 +4,7 @@ export const MODES = Object.freeze(['local', 'shared']);
 export const SCOPE = Object.freeze({
   topology: 'single-host-two-authenticated-browser-contexts',
   surface: 'production-collaborative-publication-reader',
+  ownerContext: 'emulated-mobile-presentation', peerContext: 'desktop',
   realAuthentication: true, realPostgresql: true, realRendering: true,
   source: 'one-live-plain-text-omi-study',
   staleBoundary: 'real-pdf-provenance-read-after-rendering',
@@ -164,7 +165,7 @@ export function renderSummary(value) {
   return [
     '# LCC-12d live collaborative reader export', '',
     `Status: **${value.status}**. Source: \`${value.source.commit}\`.`, '',
-    'Two real authenticated browser contexts edit one ordinary OMI study through the production collaboration transport. Each placement uses a fresh owned PostgreSQL database pair and actual production PDF renderer. The owner remains in the reader while a peer deletion reaches its hidden authoring projection.', '',
+    'Two real authenticated browser contexts edit one ordinary OMI study through the production collaboration transport: an emulated mobile presentation context exports from the reader while a desktop peer edits. Each placement uses a fresh owned PostgreSQL database pair and actual production PDF renderer. The owner remains in the reader while a peer deletion reaches its hidden authoring projection.', '',
     '| Placement | Status | Real render responses | Initial / recovered pages | Stale delivery suppressed | API processing requests | Persisted state agrees |',
     '| --- | --- | ---: | --- | --- | ---: | --- |',
     ...value.trials.map(row => `| ${row.mode} | ${row.status} | ${shown(row.browser?.requests.successfulRenderResponses)} | ${shown(row.browser?.exports.initial.pageCount)} / ${shown(row.browser?.exports.recovered.pageCount)} | ${shown(row.browser?.stale.deliverySuppressed)} | ${shown(row.apiTraffic?.processingRequests)} | ${shown(row.persistence?.valid)} |`), '',

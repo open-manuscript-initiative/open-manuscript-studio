@@ -6,9 +6,10 @@ pending provenance before an obsolete artifact becomes downloadable.
 
 ## Reader behavior
 
-An active collaborative manuscript uses `PublicationReaderWorkspace` and
-`MobilePublicationPresentation`; it does not acquire the local desktop layout
-editor's ownership. The same reader is used for mobile presentation.
+On a presentation device, an active collaborative manuscript uses
+`PublicationReaderWorkspace` and `MobilePublicationPresentation`. Desktop
+collaborative sessions retain their existing publication ownership boundary;
+this change does not enable their local layout editor.
 
 Opening or refreshing the reader remains read-only. An explicit **Save print
 PDF** action establishes an export checkpoint, captures that committed source
@@ -33,8 +34,10 @@ revision. There is no automatic retry or change of processing destination.
 
 `scripts/verify-collaborative-export.mjs` runs two serial placements, each with
 fresh application and identity databases in an invocation-owned PostgreSQL 16
-cluster. It uses two real authenticated Chromium contexts, the actual Studio
-API, connection tickets, Hocuspocus and default PDF worker implementations.
+cluster. It uses two real authenticated Chromium contexts: an owner with an
+emulated mobile user agent and touch support opens the supported presentation
+reader, while a desktop peer edits. Both use the actual Studio API, connection
+tickets, Hocuspocus and default PDF worker implementations.
 The API, renderer and browser/Vite runner use separate child processes with
 minimal role-specific environments.
 
@@ -125,8 +128,9 @@ a failed result.
 
 ## Scope
 
-This is a small synthetic correctness gate on one Linux host. It checks default
-live collaboration projection and actual reader export, without enabling
+This is a small synthetic correctness gate on one Linux host, with an emulated
+mobile presentation context and a desktop peer. It checks default live
+collaboration projection and actual reader export, without enabling
 experimental explicit collaboration acceptance or substituting the desktop
 layout editor. Physical-device acceptance, complete issue/volume semantic and
 visual fidelity, simultaneous rendering capacity, WAN behavior and complete

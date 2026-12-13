@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { expect } from '@playwright/test';
+import { devices, expect } from '@playwright/test';
 import { validateLoopbackOrigin } from '../lcc-load/contract.mjs';
 import { validateBrowserResult } from './contract.mjs';
 import { BASE_TEXT, BLOCK_ID, FINAL_TEXT, INITIAL_TEXT, REMOVED_MARKER, REQUIRED_MARKERS, SECTION_ID } from './fixture.mjs';
@@ -83,7 +83,10 @@ async function storeText(page) {
 }
 
 async function selectPeerText(page, remove) {
-  const target = page.locator(PARAGRAPH);
+  // Transport synchronization can precede the editor's editable-state effect.
+  // Wait for the same actual editable surface as the PostgreSQL browser gate;
+  // the owner's passive capture remains valid while its editor is hidden.
+  const target = page.locator('.omi-continuous-tiptap-editor[contenteditable="true"] [data-block-id="' + BLOCK_ID + '"]');
   await expect(target).toBeVisible();
   await target.evaluate((paragraph, { blockId, remove, marker }) => {
     const editor = paragraph.closest('.ProseMirror')?.editor;
@@ -170,8 +173,14 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     active();
     phase = 'SIGN_IN';
     const pages = [];
-    for (const account of accounts) {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US', acceptDownloads: true });
+    for (const [index, account] of accounts.entries()) {
+      // The production collaborative reader is a presentation-device surface.
+      // Use the same mobile emulation as its reader regressions for the owner;
+      // the peer remains desktop. This is not a physical-device measurement.
+      const presentation = index === 0
+        ? { userAgent: devices['Pixel 7'].userAgent, hasTouch: true, viewport: { width: 851, height: 900 } }
+        : { viewport: { width: 1440, height: 900 } };
+      const context = await browser.newContext({ ...presentation, locale: 'en-US', acceptDownloads: true });
       contexts.push(context);
       context.setDefaultTimeout(15000); context.setDefaultNavigationTimeout(60000);
       const page = await context.newPage(); pages.push(page);
@@ -247,21 +256,30 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       useStudioStore.getState().loadManuscript(current);
       globalThis.dispatchEvent(new Event('omi:collaboration-access-changed'));
     }, manuscript);
-    phase = 'SYNCHRONIZATION';
-    for (const page of pages) await expect(page.locator('[data-collaboration-transport-phase]'))
-      .toHaveAttribute('data-collaboration-transport-phase', 'synchronized', { timeout: 30000 });
+    for (const [index, page] of pages.entries()) {
+      phase = index === 0 ? 'OWNER_TRANSPORT' : 'PEER_TRANSPORT';
+      await expect(page.locator('[data-collaboration-transport-phase]'))
+        .toHaveAttribute('data-collaboration-transport-phase', 'synchronized', { timeout: 30000 });
+    }
+    phase = 'INITIAL_PEER_EDIT';
     await selectPeerText(editor, false);
-    for (const page of pages) await expect.poll(() => storeText(page), { timeout: 20000 }).toBe(INITIAL_TEXT);
+    for (const [index, page] of pages.entries()) {
+      phase = index === 0 ? 'OWNER_PROJECTION' : 'PEER_PROJECTION';
+      await expect.poll(() => storeText(page), { timeout: 20000 }).toBe(INITIAL_TEXT);
+    }
     active();
+    phase = mode === 'local' ? 'LOCAL_PROCESSOR_PAIRING' : 'SHARED_PROCESSOR_SELECTION';
     await owner.evaluate(async ({ mode, pairingCode }) => {
       const { connectWorkstation, selectServerProcessor } = await import('/src/services/publicationProcessor.ts');
       if (mode === 'local') await connectWorkstation(pairingCode, AbortSignal.timeout(10000));
       else selectServerProcessor();
     }, { mode, pairingCode });
+    phase = 'WORKSPACE_MENU';
     const switcher = owner.locator('.focus-workspace-switcher:visible');
     await switcher.getByRole('button', { name: /^Workspace:/ }).click();
     const publication = switcher.locator('[data-workspace-option="publication"]');
     await expect(publication).not.toHaveAttribute('aria-disabled', 'true');
+    phase = 'READER_OPEN';
     await publication.click();
     const reader = owner.locator('[data-publication-reader-workspace] .mobile-publication-presentation');
     await expect(reader).toBeVisible();
@@ -270,6 +288,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     const refresh = reader.getByRole('button', { name: 'Refresh preview', exact: true });
     const artifactButton = reader.getByRole('button', { name: /^Download document \(/ });
     const sidecarButton = reader.getByRole('button', { name: 'Download verification JSON', exact: true });
+    phase = 'READER_READY';
     await expect(save).toBeEnabled({ timeout: 30000 });
 
     const verifyExport = async (index, recovered) => {
