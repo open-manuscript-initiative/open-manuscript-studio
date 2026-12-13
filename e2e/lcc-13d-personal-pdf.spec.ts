@@ -22,7 +22,7 @@ const manifest = JSON.stringify({
   protocol: 'omi-pdf-environment/1', renderer: 'vivliostyle-cli', rendererVersion: '11.0.4',
   fonts: [{ family: 'Georgia', versions: [65536] }],
   iccProfiles: [{ condition: 'fogra52', version: '4.3.0', sha256: 'a'.repeat(64) }],
-});
+}) + '\n';
 const failures = {
   denied: { reason: 'institutional policy', calls: ['policy'] },
   overBudget: { reason: 'a paid offer under the default free-only cap', calls: prepared },
@@ -249,7 +249,10 @@ for (const mode of ['missingFont', 'editorial'] as const) {
       sha256: digest(manifest), fonts: editorial ? [{ family: 'Georgia', versions: [65536] }] : [],
       missingFamilies: editorial ? 0 : 1, icc: null, reference: 'none',
     });
+    const declaration = await download(page, field('declaration-download'));
+    expect(declaration.bytes).toEqual(Buffer.from(manifest));
     await field('price').fill('0.25');
+    await expect(field('declaration-download')).toHaveCount(0);
     await expect(field('environment-download')).toHaveCount(0);
     await expect(field('success')).toHaveCount(0);
     expect(calls).toEqual([...prepared, 'environment', ...prepared, 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);

@@ -1,4 +1,4 @@
-# Check and record a PDF provider's rendering environment (LCC-13e through LCC-13g)
+# Check and record a PDF provider's rendering environment (LCC-13e–g and LCC-13j)
 
 The web Publication Editor can compare a manuscript's font choices and print
 settings with the environment declared by a [personal](personal-pdf-export.md)
@@ -86,6 +86,17 @@ click. If an unusually long title or identifier makes the build JSON exceed
 64 KiB, Studio still offers the PDF and build JSON and explains why the
 additional receipt is unavailable.
 
+When the provider supplied a verified declaration, **Download provider
+declaration (JSON)** saves the exact bytes reviewed for this export as
+`<artifact filename>.omi-provider.json`. This optional download uses the
+in-memory copy without contacting the provider again. Save it before
+editing the document, changing settings or closing the panel. Legacy
+providers without a declaration have no such download.
+
+Unlike the receipt, this file lists the provider's entire declared inventory,
+including unused fonts and ICC profiles. Review it before sharing. Keep it
+separate from the local reference, which may have different contents.
+
 Keep the three original files together. To check them offline, run the
 [verifier](../../scripts/verify-pdf-environment.mjs) from the Studio
 checkout with Node 24. For a PDF called `article.pdf`, run
@@ -96,9 +107,15 @@ node scripts/verify-pdf-environment.mjs article.pdf \
 ```
 
 The verifier checks the PDF bytes, build identity and receipt together.
-If you archived the exact provider declaration, append its path as the
-fourth argument to check its digest, the recorded font revisions and the
-selected ICC profile. A local reference may differ from that declaration.
+To check the archived declaration digest, recorded font revisions and
+selected ICC profile, append the downloaded file as the fourth argument.
+
+```sh
+node scripts/verify-pdf-environment.mjs article.pdf \
+  article.pdf.omi-build.json article.pdf.omi-environment.json \
+  article.pdf.omi-provider.json
+```
+
 Use regular files up to 32 MiB for the PDF, 64 KiB each for the build and
 declaration, and 128 KiB for the receipt. An error gives a nonzero exit
 status. Check that the files came from the same export and that no program
@@ -117,7 +134,7 @@ export with an archived provider declaration, run
 ```sh
 node scripts/verify-pdf-environment.mjs article.pdf \
   article.pdf.omi-build.json article.pdf.omi-environment.json \
-  provider.json --input institutional-pdf-input.json
+  article.pdf.omi-provider.json --input institutional-pdf-input.json
 ```
 
 For a personal export, use `personal-pdf-input.json`. Both workflows accept

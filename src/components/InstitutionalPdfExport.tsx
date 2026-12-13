@@ -72,7 +72,7 @@ const labels = {
 interface Options {
   locale: string; mode: PdfExportMode; content: PdfContentMode; selection: string; disabled: boolean;
 }
-type PrivatePdfDownload = WebPublicationDownload & { receipt: string | null };
+type PrivatePdfDownload = WebPublicationDownload & { receipt: string | null; declaration?: Blob };
 type Prepared = {
   report: PdfEnvironmentReview;
   session: InstitutionalPdfSession | PersonalPdfSession; title: string;
@@ -123,6 +123,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   const [busy, setBusy] = useState(false);
   const [download, setDownload] = useState<PrivatePdfDownload>();
   const receiptText = download?.receipt;
+  const declaration = download?.declaration;
   const [cleanup, setCleanup] = useState<boolean | null>(null);
   const [error, setError] = useState<RemotePdfError['reason'] | PersonalPdfLimitError | PdfEnvironmentError | InvalidPdfReference>();
   const active = useRef<AbortController | null>(null);
@@ -249,7 +250,8 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
             provider: personal ? 'personal' : 'institutional', view: content, report, substitutionAccepted,
             requestSha256: session.input, pdfSha256: result.sha256, sidecar,
           });
-          return { artifact: blob, fileName, sidecarFileName: sidecar.sidecarFileName, sidecarText: sidecar.sidecarText, receipt };
+          return { artifact: blob, fileName, sidecarFileName: sidecar.sidecarFileName, sidecarText: sidecar.sidecarText,
+            receipt, declaration: session.environment?.declaration };
         },
       });
     } catch (e) {
@@ -351,6 +353,13 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
             download.fileName + '.omi-environment.json',
           )}>{environmentLabels.receipt}</button>
       </> : <p role="status">{environmentLabels.receiptUnavailable}</p>}
+      {declaration && <>
+        <p>{environmentLabels.declarationHint}</p>
+        <button type="button" className="studio-menu-secondary-action" data-testid={prefix + '-declaration-download'}
+          onClick={() => downloadBlobInBrowser(declaration, download.fileName + '.omi-provider.json')}>
+          {environmentLabels.declaration}
+        </button>
+      </>}
     </>}
   </div>;
 }

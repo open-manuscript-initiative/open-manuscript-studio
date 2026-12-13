@@ -176,8 +176,12 @@ async function capabilities(origin: string, path: string, signal: AbortSignal) {
 
 // A fixed, public resource. The provider receives no family names, press
 // settings, hash of the manuscript, credentials or other selection data.
+// Retain the bounded, immutable response only with the reviewed session.
+// Re-serializing the parsed fields can change key order and the optional final LF.
+type ArchivedEnvironment = (NonNullable<ReviewedEnvironment> & { readonly declaration: Blob }) | null;
+
 export async function readPdfEnvironment(origin: string, profile: Exclude<Profile, typeof PROBE_CAPABILITIES>,
-    digest: string | null, signal: AbortSignal): Promise<ReviewedEnvironment> {
+    digest: string | null, signal: AbortSignal): Promise<ArchivedEnvironment> {
   if (digest === null) return null;
   if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
   const path = profile.protocol === PERSONAL_PROTOCOL ? PERSONAL_PATH : INSTITUTIONAL_PATH;
@@ -197,7 +201,7 @@ export async function readPdfEnvironment(origin: string, profile: Exclude<Profil
       throw new PdfEnvironmentError();
     }
     bounded.throwIfAborted();
-    return Object.freeze({ digest, manifest });
+    return Object.freeze({ digest, manifest, declaration: blob });
   } catch (error) {
     if (response) stop(response);
     if (bounded.aborted) throw new RemotePdfError(failure(error, bounded));

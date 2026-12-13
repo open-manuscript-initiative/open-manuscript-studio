@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { checkPdfDownloads, download } from './support/pdfEnvironmentReceipt';
@@ -226,6 +225,7 @@ test('LCC-13c: one approved snapshot goes directly to the institutional provider
   const { api, calls, fallback, transfer, panel, reviewPath } = await prepare(page, 'complete');
   await expect(panel.getByTestId('inst-pdf-success')).toBeVisible();
   const { artifact, sidecar, receipt, build, storage } = await checkPdfDownloads(page, panel, 'institutional', transfer, 'publication');
+  await expect(panel.getByTestId('inst-pdf-declaration-download')).toHaveCount(0);
   expect(artifact.bytes).toEqual(pdf);
   expect(reviewPath).toBeTruthy();
   await promisify(execFile)(process.execPath, [
@@ -255,7 +255,7 @@ test('LCC-13e: matching font families need no extra approval for an ordinary PDF
   expect(fallback).toEqual([]);
 });
 
-test('LCC-13f: an interactive export binds a matched local reference to the PDF and build until an edit', async ({ page }, testInfo) => {
+test('LCC-13f: an interactive export binds a matched local reference to the PDF and build until an edit', async ({ page }) => {
   const downloads: string[] = [];
   page.on('download', file => downloads.push(file.suggestedFilename()));
   const { api, calls, panel, transfer, fallback, manifest } = await prepare(page, 'matchedReference');
@@ -267,13 +267,15 @@ test('LCC-13f: an interactive export binds a matched local reference to the PDF 
   });
   expect(build.output.format).toBe('pdf-interactive');
   expect(downloads).toEqual([artifact.fileName, sidecar.fileName, receipt.fileName]);
-  const declaration = testInfo.outputPath('provider.json');
-  await writeFile(declaration, manifest);
+  const declaration = await download(page, panel.getByTestId('inst-pdf-declaration-download'));
+  expect(declaration.fileName).toBe(artifact.fileName + '.omi-provider.json');
+  expect(declaration.bytes).toEqual(Buffer.from(manifest));
   await promisify(execFile)(process.execPath, [
-    'scripts/verify-pdf-environment.mjs', artifact.path, sidecar.path, receipt.path, declaration,
+    'scripts/verify-pdf-environment.mjs', artifact.path, sidecar.path, receipt.path, declaration.path,
   ], { timeout: 10_000 });
   await page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().setTitle('Changed'));
   await expect(panel.getByTestId('inst-pdf-environment-download')).toHaveCount(0);
+  await expect(panel.getByTestId('inst-pdf-declaration-download')).toHaveCount(0);
   await expect(panel.getByTestId('inst-pdf-success')).toHaveCount(0);
   expect(calls).toEqual(['policy', 'discover', 'environment', 'permit', 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
   expect(fallback).toEqual([]);
