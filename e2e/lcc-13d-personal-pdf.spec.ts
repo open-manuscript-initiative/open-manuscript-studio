@@ -1,0 +1,241 @@
+import { createHash, createHmac } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { OmiPublicationBuild } from '../src/model/publicationBuild';
+import {
+  PERSONAL_FILE, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities, personalProofMessage,
+} from '../src/services/personalPdfProtocol';
+import { installMockStudioApi, publicationApiRoute, signInToStudio } from './support/mockStudioApi';
+import { openPublicationWorkspace } from './support/publicationWorkspace';
+
+const provider = 'https://provider.example.test:8443';
+const policyPath = '/api/v1/publication/personal-pdf';
+const title = 'Személyes PDF – árvíztűrő tükörfúrógép';
+const secret = Buffer.alloc(32, 23);
+const key = 'omipdf3_' + secret.toString('hex');
+const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+const pdf = Buffer.from('%PDF-1.7\nSynthetic personal export\n%%EOF\n');
+const output = digest(pdf);
+const prepared = ['policy', 'discover'];
+const rechecked = [...prepared, ...prepared];
+const failures = {
+  denied: { reason: 'institutional policy', calls: ['policy'] },
+  overBudget: { reason: 'a paid offer under the default free-only cap', calls: prepared },
+  revoked: { reason: 'loss of permission after consent', calls: [...prepared, 'policy'] },
+  requoted: { reason: 'a lower price after consent', calls: rechecked },
+  reflected: { reason: 'a provider echoing the job proof', calls: [...rechecked, 'HEAD'] },
+  cancelled: { reason: 'cancellation during rendering', calls: [...rechecked, 'HEAD', 'PUT', 'DELETE'] },
+  tampered: { reason: 'an altered artifact', calls: [...rechecked, 'HEAD', 'PUT', 'artifact', 'DELETE'] },
+};
+
+async function openPersonal(page: Page, mode: 'paid' | 'edit' | keyof typeof failures) {
+  const api = await installMockStudioApi(page);
+  await signInToStudio(page);
+  const studio = new URL(page.url()).origin;
+  const userId = await page.evaluate(async () => (await import('/src/store/authStore.ts')).useAuthStore.getState().session!.userId);
+  await page.context().addCookies([
+    { url: studio, name: 'omi_session', value: 'studio-only', httpOnly: true },
+    { url: provider, name: 'omi_session', value: 'private', secure: true, sameSite: 'None' },
+  ]);
+  const paid = mode === 'paid' || mode === 'requoted' || mode === 'overBudget';
+  const quote = personalCapabilities({ ...PERSONAL_LIMITS, region: 'HU', costMicros: paid ? 250_000 : 0 });
+  const calls: string[] = [];
+  const transfer = { input: '', authorization: '', job: '', html: '' };
+  await page.route(url => publicationApiRoute(url) || url.pathname.startsWith('/api/import/pdf') ||
+    url.origin === 'http://127.0.0.1:43871', async route => {
+    const request = route.request();
+    expect(request.url()).toBe(studio + policyPath);
+    expect(request.method()).toBe('GET');
+    expect(request.postDataBuffer()).toBeNull();
+    const headers = await request.allHeaders();
+    expect(headers.cookie).toContain('omi_session=studio-only');
+    expect(headers.authorization).toBeUndefined();
+    expect(headers['x-omi-compute-input']).toBeUndefined();
+    expect(JSON.stringify(headers)).not.toContain(key);
+    const denied = mode === 'denied' || (mode === 'revoked' && calls.includes('policy'));
+    calls.push('policy');
+    if (denied) return route.fulfill({ status: 403, json: { error: { code: 'DENIED' } } });
+    return route.fulfill({ json: { protocol: PERSONAL_PROTOCOL, mode: 'personal', userId } });
+  });
+  const cors = {
+    'Access-Control-Allow-Origin': studio,
+    'Access-Control-Allow-Methods': 'OPTIONS, HEAD, GET, PUT, DELETE',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-OMI-Compute-Input',
+    'Access-Control-Expose-Headers': 'X-OMI-Compute-Admission, X-OMI-Compute-Profile, X-OMI-Compute-Job, X-OMI-Compute-Input, X-OMI-Compute-Output, X-OMI-PDF-Renderer, X-OMI-PDF-Renderer-Version, Content-Length',
+  };
+  await page.route(provider + '/**', async route => {
+    const request = route.request();
+    const method = request.method();
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const headers = await request.allHeaders();
+    expect(headers.origin).toBe(studio);
+    expect(headers.cookie).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers['x-omi-native-client']).toBeUndefined();
+    expect(JSON.stringify(headers)).not.toContain(key);
+    const path = request.url().slice(provider.length);
+    if (method !== 'PUT') expect(request.postDataBuffer()).toBeNull();
+    if (method === 'GET' && path === PERSONAL_PATH + '/capabilities') {
+      expect(headers.authorization).toBeUndefined();
+      expect(headers['x-omi-compute-input']).toBeUndefined();
+      // Even a cheaper quote requires new consent.
+      const changed = mode === 'requoted' && calls.includes('discover');
+      calls.push('discover');
+      return route.fulfill({ headers: cors, json: changed ? personalCapabilities({ ...quote, costMicros: 240_000 }) : quote });
+    }
+    const { input } = transfer;
+    expect(headers['x-omi-compute-input']).toBe(input);
+    if (method === 'HEAD') {
+      calls.push(method);
+      const job = path.split('/').at(-1)!;
+      expect(job).toMatch(/^[a-f0-9]{32}$/);
+      expect(path).toBe(PERSONAL_PATH + '/jobs/' + job);
+      transfer.job = job;
+      transfer.authorization = headers.authorization;
+      const token = /^Bearer omipdf3_([1-9]\d{9})\.([a-f0-9]{64})$/.exec(headers.authorization);
+      if (!token) throw new Error('Expected a personal PDF job proof');
+      const sign = (direction: 'job' | 'admit') => createHmac('sha256', secret)
+        .update(personalProofMessage(direction, studio, provider, quote, job, input, Number(token[1]))).digest('hex');
+      expect(token[2]).toBe(sign('job'));
+      return route.fulfill({ status: 204, headers: {
+        ...cors, 'X-OMI-Compute-Admission': mode === 'reflected' ? token[2] : sign('admit'),
+      } });
+    }
+    const { job } = transfer;
+    const target = PERSONAL_PATH + '/jobs/' + job;
+    expect(headers.authorization).toBe(transfer.authorization);
+    if (method === 'GET' && path === target + '/artifact') {
+      calls.push('artifact');
+      const body = mode === 'tampered' ? Buffer.from(pdf.toString().replace('export', 'forged')) : pdf;
+      return route.fulfill({ body, contentType: 'application/pdf', headers: {
+        ...cors, 'Content-Length': String(body.length),
+        'X-OMI-Compute-Profile': quote.profile, 'X-OMI-Compute-Job': job,
+        'X-OMI-Compute-Input': input, 'X-OMI-Compute-Output': output,
+        'X-OMI-PDF-Renderer': quote.renderer, 'X-OMI-PDF-Renderer-Version': quote.rendererVersion,
+      } });
+    }
+    expect(path).toBe(target);
+    calls.push(method);
+    if (method === 'DELETE') return route.fulfill({ status: 204, headers: cors });
+    if (method === 'PUT') {
+      const body = request.postDataBuffer()!;
+      expect(digest(body)).toBe(input);
+      transfer.html = request.postDataJSON().html;
+      expect(transfer.html).toContain(title);
+      expect(transfer.html).not.toContain(key);
+      expect(body.toString()).toBe(JSON.stringify({ html: transfer.html, fileName: PERSONAL_FILE }));
+    } else expect(method).toBe('GET');
+    const status = method === 'PUT' ? 'queued' : mode === 'cancelled' ? 'running' : 'completed';
+    return route.fulfill({ status: method === 'PUT' ? 202 : 200, headers: cors, json: {
+      protocol: PERSONAL_PROTOCOL, job, input, status, progress: status === 'queued' ? 0 : status === 'running' ? 50 : 100,
+      output: status === 'completed' ? output : null,
+    } });
+  });
+
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async title => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle(title);
+    useStudioStore.getState().checkpoint('manual');
+  }, title);
+  const workspace = await openPublicationWorkspace(page);
+  await workspace.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
+  const panel = workspace.getByTestId('personal-pdf');
+  const field = (name: string) => panel.getByTestId('personal-pdf-' + name);
+  await panel.locator('summary').click();
+  await field('origin').fill(provider);
+  await field('region').selectOption('HU');
+  await expect(field('price')).toHaveValue('0');
+  if (paid && mode !== 'overBudget') await field('price').fill('0.25');
+  expect(calls).toEqual([]);
+
+  async function approve() {
+    await expect(field('input')).toContainText(/[a-f0-9]{64}/);
+    transfer.input = (await field('input').innerText()).match(/[a-f0-9]{64}/)![0];
+    const fee = paid ? '0.25 EUR' : '0.00 EUR';
+    await expect(panel.locator('dl')).toContainText(fee);
+    await expect(panel.locator('label').getByText(`${provider} · HU · ${fee}`, { exact: true })).toBeVisible();
+    await expect(field('key')).toHaveAttribute('type', 'password');
+    await expect(field('key')).toHaveValue('');
+    await expect(field('consent')).not.toBeChecked();
+    if (mode === 'paid') {
+      const local = await download(page, field('review'));
+      expect(local.fileName).toBe('personal-pdf-input.json');
+      expect(digest(local.bytes)).toBe(transfer.input);
+      await field('consent').check();
+      await expect(field('start')).toBeDisabled();
+    }
+    await field('key').fill(key);
+    await expect(field('consent')).not.toBeChecked();
+    await expect(field('start')).toBeDisabled();
+    await field('consent').check();
+    await expect(field('start')).toBeEnabled();
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(key);
+  }
+  await field('prepare').click();
+  if (mode !== 'denied' && mode !== 'overBudget') {
+    await approve();
+    expect(calls).toEqual(prepared);
+    if (mode !== 'edit') await field('start').click();
+  }
+  return { api, calls, panel, field, approve, transfer };
+}
+
+async function download(page: Page, button: Locator) {
+  const pending = page.waitForEvent('download');
+  await button.click();
+  const item = await pending;
+  return { fileName: item.suggestedFilename(), bytes: await readFile((await item.path())!) };
+}
+
+test('LCC-13d: an approved EUR 0.25 job goes directly to the chosen provider and yields a verified PDF and build record', async ({ page }) => {
+  const { api, calls, field, panel, transfer } = await openPersonal(page, 'paid');
+  await expect(field('success')).toBeVisible();
+  const artifact = await download(page, panel.getByRole('button', { name: /^Download document/ }));
+  const sidecar = await download(page, panel.getByRole('button', { name: 'Download verification JSON' }));
+  expect(artifact.bytes).toEqual(pdf);
+  const build = JSON.parse(sidecar.bytes.toString()) as OmiPublicationBuild;
+  expect(build.output).toMatchObject({ format: 'pdf-print', mediaType: 'application/pdf', fileName: artifact.fileName,
+    byteLength: pdf.length, digest: { algorithm: 'sha256', value: output } });
+  expect(build.rendererInput?.digest.value).toBe(digest(transfer.html));
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  for (const value of [sidecar.bytes.toString(), storage]) {
+    expect(value).not.toContain(key);
+    expect(value).not.toContain(transfer.authorization.split('.').at(-1)!);
+  }
+  expect(calls).toEqual([...rechecked, 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-13d: changing the budget or editing the manuscript discards consent and the key', async ({ page }) => {
+  const { calls, field, approve } = await openPersonal(page, 'edit');
+  await field('price').fill('0.25');
+  await expect(field('start')).toHaveCount(0);
+  await field('prepare').click();
+  await approve();
+  await page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().setTitle('Changed'));
+  await expect(field('start')).toHaveCount(0);
+  await field('prepare').click();
+  await expect(field('key')).toHaveValue('');
+  await expect(field('consent')).not.toBeChecked();
+  expect(calls).toEqual([...prepared, ...prepared, ...prepared]);
+});
+
+for (const mode of Object.keys(failures) as Array<keyof typeof failures>) {
+  test(`LCC-13d: ${failures[mode].reason} stops delivery without fallback`, async ({ page }) => {
+    const { api, calls, field, panel } = await openPersonal(page, mode);
+    if (mode === 'cancelled') {
+      await expect.poll(() => calls).toContain('GET');
+      await field('cancel').click();
+    }
+    await expect(field('error')).toBeVisible();
+    if (mode === 'overBudget') {
+      await expect(field('error')).toContainText('0.25 EUR');
+      await expect(field('key')).toHaveCount(0);
+    }
+    expect(calls.filter(call => call !== 'GET')).toEqual(failures[mode].calls);
+    await expect(field('success')).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: /^Download/ })).toHaveCount(0);
+    expect(api.unhandledRequests).toEqual([]);
+  });
+}

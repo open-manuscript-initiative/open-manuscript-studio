@@ -7,6 +7,9 @@ import {
   INSTITUTIONAL_FILE, INSTITUTIONAL_PATH,
   institutionalCapabilities,
 } from './institutionalPdfProtocol';
+import {
+  PERSONAL_FILE, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities, type PersonalPdfCapabilities, type PersonalPdfTerms,
+} from './personalPdfProtocol';
 import { DEFAULT_STUDIO_API_ORIGIN, getStudioApiBaseUrl } from './studioServer';
 
 export type RemotePdfProgress = {
@@ -87,14 +90,20 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
   return response;
 }
 
-async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity') {
+async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity', offer = false) {
   try {
     if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       throw new RemotePdfError(reason);
     }
     const blob = await readBoundedResponseBlob(response, 4096, signal);
-    const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer()));
-    if (data && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>;
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer());
+    const data: unknown = JSON.parse(raw);
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      // Offers are flat records with comma-free scalar fields only. An
+      // additional separator would let JSON.parse silently hide a duplicate.
+      if (offer && raw.split(',').length !== Object.keys(data).length) throw new RemotePdfError(reason);
+      return data as Record<string, unknown>;
+    }
   } catch { stop(response); }
   throw new RemotePdfError(reason);
 }
@@ -136,45 +145,70 @@ function failure(error: unknown, signal: AbortSignal): Reason {
   return 'failed';
 }
 
-type Profile = typeof PROBE_CAPABILITIES | ReturnType<typeof institutionalCapabilities>;
+type Profile = typeof PROBE_CAPABILITIES | ReturnType<typeof institutionalCapabilities> | PersonalPdfCapabilities;
 
-export async function checkPdfCapabilities(origin: string, profile: Profile, signal: AbortSignal) {
-  const path = profile.specimenOnly ? PROBE_PATH : INSTITUTIONAL_PATH;
+async function capabilities(origin: string, path: string, signal: AbortSignal) {
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   try {
     if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
     const response = await request(origin + path + '/capabilities', 'GET', bounded);
     if (response.status !== 200) { stop(response); throw new RemotePdfError('capability'); }
-    const advertised = await json(response, bounded, 'capability');
+    const advertised = await json(response, bounded, 'capability', path === PERSONAL_PATH);
     bounded.throwIfAborted();
-    const fields = Object.entries(profile);
-    if (Object.keys(advertised).length !== fields.length || fields.some(([key, value]) => advertised[key] !== value)) {
-      throw new RemotePdfError('capability');
-    }
+    return advertised;
   } catch (e) { throw new RemotePdfError(failure(e, bounded)); }
 }
 
-type Job = { kind: 'sample'; token: string } | {
-  kind: 'institutional';
-  html: string;
-  region: string;
-  approvedInput: string;
-  expiresAt: number;
-  authorize(binding: PdfJobBinding, signal: AbortSignal): Promise<string>;
-};
+function exactProfile(advertised: Record<string, unknown>, profile: Profile) {
+  const fields = Object.entries(profile);
+  if (Object.keys(advertised).length !== fields.length || fields.some(([key, value]) => advertised[key] !== value)) {
+    throw new RemotePdfError('capability');
+  }
+}
 
-/** Keep both destinations, credentials and request bodies disjoint. Only
+export async function checkPdfCapabilities(origin: string, profile: Profile, signal: AbortSignal) {
+  const path = profile.specimenOnly ? PROBE_PATH : profile.protocol === PERSONAL_PROTOCOL ? PERSONAL_PATH : INSTITUTIONAL_PATH;
+  exactProfile(await capabilities(origin, path, signal), profile);
+}
+
+export async function discoverPersonalPdf(origin: string, signal: AbortSignal) {
+  const advertised = await capabilities(origin, PERSONAL_PATH, signal);
+  try {
+    // Validate all variable terms, then require exactly the canonical profile.
+    const profile = personalCapabilities(advertised as unknown as PersonalPdfTerms);
+    exactProfile(advertised, profile);
+    return profile;
+  } catch { throw new RemotePdfError('capability'); }
+}
+
+type Manuscript = { html: string; approvedInput: string; expiresAt: number };
+type Job = { kind: 'sample'; token: string } | (Manuscript & ({
+  kind: 'institutional';
+  region: string;
+  authorize(binding: PdfJobBinding, signal: AbortSignal): Promise<string>;
+} | {
+  kind: 'personal';
+  capabilities: PersonalPdfCapabilities;
+  authorize(binding: PdfJobBinding, signal: AbortSignal): Promise<{
+    token: string; verifyAdmission(header: string | null): Promise<boolean>;
+  }>;
+}));
+
+/** Keep the destinations, credentials and request bodies disjoint. Only
  * the lifecycle and PDF verification are shared. */
 export async function renderRemotePdf(job: Job, origin: string, options: {
   signal: AbortSignal; onProgress: (state: RemotePdfProgress) => void;
 }, current: () => void) {
   if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
   const { onProgress } = options;
-  const profile = job.kind === 'sample' ? PROBE_CAPABILITIES : institutionalCapabilities(job.region);
-  const path = job.kind === 'sample' ? PROBE_PATH : INSTITUTIONAL_PATH;
-  const document = job.kind === 'sample' ? PROBE_DOCUMENT : { html: job.html, fileName: INSTITUTIONAL_FILE };
+  const profile = job.kind === 'sample' ? PROBE_CAPABILITIES :
+    job.kind === 'personal' ? job.capabilities : institutionalCapabilities(job.region);
+  const path = job.kind === 'sample' ? PROBE_PATH : job.kind === 'personal' ? PERSONAL_PATH : INSTITUTIONAL_PATH;
+  const document = job.kind === 'sample' ? PROBE_DOCUMENT :
+    { html: job.html, fileName: job.kind === 'personal' ? PERSONAL_FILE : INSTITUTIONAL_FILE };
   let token = '';
-  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(120_000)]);
+  const timeout = job.kind === 'personal' ? job.capabilities.maxRenderSeconds * 1000 : 120_000;
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]);
   let submitted: { url: string; input: string } | undefined;
   let output = '';
   let artifact: PdfRenderResult | undefined;
@@ -184,28 +218,36 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     try { onProgress({ status, progress }); } catch { /* A view cannot interrupt cleanup. */ }
   };
   const submit = async (body: string, binding: PdfJobBinding, active: AbortSignal) => {
+    let verifyAdmission: ((header: string | null) => Promise<boolean>) | undefined;
     if (job.kind === 'sample') {
       if (body !== PROBE_BODY) throw new RemotePdfError('integrity');
       if (typeof job.token !== 'string' || !PROBE_TOKEN.test(job.token)) throw new RemotePdfError('authorization');
       token = job.token;
     } else {
       if (binding.input !== job.approvedInput || utf8ByteLength(body) > profile.maxInputBytes) throw new RemotePdfError('consent');
-      token = await job.authorize(binding, active);
-      if (!/^omipdf2_[1-9]\d{9}\.[A-Za-z0-9_-]{86}\.[a-f0-9]{64}$/.test(token)) throw new RemotePdfError('authorization');
+      if (job.kind === 'personal') {
+        ({ token, verifyAdmission } = await job.authorize(binding, active));
+        if (!/^omipdf3_[1-9]\d{9}\.[a-f0-9]{64}$/.test(token) || !verifyAdmission) throw new RemotePdfError('authorization');
+      } else {
+        token = await job.authorize(binding, active);
+        if (!/^omipdf2_[1-9]\d{9}\.[A-Za-z0-9_-]{86}\.[a-f0-9]{64}$/.test(token)) throw new RemotePdfError('authorization');
+      }
     }
     const url = origin + path + '/jobs/' + binding.job;
     const auth = { token, input: binding.input };
     current();
     active.throwIfAborted();
-    if (job.kind === 'institutional') {
+    if (job.kind !== 'sample') {
       // Prove the provider accepts this permit before releasing any bytes.
       const admission = await request(url, 'HEAD', active, auth);
       stop(admission);
-      if (admission.status !== 204) throw new RemotePdfError('authorization');
+      if (admission.status !== 204 || (verifyAdmission && !await verifyAdmission(admission.headers.get('X-OMI-Compute-Admission')))) {
+        throw new RemotePdfError('authorization');
+      }
       current();
       active.throwIfAborted();
       if (Date.now() >= job.expiresAt) throw new RemotePdfError('consent');
-      const issued = Number(token.slice('omipdf2_'.length, token.indexOf('.')));
+      const issued = Number(token.slice(token.indexOf('_') + 1, token.indexOf('.')));
       if (Date.now() >= (issued + 30) * 1000) throw new RemotePdfError('authorization');
     }
     submitted = { url, input: binding.input };
@@ -247,6 +289,7 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     report('submitting', 0);
     const provider = verifiedPdfProvider(PDF_COMPUTE_PROFILE, current, submit);
     artifact = await provider.renderPdf(document.html, document.fileName, signal);
+    signal.throwIfAborted();
   } catch (e) { error = failure(e, signal); }
   finally {
     if (submitted) {
@@ -261,7 +304,9 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
     }
   }
   if (!error) {
-    try { signal.throwIfAborted(); current(); } catch (e) { error = failure(e, signal); }
+    // A verified result met its deadline. DELETE has its own budget, while
+    // caller cancellation and document changes still invalidate delivery.
+    try { options.signal.throwIfAborted(); current(); } catch (e) { error = failure(e, options.signal); }
   }
   if (error || !artifact) throw new RemotePdfError(error ?? 'failed', cleanup);
   return Object.freeze({ artifact, sha256: output, cleanupConfirmed: cleanup === true });

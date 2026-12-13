@@ -6,8 +6,11 @@ import { useAuthStore } from '../store/authStore';
 import { downloadBlobInBrowser } from '../services/browserBlobDownload';
 import { buildSelectedPdfSource, pdfFileName, type PdfContentMode, type PdfExportMode } from '../services/exportPdf';
 import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../services/institutionalPdf';
+import { PersonalPdfLimitError, preparePersonalPdf, defaultPersonalPdfSettings, type PersonalPdfSession, type PersonalPdfSettings } from '../services/personalPdf';
+import { PERSONAL_SECRET } from '../services/personalPdfProtocol';
 import { preparePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
 import { RemotePdfError, type RemotePdfProgress } from '../services/remotePdfJob';
+import { personalFee, personalPdfCopy, PersonalPdfFields, PersonalPdfQuote } from './PersonalPdfSettings';
 import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import './ExternalPdfProbe.css';
 
@@ -65,32 +68,60 @@ const labels = {
 interface Options {
   locale: string; mode: PdfExportMode; content: PdfContentMode; selection: string; disabled: boolean;
 }
-type Copy = typeof labels.en;
 type Prepared = {
-  session: InstitutionalPdfSession; title: string;
-  submit: (onProgress: (progress: RemotePdfProgress) => void) => Promise<WebPublicationDownload>;
+  session: InstitutionalPdfSession | PersonalPdfSession; title: string;
+  submit: (key: string, onProgress: (progress: RemotePdfProgress) => void) => Promise<WebPublicationDownload>;
 };
 
-export function InstitutionalPdfExport(props: Options) {
-  const copy = labels[props.locale.split('-')[0] as keyof typeof labels] ?? labels.en;
+export function PrivatePdfExports(props: Options) {
+  return <>
+    <ExportPanel {...props} personal={false} />
+    <ExportPanel {...props} personal />
+  </>;
+}
+
+type PanelProps = Options & { personal: boolean };
+
+function copyFor(locale: string, personal: boolean) {
+  const base = labels[locale.split('-')[0] as keyof typeof labels] ?? labels.en;
+  const extra = personalPdfCopy(locale);
+  return personal ? { ...base, ...extra } : { ...extra, ...base };
+}
+
+function ExportPanel(props: PanelProps) {
+  const copy = copyFor(props.locale, props.personal);
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDetailsElement>(null);
-  return <details ref={panel} className="external-pdf-probe" data-testid="inst-pdf" onToggle={event => setOpen(event.currentTarget.open)}>
+  const prefix = props.personal ? 'personal-pdf' : 'inst-pdf';
+  return <details ref={panel} className="external-pdf-probe" data-testid={prefix} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{copy.title}</summary>
-    {open && <ExportForm {...props} copy={copy} panel={panel} />}
+    {open && <ExportForm {...props} copy={copy} panel={panel} prefix={prefix} />}
   </details>;
 }
 
-function ExportForm({ mode, content, selection, disabled, copy, panel }: Options & { copy: Copy; panel: RefObject<HTMLDetailsElement | null> }) {
+function ExportForm({ locale, mode, content, selection, disabled, copy, panel, personal, prefix }: PanelProps & {
+  copy: ReturnType<typeof copyFor>; panel: RefObject<HTMLDetailsElement | null>; prefix: string;
+}) {
+  const [settings, setSettings] = useState<PersonalPdfSettings>(defaultPersonalPdfSettings);
+  const secret = useRef<HTMLInputElement>(null);
+  const [hasKey, setHasKey] = useState(false);
   const [prepared, setPrepared] = useState<Prepared>();
   const [consent, setConsent] = useState(false);
   const [progress, setProgress] = useState<RemotePdfProgress>();
   const [busy, setBusy] = useState(false);
   const [download, setDownload] = useState<WebPublicationDownload>();
   const [cleanup, setCleanup] = useState<boolean | null>(null);
-  const [error, setError] = useState<RemotePdfError['reason']>();
+  const [error, setError] = useState<RemotePdfError['reason'] | PersonalPdfLimitError>();
   const active = useRef<AbortController | null>(null);
   const capturing = useRef(false);
+
+  function changeSettings(next: PersonalPdfSettings) {
+    if (busy) return;
+    active.current?.abort();
+    active.current = null;
+    setSettings(next); setPrepared(undefined); setConsent(false); setHasKey(false);
+    setError(undefined); setDownload(undefined); setCleanup(null);
+  }
 
   useLayoutEffect(() => {
     function discard() {
@@ -135,7 +166,7 @@ function ExportForm({ mode, content, selection, disabled, copy, panel }: Options
     active.current?.abort();
     const request = new AbortController();
     active.current = request;
-    setBusy(true); setConsent(false); setPrepared(undefined); setDownload(undefined);
+    setBusy(true); setConsent(false); setHasKey(false); setPrepared(undefined); setDownload(undefined);
     setError(undefined); setCleanup(null); setProgress(undefined);
     const { signal } = request;
     try {
@@ -154,12 +185,13 @@ function ExportForm({ mode, content, selection, disabled, copy, panel }: Options
       current();
       const profile = resolvePublicationProfile(manuscript);
       const html = await buildSelectedPdfSource(manuscript, profile, mode, content);
-      const session = await prepareInstitutionalPdf(html, signal, current);
+      const session = personal ? await preparePersonalPdf(html, settings, signal, current) :
+        await prepareInstitutionalPdf(html, signal, current);
       current();
       setPrepared({
         session, title: manuscript.title || manuscript.id,
-        async submit(onProgress) {
-          const result = await session.run({ approved: true, input: session.input, origin: session.origin }, onProgress);
+        async submit(key, onProgress) {
+          const result = await session.run({ approved: true, input: session.input, origin: session.origin }, onProgress, key);
           current();
           setCleanup(result.cleanupConfirmed);
           const fileName = pdfFileName(manuscript, mode);
@@ -174,14 +206,15 @@ function ExportForm({ mode, content, selection, disabled, copy, panel }: Options
         },
       });
     } catch (e) {
-      if (active.current === request) setError(signal.aborted ? 'cancelled' : e instanceof RemotePdfError ? e.reason : 'failed');
+      if (active.current === request) setError(signal.aborted ? 'cancelled' :
+        e instanceof PersonalPdfLimitError ? e : e instanceof RemotePdfError ? e.reason : 'failed');
     } finally { if (active.current === request) setBusy(false); }
   }
 
   function review() {
     if (!prepared) return;
     try {
-      downloadBlobInBrowser(prepared.session.reviewCopy(), 'institutional-pdf-input.json');
+      downloadBlobInBrowser(prepared.session.reviewCopy(), personal ? 'personal-pdf-input.json' : 'institutional-pdf-input.json');
     } catch {
       setPrepared(undefined); setConsent(false); setError('consent');
     }
@@ -190,9 +223,12 @@ function ExportForm({ mode, content, selection, disabled, copy, panel }: Options
   async function submit() {
     const request = active.current;
     if (!request || !consent || !prepared || busy || disabled) return;
-    setBusy(true); setPrepared(undefined); setConsent(false);
+    const key = secret.current?.value ?? '';
+    if (personal && !PERSONAL_SECRET.test(key)) return;
+    if (secret.current) secret.current.value = '';
+    setHasKey(false); setBusy(true); setPrepared(undefined); setConsent(false);
     try {
-      const ready = await prepared.submit(state => { if (active.current === request) setProgress(state); });
+      const ready = await prepared.submit(key, state => { if (active.current === request) setProgress(state); });
       if (active.current === request && !request.signal.aborted) setDownload(ready);
     } catch (e) {
       if (active.current !== request) return;
@@ -203,32 +239,44 @@ function ExportForm({ mode, content, selection, disabled, copy, panel }: Options
 
   return <div className="external-pdf-probe__body">
     <p>{copy.intro}</p>
-    {!busy && !prepared && <button type="button" className="studio-menu-secondary-action" data-testid="inst-pdf-prepare" disabled={disabled} onClick={() => void prepare()}>{copy.prepare}</button>}
+    {personal && <PersonalPdfFields settings={settings} onChange={changeSettings} copy={copy} disabled={busy || disabled} />}
+    {!busy && !prepared && <button type="button" className="studio-menu-secondary-action" data-testid={prefix + '-prepare'} disabled={disabled} onClick={() => void prepare()}>{copy.prepare}</button>}
     {prepared && <>
       <strong>{prepared.title} · {selection}</strong>
       <dl>
         <div><dt>{copy.provider}</dt><dd>{prepared.session.origin} · {prepared.session.capabilities.region}</dd></div>
-        <div><dt>{copy.terms}</dt><dd>{copy.free}</dd></div>
+        <div><dt>{copy.terms}</dt><dd>{'currency' in prepared.session.capabilities
+          ? <PersonalPdfQuote copy={copy} terms={prepared.session.capabilities} locale={locale} /> : copy.free}</dd></div>
       </dl>
       <p>{prepared.session.capabilities.renderer} {prepared.session.capabilities.rendererVersion} · {prepared.session.bytes.toLocaleString()} B</p>
       <p>{copy.review}</p>
-      <code data-testid="inst-pdf-input">{prepared.session.input}</code>
-      <button type="button" className="studio-menu-secondary-action" data-testid="inst-pdf-review" onClick={review}>{copy.saveInput}</button>
+      <code data-testid={prefix + '-input'}>{prepared.session.input}</code>
+      <button type="button" className="studio-menu-secondary-action" data-testid={prefix + '-review'} onClick={review}>{copy.saveInput}</button>
+      {personal && <label>{copy.key}
+        <input ref={secret} type="password" autoComplete="off" spellCheck={false} data-testid="personal-pdf-key"
+          onChange={event => { setHasKey(PERSONAL_SECRET.test(event.target.value)); setConsent(false); }} />
+      </label>}
       <label className="external-pdf-probe__approval">
-        <input type="checkbox" data-testid="inst-pdf-consent" checked={consent} onChange={event => setConsent(event.target.checked)} />
-        {copy.consent}
+        <input type="checkbox" data-testid={prefix + '-consent'} checked={consent} onChange={event => setConsent(event.target.checked)} />
+        <span>{'currency' in prepared.session.capabilities && <>
+          <strong>{prepared.session.origin} · {prepared.session.capabilities.region} · {personalFee(prepared.session.capabilities, locale)}</strong><br />
+        </>}{copy.consent}</span>
       </label>
-      <button type="button" className="studio-menu-primary-action" data-testid="inst-pdf-start" disabled={!consent || disabled} onClick={() => void submit()}>{copy.start}</button>
+      <button type="button" className="studio-menu-primary-action" data-testid={prefix + '-start'} disabled={!consent || disabled || (personal && !hasKey)} onClick={() => void submit()}>{copy.start}</button>
     </>}
     {busy && <div className="external-pdf-probe__row">
       <span role="status">{progress ? copy.phase[progress.status] : copy.preparing}</span>
-      <button type="button" data-testid="inst-pdf-cancel" onClick={() => active.current?.abort()}>{copy.cancel}</button>
+      <button type="button" data-testid={prefix + '-cancel'} onClick={() => active.current?.abort()}>{copy.cancel}</button>
     </div>}
-    {error && <p role="alert" data-testid="inst-pdf-error">{error === 'authorization' ? copy.denied :
-      error === 'consent' ? copy.expired : error === 'cancelled' ? copy.cancelled : error === 'capability' ? copy.incompatible : copy.failed}</p>}
+    {error && <p role="alert" data-testid={prefix + '-error'}>{error instanceof PersonalPdfLimitError ? <>
+      {copy.refused}<br />{error.offer.region} · {error.bytes.toLocaleString(locale)} B<br />
+      <PersonalPdfQuote copy={copy} terms={error.offer} locale={locale} />
+    </> : error === 'authorization' ? copy.denied :
+      error === 'consent' ? copy.expired : error === 'cancelled' ? copy.cancelled : error === 'capability' ? copy.incompatible :
+      error === 'origin' && personal ? copy.invalidOrigin : copy.failed}</p>}
     {cleanup !== null && <p role={cleanup ? 'status' : 'alert'}>{cleanup ? copy.deleted : copy.retained}</p>}
     {download && <>
-      <p data-testid="inst-pdf-success">{copy.verified}</p>
+      <p data-testid={prefix + '-success'}>{copy.verified}</p>
       <WebPublicationDownloads download={download} />
     </>}
   </div>;

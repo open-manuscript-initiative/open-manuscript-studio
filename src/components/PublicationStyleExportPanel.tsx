@@ -1,6 +1,6 @@
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
-import { InstitutionalPdfExport } from './InstitutionalPdfExport';
+import { PrivatePdfExports } from './InstitutionalPdfExport';
 import { LocalPublicationPages } from './LocalPublicationPages';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { printProductionCopy } from '../i18n/printProduction';
@@ -393,7 +393,7 @@ export function PublicationStyleExportPanel() {
         </article>
       </div>
 
-      {!isNativeStudio() && <InstitutionalPdfExport
+      {!isNativeStudio() && <PrivatePdfExports
         key={JSON.stringify([manuscriptId, pdfMode, pdfContentMode])}
         locale={locale} mode={pdfMode} content={pdfContentMode} disabled={busy !== null}
         selection={(pdfContentMode === 'publication' ? copy.pdfPublication : copy.pdfEditorial) +

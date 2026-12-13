@@ -36,3 +36,17 @@
 .external-pdf-probe__approval input { flex-shrink: 0; margin-top: 0.3rem; }
 .external-pdf-probe__body button { justify-self: start; padding: 0.35rem 0.65rem; }
 .external-pdf-probe__body progress { max-width: 100%; align-self: center; }
+.personal-pdf-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: end;
+  gap: 0.6rem 1rem;
+}
+.personal-pdf-settings label { min-width: 0; }
+.personal-pdf-settings label:first-child { grid-column: 1 / -1; }
+.personal-pdf-settings select {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.35rem;
+}

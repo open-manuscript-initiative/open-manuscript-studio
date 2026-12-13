@@ -120,6 +120,10 @@ must never be used for remote jobs.
 snapshot to reach an institution's dedicated HTTPS provider after two
 approvals. Its web export uses the same artifact verifier and build manifest.
 
-LCC-13 remains open for general third-party delegation, configurable cost
-limits, native support and versioned discovery of fonts, tools and print
-profiles. The Studio API must never relay provider job content or credentials.
+[LCC-13d](personal-pdf-export.md) lets a signed-in user on a personal
+installation choose an HTTPS provider and set a per-job fee, size and time
+budget. Each export requires a separate review and explicit consent.
+
+LCC-13 remains open for general third-party delegation, native support and
+versioned discovery of fonts, tools and print profiles. The Studio API must
+never relay provider job content or credentials.

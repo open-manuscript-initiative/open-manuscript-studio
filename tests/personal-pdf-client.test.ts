@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import test, { type TestContext } from 'node:test';
+import { preparePersonalPdf } from '../src/services/personalPdf.ts';
+import {
+  PERSONAL_FILE, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities,
+} from '../src/services/personalPdfProtocol.ts';
+import { publicationProvenanceBudget } from '../src/services/publicationProvenanceBudget.ts';
+import { useAuthStore } from '../src/store/authStore.ts';
+
+const studio = 'https://author.example.test';
+const api = '/api/v1/publication/personal-pdf';
+const origin = 'https://render.example.test:8443';
+const account = { userId: randomUUID(), createdAt: '2026-01-01', lastActivityAt: '2026-01-01' };
+const policy = { protocol: PERSONAL_PROTOCOL, mode: 'personal', userId: account.userId };
+const settings = { origin, region: 'HU', price: '0', inputLimit: '16', outputLimit: '32', retention: '300', runtime: '120' };
+const quote = personalCapabilities({ ...PERSONAL_LIMITS, region: 'HU' });
+const secret = randomBytes(32);
+const key = 'omipdf3_' + secret.toString('hex');
+const html = '<p title="study">Árvíztűrő</p>';
+const body = JSON.stringify({ html, fileName: PERSONAL_FILE });
+const input = createHash('sha256').update(body).digest('hex');
+const approval = { origin, input, approved: true };
+const pdf = Buffer.from('%PDF-1.7\nSynthetic study\n%%EOF\n');
+const output = createHash('sha256').update(pdf).digest('hex');
+
+function fixture(t: TestContext) {
+  for (const [name, value] of [['location', new URL(studio)], ['isSecureContext', true]] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  const session = useAuthStore.getState().session;
+  useAuthStore.setState({ session: account });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const responses = {
+    policy: () => Response.json(policy),
+    capabilities: () => Response.json(quote),
+    signedTerms: quote,
+    onHead: () => {},
+    onPut: () => {},
+    onDelete: () => {},
+  };
+  const calls: string[] = [];
+  const requests: { url: string; init: RequestInit }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    requests.push({ url, init });
+    if (url === api) { calls.push('policy'); return responses.policy(); }
+    if (url === origin + PERSONAL_PATH + '/capabilities') { calls.push('discover'); return responses.capabilities(); }
+    const job = url.match(/\/jobs\/([a-f0-9]{32})/)?.[1];
+    calls.push(init.method!);
+    if (init.method === 'HEAD') {
+      const issued = Math.floor(now / 1000);
+      // Independent wire representation so a field dropped on both sides still fails.
+      const admission = createHmac('sha256', secret).update(JSON.stringify([
+        PERSONAL_PROTOCOL, 'admit', studio, origin, responses.signedTerms, job, input, issued,
+      ])).digest('hex');
+      responses.onHead();
+      return new Response(null, { status: 204, headers: { 'X-OMI-Compute-Admission': admission } });
+    }
+    if (init.method === 'PUT') {
+      responses.onPut();
+      return Response.json({ protocol: PERSONAL_PROTOCOL, job, input, status: 'completed', progress: 100, output });
+    }
+    if (init.method === 'GET' && url.endsWith('/artifact')) return new Response(pdf, { headers: {
+      'Content-Length': String(pdf.length), 'Content-Type': 'application/pdf', 'X-OMI-Compute-Profile': quote.profile,
+      'X-OMI-Compute-Job': job!, 'X-OMI-Compute-Input': input, 'X-OMI-Compute-Output': output,
+      'X-OMI-PDF-Renderer': quote.renderer, 'X-OMI-PDF-Renderer-Version': quote.rendererVersion,
+    } });
+    if (init.method === 'DELETE') responses.onDelete();
+    return new Response(null, { status: init.method === 'DELETE' ? 204 : 403 });
+  });
+  t.after(() => {
+    useAuthStore.setState({ session });
+    assert.equal(publicationProvenanceBudget.activeBuilds, 0);
+    assert.equal(publicationProvenanceBudget.inputBytes, 0);
+    for (const { url, init } of requests) {
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.cache, 'no-store');
+      assert.equal(init.body, init.method === 'PUT' ? body : undefined);
+      const headers = new Headers(init.headers);
+      assert.ok(!JSON.stringify([url, [...headers], init.body]).includes(secret.toString('hex')));
+      if (url === api) {
+        assert.equal(init.credentials, 'include');
+        assert.equal(init.method, 'GET');
+        assert.deepEqual([...headers.keys()], ['accept']);
+      } else {
+        assert.ok(url.startsWith(origin + PERSONAL_PATH + '/'));
+        assert.equal(init.credentials, 'omit');
+        assert.equal(init.referrerPolicy, 'no-referrer');
+        if (url.endsWith('/capabilities')) assert.deepEqual([...headers.keys()], ['accept']);
+      }
+    }
+  });
+  return { calls, responses, advance: (ms: number) => { now += ms; },
+    prepare: (changes: Partial<typeof settings> = {}, source = html) =>
+      preparePersonalPdf(source, { ...settings, ...changes }, new AbortController().signal, () => {}) };
+}
+
+type Session = Awaited<ReturnType<typeof preparePersonalPdf>>;
+const run = (s: Session, password = key, consent = approval) => s.run(consent, () => {}, password);
+
+test('reject ambiguous prices, invalid resource limits and oversized UTF-8 input before discovery', async t => {
+  const { calls, prepare } = fixture(t);
+  for (const price of ['', 'NaN', 'Infinity', '-1', '1e1', '0.001', '1,1.0', '100.01']) {
+    await assert.rejects(prepare({ price }), { reason: 'capability' });
+  }
+  for (const change of [{ inputLimit: '0' }, { inputLimit: '17' }, { outputLimit: '33' }, { outputLimit: '1.9' },
+    { retention: '179' }, { retention: '301' }, { runtime: '14' }, { runtime: '121' }, { region: 'US' }]) {
+    await assert.rejects(prepare(change), { reason: 'capability' });
+  }
+  await assert.rejects(prepare({ inputLimit: '1' }, 'é'.repeat(512 * 1024)), { reason: 'capability' });
+  assert.deepEqual(calls, []);
+});
+
+test('both decimal separators accept exact EUR cents without float rounding or upward tolerance', async t => {
+  const { prepare, responses } = fixture(t);
+  for (const [price, costMicros] of [['0.29', 290_000], ['0,29', 290_000], ['1,2', 1_200_000], ['100', 100_000_000]] as const) {
+    responses.capabilities = () => Response.json({ ...quote, costMicros });
+    assert.equal((await prepare({ price })).capabilities.costMicros, costMicros);
+    responses.capabilities = () => Response.json({ ...quote, costMicros: costMicros + 10_000 });
+    await assert.rejects(prepare({ price }), { reason: 'capability' });
+  }
+});
+
+test('a different account, deployment or ambiguous response cannot enable a personal destination', async t => {
+  const { calls, prepare, responses } = fixture(t);
+  for (const change of [{ userId: randomUUID() }, { mode: 'institutional' }, { protocol: 'old' }, { origin }]) {
+    responses.policy = () => Response.json({ ...policy, ...change });
+    await assert.rejects(prepare(), { reason: 'authorization' });
+  }
+  assert.deepEqual(calls, Array(4).fill('policy'));
+});
+
+test('unknown terms, unsupported fees and exceeded provider or user limits stop at discovery', async t => {
+  const { calls, prepare, responses } = fixture(t);
+  for (const change of [{ region: 'DE' }, { currency: 'USD' }, { costMicros: '0' }, { costMicros: 1 },
+    { costMicros: -10_000 }, { maxInputBytes: Buffer.byteLength(body) - 1 }, { maxOutputBytes: 0 },
+    { maxRenderSeconds: 12 }, { retentionSeconds: 179 }, { pricePerPage: 1 }, { rendererVersion: 'latest' },
+    { protocol: 'other' }, { specimenOnly: true }, { jobsUrl: studio }]) {
+    responses.capabilities = () => Response.json({ ...quote, ...change });
+    await assert.rejects(prepare({ price: '1' }), { reason: 'capability' });
+  }
+  responses.capabilities = () => new Response('{"costMicros":800000,' + JSON.stringify(quote).slice(1), {
+    headers: { 'Content-Type': 'application/json' },
+  });
+  await assert.rejects(prepare(), { reason: 'capability' });
+  responses.capabilities = () => Response.json(quote);
+  for (const change of [{ runtime: '119' }, { retention: '299' }, { outputLimit: '31' }]) {
+    await assert.rejects(prepare(change), { reason: 'capability' });
+  }
+  assert.ok(calls.every(call => call === 'policy' || call === 'discover'));
+});
+
+test('local review binds exact bytes, identity and origin, and rejects malformed keys before admission', async t => {
+  const { prepare, calls } = fixture(t);
+  const session = await prepare();
+  assert.ok(Object.isFrozen(session) && Object.isFrozen(session.capabilities));
+  assert.equal(session.bytes, Buffer.byteLength(body));
+  assert.equal(session.input, input);
+  assert.equal(await session.reviewCopy().text(), body);
+  for (const change of [{ approved: false }, { input: output }, { origin: studio }]) {
+    await assert.rejects(run(session, key, { ...approval, ...change }), { reason: 'consent' });
+  }
+  for (const invalid of ['', key + '\n', key.slice(1), key.replace('omipdf3_', 'omipdf1_')]) {
+    await assert.rejects(run(await prepare(), invalid), { reason: 'authorization' });
+  }
+  assert.ok(!calls.includes('HEAD'));
+});
+
+test('proof for a different fee cannot admit the manuscript or authorize a second attempt', async t => {
+  const { prepare, responses, calls } = fixture(t);
+  responses.signedTerms = personalCapabilities({ ...quote, costMicros: 10_000 });
+  const session = await prepare({ price: '1' });
+  const attempt = run(session);
+  await assert.rejects(run(session), { reason: 'consent' });
+  await assert.rejects(attempt, { reason: 'authorization' });
+  assert.throws(() => session.reviewCopy(), { reason: 'consent' });
+  assert.deepEqual(calls, ['policy', 'discover', 'policy', 'discover', 'HEAD']);
+});
+
+test('a valid admission still checks the session and both deadlines immediately before transfer', async t => {
+  const { prepare, responses, advance, calls } = fixture(t);
+  responses.onHead = () => advance(30_000);
+  await assert.rejects(run(await prepare()), { reason: 'authorization' });
+  const session = await prepare();
+  advance(119_000);
+  responses.onHead = () => advance(1_000);
+  await assert.rejects(run(session), { reason: 'consent' });
+  responses.onHead = () => useAuthStore.setState({ session: { ...account, createdAt: 'new-session' } });
+  await assert.rejects(run(await prepare()), { reason: 'consent' });
+  assert.deepEqual(calls.filter(call => call !== 'policy' && call !== 'discover'), ['HEAD', 'HEAD', 'HEAD']);
+});
+
+test('admission binds the quoted terms even when they differ from the user caps, and exact byte limits pass', async t => {
+  const { prepare, responses, calls } = fixture(t);
+  responses.signedTerms = personalCapabilities({ ...quote, costMicros: 290_000, maxInputBytes: Buffer.byteLength(body),
+    maxOutputBytes: pdf.length, maxRenderSeconds: 15, retentionSeconds: 180 });
+  responses.capabilities = () => Response.json(Object.fromEntries(Object.entries(responses.signedTerms).reverse()));
+  const result = await run(await prepare({ price: '0,30', inputLimit: '1', outputLimit: '1' }));
+  assert.equal(result.sha256, output);
+  assert.equal(result.cleanupConfirmed, true);
+  assert.deepEqual(calls, ['policy', 'discover', 'policy', 'discover', 'HEAD', 'PUT', 'GET', 'DELETE']);
+});
+
+test('an otherwise valid PDF one byte over the agreed output limit is discarded and deleted', async t => {
+  const { prepare, responses, calls } = fixture(t);
+  responses.signedTerms = personalCapabilities({ ...quote, maxOutputBytes: pdf.length - 1 });
+  responses.capabilities = () => Response.json(responses.signedTerms);
+  await assert.rejects(run(await prepare()), { reason: 'integrity', cleanupConfirmed: true });
+  assert.deepEqual(calls.slice(-4), ['HEAD', 'PUT', 'GET', 'DELETE']);
+});
+
+test('the agreed render deadline aborts delivery and still allows independent cleanup', async t => {
+  const { prepare, responses, calls } = fixture(t);
+  const timeout = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 15_000 ? timeout.signal : new AbortController().signal);
+  responses.signedTerms = personalCapabilities({ ...quote, maxRenderSeconds: 15 });
+  responses.capabilities = () => Response.json(responses.signedTerms);
+  responses.onPut = () => timeout.abort(new DOMException('expired', 'TimeoutError'));
+  await assert.rejects(run(await prepare({ runtime: '15' })), { reason: 'timeout', cleanupConfirmed: true });
+  assert.deepEqual(calls.slice(-3), ['HEAD', 'PUT', 'DELETE']);
+});
+
+test('cleanup time does not consume the render budget after verification', async t => {
+  const { prepare, responses, calls } = fixture(t);
+  const timeout = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 15_000 ? timeout.signal : new AbortController().signal);
+  responses.signedTerms = personalCapabilities({ ...quote, costMicros: 10_000, maxRenderSeconds: 15 });
+  responses.capabilities = () => Response.json(responses.signedTerms);
+  responses.onDelete = () => timeout.abort(new DOMException('expired', 'TimeoutError'));
+  const ready = await run(await prepare({ price: '0,01', runtime: '15' }));
+  assert.equal(ready.sha256, output);
+  assert.equal(ready.cleanupConfirmed, true);
+  assert.deepEqual(calls.slice(-4), ['HEAD', 'PUT', 'GET', 'DELETE']);
+});
