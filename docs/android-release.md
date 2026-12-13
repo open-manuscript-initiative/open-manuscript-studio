@@ -54,6 +54,21 @@ Never place any of these values in source files, workflow YAML, issues, pull req
 
 ## 4. Build a signed release in GitHub
 
+### Automatic internal testing
+
+Merge the Studio version bump and the higher Android `versionCode` together.
+After **OMI Studio CI/CD** succeeds for that push to `main`, **Android Release**
+checks the version against the first parent on `main`. Only the tested commit
+at the head of `main` is eligible. The workflow signs the APK and AAB, verifies
+the bundle, credentials and live App Links, then submits the AAB as a completed
+release to Google Play **internal** testing. This does not publish to production
+or promote an RC to the public updater.
+
+PR builds, ordinary pushes and replays of a previously successful CI run do
+not upload. A successful retry after failed CI is eligible. If another merge
+supersedes the version bump before CI completes, or the upload fails, check
+the latest green commit and Play Console before starting a fresh manual run.
+
 ### Reserve a fresh Android build number
 
 The checked-in `bundle.android.versionCode` is the repository floor. The
@@ -66,12 +81,13 @@ Do not use **Re-run jobs** from an already uploaded Android Release run as a new
 Play upload: retries deliberately keep the same derived code. Start a new
 workflow run so the next release receives a higher code.
 
-The AGP 9 experiment reserved codes 1015 through 1019. The checked-in floor for
-**0.3.0-beta.13** uses versionCode floor **1212**. The Android Release workflow derives
-a fresh code above that floor from the workflow run number without modifying the
-protected main branch. Always start a new Android Release run for a new Play
-upload; do not reuse a previously uploaded run.
+Check the direct APK floor in [the Android configuration](../src-tauri/tauri.android.conf.json)
+and the run offset in [Android Release](../.github/workflows/android-release.yml).
+The [current candidate notes](release/README.md) list both identities. Check
+the highest code on all active tracks when reserving a new range. The workflow
+run counter includes skipped builds, so allow for gaps.
 
+### Manual build or recovery
 
 Open:
 
@@ -132,9 +148,10 @@ After the application exists in Play Console:
 3. grant it only the Play Console permissions required to create testing releases;
 4. store the service-account JSON as `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in GitHub Actions secrets.
 
-Then run the **Android Release** workflow with Play upload enabled and select a track:
+Automatic version releases use only `internal`. For manual uploads, enable Play
+upload in **Android Release** and select a testing track:
 
-- `internal` — recommended for initial automated testing;
+- `internal` — the same testing track as automatic releases;
 - `alpha` — closed/alpha testing where configured;
 - `beta` — beta testing where configured.
 
