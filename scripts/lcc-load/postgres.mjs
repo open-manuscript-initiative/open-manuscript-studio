@@ -10,6 +10,7 @@ import { COHORTS, digest } from './contract.mjs';
 
 const { Client } = pg;
 export const POSTGRES_BIN = '/usr/lib/postgresql/16/bin';
+const DATABASE_SCOPES = Object.freeze([...COHORTS, 'processing']);
 export const COUNTERS = Object.freeze({
   xactCommit: 'xact_commit', xactRollback: 'xact_rollback', blocksRead: 'blks_read', blocksHit: 'blks_hit',
   tuplesReturned: 'tup_returned', tuplesFetched: 'tup_fetched', tuplesInserted: 'tup_inserted',
@@ -134,7 +135,7 @@ export async function runCommand(file, args, { cwd, env, timeoutMs = 90000, sign
 }
 
 export function ownedDatabaseNames(runId, cohort) {
-  if (!/^[a-f0-9]{24}$/.test(runId) || !COHORTS.includes(cohort)) throw new Error('LCC_INVALID_DATABASE_SCOPE');
+  if (!/^[a-f0-9]{24}$/.test(runId) || !DATABASE_SCOPES.includes(cohort)) throw new Error('LCC_INVALID_DATABASE_SCOPE');
   const main = `omi_lcc_${runId}_${cohort}`;
   return { main, identity: main + '_id' };
 }
@@ -365,7 +366,7 @@ export async function startOwnedPostgres(rootDirectory, runId, { signal, onProce
       },
       async snapshot(names) {
         const expected = Object.values(names);
-        if (expected.length !== 2 || !COHORTS.some(count => {
+        if (expected.length !== 2 || !DATABASE_SCOPES.some(count => {
           const own = ownedDatabaseNames(runId, count);
           return names.main === own.main && names.identity === own.identity;
         })) throw new Error('LCC_UNOWNED_DATABASE');
