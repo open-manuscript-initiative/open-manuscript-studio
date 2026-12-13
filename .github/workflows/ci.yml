@@ -171,6 +171,9 @@ jobs:
           npx tsc -p server/tsconfig.json
           node --test --experimental-test-module-mocks tests/server-compute-policy-routes.test.mjs
 
+      - name: Test coordination load workload and evidence contracts
+        run: node --test tests/lcc-coordination-*.test.mjs
+
       - name: Test working role preference persistence
         run: npm run test:workflow-role-persistence
 
