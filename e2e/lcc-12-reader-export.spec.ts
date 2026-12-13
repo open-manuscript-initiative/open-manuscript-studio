@@ -239,7 +239,7 @@ test('reader verification admission fails before rendering or checkpointing and 
   });
   try {
     await reader.getByRole('button', { name: 'Save print PDF', exact: true }).click();
-    await expect(reader.getByRole('alert')).toContainText('still being verified');
+    await expect(reader.getByRole('alert')).toHaveText('Another export is being verified in this tab. Try again when it finishes.');
     expect(renders).toEqual([]);
     expect(await snapshot(page)).toEqual(before);
   } finally { await reservation.evaluate(release => release()); await reservation.dispose(); }

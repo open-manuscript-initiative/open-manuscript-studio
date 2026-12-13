@@ -71,6 +71,7 @@ jobs:
           npm ci --prefix benchmark-results/lcc-processing-tools --ignore-scripts --no-audit --no-fund
 
       - name: Verify fixture, ownership, receipt and independent digest checks
+        id: contracts
         run: node --test tests/lcc-collaborative-*.test.mjs tests/lcc-coordination-postgres.test.mjs tests/lcc-processing-server.test.mjs
 
       - name: Verify reader export boundaries and read-only previews without retries
@@ -79,6 +80,7 @@ jobs:
         run: npx --no-install playwright test e2e/lcc-12-reader-export.spec.ts e2e/mobile-publication-presentation.mobile.spec.ts --project=desktop-chromium --project=mobile-chrome --workers=1 --retries=0
 
       - name: Verify actual peer edits, PDFs, provenance, stale rejection and persisted state
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
         run: node scripts/verify-collaborative-export.mjs --output benchmark-results/lcc-collaborative
 
       - name: Publish the observed revision export evidence
