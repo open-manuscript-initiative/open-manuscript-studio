@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import DEFAULT, patch
+from unittest.mock import DEFAULT, Mock, call, patch
 
 spec = importlib.util.spec_from_file_location('windows_installer', Path(__file__).with_name('windows-installer.py'))
 driver = importlib.util.module_from_spec(spec)
@@ -80,6 +80,77 @@ class WizardGuards(unittest.TestCase):
         self.disabled.add(30)
         with self.assertRaises(RuntimeError):
             driver.keep_application_data([30])
+
+
+class StudioCloseGuards(unittest.TestCase):
+    def setUp(self):
+        mocks = patch.multiple(driver, windows=DEFAULT, enabled=DEFAULT, post=DEFAULT, time=DEFAULT)
+        self.api = mocks.start()
+        self.addCleanup(mocks.stop)
+        self.api['windows'].return_value = {'tauri window': [11], '#32770': [99]}
+        self.api['enabled'].return_value = True
+        self.api['post'].return_value = True
+        self.now = 0
+        self.api['time'].monotonic.side_effect = lambda: self.now
+        self.studio = Mock(pid=42, returncode=None)
+        self.studio.poll.side_effect = lambda: self.studio.returncode
+        self.studio.wait.side_effect = self.wait
+        self.exit_at = None
+
+    def wait(self, timeout):
+        self.assertGreater(timeout, 0)
+        self.assertLessEqual(timeout, 0.25)
+        self.now += timeout
+        if self.exit_at is not None and self.now >= self.exit_at:
+            self.studio.returncode = 0
+            return 0
+        raise subprocess.TimeoutExpired('studio', timeout)
+
+    def test_waits_for_owned_window_and_retries_only_rejected_posts(self):
+        self.api['windows'].side_effect = [{'#32770': [99]}] + [{'tauri window': [11]}] * 4
+        self.api['enabled'].side_effect = [False, True, True]
+        self.api['post'].side_effect = [False, True]
+        self.exit_at = 1.25
+        with patch.object(driver.win, 'get_last_error', return_value=1400):
+            self.assertEqual(driver.close_studio(self.studio, timeout=2), 0)
+        self.assertEqual(self.api['windows'].call_args_list, [call(42)] * 5)
+        self.assertEqual(self.api['post'].call_args_list, [call(11, driver.WM_CLOSE, 0, 0)] * 2)
+
+    def test_replacement_window_can_close_without_repeating_an_accepted_post(self):
+        self.api['windows'].side_effect = [{'tauri window': [11]}, {}, {'tauri window': [12]}]
+        self.exit_at = 0.75
+        self.assertEqual(driver.close_studio(self.studio, timeout=1), 0)
+        self.assertEqual(self.api['post'].call_args_list,
+                         [call(11, driver.WM_CLOSE, 0, 0), call(12, driver.WM_CLOSE, 0, 0)])
+
+    def test_queued_close_without_exit_fails_at_the_original_deadline(self):
+        with self.assertRaisesRegex(TimeoutError, 'WM_CLOSE queued'):
+            driver.close_studio(self.studio, timeout=15)
+        self.assertEqual(self.now, 15)
+        self.api['post'].assert_called_once_with(11, driver.WM_CLOSE, 0, 0)
+
+    def test_no_window_and_disabled_window_do_not_target_a_dialog(self):
+        self.api['windows'].return_value = {'#32770': [99]}
+        with self.assertRaisesRegex(TimeoutError, 'No visible Studio window'):
+            driver.close_studio(self.studio, timeout=1)
+        self.api['windows'].return_value = {'tauri window': [11], '#32770': [99]}
+        self.api['enabled'].return_value = False
+        with self.assertRaisesRegex(TimeoutError, 'disabled'):
+            driver.close_studio(self.studio, timeout=1)
+        self.api['post'].assert_not_called()
+
+    def test_rejected_close_reports_the_native_error_and_stays_bounded(self):
+        self.api['post'].return_value = False
+        with patch.object(driver.win, 'get_last_error', return_value=5):
+            with self.assertRaisesRegex(TimeoutError, 'WM_CLOSE rejected .*Win32 error 5'):
+                driver.close_studio(self.studio, timeout=1)
+        self.assertEqual(self.now, 1)
+
+    def test_already_exited_process_keeps_its_exit_status(self):
+        self.studio.returncode = 3
+        self.assertEqual(driver.close_studio(self.studio, timeout=1), 3)
+        self.api['windows'].assert_not_called()
+        self.api['post'].assert_not_called()
 
 
 class ChildProcessGuards(unittest.TestCase):

@@ -15,7 +15,7 @@ import winreg
 
 # Reuse the packaged EXE smoke test's process-scoped Win32 window helpers.
 _smoke = runpy.run_path(str(Path(__file__).with_name('windows-installer.py')))
-windows, post, WM_CLOSE, install = (_smoke[key] for key in ('windows', 'post', 'WM_CLOSE', 'install'))
+windows, close_studio, install = (_smoke[key] for key in ('windows', 'close_studio', 'install'))
 
 BASELINE = '0.3.0-beta.13'
 BASELINE_SHA256 = '3b36fa8fb356c62ee2a282102908d214319ba004f656728ae5764f53f3d0d3e7'
@@ -150,15 +150,13 @@ def native_ui_check(app, phase, command):
             subprocess.run(command(port, started), env=env, timeout=150, check=True)
             require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
         finally:
-            for handle in windows(studio.pid).get('tauri window', []):
-                post(handle, WM_CLOSE, 0, 0)
             try:
-                studio.wait(timeout=15)
-            except subprocess.TimeoutExpired as error:
+                close_studio(studio, timeout=15)
+            except TimeoutError as error:
                 subprocess.run(['taskkill', '/PID', str(studio.pid), '/T', '/F'],
                                timeout=15, check=False)
                 studio.wait(timeout=10)
-                raise RuntimeError('Studio did not shut down cleanly; storage flush is unverified') from error
+                raise RuntimeError(f'{phase}: {error}. Storage flush is unverified.') from error
             wait_until(lambda: port_closed(port), 'WebView2 debug listener survived shutdown')
         require(studio.returncode == 0, f'Studio exited with {studio.returncode} in {phase}')
 
