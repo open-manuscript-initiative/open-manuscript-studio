@@ -2,21 +2,67 @@
  * chooses one protocol, one route and its own authorization scheme. */
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { isIP } from 'node:net';
+import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configuredPdfWorkerSocket } from '../server/dist/security/pdfWorkerTransport.js';
 import { renderVivliostylePdf, validateVivliostyleHtmlInput } from '../server/dist/services/vivliostylePdfRenderer.js';
+import {
+  PDF_ENVIRONMENT_HEADER, PDF_ENVIRONMENT_MAX_BYTES, parsePdfEnvironment,
+} from '../src/services/pdfEnvironmentProtocol.ts';
 
 export const digest = value => createHash('sha256').update(value).digest('hex');
 const exposed = ['X-OMI-Compute-Profile', 'X-OMI-Compute-Job', 'X-OMI-Compute-Input',
   'X-OMI-Compute-Output', 'X-OMI-PDF-Renderer', 'X-OMI-PDF-Renderer-Version', 'Content-Length'];
+const environmentHeader = PDF_ENVIRONMENT_HEADER.toLowerCase();
 
-function json(res, status, value) {
-  const bytes = Buffer.from(JSON.stringify(value));
+// Read the operator's declaration once. Never open a symlink or wait for a
+// FIFO, and bound the read even if the file grows between stat and read.
+export async function readPdfEnvironmentFile(path) {
+  if (path === undefined) return;
+  const invalid = () => new Error('Invalid PDF environment file.');
+  if (!isAbsolute(path) || await realpath(path) !== path) throw invalid();
+  const before = await lstat(path);
+  if (!before.isFile() || before.size < 1 || before.size > PDF_ENVIRONMENT_MAX_BYTES) throw invalid();
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const sameFile = stat => stat.isFile() && stat.dev === before.dev && stat.ino === before.ino &&
+      stat.size === before.size && stat.ctimeMs === before.ctimeMs;
+    if (!sameFile(await file.stat())) throw invalid();
+    const bytes = Buffer.alloc(before.size);
+    for (let offset = 0; offset < bytes.length;) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw invalid();
+      offset += bytesRead;
+    }
+    if (!sameFile(await file.stat())) throw invalid();
+    return bytes;
+  } finally { await file.close(); }
+}
+
+function snapshotEnvironment(source, capabilities) {
+  if (source === undefined) return;
+  if (!(source instanceof Uint8Array) || source.byteLength > PDF_ENVIRONMENT_MAX_BYTES) {
+    throw new Error('Invalid PDF environment bytes.');
+  }
+  const bytes = Buffer.from(source);
+  const { renderer, rendererVersion } = parsePdfEnvironment(bytes);
+  if (renderer !== capabilities.renderer || rendererVersion !== capabilities.rendererVersion) {
+    throw new Error('Environment renderer mismatch.');
+  }
+  return { bytes, sha256: digest(bytes) };
+}
+
+function jsonBytes(res, status, bytes) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': bytes.length });
   res.end(bytes);
+}
+
+function json(res, status, value) {
+  jsonBytes(res, status, Buffer.from(JSON.stringify(value)));
 }
 
 function reject(res, status, code) {
@@ -24,10 +70,12 @@ function reject(res, status, code) {
   json(res, status, { error: { code } });
 }
 
-function preflight(req, res, methods, discovery) {
+function preflight(req, res, methods, discovery, environment) {
   const allowed = discovery ? [] : ['authorization', 'x-omi-compute-input', 'content-type'];
+  const method = req.headers['access-control-request-method'];
+  if (environment && (method === 'HEAD' || method === 'PUT')) allowed.push(environmentHeader);
   const requested = req.headers['access-control-request-headers']?.toLowerCase().split(',') ?? [];
-  if (!methods.includes(req.headers['access-control-request-method']) ||
+  if (!methods.includes(method) ||
       requested.some(field => !allowed.includes(field.trim()))) return reject(res, 403, 'PREFLIGHT_DENIED');
   res.setHeader('Access-Control-Allow-Methods', methods.join(', '));
   if (allowed.length) res.setHeader('Access-Control-Allow-Headers', allowed.join(', '));
@@ -67,11 +115,13 @@ async function readSource(req, length, input, fileName) {
 }
 
 export function createPdfProviderHandler({
-  origin, host, path, fileName, capabilities, authorize, admit, render, notBefore = 0, workerSocket,
+  origin, host, path, fileName, capabilities, authorize, admit, render, notBefore = 0, workerSocket, environmentBytes,
 }) {
   checkOrigins(origin, host);
+  const environment = snapshotEnvironment(environmentBytes, capabilities);
   const jobsPath = path + '/jobs/';
-  const exposedHeaders = (admit ? [...exposed, 'X-OMI-Compute-Admission'] : exposed).join(', ');
+  const exposedHeaders = [...exposed, ...(admit ? ['X-OMI-Compute-Admission'] : []),
+    ...(environment ? [PDF_ENVIRONMENT_HEADER] : [])].join(', ');
   const renderBudgetMs = (capabilities.maxRenderSeconds ?? 180) * 1000;
   const jobs = new Map();
   let active = false;
@@ -140,21 +190,30 @@ export function createPdfProviderHandler({
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Expose-Headers', exposedHeaders);
     if (closed) return reject(res, 503, 'UNAVAILABLE');
-    const discovery = req.url === path + '/capabilities';
+    const manifest = environment !== undefined && req.url === path + '/environment';
+    const discovery = manifest || req.url === path + '/capabilities';
     const match = req.url.startsWith(jobsPath) ? /^([0-9a-f]{32})(\/artifact)?$/.exec(req.url.slice(jobsPath.length)) : null;
     if (!discovery && !match) return reject(res, 404, 'UNKNOWN_ROUTE');
-    const methods = discovery || match[2] ? ['GET'] : ['GET', 'HEAD', 'PUT', 'DELETE'];
+    const readOnly = discovery || !!match[2];
+    const methods = readOnly ? ['GET'] : ['GET', 'HEAD', 'PUT', 'DELETE'];
+    const admission = !readOnly && (req.method === 'HEAD' || req.method === 'PUT');
+    const pin = headers[environmentHeader];
     if (headers.cookie !== undefined || headers['proxy-authorization'] !== undefined ||
-        Object.keys(headers).some(name => name.startsWith('x-omi-') && name !== 'x-omi-compute-input') ||
+        Object.keys(headers).some(name => name.startsWith('x-omi-') && name !== 'x-omi-compute-input' && name !== environmentHeader) ||
+        (pin !== undefined && (!environment || !admission || req.headersDistinct[environmentHeader]?.length !== 1)) ||
         headers['content-encoding'] !== undefined || headers['transfer-encoding'] !== undefined ||
         (req.method !== 'PUT' && Number(headers['content-length'] ?? 0) !== 0) ||
         ((discovery || req.method === 'OPTIONS') &&
           (headers.authorization !== undefined || headers['x-omi-compute-input'] !== undefined))) {
       return reject(res, 400, 'INVALID_REQUEST');
     }
-    if (req.method === 'OPTIONS') return preflight(req, res, methods, discovery);
+    if (req.method === 'OPTIONS') return preflight(req, res, methods, discovery, environment);
     if (!methods.includes(req.method)) return reject(res, 405, 'METHOD_DENIED');
-    if (discovery) return json(res, 200, capabilities);
+    if (discovery) {
+      if (environment) res.setHeader(PDF_ENVIRONMENT_HEADER, environment.sha256);
+      if (manifest) return jsonBytes(res, 200, environment.bytes);
+      return json(res, 200, capabilities);
+    }
     const job = match[1];
     const input = headers['x-omi-compute-input'];
     const auth = headers.authorization;
@@ -165,9 +224,10 @@ export function createPdfProviderHandler({
     const expires = (issued + capabilities.retentionSeconds) * 1000;
     const admissionDeadline = (issued + 30) * 1000;
     if (issued < notBefore || issued * 1000 > Date.now() || Date.now() >= expires) return reject(res, 401, 'DENIED');
+    if (admission && environment && pin !== environment.sha256) return reject(res, 412, 'ENVIRONMENT_MISMATCH');
     // Avoid a manuscript transfer when the dedicated socket has disappeared
     // since startup. Its presence does not guarantee future worker capacity.
-    if (workerSocket && (req.method === 'HEAD' || req.method === 'PUT')) {
+    if (workerSocket && admission) {
       const socket = await lstat(workerSocket).catch(() => null);
       if (!socket?.isSocket() || closed || res.destroyed) return reject(res, 503, 'UNAVAILABLE');
     }
@@ -179,7 +239,7 @@ export function createPdfProviderHandler({
       else blockedUntil = Math.max(blockedUntil, admissionDeadline);
       return res.writeHead(204).end();
     }
-    if (req.method === 'PUT' || req.method === 'HEAD') {
+    if (admission) {
       if (Date.now() >= admissionDeadline) return reject(res, 401, 'DENIED');
       if (existing && !existing.receipt) return reject(res, 410, 'JOB_REMOVED');
       if (existing && req.method === 'HEAD') return reject(res, 409, 'JOB_EXISTS');
@@ -188,6 +248,7 @@ export function createPdfProviderHandler({
       // A pre-upload check cannot reserve resources or replace reauthorization on PUT.
       if (req.method === 'HEAD') {
         if (admit) res.setHeader('X-OMI-Compute-Admission', admit(job, input, issued));
+        if (environment) res.setHeader(PDF_ENVIRONMENT_HEADER, environment.sha256);
         return res.writeHead(204).end();
       }
       const length = Number(headers['content-length']);
@@ -242,7 +303,7 @@ export function createPdfProviderHandler({
   return handle;
 }
 
-export async function startPdfProvider(config, { owner, bind = '127.0.0.1', certPath, keyPath }) {
+export async function startPdfProvider(config, { owner, bind = '127.0.0.1', certPath, keyPath, environmentFile }) {
   process.env.PDF_WORKER_REQUIRED = 'true';
   const socket = configuredPdfWorkerSocket();
   if (!socket || !(await lstat(socket)).isSocket() || !certPath || !keyPath || !isIP(bind)) {
@@ -253,7 +314,7 @@ export async function startPdfProvider(config, { owner, bind = '127.0.0.1', cert
   const notBefore = Math.floor(Date.now() / 1000) + 1;
   const { host, capabilities } = config;
   const handle = createPdfProviderHandler({
-    ...config, notBefore, workerSocket: socket,
+    ...config, notBefore, workerSocket: socket, environmentBytes: await readPdfEnvironmentFile(environmentFile),
     async render(html) {
       const pdf = await renderVivliostylePdf(html, owner);
       if (pdf.renderer !== capabilities.renderer || pdf.rendererVersion !== capabilities.rendererVersion) {

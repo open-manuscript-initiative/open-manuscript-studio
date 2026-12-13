@@ -1067,7 +1067,7 @@ function fillPublisherTemplate(template: string, values: Record<string, string>)
 
 type StyleRenderContext = {
   style: PublicationStyle;
-  identity: PublicationPublisherIdentity;
+  identity?: PublicationPublisherIdentity;
   embedAssets?: boolean;
   readAsset?: typeof import('./assetRepository').getAssetPayload;
 };

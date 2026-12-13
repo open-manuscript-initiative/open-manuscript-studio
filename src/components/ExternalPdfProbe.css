@@ -50,3 +50,14 @@
   margin-top: 0.25rem;
   padding: 0.35rem;
 }
+.pdf-environment-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45rem;
+  padding-block: 0.6rem;
+  border-block: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+.pdf-environment-report details p { margin-top: 0.4rem; }
+.pdf-environment-report code { white-space: normal; overflow-wrap: anywhere; }
+.pdf-environment-reference :is(input, button) { max-width: 100%; }
+.pdf-environment-reference p { margin-top: 0.4rem; }

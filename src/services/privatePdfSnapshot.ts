@@ -35,7 +35,7 @@ export async function pdfAccess(signal: AbortSignal, request: { kind: 'personal'
   }
 }
 
-export type PdfApproval = { approved: boolean; origin: string; input: string };
+export type PdfApproval = { approved: boolean; origin: string; input: string; environmentDigest?: string };
 
 export async function privatePdfSnapshot(html: string, fileName: string, limit: number, signal: AbortSignal, assertDocument: () => void) {
   const api = getStudioApiBaseUrl();
@@ -63,7 +63,7 @@ export async function privatePdfSnapshot(html: string, fileName: string, limit: 
     input = await validationSha256(new TextEncoder().encode(body));
   } finally { reservation.release(); }
   current();
-  function review(origin: string) {
+  function review(origin: string, environmentDigest?: string) {
     current();
     const expiresAt = Date.now() + 120_000;
     let used = false;
@@ -77,7 +77,8 @@ export async function privatePdfSnapshot(html: string, fileName: string, limit: 
       return new Blob([serialize()], { type: 'application/json' });
     }
     function consume(consent: PdfApproval) {
-      if (used || consent.approved !== true || consent.origin !== origin || consent.input !== input) {
+      if (used || consent.approved !== true || consent.origin !== origin || consent.input !== input ||
+          consent.environmentDigest !== environmentDigest) {
         throw new RemotePdfError('consent');
       }
       used = true;

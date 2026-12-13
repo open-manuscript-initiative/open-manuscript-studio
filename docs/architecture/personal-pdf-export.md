@@ -24,9 +24,11 @@ publication unchanged.
    the provider's advertised terms. The provider learns the browser Origin
    and network metadata. Neither check sends the manuscript, its digest or
    a provider key. Review the destination, country, terms, byte count and
-   SHA-256. The optional local JSON download contains the exact input,
-   including embedded images and metadata. Treat it as a manuscript copy
-   and inspect it as text.
+   SHA-256. Review the optional [rendering environment](pdf-environment.md).
+   A missing declaration, incomplete comparison or unlisted font family
+   requires a separate acknowledgement. The optional local JSON download
+   contains the exact input, including embedded images and metadata.
+   Treat it as a manuscript copy and inspect it as text.
 4. If the terms and content are acceptable, enter the dedicated provider key
    and confirm this single export. The prepared approval expires after two
    minutes. Prepare again after an edit, account change or change of limits.

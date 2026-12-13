@@ -109,7 +109,7 @@ jobs:
         run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/issue-pdf-slice-async.test.ts
 
       - name: Test bounded PDF response streaming and queue recovery
-        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/bounded-response-blob.test.ts tests/pdf-response-budgets.test.ts tests/pdf-compute-provider.test.ts tests/external-pdf-probe.test.ts tests/institutional-pdf-client.test.ts tests/personal-pdf-client.test.ts
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/bounded-response-blob.test.ts tests/pdf-response-budgets.test.ts tests/pdf-compute-provider.test.ts tests/external-pdf-probe.test.ts tests/institutional-pdf-client.test.ts tests/personal-pdf-client.test.ts tests/pdf-environment-client.test.ts tests/pdf-environment.test.ts
 
       - name: Validate GitHub Actions workflow YAML
         run: |
@@ -258,7 +258,7 @@ jobs:
           node --test tests/pdf-probe-provider.test.mjs tests/pdf-probe-provider-cli.test.mjs
 
       - name: Verify institutional and personal authorization, HTTPS and isolated PDF rendering
-        run: node --test tests/institutional-pdf-provider.test.mjs tests/personal-pdf-provider.test.mjs
+        run: node --test tests/institutional-pdf-provider.test.mjs tests/personal-pdf-provider.test.mjs tests/pdf-provider-environment.test.mjs tests/inspect-pdf-environment.test.mjs
 
       - name: Test publication release gates
         run: npm run test:publication-release

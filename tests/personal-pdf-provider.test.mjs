@@ -178,6 +178,10 @@ test('personal CLI enforces independent HTTPS and Unix worker rendering, proof, 
   const profile = { ...terms, maxInputBytes: 4096, maxOutputBytes: 2_000_000, maxRenderSeconds: 110 };
   await assertProviderCli(t, {
     provider: 'Personal', path: PERSONAL_PATH, body, capabilities: personalCapabilities(profile),
+    environmentBytes: Buffer.from(JSON.stringify({
+      protocol: 'omi-pdf-environment/1', renderer: 'vivliostyle-cli', rendererVersion: '11.0.4',
+      fonts: [], iccProfiles: [],
+    })),
     environment: {
       OMI_PERSONAL_PDF_SECRET: secret, OMI_PERSONAL_PDF_COST_MICROS: '30000',
       OMI_PERSONAL_PDF_MAX_INPUT_BYTES: '4096', OMI_PERSONAL_PDF_MAX_OUTPUT_BYTES: '2000000',

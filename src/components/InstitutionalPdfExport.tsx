@@ -9,7 +9,10 @@ import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../servic
 import { PersonalPdfLimitError, preparePersonalPdf, defaultPersonalPdfSettings, type PersonalPdfSession, type PersonalPdfSettings } from '../services/personalPdf';
 import { PERSONAL_SECRET } from '../services/personalPdfProtocol';
 import { preparePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
-import { RemotePdfError, type RemotePdfProgress } from '../services/remotePdfJob';
+import { InvalidPdfReference, readPdfReference, reviewPdfEnvironment, type PdfEnvironmentReview } from '../services/pdfEnvironmentReview';
+import { loadPublicationStyle } from '../services/publicationStyleExport';
+import { environmentCopy, PdfEnvironmentReport } from './PdfEnvironmentReport';
+import { PdfEnvironmentError, RemotePdfError, type RemotePdfProgress } from '../services/remotePdfJob';
 import { personalFee, personalPdfCopy, PersonalPdfFields, PersonalPdfQuote } from './PersonalPdfSettings';
 import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import './ExternalPdfProbe.css';
@@ -69,6 +72,7 @@ interface Options {
   locale: string; mode: PdfExportMode; content: PdfContentMode; selection: string; disabled: boolean;
 }
 type Prepared = {
+  report: PdfEnvironmentReview;
   session: InstitutionalPdfSession | PersonalPdfSession; title: string;
   submit: (key: string, onProgress: (progress: RemotePdfProgress) => void) => Promise<WebPublicationDownload>;
 };
@@ -105,13 +109,18 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   const [settings, setSettings] = useState<PersonalPdfSettings>(defaultPersonalPdfSettings);
   const secret = useRef<HTMLInputElement>(null);
   const [hasKey, setHasKey] = useState(false);
+  const localReference = useRef<HTMLInputElement>(null);
+  const [hasReference, setHasReference] = useState(false);
+  const environmentLabels = environmentCopy(locale);
   const [prepared, setPrepared] = useState<Prepared>();
   const [consent, setConsent] = useState(false);
+  const [acceptSubstitution, setAcceptSubstitution] = useState(false);
+  const needsReview = prepared?.report.blocked || (prepared?.report.needsAcknowledgement && !acceptSubstitution);
   const [progress, setProgress] = useState<RemotePdfProgress>();
   const [busy, setBusy] = useState(false);
   const [download, setDownload] = useState<WebPublicationDownload>();
   const [cleanup, setCleanup] = useState<boolean | null>(null);
-  const [error, setError] = useState<RemotePdfError['reason'] | PersonalPdfLimitError>();
+  const [error, setError] = useState<RemotePdfError['reason'] | PersonalPdfLimitError | PdfEnvironmentError | InvalidPdfReference>();
   const active = useRef<AbortController | null>(null);
   const capturing = useRef(false);
 
@@ -121,6 +130,13 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     active.current = null;
     setSettings(next); setPrepared(undefined); setConsent(false); setHasKey(false);
     setError(undefined); setDownload(undefined); setCleanup(null);
+  }
+
+  function changeReference(clear: boolean) {
+    if (busy) return;
+    if (clear && localReference.current) localReference.current.value = '';
+    setHasReference(!!localReference.current?.files?.length);
+    changeSettings(settings);
   }
 
   useLayoutEffect(() => {
@@ -140,7 +156,11 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
           (!capturing.current && next.manuscript !== prev.manuscript)) invalidate();
     });
     const accountChanged = useAuthStore.subscribe((next, prev) => {
-      if (next.session?.userId !== prev.session?.userId || next.session?.createdAt !== prev.session?.createdAt) invalidate();
+      if (next.session?.userId !== prev.session?.userId || next.session?.createdAt !== prev.session?.createdAt) {
+        if (localReference.current) localReference.current.value = '';
+        setHasReference(false);
+        invalidate();
+      }
     });
     window.addEventListener('pagehide', invalidate);
     return () => {
@@ -166,10 +186,15 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     active.current?.abort();
     const request = new AbortController();
     active.current = request;
+    setAcceptSubstitution(false);
     setBusy(true); setConsent(false); setHasKey(false); setPrepared(undefined); setDownload(undefined);
     setError(undefined); setCleanup(null); setProgress(undefined);
     const { signal } = request;
     try {
+      const selected = localReference.current?.files?.[0];
+      if (hasReference && !selected) throw new InvalidPdfReference();
+      const reference = selected ? await readPdfReference(selected) : undefined;
+      signal.throwIfAborted();
       capturing.current = true;
       try {
         await externalizeActiveManuscriptAssets();
@@ -184,14 +209,19 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
       };
       current();
       const profile = resolvePublicationProfile(manuscript);
-      const html = await buildSelectedPdfSource(manuscript, profile, mode, content);
+      const style = loadPublicationStyle(manuscript);
+      const html = await buildSelectedPdfSource(manuscript, profile, mode, content, style);
+      current();
       const session = personal ? await preparePersonalPdf(html, settings, signal, current) :
         await prepareInstitutionalPdf(html, signal, current);
       current();
       setPrepared({
+        report: reviewPdfEnvironment(manuscript, content, style, html, session.environment, reference),
         session, title: manuscript.title || manuscript.id,
         async submit(key, onProgress) {
-          const result = await session.run({ approved: true, input: session.input, origin: session.origin }, onProgress, key);
+          const result = await session.run({
+            approved: true, input: session.input, origin: session.origin, environmentDigest: session.environment?.digest,
+          }, onProgress, key);
           current();
           setCleanup(result.cleanupConfirmed);
           const fileName = pdfFileName(manuscript, mode);
@@ -207,7 +237,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
       });
     } catch (e) {
       if (active.current === request) setError(signal.aborted ? 'cancelled' :
-        e instanceof PersonalPdfLimitError ? e : e instanceof RemotePdfError ? e.reason : 'failed');
+        e instanceof PersonalPdfLimitError || e instanceof PdfEnvironmentError || e instanceof InvalidPdfReference ? e : e instanceof RemotePdfError ? e.reason : 'failed');
     } finally { if (active.current === request) setBusy(false); }
   }
 
@@ -222,7 +252,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
 
   async function submit() {
     const request = active.current;
-    if (!request || !consent || !prepared || busy || disabled) return;
+    if (!request || !consent || !prepared || needsReview || busy || disabled) return;
     const key = secret.current?.value ?? '';
     if (personal && !PERSONAL_SECRET.test(key)) return;
     if (secret.current) secret.current.value = '';
@@ -233,13 +263,22 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     } catch (e) {
       if (active.current !== request) return;
       if (e instanceof RemotePdfError && e.cleanupConfirmed !== null) setCleanup(e.cleanupConfirmed);
-      setError(request.signal.aborted ? 'cancelled' : e instanceof RemotePdfError ? e.reason : 'failed');
+      setError(request.signal.aborted ? 'cancelled' : e instanceof PdfEnvironmentError ? e :
+        e instanceof RemotePdfError ? e.reason : 'failed');
     } finally { if (active.current === request) setBusy(false); }
   }
 
   return <div className="external-pdf-probe__body">
     <p>{copy.intro}</p>
     {personal && <PersonalPdfFields settings={settings} onChange={changeSettings} copy={copy} disabled={busy || disabled} />}
+    <details className="pdf-environment-reference">
+      <summary data-testid={prefix + '-reference-toggle'}>{environmentLabels.reference}</summary>
+      <p>{environmentLabels.hint}</p>
+      <input ref={localReference} type="file" accept=".json,application/json" aria-label={environmentLabels.reference}
+        data-testid={prefix + '-reference'} disabled={busy || disabled} onChange={() => changeReference(false)} />
+      {hasReference && <button type="button" disabled={busy || disabled} data-testid={prefix + '-reference-clear'}
+        onClick={() => changeReference(true)}>{environmentLabels.clear}</button>}
+    </details>
     {!busy && !prepared && <button type="button" className="studio-menu-secondary-action" data-testid={prefix + '-prepare'} disabled={disabled} onClick={() => void prepare()}>{copy.prepare}</button>}
     {prepared && <>
       <strong>{prepared.title} · {selection}</strong>
@@ -248,7 +287,12 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
         <div><dt>{copy.terms}</dt><dd>{'currency' in prepared.session.capabilities
           ? <PersonalPdfQuote copy={copy} terms={prepared.session.capabilities} locale={locale} /> : copy.free}</dd></div>
       </dl>
-      <p>{prepared.session.capabilities.renderer} {prepared.session.capabilities.rendererVersion} · {prepared.session.bytes.toLocaleString()} B</p>
+      <p>{!prepared.session.environment && <>{prepared.session.capabilities.renderer} {prepared.session.capabilities.rendererVersion} · </>}
+        {prepared.session.bytes.toLocaleString(locale)} B</p>
+      <PdfEnvironmentReport report={prepared.report} prefix={prefix} locale={locale}
+        accepted={acceptSubstitution} onAccept={setAcceptSubstitution} />
+    </>}
+    {prepared && !prepared.report.blocked && <>
       <p>{copy.review}</p>
       <code data-testid={prefix + '-input'}>{prepared.session.input}</code>
       <button type="button" className="studio-menu-secondary-action" data-testid={prefix + '-review'} onClick={review}>{copy.saveInput}</button>
@@ -262,7 +306,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
           <strong>{prepared.session.origin} · {prepared.session.capabilities.region} · {personalFee(prepared.session.capabilities, locale)}</strong><br />
         </>}{copy.consent}</span>
       </label>
-      <button type="button" className="studio-menu-primary-action" data-testid={prefix + '-start'} disabled={!consent || disabled || (personal && !hasKey)} onClick={() => void submit()}>{copy.start}</button>
+      <button type="button" className="studio-menu-primary-action" data-testid={prefix + '-start'} disabled={!consent || needsReview || disabled || (personal && !hasKey)} onClick={() => void submit()}>{copy.start}</button>
     </>}
     {busy && <div className="external-pdf-probe__row">
       <span role="status">{progress ? copy.phase[progress.status] : copy.preparing}</span>
@@ -271,7 +315,8 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     {error && <p role="alert" data-testid={prefix + '-error'}>{error instanceof PersonalPdfLimitError ? <>
       {copy.refused}<br />{error.offer.region} · {error.bytes.toLocaleString(locale)} B<br />
       <PersonalPdfQuote copy={copy} terms={error.offer} locale={locale} />
-    </> : error === 'authorization' ? copy.denied :
+    </> : error instanceof InvalidPdfReference ? environmentLabels.invalid :
+      error instanceof PdfEnvironmentError ? environmentLabels.error : error === 'authorization' ? copy.denied :
       error === 'consent' ? copy.expired : error === 'cancelled' ? copy.cancelled : error === 'capability' ? copy.incompatible :
       error === 'origin' && personal ? copy.invalidOrigin : copy.failed}</p>}
     {cleanup !== null && <p role={cleanup ? 'status' : 'alert'}>{cleanup ? copy.deleted : copy.retained}</p>}
