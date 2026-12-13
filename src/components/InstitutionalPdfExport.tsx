@@ -5,7 +5,7 @@ import { resolvePublicationProfile } from '../model/publicationProfile';
 import { useAuthStore } from '../store/authStore';
 import { downloadBlobInBrowser } from '../services/browserBlobDownload';
 import { buildSelectedPdfSource, pdfFileName, type PdfContentMode, type PdfExportMode } from '../services/exportPdf';
-import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../services/institutionalPdf';
+import { inspectInstitutionalPdf, type InstitutionalPdfOffer, prepareInstitutionalPdf, type InstitutionalPdfSession } from '../services/institutionalPdf';
 import { inspectPersonalPdf, type PersonalPdfOffer, PersonalPdfLimitError, preparePersonalPdf, defaultPersonalPdfSettings, type PersonalPdfSession, type PersonalPdfSettings } from '../services/personalPdf';
 import { PERSONAL_SECRET } from '../services/personalPdfProtocol';
 import { preparePublicationArtifactWithBuildSidecar } from '../services/publicationBuildSidecar';
@@ -14,7 +14,7 @@ import { InvalidPdfReference, readPdfReference, reviewPdfEnvironment, type PdfEn
 import { loadPublicationStyle } from '../services/publicationStyleExport';
 import { environmentCopy, PdfEnvironmentReport } from './PdfEnvironmentReport';
 import { PdfEnvironmentError, RemotePdfError, type RemotePdfProgress } from '../services/remotePdfJob';
-import { personalFee, personalPdfCopy, PersonalPdfFields, PersonalPdfInspection, PersonalPdfQuote } from './PersonalPdfSettings';
+import { personalFee, personalPdfCopy, PersonalPdfFields, PersonalPdfQuote } from './PersonalPdfSettings';
 import { WebPublicationDownloads, type WebPublicationDownload } from './WebPublicationDownloads';
 import './ExternalPdfProbe.css';
 
@@ -94,6 +94,33 @@ function copyFor(locale: string, personal: boolean) {
   return personal ? { ...base, ...extra } : { ...extra, ...base };
 }
 
+type ProviderOffer = PersonalPdfOffer | InstitutionalPdfOffer;
+
+function ProviderInspection({ offer, locale, prefix, copy }: {
+  offer: ProviderOffer; locale: string; prefix: string; copy: ReturnType<typeof copyFor>;
+}) {
+  const labels = environmentCopy(locale);
+  const { origin, capabilities, environment } = offer;
+  return <section className="pdf-environment-report" data-testid={prefix + '-offer'}>
+    <strong role="status">{origin} · {capabilities.region}</strong>
+    <p>{copy.terms}<br />{'currency' in capabilities
+      ? <PersonalPdfQuote copy={copy} terms={capabilities} locale={locale} />
+      : <>{copy.free}<br />JSON ≤ {capabilities.maxInputBytes.toLocaleString(locale)} B · PDF ≤ {capabilities.maxOutputBytes.toLocaleString(locale)} B</>}</p>
+    <p>{capabilities.renderer} {capabilities.rendererVersion}</p>
+    {environment ? <details>
+      <summary>{labels.details} ({environment.manifest.fonts.length} · ICC {environment.manifest.iccProfiles.length})</summary>
+      {environment.manifest.fonts.map(({ family, versions }) => <p key={family}><bdi>{family}</bdi> · {versions.map(value =>
+        value ? (value / 65536).toLocaleString(locale, { maximumFractionDigits: 5 }) : '–').join(' / ')}</p>)}
+      {environment.manifest.iccProfiles.map(profile => <p key={profile.condition}>
+        ICC · {profile.condition.toUpperCase()} · v{profile.version} · SHA-256<br /><code>{profile.sha256}</code>
+      </p>)}
+      <p>{environment.manifest.protocol} · SHA-256<br /><code>{environment.digest}</code></p>
+      <p>{labels.caution}</p>
+    </details> : <p>{labels.unknown}</p>}
+    <p>{copy.inspectionHint}</p>
+  </section>;
+}
+
 function ExportPanel(props: PanelProps) {
   const copy = copyFor(props.locale, props.personal);
   const [open, setOpen] = useState(false);
@@ -114,7 +141,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   const localReference = useRef<HTMLInputElement>(null);
   const [hasReference, setHasReference] = useState(false);
   const environmentLabels = environmentCopy(locale);
-  const [offer, setOffer] = useState<PersonalPdfOffer>();
+  const [offer, setOffer] = useState<ProviderOffer>();
   const [prepared, setPrepared] = useState<Prepared>();
   const [consent, setConsent] = useState(false);
   const [acceptSubstitution, setAcceptSubstitution] = useState(false);
@@ -197,8 +224,8 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     setError(undefined); setCleanup(null); setProgress(undefined);
     const { signal } = request;
     try {
-      if (personal && inspectOnly) {
-        const result = await inspectPersonalPdf(settings, signal);
+      if (inspectOnly) {
+        const result = personal ? await inspectPersonalPdf(settings, signal) : await inspectInstitutionalPdf(signal);
         signal.throwIfAborted();
         if (active.current === request && panel.current?.open) setOffer(result);
         return;
@@ -288,9 +315,9 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
   return <div className="external-pdf-probe__body">
     <p>{copy.intro}</p>
     {personal && <PersonalPdfFields settings={settings} onChange={changeSettings} copy={copy} disabled={busy || disabled} />}
-    {personal && !busy && !prepared && <button type="button" className="studio-menu-secondary-action"
-      data-testid="personal-pdf-inspect" disabled={disabled} onClick={() => void prepare(true)}>{copy.inspect}</button>}
-    {offer && <PersonalPdfInspection offer={offer} locale={locale} />}
+    {!busy && !prepared && <button type="button" className="studio-menu-secondary-action"
+      data-testid={prefix + '-inspect'} disabled={disabled} onClick={() => void prepare(true)}>{copy.inspect}</button>}
+    {offer && <ProviderInspection offer={offer} locale={locale} prefix={prefix} copy={copy} />}
     <details className="pdf-environment-reference">
       <summary data-testid={prefix + '-reference-toggle'}>{environmentLabels.reference}</summary>
       <p>{environmentLabels.hint}</p>

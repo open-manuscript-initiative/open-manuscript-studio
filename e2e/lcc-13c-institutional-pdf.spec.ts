@@ -26,7 +26,7 @@ const environmentFailures = {
 };
 type Mode = 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | 'matchedReference' | keyof typeof environmentFailures;
 
-async function prepare(page: Page, mode: Mode) {
+async function prepare(page: Page, mode: Mode, inspectOnly = false) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const studio = new URL(page.url()).origin;
@@ -174,8 +174,12 @@ async function prepare(page: Page, mode: Mode) {
     });
   }
   expect(calls).toEqual([]);
-  await panel.getByTestId('inst-pdf-prepare').click();
   let reviewPath: string | undefined;
+  if (inspectOnly) {
+    await panel.getByTestId('inst-pdf-inspect').click();
+    return { api, calls, fallback, transfer, panel, manifest, reviewPath };
+  }
+  await panel.getByTestId('inst-pdf-prepare').click();
   if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel, manifest, reviewPath };
   const input = panel.getByTestId('inst-pdf-input');
   await expect(input).toContainText(/[a-f0-9]{64}/);
@@ -338,3 +342,34 @@ for (const mode of Object.keys(failures) as Array<keyof typeof failures>) {
     expect(fallback).toEqual([]);
   });
 }
+
+test('LCC-13i: institutional inventory needs no permit and cannot bypass a mismatched reference', async ({ page }) => {
+  const { calls, fallback, panel, manifest, api } = await prepare(page, 'reference', true);
+  const field = (name: string) => panel.getByTestId('inst-pdf-' + name);
+  const offer = field('offer');
+  await expect(offer).toContainText(origin + ' · ' + region);
+  await expect(offer).toContainText('Free. Job and PDF available for up to 5 minutes.');
+  await expect(offer).toContainText('16,777,216 B');
+  await expect(offer).toContainText('33,554,432 B');
+  await offer.locator('summary').click();
+  await expect(offer).toContainText('Other provider font');
+  await expect(offer).toContainText('FOGRA51');
+  await expect(offer).toContainText(digest(manifest));
+  for (const name of ['consent', 'input', 'review', 'start']) await expect(field(name)).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment']);
+  await field('prepare').click();
+  await expect(offer).toHaveCount(0);
+  await expect(field('reference-error')).toBeVisible();
+  await expect(field('start')).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment', 'policy', 'discover', 'environment']);
+  expect(fallback).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-13i: a forged inventory stops discovery before displaying an offer', async ({ page }) => {
+  const { panel, calls, fallback } = await prepare(page, 'forged', true);
+  await expect(panel.getByTestId('inst-pdf-error')).toBeVisible();
+  await expect(panel.getByTestId('inst-pdf-offer')).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment']);
+  expect(fallback).toEqual([]);
+});
