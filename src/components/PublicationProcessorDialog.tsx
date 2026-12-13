@@ -120,19 +120,19 @@ function capabilityStoreIssue(status: NativeWorkstationCapability['packageStoreS
 
 const pdfProfileText = {
   en: {
-    'render-pdf/1': 'For each PDF render, Studio checks the job ID and the SHA-256 digests of the request and PDF.',
+    'render-pdf/1': 'For standard PDF exports, Studio checks the job ID and the SHA-256 digests of the request and PDF.',
     legacy: 'This workstation uses the older PDF protocol. Update the workstation to enable per-job SHA-256 checks.',
-    unsupported: 'This workstation advertises an incompatible PDF protocol. Studio will block PDF rendering before sending the document.',
+    unsupported: 'This workstation advertises an incompatible PDF protocol. Studio will block standard PDF exports before sending the document.',
   },
   hu: {
-    'render-pdf/1': 'A Studio minden PDF előállításakor ellenőrzi a feladatazonosítót, valamint a kérés és a PDF SHA-256 lenyomatát.',
+    'render-pdf/1': 'Normál PDF-exportnál a Studio ellenőrzi a feladat azonosítóját, valamint a kérés és a PDF SHA-256-lenyomatát.',
     legacy: 'Ez a munkaállomás a korábbi PDF-protokollt használja. A feladatonkénti SHA-256-ellenőrzéshez frissítsd a helyi feldolgozót.',
-    unsupported: 'A munkaállomás PDF-protokollja nem kompatibilis. A Studio még a dokumentum elküldése előtt leállítja a PDF előállítását.',
+    unsupported: 'A munkaállomás PDF-protokollja nem kompatibilis. A Studio még a dokumentum elküldése előtt leállítja a normál PDF-exportot.',
   },
   de: {
-    'render-pdf/1': 'Bei jeder PDF-Erstellung prüft Studio die Auftrags-ID sowie die SHA-256-Prüfsummen der Anfrage und der PDF-Datei.',
+    'render-pdf/1': 'Beim regulären PDF-Export prüft Studio die Auftrags-ID sowie die SHA-256-Prüfsummen der Anfrage und der PDF-Datei.',
     legacy: 'Dieser Arbeitsplatz verwendet das ältere PDF-Protokoll. Aktualisiere den lokalen Prozessor für die SHA-256-Prüfung je Auftrag.',
-    unsupported: 'Das PDF-Protokoll dieses Arbeitsplatzes ist inkompatibel. Studio stoppt die PDF-Erstellung vor der Übertragung des Dokuments.',
+    unsupported: 'Das PDF-Protokoll dieses Arbeitsplatzes ist inkompatibel. Studio stoppt den regulären PDF-Export vor der Übertragung des Dokuments.',
   },
 };
 

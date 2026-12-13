@@ -81,7 +81,7 @@ async function exercise(page: Page, advertised: string | null, replies: Reply[])
   await page.evaluate(async () => (await import('/src/services/publicationProcessor.ts')).configureProcessor());
   const chooser = page.getByRole('dialog', { name: 'PDF processing' });
   const expected = advertised === null ? /older PDF protocol/ :
-    advertised === profile ? /SHA-256 digests/ : /incompatible PDF protocol/;
+    advertised === profile ? /standard PDF exports.*SHA-256 digests/ : /incompatible PDF protocol.*standard PDF exports/;
   await expect(chooser.getByRole('status').filter({ hasText: expected })).toBeVisible();
   await chooser.getByLabel('Pairing code').fill('another code');
   await expect(chooser.getByText(expected)).toHaveCount(0);
