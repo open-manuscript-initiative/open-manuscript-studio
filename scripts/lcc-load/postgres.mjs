@@ -12,6 +12,7 @@ const { Client } = pg;
 export const POSTGRES_BIN = '/usr/lib/postgresql/16/bin';
 const DATABASE_SCOPES = Object.freeze([...COHORTS, 'processing',
   ...COHORTS.flatMap(count => ['baseline', 'shared', 'local'].map(mode => `combined_${count}_${mode}`)),
+  'collaborative_local', 'collaborative_shared',
 ]);
 export const COUNTERS = Object.freeze({
   xactCommit: 'xact_commit', xactRollback: 'xact_rollback', blocksRead: 'blks_read', blocksHit: 'blks_hit',

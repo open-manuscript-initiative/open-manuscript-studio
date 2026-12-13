@@ -82,3 +82,8 @@ LCC-12c adds the [combined coordination/processing benchmark](combined-coordinat
 It compares fresh baseline, shared-render and local-render arms at 20/50/100
 protocol actors, requiring all first-wave edits to be accepted and converged
 while the same actual production rendering invocation remains active.
+
+LCC-12d adds [live collaborative reader export](collaborative-revision-export.md).
+Two real browser users edit an actual OMI study, export revision-bound PDFs
+through local/shared processors, reject a pending export after a peer deletion,
+and verify the recovered PDF, sidecar and persisted collaborative state.

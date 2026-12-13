@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { isolatedEnvironment } from '../lcc-load/postgres.mjs';
+
+const execute = promisify(execFile);
+export const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (value !== null && typeof value === 'object') return '{' + Object.keys(value).sort()
+    .map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
+  return JSON.stringify(value);
+}
+
+/** Hash captured source/input/output independently of the browser manifest
+ * implementation. Raw manuscript, HTML and PDF bytes stay in the private
+ * verification callback; only bounded digests and counts enter the receipt. */
+export function verifyBuild({ pdf, sidecarText, fileName, expected }) {
+  try {
+    assert(pdf instanceof Uint8Array && pdf.byteLength > 5 && pdf.byteLength <= 16 * 1024 * 1024);
+    assert.equal(Buffer.from(pdf.subarray(0, 5)).toString(), '%PDF-');
+    assert(typeof sidecarText === 'string' && Buffer.byteLength(sidecarText) <= 64 * 1024);
+    for (const key of ['canonicalState', 'canonicalProfile', 'html']) {
+      assert(typeof expected[key] === 'string' && Buffer.byteLength(expected[key]) > 0 &&
+        Buffer.byteLength(expected[key]) <= 4 * 1024 * 1024);
+    }
+    const build = JSON.parse(sidecarText);
+    assert.equal(build.model, 'omi-publication-build');
+    assert.equal(build.version, '0.1.0');
+    assert.equal(build.manuscript.id, expected.manuscriptId);
+    assert.equal(build.manuscript.revisionId, expected.revisionId);
+    assert.equal(build.manuscript.stateDigest.algorithm, 'sha256');
+    assert.equal(build.manuscript.stateDigest.canonicalization, 'omi-manuscript-state-json-v1');
+    assert.equal(build.manuscript.stateDigest.value, sha256(expected.canonicalState));
+    assert.equal(build.profile.digest.algorithm, 'sha256');
+    assert.equal(build.profile.digest.canonicalization, 'omi-publication-profile-json-v1');
+    assert.equal(build.profile.digest.value, sha256(expected.canonicalProfile));
+    const profile = JSON.parse(expected.canonicalProfile);
+    assert.equal(build.profile.id, profile.id); assert.equal(build.profile.version, profile.version);
+    assert.equal(build.output.format, 'pdf-print');
+    assert.equal(build.output.mediaType, 'application/pdf');
+    assert.equal(build.output.fileName, fileName);
+    assert.equal(build.output.byteLength, pdf.byteLength);
+    assert.deepEqual(build.output.digest, { algorithm: 'sha256', value: sha256(pdf) });
+    assert.equal(build.rendererInput.mediaType, 'text/html;charset=utf-8');
+    assert.equal(build.rendererInput.byteLength, Buffer.byteLength(expected.html));
+    assert.deepEqual(build.rendererInput.digest, { algorithm: 'sha256', value: sha256(expected.html) });
+    assert.equal(build.generator.application, 'open-manuscript-studio');
+    assert.equal(build.generator.renderer, 'vivliostyle-cli');
+    assert.equal(build.generator.rendererVersion, '11.0.4');
+    const { id, createdAt, ...identity } = build;
+    assert.equal(id, 'urn:omi:publication-build:sha256:' + sha256(canonicalJson(identity)));
+    assert.equal(new Date(createdAt).toISOString(), createdAt);
+    return {
+      revisionId: expected.revisionId, stateSha256: sha256(expected.canonicalState),
+      profileSha256: sha256(expected.canonicalProfile), htmlSha256: sha256(expected.html),
+      pdfSha256: sha256(pdf), byteLength: pdf.byteLength,
+      sidecarSha256: sha256(sidecarText), buildId: id,
+    };
+  } catch { throw new Error('LCC_COLLABORATIVE_BUILD_MISMATCH'); }
+}
+
+export function verifyMarkers(text, required, forbidden) {
+  try {
+    assert(typeof text === 'string' && Buffer.byteLength(text) <= 4 * 1024 * 1024);
+    assert(Array.isArray(required) && required.length > 0 && required.length <= 8);
+    assert(Array.isArray(forbidden) && forbidden.length <= 8);
+    for (const marker of [...required, ...forbidden]) assert(typeof marker === 'string' && /^[A-Z0-9_]{3,80}$/.test(marker));
+    for (const marker of required) assert.equal(text.split(marker).length - 1, 1);
+    for (const marker of forbidden) assert(!text.includes(marker));
+    return { textSha256: sha256(text), requiredMarkers: required.length,
+      forbiddenMarkers: forbidden.length, markersVerified: true };
+  } catch { throw new Error('LCC_COLLABORATIVE_PDF_MARKERS'); }
+}
+
+export function createPdfVerifier(directory, signal) {
+  let invocation = 0;
+  return async input => {
+    signal?.throwIfAborted();
+    const build = verifyBuild(input);
+    const path = join(directory, 'verified-' + ++invocation);
+    await mkdir(path, { mode: 0o700 });
+    const pdfPath = join(path, 'output.pdf');
+    await writeFile(pdfPath, input.pdf, { flag: 'wx', mode: 0o600, signal });
+    const options = { cwd: path, env: isolatedEnvironment(), timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024, encoding: 'utf8', signal };
+    let pages, text;
+    try {
+      await execute('/usr/bin/qpdf', ['--check', pdfPath], options);
+      pages = (await execute('/usr/bin/qpdf', ['--show-npages', pdfPath], options)).stdout.trim();
+      text = (await execute('/usr/bin/pdftotext', ['-layout', '-enc', 'UTF-8', pdfPath, '-'], options)).stdout;
+    } catch { throw new Error('LCC_COLLABORATIVE_PDF_INSPECTION_FAILED'); }
+    if (!/^[1-9][0-9]?$/.test(pages) || Number(pages) > 20) throw new Error('LCC_COLLABORATIVE_PDF_PAGE_COUNT');
+    return { ...build, pageCount: Number(pages),
+      ...verifyMarkers(text, input.expected.requiredMarkers, input.expected.forbiddenMarkers) };
+  };
+}
