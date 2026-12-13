@@ -67,7 +67,8 @@ export function UiLanguageSetup({ initial, onAccept, onCancel }: {
     try {
       await installUiPacks({ locales, active }, unpackUiDictionary);
       onAccept({ locales, active });
-    } catch {
+    } catch (reason) {
+      console.warn('UI pack installation failed:', reason instanceof Error ? reason.name + ': ' + reason.message : String(reason));
       setBusy(false);
       setFailed(true);
     }

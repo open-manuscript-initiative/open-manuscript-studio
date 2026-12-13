@@ -76,10 +76,15 @@ def linux_picker():
 
 
 def android_picker():
+    studio = 'org.openmanuscript.studio'
+
     def snapshot():
         # During cold start and activity transitions Android briefly has no accessibility root.
         try:
-            run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
+            # A failed dump can leave the preceding activity's XML on disk.
+            result = run('adb', 'shell', 'uiautomator', 'dump', '/sdcard/network-window.xml')
+            if '/sdcard/network-window.xml' not in result:
+                return ET.Element('hierarchy')
             return ET.fromstring(run('adb', 'shell', 'cat', '/sdcard/network-window.xml'))
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
             return ET.Element('hierarchy')
@@ -88,32 +93,64 @@ def android_picker():
         log = run('adb', 'logcat', '-d', '-t', '3500')
         return '[network-picker] ' + label in log
 
-    def find(label):
-        for node in snapshot().iter('node'):
-            if label in (node.get('text'), node.get('content-desc')):
-                return node
-        return None
+    def tap(node, file_input=False):
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if not bounds or node.get('enabled') == 'false':
+            return False
+        x1, y1, x2, y2 = map(int, bounds.groups())
+        if x2 <= x1 or y2 <= y1:
+            return False
+        # Hit the file-selector button near the top left of the tall HTML input.
+        x = x1 + (x2 - x1) // (5 if file_input else 2)
+        y = y1 + (y2 - y1) // (8 if file_input else 2)
+        run('adb', 'shell', 'input', 'tap', str(x), str(y))
+        return True
 
-    def tap(node):
-        x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds')))
-        run('adb', 'shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+    def provider(node):
+        return node.get('package', '').endswith('.documentsui')
 
     run('adb', 'push', str(fixture), '/sdcard/Download/' + fixture.name)
     run('adb', 'shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
         '-d', 'file:///sdcard/Download/' + fixture.name)
-    run('adb', 'shell', 'monkey', '-p', 'org.openmanuscript.studio', '1')
-    wait(lambda: reported(ready) or find(ready) is not None, ready)
-    width, height = map(int, re.findall(r'(\d+)x(\d+)', run('adb', 'shell', 'wm', 'size'))[-1])
-    run('adb', 'shell', 'input', 'tap', str(width//2), str(height//2))
+    run('adb', 'shell', 'monkey', '-p', studio, '1')
+    attempts, next_attempt = 0, 0
+
+    def open_provider():
+        nonlocal attempts, next_attempt
+        nodes = list(snapshot().iter('node'))
+        if any(provider(n) for n in nodes):
+            return True
+        # Require a fresh, ready Studio view before each activation. A logcat
+        # message alone can arrive before the first interactive WebView frame.
+        if time.monotonic() < next_attempt or attempts >= 3:
+            return False
+        app = [n for n in nodes if n.get('package') == studio]
+        if not any(ready in (n.get('text'), n.get('content-desc')) for n in app):
+            return False
+        for node in app:
+            if (node.get('class') != 'android.widget.Button' or node.get('clickable') != 'true'
+                    or node.get('enabled') != 'true' or not any(node.get(key, '').startswith('Import GEDCOM / JSON')
+                                                               for key in ('text', 'content-desc'))):
+                continue
+            if attempts == 1 and node.get('focused') == 'true':
+                run('adb', 'shell', 'input', 'keyevent', 'KEYCODE_SPACE')
+            elif not tap(node, file_input=True):
+                continue
+            attempts += 1
+            next_attempt = time.monotonic() + 5
+            print('Activated Android file input:', attempts, node.get('bounds'), flush=True)
+            break
+        return False
+
+    wait(open_provider, 'Android DocumentsUI to open')
+
     def choose():
-        tree = snapshot()
-        nodes = list(tree.iter('node'))
+        nodes = [n for n in snapshot().iter('node') if provider(n)]
         file = next((n for n in nodes if fixture.name in (n.get('text'), n.get('content-desc'))), None)
         if file is not None:
-            tap(file)
-            return True
+            return tap(file)
         for label in ('Downloads', 'Show roots', 'Show navigation drawer'):
-            target = next((n for n in nodes if label in (n.get('text'), n.get('content-desc')) and n.get('package','').endswith('documentsui')), None)
+            target = next((n for n in nodes if label in (n.get('text'), n.get('content-desc'))), None)
             if target is not None:
                 tap(target)
                 break
@@ -126,7 +163,7 @@ def android_picker():
         for node in tree.iter('node'):
             if passed in (node.get('text'), node.get('content-desc')):
                 return True
-            if node.get('text') in ('OPEN', 'SELECT') and node.get('package','').endswith('documentsui'):
+            if node.get('text') in ('OPEN', 'SELECT') and provider(node):
                 tap(node)
         return False
     wait(approved, passed)

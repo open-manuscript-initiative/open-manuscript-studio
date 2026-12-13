@@ -60,14 +60,15 @@ const storeName = 'packs';
 
 // This is a rebuildable cache of shipped interface data only. It never shares
 // a transaction, database or lifetime with manuscripts or session recovery.
-function withPacks<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => () => T): Promise<T> {
+function withPacks<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => () => T,
+  openTimeout = 3000): Promise<T> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('omi-studio-ui-packs', 1);
     let expired = false;
     const timer = setTimeout(() => {
       expired = true;
-      reject(new Error('UI pack store unavailable'));
-    }, 3000);
+      reject(new DOMException('UI pack store open timed out', 'TimeoutError'));
+    }, openTimeout);
     request.onupgradeneeded = () => request.result.createObjectStore(storeName);
     request.onerror = () => {
       clearTimeout(timer);
@@ -80,7 +81,7 @@ function withPacks<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
       let tx: IDBTransaction | undefined;
       try {
         tx = db.transaction(storeName, mode);
-        tx.onabort = () => reject(tx?.error);
+        tx.onabort = () => reject(tx?.error ?? new DOMException('UI pack transaction aborted', 'AbortError'));
         const result = work(tx.objectStore(storeName));
         tx.oncomplete = () => resolve(result());
       } catch (error) {
@@ -103,13 +104,25 @@ export async function installUiPacks(next: UiSelection, source: Source): Promise
     if (tag !== 'en' && !previous.includes(tag)) added.set(tag, await source(tag));
   }
   if (added.size || removed.length) {
-    await withPacks('readwrite', store => {
+    // Cold WebView profiles can take longer to create the store than a cache
+    // lookup. Keep the short read deadline and retry only a transient failure
+    // of this atomic write, using the same already unpacked dictionaries.
+    const commit = () => withPacks('readwrite', store => {
       // Retained packs are usable even if an installation source is unavailable.
       if (!previous.length) store.clear();
       for (const tag of removed) store.delete(tag);
       for (const [tag, dictionary] of added) store.put({ version, dictionary }, tag);
       return () => undefined;
-    });
+    }, 8000);
+    try {
+      await commit();
+    } catch (error) {
+      if (!(error instanceof DOMException) || !['AbortError', 'UnknownError', 'TimeoutError'].includes(error.name)) {
+        throw error;
+      }
+      console.warn('UI pack installation retry:', error.name);
+      await commit();
+    }
   }
   // Publish only after every requested pack has been written successfully.
   saveUiSelection(next);

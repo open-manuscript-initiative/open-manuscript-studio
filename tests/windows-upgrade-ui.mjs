@@ -146,6 +146,14 @@ try {
   assert.equal(new URL(page.url()).origin, origin);
   assert.ok(await page.evaluate(() => Boolean(globalThis.__TAURI_INTERNALS__)), 'Not a native Tauri WebView');
 
+  page.on('console', message => {
+    if (message.text().startsWith('UI pack installation')) console.log(phase, message.text().slice(0, 300));
+  });
+  page.on('requestfailed', request => {
+    const url = new URL(request.url());
+    if (url.origin === origin) console.error(phase, url.pathname, request.failure()?.errorText);
+  });
+
   // Do not exercise live endpoints, submit credentials, or write to any server.
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -194,6 +202,9 @@ try {
       assert.equal(await page.evaluate(key => globalThis.localStorage.getItem(key), profileKey), null);
       // Accept without changing the existing choices; migration must preselect them.
       await dialog(page).locator('.ui-setup-actions button:last-child').click();
+      const error = dialog(page).getByRole('alert');
+      await expect(picker(page).or(error)).toBeVisible({ timeout: 20000 });
+      if (await error.isVisible()) throw Error('Language migration failed: ' + await error.innerText());
       await checkLocale(page, 'de', true);
       await picker(page).selectOption('hu');
     }

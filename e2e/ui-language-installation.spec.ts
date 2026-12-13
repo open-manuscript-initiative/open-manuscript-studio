@@ -162,6 +162,52 @@ test('preserve a custom upgrade, allow cancelling changes and handle RTL', async
   await expect(page.locator(switcher)).toHaveValue('he');
 });
 
+test('EXE to MSI keeps the legacy selection across a slow pack store open and an aborted write', async ({ page }) => {
+  await native(page);
+  await page.addInitScript(() => {
+    if (localStorage.getItem('omi-studio-ui-installation-v1')) return;
+    localStorage.setItem('omi-studio-ui-locale-registry-version', '4');
+    localStorage.setItem('omi-studio-ui-enabled-locales', '["de","hu"]');
+    localStorage.setItem('omi-studio-ui-locale', 'de');
+    // Delay only the first open of the real pack store past the cache read deadline.
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, version) {
+      const request = open.call(this, name, version);
+      if (name === 'omi-studio-ui-packs') {
+        IDBFactory.prototype.open = open;
+        request.addEventListener('success', event => {
+          event.stopImmediatePropagation();
+          setTimeout(() => request.onsuccess?.call(request, event), 3300);
+        }, { once: true });
+      }
+      return request;
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.name === 'packs' && args[1] === 'hu') {
+        IDBObjectStore.prototype.put = put;
+        sessionStorage.setItem('profile-at-abort', localStorage.getItem('omi-studio-ui-installation-v1') ?? 'absent');
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  await page.goto('/');
+  const dialog = page.locator('.ui-setup');
+  await expect(dialog.locator('select')).toHaveValue('de');
+  await dialog.getByRole('button').click();
+  await expect(page.locator(switcher)).toHaveValue('de', { timeout: 15000 });
+  expect(await page.evaluate(() => sessionStorage.getItem('profile-at-abort'))).toBe('absent');
+  expect(await languages(page)).toEqual(['de', 'hu']);
+  expect(await packs(page)).toEqual(['de', 'hu']);
+  await page.locator(switcher).selectOption('hu');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'hu');
+  await page.reload();
+  await expect(page.locator(switcher)).toHaveValue('hu');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('a failed write cannot publish a partial selection and English remains usable', async ({ page }) => {
   await native(page);
   await page.addInitScript(() => {
