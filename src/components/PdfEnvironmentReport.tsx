@@ -2,6 +2,9 @@ import type { PdfEnvironmentReview } from '../services/pdfEnvironmentReview';
 
 const labels = {
   hu: {
+    receiptUnavailable: 'Az ellenőrző fájl nagyobb 64 KiB-nál, ezért nem készült külön környezeti jegyzőkönyv. A PDF és az ellenőrző JSON letölthető.',
+    receipt: 'Környezeti jegyzőkönyv letöltése (JSON)',
+    receiptHint: 'A tördelési környezet adatait külön is elmentheted. Az utólagos ellenőrzéshez őrizd meg a PDF-et és mindkét JSON-fájlt.',
     reference: 'Helyi összehasonlítás (opcionális)', clear: 'Referencia eltávolítása',
     hint: 'Válassz jóváhagyott omi-pdf-environment/1 JSON-fájlt. A Studio helyben ellenőrzi a megadott betűverziókat és ICC-profilt. Eltérés esetén leállítja az exportot.',
     invalid: 'Érvénytelen referencia. Válassz legfeljebb 64 KiB-os környezetleírást betűkészlet- vagy ICC-adatokkal.',
@@ -16,6 +19,9 @@ const labels = {
     error: 'A szolgáltató környezetleírása megváltozott vagy nem ellenőrizhető. Készítsd elő újra az exportot.',
   },
   en: {
+    receiptUnavailable: 'The verification JSON exceeds 64 KiB, so the environment receipt is unavailable. You can still download the PDF and verification JSON.',
+    receipt: 'Download environment JSON',
+    receiptHint: 'You can also save a record of the reviewed rendering environment. Keep the PDF and both JSON files for later verification.',
     reference: 'Local reference (optional)', clear: 'Remove reference',
     hint: 'Choose an approved omi-pdf-environment/1 JSON file. Studio checks the specified font revisions and ICC profile locally. A mismatch stops the export.',
     invalid: 'Invalid reference. Choose an environment file up to 64 KiB with font or ICC data.',
@@ -30,6 +36,9 @@ const labels = {
     error: 'The provider’s environment changed or could not be verified. Prepare a new export.',
   },
   de: {
+    receiptUnavailable: 'Die Prüf-JSON ist größer als 64 KiB. Das Umgebungsprotokoll ist daher nicht verfügbar. Du kannst die PDF- und die Prüf-JSON-Datei weiterhin herunterladen.',
+    receipt: 'Umgebungsprotokoll herunterladen (JSON)',
+    receiptHint: 'Du kannst die geprüfte Satzumgebung auch separat speichern. Bewahre die PDF- und die beiden JSON-Dateien für die spätere Prüfung auf.',
     reference: 'Lokale Referenz (optional)', clear: 'Referenz entfernen',
     hint: 'Wähle eine freigegebene JSON-Datei im Format omi-pdf-environment/1. Studio prüft die angegebenen Schriftversionen und das ICC-Profil lokal. Abweichungen stoppen den Export.',
     invalid: 'Ungültige Referenz. Wähle eine Umgebungsdatei mit Schrift- oder ICC-Daten bis 64 KiB.',

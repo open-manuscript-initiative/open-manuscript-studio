@@ -39,6 +39,8 @@ publication unchanged.
    separately. The build hashes cover the raw HTML and final PDF. The
    reviewed digest covers the entire JSON request. Cancellation or an error
    never selects another processor or resends the manuscript.
+6. To keep the reviewed environment with the export, choose
+   [**Download environment JSON**](pdf-environment.md#save-and-verify-an-environment-receipt).
 
 The exact input must fit both the user's and provider's size limits.
 The provider's country must match. Its declared maximum output, runtime,

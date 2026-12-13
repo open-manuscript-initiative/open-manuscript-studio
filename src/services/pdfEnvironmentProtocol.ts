@@ -5,7 +5,7 @@ export const PDF_ENVIRONMENT_PROTOCOL = 'omi-pdf-environment/1';
 export const PDF_ENVIRONMENT_HEADER = 'X-OMI-Compute-Environment';
 export const PDF_ENVIRONMENT_MAX_BYTES = 65_536;
 export const PDF_ENVIRONMENT_MAX_FAMILIES = 128;
-const conditions = ['fogra51', 'fogra52', 'fogra39', 'printer-cmyk'] as const;
+export const PDF_ENVIRONMENT_CONDITIONS = ['fogra51', 'fogra52', 'fogra39', 'printer-cmyk'] as const;
 
 export interface PdfEnvironment {
   readonly protocol: typeof PDF_ENVIRONMENT_PROTOCOL;
@@ -13,7 +13,7 @@ export interface PdfEnvironment {
   readonly rendererVersion: '11.0.4';
   readonly fonts: readonly Readonly<{ family: string; versions: readonly number[] }>[];
   readonly iccProfiles: readonly Readonly<{
-    condition: typeof conditions[number]; version: string; sha256: string;
+    condition: typeof PDF_ENVIRONMENT_CONDITIONS[number]; version: string; sha256: string;
   }>[];
 }
 
@@ -38,6 +38,16 @@ export function parsePdfEnvironment(bytes: Uint8Array): PdfEnvironment {
   requireValid(bytes instanceof Uint8Array && bytes.byteLength > 0 && bytes.byteLength <= PDF_ENVIRONMENT_MAX_BYTES);
   const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   const data: unknown = JSON.parse(raw);
+  const environment = validatePdfEnvironmentFields(data);
+  const compact = JSON.stringify(data);
+  requireValid(raw === compact || raw === compact + '\n');
+  return environment;
+}
+
+/** Validate the same font and ICC records for declarations and receipt subsets.
+ * Network and file inputs must go through their bounded byte parsers. */
+export function validatePdfEnvironmentFields(data: unknown): PdfEnvironment {
+  const conditions = PDF_ENVIRONMENT_CONDITIONS;
   fields(data, ['protocol', 'renderer', 'rendererVersion', 'fonts', 'iccProfiles']);
   requireValid(data.protocol === PDF_ENVIRONMENT_PROTOCOL && data.renderer === 'vivliostyle-cli' &&
     data.rendererVersion === '11.0.4' && Array.isArray(data.fonts) && data.fonts.length <= PDF_ENVIRONMENT_MAX_FAMILIES &&
@@ -67,8 +77,6 @@ export function parsePdfEnvironment(bytes: Uint8Array): PdfEnvironment {
     profiles.add(condition);
     return Object.freeze({ condition, version, sha256 });
   });
-  const compact = JSON.stringify(data);
-  requireValid(raw === compact || raw === compact + '\n');
   return Object.freeze({
     protocol: data.protocol, renderer: data.renderer, rendererVersion: data.rendererVersion,
     fonts: Object.freeze(fonts), iccProfiles: Object.freeze(iccProfiles),

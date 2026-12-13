@@ -129,6 +129,10 @@ before personal or institutional web exports. It shows font revisions and
 ICC details for review. The browser checks the declaration's digest again
 at admission.
 
+[LCC-13f](pdf-environment.md#save-and-verify-an-environment-receipt) adds
+an optional environment receipt to these web exports. It can be checked
+offline against the PDF, build JSON and an archived provider declaration.
+
 LCC-13 remains open for general third-party delegation, native support and
 broader tool discovery. The Studio API must never relay provider job content
 or credentials.

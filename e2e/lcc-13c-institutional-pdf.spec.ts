@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { OmiPublicationBuild } from '../src/model/publicationBuild';
+import { writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { expect, test, type Page } from '@playwright/test';
+import { checkPdfDownloads, download } from './support/pdfEnvironmentReceipt';
 import {
   INSTITUTIONAL_FILE, INSTITUTIONAL_PATH, INSTITUTIONAL_PROTOCOL, institutionalCapabilities,
 } from '../src/services/institutionalPdfProtocol';
@@ -22,7 +24,7 @@ const environmentFailures = {
   forged: 'a manifest whose bytes disagree with the advertised digest',
   drift: 'a changed digest at provider admission',
 };
-type Mode = 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | keyof typeof environmentFailures;
+type Mode = 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | 'matchedReference' | keyof typeof environmentFailures;
 
 async function prepare(page: Page, mode: Mode) {
   const api = await installMockStudioApi(page);
@@ -37,10 +39,10 @@ async function prepare(page: Page, mode: Mode) {
   const manifest = JSON.stringify({
     protocol: mode === 'unsupported' ? 'omi-pdf-environment/2' : 'omi-pdf-environment/1',
     renderer: capabilities.renderer, rendererVersion: capabilities.rendererVersion,
-    fonts: [{ family: 'eb garamond', versions: [65536] }],
+    fonts: [{ family: 'eb garamond', versions: [65536] }, { family: 'Other provider font', versions: [130000] }],
     iccProfiles: [{ condition: 'fogra51', version: '4.3.0', sha256: 'a'.repeat(64) }],
   });
-  const environment = mode === 'compatible' || mode === 'reference' || mode in environmentFailures ? digest(manifest) : undefined;
+  const environment = ['compatible', 'reference', 'matchedReference'].includes(mode) || mode in environmentFailures ? digest(manifest) : undefined;
   const advertised: Record<string, string> = environment ? { [environmentHeader]: environment } : {};
   const userId = await page.evaluate(async () => (await import('/src/store/authStore.ts')).useAuthStore.getState().session!.userId);
   const transfer = { input: '', job: '', proof: '', permit: '', authorization: '', html: '' };
@@ -160,17 +162,20 @@ async function prepare(page: Page, mode: Mode) {
   }, title);
   const workspace = await openPublicationWorkspace(page);
   await workspace.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
+  if (mode === 'matchedReference') await workspace.getByLabel('PDF variant').selectOption('interactive');
   const panel = workspace.getByTestId('inst-pdf');
   await panel.locator(':scope > summary').click();
-  if (mode === 'reference') {
+  if (mode === 'reference' || mode === 'matchedReference') {
+    const reference = mode === 'reference' ? manifest.replace('65536', '131072') :
+      manifest.replace('Other provider font', 'Local reference only');
     await panel.getByTestId('inst-pdf-reference-toggle').click();
     await panel.getByTestId('inst-pdf-reference').setInputFiles({
-      name: 'local-environment.json', mimeType: 'application/json', buffer: Buffer.from(manifest.replace('65536', '131072')),
+      name: 'local-environment.json', mimeType: 'application/json', buffer: Buffer.from(reference),
     });
   }
   expect(calls).toEqual([]);
   await panel.getByTestId('inst-pdf-prepare').click();
-  if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel };
+  if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel, manifest };
   const input = panel.getByTestId('inst-pdf-input');
   await expect(input).toContainText(/[a-f0-9]{64}/);
   transfer.input = (await input.innerText()).match(/[a-f0-9]{64}/)![0];
@@ -209,25 +214,17 @@ async function prepare(page: Page, mode: Mode) {
     await acknowledge.check();
     expect(calls).toEqual(['policy', 'discover']);
   }
+  await expect(panel.getByTestId('inst-pdf-environment-download')).toHaveCount(0);
   await expect(start).toBeEnabled();
   await start.click();
-  return { api, calls, fallback, transfer, panel };
-}
-
-async function download(page: Page, button: Locator) {
-  const pending = page.waitForEvent('download');
-  await button.click();
-  const item = await pending;
-  return { fileName: item.suggestedFilename(), bytes: await readFile((await item.path())!) };
+  return { api, calls, fallback, transfer, panel, manifest };
 }
 
 test('LCC-13c: one approved snapshot goes directly to the institutional provider and yields a matching PDF and build record', async ({ page }) => {
   const { api, calls, fallback, transfer, panel } = await prepare(page, 'complete');
   await expect(panel.getByTestId('inst-pdf-success')).toBeVisible();
-  const artifact = await download(page, panel.getByRole('button', { name: /^Download document/ }));
-  const sidecar = await download(page, panel.getByRole('button', { name: 'Download verification JSON' }));
+  const { artifact, sidecar, receipt, build, storage } = await checkPdfDownloads(page, panel, 'institutional', transfer, 'publication');
   expect(artifact.bytes).toEqual(pdf);
-  const build = JSON.parse(sidecar.bytes.toString()) as OmiPublicationBuild;
   const source = await page.evaluate(async () => {
     const { manuscript } = (await import('/src/app/useStudioStore.ts')).useStudioStore.getState();
     return { id: manuscript.id, revisionId: manuscript.headRevisionId };
@@ -235,10 +232,8 @@ test('LCC-13c: one approved snapshot goes directly to the institutional provider
   expect(build.manuscript).toMatchObject(source);
   expect(build.output).toMatchObject({ format: 'pdf-print', mediaType: 'application/pdf', fileName: artifact.fileName,
     byteLength: pdf.length, digest: { algorithm: 'sha256', value: output } });
-  expect(build.rendererInput?.digest.value).toBe(digest(transfer.html));
   expect(build.generator).toMatchObject({ renderer: capabilities.renderer, rendererVersion: capabilities.rendererVersion });
-  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
-  for (const value of [sidecar.bytes.toString(), storage]) {
+  for (const value of [sidecar.bytes.toString(), receipt.bytes.toString(), storage]) {
     expect(value).not.toContain(transfer.permit);
     expect(value).not.toContain(transfer.authorization.split('.').at(-1)!);
   }
@@ -254,12 +249,38 @@ test('LCC-13e: matching font families need no extra approval for an ordinary PDF
   expect(fallback).toEqual([]);
 });
 
+test('LCC-13f: an interactive export binds a matched local reference to the PDF and build until an edit', async ({ page }, testInfo) => {
+  const downloads: string[] = [];
+  page.on('download', file => downloads.push(file.suggestedFilename()));
+  const { api, calls, panel, transfer, fallback, manifest } = await prepare(page, 'matchedReference');
+  await expect(panel.getByTestId('inst-pdf-success')).toBeVisible();
+  expect(downloads).toEqual([]);
+  const { build, receipt, artifact, sidecar } = await checkPdfDownloads(page, panel, 'institutional', transfer, 'publication', {
+    sha256: digest(manifest), fonts: [{ family: 'eb garamond', versions: [65536] }],
+    missingFamilies: 0, icc: { version: '4.3.0', sha256: 'a'.repeat(64) }, reference: 'fonts-and-icc',
+  });
+  expect(build.output.format).toBe('pdf-interactive');
+  expect(downloads).toEqual([artifact.fileName, sidecar.fileName, receipt.fileName]);
+  const declaration = testInfo.outputPath('provider.json');
+  await writeFile(declaration, manifest);
+  await promisify(execFile)(process.execPath, [
+    'scripts/verify-pdf-environment.mjs', artifact.path, sidecar.path, receipt.path, declaration,
+  ], { timeout: 10_000 });
+  await page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().setTitle('Changed'));
+  await expect(panel.getByTestId('inst-pdf-environment-download')).toHaveCount(0);
+  await expect(panel.getByTestId('inst-pdf-success')).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment', 'permit', 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
+  expect(fallback).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
 test('LCC-13e: a local reference with a different font revision blocks approval until a new review', async ({ page }) => {
   const { calls, panel, fallback } = await prepare(page, 'reference');
   const field = (name: string) => panel.getByTestId('inst-pdf-' + name);
   const discovery = ['policy', 'discover', 'environment'];
   await expect(field('environment')).toBeVisible();
   await expect(field('reference-error')).toBeVisible();
+  await expect(field('environment-download')).toHaveCount(0);
   await expect(field('reference-error')).toContainText(/EB Garamond/i);
   await expect(field('start')).toHaveCount(0);
   expect(calls).toEqual(discovery);
@@ -279,6 +300,7 @@ for (const mode of Object.keys(environmentFailures) as Array<keyof typeof enviro
   test(`LCC-13e: ${environmentFailures[mode]} blocks institutional upload`, async ({ page }) => {
     const { calls, panel, fallback } = await prepare(page, mode);
     await expect(panel.getByTestId('inst-pdf-error')).toBeVisible();
+    await expect(panel.getByTestId('inst-pdf-environment-download')).toHaveCount(0);
     await expect(panel.getByTestId('inst-pdf-consent')).toHaveCount(0);
     expect(calls).toEqual(['policy', 'discover', 'environment', ...(mode === 'drift' ? ['permit', 'HEAD'] : [])]);
     expect(fallback).toEqual([]);

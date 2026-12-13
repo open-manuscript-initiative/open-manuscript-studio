@@ -1,7 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { OmiPublicationBuild } from '../src/model/publicationBuild';
+import { expect, test, type Page } from '@playwright/test';
+import { checkPdfDownloads, download } from './support/pdfEnvironmentReceipt';
 import {
   PERSONAL_FILE, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities, personalProofMessage,
 } from '../src/services/personalPdfProtocol';
@@ -209,25 +208,14 @@ async function openPersonal(page: Page, mode: 'paid' | 'edit' | 'missingFont' | 
   return { api, calls, panel, field, approve, transfer };
 }
 
-async function download(page: Page, button: Locator) {
-  const pending = page.waitForEvent('download');
-  await button.click();
-  const item = await pending;
-  return { fileName: item.suggestedFilename(), bytes: await readFile((await item.path())!) };
-}
-
 test('LCC-13d: an approved EUR 0.25 job goes directly to the chosen provider and yields a verified PDF and build record', async ({ page }) => {
   const { api, calls, field, panel, transfer } = await openPersonal(page, 'paid');
   await expect(field('success')).toBeVisible();
-  const artifact = await download(page, panel.getByRole('button', { name: /^Download document/ }));
-  const sidecar = await download(page, panel.getByRole('button', { name: 'Download verification JSON' }));
+  const { artifact, sidecar, receipt, build, storage } = await checkPdfDownloads(page, panel, 'personal', transfer, 'publication');
   expect(artifact.bytes).toEqual(pdf);
-  const build = JSON.parse(sidecar.bytes.toString()) as OmiPublicationBuild;
   expect(build.output).toMatchObject({ format: 'pdf-print', mediaType: 'application/pdf', fileName: artifact.fileName,
     byteLength: pdf.length, digest: { algorithm: 'sha256', value: output } });
-  expect(build.rendererInput?.digest.value).toBe(digest(transfer.html));
-  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
-  for (const value of [sidecar.bytes.toString(), storage]) {
+  for (const value of [sidecar.bytes.toString(), receipt.bytes.toString(), storage]) {
     expect(value).not.toContain(key);
     expect(value).not.toContain(transfer.authorization.split('.').at(-1)!);
   }
@@ -253,8 +241,16 @@ test('LCC-13d: changing the budget or editing the manuscript discards consent an
 for (const mode of ['missingFont', 'editorial'] as const) {
   const reason = mode === 'editorial' ? 'Georgia matches the editorial view' : 'missing EB Garamond requires acknowledgement';
   test(`LCC-13e: ${reason} for the same personal provider`, async ({ page }) => {
-    const { api, calls, field } = await openPersonal(page, mode);
+    const { api, calls, field, panel, transfer } = await openPersonal(page, mode);
     await expect(field('success')).toBeVisible();
+    const editorial = mode === 'editorial';
+    await checkPdfDownloads(page, panel, 'personal', transfer, editorial ? 'editorial' : 'publication', {
+      sha256: digest(manifest), fonts: editorial ? [{ family: 'Georgia', versions: [65536] }] : [],
+      missingFamilies: editorial ? 0 : 1, icc: null, reference: 'none',
+    });
+    await field('price').fill('0.25');
+    await expect(field('environment-download')).toHaveCount(0);
+    await expect(field('success')).toHaveCount(0);
     expect(calls).toEqual([...prepared, 'environment', ...prepared, 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
     expect(api.unhandledRequests).toEqual([]);
   });
@@ -263,6 +259,7 @@ for (const mode of ['missingFont', 'editorial'] as const) {
 test('LCC-13e: a changed environment digest stops a personal export before authentication', async ({ page }) => {
   const { api, calls, field } = await openPersonal(page, 'changedEnvironment');
   await expect(field('error')).toBeVisible();
+  await expect(field('environment-download')).toHaveCount(0);
   expect(calls).toEqual([...prepared, 'environment', ...prepared]);
   expect(api.unhandledRequests).toEqual([]);
 });

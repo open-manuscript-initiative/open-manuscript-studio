@@ -37,6 +37,8 @@ has no assigned OMI-SPEC number.
    Download the verified PDF and its build JSON separately. The build hashes
    cover the returned PDF and raw HTML. The approval digest covers the exact
    JSON envelope, so these hashes serve different purposes.
+6. To keep the reviewed environment with the export, choose
+   [**Download environment JSON**](pdf-environment.md#save-and-verify-an-environment-receipt).
 
 No institutional choice is saved as a default. Cancellation or an error never
 switches to another processor. Browser network restrictions and CSP can
