@@ -41,6 +41,9 @@ mock.module(new URL('../server/dist/security/pdfWorkerTransport.js', import.meta
     isPressFailureCode: () => false,
     MAX_PRESS_PROOF_INPUT_BYTES: 32 * 1024 * 1024 + 4096,
     PRESS_PROOF_TIMEOUT_MS: 110_000,
+    PRESS_VALIDATION_CONNECTION_TIMEOUT_MS: 130_000,
+    MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES: 1024,
+    MAX_PRESS_VALIDATION_CONNECTION_OUTPUT_BYTES: 16 * 1024,
   },
 });
 mock.module(new URL('../server/dist/import/pdf/pdfImportService.js', import.meta.url).href, {
@@ -73,6 +76,7 @@ const { publicationValidationRouter } = await import('../server/dist/routes/publ
 const operations = [
   ['renderPdf', '/api/publication/render/pdf', 'application/json', '{"html":"<html/>"}'],
   ['pressPdf', '/api/publication/render/press', 'application/json', '{"html":"<html/>","settings":{}}'],
+  ['pressPdf', '/api/publication/validate/press-connection', 'application/json', '{"action":"inspect"}'],
   ['pressProof', '/api/publication/render/press-proof', 'application/octet-stream', 'proof-bytes-0000'],
   ['inspectPdf', '/api/publication/inspect/pdf-pages', 'application/pdf', '%PDF-1.7\n%%EOF\n'],
   ['slicePdf', '/api/publication/slice/pdf?firstPage=1&lastPage=1', 'application/pdf', '%PDF-1.7\n%%EOF\n'],

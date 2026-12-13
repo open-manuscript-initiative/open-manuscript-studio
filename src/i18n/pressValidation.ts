@@ -1,0 +1,73 @@
+const en = {
+  title: 'Print validation', category: 'Prepress', connectionTitle: 'callas pdfToolbox connection',
+  description: 'Connect the print validator installed on your workstation or institution’s Studio server.',
+  chooseLocation: 'Choose processing location', location: 'Processing location', local: 'This computer', server: 'Selected Studio server',
+  notChecked: 'Connection not checked', inspect: 'Check connection', test: 'Check test specimen', cancel: 'Cancel check',
+  inspecting: 'Checking the installed validator…', testing: 'Checking the configured test specimen…',
+  engine: 'Validation engine', profile: 'Validation profile', policy: 'Validation policy', checkedAt: 'Last checked',
+  policyOptional: 'Optional', policyRequired: 'Required by the operator', policyInvalid: 'Invalid operator configuration',
+  noProfiles: 'No approved validation profile is available.', noSample: 'The operator has not configured a test specimen for this profile.',
+  sampleHash: 'Test specimen SHA-256', profileHash: 'Validation profile SHA-256',
+  setup: 'The operator installs and activates the validator and approves its profiles and test specimens on the selected computer. License keys and executable paths are managed there.',
+  inspectScope: 'Checking the connection reads the installed validator configuration. It does not validate the current publication or establish that a license can process a PDF.',
+  testScope: 'The test uses the operator’s pinned specimen on the selected processor. A successful specimen test does not validate the current publication or qualify every rule of the profile.',
+  publicationHelp: 'Choose the matching PDF/X standard in Print production. The finished publication receives its own independent validation result during export.',
+  configureInPrint: 'Print validation connection', documentation: 'Installation and profile setup',
+  failed: 'The validator could not be checked. Check the selected processing location and its installation, then try again.',
+  changed: 'The processing location or account changed. Check the connection again.', cancelled: 'Check cancelled.',
+  statuses: {
+    'not-configured': 'Not configured', unavailable: 'Unavailable', available: 'Available — specimen not checked',
+    'sample-not-configured': 'No test specimen configured', 'sample-passed': 'Test specimen passed',
+    'sample-failed': 'Test specimen failed or could not be checked',
+  },
+};
+const hu: typeof en = {
+  title: 'Nyomdai ellenőrzés', category: 'Nyomdai előkészítés', connectionTitle: 'callas pdfToolbox-kapcsolat',
+  description: 'Csatlakozás a saját gépre vagy az intézmény Stúdió-szerverére telepített nyomdai ellenőrzőhöz.',
+  chooseLocation: 'Feldolgozás helyének kiválasztása', location: 'Ellenőrzés helye', local: 'Ezen a gépen', server: 'A kiválasztott Stúdió-szerveren',
+  notChecked: 'A kapcsolat még nincs ellenőrizve', inspect: 'Kapcsolat ellenőrzése', test: 'Tesztminta ellenőrzése', cancel: 'Ellenőrzés megszakítása',
+  inspecting: 'A telepített ellenőrző vizsgálata…', testing: 'A beállított tesztminta ellenőrzése…',
+  engine: 'Ellenőrző eszköz', profile: 'Ellenőrzési profil', policy: 'Ellenőrzési szabály', checkedAt: 'Utolsó ellenőrzés',
+  policyOptional: 'Választható', policyRequired: 'Az üzemeltető kötelezővé tette', policyInvalid: 'Hibás üzemeltetői beállítás',
+  noProfiles: 'Nincs elérhető jóváhagyott ellenőrzési profil.', noSample: 'Az üzemeltető még nem állított be tesztmintát ehhez a profilhoz.',
+  sampleHash: 'Tesztminta SHA-256', profileHash: 'Ellenőrzési profil SHA-256',
+  setup: 'Az üzemeltető telepíti és aktiválja az ellenőrzőt, majd jóváhagyja a profilokat és tesztmintákat a kiválasztott gépen. A licenckulcs és a program elérési útja ott kezelhető.',
+  inspectScope: 'A kapcsolat ellenőrzése a telepített ellenőrző beállításait olvassa ki. Az aktuális kiadványt nem ellenőrzi, és nem igazolja, hogy a licenc engedélyezi egy PDF feldolgozását.',
+  testScope: 'A próba az üzemeltető rögzített tesztmintáját használja a kiválasztott feldolgozón. A sikeres próba nem ellenőrzi az aktuális kiadványt, és nem igazolja a profil minden szabályának helyességét.',
+  publicationHelp: 'A Nyomdai kimenetnél válaszd ki a megfelelő PDF/X-szabványt. Az elkészült kiadvány az export során saját független ellenőrzési eredményt kap.',
+  configureInPrint: 'Nyomdai ellenőrző kapcsolata', documentation: 'Telepítés és a profilok beállítása',
+  failed: 'Az ellenőrző nem volt vizsgálható. Ellenőrizd a kiválasztott feldolgozási helyet és a telepítést, majd próbáld újra.',
+  changed: 'A feldolgozás helye vagy a fiók megváltozott. Ellenőrizd újra a kapcsolatot.', cancelled: 'Az ellenőrzés megszakítva.',
+  statuses: {
+    'not-configured': 'Nincs beállítva', unavailable: 'Nem érhető el', available: 'Elérhető — a tesztminta még nincs ellenőrizve',
+    'sample-not-configured': 'Nincs beállított tesztminta', 'sample-passed': 'A tesztminta ellenőrzése sikerült',
+    'sample-failed': 'A tesztminta hibás vagy nem volt ellenőrizhető',
+  },
+};
+const de: typeof en = {
+  title: 'Druckprüfung', category: 'Druckvorstufe', connectionTitle: 'callas pdfToolbox-Verbindung',
+  description: 'Verbindung zur Druckprüfung auf Ihrem Rechner oder dem Studio-Server Ihrer Einrichtung.',
+  chooseLocation: 'Verarbeitungsort wählen', location: 'Prüfungsort', local: 'Dieser Computer', server: 'Ausgewählter Studio-Server',
+  notChecked: 'Verbindung noch nicht geprüft', inspect: 'Verbindung prüfen', test: 'Prüfmuster prüfen', cancel: 'Prüfung abbrechen',
+  inspecting: 'Installiertes Prüfprogramm wird geprüft…', testing: 'Konfiguriertes Prüfmuster wird geprüft…',
+  engine: 'Prüfprogramm', profile: 'Prüfprofil', policy: 'Prüfregel', checkedAt: 'Zuletzt geprüft',
+  policyOptional: 'Optional', policyRequired: 'Vom Betreiber vorgeschrieben', policyInvalid: 'Ungültige Betreiberkonfiguration',
+  noProfiles: 'Kein freigegebenes Prüfprofil verfügbar.', noSample: 'Für dieses Profil hat der Betreiber noch kein Prüfmuster eingerichtet.',
+  sampleHash: 'SHA-256 des Prüfmusters', profileHash: 'SHA-256 des Prüfprofils',
+  setup: 'Der Betreiber installiert und aktiviert das Prüfprogramm und gibt Profile und Prüfmuster auf dem gewählten Rechner frei. Lizenzschlüssel und Programmpfade werden dort verwaltet.',
+  inspectScope: 'Die Verbindungsprüfung liest die Konfiguration des installierten Prüfprogramms. Sie prüft weder die aktuelle Publikation noch, ob die Lizenz die Verarbeitung einer PDF erlaubt.',
+  testScope: 'Der Test verwendet das vom Betreiber festgelegte Prüfmuster auf dem gewählten Prozessor. Ein erfolgreicher Test prüft weder die aktuelle Publikation noch die Vollständigkeit aller Profilregeln.',
+  publicationHelp: 'Wählen Sie unter Druckausgabe den entsprechenden PDF/X-Standard. Die fertige Publikation erhält beim Export ein eigenes unabhängiges Prüfergebnis.',
+  configureInPrint: 'Verbindung zur Druckprüfung', documentation: 'Installation und Profileinrichtung',
+  failed: 'Das Prüfprogramm konnte nicht geprüft werden. Prüfen Sie den gewählten Verarbeitungsort und die Installation und versuchen Sie es erneut.',
+  changed: 'Verarbeitungsort oder Konto wurde geändert. Prüfen Sie die Verbindung erneut.', cancelled: 'Prüfung abgebrochen.',
+  statuses: {
+    'not-configured': 'Nicht konfiguriert', unavailable: 'Nicht verfügbar', available: 'Verfügbar — Prüfmuster noch nicht geprüft',
+    'sample-not-configured': 'Kein Prüfmuster konfiguriert', 'sample-passed': 'Prüfmuster bestanden',
+    'sample-failed': 'Prüfmuster fehlerhaft oder nicht prüfbar',
+  },
+};
+export function pressValidationCopy(locale: string): typeof en {
+  const copy: Record<string, typeof en> = { en, hu, de };
+  return copy[locale.split(/[-_]/)[0]] ?? en;
+}

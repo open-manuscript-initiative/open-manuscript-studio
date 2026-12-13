@@ -9,13 +9,21 @@
       "path": "/opt/callas/profiles/pdfx-4-check-only.kfpx",
       "sha256": "REPLACE_WITH_APPROVED_SHA256",
       "edition": "ISO 15930-7 PDF/X-4",
-      "qualified": false
+      "qualified": false,
+      "sample": {
+        "path": "/opt/callas/samples/approved-pdfx-4.pdf",
+        "sha256": "REPLACE_WITH_APPROVED_SAMPLE_SHA256"
+      }
     },
     "pdfx-1a": {
       "path": "/opt/callas/profiles/pdfx-1a-2001-check-only.kfpx",
       "sha256": "REPLACE_WITH_APPROVED_SHA256",
       "edition": "ISO 15930-1 PDF/X-1a:2001",
-      "qualified": false
+      "qualified": false,
+      "sample": {
+        "path": "/opt/callas/samples/approved-pdfx-1a-2001.pdf",
+        "sha256": "REPLACE_WITH_APPROVED_SAMPLE_SHA256"
+      }
     }
   }
 }

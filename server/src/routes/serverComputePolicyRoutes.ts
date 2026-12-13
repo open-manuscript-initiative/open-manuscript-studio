@@ -11,6 +11,7 @@ import { requireServerCompute } from '../middleware/serverComputePolicy.js';
 const processingRoutes: ReadonlyArray<readonly [string, ServerComputeOperation]> = [
   ['/api/publication/render/pdf', 'renderPdf'],
   ['/api/publication/render/press', 'pressPdf'],
+  ['/api/publication/validate/press-connection', 'pressPdf'],
   ['/api/publication/render/press-proof', 'pressProof'],
   ['/api/publication/inspect/pdf-pages', 'inspectPdf'],
   ['/api/publication/slice/pdf', 'slicePdf'],

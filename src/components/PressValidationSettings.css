@@ -1,0 +1,30 @@
+.press-validation-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.press-validation-settings h5,
+.press-validation-settings p { margin: 0; }
+.press-validation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.press-validation-settings button { white-space: normal; }
+.press-validation-summary { display: grid; gap: 8px; margin: 0; }
+.press-validation-summary > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px; }
+.press-validation-summary dt { opacity: .75; }
+.press-validation-summary dd { margin: 0; overflow-wrap: anywhere; }
+.press-validation-profile { display: flex; flex-direction: column; gap: 6px; }
+.press-validation-profile select { width: 100%; max-width: 100%; }
+.press-validation-digests code { display: block; overflow-wrap: anywhere; margin-top: 6px; font-size: .75rem; }
+.press-validation-settings a { overflow-wrap: anywhere; }
+.omi-integration-card[data-integration="press-validation"] .omi-integration-status { white-space: normal; overflow-wrap: anywhere; max-width: 180px; }
+.print-production-validation-connection { margin-block: 12px; }
+.print-production-validation-connection > summary { cursor: pointer; margin-bottom: 8px; }
+@media (max-width: 600px) {
+  .press-validation-summary > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .omi-integration-card[data-integration="press-validation"] .omi-integration-card__header { grid-template-columns: auto minmax(0, 1fr); }
+  .omi-integration-card[data-integration="press-validation"] .omi-integration-status { grid-column: 1 / -1; max-width: 100%; justify-self: start; }
+}

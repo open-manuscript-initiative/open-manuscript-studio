@@ -38,6 +38,7 @@ export function localOperation(path: string): LocalOperation {
   switch (path.split('?')[0]) {
     case '/render/pdf': return 'render';
     case '/render/press': return 'press';
+    case '/validate/press-connection': return 'press';
     case '/render/press-proof': return 'proof';
     case '/inspect/pdf-pages': return 'inspect';
     case '/slice/pdf': case '/slice/pdf-batch': return 'slice';

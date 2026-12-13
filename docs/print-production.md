@@ -156,6 +156,21 @@ and requested standard. Image TAC/effective resolution, actual artwork coverage
 across the bleed, trapping, separations proof and printer approval remain part
 of production acceptance. The report makes these exclusions explicit.
 
+### Configure the independent-validator connection
+
+Open **Integrations → Print validation → Configure**, or the connection setup
+in the print-production panel, to inspect the validator on the currently
+selected workstation or Studio server. **Check connection** sends no manuscript
+content. **Check test specimen** explicitly runs a fixed, administrator-approved
+sample through the installed engine when that sample is configured. The screen
+shows engine/version, available profiles, policy, last check and specimen result.
+
+Connection and sample results do not validate the current publication. The real
+production PDF still needs its own exact-file independent-validation result.
+Licenses, executable paths, qualified profiles and institutional policy remain
+operator-managed. See [print-validation integration](architecture/press-validation-integration.md)
+for the UI states, sample configuration, transport and acceptance boundaries.
+
 ## Worker installation
 
 For the additional marks and screening-request fields, refresh both compiled

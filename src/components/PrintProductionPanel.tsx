@@ -11,6 +11,8 @@ import PressSourceGamutMap from './PressSourceGamutMap';
 import PressGamutNavigation from './PressGamutNavigation';
 import { defaultPrintProductionSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
 import { PrintProductionFields } from './PrintProductionFields';
+import { PressValidationSettings } from './PressValidationSettings';
+import { pressValidationCopy } from '../i18n/pressValidation';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../services/publicationStyleExport';
 import { preparePressPreviewManuscript, pressPreviewSourceKey, hasActivePressSourceChanged } from '../services/printProductionPreview';
@@ -204,6 +206,10 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
     <p className="studio-settings-hint">{c.draftHelp}</p>
     <PrintProductionFields mode="live" locale={locale} settings={settings} size={size} disabled={disabled} change={change} pageSize={pageSize} />
     <p className="studio-settings-hint">{c.validation}</p>
+    <details className="print-production-validation-connection">
+      <summary>{pressValidationCopy(locale).configureInPrint}</summary>
+      <PressValidationSettings locale={locale} disabled={disabled || busy || dialogOpen} />
+    </details>
     <label>{gamutCopy.gamutPageSelect}<input type="number" min={1} max={2000} step={1} value={gamutPage} disabled={busy||disabled||dialogOpen}
       onChange={event=>{setGamutPage(event.currentTarget.value);setError('');}} /></label>
     <p className="studio-settings-hint">{gamutCopy.gamutPageHelp}</p>

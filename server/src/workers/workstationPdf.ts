@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { renderVivliostylePdfLocally, MAX_VIVLIOSTYLE_HTML_BYTES, VivliostylePdfError, PdfOutputMemoryUnavailableError, type VivliostyleRenderTiming } from '../services/vivliostylePdfRenderer.js';
 import { executeIssuePdfSliceRange, executeIssuePdfSliceBatch, ISSUE_BATCH_MEDIA_TYPE, executeIssuePdfPageText, MAX_ISSUE_PDF_BYTES } from '../services/issuePdfSlice.js';
-import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError } from '../security/pdfWorkerTransport.js';
+import { MAX_PRESS_PROOF_INPUT_BYTES, PressStageError, MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES } from '../security/pdfWorkerTransport.js';
 import { collectWorkstationCapabilities } from '../services/workstationCapabilities.js';
 import { WorkstationAdmissionQueue } from './workstationAdmissionQueue.js';
 import { withWorkstationCancellation, workstationCancellationCheckpoint, workstationCancelled } from '../security/workstationCancellation.js';
@@ -202,6 +202,7 @@ const routes = new Map<string, readonly [number, string]>([
   ['/import/pdf', [100 * 1024 * 1024, 'application/pdf']],
   ['/validate/jats', [6 * 1024 * 1024, 'application/xml']],
   ['/validate/epub', [32 * 1024 * 1024, 'application/epub+zip']],
+  ['/validate/press-connection', [MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES, 'application/json']],
 ] as const);
 
 interface WorkstationJobResult {
@@ -215,6 +216,11 @@ interface WorkstationJobResult {
 async function processJob(path: string, query: URLSearchParams, input: Buffer, canAllocate: (bytes: number) => boolean): Promise<WorkstationJobResult> {
   workstationCancellationCheckpoint();
   switch (path) {
+    case '/validate/press-connection': {
+      const { executePressValidationConnection } = await import('../services/pressValidationConnection.js');
+      workstationCancellationCheckpoint();
+      return { type: 'application/json', body: await executePressValidationConnection(input) };
+    }
     case '/render/pdf': {
       const job = JSON.parse(input.toString());
       if (typeof job.html !== 'string') throw new Error('Invalid source');
@@ -411,6 +417,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     const query = new URLSearchParams(search);
     const config = routes.get(path);
     if (req.method !== 'POST' || !config) { res.writeHead(404).end(); return; }
+    if (path === '/validate/press-connection' && search) { res.writeHead(400).end(); return; }
     if (req.headers['content-type']?.split(';')[0] !== config[1]) { res.writeHead(415).end(); return; }
     if (recoveryRequired) { rejectUnverifiedCleanup(res); return; }
     const rawPermit = req.headers['x-omi-workstation-permit'];
@@ -426,7 +433,7 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
     // Budget the incoming buffers plus their concatenated copy, on top of
     // the local reserve. This is admission only, not a renderer memory bound.
     if (!admits(resources, length * 2)) { rejectResource(res); return; }
-    const attempt = beginAttempt(res, 'document');
+    const attempt = beginAttempt(res, path === '/validate/press-connection' ? 'dependency-check' : 'document');
     if (permit) admission.consume(permit);
     try {
       const chunks: Buffer[] = [];
@@ -445,6 +452,10 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       if (!admits(resources, size)) { rejectResource(res); return; }
       const input = Buffer.concat(chunks, size);
       chunks.length = 0;
+      if (path === '/validate/press-connection') {
+        const { parsePressValidationConnectionRequest } = await import('../services/pressValidationConnection.js');
+        parsePressValidationConnectionRequest(input);
+      }
       const result = await withWorkstationCancellation(attempt.signal, () => withWorkstationWorkspace(() => execute(path, query, input, bytes => admits(resources, bytes))), attempt.requireRecovery);
       if (res.destroyed || attempt.signal.aborted) return;
       if (result.renderer && result.version) {

@@ -6,6 +6,8 @@ import express from '../server/node_modules/express/index.js';
 let calls = 0;
 let failureCode = null;
 let pressWorkerFailure = null;
+let pressConnectionReport = null;
+let pressConnectionFailure = null;
 
 class TestWorkerHttpError extends Error {
   constructor(status, detail, pressFailureCode) {
@@ -67,6 +69,9 @@ mock.module(
       MAX_PRESS_PROOF_INPUT_BYTES: 32 * 1024 * 1024 + 4096,
       MAX_PRESS_PROOF_OUTPUT_BYTES: 24 * 1024 * 1024,
       PRESS_PROOF_TIMEOUT_MS: 110_000,
+      PRESS_VALIDATION_CONNECTION_TIMEOUT_MS: 130_000,
+      MAX_PRESS_VALIDATION_CONNECTION_INPUT_BYTES: 1024,
+      MAX_PRESS_VALIDATION_CONNECTION_OUTPUT_BYTES: 16 * 1024,
       PdfWorkerHttpError: TestWorkerHttpError,
       PressStageError: class extends Error {},
       isPressFailureCode: value => ['PRESS_ICC_FAILED', 'PRESS_PARTIAL_PREFLIGHT_FAILED', 'PRESS_PDFX_VALIDATION_FAILED'].includes(value),
@@ -74,6 +79,10 @@ mock.module(
       dispatchPdfWorkerTask: async (task, input, owner) => {
         pageInspectionCalls.push({ task, input, owner });
         if (task === 'press' && pressWorkerFailure) throw pressWorkerFailure;
+        if (task === 'press-validation') {
+          if (pressConnectionFailure) throw pressConnectionFailure;
+          return Buffer.from(JSON.stringify(pressConnectionReport));
+        }
         return Buffer.from(JSON.stringify({ pageCount: 1, pages: ['Article'] }));
       },
     },
@@ -254,6 +263,50 @@ await t.test('press route rejects invalid/unsafe requests and derives owner from
     }
   }
 });
+
+  await t.test('press connection accepts only content-free commands and validates exact worker evidence', async () => {
+    const report = { protocol: 'omi-press-validation-connection/1', action: 'inspect', checkedAt: new Date().toISOString(),
+      policy: 'required', status: 'not-configured', profiles: [] };
+    const post = (body, user = 'editor', query = '') => originalFetch(`http://127.0.0.1:${server.address().port}/publication/validate/press-connection${query}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(user ? { 'x-test-user': user } : {}) }, body: JSON.stringify(body),
+    });
+    pressConnectionReport = report;
+    const before = pageInspectionCalls.length;
+    assert.equal((await post({ action: 'inspect' }, null)).status, 401);
+    for (const body of [null, [], {}, { action: 'test' }, { action: 'test', standard: 'pdfx-4p' },
+      { action: 'inspect', html: '<p>Private manuscript</p>' }, { action: 'inspect', executable: '/private/bin' },
+      { action: 'inspect', owner: 'forged' }, { action: 'inspect', standard: 'pdfx-4' }, { action: 'inspect', data: 'x'.repeat(2048) }]) {
+      assert.equal((await post(body)).status, 400);
+    }
+    assert.equal((await post({ action: 'inspect' }, 'editor', '?path=/private')).status, 400);
+    assert.equal(pageInspectionCalls.length, before);
+    const response = await post({ action: 'inspect' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), report);
+    const call = pageInspectionCalls.at(-1);
+    assert.equal(call.task, 'press-validation');
+    assert.equal(call.owner, 'editor');
+    assert.deepEqual(JSON.parse(call.input.toString()), { action: 'inspect' });
+    for (const invalid of [{ ...report, path: '/private' }, { ...report, status: 'sample-passed' },
+      { ...report, action: 'test', standard: 'pdfx-1a' }]) {
+      pressConnectionReport = invalid;
+      const failed = await post({ action: 'inspect' });
+      assert.equal(failed.status, 503);
+      assert.doesNotMatch(JSON.stringify(await failed.json()), /private/);
+    }
+    pressConnectionReport = { ...report, action: 'test', standard: 'pdfx-4' };
+    const sample = await post({ action: 'test', standard: 'pdfx-4' });
+    assert.equal(sample.status, 200);
+    assert.equal((await sample.json()).status, 'not-configured');
+    pressConnectionFailure = new TestWorkerHttpError(503, '/private/diagnostic');
+    try {
+      const busy = await post({ action: 'inspect' });
+      assert.equal(busy.status, 503);
+      assert.equal(busy.headers.get('retry-after'), '3');
+      assert.equal((await busy.json()).error.code, 'PRESS_VALIDATION_CONNECTION_BUSY');
+    } finally { pressConnectionFailure = null; pressConnectionReport = null; }
+  });
 
   await t.test('proof route is opt-in, authenticated, validates PDF binding and dispatches only to isolated worker', async () => {
     const previous = process.env.PRINT_PROOF_ENABLED;

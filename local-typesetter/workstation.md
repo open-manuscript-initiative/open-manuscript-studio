@@ -114,6 +114,24 @@ using synthetic reports. Real Ghostscript, ICC, proof helper, physical-device
 and independent-validator acceptance remains separate; no ISO certification
 is asserted by these tests.
 
+### Inspect the independent-validator connection
+
+**Integrations → Print validation** uses this same selected workstation and
+its temporary pairing. **Check connection** inspects the configured full
+validator without sending manuscript or PDF content. **Check test specimen**
+explicitly runs an approved, pinned PDF already installed by the operator on
+that workstation. The supplied callas adapter supports these operations in
+addition to the existing three-argument production contract.
+
+An available engine/version is not a license or PDF/X conformance claim, and a
+passing specimen does not validate the current publication. Processor, account
+or server changes invalidate the displayed connection evidence. No failed local
+probe or sample is retried on a remote processor. See the
+[connection and sample setup](../docs/architecture/press-validation-integration.md)
+for approved profile/sample pins, the concrete Linux bridge and real acceptance
+requirements. The general dependency inventory below remains separate from
+these explicit validator checks.
+
 ## Magyarul
 
 A **Munkaterület → Nyomtatási előnézet** a böngészőben tördel. Az összes oldal előkészítése után a nyomtatási párbeszédablakban PDF-ként is menthető a lapszám.
