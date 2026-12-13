@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test, { type TestContext } from 'node:test';
+import { discoverPdfProbe, PdfProbeError, type ProbeProgress } from '../src/services/externalPdfProbe.ts';
+import { PROBE_BODY, PROBE_CAPABILITIES, PROBE_PATH, PROBE_PROTOCOL, PROBE_MAX_BYTES } from '../src/services/pdfProviderProtocol.ts';
+import { publicationProvenanceBudget } from '../src/services/publicationProvenanceBudget.ts';
+
+const origin = 'https://probe.example.test:8443';
+const token = 'omipdf1_' + 'b'.repeat(64);
+const input = sha(PROBE_BODY);
+const pdf = Buffer.from('%PDF-1.7\nSynthetic test artifact\n%%EOF\n');
+const output = sha(pdf);
+function sha(bytes: string | Buffer) { return createHash('sha256').update(bytes).digest('hex'); }
+function options() {
+  return { token, approvedOrigin: origin, signal: new AbortController().signal, onProgress: (_state: ProbeProgress) => {} };
+}
+const discover = () => discoverPdfProbe(origin, new AbortController().signal);
+
+type Step = 'capabilities' | 'submit' | 'status' | 'artifact' | 'delete';
+function setup(t: TestContext, override?: (step: Step, job: string, init: RequestInit) => Response | undefined) {
+  const calls: Step[] = [];
+  const jobs: string[] = [];
+  const requests: { url: string; init: RequestInit }[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    requests.push({ url, init });
+    const step: Step = url.endsWith('/capabilities') ? 'capabilities' : url.endsWith('/artifact') ? 'artifact'
+      : init.method === 'PUT' ? 'submit' : init.method === 'DELETE' ? 'delete' : 'status';
+    const job = url.match(/\/jobs\/([0-9a-f]{32})/)?.[1] ?? '';
+    calls.push(step);
+    if (step === 'submit') jobs.push(job);
+    const response = override?.(step, job, init);
+    if (response) return response;
+    const common = { protocol: PROBE_PROTOCOL, input, job };
+    switch (step) {
+      case 'capabilities': return Response.json(PROBE_CAPABILITIES);
+      case 'submit': return Response.json({ ...common, status: 'queued', progress: 0, output: null }, { status: 202 });
+      case 'status': return Response.json({ ...common, status: 'completed', progress: 100, output });
+      case 'delete': return new Response(null, { status: 204 });
+      case 'artifact': return artifact(job);
+    }
+  });
+  t.after(() => {
+    assert.equal(publicationProvenanceBudget.activeBuilds, 0);
+    assert.equal(publicationProvenanceBudget.inputBytes, 0);
+    for (const { url, init } of requests) {
+      assert.ok(url.startsWith(origin + PROBE_PATH + '/'));
+      assert.ok(!url.includes(token));
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.referrerPolicy, 'no-referrer');
+      assert.equal(init.cache, 'no-store');
+      assert.equal(init.mode, 'cors');
+      assert.equal(init.body, init.method === 'PUT' ? PROBE_BODY : undefined);
+      const headers = new Headers(init.headers);
+      if (url.endsWith('/capabilities')) {
+        assert.deepEqual([...headers.keys()], ['accept']);
+        assert.equal(init.method, 'GET');
+      } else {
+        assert.equal(headers.get('Authorization'), 'Bearer ' + token);
+        assert.equal(headers.get('X-OMI-Compute-Input'), input);
+        assert.ok(!headers.has('cookie') && !headers.has('x-omi-native-client'));
+      }
+    }
+  });
+  return { calls, jobs, requests };
+}
+
+function artifact(job: string, extra: Record<string, string> = {}, bytes = pdf) {
+  return new Response(bytes, { headers: {
+    'Content-Type': 'application/pdf', 'Content-Length': String(bytes.length),
+    'X-OMI-Compute-Profile': 'render-pdf/1', 'X-OMI-Compute-Job': job, 'X-OMI-Compute-Input': input,
+    'X-OMI-Compute-Output': output, 'X-OMI-PDF-Renderer': 'vivliostyle-cli', 'X-OMI-PDF-Renderer-Version': '11.0.4',
+    ...extra,
+  } });
+}
+
+test('discovery rejects local, ambiguous, credentialed and Studio origins without contacting them', async t => {
+  const { calls } = setup(t);
+  for (const invalid of ['http://remote.test', 'https://localhost', 'https://a.localhost', 'https://worker.local',
+    'https://127.0.0.1:8080', 'https://0x7f.1', 'https://[::1]', 'https://10.1.1.1', 'https://worker.internal',
+    'https://studio.openmanuscript.org:443', 'https://studio.openmanuscript.org:9000', 'https://user:test@remote.test',
+    'https://remote.test/path', 'https://remote.test/../', 'https://remote.test?', 'https://remote.test#',
+    'https://remote.test.', 'https://remote.test:65536', 'https://remote.test:0', 'https://p%72obe.example.test',
+    'https://xn--bad.example.test', 'https://tést.example', 'https://good.test\\@other.test']) {
+    await assert.rejects(discoverPdfProbe(invalid, options().signal), { reason: 'origin' });
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('no document or credential leaves on discovery, stale consent or a wrong key type', async t => {
+  const { calls } = setup(t);
+  const session = await discoverPdfProbe('HTTPS://PROBE.EXAMPLE.TEST:8443/', options().signal);
+  assert.ok(Object.isFrozen(session) && Object.isFrozen(session.capabilities));
+  assert.equal(session.origin, origin);
+  await assert.rejects(session.run({ ...options(), approvedOrigin: 'https://different.test' }), { reason: 'consent' });
+  await assert.rejects(session.run(options()), { reason: 'consent' });
+  for (const wrong of ['studio_token', 'a'.repeat(64), token + '\n', 'Bearer ' + token]) {
+    await assert.rejects((await discover()).run({ ...options(), token: wrong }), { reason: 'authorization' });
+  }
+  const expired = await discover();
+  t.mock.method(Date, 'now', () => expired.expiresAt);
+  await assert.rejects(expired.run(options()), { reason: 'consent' });
+  assert.ok(calls.every(s => s === 'capabilities'));
+});
+
+test('unknown profiles, paid offers, changed limits and provider-supplied routes fail before approval', async t => {
+  let response: Response;
+  const { calls } = setup(t, () => response);
+  for (const changes of [{ protocol: 'new' }, { operation: 'other' }, { specimenOnly: false }, { costMicros: 1 },
+    { costMicros: '0' }, { retentionSeconds: 86400 }, { rendererVersion: 'latest' },
+    { maxOutputBytes: PROBE_MAX_BYTES + 1 }, { jobsUrl: 'https://other.test/collect' }]) {
+    response = Response.json({ ...PROBE_CAPABILITIES, ...changes });
+    await assert.rejects(discover(), { reason: 'capability' });
+  }
+  for (response of [new Response('garbage'), Response.json({ x: 'x'.repeat(5000) }),
+    Response.json(PROBE_CAPABILITIES, { status: 202 })]) {
+    await assert.rejects(discover(), { reason: 'capability' });
+  }
+  assert.ok(calls.every(step => step === 'capabilities'));
+});
+
+test('one approval makes exactly one fixed submission, verifies the artifact and requests deletion', async t => {
+  const { calls, jobs, requests } = setup(t);
+  const session = await discover();
+  const updates: ProbeProgress[] = [];
+  const run = session.run({ ...options(), onProgress: value => updates.push(value) });
+  await assert.rejects(session.run(options()), { reason: 'consent' });
+  assert.deepEqual(await run, { bytes: pdf.length, sha256: output, cleanupConfirmed: true });
+  assert.deepEqual(updates.map(x => x.status), ['submitting', 'queued', 'verifying', 'cleaning']);
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'artifact', 'delete']);
+  assert.match(jobs[0], /^[a-f0-9]{32}$/);
+  assert.ok(requests.slice(1).every(req => req.url.startsWith(origin + PROBE_PATH + '/jobs/' + jobs[0])));
+  await (await discover()).run(options());
+  assert.notEqual(jobs[0], jobs[1]);
+});
+
+test('an uncertain submission performs only one status lookup with the original ID, never a second PUT', async t => {
+  const { calls, requests } = setup(t, step => {
+    if (step === 'submit') throw new Error('transport private diagnostic');
+  });
+  const result = await (await discover()).run(options());
+  assert.equal(result.sha256, output);
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'artifact', 'delete']);
+  assert.equal(requests[1].url, requests[2].url);
+});
+
+test('a job that cannot be found after lost acknowledgement is not re-sent', async t => {
+  const { calls } = setup(t, step => step === 'submit' ? new Response(null, { status: 503 })
+    : step === 'status' ? new Response('private processor diagnostic', { status: 404 }) : undefined);
+  await assert.rejects((await discover()).run(options()), { reason: 'failed', cleanupConfirmed: true });
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'delete']);
+});
+
+test('authorization denial and admission pressure never attempt artifact retrieval', async t => {
+  let status = 401;
+  const { calls } = setup(t, step => step === 'submit' ? new Response(token, { status }) : undefined);
+  for (status of [401, 403, 429]) {
+    await assert.rejects((await discover()).run(options()), error =>
+      error instanceof PdfProbeError && error.reason === (status === 429 ? 'busy' : 'authorization') &&
+      error.cleanupConfirmed === null && !error.message.includes(token));
+  }
+  assert.deepEqual(calls, ['capabilities', 'submit', 'capabilities', 'submit', 'capabilities', 'submit']);
+});
+
+test('untrusted receipts cannot substitute identities, regress phases, inject URLs or claim early completion', async t => {
+  let changes: Record<string, unknown> = {};
+  const { calls } = setup(t, (step, job) => {
+    const running = { protocol: PROBE_PROTOCOL, job, input, status: 'running', progress: 40, output: null };
+    if (step === 'submit') return Response.json(running);
+    if (step === 'status') return Response.json({ ...running, ...changes });
+  });
+  for (changes of [{ status: 'queued' }, { progress: 39 }, { progress: 40.1 }, { progress: 100 },
+    { protocol: 'other' }, { input: '0'.repeat(64) }, { job: 'old' }, { status: 'completed' },
+    { status: 'completed', progress: 100, output: null }, { output }, { url: 'https://other.test' }]) {
+    await assert.rejects((await discover()).run(options()), { reason: 'integrity', cleanupConfirmed: true });
+  }
+  assert.ok(!calls.includes('artifact'));
+});
+
+test('a verified completion cannot authorize changed PDF bytes, oversized streams or a substituted renderer', async t => {
+  let mutate: (job: string) => Response;
+  const { calls } = setup(t, (step, job) => step === 'artifact' ? mutate(job) : undefined);
+  for (mutate of [
+    job => artifact(job, { 'X-OMI-Compute-Output': '1'.repeat(64) }),
+    job => artifact(job, { 'Content-Length': String(PROBE_MAX_BYTES + 1) }),
+    job => artifact(job, { 'X-OMI-PDF-Renderer-Version': 'new' }),
+    job => artifact(job, {}, Buffer.from('%PDF-1.7\nModified\n%%EOF\n')),
+  ]) {
+    await assert.rejects((await discover()).run(options()), { reason: 'integrity', cleanupConfirmed: true });
+    assert.equal(calls.at(-1), 'delete');
+  }
+});
+
+test('an interrupted verification still uses independent DELETE and never delivers late success', async t => {
+  const controller = new AbortController();
+  const { calls, requests } = setup(t, step => { if (step === 'artifact') controller.abort(); });
+  await assert.rejects((await discover()).run({ ...options(), signal: controller.signal }),
+    { reason: 'cancelled', cleanupConfirmed: true });
+  assert.equal(calls.at(-1), 'delete');
+  assert.equal(requests.at(-1)?.init.signal?.aborted, false);
+});
+
+test('a timeout aborts a blocked receipt body and releases the job even when deletion fails', async t => {
+  const timeout = new AbortController();
+  const { calls } = setup(t, step => {
+    if (step === 'status') return new Response(new ReadableStream({ start() {
+      queueMicrotask(() => timeout.abort(new DOMException('expired', 'TimeoutError')));
+    } }), { headers: { 'Content-Type': 'application/json' } });
+    if (step === 'delete') return new Response(null, { status: 503 });
+  });
+  await assert.rejects((await discover()).run({ ...options(), signal: timeout.signal }),
+    { reason: 'timeout', cleanupConfirmed: false });
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'delete']);
+});
+
+test('failure to acknowledge removal remains visible even after successful verification', async t => {
+  setup(t, step => step === 'delete' ? new Response(null, { status: 200 }) : undefined);
+  const result = await (await discover()).run(options());
+  assert.deepEqual(result, { bytes: pdf.length, sha256: output, cleanupConfirmed: false });
+});

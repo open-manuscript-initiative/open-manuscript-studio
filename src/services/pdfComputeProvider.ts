@@ -105,9 +105,9 @@ function expectedOutput(response: Response, binding: PdfJobBinding) {
   return { length, output };
 }
 
-/** The paired transport owns admission, disconnect cancellation and the
- * destination lease. Verification finishes before an artifact can escape. */
-export function workstationPdfProvider(
+/** The selected transport owns the destination, admission and cancellation.
+ * Both transports verify exact render-pdf/1 artifacts before use. */
+export function verifiedPdfProvider(
   profile: PdfComputeProvider['profile'], assertCurrent: () => void, submit: Submit,
 ): PdfComputeProvider {
   return Object.freeze({
@@ -149,3 +149,6 @@ export function workstationPdfProvider(
     },
   });
 }
+
+// Keep the existing workstation API for current local sessions.
+export const workstationPdfProvider = verifiedPdfProvider;

@@ -111,10 +111,12 @@ publication identity (230) and rendering profiles (240). A separate proposal
 should first establish which job lifecycle rules independent implementations
 need beyond those models. The working name in #1391 remains provisional.
 
-LCC-13 remains open. A remote adapter needs a separate HTTPS trust and
-authorization flow, explicit transfer consent, institutional restrictions,
-cost and retention limits, and independent conformance tests. It also needs
-versioned discovery of tools, fonts and profiles, job ownership, idempotency
-and recovery after uncertain submission, progress, cancellation and bounded
-artifact retrieval. A loopback pairing code must never be used for remote
-jobs. The Studio API must never relay their content or credentials.
+[LCC-13b](external-pdf-probe.md) adds an independent HTTPS provider and
+asynchronous job lifecycle for a fixed two-page test. Its diagnostic
+panel does not change the selected processor. A loopback pairing code
+must never be used for remote jobs.
+
+LCC-13 remains open for real manuscript delegation, institutional
+policy, revocable authorization, price limits and versioned discovery
+of fonts, tools and print profiles. The Studio API must never relay
+provider job content or credentials.
