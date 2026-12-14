@@ -193,7 +193,8 @@ jobs:
             args: '--target aarch64-apple-darwin --bundles app'
             target: aarch64-apple-darwin
             artifact: macos-aarch64
-          - platform: macos-latest
+          # Use the native Intel pool; macos-latest schedules an arm64 host.
+          - platform: macos-26-intel
             args: '--target x86_64-apple-darwin --bundles app'
             target: x86_64-apple-darwin
             artifact: macos-x86_64
@@ -303,8 +304,7 @@ jobs:
           bash scripts/tauri-build-with-download-retry.sh npm run tauri -- build "${build_args[@]}"
 
       - name: Test native atomic manuscript publication
-        # macOS cross-architecture bundle jobs cannot execute foreign binaries.
-        # Each runner tests its own host architecture before bundling.
+        # Exercise the native host architecture, including the Intel Mac job.
         run: |
           cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
 

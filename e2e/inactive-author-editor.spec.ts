@@ -10,14 +10,33 @@ async function prepare(page: Page) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');
-    const source = useStudioStore.getState().manuscript;
-    useStudioStore.getState().loadManuscript({ ...source, documentStructure: createDocumentStructureProfile('volume'), title: 'Publication editing fixture', sections: [{ id: 'source-section', title: '',
-      blocks: Array.from({ length: 100 }, (_, i) => ({ id: `source-${i}`, type: 'paragraph', content: `Paragraph ${i}` })),
-    }] });
+  // Keep imports reachable through a browser handle while the editor mounts.
+  // Chromium may collect a promise awaited through DevTools; perform the
+  // fixture mutation synchronously after the read-only import poll.
+  const modules = await page.evaluateHandle(() => {
+    const pending = Promise.all([
+      import('/src/app/useStudioStore.ts'),
+      import('/src/model/documentProfile.ts'),
+    ]);
+    const state = { pending, value: undefined as Awaited<typeof pending> | undefined, error: undefined as string | undefined };
+    void pending.then(value => { state.value = value; }, error => { state.error = String(error); });
+    return state;
   });
+  try {
+    await expect.poll(() => modules.evaluate(state => {
+      if (state.error !== undefined) throw new Error(state.error);
+      return Boolean(state.value);
+    })).toBe(true);
+    await modules.evaluate(({ value }) => {
+      const [{ useStudioStore }, { createDocumentStructureProfile }] = value!;
+      const source = useStudioStore.getState().manuscript;
+      useStudioStore.getState().loadManuscript({ ...source, documentStructure: createDocumentStructureProfile('volume'), title: 'Publication editing fixture', sections: [{ id: 'source-section', title: '',
+        blocks: Array.from({ length: 100 }, (_, i) => ({ id: `source-${i}`, type: 'paragraph', content: `Paragraph ${i}` })),
+      }] });
+    });
+  } finally {
+    await modules.dispose();
+  }
   return page.locator('.focus-workspace .omi-continuous-tiptap-editor');
 }
 async function openPublication(page: Page) {
