@@ -95,3 +95,5 @@ for each render while retaining compatibility with older installations.
 The [LCC-13 verification summary](pdf-compute-provider.md#lcc-13-verification-at-pr-1498)
 covers provider discovery, one-time web and native personal exports, the
 institutional web path and the offline native institutional simulation.
+
+See the [LCC-01–13 program review](lcc-program-review.md) for the scope of each workstream, benchmark results and remaining acceptance checks.

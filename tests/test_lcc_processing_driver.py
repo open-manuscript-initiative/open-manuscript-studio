@@ -255,6 +255,19 @@ class ProcessingDriverTests(unittest.TestCase):
                 self.assertEqual(receipt["failure"]["phase"], "render")
                 self.assertEqual([row["method"] for row in self.drain(events)], ["GET", "POST"])
 
+    def test_socket_timeout_before_guard_is_distinct_from_connection_failure(self):
+        lifetime = SimpleNamespace(deadline=time.monotonic() + 240, check=lambda: None)
+        with self.instruction() as (config, _, _):
+            for error, expected in ((TimeoutError(), "LCC_DRIVER_HTTP_TIMEOUT"),
+                                    (ConnectionRefusedError(), "LCC_DRIVER_HTTP_FAILED")):
+                with self.subTest(expected=expected), patch.object(
+                        driver.http.client.HTTPConnection, "connect", side_effect=error) as connect:
+                    with self.assertRaises(driver.DriverError) as raised:
+                        driver.http_request(config, "/api/v1/publication/compute-policy", None,
+                                            driver.MAX_CONTROL, 5, "control", lifetime)
+                    self.assertEqual((raised.exception.code, raised.exception.phase), (expected, "control"))
+                    connect.assert_called_once_with()
+
     def test_http_and_verification_have_real_deadlines_and_bounded_output(self):
         # Parent ownership is exercised by the real forked CLI tests above.
         # This unit isolates HTTP/subprocess deadlines, not a full receipt.
