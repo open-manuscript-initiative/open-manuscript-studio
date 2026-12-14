@@ -295,6 +295,44 @@ def advance_uninstaller(pid, confirmed):
     return confirmed
 
 
+def classify_installer_page(controls, caption):
+    """Recognize a complete Studio page before queuing a navigation command.
+
+    NSIS keeps the outer dialog and Next button while replacing its page
+    controls. An enabled Next button alone is not evidence that the new page
+    is ready: advancing at that point can accept the default uninstall choice.
+    """
+    if caption not in ('Next >', 'Install', 'Finish'):
+        return None
+    buttons = controls.get('button', [])
+    radios = [button for button in buttons if button_kind(button) in RADIO_STYLES]
+    if caption == 'Finish':
+        # MUI changes the button caption before constructing the Finish page.
+        # Wait for both options so the application cannot launch behind the test.
+        checkboxes = [button for button in buttons if button_kind(button) in CHECKBOX_STYLES]
+        labels = {button_text(button) for button in checkboxes}
+        complete = any(button_text(label) == 'Completing Open Manuscript Studio Setup'
+                       for label in controls.get('static', []))
+        if complete and not radios and len(checkboxes) == 2 and labels == {
+                'Run Open Manuscript Studio', 'Create desktop shortcut'}:
+            return 'finish'
+        return None
+    if radios:
+        # A page can be observed while only its first radio has been created.
+        return 'maintenance' if caption == 'Next >' and len(radios) == 2 else None
+    if all(controls.get(kind) for kind in ('listbox', 'combobox', 'edit')):
+        return 'languages'
+    if controls.get('msctls_progress32'):
+        return 'installation'
+    if controls.get('edit') and any(button_text(button) == 'Browse...' for button in buttons):
+        return 'directory'
+    if caption == 'Next >' and any(
+            button_text(label) == 'Welcome to Open Manuscript Studio Setup'
+            for label in controls.get('static', [])):
+        return 'welcome'
+    return None
+
+
 def install(setup, *, upgrade=False, uninstall_first=None, after_uninstall=None):
     if uninstall_first is not None:
         if not upgrade or after_uninstall is None or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
@@ -305,13 +343,16 @@ def install(setup, *, upgrade=False, uninstall_first=None, after_uninstall=None)
     selected = False
     confirmed = False
     completed_uninstall = False
+    advanced_pages = set()
+    last_page = None
     selection = ('uninstall-first upgrade' if uninstall_first is not None else
                  'in-place upgrade' if upgrade else 'language selection')
     deadline = time.monotonic() + 120
     try:
         while wizard.poll() is None:
             if time.monotonic() >= deadline:
-                raise TimeoutError(f'Windows installer stalled, {selection} seen={selected}')
+                raise TimeoutError(f'Windows installer stalled, {selection} seen={selected}, '
+                                   f'last page={last_page}, advanced={sorted(advanced_pages)}')
             time.sleep(0.35)
             if uninstall_first is not None and selected and not completed_uninstall:
                 child = uninstaller_child(wizard.pid, uninstall_first)
@@ -329,33 +370,48 @@ def install(setup, *, upgrade=False, uninstall_first=None, after_uninstall=None)
                 after_uninstall()
                 completed_uninstall = True
             for dialog in windows(wizard.pid).get('#32770', []):
+                if not enabled(dialog):
+                    continue
                 forward = item(dialog, 1)  # NSIS Next, Install or Finish
                 if not forward or not visible(forward) or not enabled(forward):
                     continue
                 controls = windows(wizard.pid, dialog)
-                language_page = 'listbox' in controls and 'combobox' in controls
+                caption = button_text(forward)
+                page = classify_installer_page(controls, caption)
+                last_page = (page, caption, sorted(controls),
+                             [button_text(button) for button in controls.get('button', [])])
+                # PostMessage is asynchronous. Do not queue another click while
+                # the same page is still visible, even if it stays enabled.
+                if page is None or page in advanced_pages:
+                    continue
                 if upgrade:
-                    if language_page:
+                    if page == 'languages':
                         raise RuntimeError('Upgrade unexpectedly reopened the installer language page')
-                    if select_upgrade(controls.get('button', []), uninstall_first=uninstall_first is not None):
-                        if completed_uninstall:
-                            raise RuntimeError('The maintenance page reopened after uninstall')
-                        selected = True
-                    elif selected:
-                        # Suppress Finish-page run/shortcut options, not maintenance radios.
-                        for button in controls.get('button', []):
-                            if button_kind(button) in CHECKBOX_STYLES and send(button, BM_GETCHECK, 0, 0) == 1:
-                                send(button, BM_SETCHECK, 0, 0)
-                elif language_page and not selected:
+                    if page == 'maintenance':
+                        selected = select_upgrade(controls.get('button', []),
+                                                  uninstall_first=uninstall_first is not None)
+                    elif not selected and page != 'welcome':
+                        raise RuntimeError(f'Upgrade reached {page} before choosing the maintenance operation')
+                elif page == 'maintenance':
+                    raise RuntimeError('Fresh install unexpectedly opened the maintenance page')
+                elif page == 'languages':
                     choose(controls)
                     selected = True
                     print('Selected Hungarian and German through the installer search', flush=True)
-                elif selected:
-                    # Launch the installed executable separately below.
+                if page == 'finish':
+                    if not selected:
+                        raise RuntimeError(f'Windows setup reached Finish before {selection}')
+                    # Launch the installed executable separately below. Never
+                    # clear maintenance radios or controls on a partial page.
                     for button in controls.get('button', []):
-                        if send(button, BM_GETCHECK, 0, 0) == 1:
+                        if button_kind(button) in CHECKBOX_STYLES:
                             send(button, BM_SETCHECK, 0, 0)
-                post(dialog, WM_COMMAND, 1, forward)
+                            if send(button, BM_GETCHECK, 0, 0) != 0:
+                                raise RuntimeError('Could not clear the Windows installer Finish option')
+                if not post(dialog, WM_COMMAND, 1, forward):
+                    raise RuntimeError(f'Could not advance the Windows installer {page} page')
+                advanced_pages.add(page)
+                print(f'Advanced Windows installer page: {page}', flush=True)
                 break
         if wizard.returncode or not selected:
             raise RuntimeError(f'Windows setup exit={wizard.returncode}, {selection} seen={selected}')
@@ -363,8 +419,12 @@ def install(setup, *, upgrade=False, uninstall_first=None, after_uninstall=None)
             raise RuntimeError('Historical uninstall and data-retention boundary was not observed')
     finally:
         if wizard.poll() is None:
-            if uninstall_first is not None:
+            # An unexpected old uninstaller can block cleanup even during an
+            # in-place test. Stop only the process tree started by this driver.
+            try:
                 subprocess.run(['taskkill', '/PID', str(wizard.pid), '/T', '/F'], timeout=15, check=False)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                print(f'::warning::Could not stop the installer process tree: {error}', flush=True)
             if wizard.poll() is None:
                 wizard.kill()
             wizard.wait(timeout=10)
