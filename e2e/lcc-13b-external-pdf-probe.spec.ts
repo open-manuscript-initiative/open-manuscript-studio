@@ -159,3 +159,41 @@ test('LCC-13b: idle approval expires with no upload and a second check requires 
   expect(calls).toEqual(['discover', 'discover']);
   expect(fallback).toEqual([]);
 });
+
+test('LCC-13m: compare two declarations offline and clear the result on replacement or close', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.evaluate(async () => (await import('/src/services/publicationProcessor.ts')).configureProcessor());
+  const panel = page.getByTestId('pdf-compare');
+  const toggle = panel.locator('summary');
+  await toggle.click();
+  const previous = panel.getByTestId('pdf-compare-previous');
+  const current = panel.getByTestId('pdf-compare-current');
+  const report = panel.getByTestId('pdf-comparison');
+  const file = (version: number) => ({
+    name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      protocol: 'omi-pdf-environment/1', renderer: 'vivliostyle-cli', rendererVersion: '11.0.4',
+      fonts: [{ family: 'Private Árvíz', versions: [version] }], iccProfiles: [],
+    })),
+  });
+  await page.context().setOffline(true);
+  try {
+    await previous.setInputFiles(file(65536));
+    await current.setInputFiles(file(65537));
+    await expect(report).toContainText('Changed · Private Árvíz');
+    await expect(report).toContainText('65536');
+    await expect(report).toContainText('65537');
+    await current.setInputFiles({ ...file(1), buffer: Buffer.from('invalid') });
+    await expect(panel.getByRole('alert')).toBeVisible();
+    await expect(report).toHaveCount(0);
+    await current.setInputFiles(file(65536));
+    await expect(report).toContainText('No changes');
+    await toggle.click();
+    await expect(previous).toHaveCount(0);
+    await toggle.click();
+    await expect(previous).toHaveValue('');
+    await expect(current).toHaveValue('');
+    await expect(report).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('Private Árvíz');
+  } finally { await page.context().setOffline(false); }
+});

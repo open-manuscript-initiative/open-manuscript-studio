@@ -151,6 +151,25 @@ The receipt is unsigned. The verifier cannot authenticate the author, attest to 
 worker, establish which fonts appeared in the PDF or certify PDF/X compliance.
 Publication approval and provider deployment remain unchanged.
 
+## Compare two declarations locally (LCC-13m)
+
+Open **PDF processing** and expand **Compare PDF environments**. Select
+the previous and new provider declarations, up to 64 KiB each. Use the
+original `omi-pdf-environment/1` files, not receipts or build records.
+The comparison works offline once Studio is open. It does not upload the
+files, change the selected processor or authorize a job. Collapse the panel
+to clear both selections.
+
+The panel lists added, removed and changed font families and ICC conditions.
+Font names follow the same normalization as the export check. Revision order
+does not matter. Values are raw fontconfig integers and a question mark
+indicates an unknown revision. ICC entries compare both version and SHA-256.
+Only declarations for the supported renderer version are accepted.
+
+An unchanged report means the declared inventories agree. It cannot verify
+the actual worker, installed font files, glyph coverage or printed layout.
+When a file is invalid, the old comparison disappears until you replace it.
+
 ## Create a declaration on the worker
 
 Run the [offline inspector](../../scripts/inspect-pdf-environment.mjs) under

@@ -16,6 +16,7 @@ import { localWorkstationQueue } from '../services/localWorkstationQueue';
 import { serverComputeOperations } from '../services/serverComputePolicy';
 import { ServerComputePolicyStatus, useServerComputePolicy } from './ServerComputePolicyStatus';
 import { ExternalPdfProbe } from './ExternalPdfProbe';
+import { PdfEnvironmentComparison } from './PdfEnvironmentComparison';
 
 const text = {
   en: ['PDF processing', 'For local PDF processing, import or publication validation, start the workstation processor and enter its session code. Selecting the Studio server authorizes supported shared processing for this tab.', 'Pairing code', 'Use this computer', 'Use Studio server for this tab', 'Cancel', 'Could not connect. Check the code, the Studio origin and local network access.'],
@@ -637,6 +638,7 @@ function ProcessorChoice() {
     </section>}
     {(platform === 'android' || platform === 'ios') && <p>{nativeLabels[4]}</p>}
     <ExternalPdfProbe locale={locale} />
+    <PdfEnvironmentComparison locale={locale} />
     <ServerComputePolicyStatus locale={locale} {...serverPolicy} />
     <button type="button" disabled={busy || serverPolicy.state.status === 'loading' || serverPolicy.state.status === 'unavailable' ||
       (serverPolicy.state.status === 'ready' && !serverPermitted)}
