@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { captureRenderRequest, isProcessingPost, checkRenderBinding } from '../scripts/lcc-collaborative/browser.mjs';
+import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode } from '../scripts/lcc-collaborative/browser.mjs';
 import { canonicalJson, captureYjsState } from '../scripts/lcc-collaborative/browser-runtime.mjs';
 import { BLOCK_ID, INITIAL_TEXT, FINAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 
@@ -119,4 +119,107 @@ test('the live export observer requires distinct bound local jobs and no compute
   assert.throws(() => verify('local', { ...sent, ...changed }, { ...received, ...changed }), /LCC_BROWSER_RENDER_RESPONSE/);
   verify('local', sent, received);
   assert.throws(() => verify('local', sent, received), /LCC_BROWSER_RENDER_RESPONSE/);
+});
+
+function renderResponse(mode = 'shared', pdf = Buffer.from('%PDF-1.7\nactual transport bytes\n%%EOF\n')) {
+  const body = Buffer.from('{"html":"árvíz","fileName":"test.pdf"}');
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const sent = mode === 'local' ? { 'x-omi-compute-profile': 'render-pdf/1',
+    'x-omi-compute-job': 'a'.repeat(32), 'x-omi-compute-input': hash(body) } : {};
+  const received = { 'content-type': 'application/pdf', 'x-omi-pdf-renderer': 'vivliostyle-cli',
+    'x-omi-pdf-renderer-version': '11.0.4', ...(mode === 'local'
+      ? { ...sent, 'x-omi-compute-output': hash(pdf), 'content-length': String(pdf.length) } : {}) };
+  let bodyReads = 0;
+  const response = { status: () => 200, headerValue: async name => received[name] ?? null,
+    headers: () => received, request: () => ({ headers: () => sent, postDataBuffer: () => body }),
+    body: async () => { bodyReads++; return pdf; } };
+  return { pdf, sent, received, response, bodyReads: () => bodyReads };
+}
+
+test('response observation retains the exact local and shared transport bytes without retries', async () => {
+  for (const mode of ['local', 'shared']) {
+    const observed = renderResponse(mode), seen = new Set();
+    assert.equal(await observeRenderResponse(mode, observed.response, seen), observed.pdf);
+    assert.equal(observed.bodyReads(), 1);
+    assert.equal(seen.size, mode === 'local' ? 1 : 0);
+    if (mode === 'local') await assert.rejects(observeRenderResponse(mode, observed.response, seen),
+      { message: 'LCC_BROWSER_RENDER_BINDING' });
+  }
+});
+
+test('response observation distinguishes unsuccessful HTTP status from header failures', async () => {
+  for (const status of [201, 204, 302, 422, 503]) {
+    const observed = renderResponse();
+    observed.response.status = () => status;
+    await assert.rejects(observeRenderResponse('shared', observed.response, new Set()),
+      { message: 'LCC_BROWSER_RENDER_STATUS' });
+    assert.equal(observed.bodyReads(), 0);
+  }
+  const invalidHeaders = [
+    ['content-type', null], ['content-type', 'application/json'], ['content-type', 'Application/PDF'],
+    ['content-type', 'application/pdf '], ['x-omi-pdf-renderer', null], ['x-omi-pdf-renderer', 'other'],
+    ['x-omi-pdf-renderer-version', null], ['x-omi-pdf-renderer-version', '11.0.3'],
+  ];
+  for (const [header, value] of invalidHeaders) {
+    const observed = renderResponse();
+    observed.received[header] = value;
+    await assert.rejects(observeRenderResponse('shared', observed.response, new Set()),
+      { message: 'LCC_BROWSER_RENDER_HEADERS' });
+    assert.equal(observed.bodyReads(), 0);
+  }
+  const observed = renderResponse();
+  observed.response.headerValue = async () => { throw new Error('private response header details'); };
+  await assert.rejects(observeRenderResponse('shared', observed.response, new Set()),
+    error => error.message === 'LCC_BROWSER_RENDER_HEADERS' && error.cause === undefined);
+  assert.equal(observed.bodyReads(), 0);
+});
+
+test('response observation fails closed on an unavailable body and preserves both byte limits', async () => {
+  const observed = renderResponse();
+  let attempts = 0;
+  observed.response.body = async () => { attempts++; throw new Error('private CDP URL and request details'); };
+  await assert.rejects(observeRenderResponse('shared', observed.response, new Set()),
+    error => error.message === 'LCC_BROWSER_RENDER_BODY_UNAVAILABLE' && error.cause === undefined);
+  assert.equal(attempts, 1);
+  for (const size of [0, 5, 16 * 1024 * 1024 + 1]) {
+    const oversized = renderResponse('shared', Buffer.alloc(size));
+    await assert.rejects(observeRenderResponse('shared', oversized.response, new Set()),
+      { message: 'LCC_BROWSER_RENDER_BODY_SIZE' });
+  }
+  for (const size of [6, 16 * 1024 * 1024]) {
+    const bounded = renderResponse('shared', Buffer.alloc(size));
+    assert.equal(await observeRenderResponse('shared', bounded.response, new Set()), bounded.pdf);
+  }
+});
+
+test('response observation keeps strict shared and local binding checks as a separate failure', async () => {
+  for (const direction of ['sent', 'received']) {
+    const shared = renderResponse();
+    shared[direction]['x-omi-compute-profile'] = 'render-pdf/1';
+    await assert.rejects(observeRenderResponse('shared', shared.response, new Set()),
+      { message: 'LCC_BROWSER_RENDER_BINDING' });
+  }
+  const local = renderResponse('local');
+  local.response.body = async () => Buffer.from('%PDF-1.7\ndifferent actual bytes\n%%EOF\n');
+  const seen = new Set();
+  await assert.rejects(observeRenderResponse('local', local.response, seen),
+    { message: 'LCC_BROWSER_RENDER_BINDING' });
+  assert.equal(seen.size, 0);
+});
+
+test('browser failure codes retain the export phase without emitting raw protocol details', () => {
+  const failures = ['RENDER_STATUS', 'RENDER_HEADERS', 'RENDER_BODY_UNAVAILABLE', 'RENDER_BODY_SIZE',
+    'RENDER_BINDING', 'RENDER_REQUEST_FAILED'];
+  for (const phase of ['INITIAL_EXPORT', 'STALE_EXPORT', 'STALE_RESPONSE_OBSERVATION', 'RECOVERY_EXPORT']) {
+    for (const failure of failures) {
+      const code = browserFailureCode(new Error('LCC_BROWSER_' + failure), phase);
+      assert.equal(code, 'LCC_BROWSER_' + phase + '_' + failure);
+      assert.match(code, /^LCC_[A-Z0-9_]{1,70}$/);
+    }
+    assert.equal(browserFailureCode(new Error('private URL and document data'), phase), 'LCC_BROWSER_' + phase + '_FAILED');
+  }
+  assert.equal(browserFailureCode(new Error('LCC_BROWSER_SOURCE_CAPTURE'), 'INITIAL_EXPORT'), 'LCC_BROWSER_SOURCE_CAPTURE');
+  for (const phase of ['private URL', 'A'.repeat(33), undefined]) {
+    assert.equal(browserFailureCode(new Error('LCC_BROWSER_RENDER_STATUS'), phase), 'LCC_BROWSER_SCENARIO_RENDER_STATUS');
+  }
 });
