@@ -254,6 +254,12 @@ def http_request(config, path, body, limit, timeout, phase, lifetime):
         return values, bytes(data)
     except DriverError:
         raise
+    except TimeoutError:
+        # The socket can time out before the polling guard wakes up.
+        # Preserve a lifetime failure already established by the guard.
+        if state["failure"]:
+            raise state["failure"]
+        fail("LCC_DRIVER_HTTP_TIMEOUT", phase)
     except Exception:
         if state["failure"]:
             raise state["failure"]
