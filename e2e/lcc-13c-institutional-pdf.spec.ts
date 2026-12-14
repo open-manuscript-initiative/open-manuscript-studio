@@ -390,3 +390,54 @@ test('LCC-13i: a forged inventory stops discovery before displaying an offer', a
   expect(calls).toEqual(['policy', 'discover', 'environment']);
   expect(fallback).toEqual([]);
 });
+
+test('LCC-13p: native institutional simulation stays offline and saves only a verified sample', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const workspace = await openPublicationWorkspace(page);
+  const external: string[] = [];
+  await page.route(url => url.origin !== new URL(page.url()).origin || publicationApiRoute(url), route => {
+    external.push(route.request().url());
+    return route.abort();
+  });
+  await page.evaluate(() => {
+    let pickers = 0;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+      invoke: async (method: string, value: Uint8Array) => {
+        if (method === 'plugin:dialog|save') return ++pickers === 1 ? null : '/test/sample.pdf';
+        if (method !== 'plugin:fs|write_file') throw new Error('Unexpected native call');
+        const sha = await crypto.subtle.digest('SHA-256', new Uint8Array(value));
+        document.body.dataset.sampleHash = Array.from(new Uint8Array(sha), byte => byte.toString(16).padStart(2, '0')).join('');
+      },
+    } });
+  });
+  await workspace.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
+  await expect(workspace.getByTestId('inst-pdf')).toHaveCount(0);
+  const panel = workspace.getByTestId('institutional-pdf-simulation');
+  await panel.locator('summary').click();
+  await expect(panel.locator('input')).toHaveCount(0);
+  const start = panel.getByRole('button', { name: 'Start simulation' });
+  const approve = panel.getByRole('button', { name: 'Approve sample document' });
+  const save = panel.getByRole('button', { name: 'Save sample PDF' });
+  for (const [mode, message] of [['membership', 'Missing membership'], ['permission', 'denied'], ['corrupt', 'Verification failed']]) {
+    await panel.locator('select').selectOption(mode);
+    await start.click();
+    if (mode !== 'membership') await approve.click();
+    await expect(panel.getByRole('status')).toContainText(message);
+    await expect(save).toHaveCount(0);
+  }
+  await panel.locator('select').selectOption('success');
+  await start.click();
+  await approve.click();
+  await save.click();
+  await expect(panel.getByRole('status')).toContainText('Save did not complete');
+  await save.click();
+  await expect(panel.getByRole('status')).toContainText('Sample saved');
+  const hash = await page.locator('body').getAttribute('data-sample-hash');
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  await expect(panel.locator('code')).toContainText(hash!);
+  await panel.locator('summary').click();
+  await expect(save).toHaveCount(0);
+  expect(external).toEqual([]);
+});

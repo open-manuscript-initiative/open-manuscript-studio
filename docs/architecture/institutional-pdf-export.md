@@ -209,3 +209,27 @@ intercept both destinations and compare the approved bytes, requests,
 downloads and digests. The separate Linux smoke uses a real signature, TLS
 process and socket worker to render Hungarian text. It also checks refusal
 after the worker disappears. These checks do not qualify a live institution.
+
+## Native offline simulation (LCC-13p)
+
+In the native Publication Editor, open **Print and visual export** and
+**Try institutional PDF export**. Choose a scenario and start the simulation.
+No institutional installation, membership, token or server configuration is
+needed. The panel has no live mode and never reads the current manuscript.
+It does not change processor settings or generate a real institution permit.
+
+- **Successful export** shows the sample input digest and a simulated HU
+  provider. Approve once within two minutes. Studio checks the bundled PDF
+  using its normal job, input and output verification and offers a native
+  save dialog. If cancelled, retry saving without repeating approval.
+- **Missing membership** stops before approval.
+- **Document permission denied** refuses the approved sample.
+- **Corrupt PDF** alters a byte before verification. No save is offered.
+
+Changing the scenario or closing the panel clears the trial. The two-page
+PDF is marked SIMULATION on both pages. It was generated in advance using
+Vivliostyle 11.0.4. To refresh the fixture, build the server and run
+`node scripts/build-institutional-pdf-sample.mjs` with the pinned CLI and
+browser available. Review both pages and commit the regenerated sample
+and digests together. Live server authorization, transport, rendering and
+deletion remain untested by this simulation.
