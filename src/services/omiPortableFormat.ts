@@ -1,5 +1,7 @@
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import { normalizeImageEditingState } from '../model/imageEditing';
+import { inspectSvgImage } from './svgImageEditing';
+import { readSvgImageDataUrl } from './svgImageExport';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
 import { normalizeWordBookmarkRange } from '../model/namedAnchors';
@@ -630,12 +632,28 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
     const visual = entry.block.visual;
     try {
       const state = normalizeImageEditingState(visual.imageEditing);
-      if (state.renderedAssetId !== visual.assetId || visual.mediaType !== 'image/png') {
+      const renderedType = state.source.mediaType === 'image/svg+xml' ? 'image/svg+xml' : 'image/png';
+      if (state.renderedAssetId !== visual.assetId || visual.mediaType !== renderedType) {
         invalid(`Image ${entry.block.id} has an inconsistent edited-image reference.`);
       }
       const original = assets.get(state.source.assetId), rendered = assets.get(state.renderedAssetId);
-      if (original?.mediaType !== state.source.mediaType || rendered?.mediaType !== 'image/png') {
+      if (original?.mediaType !== state.source.mediaType || rendered?.mediaType !== renderedType) {
         invalid(`Image ${entry.block.id} has missing or inconsistent original/edited asset metadata.`);
+      }
+      if (state.source.mediaType === 'image/svg+xml') {
+        const sameViewport = (image: { width: number; height: number }) =>
+          Math.abs(image.width - state.source.width) <= Math.max(1, state.source.width) * 1e-9 &&
+          Math.abs(image.height - state.source.height) <= Math.max(1, state.source.height) * 1e-9;
+        if (state.source.dataUrl !== undefined) {
+          const source = readSvgImageDataUrl(state.source.dataUrl);
+          if (!source || !sameViewport(source)) invalid(`Image ${entry.block.id} has an inconsistent SVG original viewport.`);
+        }
+        if (state.vector && !sameViewport(inspectSvgImage(new TextEncoder().encode(state.vector.svg)))) {
+          invalid(`Image ${entry.block.id} has an inconsistent editable SVG viewport.`);
+        }
+        if (visual.src && /^\s*data:/i.test(visual.src) && !readSvgImageDataUrl(visual.src)) {
+          invalid(`Image ${entry.block.id} has an invalid rendered SVG.`);
+        }
       }
     } catch (error) {
       if (error instanceof OmiPortableFormatError) throw error;

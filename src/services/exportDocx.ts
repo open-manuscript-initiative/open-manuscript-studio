@@ -61,7 +61,7 @@ export interface DocxExportResult {
  * fields at their target paragraphs plus a generated INDEX field. Word can then
  * calculate and deduplicate page numbers from the final pagination.
  */
-export function buildDocxExport(manuscript: OmiManuscript): DocxExportResult {
+export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbacks?: ReadonlyMap<string, Uint8Array> } = {}): DocxExportResult {
   manuscript = publicPublicationManuscript(manuscript, { preserveHiddenText: true });
   const profile = resolvePublicationProfile(manuscript);
   const context = buildPublicationRenderingContext(manuscript, profile);
@@ -71,7 +71,7 @@ export function buildDocxExport(manuscript: OmiManuscript): DocxExportResult {
   if (JSON.stringify(manuscript).includes('omiHiddenText')) warnings.push('Editable DOCX preserves hidden text. Hidden formatting is not redaction; do not distribute this file as a redacted document.');
   const body: string[] = [];
   const textBoxes=new WordTextBoxRegistry(context.sections,warnings);
-  const images=new WordImageRegistry(warnings);
+  const images=new WordImageRegistry(warnings, options.svgFallbacks);
   const bookmarkRegistry=new WordBookmarkRegistry(manuscript,context.sections,warnings);
   const resolveCrossReference=(id:string)=>bookmarkRegistry.reference(id);
   const sourceStyles = new SourceWordStyleRegistry();

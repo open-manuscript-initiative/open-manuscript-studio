@@ -10,6 +10,7 @@ import {
   FileInput,
   ImagePlus,
   Images,
+  PenTool,
   ListPlus,
   ListTree,
   Table2,
@@ -30,6 +31,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { stageInsertBlocks } from '../app/visualBlockActions';
 import { useTranslation } from '../i18n';
 import { getVisualElementsCopy } from '../i18n/visualElements';
+import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import { ResearchModuleInsertPanel } from '../modules/ResearchModuleInsertPanel';
 import type { OmiAnnotation, OmiBibliographicRecord, OmiBlock, OmiSourceAttribution } from '../types/omi';
 import { buildAttributedVisualImport, prefillExternalSource } from '../model/externalObjectSources';
@@ -37,6 +39,7 @@ import type { OmiGeneratedListKind } from '../model/generatedLists';
 import type { OmiTableOfContents } from '../model/tableOfContents';
 import {
   createChartBlock,
+  createImageBlock,
   createTextBoxBlock,
   createTableBlock,
 } from '../model/visualBlocks';
@@ -60,6 +63,7 @@ export function VisualInsertPanel({
 }: VisualInsertPanelProps) {
   const { locale, t } = useTranslation();
   const copy = getVisualElementsCopy(locale);
+  const vectorCopy = getVectorEditingCopy(locale);
   const listCopy = getListInsertCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
   const mutationBlocked = useExplicitAcceptanceMutationBlocked(manuscript.id);
@@ -259,6 +263,10 @@ export function VisualInsertPanel({
           <ImagePlus size={17} aria-hidden="true" />
           {copy.image}
         </button>
+        <button type="button" onClick={() => insert([createImageBlock({
+          src: `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><title>Vector drawing</title></svg>')}`,
+          mediaType: 'image/svg+xml', fileName: 'drawing.svg', alt: vectorCopy.newGraphic, width: 600, height: 400,
+        })])}><PenTool size={17} aria-hidden="true" />{vectorCopy.newGraphic}</button>
         <button type="button" onClick={() => insert([createTextBoxBlock(createTextBox())])}><span aria-hidden="true">T</span>{copy.textBox}</button>
         <button type="button" onClick={() => {
           const block=createTableBlock();

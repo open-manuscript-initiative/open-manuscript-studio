@@ -7,6 +7,8 @@ import { visualTextBoxText } from '../model/textBoxes';
 import { sourceAttributionLossDiagnostics } from '../model/sourceAttributionExport';
 import { officeMetadataConversion, metadataConversionWarnings, type MetadataConversionObservation } from '../model/metadataConversion';
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
+import { ImageEditingError } from '../model/imageEditing';
+import { inspectSvgImage } from './svgImageEditing';
 import { extractOmiInlineRuns, semanticKindsFromMarks, inlineLanguageFromMarks, inlineSourceFontFamilyFromMarks, type OmiInlineRun } from '../model/inlineSemantics';
 import { isNoteAnnotation, getNoteKind, getNoteCustomMark } from '../model/notes';
 import { buildPublicationRenderingContext } from '../model/publicationRendering';
@@ -79,9 +81,17 @@ function renderBlock(block: OmiBlock, notes: Map<string, OmiManuscript['annotati
         const path = `Pictures/image-${images.length + 1}.${extension}`;
         const binary = atob(match[2]!.replace(/\s/g, ''));
         const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+        const svg = mediaType === 'image/svg+xml' ? inspectSvgImage(bytes) : undefined;
+        const width = svg && typeof block.visual.width === 'number' && Number.isFinite(block.visual.width) && block.visual.width > 0
+          ? block.visual.width / 96 : 5;
+        const height = svg && typeof block.visual.height === 'number' && Number.isFinite(block.visual.height) && block.visual.height > 0
+          ? block.visual.height / 96 : svg ? width * svg.height / svg.width : undefined;
         images.push({ path, bytes, mediaType });
-        return `<text:p><draw:frame draw:name="${path.split('/').at(-1)}" text:anchor-type="as-char" svg:width="5in"><draw:image xlink:href="${path}" xlink:type="simple"/></draw:frame>${block.visual.alt ? `<text:span>${escape(block.visual.alt)}</text:span>` : ''}</text:p>${visualTextBoxText(block.visual) ? `<text:p>${escape(visualTextBoxText(block.visual))}</text:p>` : ''}`;
-      } catch { /* fall through to a visible placeholder */ }
+        return `<text:p><draw:frame draw:name="${path.split('/').at(-1)}" text:anchor-type="as-char" svg:width="${width}in"${height ? ` svg:height="${height}in"` : ''}><draw:image xlink:href="${path}" xlink:type="simple"/></draw:frame>${block.visual.alt ? `<text:span>${escape(block.visual.alt)}</text:span>` : ''}</text:p>${visualTextBoxText(block.visual) ? `<text:p>${escape(visualTextBoxText(block.visual))}</text:p>` : ''}`;
+      } catch (error) {
+        if (error instanceof ImageEditingError) throw error;
+        // Malformed legacy raster data remains a visible placeholder.
+      }
     }
     warnings.push(`Image ${block.id} is not embedded in the ODT because it is not a supported local data URI.`);
     return `<text:p>[Image${block.visual.alt ? `: ${escape(block.visual.alt)}` : ''}] ${escape(visualTextBoxText(block.visual))}</text:p>`;

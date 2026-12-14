@@ -21,7 +21,12 @@ const builders = {
     const { serializeOmiJson, omiJsonFileName } = await import('./exportOmi');
     return { blob: new Blob([serializeOmiJson(manuscript)], { type: 'application/vnd.openmanuscript+json;charset=utf-8' }), fileName: omiJsonFileName(manuscript) };
   },
-  docx: async manuscript => (await import('./exportDocx')).buildDocxExport(manuscript),
+  docx: async manuscript => {
+    const [{ buildDocxExport }, { prepareSvgImageFallbacks }] = await Promise.all([
+      import('./exportDocx'), import('./svgImageExport'),
+    ]);
+    return buildDocxExport(manuscript, { svgFallbacks: await prepareSvgImageFallbacks(manuscript) });
+  },
   odt: async manuscript => (await import('./exportOdt')).buildOdtExport(manuscript),
   idml: async manuscript => {
     const [{ buildIdmlExport }, { loadPublicationStyle }] = await Promise.all([

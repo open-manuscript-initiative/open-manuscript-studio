@@ -4,6 +4,7 @@ import { mapManuscriptBlocks, walkManuscriptStructure } from '../model/manuscrip
 import type { OmiAsset } from '../types/assets';
 import type { OmiImageBlockData, OmiManuscript, OmiSection } from '../types/omi';
 import { getAssetPayload } from './assetRepository';
+import { inspectSvgImage } from './svgImageEditing';
 
 const MAX_HYDRATED_IMAGE_BYTES = 100 * 1024 * 1024;
 
@@ -188,6 +189,7 @@ export async function hydrateImageAssets(manuscript: OmiManuscript,
   }
 
   const sources = new Map<string, string>();
+  const svgViewports = new Map<string, { width: number; height: number }>();
   for (const [assetId, { asset, mediaType, digest }] of requested) {
     const repositoryBytes = await readAsset(manuscript.id, assetId);
     const payload = repositoryBytes ?? readInlineImageAsset(manuscript, asset);
@@ -204,7 +206,17 @@ export async function hydrateImageAssets(manuscript: OmiManuscript,
     if (!hasExpectedRasterSignature(bytes, mediaType) || await sha256Hex(bytes) !== digest) {
       throw new ImageEditingError('source-mismatch', `Image asset ${assetId} does not match its declared type, size or SHA-256 checksum.`);
     }
+    if (mediaType === 'image/svg+xml') svgViewports.set(assetId, inspectSvgImage(bytes));
     sources.set(assetId, dataUrl(bytes, mediaType));
+  }
+  if (options.preserveOriginal) for (const entry of walkManuscriptStructure(sections)) {
+    if (entry.kind !== 'block' || entry.block.visual?.kind !== 'image') continue;
+    const source = entry.block.visual.imageEditing?.source;
+    const viewport = source ? svgViewports.get(source.assetId) : undefined;
+    if (source && viewport && (Math.abs(viewport.width - source.width) > Math.max(1, source.width) * 1e-9 ||
+        Math.abs(viewport.height - source.height) > Math.max(1, source.height) * 1e-9)) {
+      throw new ImageEditingError('source-mismatch', 'The original SVG viewport does not match its editing profile.');
+    }
   }
 
   const hydrated = mapManuscriptBlocks(sections, block => {

@@ -8,6 +8,8 @@ import { publicationShortcodeValues } from '../model/publicationShortcodes';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { renderHtmlArticle } from './exportHtml';
 import { inlinePublicationArtifactImages } from './publicationHtmlArtifact';
+import { ImageEditingError } from '../model/imageEditing';
+import { inspectSvgImage } from './svgImageEditing';
 import { visualTextBoxText } from '../model/textBoxes';
 import { publicationSemanticLossDiagnostics, semanticLossWarnings, type PublicationSemanticLoss } from '../model/publicationSemanticLoss';
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
@@ -41,7 +43,7 @@ export async function buildEpubPublicationExport(manuscript: OmiManuscript, asse
   const journalIssue = !!readOjsIssueOrigin(manuscript);
   const rendered = renderHtmlArticle(manuscript, undefined, { publicationMatter: journalIssue, inlineTitleMatter: journalIssue });
   if (!rendered.validForExport) throw new Error(rendered.diagnostics.filter(item => item.severity === 'error').map(item => item.message).join('\n'));
-  const html = await inlinePublicationArtifactImages(rendered.html, manuscript, 32 * 1024 * 1024, false, assetOwnerId);
+  const html = await inlinePublicationArtifactImages(rendered.html, manuscript, 32 * 1024 * 1024, true, assetOwnerId);
   const volume = getDocumentStructureProfile(manuscript).kind === 'volume';
   let cover: EpubCover | undefined;
   const front = volume ? getPublicationMatter(manuscript)?.pages.find(page => page.kind === 'front-cover' && page.enabled) : undefined;
@@ -107,7 +109,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     const document = new DOMParser({ onError: (_level, message) => { throw new Error(message); } }).parseFromString(candidate, 'application/xhtml+xml');
     // Strip active elements, non-XHTML graphics and unsafe attributes. Keep
     // semantic tables, notes and inline formatting; package only embedded
-    // raster image bytes in this synchronous exporter.
+    // raster and admitted static SVG image bytes in this synchronous exporter.
     const nodes = Array.from(document.getElementsByTagName('*'));
     const visualLosses = new Set<string>();
     let unsupportedContent = false;
@@ -140,7 +142,7 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
         element.removeAttribute('role'); // Retain list-item semantics inside the doc-endnotes section.
       }
       if (element.localName === 'img') {
-        const data = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(element.getAttribute('src') ?? '');
+        const data = /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/.exec(element.getAttribute('src') ?? '');
         if (!data || data[2]!.length > 16 * 1024 * 1024) {
           const placeholder = document.createElementNS('http://www.w3.org/1999/xhtml', 'span');
           placeholder.appendChild(document.createTextNode(element.getAttribute('alt') || '[Image unavailable]'));
@@ -149,8 +151,9 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
           continue;
         }
         const bytes = Uint8Array.from(atob(data[2]!), char => char.charCodeAt(0));
+        if (data[1] === 'svg+xml') inspectSvgImage(bytes);
         const id = 'image-' + (extraEntries.length + 1);
-        const href = 'images/' + id + '.' + (data[1] === 'jpeg' ? 'jpg' : data[1]);
+        const href = 'images/' + id + '.' + (data[1] === 'jpeg' ? 'jpg' : data[1] === 'svg+xml' ? 'svg' : data[1]);
         extraEntries.push({ name: 'EPUB/' + href, bytes });
         extraManifest.push('<item id="' + id + '" href="' + href + '" media-type="image/' + data[1] + '"/>');
         element.setAttribute('src', href);
@@ -230,8 +233,9 @@ export function buildEpubExport(manuscript: OmiManuscript, options: { html?: str
     if (unsupportedContent) semanticLosses.push({ code: 'epub-unsupported-content', severity: 'warning',
       targetId: manuscript.id, message: 'EPUB cannot preserve one or more non-XHTML graphics or active objects.' });
     if (visualLosses.size) semanticLosses.push({ code: 'epub-image-unavailable', severity: 'warning',
-      targetId: manuscript.id, message: 'EPUB omitted an image not available as an embedded raster. Restore its asset before export.' });
-  } catch {
+      targetId: manuscript.id, message: 'EPUB omitted an image not available as an embedded raster or safe SVG. Restore its asset before export.' });
+  } catch (error) {
+    if (error instanceof ImageEditingError) throw error;
     printPages.length = 0;
     extraEntries.length = 0;
     extraManifest.length = 0;

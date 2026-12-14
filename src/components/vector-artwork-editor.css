@@ -1,0 +1,43 @@
+.vector-editor { min-width: 0; display: grid; gap: .55rem; }
+.vector-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.vector-editor-toolbar button { font-size: .79rem; }
+.vector-editor button[aria-pressed="true"] { background: var(--color-primary, #315c97); color: #fff; }
+.vector-zoom { display: flex !important; align-items: center; gap: .4rem; margin-inline-start: auto; }
+.vector-zoom select { width: auto !important; }
+.vector-editor-workspace { display: grid; grid-template-columns: minmax(120px, 160px) minmax(240px, 1fr) minmax(210px, 280px); gap: .65rem; min-height: 340px; align-items: start; }
+.vector-editor h3 { margin: 0 0 .45rem; font-size: .86rem; }
+.vector-editor-elements, .vector-editor-properties { min-width: 0; max-height: 55vh; overflow: auto; padding: .6rem; border: 1px solid var(--border-color, #b9c3cf); border-radius: .45rem; }
+.vector-element-list { display: grid; align-content: start; gap: .15rem; }
+.image-editor-dialog .vector-element-list button { text-align: start; display: block; width: 100%; overflow-wrap: anywhere; min-height: 32px; font-size: .78rem; }
+.vector-element-tag { font-size: .65rem; opacity: .7; white-space: nowrap; margin-inline-end: .25rem; }
+.vector-editor-canvas-scroll { min-width: 0; overflow: auto; max-height: 60vh; padding: 8px; background: #dce1e8; border: 1px solid #aeb8c6; border-radius: .4rem; }
+.vector-editor-canvas { position: relative; min-width: 160px; background-color: #fff; background-image: linear-gradient(45deg, #eef0f3 25%, transparent 25%), linear-gradient(-45deg, #eef0f3 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eef0f3 75%), linear-gradient(-45deg, transparent 75%, #eef0f3 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; box-shadow: 0 1px 5px #0002; }
+.vector-editor-canvas img, .vector-editor-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
+.vector-editor-canvas img { pointer-events: none; }
+.vector-editor-canvas svg { touch-action: none; outline-offset: 3px; }
+.vector-selection { stroke: #2671cc; }
+.vector-node { stroke: #174e94; stroke-width: .8; fill: #fff; cursor: grab; }
+.vector-node--control { fill: #ffe8ac; }
+.vector-node.is-selected { fill: #3384eb; stroke: #fff; }
+.vector-control-line { stroke: #2671cc; }
+.vector-editor-properties fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: .65rem; }
+.vector-editor-properties label { display: grid; gap: .25rem; font-size: .75rem; min-width: 0; }
+.vector-editor-properties input, .vector-editor-properties select, .vector-editor-properties textarea { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; padding: .4rem; border: 1px solid var(--border-color, #b9c3cf); border-radius: .3rem; background: var(--input-background, #fff); color: var(--text-color, #243247); }
+.vector-editor-properties input[type="checkbox"] { width: auto; }
+.vector-editor-properties textarea { min-height: 90px; font-family: monospace; resize: vertical; }
+.vector-editor-properties input[type="file"] { max-width: 100%; font-size: .7rem; }
+.vector-property-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.vector-text-controls, .vector-node-controls { display: grid; gap: .6rem; padding-top: .5rem; border-top: 1px solid var(--border-color, #b9c3cf); }
+@media (max-width: 950px) {
+  .vector-editor-workspace { grid-template-columns: minmax(110px, 150px) minmax(0, 1fr); }
+  .vector-editor-properties { grid-column: 1 / -1; max-height: none; }
+  .vector-editor-properties fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .vector-text-controls, .vector-node-controls { grid-column: 1 / -1; }
+}
+@media (max-width: 550px) {
+  .vector-editor-workspace { grid-template-columns: minmax(0, 1fr); }
+  .vector-editor-canvas-scroll { grid-row: 1; }
+  .vector-editor-elements { max-height: 150px; }
+  .vector-editor-properties fieldset { grid-template-columns: minmax(0, 1fr); }
+  .vector-editor-toolbar button { min-height: 36px; }
+}

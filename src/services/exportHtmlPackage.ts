@@ -18,6 +18,8 @@ import {
   type HtmlExportResult,
 } from './exportHtml.ts';
 import type { OmiManuscript } from '../types/omi.ts';
+import { inspectSvgImage } from './svgImageEditing';
+import { readSvgImageDataUrl } from './svgImageExport';
 
 export const OMI_HTML_PACKAGE_VERSION = '0.1.0-alpha.1' as const;
 
@@ -117,6 +119,7 @@ export async function buildHtmlPackage(
       continue;
     }
 
+    if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
     entries.push({
       path: assetPath(asset),
       mediaType: asset.mediaType,
@@ -127,6 +130,7 @@ export async function buildHtmlPackage(
   }
 
   const html = renderHtmlArticle(manuscript, profile, { assetPrefix: '' });
+  for (const image of html.html.matchAll(/<img\b[^>]*\bsrc="([^"]*)"/g)) readSvgImageDataUrl(image[1] ?? '');
   diagnostics.push(...html.diagnostics);
   const htmlBytes = new TextEncoder().encode(html.html);
   entries.unshift({

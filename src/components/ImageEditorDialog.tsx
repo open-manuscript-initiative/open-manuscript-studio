@@ -14,12 +14,14 @@ import {
   imageEditDimensions, normalizeImageEdits, type ImageEditRecipe,
 } from '../model/imageEditing';
 import { renderEditedImage } from '../services/imageEditing';
+import { VectorArtworkEditor } from './VectorArtworkEditor';
+import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import './image-editor.css';
 
 type Aspect = 'free' | 'original' | 'square' | '4:3' | '3:2' | '16:9' | '3:4';
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 type Crop = ImageEditRecipe['crop'];
-interface Draft { recipe: ImageEditRecipe; aspect: Aspect }
+interface Draft { recipe: ImageEditRecipe; aspect: Aspect; vectorSvg?: string }
 interface DraftHistory { past: Draft[]; present: Draft; future: Draft[] }
 interface CropDrag {
   pointerId: number;
@@ -29,20 +31,21 @@ interface CropDrag {
   crop: Crop;
   before: DraftHistory;
 }
-interface Preview { session: ImageEditingSession; key: string; url: string }
+interface Preview { session: ImageEditingSession; key: string; vectorSvg?: string; url: string }
 interface Failure { phase: 'load' | 'preview' | 'apply'; error: unknown }
 
 const MAX_DRAFT_HISTORY = 60;
 const PREVIEW_DELAY_MS = 180;
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
-const initialHistory = (recipe: ImageEditRecipe): DraftHistory => ({
-  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free' }, future: [],
+const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string): DraftHistory => ({
+  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg }, future: [],
 });
 
 /** Local drafts never change the manuscript. Apply performs a guarded asset transaction. */
 export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClose(): void }) {
   const { locale } = useTranslation();
   const copy = getImageEditingCopy(locale);
+  const vectorCopy = getVectorEditingCopy(locale);
   const titleId = useId(), descriptionId = useId(), cropHintId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const sourceBoard = useRef<HTMLDivElement>(null);
@@ -56,6 +59,9 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const [history, setHistory] = useState(() => initialHistory(DEFAULT_IMAGE_EDITS));
   const historyRef = useRef(history), historyGroup = useRef<string | null>(null);
   const [sourceUrl, setSourceUrl] = useState('');
+  const [vectorSourceUrl, setVectorSourceUrl] = useState('');
+  const [editMode, setEditMode] = useState<'image' | 'objects'>('image');
+  const [vectorPending, setVectorPending] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -69,12 +75,14 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const unavailable = busy || mutationBlocked || stale;
   const geometryLocked = !!session?.geometryLocked;
   const recipe = history.present.recipe;
+  const vectorSvg = history.present.vectorSvg;
+  const vector = session?.sourceMediaType === 'image/svg+xml';
   const recipeKey = JSON.stringify(recipe);
-  const dirty = !!session && recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe));
-  const previewReady = !!session && preview?.session === session && preview.key === recipeKey;
+  const dirty = !!session && (recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe)) || vectorSvg !== session.vectorSvg);
+  const previewReady = !!session && preview?.session === session && preview.key === recipeKey && preview.vectorSvg === vectorSvg;
   const sourceWidth = session?.sourceWidth ?? 1, sourceHeight = session?.sourceHeight ?? 1;
-  const outputSize = useMemo(() => dimensions(sourceWidth, sourceHeight, recipe), [sourceWidth, sourceHeight, recipe]);
-  const nativeSize = useMemo(() => dimensions(sourceWidth, sourceHeight, { ...recipe, outputWidth: undefined }), [sourceWidth, sourceHeight, recipe]);
+  const outputSize = useMemo(() => dimensions(sourceWidth, sourceHeight, recipe, vector), [sourceWidth, sourceHeight, recipe, vector]);
+  const nativeSize = useMemo(() => dimensions(sourceWidth, sourceHeight, { ...recipe, outputWidth: undefined }, vector), [sourceWidth, sourceHeight, recipe, vector]);
   const outputTooLarge = !!outputSize && (outputSize.width > IMAGE_EDIT_MAX_OUTPUT_EDGE
     || outputSize.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || outputSize.width * outputSize.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS);
   const displayScale = Math.min(boardSize.width / sourceWidth, boardSize.height / sourceHeight);
@@ -107,7 +115,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     void loadImageEditingSession(blockId, controller.signal).then(result => {
       if (!active || controller.signal.aborted) return;
       url = URL.createObjectURL(result.originalPreview);
-      const next = initialHistory(result.recipe);
+      const next = initialHistory(result.recipe, result.vectorSvg);
       historyRef.current = next; historyGroup.current = null;
       setHistory(next); setSourceUrl(url); setSession(result);
     }).catch(error => {
@@ -115,6 +123,13 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [blockId]);
+
+  useEffect(() => {
+    if (!vectorSvg) { setVectorSourceUrl(''); return; }
+    const url = URL.createObjectURL(new Blob([vectorSvg], { type: 'image/svg+xml' }));
+    setVectorSourceUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [vectorSvg]);
 
   useEffect(() => {
     if (!session) return;
@@ -125,18 +140,18 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     setPreview(null);
     setFailure(current => current?.phase === 'preview' ? null : current);
     const timer = setTimeout(() => {
-      void renderEditedImage(session.sourceBytes, session.sourceMediaType, recipe, {
+      void renderEditedImage(vectorSvg === undefined ? session.sourceBytes : new TextEncoder().encode(vectorSvg), session.sourceMediaType, recipe, {
         previewMaxEdge: 1200, signal: controller.signal,
       }).then(result => {
         if (!active || controller.signal.aborted) return;
         url = URL.createObjectURL(result.blob);
-        setPreview({ session, key: JSON.stringify(recipe), url });
+        setPreview({ session, key: JSON.stringify(recipe), vectorSvg, url });
       }).catch(error => {
         if (active && !controller.signal.aborted) setFailure({ phase: 'preview', error });
       });
     }, PREVIEW_DELAY_MS);
     return () => { active = false; clearTimeout(timer); controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [session, recipe]);
+  }, [session, recipe, vectorSvg]);
 
   useEffect(() => {
     const element = sourceBoard.current;
@@ -152,7 +167,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     observer?.observe(element);
     window.addEventListener('resize', measure);
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
-  }, [session]);
+  }, [session, editMode]);
 
   function close() {
     if (closed.current) return;
@@ -162,17 +177,22 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   }
 
   function endGroup() { historyGroup.current = null; }
-  function replaceHistory(next: DraftHistory) { historyRef.current = next; setHistory(next); }
+  function replaceHistory(next: DraftHistory) {
+    // Vector drafts can be much larger than scalar recipes. Bound undo memory
+    // independently of the gesture count while keeping the current artwork.
+    const bounded = { ...next, past: boundDrafts(next.past), future: boundDrafts(next.future, true) };
+    historyRef.current = bounded; setHistory(bounded);
+  }
   function change(nextRecipe: ImageEditRecipe, group: string | null = null, aspect = historyRef.current.present.aspect) {
     if (!session || unavailable) return;
     let normalized = normalizeImageEdits(nextRecipe);
     if (geometryLocked) normalized = { ...normalized, ...geometry(session.recipe) };
-    const natural = dimensions(sourceWidth, sourceHeight, { ...normalized, outputWidth: undefined });
-    if (natural && normalized.outputWidth !== undefined && normalized.outputWidth > natural.width) {
+    const natural = dimensions(sourceWidth, sourceHeight, { ...normalized, outputWidth: undefined }, vector);
+    if (!vector && natural && normalized.outputWidth !== undefined && normalized.outputWidth > natural.width) {
       normalized = normalizeImageEdits({ ...normalized, outputWidth: natural.width });
     }
     const current = historyRef.current;
-    const next = { recipe: normalized, aspect };
+    const next = { ...current.present, recipe: normalized, aspect };
     if (JSON.stringify(current.present) === JSON.stringify(next)) return;
     replaceHistory({
       past: group && historyGroup.current === group ? current.past : [...current.past, current.present].slice(-MAX_DRAFT_HISTORY),
@@ -184,24 +204,35 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   function patch(changes: Partial<ImageEditRecipe>, group: string | null = null) {
     change({ ...historyRef.current.present.recipe, ...changes }, group);
   }
+  function changeVector(svg: string, group: string | null = null) {
+    if (!session || unavailable || geometryLocked || svg === historyRef.current.present.vectorSvg) return;
+    const current = historyRef.current;
+    replaceHistory({ past: group && historyGroup.current === group ? current.past : [...current.past, current.present],
+      present: { ...current.present, vectorSvg: svg }, future: [] });
+    historyGroup.current = group;
+    setFailure(current => current?.phase === 'apply' ? null : current);
+  }
   function undo() {
-    if (unavailable) return;
+    if (unavailable || vectorPending) return;
     const current = historyRef.current, previous = current.past.at(-1);
     if (!previous) return;
     endGroup(); replaceHistory({ past: current.past.slice(0, -1), present: previous, future: [current.present, ...current.future] });
     setFailure(current => current?.phase === 'apply' ? null : current);
   }
   function redo() {
-    if (unavailable) return;
+    if (unavailable || vectorPending) return;
     const current = historyRef.current, next = current.future[0];
     if (!next) return;
     endGroup(); replaceHistory({ past: [...current.past, current.present], present: next, future: current.future.slice(1) });
     setFailure(current => current?.phase === 'apply' ? null : current);
   }
   function reset() {
-    if (!session) return;
-    change(geometryLocked ? { ...normalizeImageEdits(DEFAULT_IMAGE_EDITS), ...geometry(session.recipe) }
-      : normalizeImageEdits(DEFAULT_IMAGE_EDITS), null, 'free');
+    if (!session || unavailable || vectorPending) return;
+    const current = historyRef.current;
+    const next: Draft = { recipe: geometryLocked ? { ...normalizeImageEdits(DEFAULT_IMAGE_EDITS), ...geometry(session.recipe) }
+      : normalizeImageEdits(DEFAULT_IMAGE_EDITS), aspect: 'free', vectorSvg: geometryLocked ? session.vectorSvg : session.originalVectorSvg };
+    if (JSON.stringify(next) === JSON.stringify(current.present)) return;
+    endGroup(); replaceHistory({ past: [...current.past, current.present], present: next, future: [] });
   }
   function selectAspect(aspect: Aspect) {
     const current = historyRef.current.present.recipe;
@@ -298,13 +329,13 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   }
 
   async function apply(restore = false) {
-    if (!session || unavailable || (restore ? !session.canRestore : !dirty || !previewReady || outputTooLarge)) return;
+    if (!session || unavailable || vectorPending || (restore ? !session.canRestore : !dirty || !previewReady || outputTooLarge)) return;
     endGroup(); setBusy(true); setFailure(null);
     const controller = new AbortController();
     applyController.current = controller;
     try {
       if (restore) await restoreImageEditingSession(session, controller.signal);
-      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal);
+      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal, historyRef.current.present.vectorSvg);
       if (alive.current && !closed.current && !controller.signal.aborted) close();
     } catch (error) {
       if (alive.current && !closed.current && !controller.signal.aborted) setFailure({ phase: 'apply', error });
@@ -318,7 +349,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     else if (event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
   }
 
-  const error = stale ? copy.stale : mutationBlocked ? copy.locked : failure ? errorText(failure, copy)
+  const error = stale ? copy.stale : mutationBlocked ? copy.locked : failure ? errorText(failure, copy, vector)
     : dirty && outputTooLarge ? copy.outputLimit : '';
   return createPortal(<dialog ref={dialog} className="image-editor-dialog" aria-labelledby={titleId}
     aria-describedby={descriptionId} onCancel={event => { event.preventDefault(); close(); }} onKeyDown={keyDown}>
@@ -330,13 +361,20 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     {session ? <div className="image-editor-body">
       <div className="image-editor-toolbar">
         <div className="image-editor-actions">
-          <button type="button" disabled={unavailable || !history.past.length} onClick={undo}><Undo2 size={16} aria-hidden="true" />{copy.undo}</button>
-          <button type="button" disabled={unavailable || !history.future.length} onClick={redo}><Redo2 size={16} aria-hidden="true" />{copy.redo}</button>
-          <button type="button" disabled={unavailable} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
+          <button type="button" disabled={unavailable || vectorPending || !history.past.length} onClick={undo}><Undo2 size={16} aria-hidden="true" />{copy.undo}</button>
+          <button type="button" disabled={unavailable || vectorPending || !history.future.length} onClick={redo}><Redo2 size={16} aria-hidden="true" />{copy.redo}</button>
+          <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
         </div>
-        {session.canRestore ? <button type="button" disabled={unavailable} onClick={() => void apply(true)}>{copy.restore}</button> : null}
+        {session.canRestore ? <button type="button" disabled={unavailable || vectorPending} onClick={() => void apply(true)}>{copy.restore}</button> : null}
       </div>
+      {vector ? <div className="image-editor-button-row" role="group" aria-label={vectorCopy.mode}>
+        <button type="button" disabled={vectorPending} aria-pressed={editMode === 'image'} onClick={() => setEditMode('image')}>{vectorCopy.wholeImage}</button>
+        <button type="button" disabled={geometryLocked || vectorPending} aria-pressed={editMode === 'objects'} onClick={() => setEditMode('objects')}>{vectorCopy.objects}</button>
+        <span className="image-editor-hint">{vectorCopy.retained}</span>
+      </div> : null}
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
+      {vector && editMode === 'objects' && vectorSvg !== undefined ? <VectorArtworkEditor value={vectorSvg} onChange={changeVector}
+        onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} /> : <>
       <div className="image-editor-previews">
         <section className="image-editor-preview-panel" aria-label={copy.source}>
           <div className="image-editor-preview-heading"><h3>{copy.source}</h3></div>
@@ -346,7 +384,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
               onPointerDown={event => startCrop(event, 'create')} onPointerMove={moveCrop}
               onPointerUp={event => finishCrop(event)} onPointerCancel={event => finishCrop(event, true)}
               onLostPointerCapture={event => finishCrop(event, true)}>
-              <img src={sourceUrl} alt={session.visual.alt || copy.original} draggable={false} />
+              <img src={vectorSourceUrl || sourceUrl} alt={session.visual.alt || copy.original} draggable={false} />
               <div className="image-editor-crop-selection" style={{ left: `${recipe.crop.x * 100}%`, top: `${recipe.crop.y * 100}%`, width: `${recipe.crop.width * 100}%`, height: `${recipe.crop.height * 100}%` }}>
                 <button type="button" className="image-editor-crop-move" aria-label={copy.moveCrop} aria-describedby={cropHintId}
                   disabled={unavailable || geometryLocked} onPointerDown={event => startCrop(event, 'move')}
@@ -403,7 +441,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
             </div>
           </fieldset>
           <fieldset disabled={unavailable || geometryLocked}><legend>{copy.size}</legend>
-            <NumberField label={copy.outputWidth} value={recipe.outputWidth ?? outputSize?.width ?? 1} min={1} max={Math.min(IMAGE_EDIT_MAX_OUTPUT_EDGE, nativeSize?.width ?? Math.max(sourceWidth, sourceHeight))}
+            <NumberField label={copy.outputWidth} value={recipe.outputWidth ?? outputSize?.width ?? 1} min={1} max={vector ? IMAGE_EDIT_MAX_OUTPUT_EDGE : Math.min(IMAGE_EDIT_MAX_OUTPUT_EDGE, nativeSize?.width ?? Math.max(sourceWidth, sourceHeight))}
               onChange={outputWidth => patch({ outputWidth: Math.round(outputWidth) }, 'output-width')} onEnd={endGroup} />
             <small className="image-editor-hint">{copy.proportional}</small>
             <button type="button" disabled={recipe.outputWidth === undefined} onClick={() => patch({ outputWidth: undefined })}>{copy.nativeSize}</button>
@@ -418,11 +456,12 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
           <label className="image-editor-checkbox"><input type="checkbox" checked={recipe.grayscale} onChange={event => patch({ grayscale: event.target.checked })} />{copy.grayscale}</label>
         </fieldset>
       </div>
+      </>}
     </div> : null}
     {error ? <div className="image-editor-body"><p className="image-editor-error" role="alert">{error}</p></div> : null}
     <footer className="image-editor-footer"><span className="image-editor-hint">{busy ? copy.applying : ''}</span>
       <div className="image-editor-actions"><button type="button" onClick={close}>{copy.cancel}</button>
-        <button type="button" className="image-editor-primary" disabled={loading || unavailable || !dirty || !previewReady || !outputSize || outputTooLarge}
+        <button type="button" className="image-editor-primary" disabled={loading || unavailable || vectorPending || !dirty || !previewReady || !outputSize || outputTooLarge}
           onClick={() => void apply()}>{busy ? copy.applying : copy.apply}</button></div>
     </footer>
   </dialog>, document.body);
@@ -449,8 +488,20 @@ function aspectRatio(aspect: Aspect, width: number, height: number) {
   return aspect === 'free' ? null : aspect === 'original' ? width / height : aspect === 'square' ? 1
     : aspect === '4:3' ? 4 / 3 : aspect === '3:2' ? 3 / 2 : aspect === '16:9' ? 16 / 9 : 3 / 4;
 }
-function dimensions(width: number, height: number, recipe: ImageEditRecipe): { width: number; height: number } | null {
-  try { return imageEditDimensions(width, height, recipe); } catch { return null; }
+function dimensions(width: number, height: number, recipe: ImageEditRecipe, vector = false): { width: number; height: number } | null {
+  try { return imageEditDimensions(width, height, recipe, { vector }); } catch { return null; }
+}
+
+function boundDrafts(drafts: Draft[], future = false): Draft[] {
+  const kept: Draft[] = [], artwork = new Set<string>();
+  let bytes = 0;
+  for (const draft of future ? drafts : [...drafts].reverse()) {
+    const additional = draft.vectorSvg && !artwork.has(draft.vectorSvg) ? draft.vectorSvg.length * 2 : 0;
+    if (kept.length >= MAX_DRAFT_HISTORY || (kept.length > 0 && bytes + additional > 16 * 1024 * 1024)) break;
+    kept.push(draft); bytes += additional;
+    if (draft.vectorSvg) artwork.add(draft.vectorSvg);
+  }
+  return future ? kept : kept.reverse();
 }
 
 function resizeCrop(crop: Crop, corner: Corner, point: { x: number; y: number }, width: number, height: number, ratio: number | null): Crop {
@@ -474,11 +525,11 @@ function resizeCrop(crop: Crop, corner: Corner, point: { x: number; y: number },
   };
 }
 
-function errorText({ error, phase }: Failure, copy: ImageEditingCopy) {
+function errorText({ error, phase }: Failure, copy: ImageEditingCopy, vector = false) {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   const messages: Record<string, string> = {
     'source-unavailable': copy.unavailable, 'source-mismatch': copy.sourceMismatch,
-    'unsupported-format': copy.unsupported, 'unsupported-source': copy.animated, 'animated-source': copy.animated,
+    'unsupported-format': copy.unsupported, 'unsupported-source': vector ? copy.unsupported : copy.animated, 'animated-source': copy.animated,
     'source-limit': copy.sourceLimit, 'output-limit': copy.outputLimit,
     'render-failed': phase === 'apply' ? copy.applyFailed : copy.previewFailed,
     'stale-session': copy.stale, 'geometry-locked': copy.geometryLocked,

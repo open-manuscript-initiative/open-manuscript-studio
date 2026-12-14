@@ -18,6 +18,7 @@ import {
   type JatsExportResult,
 } from './exportJats';
 import { createStoreZip } from './simpleZip';
+import { inspectSvgImage } from './svgImageEditing';
 
 export interface JatsPackageExportResult {
   xml: string;
@@ -104,6 +105,7 @@ export async function buildJatsPackage(
       continue;
     }
 
+    if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
     entries.push({ name: assetPath(asset), bytes });
   }
 

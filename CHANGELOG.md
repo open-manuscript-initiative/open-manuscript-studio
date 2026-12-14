@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Edit static SVG figures without flattening their vector geometry: retain crop, rotation, mirroring, tone adjustments and scaling, and edit individual objects, paths, Bézier handles, styles, groups, order and alignment. Draw new vector figures and combine filled shapes with union, intersection, subtraction and exclusion.
+- Convert text from a chosen local TrueType or OpenType font into separate editable letter outlines. Keep source text metadata, holes and curves, and support guarded undo, cancellation, original restoration and portable working-file reopening.
+- Preserve edited SVG in HTML, EPUB, ODT and JATS packages. DOCX includes its native SVG plus a locally rendered PNG compatibility image and selects the SVG again on import; direct raster-only OJS JATS transfer explicitly projects a PNG. SVG admission excludes active/external content and bounds render complexity; crop remains clipping, not redaction.
 - Edit manuscript images locally: drag or enter a crop, choose an aspect ratio, rotate, flip, resize, and adjust brightness, contrast, saturation or grayscale. Compare the original with the edited preview before applying.
 - Preserve the original image and editing recipe in OMI working files, restore the original later, and use the committed PNG in publication and Office exports. Open the same editor from a selected DTP image frame without changing its placement. See the [image editing guide](docs/image-editing.hu.md).
 - Keep metadata-only legacy image references saveable in JSON and native working files when their unchanged source is unavailable. Edited originals and derivatives still require verified bytes, and publication exports retain their image integrity checks.

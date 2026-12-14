@@ -1,4 +1,5 @@
 import { assetPath, collectReferencedManuscriptAssetIds, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
+import { inspectSvgImage } from './svgImageEditing';
 import { mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import { OMI_FILE_FORMAT_SPECIFICATION } from '../model/omiFormatConstants';
 import {
@@ -125,6 +126,7 @@ export async function buildOmiContainer(
       continue;
     }
 
+    if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
     assetEntries.push({
       path: assetPath(asset),
       mediaType: asset.mediaType,
@@ -161,6 +163,7 @@ export async function buildOmiContainer(
         continue;
       }
       if (!assetEntries.some((entry) => entry.assetId === asset.id)) {
+        if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
         assetEntries.push({
           path: assetPath(asset),
           mediaType: asset.mediaType,

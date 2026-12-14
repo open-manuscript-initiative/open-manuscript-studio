@@ -14,6 +14,7 @@ import {
   type OmiContainerManifest,
 } from './omiContainer';
 import { parsePortableOmiState } from './omiPortableFormat';
+import { inspectSvgImage } from './svgImageEditing';
 import type { OmiAsset } from '../types/assets';
 import type {
   OmiManuscript,
@@ -621,6 +622,13 @@ async function collectImportedAssets(
     if (entry.bytes.byteLength !== metadata.size || digest.toLowerCase() !== metadata.checksum.value.toLowerCase()) {
       diagnostics.push(errorDiagnostic('asset-integrity-mismatch', `Asset bytes do not match manuscript metadata: ${assetId}.`, assetId));
       continue;
+    }
+    if (metadata.mediaType === 'image/svg+xml') {
+      try { inspectSvgImage(entry.bytes); }
+      catch {
+        diagnostics.push(errorDiagnostic('unsafe-svg-asset', `SVG asset ${assetId} is not a supported self-contained static image.`, assetId));
+        continue;
+      }
     }
     result.push({ metadata, bytes: entry.bytes, path: item.path });
   }

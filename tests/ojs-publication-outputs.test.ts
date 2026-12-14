@@ -411,7 +411,7 @@ test('lost response or mismatched receipt stops the batch without replay or losi
   }
 });
 
-test('styled PDF retains registered SVG figures while HTML reports its existing raster-only limit', async () => {
+test('styled PDF and HTML retain registered safe SVG figures', async () => {
   const draft = createHtmlGalleyStudy();
   const bytes = new TextEncoder().encode(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>',
@@ -456,10 +456,8 @@ test('styled PDF retains registered SVG figures while HTML reports its existing 
     },
   );
   assert.match(html, /src="data:image\/svg\+xml;base64,/);
-  await assert.rejects(
-    prepare(source, 'html', context()),
-    /Unsupported publication image/,
-  );
+  const published = await prepare(source, 'html', context());
+  assert.match(new TextDecoder().decode(published.bytes), /src="data:image\/svg\+xml;base64,/);
 });
 
 test('issue writeback targets follow current study order and require exact remote identity', () => {

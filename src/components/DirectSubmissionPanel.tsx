@@ -7,6 +7,7 @@ import { createDirectSubmissionSnapshot } from '../model/directSubmissionSnapsho
 import { getExternalIdentifierValue, getPrimaryAffiliationRorId } from '../model/identity';
 import { buildDocxExport } from '../services/exportDocx';
 import { hydrateImageAssets } from '../services/imageAssetPortability';
+import { prepareSvgImageFallbacks } from '../services/svgImageExport';
 import { getIntegrationCatalog, requestDirectSubmission, type IntegrationConnection } from '../services/integrationApi';
 import type { SubmissionAuthor, SubmissionOptions, SubmissionReceipt, SubmissionSnapshot } from '../services/directSubmissionTypes';
 import type { OmiManuscript } from '../types/omi';
@@ -175,7 +176,7 @@ function SubmissionForm({ manuscript }: { manuscript: OmiManuscript }) {
       if (action === 'prepare') {
         const source = await hydrateImageAssets(manuscript, { preserveOriginal: true });
         const snapshot = createDirectSubmissionSnapshot(source, { title, abstract, keywords: keywords.split(';').map((k) => k.trim()).filter(Boolean), locale: language, authors });
-        const exported = buildDocxExport(snapshot);
+        const exported = buildDocxExport(snapshot, { svgFallbacks: await prepareSvgImageFallbacks(snapshot) });
         setWarnings(exported.warnings);
         input = { manuscriptId: manuscript.id, title, abstract, keywords: snapshot.keywords, locale: language, authors,
           sectionId: sectionId ? Number(sectionId) : null, genreId: Number(genreId), docx: base64(exported.bytes), omi: JSON.stringify(snapshot) };

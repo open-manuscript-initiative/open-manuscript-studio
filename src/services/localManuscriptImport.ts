@@ -5,6 +5,7 @@ import { readInlineImageAsset } from './imageAssetPortability';
 import { MAX_CONTAINER_ASSET_BYTES, sha256Hex } from '../model/assets';
 import { assertNoInvalidRevisionStateDigests } from '../model/revisionIntegrity';
 import type { OmiManuscript } from '../types/omi';
+import { inspectSvgImage } from './svgImageEditing';
 
 /** All local open surfaces use the same content checks, independent of MIME/name. */
 export async function readLocalManuscriptBytes(bytes: Uint8Array): Promise<{
@@ -33,6 +34,7 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array): Promise<{
           asset.checksum.scope !== 'raw-bytes' || await sha256Hex(payload) !== asset.checksum.value.toLowerCase()) {
         throw new Error(`Embedded image ${asset.id} does not match its recorded size or checksum.`);
       }
+      if (asset.mediaType === 'image/svg+xml') inspectSvgImage(payload);
       restored.push({ id: asset.id, bytes: payload });
     }
     for (const payload of restored) {

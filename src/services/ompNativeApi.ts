@@ -1,5 +1,6 @@
 import { buildDocxExport } from './exportDocx';
 import { hydrateImageAssets } from './imageAssetPortability';
+import { prepareSvgImageFallbacks } from './svgImageExport';
 import type { OmiManuscript } from '../types/omi';
 
 interface ErrorResponse {
@@ -11,7 +12,8 @@ export async function sendAuthorRevisionToOmp(
   manuscript: OmiManuscript,
   summaryOfChanges?: string,
 ): Promise<{ written: boolean; file?: Record<string, unknown> }> {
-  const exported = buildDocxExport(await hydrateImageAssets(manuscript));
+  const hydrated = await hydrateImageAssets(manuscript);
+  const exported = buildDocxExport(hydrated, { svgFallbacks: await prepareSvgImageFallbacks(hydrated) });
   const response = await fetch(
     `/integrations/omp/native/author/${encodeURIComponent(contextId)}/revision`,
     {

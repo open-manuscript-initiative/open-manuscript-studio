@@ -271,7 +271,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
             const artifact = prepared.artifacts.get(file.rootSectionId + ':' + file.format);
             if (artifact) void saveExportBlob(new Blob([new Uint8Array(artifact.bytes).buffer], { type: artifact.mediaType }), artifact.fileName).catch(fail);
           }}>{copy.save}</button>
-          {file.format === 'epub' && prepared.artifacts.get(file.rootSectionId + ':epub')?.warnings?.map(warning => <p key={warning}>{warning}</p>)}
+          {prepared.artifacts.get(file.rootSectionId + ':' + file.format)?.warnings?.map(warning => <p key={warning}>{warning}</p>)}
         </li>)}</ul>
         {!preparedCurrent ? <p role="alert">{copy.stale}</p> : null}
         <label><input type="checkbox" checked={confirmed && preparedCurrent} disabled={!preparedCurrent} onChange={event => setConfirmed(event.target.checked)} /> {copy.confirm}</label>

@@ -1,4 +1,5 @@
 import { getAssetPayload } from './assetRepository';
+import { readSvgImageDataUrl, svgImagePngFallback } from './svgImageExport';
 import { decodeDataUrl, sha256Hex } from '../model/assets';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { buildEpubPublicationExport, OMI_EPUB_PUBLICATION_RENDERER_VERSION } from './exportEpub';
@@ -282,6 +283,7 @@ export async function preparePublicationArtifact(
         rendererVersion: OMI_JATS_RENDERER_VERSION,
       }),
       previewText: rendered.xml,
+      ...(illustrated?.warnings.length ? { warnings: illustrated.warnings } : {}),
       ...(illustrated?.images.length ? { jatsImages: illustrated.images } : {}),
     };
   }
@@ -331,22 +333,32 @@ async function prepareOjsJatsImages(manuscript: OmiManuscript, ownerId: string, 
   const study = { ...manuscript, sections: structuredClone(manuscript.sections) };
   const assets = new Map(manuscript.assets?.map(asset => [asset.id, asset]));
   const images = new Map<string, JatsImagePayload>();
+  const warnings: string[] = [];
   let total = 0;
   for (const item of walkManuscriptStructure(study.sections)) {
     if (item.kind !== 'block' || item.block.visual?.kind !== 'image') continue;
     const image = item.block.visual;
     if (!image.assetId && /^https?:\/\//i.test(image.src)) continue;
     const asset = image.assetId ? assets.get(image.assetId) : undefined;
-    const inline = image.assetId ? null : decodeDataUrl(image.src);
-    const bytes = asset ? await getAssetPayload(ownerId, asset.id) : inline?.bytes;
-    const fileName = (asset?.fileName || image.fileName || 'figure').split(/[\\/]/).pop() || 'figure';
-    const mediaType = asset?.mediaType ?? inline?.mediaType;
+    const inlineSvg = image.assetId ? undefined : readSvgImageDataUrl(image.src);
+    const inline = image.assetId ? null : inlineSvg ? { bytes: inlineSvg.bytes, mediaType: 'image/svg+xml' } : decodeDataUrl(image.src);
+    let bytes = asset ? await getAssetPayload(ownerId, asset.id) : inline?.bytes;
+    let fileName = (asset?.fileName || image.fileName || 'figure').split(/[\\/]/).pop() || 'figure';
+    let mediaType = asset?.mediaType ?? inline?.mediaType;
     if (!bytes?.length || !mediaType) throw new Error('Missing JATS image: ' + fileName);
+    bytes = Uint8Array.from(bytes);
+    let digest = await sha256Hex(bytes);
+    if (asset && (asset.size !== bytes.length || asset.checksum.value !== digest)) throw new Error('JATS image integrity mismatch: ' + fileName);
+    if (mediaType === 'image/svg+xml') {
+      bytes = await svgImagePngFallback(bytes);
+      mediaType = 'image/png';
+      fileName = fileName.replace(/\.svg$/i, '') + '.png';
+      digest = await sha256Hex(bytes);
+      if (!warnings.length) warnings.push('SVG figures are transferred to this OJS JATS destination as PNG compatibility images. The manuscript retains its editable SVG figures.');
+    }
     if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp'].includes(mediaType)) {
       throw new Error('Unsupported JATS image format: ' + mediaType + ' (' + fileName + ')');
     }
-    const digest = await sha256Hex(bytes);
-    if (asset && (asset.size !== bytes.length || asset.checksum.value !== digest)) throw new Error('JATS image integrity mismatch: ' + fileName);
     if (!images.has(digest)) {
       total += bytes.byteLength;
       if (images.size >= 100 || total > 24 * 1024 * 1024) throw new Error('JATS images exceed the article transfer limit.');
@@ -356,7 +368,7 @@ async function prepareOjsJatsImages(manuscript: OmiManuscript, ownerId: string, 
     image.src = template.replace('OMI_IMAGE_SHA256', digest);
     image.mediaType = mediaType;
   }
-  return { study, images: [...images.values()] };
+  return { study, images: [...images.values()], warnings };
 }
 
 export function assertJatsDirectTransferHasNoPackageLocalAssets(xml: string): void {
