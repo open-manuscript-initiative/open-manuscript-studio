@@ -59,7 +59,10 @@ export async function buildRegisteredExport(format: DirectExportFormat, manuscri
   // container deliberately stores those bytes separately from document.json.
   if (['omi-json', 'docx', 'odt', 'epub'].includes(format)) {
     const { hydrateImageAssets } = await import('./imageAssetPortability');
-    manuscript = await hydrateImageAssets(manuscript, { preserveOriginal: format === 'omi-json' });
+    manuscript = await hydrateImageAssets(manuscript, {
+      preserveOriginal: format === 'omi-json',
+      allowMissingUneditedAssets: format === 'omi-json',
+    });
   }
   return builders[format](manuscript);
 }

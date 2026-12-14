@@ -7,6 +7,7 @@ import { findManuscriptBlock } from '../src/model/manuscriptTreeTraversal.ts';
 import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
 import { commitManuscriptRevision, extractManuscriptState } from '../src/model/versioning.ts';
 import { clearMemoryAssetCache, getAssetPayload, putAssetPayload } from '../src/services/assetRepository.ts';
+import { buildRegisteredExport } from '../src/services/exchangeAdapters.ts';
 import { hydrateImageAssets } from '../src/services/imageAssetPortability.ts';
 import { readLocalManuscriptBytes } from '../src/services/localManuscriptImport.ts';
 import { buildOmiContainer } from '../src/services/omiContainer.ts';
@@ -15,6 +16,7 @@ import { parseOmiJson, toPortableOmiManuscript } from '../src/services/omiPortab
 import { serializeOmiJson } from '../src/services/exportOmi.ts';
 import type { OmiImageBlockData, OmiManuscript } from '../src/types/omi.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
+import { createReferenceManuscript, REFERENCE_IMAGE_PNG_BASE64 } from './referenceManuscriptFixture.ts';
 
 const figureId = 'edited-figure';
 const inline = (bytes: Uint8Array) => `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
@@ -104,6 +106,72 @@ test('hydration rejects corrupt repository bytes even with a valid inline fallba
   let reads = 0;
   await assert.rejects(hydrateImageAssets(oversized, { readAsset: async () => { reads++; return undefined; } }), /100 MiB/);
   assert.equal(reads, 0);
+});
+
+test('JSON working-file export preserves legacy image references without bytes while publication exports remain strict', async () => {
+  clearMemoryAssetCache();
+  const manuscript = createReferenceManuscript();
+  const before = serializeOmiJson(manuscript);
+  const saved = await buildRegisteredExport('omi-json', manuscript);
+  assert.equal(await saved.blob.text(), before);
+  assert.equal(serializeOmiJson(manuscript), before);
+  for (const format of ['docx', 'odt', 'epub'] as const) {
+    await assert.rejects(buildRegisteredExport(format, manuscript), /Image bytes are unavailable for asset asset-image/);
+  }
+});
+
+test('authoring save hydrates available ordinary images and never mutates their metadata or signed history', async () => {
+  const manuscript = createReferenceManuscript();
+  const before = JSON.stringify(manuscript);
+  const bytes = new Uint8Array(Buffer.from(REFERENCE_IMAGE_PNG_BASE64, 'base64'));
+  const hydrated = await hydrateImageAssets(manuscript, {
+    preserveOriginal: true, allowMissingUneditedAssets: true, readAsset: async () => bytes,
+  });
+  const visual = findManuscriptBlock(hydrated.sections, 'block-image')!.block.visual as OmiImageBlockData;
+  assert.equal(visual.src, inline(bytes));
+  assert.deepEqual(hydrated.assets, manuscript.assets);
+  assert.deepEqual(hydrated.revisionHistory, manuscript.revisionHistory);
+  assert.equal(JSON.stringify(manuscript), before);
+});
+
+test('authoring compatibility rejects corrupt supplied bytes and malformed inline payloads rather than retaining them as missing', async () => {
+  const manuscript = createReferenceManuscript();
+  const options = { preserveOriginal: true, allowMissingUneditedAssets: true };
+  await assert.rejects(hydrateImageAssets(manuscript, {
+    ...options, readAsset: async () => new Uint8Array([0]),
+  }), /declared size/);
+  const visual = findManuscriptBlock(manuscript.sections, 'block-image')!.block.visual as OmiImageBlockData;
+  for (const src of ['data:image/png;base64,not-base64!', 'data:image/png;base64,AA==']) {
+    visual.src = src;
+    await assert.rejects(hydrateImageAssets(manuscript, {
+      ...options, readAsset: async () => undefined,
+    }), /unavailable|declared size/);
+  }
+});
+
+test('authoring compatibility still requires originals and derivatives of edited images, including retained editing history', async () => {
+  const { manuscript, originalBytes, editedBytes } = await fixture();
+  const input = structuredClone(manuscript);
+  for (const sections of [input.sections, ...input.revisionHistory.revisions.map(revision => revision.snapshot.state.sections)]) {
+    const visual = findManuscriptBlock(sections, figureId)?.block.visual;
+    if (visual?.kind !== 'image') continue;
+    visual.src = '';
+    if (visual.imageEditing) delete visual.imageEditing.source.dataUrl;
+  }
+  for (const missing of ['original-asset', 'edited-asset']) {
+    await assert.rejects(hydrateImageAssets(input, {
+      preserveOriginal: true, allowMissingUneditedAssets: true,
+      readAsset: async (_id, assetId) => assetId === missing ? undefined
+        : assetId === 'original-asset' ? originalBytes : editedBytes,
+    }), new RegExp(`Image bytes are unavailable for asset ${missing}`));
+  }
+  // A restored original is ordinary in the current state, but its earlier
+  // editing profile still makes the original bytes preservation-critical.
+  figure(input).assetId = 'original-asset';
+  delete figure(input).imageEditing;
+  await assert.rejects(hydrateImageAssets(input, {
+    preserveOriginal: true, allowMissingUneditedAssets: true, readAsset: async () => undefined,
+  }), /Image bytes are unavailable for asset original-asset/);
 });
 
 test('OMI packages recover both inline assets with an empty repository and strip only redundant current-state payloads', async () => {

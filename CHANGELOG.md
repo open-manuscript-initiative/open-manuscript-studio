@@ -2,6 +2,7 @@
 
 - Edit manuscript images locally: drag or enter a crop, choose an aspect ratio, rotate, flip, resize, and adjust brightness, contrast, saturation or grayscale. Compare the original with the edited preview before applying.
 - Preserve the original image and editing recipe in OMI working files, restore the original later, and use the committed PNG in publication and Office exports. Open the same editor from a selected DTP image frame without changing its placement. See the [image editing guide](docs/image-editing.hu.md).
+- Keep metadata-only legacy image references saveable in JSON and native working files when their unchanged source is unavailable. Edited originals and derivatives still require verified bytes, and publication exports retain their image integrity checks.
 
 ## 1.0.0-rc.13 — 2026-12-13
 

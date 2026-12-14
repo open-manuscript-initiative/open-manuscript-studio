@@ -39,6 +39,13 @@ szerkesztési beállításokat. A JSON-munkafájlban a hordozhatósághoz szüks
 képadatok beágyazva maradnak. A natív mentés és a közvetlen JSON-export az
 eszközön tárolt képfájlokat is feloldja, mielőtt létrehozza a munkafájlt.
 
+A korábbi, csak képhivatkozást tartalmazó JSON-kéziratok akkor is menthetők,
+ha egy még nem szerkesztett kép fájlja éppen nem érhető el. A mentés megőrzi
+a hivatkozást és a kép metaadatait; a hiányzó képfájlt nem tudja pótolni.
+A szerkesztett képnél az eredetinek és az elfogadott változatnak is
+rendelkezésre kell állnia. A sérült képadatok ellenőrzése és a kiadványexport
+képfájlokra vonatkozó követelményei továbbra is érvényesek.
+
 A kiadvány képe a jóváhagyott PNG. A HTML-csomag, az EPUB és az Office-export a
 szerkesztett képet tartalmazza; az eredeti kép és a szerkesztési recept a
 munkapéldány része. A PDF-előállítás a közös kiadványforrást használja.

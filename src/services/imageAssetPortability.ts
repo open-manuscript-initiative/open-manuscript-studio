@@ -73,6 +73,29 @@ export function readInlineImageAsset(manuscript: OmiManuscript, asset: OmiAsset)
   return undefined;
 }
 
+/** Older JSON working files can legitimately contain only image references.
+ * Preserve those references when saving work, but never treat malformed inline
+ * bytes or an image-editing profile (including retained history) as absence. */
+function canRetainMissingImageAsset(manuscript: OmiManuscript, assetId: string): boolean {
+  const sections = [manuscript.sections];
+  for (const revision of manuscript.revisionHistory?.revisions ?? []) {
+    const snapshot = revision.snapshot;
+    if (snapshot?.manuscriptId === manuscript.id && snapshot.state.id === manuscript.id) {
+      sections.push(snapshot.state.sections);
+    }
+  }
+  for (const stateSections of sections) {
+    for (const entry of walkManuscriptStructure(stateSections)) {
+      if (entry.kind !== 'block' || entry.block.visual?.kind !== 'image') continue;
+      const image = entry.block.visual;
+      if (image.imageEditing && (image.assetId === assetId || image.imageEditing.renderedAssetId === assetId ||
+          image.imageEditing.source.assetId === assetId)) return false;
+      if (image.assetId === assetId && /^\s*data:/i.test(image.src)) return false;
+    }
+  }
+  return true;
+}
+
 interface AdmittedImageAsset {
   asset: OmiAsset;
   mediaType: string;
@@ -120,7 +143,12 @@ function dataUrl(bytes: Uint8Array, mediaType: string): string {
  * payloads. The repository takes precedence; corrupt repository bytes never
  * fall back to another copy. No history, asset metadata, or input block changes. */
 export async function hydrateImageAssets(manuscript: OmiManuscript,
-  options: { preserveOriginal?: boolean; readAsset?: typeof getAssetPayload } = {}): Promise<OmiManuscript> {
+  options: {
+    preserveOriginal?: boolean;
+    /** Authoring saves only: retain unresolved ordinary image references. */
+    allowMissingUneditedAssets?: boolean;
+    readAsset?: typeof getAssetPayload;
+  } = {}): Promise<OmiManuscript> {
   const readAsset = options.readAsset ?? getAssetPayload;
   const sections = manuscript.sections;
   const metadata = new Map<string, OmiAsset[]>();
@@ -163,7 +191,10 @@ export async function hydrateImageAssets(manuscript: OmiManuscript,
   for (const [assetId, { asset, mediaType, digest }] of requested) {
     const repositoryBytes = await readAsset(manuscript.id, assetId);
     const payload = repositoryBytes ?? readInlineImageAsset(manuscript, asset);
-    if (!payload) throw new ImageEditingError('source-unavailable', `Image bytes are unavailable for asset ${assetId}.`);
+    if (!payload) {
+      if (options.allowMissingUneditedAssets && canRetainMissingImageAsset(manuscript, assetId)) continue;
+      throw new ImageEditingError('source-unavailable', `Image bytes are unavailable for asset ${assetId}.`);
+    }
     if (payload.byteLength !== asset.size || payload.byteLength > MAX_CONTAINER_ASSET_BYTES) {
       throw new ImageEditingError('source-mismatch', `Image asset ${assetId} does not match its declared size.`);
     }

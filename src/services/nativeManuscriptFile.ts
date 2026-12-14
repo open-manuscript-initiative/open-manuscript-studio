@@ -306,7 +306,9 @@ async function atomicNativeManuscriptWrite(path: string, serialized: string, exp
 
 async function serializeNativeManuscript(manuscript: OmiManuscript): Promise<string> {
   const { hydrateImageAssets } = await import('./imageAssetPortability');
-  const serialized = serializeOmiJson(await hydrateImageAssets(manuscript, { preserveOriginal: true }));
+  const serialized = serializeOmiJson(await hydrateImageAssets(manuscript, {
+    preserveOriginal: true, allowMissingUneditedAssets: true,
+  }));
   if (!fitsSerializedUtf8Limit(serialized, MAX_OMI_IMPORT_BYTES)) {
     throw new Error('Manuscript exceeds the supported local import size limit.');
   }
