@@ -29,7 +29,7 @@ mock.module('@tauri-apps/plugin-fs', { namedExports: {
   },
 } });
 
-const { saveExportBlobWithSidecar } = await import('../src/services/exportFileDelivery.ts');
+const { saveExportBlob, saveExportBlobWithSidecar } = await import('../src/services/exportFileDelivery.ts');
 const { preparePublicationArtifactWithBuildSidecar, savePublicationArtifactWithBuildSidecar } =
   await import('../src/services/publicationBuildSidecar.ts');
 
@@ -280,5 +280,16 @@ test('cancelling the picker remains a cancellation even if the source changed wh
   selected.resolve(null);
   assert.deepEqual(await saved, { saved: false, sidecarSaved: false });
   assert.equal(read.mock.callCount(), 0);
+  assert.deepEqual(writes, []);
+});
+
+test('native review JSON cannot be written if approval expires while choosing a path', async () => {
+  const current = lease();
+  selectPath = async () => {
+    current.invalidate();
+    return '/exports/personal-pdf-input.json';
+  };
+  await assert.rejects(saveExportBlob(new Blob(['{}']), 'personal-pdf-input.json', current.assertCurrent), /Export source changed/);
+  assert.equal(pickers.length, 1);
   assert.deepEqual(writes, []);
 });

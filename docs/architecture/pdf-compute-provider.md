@@ -144,3 +144,7 @@ or credentials.
 [LCC-13h](personal-pdf-export.md#check-a-provider-before-preparing-a-snapshot)
 adds a read-only check for personal provider terms and rendering inventory.
 This check is independent of snapshot preparation and grants no upload permission.
+
+[LCC-13i](institutional-pdf-export.md#check-the-institutional-provider-before-export)
+extends read-only inspection to the institution's configured destination.
+It requires membership and keeps job authorization separate.

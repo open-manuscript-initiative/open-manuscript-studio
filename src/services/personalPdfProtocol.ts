@@ -2,6 +2,7 @@
  * units of the signed fields belong to this version of the wire contract. */
 export const PERSONAL_PROTOCOL = 'omi-personal-pdf/1';
 export const PERSONAL_PATH = '/omi/personal-pdf/v1';
+export const PERSONAL_INSPECTION_ORIGINS = Object.freeze(['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost']);
 export const PERSONAL_FILE = 'manuscript.pdf';
 export const PERSONAL_SECRET = /^omipdf3_[a-f0-9]{64}$/;
 export const PERSONAL_REGIONS = Object.freeze('AT BE BG HR CY CZ DE DK EE ES FI FR GR HU IE IT LT LU LV MT NL PL PT RO SE SI SK'.split(' '));

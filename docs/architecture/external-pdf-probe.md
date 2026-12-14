@@ -119,7 +119,25 @@ not an estimate of elapsed time.
 
 After an ambiguous submission, the client can query the original ID once
 to recover its receipt. Further polling follows only a valid receipt.
-The client never repeats the PUT. It allows 10 seconds for discovery,
+The client never repeats the PUT.
+
+After a valid queued or running receipt, the probe, personal and
+institutional clients can repeat a failed status GET on the same job
+(LCC-13k). Only HTTP 502, 503 and 504 qualify. The first retry waits one
+second and the second waits two seconds. The two retries are shared across
+the entire job, including failures separated by successful polls. They
+count toward the existing 160-poll limit and original render deadline.
+Cancellation interrupts the wait. The last valid receipt remains the
+baseline for checking job identity and progress.
+
+A visible `Retry-After` header stops automatic recovery. Expose this header
+through CORS on error responses if the service uses it. Network failures
+without a readable HTTP status, authorization failures, HTTP 429 and
+invalid receipts stop polling. This retry rule does not apply to the single
+lookup after an ambiguous submission, admission, upload, download or
+cleanup. No new job or alternative processor is selected.
+
+The probe allows 10 seconds for discovery,
 120 seconds for the attempt, at most 160 status polls, and a separate
 five-second DELETE. The final job and input identities, output digest,
 pinned renderer and version, media type, exact length, PDF signature and
@@ -141,6 +159,23 @@ indicates denied access, 404 an unknown job, 409 a pending artifact,
 410 a removed job, 422 an input mismatch, 429 a full service and 503 an
 unavailable service. The UI displays local messages only. A failed
 verification still triggers best-effort deletion.
+
+### Interpreting provider responses (LCC-13l)
+
+The sample, personal and institutional clients require unique JSON keys
+in capability declarations and job receipts. Each of these version 1
+records is flat and uses only comma-free scalar values. Duplicate fields
+invalidate the whole record, even when both values agree. An invalid
+capability response blocks approval. An ambiguous job receipt stops
+delivery and triggers the usual cleanup attempt.
+
+The web client uses local messages. A 410 response on an authenticated
+job request means the provider reports that the job is gone. HTTP 422
+on upload means the provider rejected the input. Neither message confirms
+deletion or billing. Check the separate cleanup acknowledgement and the
+provider's records before authorizing another paid attempt. If Studio
+reports a verification failure, do not treat the job as a verified PDF.
+Provider diagnostic bodies are never displayed.
 
 ## Verification and limits
 

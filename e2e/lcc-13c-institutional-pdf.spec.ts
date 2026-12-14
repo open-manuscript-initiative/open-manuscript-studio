@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { checkPdfDownloads, download } from './support/pdfEnvironmentReceipt';
@@ -24,9 +23,9 @@ const environmentFailures = {
   forged: 'a manifest whose bytes disagree with the advertised digest',
   drift: 'a changed digest at provider admission',
 };
-type Mode = 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | 'matchedReference' | keyof typeof environmentFailures;
+type Mode = 'rejected' | 'removed' | 'duplicate' | 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | 'matchedReference' | keyof typeof environmentFailures;
 
-async function prepare(page: Page, mode: Mode) {
+async function prepare(page: Page, mode: Mode, inspectOnly = false) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const studio = new URL(page.url()).origin;
@@ -145,6 +144,13 @@ async function prepare(page: Page, mode: Mode) {
     }
     expect(path).toBe(target);
     calls.push(method);
+    if ((method === 'PUT' && mode === 'rejected') || (method === 'GET' && mode === 'removed')) {
+      return route.fulfill({ status: mode === 'rejected' ? 422 : 410, headers: cors, body: 'Private provider diagnostic' });
+    }
+    if (method === 'GET' && mode === 'duplicate') {
+      const completed = JSON.stringify({ protocol: INSTITUTIONAL_PROTOCOL, job, input, status: 'completed', progress: 100, output });
+      return route.fulfill({ headers: cors, contentType: 'application/json', body: '{"status":"failed",' + completed.slice(1) });
+    }
     if (method === 'DELETE') return route.fulfill({ status: 204, headers: cors });
     expect(['GET', 'PUT']).toContain(method);
     const status = method === 'PUT' ? 'queued' : mode === 'pending' ? 'running' : 'completed';
@@ -174,8 +180,12 @@ async function prepare(page: Page, mode: Mode) {
     });
   }
   expect(calls).toEqual([]);
-  await panel.getByTestId('inst-pdf-prepare').click();
   let reviewPath: string | undefined;
+  if (inspectOnly) {
+    await panel.getByTestId('inst-pdf-inspect').click();
+    return { api, calls, fallback, transfer, panel, manifest, reviewPath };
+  }
+  await panel.getByTestId('inst-pdf-prepare').click();
   if (mode === 'unsupported' || mode === 'forged' || mode === 'reference') return { api, calls, fallback, transfer, panel, manifest, reviewPath };
   const input = panel.getByTestId('inst-pdf-input');
   await expect(input).toContainText(/[a-f0-9]{64}/);
@@ -226,6 +236,7 @@ test('LCC-13c: one approved snapshot goes directly to the institutional provider
   const { api, calls, fallback, transfer, panel, reviewPath } = await prepare(page, 'complete');
   await expect(panel.getByTestId('inst-pdf-success')).toBeVisible();
   const { artifact, sidecar, receipt, build, storage } = await checkPdfDownloads(page, panel, 'institutional', transfer, 'publication');
+  await expect(panel.getByTestId('inst-pdf-declaration-download')).toHaveCount(0);
   expect(artifact.bytes).toEqual(pdf);
   expect(reviewPath).toBeTruthy();
   await promisify(execFile)(process.execPath, [
@@ -255,7 +266,7 @@ test('LCC-13e: matching font families need no extra approval for an ordinary PDF
   expect(fallback).toEqual([]);
 });
 
-test('LCC-13f: an interactive export binds a matched local reference to the PDF and build until an edit', async ({ page }, testInfo) => {
+test('LCC-13f: an interactive export binds a matched local reference to the PDF and build until an edit', async ({ page }) => {
   const downloads: string[] = [];
   page.on('download', file => downloads.push(file.suggestedFilename()));
   const { api, calls, panel, transfer, fallback, manifest } = await prepare(page, 'matchedReference');
@@ -267,13 +278,15 @@ test('LCC-13f: an interactive export binds a matched local reference to the PDF 
   });
   expect(build.output.format).toBe('pdf-interactive');
   expect(downloads).toEqual([artifact.fileName, sidecar.fileName, receipt.fileName]);
-  const declaration = testInfo.outputPath('provider.json');
-  await writeFile(declaration, manifest);
+  const declaration = await download(page, panel.getByTestId('inst-pdf-declaration-download'));
+  expect(declaration.fileName).toBe(artifact.fileName + '.omi-provider.json');
+  expect(declaration.bytes).toEqual(Buffer.from(manifest));
   await promisify(execFile)(process.execPath, [
-    'scripts/verify-pdf-environment.mjs', artifact.path, sidecar.path, receipt.path, declaration,
+    'scripts/verify-pdf-environment.mjs', artifact.path, sidecar.path, receipt.path, declaration.path,
   ], { timeout: 10_000 });
   await page.evaluate(async () => (await import('/src/app/useStudioStore.ts')).useStudioStore.getState().setTitle('Changed'));
   await expect(panel.getByTestId('inst-pdf-environment-download')).toHaveCount(0);
+  await expect(panel.getByTestId('inst-pdf-declaration-download')).toHaveCount(0);
   await expect(panel.getByTestId('inst-pdf-success')).toHaveCount(0);
   expect(calls).toEqual(['policy', 'discover', 'environment', 'permit', 'HEAD', 'PUT', 'GET', 'artifact', 'DELETE']);
   expect(fallback).toEqual([]);
@@ -314,6 +327,9 @@ for (const mode of Object.keys(environmentFailures) as Array<keyof typeof enviro
 }
 
 const failures = {
+  rejected: { reason: 'a rejected upload', calls: ['HEAD', 'PUT', 'DELETE'] },
+  removed: { reason: 'a removed job', calls: ['HEAD', 'PUT', 'DELETE'] },
+  duplicate: { reason: 'an ambiguous completion receipt', calls: ['HEAD', 'PUT', 'DELETE'] },
   deny: { reason: 'institutional refusal', calls: [] },
   revoked: { reason: 'provider refusal before upload', calls: ['HEAD'] },
   change: { reason: 'a manuscript edit during permission checks', calls: [] },
@@ -332,9 +348,45 @@ for (const mode of Object.keys(failures) as Array<keyof typeof failures>) {
       await expect(panel.getByTestId('inst-pdf-prepare')).toBeEnabled();
       await expect(panel.getByTestId('inst-pdf-consent')).toHaveCount(0);
     } else await expect(panel.getByTestId('inst-pdf-error')).toBeVisible();
+    const error = panel.getByTestId('inst-pdf-error');
+    if (mode === 'rejected') await expect(error).toContainText('rejected the uploaded input');
+    if (mode === 'removed') await expect(error).toContainText('job is gone');
+    if (mode === 'duplicate' || mode === 'tamper') await expect(error).toContainText('could not verify');
+    await expect(panel).not.toContainText('Private provider diagnostic');
     expect(calls.filter(call => call !== 'GET')).toEqual(['policy', 'discover', 'permit', ...failures[mode].calls]);
     await expect(panel.getByTestId('inst-pdf-success')).toHaveCount(0);
     await expect(panel.getByRole('button', { name: /^Download/ })).toHaveCount(0);
     expect(fallback).toEqual([]);
   });
 }
+
+test('LCC-13i: institutional inventory needs no permit and cannot bypass a mismatched reference', async ({ page }) => {
+  const { calls, fallback, panel, manifest, api } = await prepare(page, 'reference', true);
+  const field = (name: string) => panel.getByTestId('inst-pdf-' + name);
+  const offer = field('offer');
+  await expect(offer).toContainText(origin + ' · ' + region);
+  await expect(offer).toContainText('Free. Job and PDF available for up to 5 minutes.');
+  await expect(offer).toContainText('16,777,216 B');
+  await expect(offer).toContainText('33,554,432 B');
+  await offer.locator('summary').click();
+  await expect(offer).toContainText('Other provider font');
+  await expect(offer).toContainText('FOGRA51');
+  await expect(offer).toContainText(digest(manifest));
+  for (const name of ['consent', 'input', 'review', 'start']) await expect(field(name)).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment']);
+  await field('prepare').click();
+  await expect(offer).toHaveCount(0);
+  await expect(field('reference-error')).toBeVisible();
+  await expect(field('start')).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment', 'policy', 'discover', 'environment']);
+  expect(fallback).toEqual([]);
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-13i: a forged inventory stops discovery before displaying an offer', async ({ page }) => {
+  const { panel, calls, fallback } = await prepare(page, 'forged', true);
+  await expect(panel.getByTestId('inst-pdf-error')).toBeVisible();
+  await expect(panel.getByTestId('inst-pdf-offer')).toHaveCount(0);
+  expect(calls).toEqual(['policy', 'discover', 'environment']);
+  expect(fallback).toEqual([]);
+});

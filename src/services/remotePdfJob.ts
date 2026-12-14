@@ -21,7 +21,7 @@ export type RemotePdfProgress = {
   progress: number;
 };
 type Reason = 'origin' | 'capability' | 'authorization' | 'busy' | 'unavailable' | 'timeout'
-  | 'cancelled' | 'integrity' | 'failed' | 'consent';
+  | 'cancelled' | 'integrity' | 'failed' | 'consent' | 'removed' | 'rejected';
 /** Messages, URLs and bodies from the provider must never enter the UI or logs. */
 export class RemotePdfError extends Error {
   readonly reason: Reason;
@@ -62,6 +62,12 @@ export function providerOrigin(input: string): string {
   return url.origin;
 }
 
+// Only an explicit temporary HTTP response can qualify for status recovery.
+// A failed fetch can also mean a blocked redirect or a CORS refusal.
+class TemporaryProviderError extends RemotePdfError {
+  constructor() { super('unavailable'); }
+}
+
 function stop(response: Response) {
   void response.body?.cancel().catch(() => {});
 }
@@ -92,15 +98,20 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
   if (!response.ok) {
     stop(response);
     if (response.status === 401 || response.status === 403) throw new RemotePdfError('authorization');
+    if (auth && response.status === 410) throw new RemotePdfError('removed');
+    if (method === 'PUT' && response.status === 422) throw new RemotePdfError('rejected');
     if (response.status === 412) throw new PdfEnvironmentError();
     if (response.status === 429) throw new RemotePdfError('busy');
-    if ([502, 503, 504].includes(response.status)) throw new RemotePdfError('unavailable');
+    if ([502, 503, 504].includes(response.status)) {
+      if (response.headers.has('Retry-After')) throw new RemotePdfError('unavailable');
+      throw new TemporaryProviderError();
+    }
     throw new RemotePdfError('failed');
   }
   return response;
 }
 
-async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity', offer = false) {
+async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity') {
   try {
     if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       throw new RemotePdfError(reason);
@@ -109,9 +120,9 @@ async function json(response: Response, signal: AbortSignal, reason: 'capability
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer());
     const data: unknown = JSON.parse(raw);
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      // Offers are flat records with comma-free scalar fields only. An
+      // All capability and job records use comma-free scalar fields. An
       // additional separator would let JSON.parse silently hide a duplicate.
-      if (offer && raw.split(',').length !== Object.keys(data).length) throw new RemotePdfError(reason);
+      if (raw.split(',').length !== Object.keys(data).length) throw new RemotePdfError(reason);
       return data as Record<string, unknown>;
     }
   } catch { stop(response); }
@@ -138,11 +149,11 @@ async function receipt(response: Response, signal: AbortSignal, binding: PdfJobB
   return data as unknown as Omit<ProbeReceipt, 'protocol'>;
 }
 
-function pause(signal: AbortSignal) {
+function pause(signal: AbortSignal, delay: number) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
     const abort = () => { clearTimeout(timer); reject(new RemotePdfError('cancelled')); };
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 750);
+    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, delay);
     signal.addEventListener('abort', abort, { once: true });
   });
 }
@@ -157,13 +168,17 @@ function failure(error: unknown, signal: AbortSignal): Reason {
 
 type Profile = typeof PROBE_CAPABILITIES | ReturnType<typeof institutionalCapabilities> | PersonalPdfCapabilities;
 
-async function capabilities(origin: string, path: string, signal: AbortSignal) {
+async function capabilities(origin: string, path: string, signal: AbortSignal, nativeCaller?: string) {
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   try {
     if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
     const response = await request(origin + path + '/capabilities', 'GET', bounded);
     if (response.status !== 200) { stop(response); throw new RemotePdfError('capability'); }
-    const advertised = await json(response, bounded, 'capability', path === PERSONAL_PATH);
+    if (nativeCaller && response.headers.get('X-OMI-Native-Export') !== nativeCaller) {
+      stop(response);
+      throw new RemotePdfError('authorization');
+    }
+    const advertised = await json(response, bounded, 'capability');
     bounded.throwIfAborted();
     const digest = path === PROBE_PATH ? null : response.headers.get(PDF_ENVIRONMENT_HEADER);
     if (digest !== null && !/^[a-f0-9]{64}$/.test(digest)) throw new PdfEnvironmentError();
@@ -176,8 +191,12 @@ async function capabilities(origin: string, path: string, signal: AbortSignal) {
 
 // A fixed, public resource. The provider receives no family names, press
 // settings, hash of the manuscript, credentials or other selection data.
+// Retain the bounded, immutable response only with the reviewed session.
+// Re-serializing the parsed fields can change key order and the optional final LF.
+type ArchivedEnvironment = (NonNullable<ReviewedEnvironment> & { readonly declaration: Blob }) | null;
+
 export async function readPdfEnvironment(origin: string, profile: Exclude<Profile, typeof PROBE_CAPABILITIES>,
-    digest: string | null, signal: AbortSignal): Promise<ReviewedEnvironment> {
+    digest: string | null, signal: AbortSignal): Promise<ArchivedEnvironment> {
   if (digest === null) return null;
   if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
   const path = profile.protocol === PERSONAL_PROTOCOL ? PERSONAL_PATH : INSTITUTIONAL_PATH;
@@ -197,7 +216,7 @@ export async function readPdfEnvironment(origin: string, profile: Exclude<Profil
       throw new PdfEnvironmentError();
     }
     bounded.throwIfAborted();
-    return Object.freeze({ digest, manifest });
+    return Object.freeze({ digest, manifest, declaration: blob });
   } catch (error) {
     if (response) stop(response);
     if (bounded.aborted) throw new RemotePdfError(failure(error, bounded));
@@ -212,15 +231,15 @@ function exactProfile(advertised: Record<string, unknown>, profile: Profile) {
   }
 }
 
-export async function checkPdfCapabilities(origin: string, profile: Profile, signal: AbortSignal) {
+export async function checkPdfCapabilities(origin: string, profile: Profile, signal: AbortSignal, nativeCaller?: string) {
   const path = profile.specimenOnly ? PROBE_PATH : profile.protocol === PERSONAL_PROTOCOL ? PERSONAL_PATH : INSTITUTIONAL_PATH;
-  const { advertised, digest } = await capabilities(origin, path, signal);
+  const { advertised, digest } = await capabilities(origin, path, signal, nativeCaller);
   exactProfile(advertised, profile);
   return digest;
 }
 
-export async function discoverPersonalPdf(origin: string, signal: AbortSignal) {
-  const { advertised, digest } = await capabilities(origin, PERSONAL_PATH, signal);
+export async function discoverPersonalPdf(origin: string, signal: AbortSignal, nativeCaller?: string) {
+  const { advertised, digest } = await capabilities(origin, PERSONAL_PATH, signal, nativeCaller);
   try {
     // Validate all variable terms, then require exactly the canonical profile.
     const profile = personalCapabilities(advertised as unknown as PersonalPdfTerms);
@@ -315,12 +334,29 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
       response = await request(url, 'GET', active, auth);
     }
     let state = await receipt(response, active, binding, profile.protocol);
+    // Count every status GET against the original deadline and poll limit.
+    // The retry allowance is shared across the job, even after a good poll.
+    const maxPolls = 160;
+    let retries = 0;
+    let delay = 0;
+    let recovering = false;
     for (let poll = 0; state.status !== 'completed'; poll++) {
-      if (poll >= 160) throw new RemotePdfError('timeout');
-      report(state.status === 'queued' ? 'queued' : 'running', state.progress);
-      if (poll) await pause(active);
+      if (poll >= maxPolls) throw new RemotePdfError('timeout');
+      if (!recovering) report(state.status === 'queued' ? 'queued' : 'running', state.progress);
+      if (delay) await pause(active, delay);
       current();
-      state = await receipt(await request(url, 'GET', active, auth), active, binding, profile.protocol, state);
+      try {
+        response = await request(url, 'GET', active, auth);
+      } catch (error) {
+        if (!(error instanceof TemporaryProviderError) || retries >= 2 || poll + 1 >= maxPolls) throw error;
+        retries++;
+        delay = retries * 1000;
+        recovering = true;
+        continue;
+      }
+      state = await receipt(response, active, binding, profile.protocol, state);
+      delay = 750;
+      recovering = false;
     }
     current();
     report('verifying', 100);

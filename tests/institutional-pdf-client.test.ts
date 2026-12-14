@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
-import { prepareInstitutionalPdf, type InstitutionalPdfSession } from '../src/services/institutionalPdf.ts';
+import { inspectInstitutionalPdf, prepareInstitutionalPdf, type InstitutionalPdfSession } from '../src/services/institutionalPdf.ts';
 import {
   INSTITUTIONAL_FILE, INSTITUTIONAL_INPUT_BYTES, INSTITUTIONAL_PATH, INSTITUTIONAL_PROTOCOL,
   institutionalCapabilities,
@@ -139,4 +139,46 @@ test('recheck the session after permit admission and before sending the source',
   responses.admission = () => { useAuthStore.setState({ session: null }); return new Response(null, { status: 204 }); };
   await assert.rejects(run(await prepare()), { reason: 'consent' });
   assert.deepEqual(calls, ['GET Studio', 'GET provider', 'POST Studio', 'HEAD provider']);
+});
+
+test('institutional inspection grants no export authority and cannot outlive membership', async t => {
+  const { calls, controller, responses, prepare } = fixture(t);
+  const offer = await inspectInstitutionalPdf(controller.signal);
+  assert.deepEqual(offer, { origin, capabilities, environment: null });
+  assert.ok(Object.isFrozen(offer));
+  assert.deepEqual(calls, ['GET Studio', 'GET provider']);
+  responses.policy = () => Response.json({}, { status: 403 });
+  await assert.rejects(prepare(), { reason: 'authorization' });
+  assert.deepEqual(calls, ['GET Studio', 'GET provider', 'GET Studio']);
+});
+
+test('inspection rejects a different user, invalid policy and changed provider terms', async t => {
+  const { calls, controller, responses } = fixture(t);
+  const inspect = () => inspectInstitutionalPdf(controller.signal);
+  for (const change of [{ userId: randomUUID() }, { region: 'US' }, { origin: 'http://example.test' }]) {
+    responses.policy = () => Response.json({ ...policy, ...change });
+    await assert.rejects(inspect());
+  }
+  assert.deepEqual(calls, Array(3).fill('GET Studio'));
+  responses.policy = () => Response.json(policy);
+  responses.capabilities = () => Response.json({ ...capabilities, costMicros: 1 });
+  await assert.rejects(inspect(), { reason: 'capability' });
+  assert.deepEqual(calls.slice(3), ['GET Studio', 'GET provider']);
+});
+
+test('inspection discards stale discovery on cancellation and account changes', async t => {
+  const { calls, controller, responses } = fixture(t);
+  responses.policy = () => {
+    controller.abort();
+    return Response.json(policy);
+  };
+  await assert.rejects(inspectInstitutionalPdf(controller.signal));
+  assert.deepEqual(calls, ['GET Studio']);
+  responses.policy = () => Response.json(policy);
+  responses.capabilities = () => {
+    useAuthStore.setState({ session: null });
+    return Response.json(capabilities);
+  };
+  await assert.rejects(inspectInstitutionalPdf(new AbortController().signal), { reason: 'consent' });
+  assert.deepEqual(calls, ['GET Studio', 'GET Studio', 'GET provider']);
 });

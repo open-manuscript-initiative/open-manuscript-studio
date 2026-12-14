@@ -191,3 +191,55 @@ test('personal CLI enforces independent HTTPS and Unix worker rendering, proof, 
     checkAdmission,
   });
 });
+
+test('native inspection is opt-in and limited to anonymous discovery on one exact origin', async t => {
+  const inspectionOrigin = 'tauri://localhost';
+  const headers = { origin: inspectionOrigin };
+  const closed = await fixture(t);
+  assert.equal((await closed('GET', null, { headers })).status, 403);
+  for (const invalid of ['*', 'null', 'https://other.test', inspectionOrigin + '/', '']) {
+    assert.throws(() => createPersonalPdfHandler({ ...config, inspectionOrigin: invalid }));
+  }
+  const environmentBytes = Buffer.from(JSON.stringify({
+    protocol: 'omi-pdf-environment/1', renderer: 'vivliostyle-cli', rendererVersion: '11.0.4',
+    fonts: [], iccProfiles: [],
+  }));
+  const send = await fixture(t, { inspectionOrigin, environmentBytes });
+  for (const route of ['/capabilities', '/environment']) {
+    const response = await send('GET', null, { headers, route });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['access-control-allow-origin'], inspectionOrigin);
+    assert.equal(response.headers['access-control-allow-credentials'], undefined);
+    assert.equal((await send('GET', null, { headers: { ...headers, authorization: 'Bearer private' }, route })).status, 400);
+    assert.equal((await send('GET', null, { headers: { origin: 'https://tauri.localhost' }, route })).status, 403);
+  }
+  const auth = grant();
+  for (const method of ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS']) {
+    const response = await send(method, auth, { headers });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers['access-control-allow-origin'], undefined);
+  }
+  checkAdmission(await send('HEAD', auth, { headers: { 'x-omi-compute-environment': digest(environmentBytes) } }), auth);
+});
+
+test('native exports require an exclusive allowlisted caller and matching signed admission', async t => {
+  for (const nativeExportOrigin of ['null', '*', origin, 'tauri://localhost/', 'https://tauri.localhost:4000']) {
+    assert.throws(() => createPersonalPdfHandler({ ...config, origin: undefined, nativeExportOrigin }));
+  }
+  for (const caller of ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost']) {
+    const options = { origin: undefined, nativeExportOrigin: caller };
+    assert.throws(() => createPersonalPdfHandler({ ...config, nativeExportOrigin: caller }));
+    assert.throws(() => createPersonalPdfHandler({ ...config, ...options, inspectionOrigin: caller }));
+    const send = await fixture(t, options);
+    const headers = { origin: caller };
+    const offer = await send('GET', null, { headers });
+    assert.equal(offer.headers['x-omi-native-export'], caller);
+    assert.match(offer.headers['access-control-expose-headers'], /X-OMI-Native-Export/i);
+    assert.equal((await send('GET')).status, 403);
+    assert.notEqual((await send('HEAD', grant(), { headers })).status, 204);
+    const auth = grant({ caller });
+    checkAdmission(await send('HEAD', auth, { headers }), auth);
+    assert.equal((await send('PUT', auth, { headers })).status, 202);
+    assert.equal((await send('DELETE', auth, { headers })).status, 204);
+  }
+});

@@ -1,8 +1,9 @@
+import { subscribeNativeServerSelection } from '../platform/nativeServerSelection';
 import {
   PERSONAL_FILE, PERSONAL_PROTOCOL, PERSONAL_SECRET, personalCapabilities, personalProofMessage,
   type PersonalPdfCapabilities, type PersonalPdfTerms,
 } from './personalPdfProtocol';
-import { pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
+import { nativePdfCaller, pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
 import {
   checkPdfCapabilities, discoverPersonalPdf, PdfEnvironmentError, providerOrigin, readPdfEnvironment,
   RemotePdfError, renderRemotePdf, type RemotePdfProgress,
@@ -68,10 +69,10 @@ async function importKey(secret: string) {
 }
 
 async function inspectOffer(origin: string, budget: PersonalPdfTerms, signal: AbortSignal,
-    userId: string, current: () => void, bytes?: number) {
+    userId: string, current: () => void, bytes?: number, nativeCaller?: string) {
   await checkAccount(userId, signal);
   current();
-  const { profile: capabilities, digest } = await discoverPersonalPdf(origin, signal);
+  const { profile: capabilities, digest } = await discoverPersonalPdf(origin, signal, nativeCaller);
   current();
   if (capabilities.region !== budget.region || capabilities.costMicros > budget.costMicros ||
       (bytes !== undefined && bytes > capabilities.maxInputBytes) || capabilities.maxOutputBytes > budget.maxOutputBytes ||
@@ -91,16 +92,40 @@ export async function inspectPersonalPdf(settings: PersonalPdfSettings, signal: 
   return inspectOffer(origin, budget, signal, userId, current);
 }
 
+export async function inspectNativePersonalPdf(settings: PersonalPdfSettings, signal: AbortSignal) {
+  const caller = nativePdfCaller();
+  if (!caller) throw new RemotePdfError('authorization');
+  const changed = new AbortController();
+  const active = AbortSignal.any([signal, changed.signal]);
+  const unsubscribe = subscribeNativeServerSelection(() => changed.abort());
+  try {
+    const { userId, current } = privatePdfContext(active, () => {}, caller);
+    return await inspectOffer(providerOrigin(settings.origin), limits(settings), active, userId, current);
+  } finally { unsubscribe(); }
+}
+
 export type PersonalPdfOffer = Awaited<ReturnType<typeof inspectPersonalPdf>>;
 
-export async function preparePersonalPdf(html: string, settings: PersonalPdfSettings, signal: AbortSignal, assertDocument: () => void) {
+type Preparation = [html: string, settings: PersonalPdfSettings, signal: AbortSignal, assertDocument: () => void];
+
+export function preparePersonalPdf(...args: Preparation) {
+  return prepareJob(undefined, ...args);
+}
+
+export async function prepareNativePersonalPdf(...args: Preparation) {
+  const caller = nativePdfCaller();
+  if (!caller) throw new RemotePdfError('authorization');
+  return prepareJob(caller, ...args);
+}
+
+async function prepareJob(nativeCaller: string | undefined, ...[html, settings, signal, assertDocument]: Preparation) {
   const origin = providerOrigin(settings.origin);
   const budget = limits(settings);
-  const caller = globalThis.location?.origin;
+  const caller = nativeCaller ?? globalThis.location?.origin;
   if (!caller || caller === 'null') throw new RemotePdfError('authorization');
   const { userId, current, review, input, bytes } =
-    await privatePdfSnapshot(html, PERSONAL_FILE, budget.maxInputBytes, signal, assertDocument);
-  const { capabilities, environment, digest } = await inspectOffer(origin, budget, signal, userId, current, bytes);
+    await privatePdfSnapshot(html, PERSONAL_FILE, budget.maxInputBytes, signal, assertDocument, nativeCaller);
+  const { capabilities, environment, digest } = await inspectOffer(origin, budget, signal, userId, current, bytes, nativeCaller);
   const { expiresAt, fresh, reviewCopy, consume } = review(origin, environment?.digest);
   return Object.freeze({
     origin, capabilities, input, bytes, expiresAt, reviewCopy, environment,
@@ -113,7 +138,7 @@ export async function preparePersonalPdf(html: string, settings: PersonalPdfSett
         async authorize({ job }, active) {
           await checkAccount(userId, active);
           fresh();
-          if (await checkPdfCapabilities(origin, capabilities, active) !== digest) throw new PdfEnvironmentError();
+          if (await checkPdfCapabilities(origin, capabilities, active, nativeCaller) !== digest) throw new PdfEnvironmentError();
           fresh();
           const issued = Math.floor(Date.now() / 1000);
           const message = (direction: 'job' | 'admit') => new TextEncoder().encode(

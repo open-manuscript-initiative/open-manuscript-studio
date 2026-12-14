@@ -1,9 +1,11 @@
+import { nativeServerRevision } from '../platform/nativeServerSelection';
+import { PERSONAL_INSPECTION_ORIGINS } from './personalPdfProtocol';
 import { studioApiFetch } from '../platform/studioApiTransport';
 import { useAuthStore } from '../store/authStore';
 import { publicationProvenanceBudget, utf8ByteLength } from './publicationProvenanceBudget';
 import { RemotePdfError } from './remotePdfJob';
 import { captureServerComputeIdentity } from './serverComputePolicy';
-import { getStudioApiBaseUrl, isNativeStudioRuntime } from './studioServer';
+import { getStudioApiBaseUrl, isNativeStudioRuntime, normalizeNativeStudioServerOrigin } from './studioServer';
 import { readBoundedJsonBody, validationSha256 } from './validationResponse';
 
 type Approval = {
@@ -37,25 +39,36 @@ export async function pdfAccess(signal: AbortSignal, request: { kind: 'personal'
 
 export type PdfApproval = { approved: boolean; origin: string; input: string; environmentDigest?: string };
 
-export function privatePdfContext(signal: AbortSignal, assertDocument: () => void) {
+export function nativePdfCaller() {
+  const location = globalThis.location;
+  const caller = location && location.protocol + '//' + location.host;
+  return isNativeStudioRuntime() && globalThis.isSecureContext && PERSONAL_INSPECTION_ORIGINS.includes(caller)
+    ? caller : undefined;
+}
+
+export function privatePdfContext(signal: AbortSignal, assertDocument: () => void, nativeCaller?: string) {
+  const revision = nativeServerRevision();
   const api = getStudioApiBaseUrl();
   const identity = captureServerComputeIdentity();
   const userId = useAuthStore.getState().session?.userId;
-  if (!userId || isNativeStudioRuntime() || !globalThis.isSecureContext ||
-      (api && !api.startsWith('https://') && api !== globalThis.location?.origin)) {
+  const valid = nativeCaller
+    ? nativeCaller === nativePdfCaller() && api.startsWith('https://') && normalizeNativeStudioServerOrigin(api) === api
+    : !isNativeStudioRuntime() && (!api || api.startsWith('https://') || api === globalThis.location?.origin);
+  if (!userId || !globalThis.isSecureContext || !valid) {
     throw new RemotePdfError('authorization');
   }
   const current = () => {
     signal.throwIfAborted();
-    if (!identity() || api !== getStudioApiBaseUrl() || isNativeStudioRuntime()) throw new RemotePdfError('consent');
+    const changed = nativeCaller ? nativeCaller !== nativePdfCaller() || revision !== nativeServerRevision() : isNativeStudioRuntime();
+    if (!identity() || api !== getStudioApiBaseUrl() || changed) throw new RemotePdfError('consent');
     assertDocument();
   };
   current();
   return { userId, current };
 }
 
-export async function privatePdfSnapshot(html: string, fileName: string, limit: number, signal: AbortSignal, assertDocument: () => void) {
-  const { userId, current } = privatePdfContext(signal, assertDocument);
+export async function privatePdfSnapshot(html: string, fileName: string, limit: number, signal: AbortSignal, assertDocument: () => void, nativeCaller?: string) {
+  const { userId, current } = privatePdfContext(signal, assertDocument, nativeCaller);
   if (!html || html.length > limit) throw new RemotePdfError('capability');
   const serialize = () => JSON.stringify({ html, fileName });
   const reservation = publicationProvenanceBudget.acquire();

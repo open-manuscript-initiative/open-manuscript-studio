@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
-import { inspectPersonalPdf, preparePersonalPdf } from '../src/services/personalPdf.ts';
+import { inspectNativePersonalPdf, inspectPersonalPdf, prepareNativePersonalPdf, preparePersonalPdf } from '../src/services/personalPdf.ts';
 import {
   PERSONAL_FILE, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_PROTOCOL, personalCapabilities,
 } from '../src/services/personalPdfProtocol.ts';
@@ -24,8 +24,10 @@ const approval = { origin, input, approved: true };
 const pdf = Buffer.from('%PDF-1.7\nSynthetic study\n%%EOF\n');
 const output = createHash('sha256').update(pdf).digest('hex');
 
-function fixture(t: TestContext) {
-  for (const [name, value] of [['location', new URL(studio)], ['isSecureContext', true]] as const) {
+function fixture(t: TestContext, caller?: string) {
+  const policyUrl = caller ? studio + api : api;
+  const storage = caller ? nativeFixture(t, caller) : undefined;
+  if (!caller) for (const [name, value] of [['location', new URL(studio)], ['isSecureContext', true]] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
     t.after(() => {
@@ -39,7 +41,7 @@ function fixture(t: TestContext) {
   t.mock.method(Date, 'now', () => now);
   const responses = {
     policy: () => Response.json(policy),
-    capabilities: () => Response.json(quote),
+    capabilities: () => Response.json(quote, caller ? { headers: { 'X-OMI-Native-Export': caller } } : {}),
     signedTerms: quote,
     onHead: () => {},
     onPut: () => {},
@@ -49,7 +51,7 @@ function fixture(t: TestContext) {
   const requests: { url: string; init: RequestInit }[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     requests.push({ url, init });
-    if (url === api) { calls.push('policy'); return responses.policy(); }
+    if (url === policyUrl) { calls.push('policy'); return responses.policy(); }
     if (url === origin + PERSONAL_PATH + '/capabilities') { calls.push('discover'); return responses.capabilities(); }
     const job = url.match(/\/jobs\/([a-f0-9]{32})/)?.[1];
     calls.push(init.method!);
@@ -57,7 +59,7 @@ function fixture(t: TestContext) {
       const issued = Math.floor(now / 1000);
       // Independent wire representation so a field dropped on both sides still fails.
       const admission = createHmac('sha256', secret).update(JSON.stringify([
-        PERSONAL_PROTOCOL, 'admit', studio, origin, responses.signedTerms, job, input, issued,
+        PERSONAL_PROTOCOL, 'admit', caller ?? studio, origin, responses.signedTerms, job, input, issued,
       ])).digest('hex');
       responses.onHead();
       return new Response(null, { status: 204, headers: { 'X-OMI-Compute-Admission': admission } });
@@ -84,11 +86,16 @@ function fixture(t: TestContext) {
       assert.equal(init.body, init.method === 'PUT' ? body : undefined);
       const headers = new Headers(init.headers);
       assert.ok(!JSON.stringify([url, [...headers], init.body]).includes(secret.toString('hex')));
-      if (url === api) {
+      if (url === policyUrl) {
         assert.equal(init.credentials, 'include');
         assert.equal(init.method, 'GET');
-        assert.deepEqual([...headers.keys()], ['accept']);
+        if (caller) {
+          assert.equal(headers.get('Authorization'), 'Bearer studio-test-only');
+          assert.equal(headers.get('X-OMI-Native-Client'), '1');
+        } else assert.deepEqual([...headers.keys()], ['accept']);
       } else {
+        assert.equal(headers.has('X-OMI-Native-Client'), false);
+        assert.ok(!JSON.stringify([...headers]).includes('studio-test-only'));
         assert.ok(url.startsWith(origin + PERSONAL_PATH + '/'));
         assert.equal(init.credentials, 'omit');
         assert.equal(init.referrerPolicy, 'no-referrer');
@@ -96,9 +103,9 @@ function fixture(t: TestContext) {
       }
     }
   });
-  return { calls, responses, advance: (ms: number) => { now += ms; },
+  return { storage, calls, responses, advance: (ms: number) => { now += ms; },
     prepare: (changes: Partial<typeof settings> = {}, source = html) =>
-      preparePersonalPdf(source, { ...settings, ...changes }, new AbortController().signal, () => {}) };
+      (caller ? prepareNativePersonalPdf : preparePersonalPdf)(source, { ...settings, ...changes }, new AbortController().signal, () => {}) };
 }
 
 type Session = Awaited<ReturnType<typeof preparePersonalPdf>>;
@@ -280,4 +287,113 @@ test('inspection drops a delayed offer after a session change or cancellation', 
   };
   await assert.rejects(inspectPersonalPdf(settings, new AbortController().signal), { reason: 'consent' });
   assert.deepEqual(calls, ['policy', 'discover', 'policy', 'discover']);
+});
+
+function nativeFixture(t: TestContext, caller: string) {
+  const values = new Map([['omi_native_session_token', 'studio-test-only'], ['omi_native_studio_api_origin', studio]]);
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  for (const [name, value] of [['location', new URL(caller)], ['localStorage', storage], ['isSecureContext', true]] as const) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  const session = useAuthStore.getState().session;
+  useAuthStore.setState({ session: account });
+  t.after(() => useAuthStore.setState({ session }));
+  return storage;
+}
+
+for (const caller of ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost']) {
+  test('native inspection limits Studio credentials to the selected API from ' + caller, async t => {
+    nativeFixture(t, caller);
+    const calls: string[] = [];
+    const manifest = JSON.stringify({ protocol: 'omi-pdf-environment/1', renderer: 'vivliostyle-cli',
+      rendererVersion: '11.0.4', fonts: [], iccProfiles: [] });
+    const headers = { 'X-OMI-Compute-Environment': createHash('sha256').update(manifest).digest('hex'),
+      'Content-Type': 'application/json' };
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      calls.push(url);
+      const sent = new Headers(init.headers);
+      assert.equal(init.method, 'GET');
+      assert.equal(init.body, undefined);
+      assert.equal(init.redirect, 'error');
+      if (url === studio + api) {
+        assert.equal(sent.get('Authorization'), 'Bearer studio-test-only');
+        assert.equal(sent.get('X-OMI-Native-Client'), '1');
+        return Response.json(policy);
+      }
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.referrerPolicy, 'no-referrer');
+      assert.deepEqual([...sent.keys()], ['accept']);
+      return url.endsWith('/environment') ? new Response(manifest, { headers }) : Response.json(quote, { headers });
+    });
+    const signal = new AbortController().signal;
+    const offer = await inspectNativePersonalPdf(settings, signal);
+    assert.deepEqual(offer.capabilities, quote);
+    assert.equal(offer.environment?.digest, headers['X-OMI-Compute-Environment']);
+    assert.ok(!('run' in offer));
+    await assert.rejects(preparePersonalPdf(html, settings, signal, () => {}), { reason: 'authorization' });
+    assert.deepEqual(calls, [studio + api, origin + PERSONAL_PATH + '/capabilities', origin + PERSONAL_PATH + '/environment']);
+  });
+}
+
+test('native inspection refuses insecure Studio servers, self-routing and a server change during policy lookup', async t => {
+  const storage = nativeFixture(t, 'tauri://localhost');
+  const { persistNativeServerSelection } = await import('../src/platform/nativeServerSelection.ts');
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    persistNativeServerSelection('https://another.example.test', storage);
+    persistNativeServerSelection(studio, storage);
+    return Response.json(policy);
+  });
+  const signal = new AbortController().signal;
+  storage.setItem('omi_native_studio_api_origin', 'http://localhost:3001');
+  await assert.rejects(inspectNativePersonalPdf(settings, signal), { reason: 'authorization' });
+  storage.setItem('omi_native_studio_api_origin', studio);
+  await assert.rejects(inspectNativePersonalPdf({ ...settings, origin: studio }, signal), { reason: 'origin' });
+  await assert.rejects(inspectNativePersonalPdf(settings, signal));
+  assert.deepEqual(calls, [studio + api]);
+});
+
+for (const caller of ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost']) {
+  test('native personal export binds one reviewed upload to ' + caller, async t => {
+    const { prepare, calls } = fixture(t, caller);
+    const session = await prepare();
+    assert.equal(await session.reviewCopy().text(), body);
+    assert.deepEqual(calls, ['policy', 'discover']);
+    const result = await run(session);
+    assert.equal(result.sha256, output);
+    assert.equal(result.cleanupConfirmed, true);
+    await assert.rejects(run(session), { reason: 'consent' });
+    assert.deepEqual(calls, ['policy', 'discover', 'policy', 'discover', 'HEAD', 'PUT', 'GET', 'DELETE']);
+  });
+}
+
+test('inspection-only, mismatched and revoked native access never start a job', async t => {
+  const { prepare, calls, responses } = fixture(t, 'tauri://localhost');
+  const session = await prepare();
+  responses.capabilities = () => Response.json(quote);
+  await assert.rejects(prepare(), { reason: 'authorization' });
+  responses.capabilities = () => Response.json(quote, { headers: { 'X-OMI-Native-Export': 'https://tauri.localhost' } });
+  await assert.rejects(run(session), { reason: 'authorization' });
+  assert.ok(calls.every(call => call === 'policy' || call === 'discover'));
+});
+
+test('native server changes during admission invalidate approval even after switching back', async t => {
+  const { prepare, responses, storage, calls } = fixture(t, 'tauri://localhost');
+  const { persistNativeServerSelection } = await import('../src/platform/nativeServerSelection.ts');
+  responses.onHead = () => {
+    persistNativeServerSelection('https://other.example.test', storage);
+    persistNativeServerSelection(studio, storage);
+  };
+  await assert.rejects(run(await prepare()), { reason: 'consent' });
+  assert.equal(calls.at(-1), 'HEAD');
 });
