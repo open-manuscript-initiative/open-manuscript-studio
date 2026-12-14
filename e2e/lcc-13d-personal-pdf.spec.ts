@@ -224,6 +224,36 @@ test('LCC-13d: an approved EUR 0.25 job goes directly to the chosen provider and
   expect(api.unhandledRequests).toEqual([]);
 });
 
+test('LCC-13n: the native panel exposes inspection only and refuses an untrusted WebView origin', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const workspace = await openPublicationWorkspace(page);
+  const requests: string[] = [];
+  await page.route(provider + '/**', route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  // Switch only the export panel to native presentation. The development
+  // page is intentionally outside the supported packaged WebView origins.
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+      invoke: async () => { throw Error('Unexpected native call'); },
+    } });
+  });
+  await workspace.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
+  const panel = workspace.getByTestId('native-pdf-inspection');
+  await panel.locator('summary').click();
+  await panel.getByTestId('personal-pdf-origin').fill(provider);
+  await panel.getByTestId('personal-pdf-region').selectOption('HU');
+  await panel.getByRole('button', { name: 'Check provider without a manuscript' }).click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(workspace.getByTestId('personal-pdf')).toHaveCount(0);
+  await expect(workspace.getByTestId('inst-pdf')).toHaveCount(0);
+  await expect(panel.locator('input[type=password],input[type=file]')).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
 test('LCC-13d: changing the budget or editing the manuscript discards consent and the key', async ({ page }) => {
   const { calls, field, approve } = await openPersonal(page, 'edit');
   await field('price').fill('0.25');

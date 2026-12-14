@@ -30,6 +30,33 @@ offer is informational. **Prepare snapshot** checks the account, terms and
 environment again and evaluates the actual input size, document fonts and
 any local reference. Confirm the new offer separately for each export.
 
+## Read-only inspection in the desktop app (LCC-13n)
+
+In the native Publication Editor, open **Print and visual export** and
+expand **Check personal PDF provider**. Enter the HTTPS provider origin,
+country and limits, then choose **Check provider without a manuscript**.
+The app checks your personal account at the selected HTTPS Studio API.
+Only that API receives Studio credentials. The WebView contacts the
+provider directly for public terms and any advertised inventory. It sends
+no document, document digest or provider key. Font revisions here are raw
+fontconfig integers. A question mark means the revision is unknown.
+
+The reference provider disables this additional origin by default. To
+enable it, keep the existing web origin and set
+`OMI_PERSONAL_PDF_INSPECTION_ORIGIN` to the exact Origin sent by the
+packaged WebView, then restart the provider. Choose one of
+`tauri://localhost`, `http://tauri.localhost` or `https://tauri.localhost`.
+The value must differ from the web origin. Unset the variable and restart
+to revoke access. The extra origin can only read capabilities and the
+optional environment declaration. Job requests from it are rejected.
+Treat this inventory as public. A WebView origin does not identify a user.
+
+A secure WebView context and compatible CORS configuration are required.
+An opaque Origin or a blocked connection stops inspection. Changing the
+selected Studio server clears the panel. This check does not change the
+processor selection or enable native uploads. Use the web workflow below
+for a reviewed external export.
+
 ## Review and export
 
 1. In **Print and visual export**, select the PDF and view. Open **One-time PDF export

@@ -1,5 +1,9 @@
+import { subscribeNativeServerSelection } from '../platform/nativeServerSelection';
+import { useAuthStore } from '../store/authStore';
+import { captureServerComputeIdentity } from './serverComputePolicy';
+import { getStudioApiBaseUrl, isNativeStudioRuntime, normalizeNativeStudioServerOrigin } from './studioServer';
 import {
-  PERSONAL_FILE, PERSONAL_PROTOCOL, PERSONAL_SECRET, personalCapabilities, personalProofMessage,
+  PERSONAL_FILE, PERSONAL_INSPECTION_ORIGINS, PERSONAL_PROTOCOL, PERSONAL_SECRET, personalCapabilities, personalProofMessage,
   type PersonalPdfCapabilities, type PersonalPdfTerms,
 } from './personalPdfProtocol';
 import { pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
@@ -89,6 +93,33 @@ export async function inspectPersonalPdf(settings: PersonalPdfSettings, signal: 
   const budget = limits(settings);
   const { userId, current } = privatePdfContext(signal, () => {});
   return inspectOffer(origin, budget, signal, userId, current);
+}
+
+// Deliberately separate from privatePdfContext: native jobs remain disabled.
+export async function inspectNativePersonalPdf(settings: PersonalPdfSettings, signal: AbortSignal) {
+  const api = getStudioApiBaseUrl();
+  const userId = useAuthStore.getState().session?.userId;
+  const caller = globalThis.location;
+  const callerOrigin = caller && caller.protocol + '//' + caller.host;
+  if (!isNativeStudioRuntime() || !globalThis.isSecureContext || !userId ||
+      !PERSONAL_INSPECTION_ORIGINS.includes(callerOrigin) ||
+      !api.startsWith('https://') || normalizeNativeStudioServerOrigin(api) !== api) {
+    throw new RemotePdfError('authorization');
+  }
+  const origin = providerOrigin(settings.origin);
+  const budget = limits(settings);
+  const identity = captureServerComputeIdentity();
+  const changed = new AbortController();
+  const active = AbortSignal.any([signal, changed.signal]);
+  const unsubscribe = subscribeNativeServerSelection(() => changed.abort());
+  const current = () => {
+    active.throwIfAborted();
+    if (!identity() || api !== getStudioApiBaseUrl() || !isNativeStudioRuntime()) throw new RemotePdfError('consent');
+  };
+  try {
+    current();
+    return await inspectOffer(origin, budget, active, userId, current);
+  } finally { unsubscribe(); }
 }
 
 export type PersonalPdfOffer = Awaited<ReturnType<typeof inspectPersonalPdf>>;

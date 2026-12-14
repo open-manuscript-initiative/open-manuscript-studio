@@ -115,7 +115,7 @@ async function readSource(req, length, input, fileName) {
 }
 
 export function createPdfProviderHandler({
-  origin, host, path, fileName, capabilities, authorize, admit, render, notBefore = 0, workerSocket, environmentBytes,
+  origin, host, inspectionOrigin, path, fileName, capabilities, authorize, admit, render, notBefore = 0, workerSocket, environmentBytes,
 }) {
   checkOrigins(origin, host);
   const environment = snapshotEnvironment(environmentBytes, capabilities);
@@ -184,14 +184,18 @@ export function createPdfProviderHandler({
     res.setHeader('Vary', 'Origin');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const headers = req.headers;
-    if (headers.host !== host || headers.origin !== origin || req.headersDistinct.host?.length !== 1) {
-      return reject(res, 403, 'ORIGIN_DENIED');
-    }
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Expose-Headers', exposedHeaders);
-    if (closed) return reject(res, 503, 'UNAVAILABLE');
     const manifest = environment !== undefined && req.url === path + '/environment';
     const discovery = manifest || req.url === path + '/capabilities';
+    // The additional caller can only read the two fixed public resources.
+    const inspection = inspectionOrigin !== undefined && headers.origin === inspectionOrigin &&
+      discovery && (req.method === 'GET' || req.method === 'OPTIONS');
+    if (headers.host !== host || (!inspection && headers.origin !== origin) ||
+        req.headersDistinct.host?.length !== 1 || req.headersDistinct.origin?.length !== 1) {
+      return reject(res, 403, 'ORIGIN_DENIED');
+    }
+    res.setHeader('Access-Control-Allow-Origin', inspection ? inspectionOrigin : origin);
+    res.setHeader('Access-Control-Expose-Headers', exposedHeaders);
+    if (closed) return reject(res, 503, 'UNAVAILABLE');
     const match = req.url.startsWith(jobsPath) ? /^([0-9a-f]{32})(\/artifact)?$/.exec(req.url.slice(jobsPath.length)) : null;
     if (!discovery && !match) return reject(res, 404, 'UNKNOWN_ROUTE');
     const readOnly = discovery || !!match[2];

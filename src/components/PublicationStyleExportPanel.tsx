@@ -1,3 +1,4 @@
+import { NativePdfInspection } from './NativePdfInspection';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { PrivatePdfExports } from './InstitutionalPdfExport';
@@ -393,7 +394,7 @@ export function PublicationStyleExportPanel() {
         </article>
       </div>
 
-      {!isNativeStudio() && <PrivatePdfExports
+      {isNativeStudio() ? <NativePdfInspection locale={locale} disabled={busy !== null} /> : <PrivatePdfExports
         key={JSON.stringify([manuscriptId, pdfMode, pdfContentMode])}
         locale={locale} mode={pdfMode} content={pdfContentMode} disabled={busy !== null}
         selection={(pdfContentMode === 'publication' ? copy.pdfPublication : copy.pdfEditorial) +

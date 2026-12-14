@@ -3,11 +3,13 @@
 import { createHmac, createSecretKey, timingSafeEqual } from 'node:crypto';
 import { createPdfProviderHandler, startPdfProvider } from './private-pdf-provider.mjs';
 import {
-  PERSONAL_FILE, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_SECRET,
+  PERSONAL_FILE, PERSONAL_INSPECTION_ORIGINS, PERSONAL_LIMITS, PERSONAL_PATH, PERSONAL_SECRET,
   personalCapabilities, personalProofMessage,
 } from '../src/services/personalPdfProtocol.ts';
 
-function providerConfig({ origin, host, secret, terms }) {
+function providerConfig({ origin, host, secret, terms, inspectionOrigin }) {
+  if (inspectionOrigin !== undefined && (!PERSONAL_INSPECTION_ORIGINS.includes(inspectionOrigin) ||
+      inspectionOrigin === origin)) throw new Error('Invalid read-only native origin.');
   if (typeof secret !== 'string' || !PERSONAL_SECRET.test(secret)) throw new Error('Invalid personal PDF secret.');
   const key = createSecretKey(Buffer.from(secret.slice('omipdf3_'.length), 'hex'));
   const capabilities = personalCapabilities(terms);
@@ -24,7 +26,7 @@ function providerConfig({ origin, host, secret, terms }) {
   function admit(job, input, issued) {
     return proof('admit', job, input, issued).toString('hex');
   }
-  return { origin, host, path: PERSONAL_PATH, fileName: PERSONAL_FILE, capabilities, authorize, admit };
+  return { origin, host, inspectionOrigin, path: PERSONAL_PATH, fileName: PERSONAL_FILE, capabilities, authorize, admit };
 }
 
 export function createPersonalPdfHandler({ render, notBefore, workerSocket, environmentBytes, ...options }) {
@@ -51,7 +53,7 @@ async function main() {
     retentionSeconds: integer(process.env.OMI_PERSONAL_PDF_RETENTION_SECONDS, PERSONAL_LIMITS.retentionSeconds),
     maxRenderSeconds: integer(process.env.OMI_PERSONAL_PDF_MAX_RENDER_SECONDS, PERSONAL_LIMITS.maxRenderSeconds),
   };
-  await startPdfProvider(providerConfig({ origin, host, secret, terms }), {
+  await startPdfProvider(providerConfig({ origin, host, secret, terms, inspectionOrigin: process.env.OMI_PERSONAL_PDF_INSPECTION_ORIGIN }), {
     owner: 'personal-pdf', bind, certPath, keyPath,
     environmentFile: process.env.OMI_PERSONAL_PDF_ENVIRONMENT_FILE,
   });
