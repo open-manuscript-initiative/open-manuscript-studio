@@ -1,7 +1,7 @@
 # Personal VPS or provider PDF export (LCC-13d)
 
 On a personal Studio installation, a signed-in user can send one reviewed,
-non-confidential manuscript snapshot directly from the web Publication
+non-confidential manuscript snapshot directly from the web or packaged Publication
 Editor to a trusted HTTPS provider. Use a secure browser context. This
 experimental profile supports a regular print or interactive PDF. It
 leaves local rendering, shared processing,
@@ -54,8 +54,32 @@ Treat this inventory as public. A WebView origin does not identify a user.
 A secure WebView context and compatible CORS configuration are required.
 An opaque Origin or a blocked connection stops inspection. Changing the
 selected Studio server clears the panel. This check does not change the
-processor selection or enable native uploads. Use the web workflow below
-for a reviewed external export.
+processor selection or enable native uploads. The separate one-time export panel requires explicit provider support.
+
+## One-time native personal export (LCC-13o)
+
+Run a dedicated personal provider instance with a separate key and HTTPS
+host using the deployment instructions below. Replace the web origin setting
+with e.g. `OMI_PERSONAL_PDF_NATIVE_EXPORT_ORIGIN=tauri://localhost`.
+Choose the exact packaged origin displayed in the export panel from the
+three values listed above. Leave both `OMI_PERSONAL_PDF_ORIGIN` and
+`OMI_PERSONAL_PDF_INSPECTION_ORIGIN` unset for this instance. Never
+rewrite the WebView Origin. A missing or opaque Origin is unsupported.
+The provider exposes `X-OMI-Native-Export` on discovery. The app checks
+that header twice and requires a signed admission bound to this caller
+before sending the approved bytes. Keep the key private even on localhost.
+
+Open **One-time PDF export on your VPS or external provider** in a secure
+packaged WebView and follow the review steps below. Switching Studio servers
+invalidates a pending approval. Studio receives only account checks for the
+export. The provider receives the approved snapshot directly from the app.
+Institutional export remains web-only.
+
+Choose **Save PDF and verification JSON** after verification. Desktop saves
+the JSON beside the PDF. Mobile document providers prompt separately.
+Save the optional environment receipt separately. If a picker is cancelled,
+retry saving while this result is open without paying for another render.
+Changing the document, account or server discards the result.
 
 ## Review and export
 
@@ -209,7 +233,10 @@ access. Test with synthetic material before entrusting any manuscript.
 - The [institutional receipt and artifact lifecycle](institutional-pdf-export.md#protocol-and-limits)
   applies with protocol `omi-personal-pdf/1` and the agreed limits. The
   browser uses the quoted render time for the whole attempt. It can check
-  the original job once after an uncertain submission. It polls the job,
+  the original job once after an uncertain submission. After a valid
+  receipt it can [retry a temporary status failure](external-pdf-probe.md#wire-contract)
+  twice within the quoted time. It keeps the same job ID and sends the
+  manuscript once. On completion it
   fetches `/artifact`, verifies the headers and SHA-256 against the receipt
   and allows five seconds for an independent DELETE.
   A deletion acknowledgement confirms logical removal. A worker may

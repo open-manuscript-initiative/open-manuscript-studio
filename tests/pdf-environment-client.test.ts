@@ -141,8 +141,10 @@ for (const kind of ['personal', 'institutional'] as const) {
       if (advertised) {
         assert.ok(session.environment && Object.isFrozen(session.environment) && Object.isFrozen(session.environment.manifest));
         await assert.rejects(submit(session), { reason: 'consent' });
-      }
-      assert.deepEqual(session.environment, advertised ? { digest, manifest } : null);
+        const { declaration, ...review } = session.environment;
+        assert.deepEqual(review, { digest, manifest });
+        assert.deepEqual(Buffer.from(await declaration.arrayBuffer()), Buffer.from(report));
+      } else assert.equal(session.environment, null);
       await assert.rejects(submit(session, replacement), { reason: 'consent' });
       const result = await submit(session, advertised ?? undefined);
       assert.equal(result.sha256, output);
@@ -203,11 +205,17 @@ test('reject malformed or ambiguous environment advertisements before requesting
 test('a report larger than a capability response retains the digest of the original UTF-8 bytes including LF', async t => {
   const { responses, prepare } = fixture(t, 'institutional');
   const large = { ...manifest, fonts: Array.from({ length: 100 }, (_, i) => ({ family: 'Ékezetes betű ' + i, versions: [65536] })) };
-  const raw = JSON.stringify(large) + '\n';
+  const { fonts, ...metadata } = large;
+  const raw = JSON.stringify({ fonts, ...metadata }) + '\n';
   assert.ok(Buffer.byteLength(raw) > 4096);
   responses.advertised = sha(raw);
   responses.environment = () => new Response(raw, { headers: { 'Content-Type': 'application/json; charset=utf-8', [header]: sha(raw) } });
-  assert.deepEqual((await prepare()).environment, { digest: sha(raw), manifest: large });
+  const { environment } = await prepare();
+  assert.ok(environment);
+  const { declaration, ...review } = environment;
+  assert.deepEqual(review, { digest: sha(raw), manifest: large });
+  assert.equal(declaration.size, Buffer.byteLength(raw));
+  assert.deepEqual(Buffer.from(await declaration.arrayBuffer()), Buffer.from(raw));
 });
 
 test('require a complete JSON report, matching exposed header, exact SHA-256 and valid manifest', async t => {

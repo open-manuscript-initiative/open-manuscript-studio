@@ -8,6 +8,28 @@ It is disabled by default. Local rendering, shared server policy, the
 keep their existing selection and approval rules. This experimental profile
 has no assigned OMI-SPEC number.
 
+## Check the institutional provider before export
+
+Open **Print and visual export** in the web Publication Editor. Expand
+**One-time institutional PDF export** and select **Check provider without
+a manuscript**. Studio checks membership and obtains the institution's
+configured HTTPS origin and EU country. The browser requests the public
+capabilities directly from that origin and checks any advertised rendering
+environment. The provider sees the browser Origin and network metadata.
+These requests carry no manuscript, document digest or Studio credentials
+to the provider. No permit is requested and no job starts.
+
+Review the destination, free service terms, size limits and renderer version.
+Expand **Font revisions and digests** to see all declared fonts and ICC
+profiles when available. The list describes the provider's inventory only.
+A missing inventory is shown explicitly. A malformed or inconsistent
+declaration prevents the offer from appearing.
+
+The check does not prepare HTML or read a selected local reference.
+**Prepare snapshot** checks membership and the current destination again,
+then compares the fresh inventory with the document and local reference.
+A previous inspection cannot authorize an upload or override a mismatch.
+
 ## Export and review
 
 1. In the Publication Editor, open **Print and visual export**. Select the

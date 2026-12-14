@@ -221,3 +221,25 @@ test('native inspection is opt-in and limited to anonymous discovery on one exac
   }
   checkAdmission(await send('HEAD', auth, { headers: { 'x-omi-compute-environment': digest(environmentBytes) } }), auth);
 });
+
+test('native exports require an exclusive allowlisted caller and matching signed admission', async t => {
+  for (const nativeExportOrigin of ['null', '*', origin, 'tauri://localhost/', 'https://tauri.localhost:4000']) {
+    assert.throws(() => createPersonalPdfHandler({ ...config, origin: undefined, nativeExportOrigin }));
+  }
+  for (const caller of ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost']) {
+    const options = { origin: undefined, nativeExportOrigin: caller };
+    assert.throws(() => createPersonalPdfHandler({ ...config, nativeExportOrigin: caller }));
+    assert.throws(() => createPersonalPdfHandler({ ...config, ...options, inspectionOrigin: caller }));
+    const send = await fixture(t, options);
+    const headers = { origin: caller };
+    const offer = await send('GET', null, { headers });
+    assert.equal(offer.headers['x-omi-native-export'], caller);
+    assert.match(offer.headers['access-control-expose-headers'], /X-OMI-Native-Export/i);
+    assert.equal((await send('GET')).status, 403);
+    assert.notEqual((await send('HEAD', grant(), { headers })).status, 204);
+    const auth = grant({ caller });
+    checkAdmission(await send('HEAD', auth, { headers }), auth);
+    assert.equal((await send('PUT', auth, { headers })).status, 202);
+    assert.equal((await send('DELETE', auth, { headers })).status, 204);
+  }
+});

@@ -2,6 +2,8 @@ import type { PdfEnvironmentReview } from '../services/pdfEnvironmentReview';
 
 const labels = {
   hu: {
+    declaration: 'Szolgáltatói környezetleírás letöltése (JSON)',
+    declarationHint: 'Az eredeti fájl az offline ellenőrzéshez használható. A szolgáltató által megadott összes betűcsaládot és ICC-profilt tartalmazza, a kiadványban nem használtakat is.',
     receiptUnavailable: 'Az ellenőrző fájl nagyobb 64 KiB-nál, ezért nem készült külön környezeti jegyzőkönyv. A PDF és az ellenőrző JSON letölthető.',
     receipt: 'Környezeti jegyzőkönyv letöltése (JSON)',
     receiptHint: 'A tördelési környezet adatait külön is elmentheted. Az utólagos ellenőrzéshez őrizd meg a PDF-et és mindkét JSON-fájlt.',
@@ -19,6 +21,8 @@ const labels = {
     error: 'A szolgáltató környezetleírása megváltozott vagy nem ellenőrizhető. Készítsd elő újra az exportot.',
   },
   en: {
+    declaration: 'Download provider declaration (JSON)',
+    declarationHint: 'Keep the original file for offline verification. It lists all font families and ICC profiles declared by the provider, including unused ones.',
     receiptUnavailable: 'The verification JSON exceeds 64 KiB, so the environment receipt is unavailable. You can still download the PDF and verification JSON.',
     receipt: 'Download environment JSON',
     receiptHint: 'You can also save a record of the reviewed rendering environment. Keep the PDF and both JSON files for later verification.',
@@ -36,6 +40,8 @@ const labels = {
     error: 'The provider’s environment changed or could not be verified. Prepare a new export.',
   },
   de: {
+    declaration: 'Anbietererklärung herunterladen (JSON)',
+    declarationHint: 'Bewahre die Originaldatei zur Offline-Prüfung auf. Sie enthält alle vom Anbieter angegebenen Schriftfamilien und ICC-Profile, auch ungenutzte.',
     receiptUnavailable: 'Die Prüf-JSON ist größer als 64 KiB. Das Umgebungsprotokoll ist daher nicht verfügbar. Du kannst die PDF- und die Prüf-JSON-Datei weiterhin herunterladen.',
     receipt: 'Umgebungsprotokoll herunterladen (JSON)',
     receiptHint: 'Du kannst die geprüfte Satzumgebung auch separat speichern. Bewahre die PDF- und die beiden JSON-Dateien für die spätere Prüfung auf.',

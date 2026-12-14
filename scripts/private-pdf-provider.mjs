@@ -1,5 +1,6 @@
 /** Shared HTTP lifecycle for the two private PDF providers. Each launcher
  * chooses one protocol, one route and its own authorization scheme. */
+import { PERSONAL_INSPECTION_ORIGINS, PERSONAL_PATH } from '../src/services/personalPdfProtocol.ts';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { constants } from 'node:fs';
@@ -82,12 +83,14 @@ function preflight(req, res, methods, discovery, environment) {
   res.writeHead(204).end();
 }
 
-function checkOrigins(origin, host) {
+function checkOrigins(origin, host, nativeExport) {
   const caller = new URL(origin);
   const localDev = caller.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(caller.hostname);
   const provider = new URL('https://' + host);
   const labels = provider.hostname.split('.');
-  if (caller.origin !== origin || origin.includes('*') || (caller.protocol !== 'https:' && !localDev) ||
+  const validCaller = nativeExport ? PERSONAL_INSPECTION_ORIGINS.includes(origin) :
+    caller.origin === origin && !origin.includes('*') && (caller.protocol === 'https:' || localDev);
+  if (!validCaller ||
       provider.host !== host || provider.port === '0' || provider.hostname.length > 253 ||
       provider.hostname === 'studio.openmanuscript.org' || provider.hostname === caller.hostname.replace(/\.$/, '') ||
       labels.length < 2 || !/^[a-z]{2,63}$/.test(labels.at(-1)) ||
@@ -115,12 +118,13 @@ async function readSource(req, length, input, fileName) {
 }
 
 export function createPdfProviderHandler({
-  origin, host, inspectionOrigin, path, fileName, capabilities, authorize, admit, render, notBefore = 0, workerSocket, environmentBytes,
+  origin, host, inspectionOrigin, nativeExport = false, path, fileName, capabilities, authorize, admit, render, notBefore = 0, workerSocket, environmentBytes,
 }) {
-  checkOrigins(origin, host);
+  if (nativeExport && path !== PERSONAL_PATH) throw new Error('Personal export required.');
+  checkOrigins(origin, host, nativeExport);
   const environment = snapshotEnvironment(environmentBytes, capabilities);
   const jobsPath = path + '/jobs/';
-  const exposedHeaders = [...exposed, ...(admit ? ['X-OMI-Compute-Admission'] : []),
+  const exposedHeaders = [...exposed, ...(nativeExport ? ['X-OMI-Native-Export'] : []), ...(admit ? ['X-OMI-Compute-Admission'] : []),
     ...(environment ? [PDF_ENVIRONMENT_HEADER] : [])].join(', ');
   const renderBudgetMs = (capabilities.maxRenderSeconds ?? 180) * 1000;
   const jobs = new Map();
@@ -214,6 +218,7 @@ export function createPdfProviderHandler({
     if (req.method === 'OPTIONS') return preflight(req, res, methods, discovery, environment);
     if (!methods.includes(req.method)) return reject(res, 405, 'METHOD_DENIED');
     if (discovery) {
+      if (nativeExport) res.setHeader('X-OMI-Native-Export', origin);
       if (environment) res.setHeader(PDF_ENVIRONMENT_HEADER, environment.sha256);
       if (manifest) return jsonBytes(res, 200, environment.bytes);
       return json(res, 200, capabilities);

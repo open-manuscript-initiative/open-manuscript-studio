@@ -394,12 +394,13 @@ export function PublicationStyleExportPanel() {
         </article>
       </div>
 
-      {isNativeStudio() ? <NativePdfInspection locale={locale} disabled={busy !== null} /> : <PrivatePdfExports
+      {isNativeStudio() ? <NativePdfInspection locale={locale} disabled={busy !== null} /> : null}
+      <PrivatePdfExports native={isNativeStudio()}
         key={JSON.stringify([manuscriptId, pdfMode, pdfContentMode])}
         locale={locale} mode={pdfMode} content={pdfContentMode} disabled={busy !== null}
         selection={(pdfContentMode === 'publication' ? copy.pdfPublication : copy.pdfEditorial) +
           ' · ' + (pdfMode === 'interactive' ? copy.pdfInteractive : copy.pdfPrint)}
-      />}
+      />
 
       <section className="publication-handoff-panel" aria-label={handoffCopy[0]}>
         <h4>{handoffCopy[0]}</h4>

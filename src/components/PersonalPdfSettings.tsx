@@ -1,5 +1,4 @@
-import { environmentCopy } from './PdfEnvironmentReport';
-import type { PersonalPdfOffer, PersonalPdfSettings } from '../services/personalPdf';
+import type { PersonalPdfSettings } from '../services/personalPdf';
 import { PERSONAL_REGIONS, type PersonalPdfCapabilities } from '../services/personalPdfProtocol';
 
 const labels = {
@@ -98,26 +97,4 @@ export function PersonalPdfQuote({ copy, terms, locale }: { copy: Copy; terms: P
     <strong>{personalFee(terms, locale)}</strong> · {copy.duration} ≤ {terms.maxRenderSeconds} s · {copy.availability} ≤ {terms.retentionSeconds} s
     <br />JSON ≤ {terms.maxInputBytes.toLocaleString(locale)} B · PDF ≤ {terms.maxOutputBytes.toLocaleString(locale)} B
   </>;
-}
-
-export function PersonalPdfInspection({ offer, locale }: { offer: PersonalPdfOffer; locale: string }) {
-  const copy = personalPdfCopy(locale);
-  const labels = environmentCopy(locale);
-  const { origin, capabilities, environment } = offer;
-  return <section className="pdf-environment-report" data-testid="personal-pdf-offer">
-    <strong role="status">{origin} · {capabilities.region}</strong>
-    <p>{copy.terms}<br /><PersonalPdfQuote copy={copy} terms={capabilities} locale={locale} /></p>
-    <p>{capabilities.renderer} {capabilities.rendererVersion}</p>
-    {environment ? <details>
-      <summary>{labels.details} ({environment.manifest.fonts.length} · ICC {environment.manifest.iccProfiles.length})</summary>
-      {environment.manifest.fonts.map(({ family, versions }) => <p key={family}><bdi>{family}</bdi> · {versions.map(value =>
-        value ? (value / 65536).toLocaleString(locale, { maximumFractionDigits: 5 }) : '–').join(' / ')}</p>)}
-      {environment.manifest.iccProfiles.map(profile => <p key={profile.condition}>
-        ICC · {profile.condition.toUpperCase()} · v{profile.version} · SHA-256<br /><code>{profile.sha256}</code>
-      </p>)}
-      <p>{environment.manifest.protocol} · SHA-256<br /><code>{environment.digest}</code></p>
-      <p>{labels.caution}</p>
-    </details> : <p>{labels.unknown}</p>}
-    <p>{copy.inspectionHint}</p>
-  </section>;
 }

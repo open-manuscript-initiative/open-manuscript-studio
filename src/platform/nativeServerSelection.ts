@@ -4,7 +4,11 @@ export const NATIVE_SESSION_STORAGE_KEY = 'omi_native_session_token';
 const NATIVE_SERVER_STORAGE_KEY = 'omi_native_studio_api_origin';
 const selectionListeners = new Set<() => void>();
 
+let selectionRevision = 0;
+export function nativeServerRevision() { return selectionRevision; }
+
 function notifySelectionChanged(): void {
+  selectionRevision++;
   for (const listener of selectionListeners) {
     // Observers must not change the result of a completed credential/origin write.
     try { listener(); } catch { /* The owning operation checks its identity again. */ }

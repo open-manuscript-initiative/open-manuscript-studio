@@ -2,7 +2,7 @@ import {
   INSTITUTIONAL_FILE, INSTITUTIONAL_INPUT_BYTES, INSTITUTIONAL_PROTOCOL,
   institutionalCapabilities, validInstitutionalRegion,
 } from './institutionalPdfProtocol';
-import { pdfAccess, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
+import { pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
 import {
   checkPdfCapabilities, providerOrigin, readPdfEnvironment, RemotePdfError, renderRemotePdf, type RemotePdfProgress,
 } from './remotePdfJob';
@@ -10,11 +10,7 @@ import { validationSha256 } from './validationResponse';
 
 export type InstitutionalPdfSession = Awaited<ReturnType<typeof prepareInstitutionalPdf>>;
 
-/** One immutable snapshot, one explicit opt-in, one attempt. Discovery does
- * not send the digest. The client never accepts a user-supplied destination. */
-export async function prepareInstitutionalPdf(html: string, signal: AbortSignal, assertDocument: () => void) {
-  const { userId, current, review, input, bytes } =
-    await privatePdfSnapshot(html, INSTITUTIONAL_FILE, INSTITUTIONAL_INPUT_BYTES, signal, assertDocument);
+async function inspectDestination(signal: AbortSignal, userId: string, current: () => void) {
   const policy = await pdfAccess(signal, { kind: 'institutional' });
   current();
   const { origin, region } = policy;
@@ -27,7 +23,25 @@ export async function prepareInstitutionalPdf(html: string, signal: AbortSignal,
   current();
   const environment = await readPdfEnvironment(origin, capabilities, digest, signal);
   current();
+  return Object.freeze({ origin, capabilities, environment });
+}
 
+// Destination and region come exclusively from the current institutional policy.
+// No input, permit, approval or export handle can be produced by this check.
+export async function inspectInstitutionalPdf(signal: AbortSignal) {
+  const { userId, current } = privatePdfContext(signal, () => {});
+  return inspectDestination(signal, userId, current);
+}
+
+export type InstitutionalPdfOffer = Awaited<ReturnType<typeof inspectInstitutionalPdf>>;
+
+/** One immutable snapshot, one explicit opt-in, one attempt. Discovery does
+ * not send the digest. The client never accepts a user-supplied destination. */
+export async function prepareInstitutionalPdf(html: string, signal: AbortSignal, assertDocument: () => void) {
+  const { userId, current, review, input, bytes } =
+    await privatePdfSnapshot(html, INSTITUTIONAL_FILE, INSTITUTIONAL_INPUT_BYTES, signal, assertDocument);
+  const { origin, capabilities, environment } = await inspectDestination(signal, userId, current);
+  const { region } = capabilities;
   const { expiresAt, fresh, reviewCopy, consume } = review(origin, environment?.digest);
   return Object.freeze({
     origin, capabilities, input, bytes, expiresAt, reviewCopy, environment,

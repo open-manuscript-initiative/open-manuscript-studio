@@ -21,7 +21,9 @@ export interface ExportWithSidecarDeliveryResult extends ExportDeliveryResult {
 export async function saveExportBlob(
   blob: Blob,
   fileName: string,
+  assertCurrent?: () => void,
 ): Promise<ExportDeliveryResult> {
+  assertCurrent?.();
   if (!isNativeStudio()) {
     downloadBlobInBrowser(blob, fileName);
     return { saved: true };
@@ -30,6 +32,7 @@ export async function saveExportBlob(
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeFile, readFile } = await import('@tauri-apps/plugin-fs');
   const platform = getStudioPlatform();
+  assertCurrent?.();
   const selected = await save({
     defaultPath: fileName,
     filters: [dialogFilter(fileName, platform)],
@@ -38,6 +41,7 @@ export async function saveExportBlob(
   if (!selected) return { saved: false };
 
   const bytes = new Uint8Array(await blob.arrayBuffer());
+  assertCurrent?.();
   await writeFile(selected, bytes);
   if (platform === 'android') await verifySavedBytes(selected, bytes, readFile);
 
