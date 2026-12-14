@@ -137,10 +137,6 @@ offline against the PDF, build JSON and an archived provider declaration.
 checks the saved request and its embedded HTML against the receipt and
 build without contacting the provider.
 
-LCC-13 remains open for general third-party delegation, native support and
-broader tool discovery. The Studio API must never relay provider job content
-or credentials.
-
 [LCC-13h](personal-pdf-export.md#check-a-provider-before-preparing-a-snapshot)
 adds a read-only check for personal provider terms and rendering inventory.
 This check is independent of snapshot preparation and grants no upload permission.
@@ -148,3 +144,55 @@ This check is independent of snapshot preparation and grants no upload permissio
 [LCC-13i](institutional-pdf-export.md#check-the-institutional-provider-before-export)
 extends read-only inspection to the institution's configured destination.
 It requires membership and keeps job authorization separate.
+
+[LCC-13j](pdf-environment.md#save-and-verify-an-environment-receipt) lets
+the user archive the exact reviewed provider declaration with the result.
+[LCC-13k and LCC-13l](external-pdf-probe.md#interpreting-provider-responses-lcc-13l)
+bound status recovery and reject ambiguous responses. A temporary status
+failure never authorizes a second upload. [LCC-13m](pdf-environment.md#compare-two-declarations-locally-lcc-13m)
+compares two saved inventories offline.
+
+[LCC-13n and LCC-13o](personal-pdf-export.md#one-time-native-personal-export-lcc-13o)
+separate native read-only discovery from one-time personal export. The
+provider must explicitly enable the packaged caller for export. The
+[LCC-13p simulation](institutional-pdf-export.md#native-offline-simulation-lcc-13p)
+uses a bundled two-page sample without contacting an institution.
+
+## LCC-13 verification at PR #1498
+
+The regular PDF implementation covers the following paths. The selected
+processor stays unchanged after a one-time export. Studio may authorize a
+job but must never relay the provider key, manuscript payload or PDF result.
+
+| Path | Evidence | Limit |
+| --- | --- | --- |
+| Paired workstation | Request binding, digest checks and compatibility negotiation | Legacy peers lack per-job verification |
+| Public HTTPS probe | Fixed two-page render, retrieval, cancellation and deletion | No user document |
+| Personal HTTPS export | Account and budget checks, signed admission, one upload, verified artifact and cleanup | Browser tests intercept traffic. Native tests simulate three packaged origins |
+| Institutional web export | Membership, approved input, signed permit and isolated provider render | Reference services and test records only |
+| Institutional native simulation | Missing membership, denied permission, corrupt output, successful verification and retry after cancelling save | Fixed sample and simulated file dialog only |
+
+The [CI run](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/49204911675)
+tested PR head `96a72d0`. Merge `a6d437c` has the same Git tree.
+The [renderer job](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/49204911675/job/151370808934)
+ran all three HTTPS integration cases with Vivliostyle 11.0.4, including
+the private providers using a dedicated Unix socket. The
+[browser job](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/49204911675/job/151370808704)
+ran the local and external PDF scenarios without retries. These runs
+establish reference behavior for this revision only.
+
+### Remaining acceptance work
+
+- On each supported packaged platform record the app version, WebView
+  origin, OS and save outcome. Check cancellation, a server switch before
+  approval and a successful personal export with a non-confidential sample.
+  Compare the saved PDF digest with its build record. Check both file
+  pickers on mobile and the sibling JSON on desktop.
+- Keep native institutional use simulation-only. When a staging institution
+  exists, test the web path with an approved sample, a revoked membership
+  and a changed digest. Capture provider cleanup and compare Studio API
+  and worker metrics with client traffic. Do not retain tokens or payloads.
+  Live native institutional export would require separate implementation.
+- Independent provider interoperability, broader tool discovery and
+  independent print validation remain separate work. The reference tests
+  do not certify PDF/X, production hosting or stable 1.0 readiness.
