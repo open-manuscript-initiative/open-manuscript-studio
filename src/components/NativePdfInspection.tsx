@@ -11,19 +11,19 @@ import { environmentCopy } from './PdfEnvironmentReport';
 const labels = {
   hu: {
     title: 'Személyes PDF-szolgáltató ellenőrzése',
-    hint: 'Az alkalmazás ellenőrzi a jogosultságodat, majd közvetlenül lekéri a szolgáltató feltételeit. A kézirat a készüléken marad. Külső exportot a webes Studióban indíthatsz.',
+    hint: 'Az alkalmazás ellenőrzi a jogosultságodat, majd közvetlenül lekéri a szolgáltató feltételeit. A kézirat a készüléken marad.',
     failed: 'Ellenőrizd a személyes hozzáférést, a HTTPS-címet és a szolgáltató natív hozzáférési beállítását.',
     cancel: 'Megszakítás',
   },
   en: {
     title: 'Check personal PDF provider',
-    hint: 'The app checks your access and requests terms directly from the provider. Your manuscript stays on this device. Use web Studio for external export.',
+    hint: 'The app checks your access and requests terms directly from the provider. Your manuscript stays on this device.',
     failed: 'Check personal access, the HTTPS address and the provider’s native access setting.',
     cancel: 'Cancel',
   },
   de: {
     title: 'Persönlichen PDF-Anbieter prüfen',
-    hint: 'Die App prüft deinen Zugang und ruft die Bedingungen direkt beim Anbieter ab. Dein Manuskript bleibt auf dem Gerät. Externe Exporte startest du in der Webversion.',
+    hint: 'Die App prüft deinen Zugang und ruft die Bedingungen direkt beim Anbieter ab. Dein Manuskript bleibt auf dem Gerät.',
     failed: 'Prüfe deinen Zugang, die HTTPS-Adresse und die Freigabe der App beim Anbieter.',
     cancel: 'Abbrechen',
   },

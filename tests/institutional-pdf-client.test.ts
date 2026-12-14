@@ -1,3 +1,4 @@
+import { simulateInstitutionalPdf } from '../src/services/institutionalPdfSimulation.ts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
@@ -181,4 +182,35 @@ test('inspection discards stale discovery on cancellation and account changes', 
   };
   await assert.rejects(inspectInstitutionalPdf(new AbortController().signal), { reason: 'consent' });
   assert.deepEqual(calls, ['GET Studio', 'GET Studio', 'GET provider']);
+});
+
+test('offline simulation accepts only the built-in sample once without login or network', async t => {
+  const network = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected request'); });
+  const trial = simulateInstitutionalPdf('success', new AbortController().signal);
+  await assert.rejects(trial.approve(input), { reason: 'authorization' });
+  const { blob, sha256 } = await trial.approve(trial.input);
+  assert.equal(blob.type, 'application/pdf');
+  assert.equal(createHash('sha256').update(Buffer.from(await blob.arrayBuffer())).digest('hex'), sha256);
+  await assert.rejects(trial.approve(trial.input), { reason: 'authorization' });
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test('simulated membership, document permission, corruption and expiry cannot yield a PDF', async t => {
+  const network = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected request'); });
+  const controller = new AbortController();
+  const { signal } = controller;
+  assert.throws(() => simulateInstitutionalPdf('membership', signal), { reason: 'authorization' });
+  for (const mode of ['permission', 'corrupt'] as const) {
+    const trial = simulateInstitutionalPdf(mode, signal);
+    await assert.rejects(trial.approve(trial.input), { reason: mode === 'corrupt' ? 'integrity' : 'authorization' });
+  }
+  const expired = simulateInstitutionalPdf('success', signal);
+  t.mock.method(Date, 'now', () => expired.expiresAt);
+  await assert.rejects(expired.approve(expired.input), { reason: 'authorization' });
+  const cancelled = simulateInstitutionalPdf('success', signal);
+  const pending = cancelled.approve(cancelled.input);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(network.mock.callCount(), 0);
+  assert.equal(publicationProvenanceBudget.activeBuilds, 0);
 });
