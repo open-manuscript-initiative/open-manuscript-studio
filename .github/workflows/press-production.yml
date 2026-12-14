@@ -34,7 +34,8 @@ jobs:
       - name: Reproduce the portable SVG reference manuscript
         run: |
           npm run fixture:pdf-vector
-          git diff --exit-code -- tests/fixtures/pdf-vector-fidelity
+          # Container steps may run as a different owner from the mounted checkout.
+          git -c safe.directory="$GITHUB_WORKSPACE" diff --exit-code -- tests/fixtures/pdf-vector-fidelity
       - name: Check Ubuntu press installer syntax
         run: bash -n scripts/prepare-press-tools-ubuntu2404.sh
       - name: Test page formats and portable print settings
