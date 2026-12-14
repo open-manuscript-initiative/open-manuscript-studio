@@ -1,3 +1,8 @@
+## Unreleased
+
+- Edit manuscript images locally: drag or enter a crop, choose an aspect ratio, rotate, flip, resize, and adjust brightness, contrast, saturation or grayscale. Compare the original with the edited preview before applying.
+- Preserve the original image and editing recipe in OMI working files, restore the original later, and use the committed PNG in publication and Office exports. Open the same editor from a selected DTP image frame without changing its placement. See the [image editing guide](docs/image-editing.hu.md).
+
 ## 1.0.0-rc.13 — 2026-12-13
 
 - Reopen a local manuscript for offline printing after a browser restart. Export a collaborative reader revision as a PDF with its matching verification file.

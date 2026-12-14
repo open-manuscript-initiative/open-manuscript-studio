@@ -20,9 +20,9 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
   const privateIds = new Set(manuscript.annotations
     .filter((annotation) => !isPublicPublicationNote(annotation))
     .map((annotation) => annotation.id));
-  if (options.preserveHiddenText && !privateIds.size) return extensions === manuscript.extensions ? manuscript : { ...manuscript, extensions };
 
   function contentView(content: string): string {
+    if (options.preserveHiddenText && !privateIds.size) return content;
     type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown }; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
     let changed = false;
     function visit(node: Node): Node | undefined {
@@ -71,7 +71,14 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
   const sections=mapManuscriptBlocks(manuscript.sections,block=>{
     const content=contentView(block.content);
     const table=block.visual;
-    if(table?.kind==='table'&&table.cellContent) return {...block,content,visual:projectTable(table)};
+    if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size)) return {...block,content,visual:projectTable(table)};
+    if(table?.kind==='image'&&table.imageEditing) {
+      const visual={...table};
+      // Editing provenance and the uncropped original belong to the authoring
+      // file. Publication renderers receive only the committed derivative.
+      delete visual.imageEditing;
+      return {...block,content,visual};
+    }
     return content===block.content ? block : {...block,content};
   });
   if (extensions===manuscript.extensions && annotations.length===manuscript.annotations.length && annotations.every((note,i)=>note===manuscript.annotations[i]) && sections.every((section,i)=>section===manuscript.sections[i])) return manuscript;

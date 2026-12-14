@@ -1,4 +1,6 @@
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
+import { normalizeImageEditingState } from '../model/imageEditing';
+import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
 import { normalizeWordBookmarkRange } from '../model/namedAnchors';
 import { normalizeWordCrossReferenceField } from '../model/wordCrossReference';
@@ -330,6 +332,7 @@ export function assertPortableOmiManuscript(
   }
 
   validateTombstones(value.tombstones, indexes.all);
+  validateImageEditingProfiles(value);
   validateReferences(value, indexes);
   validateStudioExtensions(value);
   validateHistory(value, indexes);
@@ -602,7 +605,10 @@ function validateHistory(
         `/revisionHistory/revisions/${index}/actorAgentId`,
       );
     }
-    if (isRecord(record.snapshot) && isRecord(record.snapshot.state)) validateStudioExtensions(record.snapshot.state);
+    if (isRecord(record.snapshot) && isRecord(record.snapshot.state)) {
+      validateStudioExtensions(record.snapshot.state);
+      validateImageEditingProfiles(record.snapshot.state);
+    }
   });
 
   if (
@@ -610,6 +616,31 @@ function validateHistory(
     && (typeof history.omissionNotice !== 'string' || !history.omissionNotice.trim())
   ) {
     invalid('Shallow history requires revisionHistory.omissionNotice.');
+  }
+}
+
+/** Image recipes are an additive Studio profile, not a change to OMI-SPEC-320. */
+function validateImageEditingProfiles(document: Record<string, unknown>): void {
+  if (!Array.isArray(document.sections)) return;
+  const assets = new Map(optionalArray(document.assets, 'assets')
+    .filter(isRecord).map(asset => [asset.id, asset]));
+  for (const entry of walkManuscriptStructure(document.sections as OmiManuscript['sections'])) {
+    if (entry.kind !== 'block' || entry.block.visual?.kind !== 'image' ||
+        entry.block.visual.imageEditing === undefined) continue;
+    const visual = entry.block.visual;
+    try {
+      const state = normalizeImageEditingState(visual.imageEditing);
+      if (state.renderedAssetId !== visual.assetId || visual.mediaType !== 'image/png') {
+        invalid(`Image ${entry.block.id} has an inconsistent edited-image reference.`);
+      }
+      const original = assets.get(state.source.assetId), rendered = assets.get(state.renderedAssetId);
+      if (original?.mediaType !== state.source.mediaType || rendered?.mediaType !== 'image/png') {
+        invalid(`Image ${entry.block.id} has missing or inconsistent original/edited asset metadata.`);
+      }
+    } catch (error) {
+      if (error instanceof OmiPortableFormatError) throw error;
+      invalid(`Image ${entry.block.id} has an invalid image-editing profile.`);
+    }
   }
 }
 

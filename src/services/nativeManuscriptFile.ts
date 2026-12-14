@@ -64,7 +64,7 @@ export function isMobileVerifiedCopyAvailable(): boolean {
  */
 export async function saveMobileVerifiedManuscriptCopy(manuscript: OmiManuscript): Promise<boolean> {
   if (!isMobileVerifiedCopyAvailable()) return false;
-  const serialized = serializeNativeManuscript(manuscript);
+  const serialized = await serializeNativeManuscript(manuscript);
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeTextFile, readFile } = await import('@tauri-apps/plugin-fs');
   const android = getStudioPlatform() === 'android';
@@ -97,7 +97,7 @@ export async function saveAtomicNewManuscriptCopy(manuscript: OmiManuscript): Pr
   if (!isDesktopAtomicCopyAvailable()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<AtomicNewCopyReceipt | null>('save_atomic_new_copy', {
-    serialized: serializeNativeManuscript(manuscript),
+    serialized: await serializeNativeManuscript(manuscript),
   });
 }
 
@@ -224,7 +224,7 @@ export async function saveLocalManuscript(
     return saveLocalManuscriptAs(manuscript);
   }
   const { readFile } = await import('@tauri-apps/plugin-fs');
-  const serialized = serializeNativeManuscript(manuscript);
+  const serialized = await serializeNativeManuscript(manuscript);
   await persistVerifiedNativeManuscript(binding.path, serialized, {
     readFile,
     writeTextFile: async () => { throw new Error('A working file requires atomic Save.'); },
@@ -273,7 +273,7 @@ async function saveManuscriptWithPicker(
   // does not request broad shared-storage access on either mobile platform.
   // Preflight before the mobile picker can create a placeholder or the
   // desktop picker can prompt to replace an existing destination.
-  const serialized = serializeNativeManuscript(manuscript);
+  const serialized = await serializeNativeManuscript(manuscript);
   const selected = await save({
     defaultPath: platform === 'desktop' ? `${slugify(manuscript.title || 'manuscript')}.omi.json`
       : `manuscript-copy-${crypto.randomUUID()}.omi.json`,
@@ -304,8 +304,9 @@ async function atomicNativeManuscriptWrite(path: string, serialized: string, exp
   if (!receipt.locationCurrent) throw new Error('The saved manuscript location changed. Keep the editor open and save a separate copy.');
 }
 
-function serializeNativeManuscript(manuscript: OmiManuscript): string {
-  const serialized = serializeOmiJson(manuscript);
+async function serializeNativeManuscript(manuscript: OmiManuscript): Promise<string> {
+  const { hydrateImageAssets } = await import('./imageAssetPortability');
+  const serialized = serializeOmiJson(await hydrateImageAssets(manuscript, { preserveOriginal: true }));
   if (!fitsSerializedUtf8Limit(serialized, MAX_OMI_IMPORT_BYTES)) {
     throw new Error('Manuscript exceeds the supported local import size limit.');
   }

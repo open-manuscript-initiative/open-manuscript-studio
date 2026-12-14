@@ -20,6 +20,9 @@ import { flushSync } from 'react-dom';
 import { useStudioStore } from '../app/useStudioStore';
 import { stageFrameLayout } from '../app/publicationFrameActions';
 import { getPublicationFramesCopy } from '../i18n/publicationFrames';
+import { getImageEditingCopy } from '../i18n/imageEditing';
+import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { ImageEditorDialog } from './ImageEditorDialog';
 import { useTranslation } from '../i18n';
 import {
   collectFrameSourceBlocks, flowFrameStories, frameLineDisplayText, frameStyle, getFrameLayout, linkFrames, removeFrame, reorderFrameLayer,
@@ -52,6 +55,9 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
 }) {
   const manuscript = useStudioStore((state) => state.manuscript);
   const { locale } = useTranslation(); const copy = getPublicationFramesCopy(locale);
+  const imageCopy = getImageEditingCopy(locale);
+  const imageMutationBlocked = useExplicitAcceptanceMutationBlocked(manuscript.id);
+  const [editingImageBlockId, setEditingImageBlockId] = useState<string | null>(null);
   const paginationCopy = publicationPaginationCopy(locale);
   const storyInput = useRef<HTMLTextAreaElement>(null);
   const layersCopy = getPublicationMatterFramesCopy(locale);
@@ -426,6 +432,9 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
               <label>{copy.next}<select aria-label={copy.next} value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">—</option>{layout.frames.filter((frame) => frame.kind === 'text' && frame.storyId !== story.id && !layout.frames.some((other) => other.nextFrameId === frame.id)).map((frame) => <option key={frame.id} value={frame.id}>{frame.name}</option>)}</select></label><button type="button" disabled={!targetId} onClick={() => { try { commit(linkFrames(layout, selected.id, targetId)); setTargetId(''); } catch (error) { setMessage(String(error)); } }}>{copy.link}</button>
             </>}
           </> : <><label>{copy.source}<select aria-label={copy.source} value={selected.sourceBlockId} onChange={(event) => updateFrame({ sourceBlockId: event.target.value, graphicTransform: undefined })}>{graphics.map((block) => <option value={block.id} key={block.id}>{block.visual?.kind}: {block.visual && 'caption' in block.visual ? block.visual.caption || block.id : block.id}</option>)}</select></label>
+            {graphics.find(block => block.id === selected.sourceBlockId)?.visual?.kind === 'image'
+              ? <button type="button" className="image-editor-launch" disabled={selectedLocked || imageMutationBlocked}
+                onClick={() => setEditingImageBlockId(selected.sourceBlockId!)}>{imageCopy.editSource}</button> : null}
             {graphicSettings ? <details open><summary>{copy.graphicSettings}</summary>
               <label className="omi-frame-checkbox"><input type="checkbox" checked={graphicSettings.keepAspectRatio} onChange={(event) => updateGraphic({ keepAspectRatio: event.target.checked })} />{copy.keepAspectRatio}</label>
               <NumberInput label={copy.graphicX} value={graphicSettings.offsetXMm} min={-20000} max={20000} onChange={(offsetXMm) => updateGraphic({ offsetXMm })} />
@@ -443,6 +452,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
       </aside> : null}
     </div>
     </div>
+    {editingImageBlockId && !preview ? <ImageEditorDialog blockId={editingImageBlockId} onClose={() => setEditingImageBlockId(null)} /> : null}
   </section>;
 }
 function clamp(value: number, min: number, max: number): number { return Math.min(max, Math.max(min, value)); }

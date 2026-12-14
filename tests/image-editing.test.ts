@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  DEFAULT_IMAGE_EDITS,
+  ImageEditingError,
+  applyImageEditTones,
+  hasImageEdits,
+  imageEditDimensions,
+  normalizeImageEditingState,
+  normalizeImageEdits,
+  sameImageEditGeometry,
+  type ImageEditRecipe,
+} from '../src/model/imageEditing.ts';
+import { imageEditingRenderPlan } from '../src/services/imageEditingWorkerProtocol.ts';
+
+function edits(change: Partial<ImageEditRecipe> = {}): ImageEditRecipe {
+  return normalizeImageEdits({ ...structuredClone(DEFAULT_IMAGE_EDITS), ...change });
+}
+
+test('image edit recipes have an independent, neutral default and retain the caller input', () => {
+  const input = structuredClone(DEFAULT_IMAGE_EDITS);
+  const before = structuredClone(input);
+  const normalized = normalizeImageEdits(input);
+  assert.deepEqual(normalized, before);
+  assert.equal(hasImageEdits(normalized), false);
+  assert.notEqual(normalized, input);
+  assert.notEqual(normalized.crop, input.crop);
+  assert.deepEqual(input, before);
+  assert.equal(hasImageEdits(edits({ brightness: 1 })), true);
+  assert.equal(hasImageEdits(edits({ flipX: true })), true);
+  assert.equal(hasImageEdits(edits({ grayscale: true })), true);
+});
+
+test('invalid crop bounds, non-finite adjustments and mistyped values are rejected before rendering', () => {
+  const invalid = [
+    { crop: null },
+    { crop: { x: -0.01, y: 0, width: 1, height: 1 } },
+    { crop: { x: 0, y: 0, width: 0, height: 1 } },
+    { crop: { x: 0.5, y: 0, width: 0.6, height: 1 } },
+    { crop: { x: 0, y: 0.5, width: 1, height: 0.6 } },
+    { crop: { x: Number.NaN, y: 0, width: 1, height: 1 } },
+    { crop: { x: 0, y: 0, width: Infinity, height: 1 } },
+    { rotation: 181 },
+    { rotation: -181 },
+    { rotation: Number.NaN },
+    { rotation: null },
+    { brightness: -101 },
+    { contrast: 101 },
+    { saturation: Infinity },
+    { flipX: 'false' },
+    { flipY: 1 },
+    { grayscale: null },
+    { outputWidth: 0 },
+    { outputWidth: 4.5 },
+    { outputWidth: 16_385 },
+    { crop: { x: 0, y: 0, width: 1, height: 1, unknown: true } },
+    { remoteUploadUrl: 'https://example.test/image' },
+  ];
+  for (const change of invalid) {
+    assert.throws(() => normalizeImageEdits({ ...DEFAULT_IMAGE_EDITS, ...change }),
+      ImageEditingError, JSON.stringify(change));
+  }
+});
+
+test('crop sizing uses source pixel edges, including fractional normalized coordinates', () => {
+  const result = imageEditDimensions(400, 200, edits({
+    crop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+  }));
+  assert.deepEqual(result, {
+    width: 200, height: 100,
+    crop: { x: 100, y: 50, width: 200, height: 100 },
+    rotatedWidth: 200, rotatedHeight: 100,
+  });
+  const fractional = imageEditDimensions(5, 3, edits({
+    crop: { x: 0.2, y: 0, width: 0.6, height: 1 },
+  }));
+  assert.deepEqual(fractional.crop, { x: 1, y: 0, width: 3, height: 3 });
+  assert.deepEqual([fractional.width, fractional.height], [3, 3]);
+});
+
+test('quarter turns swap axes exactly and arbitrary rotation expands the pixel bounds', () => {
+  for (const rotation of [90, -90]) {
+    const result = imageEditDimensions(400, 200, edits({ rotation }));
+    assert.deepEqual([result.width, result.height], [200, 400]);
+  }
+  for (const rotation of [180, -180]) {
+    const result = imageEditDimensions(400, 200, edits({ rotation }));
+    assert.deepEqual([result.width, result.height], [400, 200]);
+  }
+  const diagonal = imageEditDimensions(100, 100, edits({ rotation: 45 }));
+  assert.deepEqual([diagonal.width, diagonal.height], [142, 142]);
+  const mirrored = imageEditDimensions(400, 200, edits({ flipX: true, flipY: true }));
+  assert.deepEqual([mirrored.width, mirrored.height], [400, 200]);
+});
+
+test('resizing follows the rotated crop proportions and never invents source resolution', () => {
+  const resized = imageEditDimensions(400, 200, edits({ rotation: 90, outputWidth: 100 }));
+  assert.deepEqual([resized.width, resized.height], [100, 200]);
+  assert.deepEqual([resized.rotatedWidth, resized.rotatedHeight], [200, 400]);
+  assert.throws(() => imageEditDimensions(400, 200, edits({ outputWidth: 401 })),
+    (error: unknown) => error instanceof ImageEditingError && error.code === 'output-limit');
+});
+
+test('invalid and oversized source dimensions cannot reach bitmap allocation', () => {
+  for (const [width, height] of [[0, 100], [-1, 100], [100, 1.5], [Infinity, 1],
+    [Number.NaN, 1], [10_000, 4_001]]) {
+    assert.throws(() => imageEditDimensions(width!, height!, edits()), ImageEditingError);
+  }
+});
+
+test('bounded previews can inspect a large source while full output must fit explicit resource limits', () => {
+  const preview = imageEditingRenderPlan(8_000, 4_000, edits(), 1_600);
+  assert.deepEqual([preview.width, preview.height], [1_600, 800]);
+  assert.throws(() => imageEditingRenderPlan(8_000, 4_000, edits()),
+    (error: unknown) => error instanceof ImageEditingError && error.code === 'output-limit');
+  const downsampled = imageEditingRenderPlan(8_000, 4_000, edits({ outputWidth: 4_000 }));
+  assert.deepEqual([downsampled.width, downsampled.height], [4_000, 2_000]);
+  assert.throws(() => imageEditingRenderPlan(20_000, 1, edits()), ImageEditingError);
+  for (const limit of [0, -1, 1.5, 1_601, Infinity]) {
+    assert.throws(() => imageEditingRenderPlan(400, 200, edits(), limit), ImageEditingError);
+  }
+});
+
+test('portable editing profiles retain distinct source and derivative identities and validated geometry', () => {
+  const state = {
+    version: 1,
+    source: { assetId: 'original-asset', mediaType: 'image/png', fileName: 'original.png', width: 400, height: 200, displayWidth: 200, displayHeight: 100 },
+    recipe: edits({ crop: { x: 0.5, y: 0, width: 0.5, height: 1 }, rotation: 90 }),
+    renderedAssetId: 'edited-asset',
+  };
+  const normalized = normalizeImageEditingState(state);
+  assert.deepEqual(normalized, state);
+  assert.notEqual(normalized.source, state.source);
+  assert.notEqual(normalized.recipe, state.recipe);
+  for (const invalid of [
+    { ...state, version: 2 },
+    { ...state, renderedAssetId: state.source.assetId },
+    { ...state, source: { ...state.source, width: 0 } },
+    { ...state, source: { ...state.source, mediaType: 'image/svg+xml' } },
+    { ...state, source: { ...state.source, assetId: '../asset\n' } },
+    { ...state, source: { ...state.source, width: 10_000, height: 4_001 } },
+    { ...state, source: { ...state.source, dataUrl: 'https://example.test/original.png' } },
+    { ...state, source: { ...state.source, dataUrl: 'data:image/png;base64,c2VjcmV0' } },
+    { ...state, source: { ...state.source, arbitrary: true } },
+    { ...state, recipe: edits({ outputWidth: 500 }) },
+  ]) assert.throws(() => normalizeImageEditingState(invalid), ImageEditingError);
+});
+
+test('tone changes are distinguishable from coordinate changes for annotated images', () => {
+  const original = edits();
+  assert.equal(sameImageEditGeometry(original, edits({ brightness: 40, contrast: -12, saturation: 20, grayscale: true })), true);
+  for (const changed of [edits({ rotation: 90 }), edits({ flipX: true }), edits({ flipY: true }),
+    edits({ outputWidth: 50 }), edits({ crop: { x: 0.25, y: 0, width: 0.75, height: 1 } })]) {
+    assert.equal(sameImageEditGeometry(original, changed), false);
+  }
+});
+
+test('neutral adjustments preserve every channel, including transparent pixels', () => {
+  const pixels = new Uint8ClampedArray([0, 100, 255, 0, 17, 91, 143, 127, 255, 255, 255, 255]);
+  const original = pixels.slice();
+  applyImageEditTones(pixels, edits());
+  assert.deepEqual(pixels, original);
+});
+
+test('brightness is bounded and does not change alpha', () => {
+  const pixels = new Uint8ClampedArray([100, 50, 0, 127, 240, 250, 255, 255]);
+  applyImageEditTones(pixels, edits({ brightness: 20 }));
+  assert.deepEqual(Array.from(pixels), [151, 101, 51, 127, 255, 255, 255, 255]);
+  applyImageEditTones(pixels, edits({ brightness: -100 }));
+  assert.deepEqual(Array.from(pixels), [0, 0, 0, 127, 0, 0, 0, 255]);
+});
+
+test('contrast operates around the midpoint without altering transparency', () => {
+  const pixels = new Uint8ClampedArray([0, 128, 255, 63]);
+  applyImageEditTones(pixels, edits({ contrast: -100 }));
+  assert.deepEqual(Array.from(pixels), [128, 128, 128, 63]);
+  const strong = new Uint8ClampedArray([64, 128, 192, 255]);
+  applyImageEditTones(strong, edits({ contrast: 100 }));
+  assert.deepEqual(Array.from(strong), [1, 129, 255, 255]);
+});
+
+test('grayscale and zero saturation use luminance and preserve alpha', () => {
+  const source = new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 127, 0, 0, 255, 0]);
+  const gray = source.slice();
+  const desaturated = source.slice();
+  applyImageEditTones(gray, edits({ grayscale: true }));
+  applyImageEditTones(desaturated, edits({ saturation: -100 }));
+  assert.deepEqual(Array.from(gray), [54, 54, 54, 255, 182, 182, 182, 127, 18, 18, 18, 0]);
+  assert.deepEqual(desaturated, gray);
+  assert.deepEqual(Array.from(source), [255, 0, 0, 255, 0, 255, 0, 127, 0, 0, 255, 0]);
+});

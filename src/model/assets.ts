@@ -1,10 +1,26 @@
 import type { OmiBlock, OmiImageBlockData, OmiSection, OmiManuscriptState } from '../types/omi';
 import { publicationMatterAssetIds } from './publicationMatter';
-import { walkManuscriptStructure } from './manuscriptTreeTraversal';
+import { mapManuscriptBlocks, walkManuscriptStructure } from './manuscriptTreeTraversal';
 import type { OmiAsset, OmiAssetRole } from '../types/assets';
 
 export const OMI_ASSET_MODEL_VERSION = '0.1.0-alpha.1' as const;
 export const MAX_CONTAINER_ASSET_BYTES = 100 * 1024 * 1024;
+
+/** Container binaries are authoritative; inline working-file copies are redundant.
+ * Apply the same projection when comparing the current state to signed history,
+ * without ever rewriting a historical snapshot or its digest. */
+export function stripAuthoringAssetPayloads(state: OmiManuscriptState): OmiManuscriptState {
+  return { ...state, sections: mapManuscriptBlocks(state.sections, block => {
+    if (block.visual?.kind !== 'image' || !block.visual.assetId) return block;
+    const visual = { ...block.visual, src: '' };
+    if (visual.imageEditing?.source.dataUrl !== undefined) {
+      const source = { ...visual.imageEditing.source };
+      delete source.dataUrl;
+      visual.imageEditing = { ...visual.imageEditing, source };
+    }
+    return { ...block, visual };
+  }) };
+}
 
 interface DecodedDataUrl {
   mediaType: string;

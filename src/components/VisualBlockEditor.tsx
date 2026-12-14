@@ -39,6 +39,9 @@ import {
 } from '../app/visualBlockActions';
 import { useTranslation } from '../i18n';
 import { getVisualElementsCopy } from '../i18n/visualElements';
+import { getImageEditingCopy } from '../i18n/imageEditing';
+import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { ImageEditorDialog } from './ImageEditorDialog';
 import { EquationEditor } from '../modules/mathematics/EquationEditor';
 import {
   addTableColumn,
@@ -85,9 +88,13 @@ export function VisualBlockEditor({
 }: VisualBlockEditorProps) {
   const { locale } = useTranslation();
   const copy = getVisualElementsCopy(locale);
+  const imageCopy = getImageEditingCopy(locale);
   const visual = block.visual;
   const previewOnly = useContext(PublicationPreviewContext);
   const graphicsMode = useContext(PublicationGraphicsContext);
+  const manuscriptId = useStudioStore(state => state.manuscript.id);
+  const imageMutationBlocked = useExplicitAcceptanceMutationBlocked(manuscriptId);
+  const [imageEditorOpen, setImageEditorOpen] = useState(false);
   const [tableTextDelimiter, setTableTextDelimiter] = useState('\t');
   const [customTableTextDelimiter, setCustomTableTextDelimiter] = useState('');
   const conversionLabels = ({hu:['Oszlopelválasztó','Tabulátor','Pontosvessző','Vessző','Szóköz','Egyéni'],de:['Spaltentrenner','Tabulator','Semikolon','Komma','Leerzeichen','Benutzerdefiniert'],fr:['Séparateur','Tabulation','Point-virgule','Virgule','Espace','Personnalisé'],it:['Separatore','Tabulazione','Punto e virgola','Virgola','Spazio','Personalizzato'],es:['Separador','Tabulación','Punto y coma','Coma','Espacio','Personalizado'],nl:['Scheidingsteken','Tab','Puntkomma','Komma','Spatie','Aangepast'],pl:['Separator','Tabulator','Średnik','Przecinek','Spacja','Własny']} as Record<string,string[]>)[locale] ?? ['Column separator','Tab','Semicolon','Comma','Space','Custom'];
@@ -140,11 +147,14 @@ export function VisualBlockEditor({
     <article className={`omi-visual-block omi-visual-block--${visual.kind}${previewOnly ? ' omi-visual-block--preview' : ''}`} data-block-id={block.id}>
       {!previewOnly ? <header className="omi-visual-block-header">
         <strong>{visualLabel(visual.kind, copy)}</strong>
+        {visual.kind === 'image' ? <button type="button" className="image-editor-launch" disabled={imageMutationBlocked}
+          onClick={() => setImageEditorOpen(true)}>{imageCopy.edit}</button> : null}
         <button type="button" className="omi-visual-delete" onClick={remove}>
           <Trash2 size={14} aria-hidden="true" />
           {copy.deleteElement}
         </button>
       </header> : null}
+      {imageEditorOpen && visual.kind === 'image' && !previewOnly ? <ImageEditorDialog blockId={block.id} onClose={() => setImageEditorOpen(false)} /> : null}
 
       {visual.kind === 'image' ? (
         <figure className="omi-image-block">

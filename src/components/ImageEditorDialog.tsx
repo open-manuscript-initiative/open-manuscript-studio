@@ -1,0 +1,487 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
+import {
+  applyImageEditingSession, loadImageEditingSession, restoreImageEditingSession,
+  type ImageEditingSession,
+} from '../app/imageEditingActions';
+import { useStudioStore } from '../app/useStudioStore';
+import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { useTranslation } from '../i18n';
+import { getImageEditingCopy, type ImageEditingCopy } from '../i18n/imageEditing';
+import {
+  DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS,
+  imageEditDimensions, normalizeImageEdits, type ImageEditRecipe,
+} from '../model/imageEditing';
+import { renderEditedImage } from '../services/imageEditing';
+import './image-editor.css';
+
+type Aspect = 'free' | 'original' | 'square' | '4:3' | '3:2' | '16:9' | '3:4';
+type Corner = 'nw' | 'ne' | 'sw' | 'se';
+type Crop = ImageEditRecipe['crop'];
+interface Draft { recipe: ImageEditRecipe; aspect: Aspect }
+interface DraftHistory { past: Draft[]; present: Draft; future: Draft[] }
+interface CropDrag {
+  pointerId: number;
+  mode: 'move' | 'create' | Corner;
+  x: number;
+  y: number;
+  crop: Crop;
+  before: DraftHistory;
+}
+interface Preview { session: ImageEditingSession; key: string; url: string }
+interface Failure { phase: 'load' | 'preview' | 'apply'; error: unknown }
+
+const MAX_DRAFT_HISTORY = 60;
+const PREVIEW_DELAY_MS = 180;
+const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
+const initialHistory = (recipe: ImageEditRecipe): DraftHistory => ({
+  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free' }, future: [],
+});
+
+/** Local drafts never change the manuscript. Apply performs a guarded asset transaction. */
+export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClose(): void }) {
+  const { locale } = useTranslation();
+  const copy = getImageEditingCopy(locale);
+  const titleId = useId(), descriptionId = useId(), cropHintId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const sourceBoard = useRef<HTMLDivElement>(null);
+  const cropStage = useRef<HTMLDivElement>(null);
+  const drag = useRef<CropDrag | null>(null);
+  const alive = useRef(false), closed = useRef(false);
+  const loadController = useRef<AbortController | null>(null);
+  const previewController = useRef<AbortController | null>(null);
+  const applyController = useRef<AbortController | null>(null);
+  const [session, setSession] = useState<ImageEditingSession | null>(null);
+  const [history, setHistory] = useState(() => initialHistory(DEFAULT_IMAGE_EDITS));
+  const historyRef = useRef(history), historyGroup = useRef<string | null>(null);
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const [comparison, setComparison] = useState<'original' | 'edited'>('edited');
+  const [boardSize, setBoardSize] = useState({ width: 400, height: 260 });
+  const activeManuscriptId = useStudioStore(state => state.manuscript.id);
+  const hasOpenDocument = useStudioStore(state => state.hasOpenDocument);
+  const mutationBlocked = useExplicitAcceptanceMutationBlocked(activeManuscriptId);
+  const stale = !!session && (!hasOpenDocument || activeManuscriptId !== session.manuscriptId);
+  const unavailable = busy || mutationBlocked || stale;
+  const geometryLocked = !!session?.geometryLocked;
+  const recipe = history.present.recipe;
+  const recipeKey = JSON.stringify(recipe);
+  const dirty = !!session && recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe));
+  const previewReady = !!session && preview?.session === session && preview.key === recipeKey;
+  const sourceWidth = session?.sourceWidth ?? 1, sourceHeight = session?.sourceHeight ?? 1;
+  const outputSize = useMemo(() => dimensions(sourceWidth, sourceHeight, recipe), [sourceWidth, sourceHeight, recipe]);
+  const nativeSize = useMemo(() => dimensions(sourceWidth, sourceHeight, { ...recipe, outputWidth: undefined }), [sourceWidth, sourceHeight, recipe]);
+  const outputTooLarge = !!outputSize && (outputSize.width > IMAGE_EDIT_MAX_OUTPUT_EDGE
+    || outputSize.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || outputSize.width * outputSize.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS);
+  const displayScale = Math.min(boardSize.width / sourceWidth, boardSize.height / sourceHeight);
+  const cropPixels = {
+    x: recipe.crop.x * sourceWidth, y: recipe.crop.y * sourceHeight,
+    width: recipe.crop.width * sourceWidth, height: recipe.crop.height * sourceHeight,
+  };
+
+  useEffect(() => {
+    alive.current = true; closed.current = false;
+    const target = dialog.current;
+    const previousFocus = document.activeElement;
+    if (target && !target.open) target.showModal();
+    return () => {
+      alive.current = false;
+      loadController.current?.abort();
+      previewController.current?.abort();
+      applyController.current?.abort();
+      target?.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let url = '';
+    const controller = new AbortController();
+    loadController.current = controller;
+    setLoading(true); setSession(null); setSourceUrl(''); setFailure(null); setPreview(null);
+    void loadImageEditingSession(blockId, controller.signal).then(result => {
+      if (!active || controller.signal.aborted) return;
+      url = URL.createObjectURL(result.originalPreview);
+      const next = initialHistory(result.recipe);
+      historyRef.current = next; historyGroup.current = null;
+      setHistory(next); setSourceUrl(url); setSession(result);
+    }).catch(error => {
+      if (active && !controller.signal.aborted) setFailure({ phase: 'load', error });
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [blockId]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    let url = '';
+    const controller = new AbortController();
+    previewController.current = controller;
+    setPreview(null);
+    setFailure(current => current?.phase === 'preview' ? null : current);
+    const timer = setTimeout(() => {
+      void renderEditedImage(session.sourceBytes, session.sourceMediaType, recipe, {
+        previewMaxEdge: 1200, signal: controller.signal,
+      }).then(result => {
+        if (!active || controller.signal.aborted) return;
+        url = URL.createObjectURL(result.blob);
+        setPreview({ session, key: JSON.stringify(recipe), url });
+      }).catch(error => {
+        if (active && !controller.signal.aborted) setFailure({ phase: 'preview', error });
+      });
+    }, PREVIEW_DELAY_MS);
+    return () => { active = false; clearTimeout(timer); controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [session, recipe]);
+
+  useEffect(() => {
+    const element = sourceBoard.current;
+    if (!element) return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      if (width > 0 && height > 0) setBoardSize(current =>
+        Math.abs(current.width - width + 2) < 1 && Math.abs(current.height - height + 2) < 1
+          ? current : { width: Math.max(1, width - 2), height: Math.max(1, height - 2) });
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener('resize', measure);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [session]);
+
+  function close() {
+    if (closed.current) return;
+    closed.current = true;
+    loadController.current?.abort(); previewController.current?.abort(); applyController.current?.abort();
+    onClose();
+  }
+
+  function endGroup() { historyGroup.current = null; }
+  function replaceHistory(next: DraftHistory) { historyRef.current = next; setHistory(next); }
+  function change(nextRecipe: ImageEditRecipe, group: string | null = null, aspect = historyRef.current.present.aspect) {
+    if (!session || unavailable) return;
+    let normalized = normalizeImageEdits(nextRecipe);
+    if (geometryLocked) normalized = { ...normalized, ...geometry(session.recipe) };
+    const natural = dimensions(sourceWidth, sourceHeight, { ...normalized, outputWidth: undefined });
+    if (natural && normalized.outputWidth !== undefined && normalized.outputWidth > natural.width) {
+      normalized = normalizeImageEdits({ ...normalized, outputWidth: natural.width });
+    }
+    const current = historyRef.current;
+    const next = { recipe: normalized, aspect };
+    if (JSON.stringify(current.present) === JSON.stringify(next)) return;
+    replaceHistory({
+      past: group && historyGroup.current === group ? current.past : [...current.past, current.present].slice(-MAX_DRAFT_HISTORY),
+      present: next, future: [],
+    });
+    historyGroup.current = group;
+    setFailure(current => current?.phase === 'apply' ? null : current);
+  }
+  function patch(changes: Partial<ImageEditRecipe>, group: string | null = null) {
+    change({ ...historyRef.current.present.recipe, ...changes }, group);
+  }
+  function undo() {
+    if (unavailable) return;
+    const current = historyRef.current, previous = current.past.at(-1);
+    if (!previous) return;
+    endGroup(); replaceHistory({ past: current.past.slice(0, -1), present: previous, future: [current.present, ...current.future] });
+    setFailure(current => current?.phase === 'apply' ? null : current);
+  }
+  function redo() {
+    if (unavailable) return;
+    const current = historyRef.current, next = current.future[0];
+    if (!next) return;
+    endGroup(); replaceHistory({ past: [...current.past, current.present], present: next, future: current.future.slice(1) });
+    setFailure(current => current?.phase === 'apply' ? null : current);
+  }
+  function reset() {
+    if (!session) return;
+    change(geometryLocked ? { ...normalizeImageEdits(DEFAULT_IMAGE_EDITS), ...geometry(session.recipe) }
+      : normalizeImageEdits(DEFAULT_IMAGE_EDITS), null, 'free');
+  }
+  function selectAspect(aspect: Aspect) {
+    const current = historyRef.current.present.recipe;
+    const ratio = aspectRatio(aspect, sourceWidth, sourceHeight);
+    if (!ratio) { change(current, null, aspect); return; }
+    const width = current.crop.width * sourceWidth, height = current.crop.height * sourceHeight;
+    const nextWidth = Math.min(width, height * ratio), nextHeight = nextWidth / ratio;
+    change({ ...current, crop: {
+      x: current.crop.x + (width - nextWidth) / sourceWidth / 2,
+      y: current.crop.y + (height - nextHeight) / sourceHeight / 2,
+      width: nextWidth / sourceWidth, height: nextHeight / sourceHeight,
+    } }, null, aspect);
+  }
+  function numericCrop(key: keyof Crop, value: number) {
+    const current = historyRef.current.present;
+    const horizontal = key === 'x' || key === 'width';
+    const extent = horizontal ? sourceWidth : sourceHeight;
+    const length = horizontal ? current.recipe.crop.width : current.recipe.crop.height;
+    const start = horizontal ? current.recipe.crop.x : current.recipe.crop.y;
+    const position = key === 'x' || key === 'y';
+    const bounded = clamp(value, position ? 0 : Math.min(1, length * extent), (1 - (position ? length : start)) * extent);
+    const crop = { ...current.recipe.crop, [key]: bounded / extent };
+    const ratio = aspectRatio(current.aspect, sourceWidth, sourceHeight);
+    if (ratio && (key === 'width' || key === 'height')) {
+      let width = crop.width * sourceWidth, height = crop.height * sourceHeight;
+      if (key === 'width') height = width / ratio; else width = height * ratio;
+      const factor = Math.min(1, (1 - crop.x) * sourceWidth / width, (1 - crop.y) * sourceHeight / height);
+      crop.width = width * factor / sourceWidth; crop.height = height * factor / sourceHeight;
+    }
+    change({ ...current.recipe, crop }, `crop-${key}`);
+  }
+  function sourcePoint(clientX: number, clientY: number) {
+    const bounds = cropStage.current?.getBoundingClientRect();
+    if (!bounds?.width || !bounds.height) return null;
+    return { x: clamp((clientX - bounds.left) / bounds.width, 0, 1), y: clamp((clientY - bounds.top) / bounds.height, 0, 1) };
+  }
+  function startCrop(event: PointerEvent<HTMLElement>, mode: CropDrag['mode']) {
+    if (unavailable || geometryLocked || event.button !== 0 || !session) return;
+    const point = sourcePoint(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault(); event.stopPropagation();
+    const current = historyRef.current;
+    drag.current = { pointerId: event.pointerId, mode,
+      x: mode === 'create' ? clamp(point.x, 0, 1 - 1 / sourceWidth) : point.x,
+      y: mode === 'create' ? clamp(point.y, 0, 1 - 1 / sourceHeight) : point.y,
+      crop: { ...current.present.recipe.crop }, before: current };
+    endGroup();
+    cropStage.current?.setPointerCapture(event.pointerId);
+  }
+  function moveCrop(event: PointerEvent<HTMLDivElement>) {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId || unavailable || geometryLocked) return;
+    const point = sourcePoint(event.clientX, event.clientY);
+    if (!point) return;
+    const ratio = aspectRatio(historyRef.current.present.aspect, sourceWidth, sourceHeight);
+    let crop: Crop;
+    if (current.mode === 'move') crop = { ...current.crop,
+      x: clamp(current.crop.x + point.x - current.x, 0, 1 - current.crop.width),
+      y: clamp(current.crop.y + point.y - current.y, 0, 1 - current.crop.height) };
+    else if (current.mode === 'create') {
+      const corner: Corner = `${point.y < current.y ? 'n' : 's'}${point.x < current.x ? 'w' : 'e'}` as Corner;
+      const start = { x: current.x, y: current.y, width: 0, height: 0 };
+      crop = resizeCrop(start, corner, point, sourceWidth, sourceHeight, ratio);
+    } else crop = resizeCrop(current.crop, current.mode, point, sourceWidth, sourceHeight, ratio);
+    patch({ crop }, 'crop-drag');
+  }
+  function finishCrop(event: PointerEvent<HTMLDivElement>, cancel = false) {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    drag.current = null;
+    if (cancel) replaceHistory(current.before);
+    endGroup();
+    if (cropStage.current?.hasPointerCapture(event.pointerId)) cropStage.current.releasePointerCapture(event.pointerId);
+  }
+  function cropKey(event: KeyboardEvent<HTMLButtonElement>, corner?: Corner) {
+    if (unavailable || geometryLocked || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault(); event.stopPropagation();
+    const amount = event.shiftKey ? 10 : 1;
+    const dx = (event.key === 'ArrowRight' ? amount : event.key === 'ArrowLeft' ? -amount : 0) / sourceWidth;
+    const dy = (event.key === 'ArrowDown' ? amount : event.key === 'ArrowUp' ? -amount : 0) / sourceHeight;
+    const current = historyRef.current.present, crop = current.recipe.crop;
+    if (corner) {
+      const ratio = aspectRatio(current.aspect, sourceWidth, sourceHeight);
+      const point = { x: crop.x + (corner.endsWith('e') ? crop.width : 0) + dx,
+        y: crop.y + (corner.startsWith('s') ? crop.height : 0) + dy };
+      if (ratio) {
+        const sameDirection = corner === 'se' || corner === 'nw' ? 1 : -1;
+        if (dx) point.y += dx * sourceWidth / ratio / sourceHeight * sameDirection;
+        else point.x += dy * sourceHeight * ratio / sourceWidth * sameDirection;
+      }
+      patch({ crop: resizeCrop(crop, corner, point, sourceWidth, sourceHeight,
+        ratio) }, 'crop-keyboard');
+    } else patch({ crop: { ...crop, x: clamp(crop.x + dx, 0, 1 - crop.width), y: clamp(crop.y + dy, 0, 1 - crop.height) } }, 'crop-keyboard');
+  }
+
+  async function apply(restore = false) {
+    if (!session || unavailable || (restore ? !session.canRestore : !dirty || !previewReady || outputTooLarge)) return;
+    endGroup(); setBusy(true); setFailure(null);
+    const controller = new AbortController();
+    applyController.current = controller;
+    try {
+      if (restore) await restoreImageEditingSession(session, controller.signal);
+      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal);
+      if (alive.current && !closed.current && !controller.signal.aborted) close();
+    } catch (error) {
+      if (alive.current && !closed.current && !controller.signal.aborted) setFailure({ phase: 'apply', error });
+    } finally { if (alive.current && !closed.current) setBusy(false); }
+  }
+
+  function keyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    event.stopPropagation();
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+    else if (event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
+  }
+
+  const error = stale ? copy.stale : mutationBlocked ? copy.locked : failure ? errorText(failure, copy)
+    : dirty && outputTooLarge ? copy.outputLimit : '';
+  return createPortal(<dialog ref={dialog} className="image-editor-dialog" aria-labelledby={titleId}
+    aria-describedby={descriptionId} onCancel={event => { event.preventDefault(); close(); }} onKeyDown={keyDown}>
+    <header className="image-editor-header">
+      <div><h2 id={titleId}>{copy.title}</h2><p id={descriptionId}>{copy.description}</p></div>
+      <button type="button" className="image-editor-close" aria-label={copy.close} onClick={close}><X size={20} aria-hidden="true" /></button>
+    </header>
+    {loading ? <p className="image-editor-loading" role="status">{copy.loading}</p> : null}
+    {session ? <div className="image-editor-body">
+      <div className="image-editor-toolbar">
+        <div className="image-editor-actions">
+          <button type="button" disabled={unavailable || !history.past.length} onClick={undo}><Undo2 size={16} aria-hidden="true" />{copy.undo}</button>
+          <button type="button" disabled={unavailable || !history.future.length} onClick={redo}><Redo2 size={16} aria-hidden="true" />{copy.redo}</button>
+          <button type="button" disabled={unavailable} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
+        </div>
+        {session.canRestore ? <button type="button" disabled={unavailable} onClick={() => void apply(true)}>{copy.restore}</button> : null}
+      </div>
+      {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
+      <div className="image-editor-previews">
+        <section className="image-editor-preview-panel" aria-label={copy.source}>
+          <div className="image-editor-preview-heading"><h3>{copy.source}</h3></div>
+          <div className="image-editor-board" ref={sourceBoard}>
+            <div className="image-editor-crop-stage" ref={cropStage}
+              style={{ width: sourceWidth * displayScale, height: sourceHeight * displayScale }}
+              onPointerDown={event => startCrop(event, 'create')} onPointerMove={moveCrop}
+              onPointerUp={event => finishCrop(event)} onPointerCancel={event => finishCrop(event, true)}
+              onLostPointerCapture={event => finishCrop(event, true)}>
+              <img src={sourceUrl} alt={session.visual.alt || copy.original} draggable={false} />
+              <div className="image-editor-crop-selection" style={{ left: `${recipe.crop.x * 100}%`, top: `${recipe.crop.y * 100}%`, width: `${recipe.crop.width * 100}%`, height: `${recipe.crop.height * 100}%` }}>
+                <button type="button" className="image-editor-crop-move" aria-label={copy.moveCrop} aria-describedby={cropHintId}
+                  disabled={unavailable || geometryLocked} onPointerDown={event => startCrop(event, 'move')}
+                  onKeyDown={event => cropKey(event)} onKeyUp={endGroup}><span className="image-editor-crop-grid" aria-hidden="true" /></button>
+                {!geometryLocked ? CORNERS.map(corner => <button key={corner} type="button" className="image-editor-crop-handle" data-corner={corner}
+                  aria-label={copy[({ nw: 'resizeTopLeft', ne: 'resizeTopRight', sw: 'resizeBottomLeft', se: 'resizeBottomRight' } as const)[corner]]}
+                  aria-describedby={cropHintId} disabled={unavailable} onPointerDown={event => startCrop(event, corner)}
+                  onKeyDown={event => cropKey(event, corner)} onKeyUp={endGroup} />) : null}
+              </div>
+            </div>
+          </div>
+          <p className="image-editor-preview-meta">{copy.sourceSize}: {sourceWidth} × {sourceHeight} {copy.pixels}</p>
+          <p className="image-editor-hint">{copy.cropHint}</p><span id={cropHintId} className="image-editor-sr-only">{copy.cropKeyboard}</span>
+        </section>
+        <section className="image-editor-preview-panel" aria-label={copy.preview}>
+          <div className="image-editor-preview-heading"><h3>{copy.preview}</h3>
+            <div className="image-editor-compare" role="group" aria-label={copy.compare}>
+              <button type="button" aria-pressed={comparison === 'original'} onClick={() => setComparison('original')}>{copy.original}</button>
+              <button type="button" aria-pressed={comparison === 'edited'} onClick={() => setComparison('edited')}>{copy.edited}</button>
+            </div>
+          </div>
+          <div className="image-editor-board" aria-busy={!previewReady && comparison === 'edited'}>
+            {comparison === 'original' ? <img src={sourceUrl} alt={session.visual.alt || copy.original} />
+              : previewReady ? <img src={preview.url} alt={session.visual.alt || copy.edited} />
+                : <span>{failure?.phase === 'preview' ? copy.previewFailed : copy.preparing}</span>}
+          </div>
+          <div className="image-editor-preview-meta"><span>{copy.resultSize}: {outputSize ? `${outputSize.width} × ${outputSize.height} ${copy.pixels}` : '—'}</span>
+            <span role="status" aria-live="polite">{previewReady ? copy.previewReady : failure?.phase === 'preview' ? '' : copy.preparing}</span></div>
+        </section>
+      </div>
+      <div className="image-editor-controls">
+        <fieldset disabled={unavailable || geometryLocked}><legend>{copy.crop}</legend>
+          <label>{copy.aspect}<select value={history.present.aspect} onChange={event => selectAspect(event.target.value as Aspect)}>
+            {([['free', copy.free], ['original', copy.originalAspect], ['square', copy.square], ['4:3', copy.landscape43], ['3:2', copy.landscape32], ['16:9', copy.wide], ['3:4', copy.portrait]] as const).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+          </select></label>
+          <div className="image-editor-numbers">
+            <NumberField label={copy.cropX} value={cropPixels.x} min={0} max={Math.max(0, sourceWidth - cropPixels.width)} onChange={value => numericCrop('x', value)} onEnd={endGroup} />
+            <NumberField label={copy.cropY} value={cropPixels.y} min={0} max={Math.max(0, sourceHeight - cropPixels.height)} onChange={value => numericCrop('y', value)} onEnd={endGroup} />
+            <NumberField label={copy.cropWidth} value={cropPixels.width} min={Math.min(1, cropPixels.width)} max={sourceWidth - cropPixels.x} onChange={value => numericCrop('width', value)} onEnd={endGroup} />
+            <NumberField label={copy.cropHeight} value={cropPixels.height} min={Math.min(1, cropPixels.height)} max={sourceHeight - cropPixels.y} onChange={value => numericCrop('height', value)} onEnd={endGroup} />
+          </div>
+          <button type="button" onClick={() => change({ ...recipe, crop: { x: 0, y: 0, width: 1, height: 1 } }, null, 'free')}>{copy.fullImage}</button>
+        </fieldset>
+        <div className="image-editor-control-column">
+          <fieldset disabled={unavailable || geometryLocked}><legend>{copy.orientation}</legend>
+            <div className="image-editor-button-row">
+              <button type="button" onClick={() => patch({ rotation: wrapAngle(recipe.rotation - 90) })}><RotateCcw size={16} aria-hidden="true" />{copy.rotateLeft}</button>
+              <button type="button" onClick={() => patch({ rotation: wrapAngle(recipe.rotation + 90) })}><RotateCw size={16} aria-hidden="true" />{copy.rotateRight}</button>
+            </div>
+            <NumberField label={copy.rotation} value={recipe.rotation} min={-180} max={180} onChange={rotation => patch({ rotation }, 'rotation')} onEnd={endGroup} />
+            <div className="image-editor-button-row">
+              <button type="button" aria-pressed={recipe.flipX} onClick={() => patch({ flipX: !recipe.flipX })}>{copy.flipHorizontal}</button>
+              <button type="button" aria-pressed={recipe.flipY} onClick={() => patch({ flipY: !recipe.flipY })}>{copy.flipVertical}</button>
+            </div>
+          </fieldset>
+          <fieldset disabled={unavailable || geometryLocked}><legend>{copy.size}</legend>
+            <NumberField label={copy.outputWidth} value={recipe.outputWidth ?? outputSize?.width ?? 1} min={1} max={Math.min(IMAGE_EDIT_MAX_OUTPUT_EDGE, nativeSize?.width ?? Math.max(sourceWidth, sourceHeight))}
+              onChange={outputWidth => patch({ outputWidth: Math.round(outputWidth) }, 'output-width')} onEnd={endGroup} />
+            <small className="image-editor-hint">{copy.proportional}</small>
+            <button type="button" disabled={recipe.outputWidth === undefined} onClick={() => patch({ outputWidth: undefined })}>{copy.nativeSize}</button>
+          </fieldset>
+        </div>
+        <fieldset disabled={unavailable}><legend>{copy.adjustments}</legend>
+          {(['brightness', 'contrast', 'saturation'] as const).map(key => <label key={key}>
+            <span className="image-editor-range-label"><span>{copy[key]}</span><output>{recipe[key] > 0 ? '+' : ''}{recipe[key]}</output></span>
+            <input type="range" aria-label={copy[key]} min={-100} max={100} step={1} value={recipe[key]}
+              onChange={event => patch({ [key]: event.currentTarget.valueAsNumber }, key)} onPointerUp={endGroup} onKeyUp={endGroup} onBlur={endGroup} />
+          </label>)}
+          <label className="image-editor-checkbox"><input type="checkbox" checked={recipe.grayscale} onChange={event => patch({ grayscale: event.target.checked })} />{copy.grayscale}</label>
+        </fieldset>
+      </div>
+    </div> : null}
+    {error ? <div className="image-editor-body"><p className="image-editor-error" role="alert">{error}</p></div> : null}
+    <footer className="image-editor-footer"><span className="image-editor-hint">{busy ? copy.applying : ''}</span>
+      <div className="image-editor-actions"><button type="button" onClick={close}>{copy.cancel}</button>
+        <button type="button" className="image-editor-primary" disabled={loading || unavailable || !dirty || !previewReady || !outputSize || outputTooLarge}
+          onClick={() => void apply()}>{busy ? copy.applying : copy.apply}</button></div>
+    </footer>
+  </dialog>, document.body);
+}
+
+function NumberField({ label, value, min, max, onChange, onEnd }: {
+  label: string; value: number; min: number; max: number; onChange(value: number): void; onEnd(): void;
+}) {
+  const [text, setText] = useState(() => formatNumber(value));
+  useEffect(() => setText(formatNumber(value)), [value]);
+  return <label>{label}<input type="number" aria-label={label} value={text} min={min} max={max} step="any"
+    onChange={event => { setText(event.target.value); const next = event.target.valueAsNumber; if (Number.isFinite(next)) onChange(clamp(next, min, max)); }}
+    onBlur={() => { setText(formatNumber(value)); onEnd(); }}
+    onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} /></label>;
+}
+
+function clamp(value: number, min: number, max: number) { return Math.min(Math.max(value, min), Math.max(min, max)); }
+function formatNumber(value: number) { return String(Math.round(value * 100) / 100); }
+function wrapAngle(angle: number) { return ((angle + 180) % 360 + 360) % 360 - 180; }
+function geometry(recipe: ImageEditRecipe) {
+  return { crop: { ...recipe.crop }, rotation: recipe.rotation, flipX: recipe.flipX, flipY: recipe.flipY, outputWidth: recipe.outputWidth };
+}
+function aspectRatio(aspect: Aspect, width: number, height: number) {
+  return aspect === 'free' ? null : aspect === 'original' ? width / height : aspect === 'square' ? 1
+    : aspect === '4:3' ? 4 / 3 : aspect === '3:2' ? 3 / 2 : aspect === '16:9' ? 16 / 9 : 3 / 4;
+}
+function dimensions(width: number, height: number, recipe: ImageEditRecipe): { width: number; height: number } | null {
+  try { return imageEditDimensions(width, height, recipe); } catch { return null; }
+}
+
+function resizeCrop(crop: Crop, corner: Corner, point: { x: number; y: number }, width: number, height: number, ratio: number | null): Crop {
+  const east = corner.endsWith('e'), south = corner.startsWith('s');
+  const anchorX = crop.x + (east ? 0 : crop.width), anchorY = crop.y + (south ? 0 : crop.height);
+  const maxWidth = (east ? 1 - anchorX : anchorX) * width, maxHeight = (south ? 1 - anchorY : anchorY) * height;
+  let nextWidth = clamp((point.x - anchorX) * (east ? 1 : -1) * width, Math.min(1, maxWidth), maxWidth);
+  let nextHeight = clamp((point.y - anchorY) * (south ? 1 : -1) * height, Math.min(1, maxHeight), maxHeight);
+  if (ratio) {
+    const widthDelta = Math.abs(nextWidth - crop.width * width);
+    const heightDelta = Math.abs(nextHeight - crop.height * height) * ratio;
+    nextWidth = Math.min(widthDelta >= heightDelta ? nextWidth : nextHeight * ratio, maxWidth, maxHeight * ratio);
+    nextHeight = nextWidth / ratio;
+  }
+  const normalizedWidth = clamp(nextWidth / width, Number.EPSILON, 1);
+  const normalizedHeight = clamp(nextHeight / height, Number.EPSILON, 1);
+  return {
+    x: clamp(east ? anchorX : anchorX - normalizedWidth, 0, 1 - normalizedWidth),
+    y: clamp(south ? anchorY : anchorY - normalizedHeight, 0, 1 - normalizedHeight),
+    width: normalizedWidth, height: normalizedHeight,
+  };
+}
+
+function errorText({ error, phase }: Failure, copy: ImageEditingCopy) {
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+  const messages: Record<string, string> = {
+    'source-unavailable': copy.unavailable, 'source-mismatch': copy.sourceMismatch,
+    'unsupported-format': copy.unsupported, 'unsupported-source': copy.animated, 'animated-source': copy.animated,
+    'source-limit': copy.sourceLimit, 'output-limit': copy.outputLimit,
+    'render-failed': phase === 'apply' ? copy.applyFailed : copy.previewFailed,
+    'stale-session': copy.stale, 'geometry-locked': copy.geometryLocked,
+  };
+  return messages[code] ?? (phase === 'load' ? copy.loadFailed : phase === 'preview' ? copy.previewFailed : copy.applyFailed);
+}

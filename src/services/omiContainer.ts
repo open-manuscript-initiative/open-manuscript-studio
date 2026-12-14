@@ -1,14 +1,19 @@
-import { assetPath, collectReferencedManuscriptAssetIds, sha256Hex } from '../model/assets';
+import { assetPath, collectReferencedManuscriptAssetIds, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
 import { mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import { OMI_FILE_FORMAT_SPECIFICATION } from '../model/omiFormatConstants';
+import {
+  assertOmiContainerEntrySizes, MAX_OMI_IMPORT_ENTRY_BYTES, OmiContainerLimitError,
+} from '../model/omiContainerLimits';
 import { extractManuscriptState } from '../model/versioning';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { renderHtmlArticle } from './exportHtml';
 import { renderJatsArticle } from './exportJats';
 import { getAssetPayload } from './assetRepository';
+import { readInlineImageAsset } from './imageAssetPortability';
+import { fitsSerializedUtf8Limit } from './nativeSaveUtf8';
 import { assertNoPortableCredentials, toPortableOmiState } from './omiPortableFormat';
 import type { OmiAsset } from '../types/assets';
-import type { OmiManuscript, OmiManuscriptState } from '../types/omi';
+import type { OmiManuscript } from '../types/omi';
 
 export const OMI_CONTAINER_SERIALIZATION_PROFILE = 'urn:omi:studio:container:asset-previews:1' as const;
 
@@ -71,6 +76,15 @@ export async function buildOmiContainer(
   // The container writes history separately from its current-state JSON. Inspect
   // the entire input before asset I/O so credentials cannot hide in prior snapshots/events.
   assertNoPortableCredentials(manuscript);
+  // Reject impossible declarations before reading/decoding potentially large
+  // assets. Seven required metadata members reserve their entry-count slots;
+  // their actual sizes and optional publication members are checked below.
+  assertOmiContainerEntrySizes([
+    ...['META-INF/mimetype', 'META-INF/manifest.json', 'META-INF/checksums.json',
+      'manuscript/document.json', 'manuscript/history.json', 'manuscript/metadata.json',
+      'profiles/publication-profile.json'].map(path => ({ path, byteLength: 0 })),
+    ...(manuscript.assets ?? []).map(asset => ({ path: assetPath(asset), byteLength: asset.size })),
+  ]);
   const diagnostics: OmiContainerDiagnostic[] = [];
   const profile = resolvePublicationProfile(manuscript);
   const assetMap = new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset]));
@@ -89,7 +103,7 @@ export async function buildOmiContainer(
       continue;
     }
 
-    const bytes = await readAsset(manuscript.id, asset.id);
+    const bytes = await readAsset(manuscript.id, asset.id) ?? readInlineImageAsset(manuscript, asset);
     if (!bytes) {
       diagnostics.push({
         code: 'asset-payload-missing',
@@ -128,7 +142,7 @@ export async function buildOmiContainer(
         message: `Asset ${asset.id} is not referenced by the current manuscript state and is retained for preservation.`,
         targetId: asset.id,
       });
-      const bytes = await readAsset(manuscript.id, asset.id);
+      const bytes = await readAsset(manuscript.id, asset.id) ?? readInlineImageAsset(manuscript, asset);
       if (!bytes) {
         diagnostics.push({
           code: 'asset-payload-missing', severity: 'error',
@@ -158,7 +172,7 @@ export async function buildOmiContainer(
     }
   }
 
-  const packagedState = stripAuthoringAssetPreviews(extractManuscriptState(manuscript));
+  const packagedState = stripAuthoringAssetPayloads(extractManuscriptState(manuscript));
   const publicationManuscript = rewriteAssetSourcesForPublication(manuscript, assetMap);
   const jats = renderJatsArticle(publicationManuscript, profile);
   diagnostics.push(
@@ -259,6 +273,14 @@ export async function buildOmiContainer(
     });
   }
 
+  // Reserve the two remaining metadata entries before their serialization and
+  // before hashing every member. A later exact check includes their real sizes.
+  assertOmiContainerEntrySizes([
+    ...entries.map(entry => ({ path: entry.path, byteLength: entry.bytes.byteLength })),
+    { path: 'META-INF/manifest.json', byteLength: 0 },
+    { path: 'META-INF/checksums.json', byteLength: 0 },
+  ]);
+
   const createdAt = new Date().toISOString();
   const manifestEntries: OmiContainerManifestEntry[] = [
     ...entries.map(({ path, mediaType, role, assetId }) => ({ path, mediaType, role, assetId })),
@@ -316,6 +338,9 @@ export async function buildOmiContainer(
   );
 
   diagnostics.push(...validatePackageEntries(entries, manifest));
+  // The writer uses STORE, so this is the exact final archive length including
+  // ZIP headers. Check before allocating local records or a combined ZIP buffer.
+  assertOmiContainerEntrySizes(entries.map(entry => ({ path: entry.path, byteLength: entry.bytes.byteLength })));
   const bytes = createStoreZip(entries.map((entry) => ({ name: entry.path, bytes: entry.bytes })));
   const blobBytes = new Uint8Array(bytes.byteLength);
   blobBytes.set(bytes);
@@ -341,16 +366,6 @@ export function omiContainerFileName(manuscript: Pick<OmiManuscript, 'title' | '
   return `${stem || manuscript.id || 'manuscript'}.omi`;
 }
 
-function stripAuthoringAssetPreviews(state: OmiManuscriptState): OmiManuscriptState {
-  return {
-    ...state,
-    sections: mapManuscriptBlocks(state.sections, (block) =>
-      block.visual?.kind === 'image' && block.visual.assetId
-        ? { ...block, visual: { ...block.visual, src: '' } }
-        : block),
-  };
-}
-
 function rewriteAssetSourcesForPublication(
   manuscript: OmiManuscript,
   assetMap: ReadonlyMap<string, OmiAsset>,
@@ -373,6 +388,11 @@ function textEntry(
   mediaType: string,
   role: string,
 ): PackageEntry {
+  if (!fitsSerializedUtf8Limit(value, MAX_OMI_IMPORT_ENTRY_BYTES)) {
+    throw new OmiContainerLimitError([{ code: 'container-entry-too-large', severity: 'error',
+      message: `The OMI entry ${path} exceeds the 128 MiB import limit. The package was not created; retained history is unchanged.`,
+      targetId: path }]);
+  }
   return {
     path,
     mediaType,

@@ -1,0 +1,311 @@
+import { normalizeWordPictureLayout, type WordPictureLayout } from './wordPictureLayout';
+
+export const IMAGE_EDIT_MAX_SOURCE_BYTES = 32 * 1024 * 1024;
+export const IMAGE_EDIT_MAX_SOURCE_PIXELS = 40_000_000;
+export const IMAGE_EDIT_MAX_OUTPUT_PIXELS = 16_000_000;
+export const IMAGE_EDIT_MAX_OUTPUT_EDGE = 16_384;
+export const IMAGE_EDIT_MAX_OUTPUT_BYTES = 25 * 1024 * 1024;
+export const IMAGE_EDIT_MAX_PREVIEW_EDGE = 1_600;
+
+export type ImageEditingErrorCode =
+  | 'invalid-recipe' | 'invalid-state' | 'invalid-source' | 'unsupported-source'
+  | 'source-limit' | 'output-limit' | 'decode-failed' | 'render-failed'
+  | 'cancelled' | 'timeout' | 'busy' | 'unsupported-browser'
+  | 'source-unavailable' | 'source-mismatch' | 'unsupported-format' | 'stale-session' | 'geometry-locked';
+
+export class ImageEditingError extends Error {
+  readonly code: ImageEditingErrorCode;
+  constructor(code: ImageEditingErrorCode, message: string) {
+    super(message);
+    this.name = 'ImageEditingError';
+    this.code = code;
+  }
+}
+
+/** Crop is relative to the EXIF-oriented original, before flips and rotation. */
+export interface ImageEditRecipe {
+  crop: { x: number; y: number; width: number; height: number };
+  /** Degrees clockwise, with a transparent bounding rectangle. */
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  grayscale: boolean;
+  /** Width after rotation. Omitted means no intentional resampling. */
+  outputWidth?: number;
+}
+
+export interface ImageEditingState {
+  version: 1;
+  source: {
+    assetId: string;
+    mediaType: 'image/png' | 'image/jpeg' | 'image/webp';
+    fileName?: string;
+    width: number;
+    height: number;
+    displayWidth?: number;
+    displayHeight?: number;
+    wordPicture?: WordPictureLayout;
+    /** Authoring JSON fallback. Public exports must exclude this entire profile. */
+    dataUrl?: string;
+  };
+  recipe: ImageEditRecipe;
+  renderedAssetId: string;
+}
+
+export const DEFAULT_IMAGE_EDITS: Readonly<ImageEditRecipe> = Object.freeze({
+  crop: Object.freeze({ x: 0, y: 0, width: 1, height: 1 }),
+  rotation: 0, flipX: false, flipY: false,
+  brightness: 0, contrast: 0, saturation: 0, grayscale: false,
+});
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function exactKeys(value: Record<string, unknown>, keys: readonly string[], code: ImageEditingErrorCode): void {
+  if (Object.keys(value).some(key => !keys.includes(key))) {
+    throw new ImageEditingError(code, 'The image editing profile contains an unknown field.');
+  }
+}
+
+function boundedNumber(value: unknown, min: number, max: number, label: string,
+  code: ImageEditingErrorCode = 'invalid-recipe'): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new ImageEditingError(code, `${label} must be a finite number between ${min} and ${max}.`);
+  }
+  return Object.is(value, -0) ? 0 : value;
+}
+
+function flag(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') throw new ImageEditingError('invalid-recipe', `${label} must be a boolean.`);
+  return value;
+}
+
+/** Missing controls use defaults; provided controls are never silently clamped. */
+export function normalizeImageEdits(value: unknown): ImageEditRecipe {
+  if (value === undefined) value = {};
+  if (!record(value)) throw new ImageEditingError('invalid-recipe', 'Image edits must be an object.');
+  exactKeys(value, ['crop', 'rotation', 'flipX', 'flipY', 'brightness', 'contrast', 'saturation', 'grayscale', 'outputWidth'], 'invalid-recipe');
+  const rawCrop = value.crop === undefined ? DEFAULT_IMAGE_EDITS.crop : value.crop;
+  if (!record(rawCrop)) throw new ImageEditingError('invalid-recipe', 'The crop rectangle is invalid.');
+  exactKeys(rawCrop, ['x', 'y', 'width', 'height'], 'invalid-recipe');
+  const crop = {
+    x: boundedNumber(rawCrop.x, 0, 1, 'Crop x'),
+    y: boundedNumber(rawCrop.y, 0, 1, 'Crop y'),
+    width: boundedNumber(rawCrop.width, 0, 1, 'Crop width'),
+    height: boundedNumber(rawCrop.height, 0, 1, 'Crop height'),
+  };
+  // Permit only floating-point addition noise at the far edge, not an actual
+  // out-of-bounds rectangle. Canonicalize that noise for stable persistence.
+  if (crop.width <= 0 || crop.height <= 0 || crop.x >= 1 || crop.y >= 1 ||
+      crop.x + crop.width > 1 + Number.EPSILON * 4 || crop.y + crop.height > 1 + Number.EPSILON * 4) {
+    throw new ImageEditingError('invalid-recipe', 'The crop must have positive area and stay inside the source image.');
+  }
+  crop.width = Math.min(crop.width, 1 - crop.x);
+  crop.height = Math.min(crop.height, 1 - crop.y);
+  let rotation = boundedNumber(value.rotation === undefined ? 0 : value.rotation, -180, 180, 'Rotation');
+  if (rotation === -180) rotation = 180;
+  const result: ImageEditRecipe = {
+    crop, rotation,
+    flipX: flag(value.flipX === undefined ? false : value.flipX, 'Horizontal flip'),
+    flipY: flag(value.flipY === undefined ? false : value.flipY, 'Vertical flip'),
+    brightness: boundedNumber(value.brightness === undefined ? 0 : value.brightness, -100, 100, 'Brightness'),
+    contrast: boundedNumber(value.contrast === undefined ? 0 : value.contrast, -100, 100, 'Contrast'),
+    saturation: boundedNumber(value.saturation === undefined ? 0 : value.saturation, -100, 100, 'Saturation'),
+    grayscale: flag(value.grayscale === undefined ? false : value.grayscale, 'Grayscale'),
+  };
+  if (value.outputWidth !== undefined) {
+    const width = boundedNumber(value.outputWidth, 1, IMAGE_EDIT_MAX_OUTPUT_EDGE, 'Output width');
+    if (!Number.isSafeInteger(width)) throw new ImageEditingError('invalid-recipe', 'Output width must be a whole number of pixels.');
+    result.outputWidth = width;
+  }
+  return result;
+}
+
+export function validateImageEditSourceDimensions(width: number, height: number): void {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
+    throw new ImageEditingError('invalid-source', 'The source image dimensions are invalid.');
+  }
+  if (width * height > IMAGE_EDIT_MAX_SOURCE_PIXELS) {
+    throw new ImageEditingError('source-limit', 'Image editing supports sources up to 40 megapixels.');
+  }
+}
+
+export interface ImageEditDimensions {
+  width: number;
+  height: number;
+  crop: { x: number; y: number; width: number; height: number };
+  rotatedWidth: number;
+  rotatedHeight: number;
+}
+
+/** Integer crop edges round independently, preserving at least one source pixel.
+ * Output limits are checked at rendering, so a large source can still preview. */
+export function imageEditDimensions(sourceWidth: number, sourceHeight: number, edits: ImageEditRecipe): ImageEditDimensions {
+  validateImageEditSourceDimensions(sourceWidth, sourceHeight);
+  const recipe = normalizeImageEdits(edits);
+  const x = Math.min(sourceWidth - 1, Math.round(recipe.crop.x * sourceWidth));
+  const y = Math.min(sourceHeight - 1, Math.round(recipe.crop.y * sourceHeight));
+  const right = Math.max(x + 1, Math.min(sourceWidth, Math.round((recipe.crop.x + recipe.crop.width) * sourceWidth)));
+  const bottom = Math.max(y + 1, Math.min(sourceHeight, Math.round((recipe.crop.y + recipe.crop.height) * sourceHeight)));
+  const crop = { x, y, width: right - x, height: bottom - y };
+  const radians = recipe.rotation * Math.PI / 180;
+  const snap = (n: number) => Math.abs(n) < 1e-12 ? 0 : Math.abs(1 - Math.abs(n)) < 1e-12 ? 1 : Math.abs(n);
+  const cos = snap(Math.cos(radians)), sin = snap(Math.sin(radians));
+  const rotatedWidth = Math.max(1, Math.ceil(crop.width * cos + crop.height * sin));
+  const rotatedHeight = Math.max(1, Math.ceil(crop.height * cos + crop.width * sin));
+  if (recipe.outputWidth !== undefined && recipe.outputWidth > rotatedWidth) {
+    throw new ImageEditingError('output-limit', 'Image editing cannot enlarge the source. Choose a smaller output width.');
+  }
+  const width = recipe.outputWidth ?? rotatedWidth;
+  const height = Math.max(1, Math.round(rotatedHeight * width / rotatedWidth));
+  return { width, height, crop, rotatedWidth, rotatedHeight };
+}
+
+export function sameImageEditGeometry(a: ImageEditRecipe, b: ImageEditRecipe): boolean {
+  const left = normalizeImageEdits(a), right = normalizeImageEdits(b);
+  return left.crop.x === right.crop.x && left.crop.y === right.crop.y &&
+    left.crop.width === right.crop.width && left.crop.height === right.crop.height &&
+    left.rotation === right.rotation && left.flipX === right.flipX && left.flipY === right.flipY &&
+    left.outputWidth === right.outputWidth;
+}
+
+export function hasImageEdits(value: ImageEditRecipe): boolean {
+  const recipe = normalizeImageEdits(value);
+  return !sameImageEditGeometry(recipe, DEFAULT_IMAGE_EDITS) || hasImageEditTones(recipe);
+}
+
+export function hasImageEditTones(recipe: ImageEditRecipe): boolean {
+  return recipe.brightness !== 0 || recipe.contrast !== 0 || recipe.saturation !== 0 || recipe.grayscale;
+}
+
+/** Deterministic RGB adjustment shared by previews and committed PNGs.
+ * Contrast is linear around 127.5, brightness adds ±255, then saturation uses
+ * Rec.709 luma coefficients. Clamp/round once at the end; never change alpha.
+ * Pixel values are display RGB, not an ICC-preserving print conversion. */
+export function applyImageEditTones(data: Uint8ClampedArray, edits: ImageEditRecipe): void {
+  const recipe = normalizeImageEdits(edits);
+  if (data.length % 4 !== 0) throw new RangeError('Image pixel data must contain complete RGBA pixels.');
+  if (!hasImageEditTones(recipe)) return;
+  const contrast = 1 + recipe.contrast / 100;
+  const brightness = recipe.brightness / 100 * 255;
+  const saturation = recipe.grayscale ? 0 : 1 + recipe.saturation / 100;
+  const channel = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  for (let i = 0; i < data.length; i += 4) {
+    const r = (data[i]! - 127.5) * contrast + 127.5 + brightness;
+    const g = (data[i + 1]! - 127.5) * contrast + 127.5 + brightness;
+    const b = (data[i + 2]! - 127.5) * contrast + 127.5 + brightness;
+    const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    data[i] = channel(luma + (r - luma) * saturation);
+    data[i + 1] = channel(luma + (g - luma) * saturation);
+    data[i + 2] = channel(luma + (b - luma) * saturation);
+  }
+}
+
+function assetId(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 256 || value.trim() !== value || hasControlCharacters(value)) {
+    throw new ImageEditingError('invalid-state', 'An image editing asset identifier is invalid.');
+  }
+  return value;
+}
+
+function hasControlCharacters(value: string): boolean {
+  return [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+}
+
+function authoringDataUrl(value: unknown, mediaType: string): string {
+  const prefix = `data:${mediaType};base64,`;
+  if (typeof value !== 'string' || !value.startsWith(prefix) || value.length > prefix.length + Math.ceil(IMAGE_EDIT_MAX_SOURCE_BYTES / 3) * 4) {
+    throw new ImageEditingError('invalid-state', 'The preserved image data URL is invalid or exceeds 32 MiB.');
+  }
+  const encoded = value.slice(prefix.length);
+  if (!encoded.length || encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw new ImageEditingError('invalid-state', 'The preserved image must contain valid base64 data.');
+  }
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+  if (encoded.length / 4 * 3 - padding > IMAGE_EDIT_MAX_SOURCE_BYTES) {
+    throw new ImageEditingError('invalid-state', 'The preserved image exceeds 32 MiB.');
+  }
+  // Check its signature without allocating another full decoded source.
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const header: number[] = [];
+  for (let i = 0; i < Math.min(encoded.length, 20); i += 4) {
+    const a = alphabet.indexOf(encoded[i]!), b = alphabet.indexOf(encoded[i + 1]!);
+    const c = alphabet.indexOf(encoded[i + 2]!), d = alphabet.indexOf(encoded[i + 3]!);
+    header.push((a << 2) | (b >> 4));
+    if (c >= 0) header.push(((b & 15) << 4) | (c >> 2));
+    if (d >= 0) header.push(((c & 3) << 6) | d);
+  }
+  const isPng = [137, 80, 78, 71, 13, 10, 26, 10].every((n, i) => header[i] === n);
+  const isJpeg = header[0] === 255 && header[1] === 216 && header[2] === 255;
+  const isWebp = header.slice(0, 4).map(n => String.fromCharCode(n)).join('') === 'RIFF' &&
+    header.slice(8, 12).map(n => String.fromCharCode(n)).join('') === 'WEBP';
+  if (!(mediaType === 'image/png' ? isPng : mediaType === 'image/jpeg' ? isJpeg : isWebp)) {
+    throw new ImageEditingError('invalid-state', 'The preserved image bytes do not match their media type.');
+  }
+  return value;
+}
+
+export function normalizeImageEditingState(value: unknown): ImageEditingState {
+  if (!record(value) || value.version !== 1 || !record(value.source) || !record(value.recipe)) {
+    throw new ImageEditingError('invalid-state', 'The image editing profile must have version 1, a source and a recipe.');
+  }
+  exactKeys(value, ['version', 'source', 'recipe', 'renderedAssetId'], 'invalid-state');
+  const source = value.source;
+  exactKeys(source, ['assetId', 'mediaType', 'fileName', 'width', 'height', 'displayWidth', 'displayHeight', 'wordPicture', 'dataUrl'], 'invalid-state');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(String(source.mediaType))) {
+    throw new ImageEditingError('invalid-state', 'Only PNG, JPEG and WebP originals can have an image editing profile.');
+  }
+  const width = boundedNumber(source.width, 1, IMAGE_EDIT_MAX_SOURCE_PIXELS, 'Source width', 'invalid-state');
+  const height = boundedNumber(source.height, 1, IMAGE_EDIT_MAX_SOURCE_PIXELS, 'Source height', 'invalid-state');
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width * height > IMAGE_EDIT_MAX_SOURCE_PIXELS) {
+    throw new ImageEditingError('invalid-state', 'The preserved source dimensions are invalid or exceed 40 megapixels.');
+  }
+  const normalized: ImageEditingState = {
+    version: 1,
+    source: { assetId: assetId(source.assetId), mediaType: source.mediaType as ImageEditingState['source']['mediaType'], width, height },
+    recipe: normalizeImageEdits(value.recipe),
+    renderedAssetId: assetId(value.renderedAssetId),
+  };
+  if (normalized.source.assetId === normalized.renderedAssetId) {
+    throw new ImageEditingError('invalid-state', 'An edited image must retain its original as a separate asset.');
+  }
+  if (source.fileName !== undefined) {
+    if (typeof source.fileName !== 'string' || source.fileName.length > 512 || hasControlCharacters(source.fileName)) {
+      throw new ImageEditingError('invalid-state', 'The source image filename is invalid.');
+    }
+    normalized.source.fileName = source.fileName;
+  }
+  for (const key of ['displayWidth', 'displayHeight'] as const) {
+    if (source[key] !== undefined) {
+      const dimension = boundedNumber(source[key], Number.MIN_VALUE, 100_000, `Source ${key}`, 'invalid-state');
+      normalized.source[key] = dimension;
+    }
+  }
+  if (source.wordPicture !== undefined) {
+    if (!record(source.wordPicture)) throw new ImageEditingError('invalid-state', 'Preserved Word image geometry is invalid.');
+    exactKeys(source.wordPicture, ['cx', 'cy', 'crop', 'floating'], 'invalid-state');
+    if (record(source.wordPicture.crop)) exactKeys(source.wordPicture.crop, ['l', 't', 'r', 'b'], 'invalid-state');
+    if (record(source.wordPicture.floating)) {
+      exactKeys(source.wordPicture.floating, ['wrapText', 'distL', 'distR', 'distT', 'distB', 'horizontal', 'vertical'], 'invalid-state');
+      for (const axis of ['horizontal', 'vertical'] as const) {
+        const position = source.wordPicture.floating[axis];
+        if (record(position)) exactKeys(position, ['relativeFrom', 'align', 'offset'], 'invalid-state');
+      }
+    }
+    const wordPicture = normalizeWordPictureLayout(source.wordPicture);
+    if (!wordPicture || wordPicture.originalRaster !== undefined) {
+      throw new ImageEditingError('invalid-state', 'Preserved Word image geometry must not contain inline image data.');
+    }
+    normalized.source.wordPicture = wordPicture;
+  }
+  if (source.dataUrl !== undefined) normalized.source.dataUrl = authoringDataUrl(source.dataUrl, normalized.source.mediaType);
+  const output = imageEditDimensions(width, height, normalized.recipe);
+  if (output.width > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.width * output.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS) {
+    throw new ImageEditingError('invalid-state', 'The saved image editing recipe exceeds the supported output dimensions.');
+  }
+  return normalized;
+}
