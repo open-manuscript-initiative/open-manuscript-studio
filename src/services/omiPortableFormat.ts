@@ -632,7 +632,7 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
     const visual = entry.block.visual;
     try {
       const state = normalizeImageEditingState(visual.imageEditing);
-      const renderedType = state.source.mediaType === 'image/svg+xml' ? 'image/svg+xml' : 'image/png';
+      const renderedType = state.source.mediaType === 'image/svg+xml' || state.vector ? 'image/svg+xml' : 'image/png';
       if (state.renderedAssetId !== visual.assetId || visual.mediaType !== renderedType) {
         invalid(`Image ${entry.block.id} has an inconsistent edited-image reference.`);
       }
@@ -640,11 +640,11 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
       if (original?.mediaType !== state.source.mediaType || rendered?.mediaType !== renderedType) {
         invalid(`Image ${entry.block.id} has missing or inconsistent original/edited asset metadata.`);
       }
-      if (state.source.mediaType === 'image/svg+xml') {
+      if (renderedType === 'image/svg+xml') {
         const sameViewport = (image: { width: number; height: number }) =>
           Math.abs(image.width - state.source.width) <= Math.max(1, state.source.width) * 1e-9 &&
           Math.abs(image.height - state.source.height) <= Math.max(1, state.source.height) * 1e-9;
-        if (state.source.dataUrl !== undefined) {
+        if (state.source.mediaType === 'image/svg+xml' && state.source.dataUrl !== undefined) {
           const source = readSvgImageDataUrl(state.source.dataUrl);
           if (!source || !sameViewport(source)) invalid(`Image ${entry.block.id} has an inconsistent SVG original viewport.`);
         }

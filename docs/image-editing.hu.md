@@ -3,7 +3,8 @@
 A kézirat raszteres ábrái és SVG-vektorgrafikái közvetlenül a Stúdióban
 szerkeszthetők. A feldolgozás a felhasználó eszközén történik. A szerkesztő
 megőrzi az eredeti képet; elfogadáskor a raszterképből külön PNG, az SVG-ből
-külön, továbbra is vektoros SVG készül. Az SVG alakzatai, szövegei és
+külön, továbbra is vektoros SVG készül. A raszterkép vektorizálható is:
+ilyenkor szerkeszthető SVG-útvonalak készülnek. Az SVG alakzatai, szövegei és
 görbepontjai külön is szerkeszthetők, és betűkből is készíthető módosítható
 vektoros körvonal.
 
@@ -37,6 +38,64 @@ korábbi képméretei lesznek érvényesek. Újranyitáskor a korábbi beállít
 az SVG elemszintű módosításai betöltődnek. A teljes képre vonatkozó műveletek
 ismételt alkalmazása nem okoz egymásra halmozott átméretezést vagy újabb
 veszteséges tömörítést.
+
+## Raszterképek vektorizálása
+
+1. Nyisd meg a PNG-, JPEG- vagy statikus WebP-ábra képszerkesztőjét, és nyisd
+   le a **Kép vektorizálása** részt.
+2. Válassz **Színes** vagy **Fekete-fehér** módot. Színes módban 2–16
+   palettaszínt engedélyezhetsz. Fekete-fehér módban a sötétségi küszöbérték
+   határozza meg, mely képpontokból készül fekete alakzat; a világos részek
+   átlátszóvá válnak.
+3. Állítsd be a **Kontúrsimítás**, a **Legkisebb megtartott részlet** és az
+   **Átlátszósági küszöbérték** értékét. A nulla simítás a képpontok széleit
+   követi; a nagyobb érték egyszerűsíti és simítja a körvonalakat. A
+   részletszűrés a túl kicsi különálló színfoltokat távolítja el. A belső
+   nyílások, például egy gyűrű vagy betű belseje, nem telnek ki emiatt.
+4. Válaszd a **Vektoros előnézet készítése** gombot. A helyi feldolgozás
+   megszakítható. Az eredmény először a párbeszédablak vázlatába kerül;
+   a kézirat csak a **Módosítások alkalmazása** gombbal módosul.
+5. Az **Eredeti** és **Szerkesztett** előnézettel hasonlítsd össze az eredményt.
+   Az **Elemek szerkesztése** módban a színfoltok külön útvonalként
+   kijelölhetők; átszínezhetők, mozgathatók és a csomópontjaik is módosíthatók.
+6. Más beállításokhoz válaszd az **Eredeti kép újravektorizálása** gombot.
+   Ez az eredeti raszterből indul, és lecseréli az aktuális vektoros elemeket.
+   Egy vektorizálás egyetlen visszavonható lépés; a **Visszavonás** a korábbi
+   rajzot vagy a raszteres állapotot hozza vissza.
+
+A vektorizálás az eredeti, tájoláshelyesen megnyitott képet dolgozza fel.
+A kivágás, a forgatás, a tükrözés és a színállítások ezután, a szokásos
+képszerkesztési beállítások szerint érvényesülnek. A művelet nem változtatja
+meg a kép eredeti koordinátarendszerét vagy DTP-keretét.
+
+A funkció logókhoz, diagramokhoz és vonalas rajzokhoz használható a legjobban.
+A fotók és színátmenetek egyszerűsített, véges számú színfolttá alakulnak;
+a vektorizálás nem állítja vissza az eredeti rajz elveszett részleteit.
+A képen lévő betűkből alakzatok készülnek, nem szerkeszthető szöveg: ez nem
+karakterfelismerés és nem betűtípus-készítés. A meglévő SVG-t nem kell
+vektorizálni; közvetlenül szerkeszthető.
+
+A feldolgozás legfeljebb 1024 képpont oldalhosszú és egymillió képpontos
+munkaképet használ. A nagyobb
+források méretarányosan kicsinyített változaton kerülnek feldolgozásra,
+miközben az SVG megtartja az eredeti kép méreteit. Az eredmény mellett
+látható a vektorizálás tényleges felbontása, az útvonalak és csomópontok száma,
+valamint a részletszűréssel kihagyott képpontok száma. Az apró részletek
+küszöbértéke ennek a munkaképnek a képpontjaira vonatkozik. A színpaletta
+a részleges átlátszóságot is közelíti; az átlátszósági küszöb alatti
+vagy azzal azonos fedettségű képpontok kimaradnak.
+
+A művelet külön, megszakítható helyi feldolgozóban fut, idő- és
+összetettségi korlátokkal. Túl összetett képnél a vázlat változatlan marad;
+kevesebb színnel, erősebb részletszűréssel vagy egyszerűbb forrással újra
+próbálkozhatsz. A képhez kapcsolt szerkeszthető szövegdobozok esetén a
+vektorizálás zárolt, hogy a feliratok elhelyezése ne sérüljön.
+
+Az `.omi` és a hordozható JSON az eredeti raszterfájlt és az aktuális SVG-t
+együtt őrzi meg. Újranyitáskor a vektoros elemek tovább szerkeszthetők;
+az **Eredeti kép visszaállítása** visszahozza az eredeti raszterfájlt.
+A kiadványexport az elfogadott SVG-t használja az alábbi formátumtáblázat
+szerint.
 
 ## SVG-elemek szerkesztése
 
@@ -109,7 +168,8 @@ szöveget, és jelzi, hogy az átalakítás nem alkalmazható.
 ## Mentés és közzététel
 
 Az `.omi` munkacsomag megőrzi az eredeti és a szerkesztett képet, valamint a
-szerkesztési beállításokat, SVG-nél az elemszinten szerkesztett rajzot is.
+szerkesztési beállításokat, SVG-nél és vektorizált raszterképnél az elemszinten
+szerkesztett rajzot is.
 A JSON-munkafájlban a hordozhatósághoz szükséges
 képadatok beágyazva maradnak. A natív mentés és a közvetlen JSON-export az
 eszközön tárolt képfájlokat is feloldja, mielőtt létrehozza a munkafájlt.
@@ -196,3 +256,11 @@ a vektoros műveleteket, valódi betűkontúrokat, geometriai kombinációkat,
 mentési integritást és a DOCX SVG/PNG-kettős képtárolását. A böngészős SVG-teszt
 a ténylegesen kirajzolt képpontokat, a csomópont- és betűszerkesztő felületet,
 valamint a visszavonás–mentés–újranyitás–eredeti-visszaállítás folyamatát vizsgálja.
+
+A `raster-vectorization.test.ts` a színpalettát, kontúrokat, belső nyílásokat,
+átlátszóságot és összetettségi korlátokat ellenőrzi. A
+`raster-vectorization-service.test.ts` a worker válaszának ellenőrzését,
+a megszakítást és az időkorlátot vizsgálja. Az
+`e2e/raster-vectorization.spec.ts` tényleges böngészőben futtatja a
+vektorizálást PNG-, JPEG- és WebP-forráson, valamint a párbeszédablak
+előnézet–visszavonás–mentés–újranyitás folyamatát ellenőrzi.

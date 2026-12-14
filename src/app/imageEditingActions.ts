@@ -150,7 +150,10 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
     sourceAsset: asset!, sourceWasRegistered, source };
   if (mime === 'image/svg+xml') {
     session.originalVectorSvg = inspectSvgImage(bytes).svg;
-    session.vectorSvg = checkedVectorArtwork(session, previous?.vector?.svg ?? session.originalVectorSvg);
+  }
+  const vectorArtwork = previous?.vector?.svg ?? session.originalVectorSvg;
+  if (vectorArtwork !== undefined) {
+    session.vectorSvg = checkedVectorArtwork(session, vectorArtwork);
     if (geometryLocked && session.vectorSvg !== session.originalVectorSvg) session.canRestore = false;
   }
   assertCurrent(session);
@@ -190,7 +193,7 @@ function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, ad
 }
 
 export async function applyImageEditingSession(session: ImageEditingSession, input: ImageEditRecipe,
-  signal?: AbortSignal, vectorSvg?: string): Promise<void> {
+  signal?: AbortSignal, vectorSvg?: string | null): Promise<void> {
   const recipe = normalizeImageEdits(input);
   signal?.throwIfAborted();
   assertCurrent(session);
@@ -200,11 +203,11 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   // Resetting the editing recipe must show the uncropped source. Restoring a
   // Word import's original placement is a separate action that restores its crop.
   const importedCrop = Object.values(session.source.wordPicture?.crop ?? {}).some(Boolean);
-  const vectorArtwork = session.sourceMediaType === 'image/svg+xml'
-    ? checkedVectorArtwork(session, vectorSvg ?? session.vectorSvg ?? session.originalVectorSvg ?? '') : undefined;
-  if (vectorSvg !== undefined && vectorArtwork === undefined) {
-    throw new ImageEditingError('invalid-state', 'Only a vector image can contain editable vector artwork.');
-  }
+  // An omitted argument preserves the current draft. Null explicitly resets
+  // artwork to its original, including dropping a raster-backed vector trace.
+  const requestedArtwork = vectorSvg === null ? session.originalVectorSvg
+    : vectorSvg ?? session.vectorSvg ?? session.originalVectorSvg;
+  const vectorArtwork = requestedArtwork === undefined ? undefined : checkedVectorArtwork(session, requestedArtwork);
   if (session.geometryLocked && vectorArtwork !== session.vectorSvg) {
     throw new ImageEditingError('geometry-locked', 'Keep vector objects aligned with their editable labels.');
   }
@@ -219,12 +222,12 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   signal?.throwIfAborted();
   assertCurrent(session);
   const result = await renderEditedImage(vectorArtwork === undefined ? sourceBytes : new TextEncoder().encode(vectorArtwork),
-    session.sourceMediaType, recipe, { signal });
+    vectorArtwork === undefined ? session.sourceMediaType : 'image/svg+xml', recipe, { signal });
   signal?.throwIfAborted();
   assertCurrent(session);
   const bytes = new Uint8Array(await result.blob.arrayBuffer());
   const baseName = (session.source.fileName ?? 'image').replace(/\.[^.]+$/, '');
-  const outputType = session.sourceMediaType === 'image/svg+xml' ? 'image/svg+xml' : 'image/png';
+  const outputType = vectorArtwork === undefined ? 'image/png' : 'image/svg+xml';
   const extension = outputType === 'image/svg+xml' ? 'svg' : 'png';
   if (result.blob.type !== outputType) throw new ImageEditingError('render-failed', 'The edited image has an unexpected format.');
   const asset = await createAssetMetadata(bytes, { mediaType: outputType, fileName: `${baseName}-edited.${extension}`,

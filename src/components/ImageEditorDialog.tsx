@@ -6,14 +6,19 @@ import {
   type ImageEditingSession,
 } from '../app/imageEditingActions';
 import { useStudioStore } from '../app/useStudioStore';
-import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useTranslation } from '../i18n';
 import { getImageEditingCopy, type ImageEditingCopy } from '../i18n/imageEditing';
+import { getRasterVectorizationCopy } from '../i18n/rasterVectorization';
 import {
-  DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS,
+  DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS, ImageEditingError,
   imageEditDimensions, normalizeImageEdits, type ImageEditRecipe,
 } from '../model/imageEditing';
+import { findManuscriptBlock } from '../model/manuscriptTreeTraversal';
 import { renderEditedImage } from '../services/imageEditing';
+import { vectorizeRasterImage } from '../services/rasterVectorization';
+import { DEFAULT_RASTER_VECTORIZATION_OPTIONS, type RasterVectorizationOptions } from '../services/rasterVectorizationProtocol';
+import { RasterVectorizationControls, type RasterVectorizationSummary } from './RasterVectorizationControls';
 import { VectorArtworkEditor } from './VectorArtworkEditor';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import './image-editor.css';
@@ -46,6 +51,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const { locale } = useTranslation();
   const copy = getImageEditingCopy(locale);
   const vectorCopy = getVectorEditingCopy(locale);
+  const traceCopy = getRasterVectorizationCopy(locale);
   const titleId = useId(), descriptionId = useId(), cropHintId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const sourceBoard = useRef<HTMLDivElement>(null);
@@ -55,6 +61,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const loadController = useRef<AbortController | null>(null);
   const previewController = useRef<AbortController | null>(null);
   const applyController = useRef<AbortController | null>(null);
+  const traceController = useRef<AbortController | null>(null);
   const [session, setSession] = useState<ImageEditingSession | null>(null);
   const [history, setHistory] = useState(() => initialHistory(DEFAULT_IMAGE_EDITS));
   const historyRef = useRef(history), historyGroup = useRef<string | null>(null);
@@ -62,6 +69,10 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const [vectorSourceUrl, setVectorSourceUrl] = useState('');
   const [editMode, setEditMode] = useState<'image' | 'objects'>('image');
   const [vectorPending, setVectorPending] = useState(false);
+  const [tracePending, setTracePending] = useState(false);
+  const [traceSettings, setTraceSettings] = useState<RasterVectorizationOptions>(() => ({ ...DEFAULT_RASTER_VECTORIZATION_OPTIONS }));
+  const [traceError, setTraceError] = useState<unknown>();
+  const [traceSummary, setTraceSummary] = useState<(RasterVectorizationSummary & { svg: string }) | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -70,13 +81,21 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const [boardSize, setBoardSize] = useState({ width: 400, height: 260 });
   const activeManuscriptId = useStudioStore(state => state.manuscript.id);
   const hasOpenDocument = useStudioStore(state => state.hasOpenDocument);
+  const currentVisual = useStudioStore(state => findManuscriptBlock(state.manuscript.sections, blockId)?.block.visual);
+  const currentSourceAsset = useStudioStore(state => session?.sourceWasRegistered
+    ? state.manuscript.assets?.find(asset => asset.id === session.sourceAsset.id) : undefined);
   const mutationBlocked = useExplicitAcceptanceMutationBlocked(activeManuscriptId);
-  const stale = !!session && (!hasOpenDocument || activeManuscriptId !== session.manuscriptId);
-  const unavailable = busy || mutationBlocked || stale;
+  const sourceChanged = useMemo(() => !!session && (JSON.stringify(currentVisual) !== JSON.stringify(session.visual)
+    || (session.sourceWasRegistered && JSON.stringify(currentSourceAsset) !== JSON.stringify(session.sourceAsset))), [session, currentVisual, currentSourceAsset]);
+  const stale = !!session && (!hasOpenDocument || activeManuscriptId !== session.manuscriptId || sourceChanged);
+  const traceContext = useRef({ blockId, session, mutationBlocked, stale });
+  traceContext.current = { blockId, session, mutationBlocked, stale };
+  const unavailable = busy || tracePending || mutationBlocked || stale;
   const geometryLocked = !!session?.geometryLocked;
   const recipe = history.present.recipe;
   const vectorSvg = history.present.vectorSvg;
-  const vector = session?.sourceMediaType === 'image/svg+xml';
+  const vector = vectorSvg !== undefined;
+  const rasterSource = !!session && ['image/png', 'image/jpeg', 'image/webp'].includes(session.sourceMediaType);
   const recipeKey = JSON.stringify(recipe);
   const dirty = !!session && (recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe)) || vectorSvg !== session.vectorSvg);
   const previewReady = !!session && preview?.session === session && preview.key === recipeKey && preview.vectorSvg === vectorSvg;
@@ -101,6 +120,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
       loadController.current?.abort();
       previewController.current?.abort();
       applyController.current?.abort();
+      traceController.current?.abort();
       target?.close();
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
     };
@@ -112,6 +132,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     const controller = new AbortController();
     loadController.current = controller;
     setLoading(true); setSession(null); setSourceUrl(''); setFailure(null); setPreview(null);
+    setTraceError(undefined); setTraceSummary(null); setEditMode('image'); setVectorPending(false);
     void loadImageEditingSession(blockId, controller.signal).then(result => {
       if (!active || controller.signal.aborted) return;
       url = URL.createObjectURL(result.originalPreview);
@@ -123,6 +144,19 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [blockId]);
+
+  useEffect(() => {
+    // A trace belongs to one source session and one writable document. Close,
+    // source replacement, and access changes must never publish an older job.
+    const controller = traceController.current;
+    traceController.current = null;
+    controller?.abort();
+    setTracePending(false);
+    return () => {
+      traceController.current?.abort();
+      traceController.current = null;
+    };
+  }, [blockId, session, stale, mutationBlocked]);
 
   useEffect(() => {
     if (!vectorSvg) { setVectorSourceUrl(''); return; }
@@ -140,7 +174,8 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     setPreview(null);
     setFailure(current => current?.phase === 'preview' ? null : current);
     const timer = setTimeout(() => {
-      void renderEditedImage(vectorSvg === undefined ? session.sourceBytes : new TextEncoder().encode(vectorSvg), session.sourceMediaType, recipe, {
+      void renderEditedImage(vectorSvg === undefined ? session.sourceBytes : new TextEncoder().encode(vectorSvg),
+        vectorSvg === undefined ? session.sourceMediaType : 'image/svg+xml', recipe, {
         previewMaxEdge: 1200, signal: controller.signal,
       }).then(result => {
         if (!active || controller.signal.aborted) return;
@@ -173,6 +208,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     if (closed.current) return;
     closed.current = true;
     loadController.current?.abort(); previewController.current?.abort(); applyController.current?.abort();
+    traceController.current?.abort();
     onClose();
   }
 
@@ -233,6 +269,49 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
       : normalizeImageEdits(DEFAULT_IMAGE_EDITS), aspect: 'free', vectorSvg: geometryLocked ? session.vectorSvg : session.originalVectorSvg };
     if (JSON.stringify(next) === JSON.stringify(current.present)) return;
     endGroup(); replaceHistory({ past: [...current.past, current.present], present: next, future: [] });
+  }
+  function cancelTrace() {
+    const controller = traceController.current;
+    traceController.current = null;
+    controller?.abort();
+    setTracePending(false);
+  }
+  async function traceRaster() {
+    if (!session || !rasterSource || unavailable || vectorPending || geometryLocked || traceController.current) return;
+    const target = session, before = historyRef.current;
+    const controller = new AbortController();
+    traceController.current = controller;
+    endGroup(); setTracePending(true); setTraceError(undefined); setFailure(null);
+    try {
+      const result = await vectorizeRasterImage(target.sourceBytes, target.sourceMediaType, traceSettings, { signal: controller.signal });
+      const context = traceContext.current;
+      if (!alive.current || closed.current || controller.signal.aborted || traceController.current !== controller ||
+          context.blockId !== target.blockId || context.session !== target || context.stale || context.mutationBlocked ||
+          historyRef.current !== before) return;
+      // Check the store as well as the rendered context: an external image or
+      // document update may arrive before React has rendered its subscription.
+      const state = useStudioStore.getState();
+      const current = findManuscriptBlock(state.manuscript.sections, target.blockId)?.block.visual;
+      if (!state.hasOpenDocument || state.manuscript.id !== target.manuscriptId ||
+          isExplicitAcceptanceMutationBlocked(target.manuscriptId) || JSON.stringify(current) !== JSON.stringify(target.visual) ||
+          (target.sourceWasRegistered && JSON.stringify(state.manuscript.assets?.find(asset => asset.id === target.sourceAsset.id)) !== JSON.stringify(target.sourceAsset))) {
+        throw new ImageEditingError('stale-session', 'The image or active manuscript changed. Reopen the image editor.');
+      }
+      if (result.svg !== before.present.vectorSvg) replaceHistory({
+        past: [...before.past, before.present], present: { ...before.present, vectorSvg: result.svg }, future: [],
+      });
+      setTraceSummary(result); setComparison('edited'); setEditMode('image');
+    } catch (error) {
+      if (alive.current && !closed.current && !controller.signal.aborted && traceController.current === controller) {
+        if (error instanceof ImageEditingError && error.code === 'stale-session') setFailure({ phase: 'apply', error });
+        else setTraceError(error);
+      }
+    } finally {
+      if (traceController.current === controller) {
+        traceController.current = null;
+        if (alive.current && !closed.current) setTracePending(false);
+      }
+    }
   }
   function selectAspect(aspect: Aspect) {
     const current = historyRef.current.present.recipe;
@@ -335,7 +414,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     applyController.current = controller;
     try {
       if (restore) await restoreImageEditingSession(session, controller.signal);
-      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal, historyRef.current.present.vectorSvg);
+      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal, historyRef.current.present.vectorSvg ?? null);
       if (alive.current && !closed.current && !controller.signal.aborted) close();
     } catch (error) {
       if (alive.current && !closed.current && !controller.signal.aborted) setFailure({ phase: 'apply', error });
@@ -368,10 +447,16 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
         {session.canRestore ? <button type="button" disabled={unavailable || vectorPending} onClick={() => void apply(true)}>{copy.restore}</button> : null}
       </div>
       {vector ? <div className="image-editor-button-row" role="group" aria-label={vectorCopy.mode}>
-        <button type="button" disabled={vectorPending} aria-pressed={editMode === 'image'} onClick={() => setEditMode('image')}>{vectorCopy.wholeImage}</button>
-        <button type="button" disabled={geometryLocked || vectorPending} aria-pressed={editMode === 'objects'} onClick={() => setEditMode('objects')}>{vectorCopy.objects}</button>
-        <span className="image-editor-hint">{vectorCopy.retained}</span>
+        <button type="button" disabled={unavailable || vectorPending} aria-pressed={editMode === 'image'} onClick={() => setEditMode('image')}>{vectorCopy.wholeImage}</button>
+        <button type="button" disabled={unavailable || geometryLocked || vectorPending} aria-pressed={editMode === 'objects'} onClick={() => setEditMode('objects')}>{vectorCopy.objects}</button>
+        <span className="image-editor-hint">{rasterSource ? traceCopy.retained : vectorCopy.retained}</span>
       </div> : null}
+      {rasterSource ? <RasterVectorizationControls locale={locale} settings={traceSettings}
+        disabled={unavailable || vectorPending} locked={geometryLocked} pending={tracePending} hasVector={vector}
+        objectMode={vector && editMode === 'objects'}
+        summary={traceSummary && traceSummary.svg === vectorSvg ? traceSummary : undefined} error={traceError}
+        onChange={settings => { setTraceSettings(settings); setTraceError(undefined); }}
+        onTrace={() => void traceRaster()} onCancel={cancelTrace} /> : null}
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
       {vector && editMode === 'objects' && vectorSvg !== undefined ? <VectorArtworkEditor value={vectorSvg} onChange={changeVector}
         onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} /> : <>
