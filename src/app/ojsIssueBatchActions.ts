@@ -3,6 +3,7 @@ import { listOjsIssueTransferTargets, assertIssueArtifactTarget, issueArtifactIn
 import type { PreparedPublicationArtifact, PublicationArtifactReceipt, PublicationArtifactRequest, PublicationArtifactTarget } from '../services/publicationArtifact';
 import { verifyPublicationBuildArtifact } from '../services/publicationBuildManifest';
 import { assertOjsProductionTarget } from './ojsPublicationActions';
+import { assertJatsImageTransfer } from '../../server/src/contracts/jatsImageTransfer';
 
 export type IssueBatchFormat = 'pdf-print' | 'html' | 'jats' | 'epub';
 export interface IssueBatchSelection {
@@ -38,7 +39,7 @@ export interface IssueBatchDependencies {
     target?: PublicationArtifactTarget; receipt?: PublicationArtifactReceipt;
   }>;
   /** Trusted local exporter, invoked once for each selected study, never after a write. */
-  prepare: (target: OjsIssueTransferTarget, formats: readonly IssueBatchFormat[]) => Promise<readonly PreparedPublicationArtifact[]>;
+  prepare: (target: OjsIssueTransferTarget, formats: readonly IssueBatchFormat[], inspected: PublicationArtifactTarget) => Promise<readonly PreparedPublicationArtifact[]>;
 }
 export interface PreparedIssueBatch {
   readonly files: readonly Readonly<IssueBatchFile>[];
@@ -136,7 +137,7 @@ export async function prepareOjsIssueBatch(
   let totalBytes = 0;
   for (const row of rows) {
     assertCurrent();
-    const artifacts = await prepare(structuredClone(row.target), [...row.selection.formats]);
+    const artifacts = await prepare(structuredClone(row.target), [...row.selection.formats], structuredClone(row.remote));
     assertCurrent();
     if (artifacts.length !== row.selection.formats.length ||
         new Set(artifacts.map(a => a.format)).size !== artifacts.length) throw new Error('Incomplete or duplicate study artifacts.');
@@ -149,8 +150,10 @@ export async function prepareOjsIssueBatch(
       if (a.jatsImages?.length && (format !== 'jats' || !row.selection.nativeJats || !row.remote.nativeJats?.imageUrlTemplate)) {
         throw new Error('Update the OJS plugin and inspect the native JATS image destination again.');
       }
-      const imageBytes = (a.jatsImages ?? []).reduce((size, image) =>
-        size + image.contentBase64.length * 3 / 4 - (image.contentBase64.match(/=*$/)?.[0].length ?? 0), 0);
+      const imageSizes = (a.jatsImages ?? []).map(image => ({ mediaType: image.mediaType,
+        byteLength: image.contentBase64.length * 3 / 4 - (image.contentBase64.match(/=*$/)?.[0].length ?? 0) }));
+      assertJatsImageTransfer(imageSizes, row.remote.nativeJats?.imageTransfer);
+      const imageBytes = imageSizes.reduce((size, image) => size + image.byteLength, 0);
       totalBytes += bytes.byteLength + imageBytes;
       if (totalBytes > MAX_TOTAL_BYTES || !bytes.byteLength ||
           build.output.format !== format || build.output.fileName !== a.fileName ||
@@ -194,6 +197,9 @@ export async function prepareOjsIssueBatch(
           if (item.request.jatsImages && remote.nativeJats?.imageUrlTemplate !== row.remote.nativeJats?.imageUrlTemplate) {
             throw new Error('OJS JATS image destination changed. Prepare the article again.');
           }
+          assertJatsImageTransfer((item.request.jatsImages ?? []).map(image => ({ mediaType: image.mediaType,
+            byteLength: image.contentBase64.length * 3 / 4 - (image.contentBase64.match(/=*$/)?.[0].length ?? 0) })),
+          remote.nativeJats?.imageTransfer);
           checkFormat(remote, item.file.format, item.file.byteLength);
         }
       }

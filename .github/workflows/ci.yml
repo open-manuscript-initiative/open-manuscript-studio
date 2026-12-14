@@ -394,6 +394,9 @@ jobs:
       - run: npm run i18n:po:compile
       - run: npx playwright install chromium
 
+      - name: Verify native OJS/OMP SVG JATS transfer and PNG fallback
+        run: npm run test:jats-svg-transfer:e2e -- --workers=1 --retries=0
+
       - name: Verify print validator integration without retries
         run: npx playwright test e2e/press-validation-integration.spec.ts --project=desktop-chromium --workers=1 --retries=0
 

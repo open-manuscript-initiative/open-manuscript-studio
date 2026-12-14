@@ -1,6 +1,7 @@
 import {
   DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement, type Node as XmlNode,
 } from '@xmldom/xmldom';
+import { assertSvgXml10, JatsSvgProfileError, svgMaskResourceWork } from '../../server/src/contracts/jatsImageTransfer';
 import {
   ImageEditingError, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS,
   IMAGE_EDIT_MAX_PREVIEW_EDGE, hasImageEditTones, imageEditDimensions, normalizeImageEdits,
@@ -109,14 +110,14 @@ function values(value: string, budget?: Budget): number[] {
   const output: number[] = [];
   let end = 0;
   for (const match of value.matchAll(NUMBER)) {
-    if (!/^[\s,]*$/.test(value.slice(end, match.index))) invalid('The SVG contains an invalid numeric value.');
+    if (!/^[ \t\r\n,]*$/.test(value.slice(end, match.index))) invalid('The SVG contains an invalid numeric value.');
     output.push(number(match[0]));
     if (output.length > MAX_GEOMETRY_VALUES || (budget && ++budget.geometry > MAX_GEOMETRY_VALUES)) {
       limit('The SVG contains too many geometry values.');
     }
     end = match.index! + match[0].length;
   }
-  if (!/^[\s,]*$/.test(value.slice(end))) invalid('The SVG contains an invalid numeric value.');
+  if (!/^[ \t\r\n,]*$/.test(value.slice(end))) invalid('The SVG contains an invalid numeric value.');
   return output;
 }
 function length(value: string, relative?: number): number | undefined {
@@ -540,8 +541,26 @@ function validateFilters(elements: XmlElement[], width: number, height: number):
 
 function validateReferences(parsed: ParsedSvg, references: Reference[], weights: Map<XmlElement, number>, filterWork: Map<XmlElement, number>): void {
   const edges = new Map<XmlElement, Set<XmlElement>>();
+  const maskRegions = new Map<XmlElement, number>(), maskReferences = new Map<XmlElement, Set<XmlElement>>();
+  const maskViewport = { width: parsed.width, height: parsed.height };
+  for (const element of parsed.elements) if (element.localName === 'svg') {
+    const box = element.getAttribute('viewBox'), coordinates = box ? values(box) : [];
+    maskViewport.width = Math.max(maskViewport.width, length(element.getAttribute('width') ?? '') ?? parsed.width, coordinates[2] ?? 0);
+    maskViewport.height = Math.max(maskViewport.height, length(element.getAttribute('height') ?? '') ?? parsed.height, coordinates[3] ?? 0);
+  }
   for (const element of parsed.elements) {
     edges.set(element, new Set(Array.from(element.childNodes).filter(child => child.nodeType === 1) as XmlElement[]));
+    if (element.localName === 'mask') {
+      try { maskRegions.set(element, svgMaskResourceWork(element, maskViewport.width, maskViewport.height)); }
+      catch (error) {
+        if (error instanceof JatsSvgProfileError) {
+          if (error.reason === 'limit') limit(error.message);
+          if (error.reason === 'unsupported') unsupported(error.message);
+          invalid(error.message);
+        }
+        throw error;
+      }
+    }
   }
   for (const ref of references) {
     const target = parsed.ids.get(ref.id);
@@ -555,6 +574,10 @@ function validateReferences(parsed: ParsedSvg, references: Reference[], weights:
       : ownName === 'linearGradient' || ownName === 'radialGradient' ? ['linearGradient', 'radialGradient'] : undefined;
     if (allowed ? !allowed.includes(targetName) : !ref.navigation && !RENDER_TARGETS.has(targetName)) invalid('An SVG reference targets an incompatible element.');
     if (!ref.navigation) edges.get(ref.owner)!.add(target);
+    if (ref.property === 'mask') {
+      if (!maskReferences.has(ref.owner)) maskReferences.set(ref.owner, new Set());
+      maskReferences.get(ref.owner)!.add(target);
+    }
   }
   const tiles = new Map<XmlElement, number>();
   for (const pattern of parsed.elements.filter(element => element.localName === 'pattern')) {
@@ -599,24 +622,32 @@ function validateReferences(parsed: ParsedSvg, references: Reference[], weights:
     if (!Number.isFinite(repeats) || repeats > MAX_EXPANDED_COST) limit('The SVG pattern expands into too many repeated tiles.');
     tiles.set(pattern, repeats);
   }
-  const pending = new Set<XmlElement>(), costs = new Map<XmlElement, number>(), expandedWork = new Map<XmlElement, number>();
+  const pending = new Set<XmlElement>(), costs = new Map<XmlElement, number>(), expandedWork = new Map<XmlElement, number>(), heights = new Map<XmlElement, number>();
   const cost = (element: XmlElement, depth: number): number => {
     if (pending.has(element)) invalid('Circular SVG references are not supported.');
     if (depth > MAX_REFERENCE_DEPTH) limit('The SVG reference chain is too deep.');
     const cached = costs.get(element);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      if (depth + (heights.get(element) ?? 0) > MAX_REFERENCE_DEPTH) limit('The SVG reference chain is too deep.');
+      return cached;
+    }
     pending.add(element);
     let total = weights.get(element) ?? 1;
-    let work = filterWork.get(element) ?? 0;
+    let height = 0;
+    let work = (filterWork.get(element) ?? 0) + [...(maskReferences.get(element) ?? [])]
+      .reduce((sum, mask) => sum + (maskRegions.get(mask) ?? 0), 0);
     for (const child of edges.get(element) ?? []) {
       total += cost(child, depth + 1);
       work += expandedWork.get(child) ?? 0;
+      height = Math.max(height, (heights.get(child) ?? 0) + 1);
       if (total > MAX_EXPANDED_COST) limit('The SVG expands into too much referenced geometry.');
-      if (work > MAX_FILTER_WORK) limit('Repeated SVG filters exceed the processing budget.');
+      if (work > MAX_FILTER_WORK) limit('Repeated SVG filters or masks exceed the processing budget.');
     }
     total *= tiles.get(element) ?? 1; work *= tiles.get(element) ?? 1;
     if (total > MAX_EXPANDED_COST) limit('The SVG pattern expands into too much repeated geometry.');
-    if (work > MAX_FILTER_WORK) limit('Repeated SVG filters exceed the processing budget.');
+    if (work > MAX_FILTER_WORK) limit('Repeated SVG filters or masks exceed the processing budget.');
+    if (depth + height > MAX_REFERENCE_DEPTH) limit('The SVG reference chain is too deep.');
+    heights.set(element, height);
     expandedWork.set(element, work);
     pending.delete(element); costs.set(element, total);
     return total;
@@ -630,12 +661,18 @@ function parseSvg(bytes: Uint8Array): ParsedSvg {
   let source: string;
   try { source = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { invalid('The SVG must contain valid UTF-8 XML.'); }
+  try { assertSvgXml10(source); }
+  catch { invalid('The SVG must contain valid XML 1.0 characters.'); }
   preflightXml(source);
   let document: XmlDocument;
   try {
     // XML mode deliberately does not infer a missing SVG namespace. SVG image
     // mode in xmldom supplies one, which can accept files browsers cannot open.
-    document = new DOMParser({ onError: () => { invalid('The SVG contains malformed XML.'); } }).parseFromString(source, 'application/xml');
+    document = new DOMParser({ normalizeLineEndings: value => value.replace(/\r\n?/g, '\n'),
+      onError: (level, message) => {
+        if (level === 'warning' && message === 'Unicode replacement character detected, source encoding issues?') return;
+        invalid('The SVG contains malformed XML.');
+      } }).parseFromString(source, 'application/xml');
   } catch (error) {
     if (error instanceof ImageEditingError) throw error;
     throw new ImageEditingError('invalid-source', 'The SVG contains malformed XML.');

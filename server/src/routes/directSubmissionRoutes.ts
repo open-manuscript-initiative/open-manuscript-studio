@@ -1,4 +1,6 @@
 import { MAX_JATS_VALIDATION_BYTES, validateJats14ArticleAuthoring } from '../services/jatsValidator.js';
+import { createHash } from 'node:crypto';
+import { JatsImageTransferError, verifyNativeJatsImageTransfer } from '../services/jatsImageTransfer.js';
 import { nativeClient, RemoteError } from '../integrations/publishing/nativePublishingClient.js';
 import { decodeEpubCheckInput, validateEpubForPublication } from '../services/epubCheckGate.js';
 import { editorialConnectorRouter } from './editorialConnectorRoutes.js';
@@ -49,9 +51,10 @@ const publicationArtifactSchema = z.object({
   build: z.record(z.string(), z.unknown()).optional(),
   confirmed: z.literal(true).optional(),
   nativeJats: z.literal(true).optional(),
+  jatsImageSet: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   jatsImages: z.array(z.object({
     sha256: z.string().regex(/^[a-f0-9]{64}$/), fileName: z.string().min(1).max(180),
-    mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp']),
+    mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp', 'image/svg+xml']),
     contentBase64: z.string().min(4).max(32 * 1024 * 1024),
   })).min(1).max(100).optional(),
   expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -74,10 +77,17 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   }
 
   const data = body.data;
+  if ((data.jatsImageSet && (data.nativeJats || data.expectedContextId === undefined ||
+      (data.action !== 'inspect' && data.format !== 'jats'))) ||
+      (data.jatsImages && data.expectedContextId !== undefined && !data.jatsImageSet)) {
+    response.status(400).json({ error: { message: 'OMP JATS images require an exact proof image set and scoped publication.' } }); return;
+  }
   if (data.nativeJats && (data.action !== 'transfer' || data.format !== 'jats' || !data.expectedIssueId)) {
     response.status(400).json({ error: { message: 'A native JATS source requires an inspected article in a planned issue.' } }); return;
   }
-  if (data.jatsImages && (!data.nativeJats || data.jatsImages.reduce((n, image) => n + image.contentBase64.length, 0) > 32 * 1024 * 1024 + 400)) {
+  if (data.jatsImages && (data.action === 'inspect' || data.format !== 'jats' ||
+      (!data.nativeJats && data.expectedContextId === undefined) ||
+      data.jatsImages.reduce((n, image) => n + image.contentBase64.length, 0) > 32 * 1024 * 1024 + 400)) {
     response.status(400).json({ error: { message: 'Invalid native JATS image transfer.' } }); return;
   }
   const chapterScoped = data.chapterId !== undefined;
@@ -204,16 +214,21 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         return;
       }
     }
-    if (data.nativeJats) {
+    const ompJats = connection.providerId === 'omp' && data.action !== 'inspect' && data.format === 'jats' && data.expectedContextId !== undefined;
+    if (data.nativeJats || ompJats) {
       const encoded = data.artifactBase64!;
       if (encoded.length > Math.ceil(MAX_JATS_VALIDATION_BYTES / 3) * 4) {
         response.status(422).json({ error: { message: 'JATS XML exceeds the validation size limit.' } }); return;
       }
       const bytes = Buffer.from(encoded, 'base64');
       const xml = bytes.toString('utf8');
+      const output = record(data.build?.output);
       if (bytes.toString('base64') !== encoded || !Buffer.from(xml, 'utf8').equals(bytes) ||
+          output.byteLength !== bytes.byteLength || output.format !== 'jats' || output.mediaType !== 'application/xml' ||
+          data.mediaType !== 'application/xml' || output.fileName !== data.fileName ||
+          record(output.digest).algorithm !== 'sha256' || record(output.digest).value !== createHash('sha256').update(bytes).digest('hex') ||
           !(await validateJats14ArticleAuthoring(xml)).valid) {
-        response.status(422).json({ error: { message: 'The native JATS source must be valid UTF-8 JATS 1.4 Article Authoring XML.' } }); return;
+        response.status(422).json({ error: { message: 'The native JATS source must match its build and contain valid UTF-8 JATS 1.4 Article Authoring XML.' } }); return;
       }
     }
     if (journalEpub || data.nativeJats) {
@@ -238,6 +253,16 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         response.status(409).json({ error: { message: 'OJS journal, publication, workflow or file capability changed. Inspect again.' } });
         return;
       }
+      if (data.nativeJats && (data.jatsImages || typeof native.imageUrlTemplate === 'string')) {
+        try {
+          verifyNativeJatsImageTransfer(data.jatsImages ?? [], Buffer.from(data.artifactBase64!, 'base64').toString('utf8'),
+            native.imageUrlTemplate, baseUrl, native.imageTransfer);
+        } catch (error) {
+          if (!(error instanceof JatsImageTransferError)) throw error;
+          response.status(error.status).json({ error: { message: error.message } });
+          return;
+        }
+      }
     }
     // Older OMP plugins ignore unknown request fields. Never send a proof to
     // them before an independently verified, matching native inspection.
@@ -247,6 +272,7 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
           action: 'inspect', manuscriptId: data.manuscriptId,
           submissionId: data.submissionId, publicationId: data.publicationId,
           expectedInstallationId: data.expectedInstallationId, expectedContextId: data.expectedContextId,
+          ...(data.jatsImageSet ? { jatsImageSet: data.jatsImageSet } : {}),
           ...(chapterScoped ? { chapterId: data.chapterId, expectedSourceChapterId: data.expectedSourceChapterId, chapterPublicationFormatId: data.chapterPublicationFormatId } : {}),
         },
       ));
@@ -257,6 +283,30 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         response.status(409).json({ error: { message: 'The native OMP publication target changed or does not support bound transfer. No proof was sent.' } });
         return;
       }
+      if (ompJats) {
+        const size = record(data.build?.output).byteLength;
+        const images = record(inspected.jatsImages);
+        if (!Array.isArray(inspected.locales) || !inspected.locales.includes(data.locale) ||
+            !Array.isArray(inspected.genres) || !inspected.genres.some(value => record(value).id === data.genreId) ||
+            !Array.isArray(inspected.formats) || !inspected.formats.some(value => {
+              const cap = record(value);
+              return cap.id === 'jats' && cap.mediaType === 'application/xml' && cap.available === true &&
+                typeof cap.maxBytes === 'number' && typeof size === 'number' && cap.maxBytes >= size;
+            }) || (data.jatsImages && (typeof images.imageUrlTemplate !== 'string' || images.imageSet !== data.jatsImageSet))) {
+          response.status(409).json({ error: { message: 'OMP JATS proof or image capability changed. Prepare the proof again.' } });
+          return;
+        }
+        if (data.jatsImages || typeof images.imageUrlTemplate === 'string') {
+          try {
+            verifyNativeJatsImageTransfer(data.jatsImages ?? [], Buffer.from(data.artifactBase64!, 'base64').toString('utf8'),
+              images.imageUrlTemplate, baseUrl, images.imageTransfer);
+          } catch (error) {
+            if (!(error instanceof JatsImageTransferError)) throw error;
+            response.status(error.status).json({ error: { message: error.message } });
+            return;
+          }
+        }
+      }
     }
     const result = record(
       await nativeClient(baseUrl, credential.apiKey)(
@@ -266,10 +316,17 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
       ),
     );
     if (data.jatsImages && JSON.stringify(result.jatsImageDigests) !== JSON.stringify(data.jatsImages.map(image => image.sha256))) {
-      throw new Error('OJS did not confirm the expected JATS images.');
+      throw new Error(platform + ' did not confirm the expected JATS images.');
     }
-    if (data.nativeJats && (!Number.isSafeInteger(result.nativeJatsFileId) || Number(result.nativeJatsFileId) < 1)) {
-      throw new Error('OJS did not confirm the native JATS source. Inspect the publication before retrying.');
+    if (data.jatsImageSet && ((data.jatsImages && result.jatsImageSet !== data.jatsImageSet) ||
+        (data.action === 'inspect' && result.jatsImages && record(result.jatsImages).imageSet !== data.jatsImageSet))) {
+      throw new Error('OMP did not confirm the exact JATS proof image set. Inspect before retrying.');
+    }
+    if (data.nativeJats && (!Number.isSafeInteger(result.nativeJatsFileId) || Number(result.nativeJatsFileId) < 1 ||
+        result.publicationId !== data.publicationId || result.format !== 'jats' || result.mediaType !== 'application/xml' ||
+        result.artifactFileName !== data.fileName || result.buildId !== data.build?.id ||
+        result.sha256 !== record(record(data.build?.output).digest).value || result.provenanceVerified !== true || result.published !== false)) {
+      throw new Error('OJS did not confirm the exact native JATS source and build. Inspect the publication before retrying.');
     }
     if (!matchesChapter(result) || (chapterScoped && data.action === 'transfer' && result.publicationFormatId !== data.chapterPublicationFormatId)) {
       throw new Error('OMP returned an incompatible chapter proof destination. Inspect before retrying.');

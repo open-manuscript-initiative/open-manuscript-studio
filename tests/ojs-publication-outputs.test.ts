@@ -33,6 +33,7 @@ import type {
   PublicationArtifactRequest,
 } from '../src/services/publicationArtifact.ts';
 import { createHtmlGalleyStudy } from './fixtures/htmlGalleyStudy.ts';
+import type { JatsImageTransferCapability } from '../server/src/contracts/jatsImageTransfer.ts';
 function study() {
   const state = extractManuscriptState(createHtmlGalleyStudy());
   return {
@@ -672,4 +673,60 @@ test('native JATS is selected for matching articles and requires an explicit nat
   const prepared = await run();
   supportsNative = false;
   await assert.rejects(prepared.execute(true), /native JATS/);
+});
+
+test('native SVG issue batches prepare from fresh capabilities and abort before any write on capability loss or reduced limits', async () => {
+  const support: JatsImageTransferCapability = {
+    protocol: 'omi-jats-images/1', mediaTypes: ['image/png', 'image/svg+xml'], maxBytes: 24 * 1024 * 1024,
+    maxImages: 100, svg: { profile: 'omi-svg-static/1', maxBytes: 4 * 1024 * 1024 },
+  };
+  for (const changed of [undefined, { ...support, mediaTypes: ['image/png'] },
+    { ...support, svg: { profile: 'unknown/2', maxBytes: 4 * 1024 * 1024 } },
+    { ...support, svg: { profile: 'omi-svg-static/1', maxBytes: 10 } },
+    { ...support, maxBytes: 10 },
+  ]) {
+    const fixture = issueBatchFixture(), { dependencies, requests } = fixture;
+    const baseSend = dependencies.send, basePrepare = dependencies.prepare;
+    let advertised: JatsImageTransferCapability | undefined = structuredClone(support);
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+    const svg = { sha256: 'c'.repeat(64), mediaType: 'image/svg+xml', fileName: 'figure.svg', contentBase64: Buffer.from(svgBytes).toString('base64') };
+    dependencies.send = async (id, request) => {
+      const result = await baseSend(id, request);
+      if (result.target) return { target: { ...result.target, formats: [{ ...target().formats[0]!, id: 'jats', mediaType: 'application/xml' }],
+        nativeJats: { locale: 'hu', genreIds: [2], imageUrlTemplate: 'https://journal.example/12/13/OMI_IMAGE_SHA256', imageTransfer: advertised } } };
+      return result;
+    };
+    let prepared = 0;
+    dependencies.prepare = async (item, formats, inspected) => {
+      prepared++;
+      assert.deepEqual(inspected.nativeJats?.imageTransfer, support);
+      return (await basePrepare(item, formats, inspected)).map(artifact => ({ ...artifact, jatsImages: [svg] }));
+    };
+    const batch = await prepareOjsIssueBatch(dependencies, [{ rootSectionId: 'a', formats: ['jats'], nativeJats: true, genreId: 2, locale: 'hu' }]);
+    assert.equal(prepared, 1);
+    advertised = changed;
+    await assert.rejects(batch.execute(true), /capability|size limit/);
+    assert.ok(requests.every(request => request.action === 'inspect'));
+    assert.equal(prepared, 1, 'Capability loss must not silently rerender or retry a prepared batch.');
+  }
+});
+
+test('a native SVG batch requires matching stored-image receipts and reports uncertain transfers without retry', async () => {
+  const fixture = issueBatchFixture(), { dependencies } = fixture;
+  const baseSend = dependencies.send, basePrepare = dependencies.prepare;
+  const image = { sha256: 'c'.repeat(64), mediaType: 'image/svg+xml', fileName: 'figure.svg', contentBase64: Buffer.from('<svg/>').toString('base64') };
+  dependencies.send = async (id, request) => {
+    const result = await baseSend(id, request);
+    if (result.target) return { target: { ...result.target, formats: [{ ...target().formats[0]!, id: 'jats', mediaType: 'application/xml' }],
+      nativeJats: { locale: 'hu', genreIds: [2], imageUrlTemplate: 'https://journal.example/12/13/OMI_IMAGE_SHA256', imageTransfer: {
+        protocol: 'omi-jats-images/1', mediaTypes: ['image/png', 'image/svg+xml'], maxBytes: 24 * 1024 * 1024, maxImages: 100,
+        svg: { profile: 'omi-svg-static/1', maxBytes: 4 * 1024 * 1024 },
+      } } } };
+    return { receipt: { ...result.receipt!, nativeJatsFileId: 71, jatsImageDigests: ['d'.repeat(64)] } };
+  };
+  dependencies.prepare = async (...args) => (await basePrepare(...args)).map(artifact => ({ ...artifact, jatsImages: [image] }));
+  const batch = await prepareOjsIssueBatch(dependencies, [{ rootSectionId: 'a', formats: ['jats'], nativeJats: true, genreId: 2, locale: 'hu' }]);
+  assert.equal((await batch.execute(true)).failed?.outcome, 'unconfirmed');
+  await assert.rejects(batch.execute(true), /replay/);
+  assert.equal(fixture.requests.filter(request => request.action === 'transfer').length, 1);
 });
