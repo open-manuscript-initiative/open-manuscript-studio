@@ -3,7 +3,8 @@ import {
   PERSONAL_FILE, PERSONAL_PROTOCOL, PERSONAL_SECRET, personalCapabilities, personalProofMessage,
   type PersonalPdfCapabilities, type PersonalPdfTerms,
 } from './personalPdfProtocol';
-import { nativePdfCaller, pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
+import { nativePdfCaller } from '../platform/pdfExportContext';
+import { pdfAccess, privatePdfContext, privatePdfSnapshot, type PdfApproval } from './privatePdfSnapshot';
 import {
   checkPdfCapabilities, discoverPersonalPdf, PdfEnvironmentError, providerOrigin, readPdfEnvironment,
   RemotePdfError, renderRemotePdf, type RemotePdfProgress,

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { personalPdfAccess } from '../services/privatePdfAccess.js';
 import { Router, type ErrorRequestHandler, type Response } from 'express';
 import { requireSession, type AuthenticatedRequest } from '../middleware/requireSession.js';
 
@@ -10,10 +12,10 @@ function deny(response: Response, status: number) {
 // The browser chooses the provider and asks for consent. Studio only confirms
 // the deployment and current account, even when server processing is disabled.
 export function createPersonalPdfRouter(environment: NodeJS.ProcessEnv = process.env): Router {
-  const { DEPLOYMENT_MODE = 'personal', STUDIO_PERSONAL_PDF_ENABLED = 'true' } = environment;
-  const enabled = DEPLOYMENT_MODE === 'personal' && STUDIO_PERSONAL_PDF_ENABLED === 'true';
+  const authorize = personalPdfAccess(environment);
   const router = Router();
   router.all(path, (request, response, next) => {
+    response.setHeader('X-Request-Id', randomUUID());
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     if (request.method !== 'GET' || request.originalUrl !== path || request.headers['transfer-encoding'] ||
@@ -21,8 +23,9 @@ export function createPersonalPdfRouter(environment: NodeJS.ProcessEnv = process
     next();
   }, requireSession, (request: AuthenticatedRequest, response) => {
     const userId = request.authUserId;
-    if (!enabled || !userId) return deny(response, 403);
-    response.json({ protocol: 'omi-personal-pdf/1', mode: 'personal', userId });
+    const result = userId && authorize(userId);
+    if (!result) return deny(response, 403);
+    response.json(result);
   });
   const failClosed: ErrorRequestHandler = (_error, _request, response, _next) => deny(response, 503);
   router.use(failClosed);

@@ -45,9 +45,10 @@ async function serve(t: TestContext, config: NodeJS.ProcessEnv = {}) {
 
 test('only an active personal account gets a content-free decision, independent of server compute', async t => {
   const expected = { protocol: 'omi-personal-pdf/1', mode: 'personal', userId };
-  const url = await serve(t);
+  const url = await serve(t, { DEPLOYMENT_MODE: 'personal', STUDIO_PERSONAL_PDF_ENABLED: 'true' });
   const response = await fetch(url, { headers: { Cookie: 'omi_session=active' } });
   assert.equal(response.status, 200);
+  assert.match(response.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), expected);
   const personal = await serve(t, {
@@ -67,6 +68,7 @@ test('only an active personal account gets a content-free decision, independent 
 
 test('institutional, disabled and malformed deployments deny authenticated requests', async t => {
   for (const config of [
+    {}, { DEPLOYMENT_MODE: 'personal' }, { STUDIO_PERSONAL_PDF_ENABLED: 'true' },
     { DEPLOYMENT_MODE: 'institutional' },
     { DEPLOYMENT_MODE: 'institutional', STUDIO_PERSONAL_PDF_ENABLED: 'true' },
     { DEPLOYMENT_MODE: 'unknown' },

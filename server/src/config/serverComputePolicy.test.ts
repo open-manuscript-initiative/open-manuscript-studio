@@ -19,7 +19,18 @@ test('published v1 compute snapshot matches the live DTOs and separates public a
   const path = new URL('../../../docs/api/publication-compute-v1.openapi.json', import.meta.url);
   const file = JSON.parse(readFileSync(path, 'utf8'));
   assert.deepEqual(file, publicationComputeOpenApi());
-  assert.deepEqual(Object.keys(file.paths), ['/api/v1/publication/compute-policy', '/api/v1/publication/validate/press-connection']);
+  assert.deepEqual(Object.keys(file.paths), ['/api/v1/publication/compute-policy', '/api/v1/publication/validate/press-connection',
+    '/api/v1/publication/personal-pdf', '/api/v1/publication/institutional-pdf']);
+  const personal = file.paths['/api/v1/publication/personal-pdf'];
+  const institution = file.paths['/api/v1/publication/institutional-pdf'];
+  assert.deepEqual(Object.keys(personal), ['get']);
+  assert.deepEqual(Object.keys(institution), ['get', 'post']);
+  assert.ok(!('requestBody' in personal.get));
+  assert.ok(!('requestBody' in institution.get));
+  for (const operation of [personal.get, institution.get, institution.post]) {
+    assert.deepEqual(operation.security, [{ session: [] }, { bearer: [] }]);
+  }
+  assert.equal(file.components.schemas.InstitutionalPdfApproval.additionalProperties, false);
   assert.deepEqual(file.paths['/api/v1/publication/compute-policy'].get.security, []);
   assert.deepEqual(file.paths['/api/v1/publication/validate/press-connection'].post.security, [{ session: [] }, { bearer: [] }]);
   const operations = file.components.schemas.ServerComputePolicy.properties?.operations;

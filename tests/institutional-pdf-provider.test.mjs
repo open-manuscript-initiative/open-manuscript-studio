@@ -15,11 +15,12 @@ const input = digest(body);
 const config = { origin, host, region, verifyKey, render: () => pdf };
 const fixture = providerFixture(createInstitutionalPdfHandler, config, INSTITUTIONAL_PATH, body);
 
+const membershipId = '1c2a4728-9d0f-40c8-8ee2-7cf77483cc47';
 function grant({ job = randomBytes(16).toString('hex'), hash = input, dest = host, country = region,
   issued = now(), key = keys.privateKey, nonce = randomBytes(32), policy } = {}) {
   const proof = digest(nonce);
   const commitment = JSON.stringify([INSTITUTIONAL_PROTOCOL, 'https://' + dest, country, job, hash, proof, issued]);
-  const permit = policy ? policy.issue(job, hash, proof) : issued + '.' + sign(null, Buffer.from(commitment), key).toString('base64url');
+  const permit = policy ? policy.issue(membershipId, job, hash, proof) : issued + '.' + sign(null, Buffer.from(commitment), key).toString('base64url');
   assert.ok(permit);
   const authorization = 'Bearer omipdf2_' + permit + '.' + nonce.toString('hex');
   return { job, path: '/jobs/' + job, headers: { authorization, 'x-omi-compute-input': hash } };
@@ -223,7 +224,7 @@ test('real Studio grant, independent HTTPS process and dedicated Unix socket ren
       createGrant(authority) {
         const policy = readInstitutionalPdfPolicy({
           DEPLOYMENT_MODE: 'institutional', FRONTEND_ORIGIN: origin,
-          STUDIO_INSTITUTIONAL_PDF_MEMBERSHIPS: '1c2a4728-9d0f-40c8-8ee2-7cf77483cc47',
+          STUDIO_INSTITUTIONAL_PDF_MEMBERSHIPS: membershipId,
           STUDIO_INSTITUTIONAL_PDF_INSTITUTION_ID: '947888b7-948c-4c8f-9b99-376302d3009a',
           STUDIO_INSTITUTIONAL_PDF_REGION: region, STUDIO_INSTITUTIONAL_PDF_ORIGIN: 'https://' + authority,
           STUDIO_INSTITUTIONAL_PDF_APPROVED_INPUTS: input,

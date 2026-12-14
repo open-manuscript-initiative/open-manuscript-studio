@@ -33,7 +33,15 @@ export function readInstitutionalPdfPolicy(environment: NodeJS.ProcessEnv) {
     const members = memberships?.split(',');
     if (!members?.length || members.length > 256 || members.some(value => !z.uuid().safeParse(value).success)) return null;
     const approved = inputs ? inputs.split(',') : [];
-    if (approved.length > 256 || approved.some(value => !/^[a-f0-9]{64}$/.test(value))) return null;
+    if (approved.length > 256) return null;
+    const bindings = new Set<string>();
+    for (const entry of approved) {
+      // A bare digest is unambiguous only for a single authorized membership.
+      const fields = entry.split(':');
+      const [member, digest] = fields.length === 1 && members.length === 1 ? [members[0], entry] : fields;
+      if (fields.length > 2 || !member || !members.includes(member) || !digest || !/^[a-f0-9]{64}$/.test(digest)) return null;
+      bindings.add(member + ':' + digest);
+    }
     const signingKey = createPrivateKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'pkcs8' });
     if (signingKey.asymmetricKeyType !== 'ed25519' ||
         signingKey.export({ format: 'der', type: 'pkcs8' }).toString('base64') !== key) return null;
@@ -42,8 +50,8 @@ export function readInstitutionalPdfPolicy(environment: NodeJS.ProcessEnv) {
     return Object.freeze({
       institutionId, destination,
       allowsMember: (membershipId: string) => members.includes(membershipId),
-      issue(job: string, input: string, proof: string): string | null {
-        if (!approved.includes(input)) return null;
+      issue(memberId: string, job: string, input: string, proof: string): string | null {
+        if (!bindings.has(memberId + ':' + input)) return null;
         const iat = Math.floor(Date.now() / 1000);
         const message = JSON.stringify([protocol, origin, region, job, input, proof, iat]);
         return iat + '.' + sign(null, Buffer.from(message), signingKey).toString('base64url');
