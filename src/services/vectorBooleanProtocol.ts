@@ -1,5 +1,5 @@
 import { ImageEditingError, type ImageEditingErrorCode } from '../model/imageEditing';
-import { readVectorPath, type VectorMatrix } from '../model/vectorDocumentEditing';
+import { readVectorPath, type VectorMatrix } from './vectorDocumentEditing';
 
 export type VectorBooleanOperation = 'union' | 'intersection' | 'subtract' | 'exclude';
 export const VECTOR_BOOLEAN_MAX_INPUT_SEGMENTS = 4096;

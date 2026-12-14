@@ -1,6 +1,6 @@
 import paper from 'paper/dist/paper-core.js';
 import { ImageEditingError } from '../model/imageEditing';
-import { readVectorPath, serializeVectorPath } from '../model/vectorDocumentEditing';
+import { readVectorPath, serializeVectorPath } from './vectorDocumentEditing';
 import { validateVectorBooleanRequest, VECTOR_BOOLEAN_MAX_OUTPUT_SEGMENTS, type VectorBooleanRequest } from './vectorBooleanProtocol';
 
 /** Curve intersections run without a DOM, canvas, rasterization, or network. */

@@ -5,7 +5,7 @@ import {
   applyVectorDocumentEdit as edit, inspectVectorDocument as inspect, readVectorPath as path,
   serializeVectorPath, editVectorPathNode, insertVectorPathNode, deleteVectorPathNode, shapeVectorPathNode,
   parseVectorTransform, transformVectorPoint, invertVectorMatrix, multiplyVectorMatrices,
-} from '../src/model/vectorDocumentEditing.ts';
+} from '../src/services/vectorDocumentEditing.ts';
 
 const svg = (body: string, root = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100" ${root}>${body}</svg>`;
 const element = (source: string, id: string) => inspect(source).elements.find(item => item.id === id)!;

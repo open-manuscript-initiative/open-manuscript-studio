@@ -1,7 +1,7 @@
 import * as OpenType from 'opentype.js';
 import type { RenderOptions, Font } from 'opentype.js';
 import { ImageEditingError } from '../model/imageEditing';
-import { serializeVectorPath, type VectorPathSegment } from '../model/vectorDocumentEditing';
+import { serializeVectorPath, type VectorPathSegment } from './vectorDocumentEditing';
 import { validateVectorFontRequest, VECTOR_FONT_MAX_COMMANDS, VECTOR_FONT_MAX_GLYPHS,
   type VectorFontOutlineRequest, type VectorFontOutlineResult } from './vectorFontOutlineProtocol';
 

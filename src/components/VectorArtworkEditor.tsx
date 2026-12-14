@@ -3,7 +3,7 @@ import {
   applyVectorDocumentEdit, inspectVectorDocument, invertVectorMatrix, readVectorPath,
   serializeVectorPath, transformVectorPoint,
   type VectorBounds, type VectorDocumentEdit, type VectorElementInfo, type VectorPathSegment,
-} from '../model/vectorDocumentEditing';
+} from '../services/vectorDocumentEditing';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import './vector-artwork-editor.css';
 

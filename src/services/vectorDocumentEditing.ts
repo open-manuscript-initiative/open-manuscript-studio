@@ -1,6 +1,6 @@
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
-import { ImageEditingError } from './imageEditing';
-import { inspectSvgImage, resolveSvgPresentations } from '../services/svgImageEditing';
+import { ImageEditingError } from '../model/imageEditing';
+import { inspectSvgImage, resolveSvgPresentations } from './svgImageEditing';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const LIMIT = 10_000_000;

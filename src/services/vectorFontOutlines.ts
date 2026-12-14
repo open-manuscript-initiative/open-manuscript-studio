@@ -1,6 +1,6 @@
 import { DOMParser, XMLSerializer, type Element as XmlElement } from '@xmldom/xmldom';
 import { ImageEditingError } from '../model/imageEditing';
-import { inspectVectorDocument, parseVectorTransform, readVectorPath } from '../model/vectorDocumentEditing';
+import { inspectVectorDocument, parseVectorTransform, readVectorPath } from './vectorDocumentEditing';
 import { inspectSvgImage } from './svgImageEditing';
 import { runBoundedLocalWorker, type LocalWorkerPort } from './boundedLocalWorker';
 import { decodeVectorFontReply, validateVectorFontRequest, VECTOR_FONT_MAX_COMMANDS, VECTOR_FONT_TIMEOUT_MS,

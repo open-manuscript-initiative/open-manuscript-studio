@@ -1,6 +1,6 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { ImageEditingError } from '../model/imageEditing';
-import { applyVectorDocumentEdit, inspectVectorDocument, invertVectorMatrix, multiplyVectorMatrices, readVectorPath } from '../model/vectorDocumentEditing';
+import { applyVectorDocumentEdit, inspectVectorDocument, invertVectorMatrix, multiplyVectorMatrices, readVectorPath } from './vectorDocumentEditing';
 import { inspectSvgImage } from './svgImageEditing';
 import { runBoundedLocalWorker, type LocalWorkerPort } from './boundedLocalWorker';
 import { decodeVectorBooleanReply, validateVectorBooleanRequest, VECTOR_BOOLEAN_MAX_OUTPUT_SEGMENTS, VECTOR_BOOLEAN_TIMEOUT_MS,

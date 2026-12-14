@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import opentype from 'opentype.js';
 import { ImageEditingError } from '../src/model/imageEditing.ts';
-import { inspectVectorDocument, applyVectorDocumentEdit, readVectorPath } from '../src/model/vectorDocumentEditing.ts';
+import { inspectVectorDocument, applyVectorDocumentEdit, readVectorPath } from '../src/services/vectorDocumentEditing.ts';
 import { outlineVectorText } from '../src/services/vectorFontOutlines.ts';
 import { buildVectorFontOutlines } from '../src/services/vectorFontOutlineKernel.ts';
 import { validateVectorFontBytes, validateVectorFontRequest, decodeVectorFontReply,

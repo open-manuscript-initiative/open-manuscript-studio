@@ -129,7 +129,7 @@ test('SVG service preserves editable artwork through actual Office/HTML/EPUB exp
   const result = await page.evaluate(async ({ blockId, sourceAssetId }) => {
     const [{ useStudioStore }, actions, vector, { DEFAULT_IMAGE_EDITS }, assets, repository, { buildRegisteredExport }, { buildOmiContainer },
       { inspectOmiContainer }, { buildHtmlPackage }, { readLocalManuscriptBytes }, { parseDocxManuscript }, { walkManuscriptStructure }] = await Promise.all([
-      import('/src/app/useStudioStore.ts'), import('/src/app/imageEditingActions.ts'), import('/src/model/vectorDocumentEditing.ts'),
+      import('/src/app/useStudioStore.ts'), import('/src/app/imageEditingActions.ts'), import('/src/services/vectorDocumentEditing.ts'),
       import('/src/model/imageEditing.ts'), import('/src/model/assets.ts'), import('/src/services/assetRepository.ts'),
       import('/src/services/exchangeAdapters.ts'), import('/src/services/omiContainer.ts'), import('/src/services/omiContainerImport.ts'),
       import('/src/services/exportHtmlPackage.ts'), import('/src/services/localManuscriptImport.ts'), import('/src/services/docxManuscriptImport.ts'),
@@ -320,7 +320,7 @@ test('SVG service runs Boolean geometry in the actual worker and preserves a cur
   await installMockStudioApi(page); await page.goto('/');
   const result = await page.evaluate(async () => {
     const [{ applyVectorBoolean }, { inspectVectorDocument }] = await Promise.all([
-      import('/src/services/vectorBooleanOperations.ts'), import('/src/model/vectorDocumentEditing.ts'),
+      import('/src/services/vectorBooleanOperations.ts'), import('/src/services/vectorDocumentEditing.ts'),
     ]);
     const ring = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><circle id="outer" cx="50" cy="50" r="40" fill="red"/><circle id="inner" cx="50" cy="50" r="20" fill="red"/></svg>';
     const rectangles = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect id="left" x="10" y="10" width="50" height="40" fill="red"/><rect id="right" x="40" y="10" width="50" height="40" fill="red"/></svg>';
@@ -356,7 +356,7 @@ test('SVG service rejects object mutation and original restoration after externa
   const result = await page.evaluate(async ({ blockId, sourceAssetId }) => {
     const [{ useStudioStore }, actions, vector, { DEFAULT_IMAGE_EDITS }, { stageUpdateVisualBlock }, { createTextBox },
       { findManuscriptBlock }, repository, { sha256Hex }] = await Promise.all([
-      import('/src/app/useStudioStore.ts'), import('/src/app/imageEditingActions.ts'), import('/src/model/vectorDocumentEditing.ts'),
+      import('/src/app/useStudioStore.ts'), import('/src/app/imageEditingActions.ts'), import('/src/services/vectorDocumentEditing.ts'),
       import('/src/model/imageEditing.ts'), import('/src/app/visualBlockActions.ts'), import('/src/model/textBoxes.ts'),
       import('/src/model/manuscriptTreeTraversal.ts'), import('/src/services/assetRepository.ts'), import('/src/model/assets.ts'),
     ]);
@@ -437,7 +437,7 @@ test('a new blank SVG accepts real letter outlines and a long freehand path whil
   await expect(dialog).toHaveCount(0);
   const result = await page.evaluate(async id => {
     const [{ useStudioStore }, { findManuscriptBlock }, { inspectVectorDocument }] = await Promise.all([
-      import('/src/app/useStudioStore.ts'), import('/src/model/manuscriptTreeTraversal.ts'), import('/src/model/vectorDocumentEditing.ts'),
+      import('/src/app/useStudioStore.ts'), import('/src/model/manuscriptTreeTraversal.ts'), import('/src/services/vectorDocumentEditing.ts'),
     ]);
     const visual = findManuscriptBlock(useStudioStore.getState().manuscript.sections, id!)!.block.visual!;
     if (visual.kind !== 'image' || !visual.imageEditing?.vector) throw new Error('The new SVG was not preserved as an editable vector');

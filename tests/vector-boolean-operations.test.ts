@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ImageEditingError } from '../src/model/imageEditing.ts';
-import { inspectVectorDocument, readVectorPath } from '../src/model/vectorDocumentEditing.ts';
+import { inspectVectorDocument, readVectorPath } from '../src/services/vectorDocumentEditing.ts';
 import { applyVectorBoolean } from '../src/services/vectorBooleanOperations.ts';
 import { buildVectorBoolean } from '../src/services/vectorBooleanKernel.ts';
 import { validateVectorBooleanRequest, decodeVectorBooleanReply,
