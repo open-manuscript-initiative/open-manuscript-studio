@@ -4,7 +4,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { useAuthStore } from '../store/authStore';
 import { subscribeNativeServerSelection } from '../platform/nativeServerSelection';
-import { nativePdfCaller } from '../services/privatePdfSnapshot';
+import { nativePdfCaller } from '../platform/pdfExportContext';
 import { saveExportBlob, saveExportBlobWithSidecar } from '../services/exportFileDelivery';
 import { downloadBlobInBrowser } from '../services/browserBlobDownload';
 import { buildSelectedPdfSource, pdfFileName, type PdfContentMode, type PdfExportMode } from '../services/exportPdf';

@@ -130,9 +130,10 @@ print quality or establish how the operator handles the manuscript.
 
 ## Studio deployment
 
-Use `DEPLOYMENT_MODE=personal`. The optional API setting
-`STUDIO_PERSONAL_PDF_ENABLED` defaults to `true`. Set it to `false` and
-restart the API to disable new approvals. Other spellings deny permission.
+**Upgrade:** explicitly set both `DEPLOYMENT_MODE=personal` and
+`STUDIO_PERSONAL_PDF_ENABLED=true` and restart the API to allow this experiment.
+An omitted value now denies access. Remove the flag or set it to `false`
+and restart to disable new approvals. See [ADR-039](adr-039-open-compute.md).
 Institutional deployments always deny access. The permission is independent
 of server processing and works in `STUDIO_COMPUTE_MODE=coordination-only`.
 Enabling it starts no job and contacts no provider.

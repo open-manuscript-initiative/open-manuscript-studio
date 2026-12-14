@@ -3,7 +3,7 @@
 The PDF processing dialog can check a separately operated HTTPS service using
 the [fixed two-page sample](../../src/services/pdfProviderProtocol.ts). This
 experimental protocol tests a renderer connection, job ownership, progress,
-recovery, artifact verification and removal. It has no assigned OMI-SPEC ID.
+recovery, artifact verification and removal. It is an experimental binding under [ADR-039](adr-039-open-compute.md), not a certified provider.
 
 ## In Studio
 

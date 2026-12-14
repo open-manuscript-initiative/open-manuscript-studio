@@ -162,6 +162,7 @@ test('signature binds the approved digest, destination, job, proof and current t
   const start = Math.floor(Date.now() / 1000);
   const response = await send(request);
   assert.equal(response.status, 200);
+  assert.match(response.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
   const result = await response.json() as { permit: string };
   assert.deepEqual(Object.keys(result), ['permit']);
   assert.match(result.permit, /^\d{10}\.[A-Za-z0-9_-]{86}$/);
@@ -177,4 +178,18 @@ test('signature binds the approved digest, destination, job, proof and current t
     changed[index] = 'changed';
     assert.equal(check(changed), false);
   }
+});
+
+test('an approved digest belongs only to its listed membership, including after a change', async t => {
+  const other = randomUUID();
+  const config = { ...settings, STUDIO_INSTITUTIONAL_PDF_MEMBERSHIPS: membershipId + ',' + other };
+  assert.equal(readInstitutionalPdfPolicy(config), null, 'bare hashes are ambiguous with multiple members');
+  assert.equal(readInstitutionalPdfPolicy({ ...config, STUDIO_INSTITUTIONAL_PDF_APPROVED_INPUTS: randomUUID() + ':' + input }), null);
+  const send = await serve(t, { ...config, STUDIO_INSTITUTIONAL_PDF_APPROVED_INPUTS:
+    membershipId + ':' + input + ',' + other + ':' + 'c'.repeat(64) });
+  assert.equal((await send(request)).status, 200);
+  assert.equal((await send()).status, 200);
+  member = { ...verified, id: other };
+  assert.equal((await send(request)).status, 403);
+  assert.equal((await send({ ...request, input: 'c'.repeat(64) })).status, 200);
 });

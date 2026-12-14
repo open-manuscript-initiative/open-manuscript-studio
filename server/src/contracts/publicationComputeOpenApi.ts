@@ -5,7 +5,9 @@ import {
   pressValidationConnectionRequestSchema,
 } from '../services/pressValidationConnection.js';
 
-/** Snapshot only the v1 discovery and connection DTOs, not the worker protocol. */
+import { approval, institutionalAccess, institutionalPermit, personalAccess } from './privatePdf.js';
+
+/** Studio API only. Provider requests and worker transports are separate protocols. */
 export function publicationComputeOpenApi() {
   const json = (schema: unknown) => ({ content: { 'application/json': { schema } } });
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -19,8 +21,27 @@ export function publicationComputeOpenApi() {
     error: z.strictObject({ code: z.literal(code), message: z.string() }),
   })));
   const rateLimit = { description: 'Global API rate limit, before route admission.', ...error('RATE_LIMIT_EXCEEDED') };
+  const privateOperation = (operationId: string, description: string, result: string, code: string) => {
+    const denied = json(z.toJSONSchema(z.strictObject({ error: z.strictObject({ code: z.literal(code) }) })));
+    return {
+      operationId, description, security: [{ session: [] }, { bearer: [] }],
+      responses: {
+        '200': { description: 'Applies only to this request.', headers, ...json(ref(result)) },
+        '400': { description: 'Unexpected method, query, body or approval.', headers, ...denied },
+        '401': { description: 'Missing or invalid session.', headers, ...error('NOT_AUTHENTICATED') },
+        '403': { description: 'Deployment, membership, approval or cookie origin denied.', headers: noStore,
+          ...json({ oneOf: [denied.content['application/json'].schema,
+            error('COOKIE_ORIGIN_FORBIDDEN').content['application/json'].schema] }) },
+        '429': rateLimit,
+        '503': { description: 'Authorization unavailable.', headers, ...denied },
+      },
+    };
+  };
+  const permit = privateOperation('issueInstitutionalPdfPermit',
+    'Compact JSON only (1024 bytes maximum, no query or repeated keys). Recheck current membership and approved input pair. Do not replay.',
+    'InstitutionalPdfPermit', 'INSTITUTIONAL_PDF_DENIED');
   return {
-    openapi: '3.1.0', info: { title: 'Studio publication compute policy and press validation connection', version: '1.0.0-draft.1' },
+    openapi: '3.1.0', info: { title: 'Studio publication compute policy and press validation connection', version: '1.0.0-draft.2' },
     paths: {
       '/api/v1/publication/compute-policy': { get: {
         operationId: 'getServerComputePolicy', security: [],
@@ -48,10 +69,30 @@ export function publicationComputeOpenApi() {
             ...json(ref('PressValidationConnectionFailure')) },
         },
       } },
+      '/api/v1/publication/personal-pdf': {
+        get: privateOperation('getPersonalPdfAccess',
+          'Bodyless, no query. Account eligibility only; not a provider credential or confidential grant.',
+          'PersonalPdfAccess', 'PERSONAL_PDF_DENIED'),
+      },
+      '/api/v1/publication/institutional-pdf': {
+        get: privateOperation('getInstitutionalPdfAccess',
+          'Bodyless, no query. Discover the configured destination without granting a job.',
+          'InstitutionalPdfAccess', 'INSTITUTIONAL_PDF_DENIED'),
+        post: { ...permit, requestBody: { required: true, ...json(ref('InstitutionalPdfApproval')) },
+          responses: { ...permit.responses,
+            '413': { description: 'Approval exceeds 1024 bytes.', headers, content: permit.responses['400'].content },
+            '415': { description: 'Unsupported encoding.', headers, content: permit.responses['400'].content },
+          },
+        },
+      },
     },
     components: {
       securitySchemes: { session: { type: 'apiKey', in: 'cookie', name: 'omi_session' }, bearer: { type: 'http', scheme: 'bearer' } },
       schemas: {
+        PersonalPdfAccess: z.toJSONSchema(personalAccess),
+        InstitutionalPdfAccess: z.toJSONSchema(institutionalAccess),
+        InstitutionalPdfApproval: z.toJSONSchema(approval),
+        InstitutionalPdfPermit: z.toJSONSchema(institutionalPermit),
         ServerComputePolicy: z.toJSONSchema(serverComputePolicySchema),
         PressValidationConnectionRequest: z.toJSONSchema(pressValidationConnectionRequestSchema),
         PressValidationConnectionReport: z.toJSONSchema(pressValidationConnectionReportSchema),

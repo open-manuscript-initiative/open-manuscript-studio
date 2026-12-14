@@ -6,7 +6,7 @@ those exact bytes and confirmation from the signed-in user for each attempt.
 It is disabled by default. Local rendering, shared server policy, the
 [public two-page test](external-pdf-probe.md), PDF/X and OJS/OMP publication
 keep their existing selection and approval rules. This experimental profile
-has no assigned OMI-SPEC number.
+falls within the Reserved scope of OMI-SPEC-311; see [ADR-039](adr-039-open-compute.md).
 
 ## Check the institutional provider before export
 
@@ -98,14 +98,17 @@ Set the following environment variables with the prefix
 | ORIGIN | Canonical HTTPS DNS origin of the provider, for example `https://pdf.example.org:8443`, without a trailing slash |
 | REGION | Two-letter uppercase EU country code, such as `HU` |
 | SIGNING_KEY | Contents of signing.b64, Ed25519 PKCS#8 DER in base64 |
-| APPROVED_INPUTS | Comma-separated lowercase SHA-256 digests of reviewed JSON snapshots, up to 256. Leave empty for discovery only. |
+| APPROVED_INPUTS | Up to 256 comma-separated `membershipUUID:sha256` pairs. Use the lowercase SHA-256 of the reviewed JSON bytes. Empty means discovery only. |
 
 Use the membership record ID shown by the institution profile API, distinct
 from the user and institution IDs. Use no whitespace or wildcards. Invalid
 settings disable access. Check the institution, recipient and review scope
-before granting access. All approved memberships in this deployment can
-process any approved input they possess. No document can be retrieved by
-digest. Start with a single authorized membership if approvals differ.
+before granting access. **Upgrade:** a bare digest is accepted only when
+exactly one member is configured. For multiple members replace each bare
+digest with explicit pairs before restart. A bare digest in a multi-member
+list or a pair for an unlisted member disables the configuration. To remove
+a member, remove their pairs as well. A digest cannot retrieve a document.
+The signed provider permit contains neither the user nor the membership ID.
 
 Both discovery and issuance require an authenticated session, active account,
 active institution and a listed OWNER, ADMIN or MEMBER membership. Invitations,

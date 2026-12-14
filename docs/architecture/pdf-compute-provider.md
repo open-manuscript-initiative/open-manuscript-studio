@@ -104,12 +104,11 @@ A dishonest processor could manufacture both an artifact and its digest.
 
 ## Interoperability and further work
 
-This experimental profile has no assigned OMI-SPEC identifier. The
-[specification registry](https://github.com/open-manuscript-initiative/omi/blob/main/docs/governance/specification-registry.md)
-already covers API interoperability (310), capability claims (350),
-publication identity (230) and rendering profiles (240). A separate proposal
-should first establish which job lifecycle rules independent implementations
-need beyond those models. The working name in #1391 remains provisional.
+[OMI-SPEC-311](https://openmanuscript.org/docs/specifications/open-compute-interface/)
+is Reserved / Exploratory, without an accepted normative version.
+[ADR-039](adr-039-open-compute.md) separates Studio authorization, direct
+provider execution, rendering evidence and publication. Keep the existing
+wire tokens; no 311 conformance or Stable promotion follows from reservation.
 
 [LCC-13b](external-pdf-probe.md) adds an independent HTTPS provider and
 asynchronous job lifecycle for a fixed two-page test. Its diagnostic

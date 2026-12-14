@@ -1,11 +1,10 @@
-import { nativeServerRevision } from '../platform/nativeServerSelection';
-import { PERSONAL_INSPECTION_ORIGINS } from './personalPdfProtocol';
+import { capturePdfPlatform } from '../platform/pdfExportContext';
 import { studioApiFetch } from '../platform/studioApiTransport';
 import { useAuthStore } from '../store/authStore';
 import { publicationProvenanceBudget, utf8ByteLength } from './publicationProvenanceBudget';
 import { RemotePdfError } from './remotePdfJob';
 import { captureServerComputeIdentity } from './serverComputePolicy';
-import { getStudioApiBaseUrl, isNativeStudioRuntime, normalizeNativeStudioServerOrigin } from './studioServer';
+import { getStudioApiBaseUrl } from './studioServer';
 import { readBoundedJsonBody, validationSha256 } from './validationResponse';
 
 type Approval = {
@@ -39,28 +38,17 @@ export async function pdfAccess(signal: AbortSignal, request: { kind: 'personal'
 
 export type PdfApproval = { approved: boolean; origin: string; input: string; environmentDigest?: string };
 
-export function nativePdfCaller() {
-  const location = globalThis.location;
-  const caller = location && location.protocol + '//' + location.host;
-  return isNativeStudioRuntime() && globalThis.isSecureContext && PERSONAL_INSPECTION_ORIGINS.includes(caller)
-    ? caller : undefined;
-}
-
 export function privatePdfContext(signal: AbortSignal, assertDocument: () => void, nativeCaller?: string) {
-  const revision = nativeServerRevision();
   const api = getStudioApiBaseUrl();
   const identity = captureServerComputeIdentity();
   const userId = useAuthStore.getState().session?.userId;
-  const valid = nativeCaller
-    ? nativeCaller === nativePdfCaller() && api.startsWith('https://') && normalizeNativeStudioServerOrigin(api) === api
-    : !isNativeStudioRuntime() && (!api || api.startsWith('https://') || api === globalThis.location?.origin);
-  if (!userId || !globalThis.isSecureContext || !valid) {
+  const currentPlatform = capturePdfPlatform(api, nativeCaller);
+  if (!userId || !currentPlatform) {
     throw new RemotePdfError('authorization');
   }
   const current = () => {
     signal.throwIfAborted();
-    const changed = nativeCaller ? nativeCaller !== nativePdfCaller() || revision !== nativeServerRevision() : isNativeStudioRuntime();
-    if (!identity() || api !== getStudioApiBaseUrl() || changed) throw new RemotePdfError('consent');
+    if (!identity() || api !== getStudioApiBaseUrl() || !currentPlatform()) throw new RemotePdfError('consent');
     assertDocument();
   };
   current();
