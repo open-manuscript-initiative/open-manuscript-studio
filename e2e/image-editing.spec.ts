@@ -213,7 +213,7 @@ test('fallback rendering preserves pixels and cancellation, unsupported inputs a
     };
     const cancelled = new AbortController(); cancelled.abort();
     errors.push(await reject(renderEditedImage(bytes, 'image/png', DEFAULT_IMAGE_EDITS, { signal: cancelled.signal })));
-    errors.push(await reject(renderEditedImage(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/svg+xml', DEFAULT_IMAGE_EDITS)));
+    errors.push(await reject(renderEditedImage(new TextEncoder().encode('GIF89a'), 'image/gif', DEFAULT_IMAGE_EDITS)));
     errors.push(await reject(renderEditedImage(bytes, 'image/jpeg', DEFAULT_IMAGE_EDITS)));
     errors.push(await reject(renderEditedImage(new Uint8Array([0, 1, 2]), 'image/png', DEFAULT_IMAGE_EDITS)));
     const hugeHeader = bytes.slice();

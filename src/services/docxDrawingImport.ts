@@ -4,6 +4,7 @@ import { TEXT_BOX_CONTENT_PROFILE, encodeTextBoxContent } from "../model/textBox
 import { DOMParser as XmlParser, XMLSerializer as XmlSerializer, type Node as XmlNode } from "@xmldom/xmldom";
 import type { DocxImportWarning } from "../model/docxImport";
 import type { OmiImageBlockData, OmiTextBox } from "../types/omi";
+import { inspectSvgImage } from './svgImageEditing';
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const WP =
@@ -11,6 +12,7 @@ const WP =
 const A = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const MC = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
 const EMU = 9525; // 96 CSS pixels per inch
 
 /** Parse Office XML with a non-HTML parser; malformed packages are left untouched. */
@@ -83,11 +85,36 @@ export async function prepareWordDrawings(
   const images = new Map<string, ImageData>();
   const warnings: DocxImportWarning[] = [];
   // Keep the monograph fast path allocation-free for ordinary documents.
-  if (!/(?:AlternateContent|txbxContent|srcRect)\b/.test(xml))
+  if (!/(?:AlternateContent|txbxContent|srcRect|svgBlip)\b/.test(xml))
     return { xml, images, warnings };
   const doc = parseWordXml(xml);
   if (!doc) return { xml, images, warnings };
   selectAlternateDrawings(doc);
+  // Office stores a PNG compatibility preview in the main blip. Prefer its
+  // native SVG extension after local-resource and static-SVG admission, so a
+  // Studio -> Word -> Studio round trip does not flatten editable artwork.
+  for (const vector of elements(doc, SVG, 'svgBlip')) {
+    const blip = ancestor(vector, A, ['blip']);
+    const container = blip ? ancestor(blip, WP, ['inline', 'anchor']) : undefined;
+    const relation = relationships.get(vector.getAttributeNS(R, 'embed') ?? '');
+    if (!blip || !container || !relation || relation.targetMode?.toLowerCase() === 'external') continue;
+    const path = wordTarget(relation.target);
+    if (!/\.svg$/i.test(path) || !archive.has(path)) continue;
+    const bytes = await archive.bytes(path);
+    const svg = inspectSvgImage(bytes);
+    const layout = readWordPictureLayout(container);
+    const props = child(container, WP, 'docPr');
+    let key = `omi-svg-${images.size}`;
+    while (relationships.has(key) || images.has(key)) key += '-';
+    images.set(key, {
+      src: dataUrl(bytes, 'image/svg+xml'), mediaType: 'image/svg+xml', sourcePart: path,
+      fileName: path.split('/').pop() || 'figure.svg',
+      width: layout ? layout.cx / EMU : svg.width, height: layout ? layout.cy / EMU : svg.height,
+      ...(layout ? { wordPicture: layout } : {}),
+      alt: props?.getAttribute('descr') || props?.getAttribute('name') || '',
+    });
+    blip.setAttributeNS(R, 'r:embed', key);
+  }
   const vmlLinks=normalizeVmlTextBoxes(doc);
   const linkedNames=new Set([...vmlLinks.values()].flatMap(link=>link.next?[link.name,link.next]:[]));
   const anchors = [

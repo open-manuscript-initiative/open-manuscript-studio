@@ -11,6 +11,8 @@ import type { OmiManuscript } from '../types/omi';
 import { utf8ByteLength } from './publicationProvenanceBudget';
 import { getAssetPayload } from './assetRepository';
 import { renderHtmlArticle } from './exportHtml';
+import { inspectSvgImage } from './svgImageEditing';
+import { readSvgImageDataUrl } from './svgImageExport';
 
 export const OMI_HTML_PUBLICATION_RENDERER_VERSION = '0.1.0' as const;
 
@@ -54,7 +56,7 @@ export async function buildPublicationHtmlArtifact(
     );
   }
 
-  return inlinePublicationArtifactImages(result.html, manuscript, undefined, false, assetOwnerId);
+  return inlinePublicationArtifactImages(result.html, manuscript, undefined, true, assetOwnerId);
 }
 
 /** Validate only referenced resources and inline exact registered bytes; never fetch remotely. */
@@ -93,7 +95,7 @@ export async function inlinePublicationArtifactImages(
     const asset = assets.get(source);
     if (!asset) {
       if (!allowed.test(source)) throw new Error(
-        'HTML publication images must be embedded PNG, JPEG, GIF or WebP files. Import remote images first.',
+        `HTML publication images must be embedded PNG, JPEG, GIF, WebP${allowSvg ? ' or safe SVG' : ''} files. Import remote images first.`,
       );
       continue;
     }
@@ -106,11 +108,15 @@ export async function inlinePublicationArtifactImages(
   if (size > maxBytes) {
     throw new Error(`The publication input exceeds the ${Math.floor(maxBytes / 1024 / 1024)} MiB limit.`);
   }
+  if (allowSvg) for (const source of occurrences.keys()) {
+    if (!assets.has(source)) readSvgImageDataUrl(source);
+  }
   for (const [source, asset] of assets) {
     const bytes = await readAsset(assetOwnerId, asset.id);
     if (!bytes || bytes.byteLength !== asset.size || (await sha256Hex(bytes)) !== asset.digest) {
       throw new Error(`Image integrity check failed: ${asset.id}`);
     }
+    if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
     let binary = '';
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
     embedded.set(source, `data:${asset.mediaType};base64,${btoa(binary)}`);

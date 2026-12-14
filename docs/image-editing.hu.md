@@ -1,8 +1,11 @@
 # Képszerkesztés a Stúdióban
 
-A kézirat raszteres ábrái közvetlenül a Stúdióban szerkeszthetők. A feldolgozás
-a felhasználó eszközén történik. A szerkesztő megőrzi az eredeti képet, és a
-beállítások elfogadásakor külön PNG-változatot készít a kiadványhoz.
+A kézirat raszteres ábrái és SVG-vektorgrafikái közvetlenül a Stúdióban
+szerkeszthetők. A feldolgozás a felhasználó eszközén történik. A szerkesztő
+megőrzi az eredeti képet; elfogadáskor a raszterképből külön PNG, az SVG-ből
+külön, továbbra is vektoros SVG készül. Az SVG alakzatai, szövegei és
+görbepontjai külön is szerkeszthetők, és betűkből is készíthető módosítható
+vektoros körvonal.
 
 ## Megnyitás és használat
 
@@ -18,8 +21,10 @@ a DTP-keret helyét, méretét és elforgatását megőrzi.
    szöget, vagy tükrözd a képet vízszintesen, illetve függőlegesen.
 3. **Színállítás:** külön szabályozható a fényerő, a kontraszt és a telítettség;
    a szürkeárnyalatos megjelenítés egy kapcsolóval választható.
-4. **Kimeneti méret:** a szélesség csökkenthető; a magasság arányosan követi.
-   A szerkesztő nem nagyítja fel a képet a rendelkezésre álló felbontás fölé.
+4. **Kimeneti méret:** a szélességet megadva a magasság arányosan követi.
+   A raszterkép a rendelkezésre álló felbontásig méretezhető. Az SVG
+   felnagyítható is: a görbék és alakzatok vektorosak maradnak. Az SVG-be
+   beágyazott raszterkép felbontása ettől nem nő.
 5. **Ellenőrzés:** az eredeti és a szerkesztett előnézet között válthatsz.
    A párbeszédablak saját visszavonása és újraalkalmazása a próbálgatásokat kezeli.
 6. **Elfogadás:** az alkalmazó gomb készíti el az új képet, és menti a változást
@@ -28,14 +33,84 @@ a DTP-keret helyét, méretét és elforgatását megőrzi.
 
 Az alapbeállítások visszaállítása az aktuális próbálgatást nullázza. Az eredeti
 kép visszaállítása külön művelet: a kéziratban ismét az eredeti fájl bájtjai és
-korábbi képméretei lesznek érvényesek. A kép újbóli szerkesztése mindig a
-megőrzött eredetiből indul, így a többszöri módosítás nem okoz ismételt
+korábbi képméretei lesznek érvényesek. Újranyitáskor a korábbi beállítások és
+az SVG elemszintű módosításai betöltődnek. A teljes képre vonatkozó műveletek
+ismételt alkalmazása nem okoz egymásra halmozott átméretezést vagy újabb
 veszteséges tömörítést.
+
+## SVG-elemek szerkesztése
+
+SVG-nél a **Teljes kép** és az **Elemek szerkesztése** mód között válthatsz.
+A beszúrási menü **Új vektorgrafika** gombja üres, átlátszó rajzfelületet
+hoz létre; ezután a képnél a **Kép szerkesztése** nyitja meg a szerkesztőt.
+
+- **Alakzatok és szöveg:** téglalap, ellipszis, vonal és szöveg adható hozzá.
+  A görberajzoló kattintásokkal, a szabadkézi eszköz húzással készít útvonalat.
+  A nyitott rajz befejezhető, bezárható vagy elvethető.
+- **Kijelölés:** a rajzfelületen vagy az elemlistában kattints az elemre.
+  A Ctrl vagy Shift több elem kijelölését teszi lehetővé. Az elemlistából
+  a takarásban lévő elemek és egy csoport gyermekei is elérhetők.
+- **Elhelyezés:** húzással, nyílbillentyűvel vagy számszerű koordinátákkal
+  mozgathatsz. A Shift tíz egységgel léptet. Beállítható a méret és a
+  forgatás, és mindkét irányban tükrözhetsz.
+- **Megjelenés:** kitöltés, körvonalszín és -vastagság, fedettség,
+  vonalvég, vonalcsatlakozás és szaggatás módosítható. A színmező SVG-színt,
+  például `#243c5a` értéket, vagy `none` értéket fogad; egy meglévő helyi
+  színátmenetre is lehet hivatkozni.
+- **Szervezés:** másolás, törlés, csoportosítás, csoportbontás, előre/hátra
+  rendezés, igazítás és egyenletes elosztás érhető el.
+- **Alakzatműveletek:** a kitöltött alakzatok egyesíthetők, metszhetők,
+  kivonhatók egymásból, illetve kizárható az átfedés. A kivonásnál az
+  elöl lévő alakzat vágja ki a mögötte lévőt. A műveletek a kitöltött
+  területre vonatkoznak; külön körvonalvastagságot nem alakítanak át
+  automatikusan kitöltött területté.
+
+A **Csomópontok** eszköz a kiválasztott görbe pontjait és Bézier-fogantyúit
+jeleníti meg. Az alakzat előbb az **Alakzatok görbévé alakítása** paranccsal
+bontható szerkeszthető útvonallá. Egyenes, másod- és harmadfokú Bézier-szakasz,
+valamint ellipszisív kezelhető. Pontokat beszúrhatsz, törölhetsz, simává vagy
+sarokká alakíthatsz; a koordináták és ívparaméterek számszerűen is
+szerkeszthetők. A **Görbe adatai** részben a teljes SVG-útvonal is módosítható.
+
+A csomópontok számai a görbe saját koordinátarendszerében értendők; az elem
+elhelyezési koordinátái a rajzfelület `viewBox`-rendszerét használják.
+A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
+visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
+átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
+
+## Betűformák vektoros átszerkesztése
+
+1. Adj hozzá szöveget, vagy jelölj ki egy meglévő SVG-szövegelemet.
+2. Írd be a szöveget; állítsd be a betűméretet, betűcsaládot, betűvastagságot
+   és betűközt. Ebben az állapotban a felirat szövegként módosítható.
+3. A **Betűtípusfájl** mezőben válaszd ki a használni kívánt statikus
+   `.ttf` vagy `.otf` fájlt. Az átalakítás ennek a fájlnak a valódi
+   betűkontúrjait használja. A fájl a felhasználó eszközén marad.
+4. Válaszd a **Szöveg körvonallá alakítása** gombot. A betűk külön útvonalak
+   lesznek egy csoportban; az elemlistában egyenként kijelölhetők. A betűk
+   belső nyílásai is megmaradnak.
+5. Jelölj ki egy betűútvonalat, majd a **Csomópontok** módban módosítsd a
+   pontjait és görbéit. A betű el is forgatható, tükrözhető, színezhető,
+   vagy más kitöltött alakzattal kombinálható.
+
+A körvonalazás után az adott változat betűformái útvonalak, ezért közvetlen
+szövegbevitel helyett a pontjaikat szerkeszted. A párbeszédablak visszavonása
+visszahozza a korábbi szöveges állapotot. Az eredeti fájl a munkapéldányban
+mindvégig megmarad; a körvonalazott csoport a forrásszöveg megjelölését is
+őrzi. Ez grafikai betűszerkesztés, nem telepíthető betűtípusfájl készítése.
+
+A kiválasztott fájlnak tartalmaznia kell a szükséges karaktereket; nincs
+észrevétlen helyettesítő betűtípus. Egy művelet legfeljebb 256 karaktert
+alakít át, a betűtípusfájl legfeljebb 16 MiB lehet. A változó betűtípusok,
+az összetett írásrendszerek és az összetett SVG-szövegelrendezések külön
+előzetes körvonalazást igényelhetnek. Ilyenkor a szerkesztő megőrzi a
+szöveget, és jelzi, hogy az átalakítás nem alkalmazható.
 
 ## Mentés és közzététel
 
 Az `.omi` munkacsomag megőrzi az eredeti és a szerkesztett képet, valamint a
-szerkesztési beállításokat. A JSON-munkafájlban a hordozhatósághoz szükséges
+szerkesztési beállításokat, SVG-nél az elemszinten szerkesztett rajzot is.
+A JSON-munkafájlban a hordozhatósághoz szükséges
 képadatok beágyazva maradnak. A natív mentés és a közvetlen JSON-export az
 eszközön tárolt képfájlokat is feloldja, mielőtt létrehozza a munkafájlt.
 
@@ -46,15 +121,43 @@ A szerkesztett képnél az eredetinek és az elfogadott változatnak is
 rendelkezésre kell állnia. A sérült képadatok ellenőrzése és a kiadványexport
 képfájlokra vonatkozó követelményei továbbra is érvényesek.
 
-A kiadvány képe a jóváhagyott PNG. A HTML-csomag, az EPUB és az Office-export a
-szerkesztett képet tartalmazza; az eredeti kép és a szerkesztési recept a
-munkapéldány része. A PDF-előállítás a közös kiadványforrást használja.
-A képaláírás, az alternatív szöveg és a kéziratbeli hivatkozások megmaradnak.
+A kiadvány képe a jóváhagyott PNG vagy SVG. Az eredeti fájl és a teljes
+szerkesztési profil a munkapéldány része; az export az aktuális grafikát
+használja. A képaláírás, az alternatív szöveg és a kéziratbeli hivatkozások
+megmaradnak.
+
+| Kimenet | SVG kezelése |
+| --- | --- |
+| OMI és hordozható JSON | Eredeti, szerkesztett SVG és elemszerkesztési állapot |
+| HTML, HTML-csomag, EPUB, ODT és JATS-csomag | Ellenőrzött, aktuális SVG |
+| DOCX | Natív SVG és PNG-kompatibilitási kép; a Stúdió visszaimportáláskor az SVG-t választja |
+| Közvetlen OJS JATS-képküldés | A kiszolgáló jelenlegi raszterkép-fogadásához helyben készített PNG, jelzett átalakítással |
+| PDF | A közös kiadványforrás SVG-je kerül a kiválasztott PDF-feldolgozóhoz; az egyes SVG-effektusok végső leképezése a feldolgozótól függ |
+
+A PNG-kompatibilitási kép átlátszó, legfeljebb 8192 képpont oldalhosszú és
+16 millió képpontos; a készítés 300 dpi-nek megfelelő méretezést céloz,
+a korlátok figyelembevételével. Ez a másolat a régebbi képfogadók számára
+készül; az SVG-munkafájl vektoros marad.
+
+**Az SVG körbevágása nem adattörlés.** A kivágáson kívüli alakzatok a
+vektoros fájlban megmaradhatnak, és később újra láthatóvá tehetők. A körbevágás
+nem alkalmas bizalmas szöveg vagy ábra végleges eltávolítására. Az OMI és JSON
+munkapéldány szándékosan az eredeti állapotot is megőrzi.
 
 ## Támogatás és határok
 
 - PNG, JPEG és nem animált WebP forrás szerkeszthető. A JPEG EXIF-tájolását
   a képszerkesztő figyelembe veszi.
+- Statikus, önálló SVG szerkeszthető. A görbék, helyi színátmenetek,
+  maszkok, vágógörbék és támogatott statikus stílusok megmaradnak.
+  Szkriptek, eseménykezelők, külső betöltések, animációk, DTD-k és idegen
+  aktív tartalom nem engedélyezett. Összetett szerkesztői kiterjesztésnél
+  használj egyszerű SVG-exportot. A PDF, EPS és AI nem közvetlen
+  elemszerkesztési forrásformátum.
+- Az SVG-forrás legfeljebb 4 MiB lehet. A szerkesztő a csomópontok, egymásba
+  ágyazások, helyi hivatkozások, szűrők és geometriai adatok összetettségét
+  is korlátozza. A betűk és geometriai műveletek külön, megszakítható helyi
+  feldolgozóban futnak, időkorláttal.
 - A forrás legfeljebb 32 MiB és 40 millió képpont lehet. A végleges PNG
   legfeljebb 16 millió képpont, oldalanként 16 384 képpont és 25 MiB lehet.
   Nagyobb képnél a kivágás vagy a kimeneti szélesség csökkentése szükséges.
@@ -66,8 +169,9 @@ A képaláírás, az alternatív szöveg és a kéziratbeli hivatkozások megmar
 - A képre helyezett szerkeszthető szövegdobozoknál a geometriai műveletek
   zároltak, hogy a feliratok ne kerüljenek rossz helyre. A színállítások
   továbbra is használhatók. Egyes összetett Word-ábrák saját szerkesztőt igényelnek.
-- Az SVG-ábrák és a kutatási hálózatok a meglévő szerkesztőikben kezelhetők.
-  A borítók és egyéb kiadványanyagok képei továbbra is a saját felületükön állíthatók.
+- A kutatási hálózatok szemantikus kapcsolatai a hálózatszerkesztőben
+  kezelhetők. A borítók és egyéb kiadványanyagok képei a saját
+  felületükön állíthatók.
 - A műveletek böngészős RGB-képfeldolgozást használnak. A végleges PNG
   nem őrzi meg automatikusan a forrás ICC-/EXIF-metaadatait, és nem jelent
   független színhelyességi vagy nyomdai megfelelőségi igazolást. Az eredeti
@@ -81,3 +185,9 @@ asset-integritási és kiadványbeli elkülönítést vizsgálja. Az
 `e2e/image-editing.spec.ts` tényleges böngészőben ellenőrzi a workert,
 a képpontokat, az EXIF-tájolást, a párbeszédablakot, a megszakítást,
 a DTP-keretet és a mentés–visszanyitás–export folyamatot.
+
+Az SVG- és vektortesztcsomagok külön ellenőrzik a biztonságos SVG-feldolgozást,
+a vektoros műveleteket, valódi betűkontúrokat, geometriai kombinációkat,
+mentési integritást és a DOCX SVG/PNG-kettős képtárolását. A böngészős SVG-teszt
+a ténylegesen kirajzolt képpontokat, a csomópont- és betűszerkesztő felületet,
+valamint a visszavonás–mentés–újranyitás–eredeti-visszaállítás folyamatát vizsgálja.

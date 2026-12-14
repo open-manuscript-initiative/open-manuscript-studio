@@ -17,7 +17,7 @@ export interface EditedImageResult {
   /** Original natural dimensions after EXIF orientation, independent of preview size. */
   sourceWidth: number;
   sourceHeight: number;
-  backend: 'worker' | 'main-thread';
+  backend: 'worker' | 'main-thread' | 'vector';
 }
 
 export interface ImageEditSourceInfo {
@@ -362,13 +362,21 @@ async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recip
   }
 }
 
-/** Immutable original bytes in, a separate local PNG out. No asset mutation or
+/** Immutable original bytes in, a separate local PNG or SVG out. No asset mutation or
  * network access. Preview sizing is explicit and never used implicitly on Apply. */
 export async function renderEditedImage(bytes: Uint8Array, mediaType: string, edits: ImageEditRecipe,
   options: { previewMaxEdge?: number; signal?: AbortSignal } = {}): Promise<EditedImageResult> {
   const { signal, previewMaxEdge } = options;
   checkCancelled(signal);
   const recipe = normalizeImageEdits(edits);
+  if (mediaType.trim().toLowerCase() === 'image/svg+xml') {
+    // Keep an immutable local vector source. The SVG renderer admits the full
+    // document before constructing an image Blob; no vector is rasterized here.
+    const snapshot = Uint8Array.from(bytes);
+    const { renderEditedSvg } = await import('./svgImageEditing');
+    checkCancelled(signal);
+    return renderEditedSvg(snapshot, recipe, options);
+  }
   const info = inspectImageEditSource(bytes, mediaType);
   const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge);
   // Blob snapshots the bytes before waiting for a decode slot; callers cannot

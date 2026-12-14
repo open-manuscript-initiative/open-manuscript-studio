@@ -65,6 +65,10 @@ process.env.VITE_BUILD_DATE =
 
 export default defineConfig({
   plugins: [react(), localTypesetter()],
+  // These parsers are loaded only by disposable vector workers. Discover them
+  // before an editing session so first use cannot trigger a dev-server reload
+  // and discard an unapplied draft.
+  optimizeDeps: { include: ['opentype.js', 'paper/dist/paper-core.js'] },
   clearScreen: false,
   server: {
     port: 5173,

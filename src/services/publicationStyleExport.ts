@@ -1136,7 +1136,7 @@ async function renderStyledPublication(
   if (target === 'print') html = withInsertedPublicationPages(html, style);
   return target === 'print' || context?.embedAssets
     ? inlinePublicationArtifactImages(html, manuscript, target === 'print' ? 48 * 1024 * 1024 : 8 * 1024 * 1024,
-      target === 'print', manuscript.id, context?.readAsset)
+      true, manuscript.id, context?.readAsset)
     : html;
 }
 

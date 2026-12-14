@@ -1,6 +1,7 @@
 import type { OmiImageBlockData } from '../types/omi';
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import type { StoreZipEntry } from './simpleZip';
+import { readSvgImageDataUrl } from './svgImageExport';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const EMU = 9525;
@@ -26,17 +27,25 @@ function size(value: number | undefined, fallback: number): number {
 export class WordImageRegistry {
   private readonly parts: {id:string;path:string;type:string;bytes:Uint8Array}[]=[];
   private readonly warnings: string[];
-  constructor(warnings: string[]) { this.warnings = warnings; }
+  private readonly svgFallbacks: ReadonlyMap<string, Uint8Array>;
+  constructor(warnings: string[], svgFallbacks: ReadonlyMap<string, Uint8Array> = new Map()) { this.warnings = warnings; this.svgFallbacks = svgFallbacks; }
   render(image: OmiImageBlockData, suffix=''): string | undefined {
     const layout=normalizeWordPictureLayout(image.wordPicture);
     // Composed SVG previews may contain separate editable labels. Never export
     // the original raster alone when doing so would silently drop those labels.
     if (image.textBoxes?.length) return undefined;
-    const data=raster(layout?.originalRaster && image.src.startsWith('data:image/svg+xml;') ? layout.originalRaster : image.src);
+    const source=layout?.originalRaster && image.src.startsWith('data:image/svg+xml;') ? layout.originalRaster : image.src;
+    const vector=readSvgImageDataUrl(source);
+    const fallback=vector ? this.svgFallbacks.get(image.src) : undefined;
+    if(vector && (!fallback || fallback.length>MAX_BYTES || ![137,80,78,71,13,10,26,10].every((n,i)=>fallback[i]===n))) {
+      throw new Error('The SVG Word image requires its prepared PNG compatibility preview.');
+    }
+    const data=vector && fallback ? {bytes:fallback,ext:'png',type:'image/png'} : raster(source);
     if (!data) return undefined;
     const id=this.parts.length+1, relationship=id===1?'rIdImage':'rIdImage'+id;
     const path='media/omi-picture-'+id+'.'+data.ext;
     this.parts.push({id:relationship,path,type:data.type,bytes:data.bytes});
+    if(vector) this.parts.push({id:relationship+'Svg',path:'media/omi-picture-'+id+'.svg',type:'image/svg+xml',bytes:vector.bytes});
     const cx=size(image.width,layout?.cx??4572000),cy=size(image.height,layout?.cy??3048000);
     const alt=xml(image.alt??''),name='Picture '+id;
     const extent='<wp:extent cx="'+cx+'" cy="'+cy+'"/>';
@@ -44,7 +53,8 @@ export class WordImageRegistry {
     const properties='<wp:docPr id="'+id+'" name="'+name+'" descr="'+alt+'"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>';
     const c=layout?.crop;
     const crop=c?'<a:srcRect l="'+c.l+'" t="'+c.t+'" r="'+c.r+'" b="'+c.b+'"/>':'';
-    const graphic='<a:graphic><a:graphicData uri="'+NS+'"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+id+'" name="'+name+'" descr="'+alt+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="'+relationship+'"/>'+crop+'<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>';
+    const blip=vector ? '<a:blip r:embed="'+relationship+'"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="'+relationship+'Svg"/></a:ext></a:extLst></a:blip>' : '<a:blip r:embed="'+relationship+'"/>';
+    const graphic='<a:graphic><a:graphicData uri="'+NS+'"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+id+'" name="'+name+'" descr="'+alt+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>'+blip+crop+'<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>';
     const f=layout?.floating;
     const position=(axis:'H'|'V',p:{relativeFrom:string;align?:string;offset?:number})=>'<wp:position'+axis+' relativeFrom="'+p.relativeFrom+'">'+(p.align?'<wp:align>'+p.align+'</wp:align>':'<wp:posOffset>'+p.offset+'</wp:posOffset>')+'</wp:position'+axis+'>';
     let drawing:string;

@@ -11,6 +11,7 @@ import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import { stagePendingChanges } from '../model/workingState';
 import { deleteAssetPayload, getAssetPayload, putAssetPayload } from '../services/assetRepository';
 import { renderEditedImage } from '../services/imageEditing';
+import { inspectSvgImage } from '../services/svgImageEditing';
 import type { OmiAsset } from '../types/assets';
 import type { OmiImageBlockData } from '../types/omi';
 import { useStudioStore } from './useStudioStore';
@@ -30,6 +31,9 @@ export interface ImageEditingSession {
   sourceAsset: OmiAsset;
   sourceWasRegistered: boolean;
   source: ImageEditingState['source'];
+  /** Editable artwork before whole-image operations; separate from its immutable original. */
+  vectorSvg?: string;
+  originalVectorSvg?: string;
 }
 
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -92,8 +96,8 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
     throw new ImageEditingError('source-mismatch', 'The edited image does not match its source profile.');
   }
   const mime = previous?.source.mediaType ?? visual.mediaType;
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime) || visual.wordPicture?.originalRaster) {
-    throw new ImageEditingError('unsupported-format', 'Image editing supports local PNG, JPEG and WebP raster images.');
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(mime) || visual.wordPicture?.originalRaster) {
+    throw new ImageEditingError('unsupported-format', 'Image editing supports local PNG, JPEG, WebP and SVG images.');
   }
   const sourceId = previous?.source.assetId ?? visual.assetId;
   let asset = sourceId ? manuscript.assets?.find(candidate => candidate.id === sourceId) : undefined;
@@ -144,6 +148,11 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
     recipe, geometryLocked, canRestore: Boolean(previous) &&
       (!geometryLocked || sameImageEditGeometry(recipe, DEFAULT_IMAGE_EDITS)),
     sourceAsset: asset!, sourceWasRegistered, source };
+  if (mime === 'image/svg+xml') {
+    session.originalVectorSvg = inspectSvgImage(bytes).svg;
+    session.vectorSvg = checkedVectorArtwork(session, previous?.vector?.svg ?? session.originalVectorSvg);
+    if (geometryLocked && session.vectorSvg !== session.originalVectorSvg) session.canRestore = false;
+  }
   assertCurrent(session);
   return session;
 }
@@ -181,7 +190,7 @@ function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, ad
 }
 
 export async function applyImageEditingSession(session: ImageEditingSession, input: ImageEditRecipe,
-  signal?: AbortSignal): Promise<void> {
+  signal?: AbortSignal, vectorSvg?: string): Promise<void> {
   const recipe = normalizeImageEdits(input);
   signal?.throwIfAborted();
   assertCurrent(session);
@@ -191,7 +200,16 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   // Resetting the editing recipe must show the uncropped source. Restoring a
   // Word import's original placement is a separate action that restores its crop.
   const importedCrop = Object.values(session.source.wordPicture?.crop ?? {}).some(Boolean);
-  if (!hasImageEdits(recipe) && !importedCrop) {
+  const vectorArtwork = session.sourceMediaType === 'image/svg+xml'
+    ? checkedVectorArtwork(session, vectorSvg ?? session.vectorSvg ?? session.originalVectorSvg ?? '') : undefined;
+  if (vectorSvg !== undefined && vectorArtwork === undefined) {
+    throw new ImageEditingError('invalid-state', 'Only a vector image can contain editable vector artwork.');
+  }
+  if (session.geometryLocked && vectorArtwork !== session.vectorSvg) {
+    throw new ImageEditingError('geometry-locked', 'Keep vector objects aligned with their editable labels.');
+  }
+  const objectEdits = vectorArtwork !== undefined && vectorArtwork !== session.originalVectorSvg;
+  if (!hasImageEdits(recipe) && !importedCrop && !objectEdits) {
     if (session.visual.imageEditing) await restoreImageEditingSession(session, signal);
     return;
   }
@@ -200,12 +218,16 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
     session.source.dataUrl ?? dataUrl(session.sourceBytes, session.sourceMediaType));
   signal?.throwIfAborted();
   assertCurrent(session);
-  const result = await renderEditedImage(sourceBytes, session.sourceMediaType, recipe, { signal });
+  const result = await renderEditedImage(vectorArtwork === undefined ? sourceBytes : new TextEncoder().encode(vectorArtwork),
+    session.sourceMediaType, recipe, { signal });
   signal?.throwIfAborted();
   assertCurrent(session);
   const bytes = new Uint8Array(await result.blob.arrayBuffer());
   const baseName = (session.source.fileName ?? 'image').replace(/\.[^.]+$/, '');
-  const asset = await createAssetMetadata(bytes, { mediaType: 'image/png', fileName: `${baseName}-edited.png`,
+  const outputType = session.sourceMediaType === 'image/svg+xml' ? 'image/svg+xml' : 'image/png';
+  const extension = outputType === 'image/svg+xml' ? 'svg' : 'png';
+  if (result.blob.type !== outputType) throw new ImageEditingError('render-failed', 'The edited image has an unexpected format.');
+  const asset = await createAssetMetadata(bytes, { mediaType: outputType, fileName: `${baseName}-edited.${extension}`,
     originalFileName: session.sourceAsset.originalFileName ?? session.sourceAsset.fileName,
     provenance: { sourceFormat: 'studio-image-editor', fileName: session.source.fileName,
       sourcePart: session.sourceAsset.id, importedAt: new Date().toISOString() } });
@@ -225,7 +247,8 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
     signal?.throwIfAborted();
     assertCurrent(session);
     const source = { ...session.source, dataUrl: dataUrl(sourceBytes, session.sourceMediaType) };
-    const editing = normalizeImageEditingState({ version: 1, source, recipe, renderedAssetId: asset.id });
+    const editing = normalizeImageEditingState({ version: 1, source, recipe, renderedAssetId: asset.id,
+      ...(objectEdits ? { vector: { version: 1, svg: vectorArtwork } } : {}) });
     let width = session.visual.width, height = session.visual.height;
     if (!session.geometryLocked && (!sameImageEditGeometry(recipe, session.recipe) || !width || !height)) {
       width = width || Math.min(600, result.width);
@@ -242,7 +265,7 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
       throw new ImageEditingError('output-limit', 'The edited image has unsupported Word placement dimensions.');
     }
     const visual: OmiImageBlockData = { ...session.visual, assetId: asset.id,
-      src: dataUrl(bytes, 'image/png'), mediaType: 'image/png', fileName: asset.fileName,
+      src: dataUrl(bytes, outputType), mediaType: outputType, fileName: asset.fileName,
       width, height, imageEditing: editing, wordPicture };
     commitImage(session, visual, [session.sourceAsset, asset]);
     committed = true;
@@ -257,6 +280,15 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
       }
     }
   }
+}
+
+function checkedVectorArtwork(session: Pick<ImageEditingSession, 'sourceWidth' | 'sourceHeight'>, svg: string): string {
+  const admitted = inspectSvgImage(new TextEncoder().encode(svg));
+  const matches = (left: number, right: number) => Math.abs(left - right) <= Math.max(1, right) * 1e-9;
+  if (!matches(admitted.width, session.sourceWidth) || !matches(admitted.height, session.sourceHeight)) {
+    throw new ImageEditingError('source-mismatch', 'The editable vector viewport must match its original. Use output sizing to resize the artwork.');
+  }
+  return admitted.svg;
 }
 
 export async function restoreImageEditingSession(session: ImageEditingSession, signal?: AbortSignal): Promise<void> {

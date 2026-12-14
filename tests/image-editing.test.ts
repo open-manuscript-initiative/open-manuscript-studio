@@ -137,7 +137,7 @@ test('portable editing profiles retain distinct source and derivative identities
     { ...state, version: 2 },
     { ...state, renderedAssetId: state.source.assetId },
     { ...state, source: { ...state.source, width: 0 } },
-    { ...state, source: { ...state.source, mediaType: 'image/svg+xml' } },
+    { ...state, source: { ...state.source, mediaType: 'application/pdf' } },
     { ...state, source: { ...state.source, assetId: '../asset\n' } },
     { ...state, source: { ...state.source, width: 10_000, height: 4_001 } },
     { ...state, source: { ...state.source, dataUrl: 'https://example.test/original.png' } },
@@ -145,6 +145,33 @@ test('portable editing profiles retain distinct source and derivative identities
     { ...state, source: { ...state.source, arbitrary: true } },
     { ...state, recipe: edits({ outputWidth: 500 }) },
   ]) assert.throws(() => normalizeImageEditingState(invalid), ImageEditingError);
+});
+
+test('vector dimensions retain fractional coordinates and scale up without changing raster rules', () => {
+  const recipe = edits({ crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 }, outputWidth: 1000 });
+  const result = imageEditDimensions(100.5, 50.25, recipe, { vector: true });
+  for (const [key, expected] of Object.entries({ x: 10.05, y: 10.05, width: 50.25, height: 25.125 })) {
+    assert.ok(Math.abs(result.crop[key as keyof typeof result.crop] - expected) < 1e-10);
+  }
+  assert.equal(result.width, 1000);
+  assert.ok(Math.abs(result.height - 500) < 1e-10);
+  assert.throws(() => imageEditDimensions(100.5, 50.25, recipe), ImageEditingError);
+  assert.throws(() => imageEditDimensions(100, 50, recipe), ImageEditingError);
+  for (const [width, height] of [[Number.MIN_VALUE, Number.MIN_VALUE], [Infinity, 1], [1, Number.NaN], [0, 1]]) {
+    assert.throws(() => imageEditDimensions(width!, height!, edits({ crop: { x: 0, y: 0, width: 0.1, height: 0.1 } }), { vector: true }), ImageEditingError);
+  }
+});
+
+test('SVG authoring profiles keep independent object drafts and reject wrong versions and raster drafts', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100.5" height="50.25"><path d="M0 0L10 0L0 10Z"/></svg>';
+  const state = { version: 1, source: { assetId: 'original-svg', mediaType: 'image/svg+xml', width: 100.5, height: 50.25,
+    dataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` }, recipe: edits({ outputWidth: 402 }),
+    renderedAssetId: 'edited-svg', vector: { version: 1, svg } };
+  assert.deepEqual(normalizeImageEditingState(state), state);
+  for (const vector of [{ version: 2, svg }, { version: 1, svg: '' }, { version: 1, svg, extra: true }]) {
+    assert.throws(() => normalizeImageEditingState({ ...state, vector }), ImageEditingError);
+  }
+  assert.throws(() => normalizeImageEditingState({ ...state, source: { assetId: 'raster', mediaType: 'image/png', width: 500, height: 250 } }), ImageEditingError);
 });
 
 test('tone changes are distinguishable from coordinate changes for annotated images', () => {
