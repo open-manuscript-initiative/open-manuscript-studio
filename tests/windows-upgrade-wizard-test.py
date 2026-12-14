@@ -82,6 +82,174 @@ class WizardGuards(unittest.TestCase):
             driver.keep_application_data([30])
 
 
+class WizardProgressGuards(unittest.TestCase):
+    def setUp(self):
+        mocks = patch.multiple(driver, windows=DEFAULT, enabled=DEFAULT, visible=DEFAULT,
+                               item=DEFAULT, post=DEFAULT, time=DEFAULT, button_kind=DEFAULT,
+                               button_text=DEFAULT, send=DEFAULT, parent=DEFAULT, control_id=DEFAULT)
+        self.api = mocks.start()
+        self.addCleanup(mocks.stop)
+        self.controls = {
+            'welcome': {'static': [50], 'button': [1, 2]},
+            'blank': {'button': [1, 2]},
+            'partial-maintenance': {'button': [1, 2, 10]},
+            'maintenance': {'button': [1, 2, 10, 20]},
+            'directory': {'edit': [60], 'button': [1, 2, 3]},
+            'installation': {'msctls_progress32': [70], 'button': [1, 2]},
+            'languages': {'listbox': [80], 'combobox': [81], 'edit': [60], 'button': [1, 2]},
+            'empty-finish': {'button': [1, 2]},
+            'partial-finish': {'button': [1, 2, 30]},
+            'finish': {'static': [55], 'button': [1, 2, 30, 31]},
+        }
+        self.labels = {2: 'Cancel', 3: 'Browse...', 10: 'Uninstall before installing',
+                       20: 'Do not uninstall', 30: 'Run Open Manuscript Studio',
+                       31: 'Create desktop shortcut',
+                       50: 'Welcome to Open Manuscript Studio Setup',
+                       55: 'Completing Open Manuscript Studio Setup'}
+        self.checked = {10: 1, 20: 0, 30: 1, 31: 1}
+        self.frames = ['blank']
+        self.frame = 'blank'
+        self.index = -1
+        self.now = 0
+        self.advances = []
+        self.maintenance_choices = []
+        self.wizard = Mock(pid=42, returncode=None)
+        self.wizard.poll.side_effect = lambda: self.wizard.returncode
+        self.wizard.kill.side_effect = lambda: setattr(self.wizard, 'returncode', -1)
+        self.api['windows'].side_effect = self.windows
+        self.api['enabled'].return_value = True
+        self.api['visible'].return_value = True
+        self.api['item'].return_value = 1
+        self.api['button_kind'].side_effect = lambda handle: {10: 9, 20: 9, 30: 3, 31: 3}.get(handle, 0)
+        self.api['button_text'].side_effect = self.text
+        self.api['parent'].return_value = 99
+        self.api['control_id'].side_effect = lambda handle: handle
+        self.api['send'].side_effect = self.send
+        self.api['post'].side_effect = self.advance
+        self.api['time'].monotonic.side_effect = lambda: self.now
+        self.api['time'].sleep.side_effect = self.tick
+        popen = patch.object(driver.subprocess, 'Popen', return_value=self.wizard)
+        self.popen = popen.start()
+        self.addCleanup(popen.stop)
+        taskkill = patch.object(driver.subprocess, 'run', side_effect=self.stop_tree)
+        self.taskkill = taskkill.start()
+        self.addCleanup(taskkill.stop)
+
+    def windows(self, pid, dialog=None):
+        self.assertEqual(pid, 42)
+        if dialog is None:
+            return {'#32770': [99]}
+        self.assertEqual(dialog, 99)
+        return self.controls[self.frame]
+
+    def text(self, handle):
+        if handle == 1:
+            return {'directory': 'Install', 'empty-finish': 'Finish',
+                    'partial-finish': 'Finish', 'finish': 'Finish'}.get(self.frame, 'Next >')
+        return self.labels[handle]
+
+    def tick(self, seconds):
+        self.now += seconds
+        self.index = min(self.index + 1, len(self.frames) - 1)
+        self.frame = self.frames[self.index]
+
+    def send(self, handle, message, value, extra):
+        if message == driver.BM_GETCHECK:
+            return self.checked.get(handle, 0)
+        if message == driver.BM_SETCHECK:
+            self.checked[handle] = value
+        elif message != driver.WM_COMMAND:
+            self.fail(f'Unexpected message {message}')
+        return 0
+
+    def advance(self, dialog, message, command, forward):
+        self.assertEqual((dialog, message, command, forward), (99, driver.WM_COMMAND, 1, 1))
+        self.advances.append(self.frame)
+        if self.frame == 'maintenance':
+            self.maintenance_choices.append((self.checked[10], self.checked[20]))
+        if self.frame == 'finish':
+            self.wizard.returncode = 0
+        return True
+
+    def stop_tree(self, command, *, timeout, check):
+        self.assertEqual(command, ['taskkill', '/PID', '42', '/T', '/F'])
+        self.assertEqual((timeout, check), (15, False))
+        self.wizard.returncode = -1
+        return Mock(returncode=0)
+
+    def test_slow_page_changes_queue_only_one_advance_per_page(self):
+        # An accepted PostMessage does not mean NSIS has changed the page yet.
+        self.frames = (['welcome'] * 4 + ['maintenance'] * 4 + ['directory'] * 3
+                       + ['installation'] * 4 + ['finish'])
+        driver.install(Path('candidate.exe'), upgrade=True)
+        self.assertEqual(self.advances, ['welcome', 'maintenance', 'directory', 'installation', 'finish'])
+        self.assertEqual(self.maintenance_choices, [(0, 1)])
+        self.assertEqual((self.checked[30], self.checked[31]), (0, 0))
+        self.taskkill.assert_not_called()
+
+    def test_incomplete_maintenance_page_is_not_advanced(self):
+        self.frames = ['welcome', 'blank', 'blank', 'partial-maintenance', 'partial-maintenance',
+                       'maintenance', 'directory', 'installation', 'finish']
+        driver.install(Path('candidate.exe'), upgrade=True)
+        self.assertEqual(self.advances, ['welcome', 'maintenance', 'directory', 'installation', 'finish'])
+        self.assertEqual(self.maintenance_choices, [(0, 1)])
+
+    def test_finish_waits_for_both_run_and_shortcut_controls(self):
+        self.frames = ['welcome', 'maintenance', 'directory', 'installation',
+                       'empty-finish', 'empty-finish', 'partial-finish', 'partial-finish', 'finish']
+        driver.install(Path('candidate.exe'), upgrade=True)
+        self.assertEqual(self.advances, ['welcome', 'maintenance', 'directory', 'installation', 'finish'])
+        self.assertEqual((self.checked[30], self.checked[31]), (0, 0))
+
+    def test_upgrade_cannot_skip_the_maintenance_choice(self):
+        self.frames = ['welcome', 'directory', 'finish']
+        with self.assertRaisesRegex(RuntimeError, 'before choosing the maintenance operation'):
+            driver.install(Path('candidate.exe'), upgrade=True)
+        self.assertEqual(self.advances, ['welcome'])
+        self.taskkill.assert_called_once()
+
+    def test_unknown_page_times_out_without_clicking_and_stops_owned_tree(self):
+        with self.assertRaisesRegex(TimeoutError, 'in-place upgrade seen=False'):
+            driver.install(Path('candidate.exe'), upgrade=True)
+        self.api['post'].assert_not_called()
+        self.assertLess(self.now, 121)
+        self.taskkill.assert_called_once()
+        self.wizard.wait.assert_called_once_with(timeout=10)
+
+    def test_rejected_advance_aborts_without_retry_and_stops_owned_tree(self):
+        self.frames = ['welcome']
+        self.api['post'].side_effect = None
+        self.api['post'].return_value = False
+        with self.assertRaises(RuntimeError):
+            driver.install(Path('candidate.exe'), upgrade=True)
+        self.api['post'].assert_called_once_with(99, driver.WM_COMMAND, 1, 1)
+        self.taskkill.assert_called_once()
+
+    def test_fresh_install_selects_languages_once_before_finishing(self):
+        self.frames = (['welcome'] * 3 + ['directory', 'installation']
+                       + ['languages'] * 3 + ['finish'])
+        with patch.object(driver, 'choose') as choose:
+            driver.install(Path('candidate.exe'))
+        self.assertEqual(self.advances, ['welcome', 'directory', 'installation', 'languages', 'finish'])
+        choose.assert_called_once_with(self.controls['languages'])
+        self.assertEqual((self.checked[30], self.checked[31]), (0, 0))
+        self.taskkill.assert_not_called()
+
+    def test_uninstall_first_checks_retention_before_advancing_candidate(self):
+        self.frames = ['welcome', 'maintenance', 'blank', 'directory', 'installation', 'finish']
+        checkpoint = Mock(side_effect=lambda: self.assertEqual(self.advances, ['welcome', 'maintenance']))
+        with patch.dict(os.environ, {'RUNNER_ENVIRONMENT': 'github-hosted'}), \
+                patch.object(driver, 'uninstaller_child', side_effect=[43, None]), \
+                patch.object(driver, 'advance_uninstaller', return_value=True) as uninstall:
+            driver.install(Path('candidate.exe'), upgrade=True, uninstall_first=Path('uninstall.exe'),
+                           after_uninstall=checkpoint)
+        uninstall.assert_called_once_with(43, False)
+        checkpoint.assert_called_once_with()
+        self.assertEqual(self.maintenance_choices, [(1, 0)])
+        self.assertEqual(self.advances, ['welcome', 'maintenance', 'directory', 'installation', 'finish'])
+        self.taskkill.assert_not_called()
+
+
 class StudioCloseGuards(unittest.TestCase):
     def setUp(self):
         mocks = patch.multiple(driver, windows=DEFAULT, enabled=DEFAULT, post=DEFAULT, time=DEFAULT)

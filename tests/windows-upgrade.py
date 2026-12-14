@@ -9,6 +9,7 @@ import runpy
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import winreg
@@ -280,7 +281,13 @@ def run(previous, candidate, mode='silent'):
             print(f'PASS: official {BASELINE} -> {version} ({mode}); native settings, recovered session, '
                   'local OMI files, language migration and restart', flush=True)
         finally:
-            remove_test_install(location, app, data, roaming)
+            failure = sys.exception()
+            try:
+                remove_test_install(location, app, data, roaming)
+            except Exception as cleanup_error:
+                if failure is None:
+                    raise
+                failure.add_note(f'Test cleanup also failed: {cleanup_error}')
 
 
 if __name__ == '__main__':
