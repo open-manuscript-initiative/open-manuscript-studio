@@ -994,8 +994,7 @@ jobs:
 
   integration-state-postgres:
     name: Integration state PostgreSQL gate
-    # Pin the supported LTS runner: ubuntu-latest currently resolves to 26.04,
-    # whose preconfigured Microsoft APT repository returned HTTP 403.
+    # Keep browser dependencies on the supported LTS and its signed sources.
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -1031,7 +1030,22 @@ jobs:
       - name: Install Studio browser test dependencies
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          # Chromium's system libraries come from Ubuntu. Unrelated runner
+          # repositories (including Microsoft's intermittently failing 403)
+          # must not gate this test or change the runner's source files.
+          test -r /etc/apt/sources.list.d/ubuntu.sources
+          omi_browser_apt_config=$(mktemp "$RUNNER_TEMP/omi-browser-apt.XXXXXX")
+          trap 'rm -f "$omi_browser_apt_config"' EXIT
+          printf '%s\n' \
+            'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' \
+            'Dir::Etc::sourceparts "-";' \
+            'Acquire::Retries "3";' \
+            'APT::Update::Error-Mode "any";' > "$omi_browser_apt_config"
+          # Pass the scoped configuration through sudo explicitly; let the
+          # locked Playwright version choose its complete dependency set.
+          sudo env APT_CONFIG="$omi_browser_apt_config" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium
+          # Browser files stay in the regular runner user's cache.
+          npx --no-install playwright install chromium
       - name: Exercise two authenticated Studio browsers across collaboration restart and revocation
         env:
           DATABASE_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_uws_test
