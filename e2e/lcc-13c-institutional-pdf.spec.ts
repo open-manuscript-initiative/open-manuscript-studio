@@ -24,7 +24,7 @@ const environmentFailures = {
   forged: 'a manifest whose bytes disagree with the advertised digest',
   drift: 'a changed digest at provider admission',
 };
-type Mode = 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | 'matchedReference' | keyof typeof environmentFailures;
+type Mode = 'rejected' | 'removed' | 'duplicate' | 'complete' | 'deny' | 'revoked' | 'change' | 'pending' | 'tamper' | 'compatible' | 'reference' | 'matchedReference' | keyof typeof environmentFailures;
 
 async function prepare(page: Page, mode: Mode) {
   const api = await installMockStudioApi(page);
@@ -145,6 +145,13 @@ async function prepare(page: Page, mode: Mode) {
     }
     expect(path).toBe(target);
     calls.push(method);
+    if ((method === 'PUT' && mode === 'rejected') || (method === 'GET' && mode === 'removed')) {
+      return route.fulfill({ status: mode === 'rejected' ? 422 : 410, headers: cors, body: 'Private provider diagnostic' });
+    }
+    if (method === 'GET' && mode === 'duplicate') {
+      const completed = JSON.stringify({ protocol: INSTITUTIONAL_PROTOCOL, job, input, status: 'completed', progress: 100, output });
+      return route.fulfill({ headers: cors, contentType: 'application/json', body: '{"status":"failed",' + completed.slice(1) });
+    }
     if (method === 'DELETE') return route.fulfill({ status: 204, headers: cors });
     expect(['GET', 'PUT']).toContain(method);
     const status = method === 'PUT' ? 'queued' : mode === 'pending' ? 'running' : 'completed';
@@ -314,6 +321,9 @@ for (const mode of Object.keys(environmentFailures) as Array<keyof typeof enviro
 }
 
 const failures = {
+  rejected: { reason: 'a rejected upload', calls: ['HEAD', 'PUT', 'DELETE'] },
+  removed: { reason: 'a removed job', calls: ['HEAD', 'PUT', 'DELETE'] },
+  duplicate: { reason: 'an ambiguous completion receipt', calls: ['HEAD', 'PUT', 'DELETE'] },
   deny: { reason: 'institutional refusal', calls: [] },
   revoked: { reason: 'provider refusal before upload', calls: ['HEAD'] },
   change: { reason: 'a manuscript edit during permission checks', calls: [] },
@@ -332,6 +342,11 @@ for (const mode of Object.keys(failures) as Array<keyof typeof failures>) {
       await expect(panel.getByTestId('inst-pdf-prepare')).toBeEnabled();
       await expect(panel.getByTestId('inst-pdf-consent')).toHaveCount(0);
     } else await expect(panel.getByTestId('inst-pdf-error')).toBeVisible();
+    const error = panel.getByTestId('inst-pdf-error');
+    if (mode === 'rejected') await expect(error).toContainText('rejected the uploaded input');
+    if (mode === 'removed') await expect(error).toContainText('job is gone');
+    if (mode === 'duplicate' || mode === 'tamper') await expect(error).toContainText('could not verify');
+    await expect(panel).not.toContainText('Private provider diagnostic');
     expect(calls.filter(call => call !== 'GET')).toEqual(['policy', 'discover', 'permit', ...failures[mode].calls]);
     await expect(panel.getByTestId('inst-pdf-success')).toHaveCount(0);
     await expect(panel.getByRole('button', { name: /^Download/ })).toHaveCount(0);

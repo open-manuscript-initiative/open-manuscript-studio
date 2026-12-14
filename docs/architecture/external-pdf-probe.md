@@ -142,6 +142,23 @@ indicates denied access, 404 an unknown job, 409 a pending artifact,
 unavailable service. The UI displays local messages only. A failed
 verification still triggers best-effort deletion.
 
+### Interpreting provider responses (LCC-13l)
+
+The sample, personal and institutional clients require unique JSON keys
+in capability declarations and job receipts. Each of these version 1
+records is flat and uses only comma-free scalar values. Duplicate fields
+invalidate the whole record, even when both values agree. An invalid
+capability response blocks approval. An ambiguous job receipt stops
+delivery and triggers the usual cleanup attempt.
+
+The web client uses local messages. A 410 response on an authenticated
+job request means the provider reports that the job is gone. HTTP 422
+on upload means the provider rejected the input. Neither message confirms
+deletion or billing. Check the separate cleanup acknowledgement and the
+provider's records before authorizing another paid attempt. If Studio
+reports a verification failure, do not treat the job as a verified PDF.
+Provider diagnostic bodies are never displayed.
+
 ## Verification and limits
 
 Run the following on Linux after installing the root development dependencies

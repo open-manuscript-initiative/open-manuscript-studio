@@ -119,6 +119,44 @@ test('unknown profiles, paid offers, changed limits and provider-supplied routes
   assert.ok(calls.every(step => step === 'capabilities'));
 });
 
+test('duplicate provider capability keys cannot mask a paid or incompatible offer', async t => {
+  const { calls } = setup(t, () => new Response('{"costMicros":90000,' + JSON.stringify(PROBE_CAPABILITIES).slice(1),
+    { headers: { 'Content-Type': 'application/json' } }));
+  await assert.rejects(discover(), { reason: 'capability' });
+  assert.deepEqual(calls, ['capabilities']);
+});
+
+test('reject duplicate fields even when a valid receipt would survive JSON decoding', async t => {
+  let phase: Step = 'submit';
+  let duplicate = '';
+  const { calls } = setup(t, (step, job) => {
+    if (step !== phase) return;
+    const valid = JSON.stringify({ protocol: PROBE_PROTOCOL, job, input, status: 'completed', progress: 100, output });
+    return new Response('{' + duplicate + ',' + valid.slice(1), { headers: { 'Content-Type': 'application/json' } });
+  });
+  for (phase of ['submit', 'status'] as const) {
+    for (duplicate of ['"status":"failed"', '"input":"wrong"', '"output":null', '"j\\u006fb":"old"', '"progress":1']) {
+      calls.length = 0;
+      await assert.rejects((await discover()).run(options()), { reason: 'integrity', cleanupConfirmed: true });
+      assert.deepEqual(calls, ['capabilities', 'submit', ...(phase === 'status' ? ['status'] : []), 'delete']);
+    }
+  }
+});
+
+test('removed jobs and rejected uploads expose only local error reasons', async t => {
+  let phase: Step = 'submit';
+  const { calls } = setup(t, step => step === phase
+    ? new Response('private diagnostic', { status: phase === 'submit' ? 422 : 410 }) : undefined);
+  for (phase of ['submit', 'status', 'artifact'] as const) {
+    calls.length = 0;
+    await assert.rejects((await discover()).run(options()), error =>
+      error instanceof PdfProbeError && error.reason === (phase === 'submit' ? 'rejected' : 'removed') &&
+      error.cleanupConfirmed === true && !error.message.includes('private diagnostic'));
+    assert.equal(calls.filter(step => step === 'submit').length, 1);
+    assert.equal(calls.at(-1), 'delete');
+  }
+});
+
 test('one approval makes exactly one fixed submission, verifies the artifact and requests deletion', async t => {
   const { calls, jobs, requests } = setup(t);
   const session = await discover();

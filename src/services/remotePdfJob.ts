@@ -21,7 +21,7 @@ export type RemotePdfProgress = {
   progress: number;
 };
 type Reason = 'origin' | 'capability' | 'authorization' | 'busy' | 'unavailable' | 'timeout'
-  | 'cancelled' | 'integrity' | 'failed' | 'consent';
+  | 'cancelled' | 'integrity' | 'failed' | 'consent' | 'removed' | 'rejected';
 /** Messages, URLs and bodies from the provider must never enter the UI or logs. */
 export class RemotePdfError extends Error {
   readonly reason: Reason;
@@ -92,6 +92,8 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
   if (!response.ok) {
     stop(response);
     if (response.status === 401 || response.status === 403) throw new RemotePdfError('authorization');
+    if (auth && response.status === 410) throw new RemotePdfError('removed');
+    if (method === 'PUT' && response.status === 422) throw new RemotePdfError('rejected');
     if (response.status === 412) throw new PdfEnvironmentError();
     if (response.status === 429) throw new RemotePdfError('busy');
     if ([502, 503, 504].includes(response.status)) throw new RemotePdfError('unavailable');
@@ -100,7 +102,7 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
   return response;
 }
 
-async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity', offer = false) {
+async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity') {
   try {
     if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       throw new RemotePdfError(reason);
@@ -109,9 +111,9 @@ async function json(response: Response, signal: AbortSignal, reason: 'capability
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer());
     const data: unknown = JSON.parse(raw);
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      // Offers are flat records with comma-free scalar fields only. An
+      // All capability and job records use comma-free scalar fields. An
       // additional separator would let JSON.parse silently hide a duplicate.
-      if (offer && raw.split(',').length !== Object.keys(data).length) throw new RemotePdfError(reason);
+      if (raw.split(',').length !== Object.keys(data).length) throw new RemotePdfError(reason);
       return data as Record<string, unknown>;
     }
   } catch { stop(response); }
@@ -163,7 +165,7 @@ async function capabilities(origin: string, path: string, signal: AbortSignal) {
     if (providerOrigin(origin) !== origin) throw new RemotePdfError('origin');
     const response = await request(origin + path + '/capabilities', 'GET', bounded);
     if (response.status !== 200) { stop(response); throw new RemotePdfError('capability'); }
-    const advertised = await json(response, bounded, 'capability', path === PERSONAL_PATH);
+    const advertised = await json(response, bounded, 'capability');
     bounded.throwIfAborted();
     const digest = path === PROBE_PATH ? null : response.headers.get(PDF_ENVIRONMENT_HEADER);
     if (digest !== null && !/^[a-f0-9]{64}$/.test(digest)) throw new PdfEnvironmentError();

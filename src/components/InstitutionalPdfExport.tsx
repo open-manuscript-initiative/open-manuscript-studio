@@ -20,6 +20,12 @@ import './ExternalPdfProbe.css';
 
 const labels = {
   hu: {
+    busy: 'A feldolgozó foglalt. Próbáld újra később.',
+    unavailable: 'A szolgáltatás nem érhető el. Ellenőrizd a kapcsolatot és a szolgáltató állapotát.',
+    timeout: 'A művelet túllépte az időkorlátot. Újabb export előtt ellenőrizd a feladat állapotát a szolgáltatónál.',
+    integrity: 'A Studio nem tudta ellenőrizni a választ vagy a PDF-et, ezért elvetette az eredményt.',
+    removed: 'A szolgáltató szerint a feladat már nem érhető el. Új exporthoz készítsd elő újra a kéziratot.',
+    rejected: 'A szolgáltató elutasította a feltöltött adatokat. Ellenőrizd az export bemeneti fájlját.',
     title: 'Egyszeri intézményi PDF-export',
     intro: 'Az előkészítés helyben történik. A Studio lekérdezi az intézményi jogosultságodat és a szolgáltató feltételeit. Az alapértelmezett feldolgozó változatlan marad.',
     saveInput: 'A küldendő adatok mentése helyi ellenőrzésre (JSON)',
@@ -36,6 +42,12 @@ const labels = {
     deleted: 'A szolgáltató visszaigazolta a feladat törlését.', retained: 'A szolgáltató nem igazolta vissza a feladat törlését.',
   },
   en: {
+    busy: 'Processing is busy. Try again later.',
+    unavailable: 'Service unavailable. Check your connection and the provider status.',
+    timeout: 'The operation timed out. Check the job with the provider before starting another export.',
+    integrity: 'Studio could not verify the response or PDF and discarded the result.',
+    removed: 'The provider reports that the job is gone. Prepare a new snapshot to export again.',
+    rejected: 'The provider rejected the uploaded input. Review the export input file.',
     title: 'One-time institutional PDF export',
     intro: 'Studio prepares the document locally and checks your institutional access and the provider’s terms. Your default processor stays selected.',
     saveInput: 'Save the exact input for local review (JSON)',
@@ -52,6 +64,12 @@ const labels = {
     deleted: 'The provider confirmed deletion of the job.', retained: 'The provider did not confirm deletion of the job.',
   },
   de: {
+    busy: 'Die Verarbeitung ist ausgelastet. Versuche es später erneut.',
+    unavailable: 'Dienst nicht erreichbar. Prüfe die Verbindung und den Anbieterstatus.',
+    timeout: 'Das Zeitlimit wurde überschritten. Prüfe vor einem erneuten Export den Auftrag beim Anbieter.',
+    integrity: 'Studio konnte die Antwort oder das PDF nicht prüfen und hat das Ergebnis verworfen.',
+    removed: 'Der Auftrag ist laut Anbieter nicht mehr verfügbar. Bereite für einen erneuten Export eine neue Fassung vor.',
+    rejected: 'Der Anbieter hat die hochgeladenen Daten abgelehnt. Prüfe die Eingabedatei für den Export.',
     title: 'Einmaliger PDF-Export über die Einrichtung',
     intro: 'Studio bereitet das Dokument lokal vor und prüft deinen Zugang und die Bedingungen des Anbieters. Der Standardprozessor bleibt ausgewählt.',
     saveInput: 'Eingabedaten zur lokalen Prüfung speichern (JSON)',
@@ -338,7 +356,7 @@ function ExportForm({ locale, mode, content, selection, disabled, copy, panel, p
     </> : error instanceof InvalidPdfReference ? environmentLabels.invalid :
       error instanceof PdfEnvironmentError ? environmentLabels.error : error === 'authorization' ? copy.denied :
       error === 'consent' ? copy.expired : error === 'cancelled' ? copy.cancelled : error === 'capability' ? copy.incompatible :
-      error === 'origin' && personal ? copy.invalidOrigin : copy.failed}</p>}
+      error === 'origin' ? (personal ? copy.invalidOrigin : copy.failed) : copy[error]}</p>}
     {cleanup !== null && <p role={cleanup ? 'status' : 'alert'}>{cleanup ? copy.deleted : copy.retained}</p>}
     {download && <>
       <p data-testid={prefix + '-success'}>{copy.verified}</p>
