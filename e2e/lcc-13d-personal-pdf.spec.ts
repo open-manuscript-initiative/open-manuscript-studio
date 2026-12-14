@@ -33,7 +33,7 @@ const failures = {
   tampered: { reason: 'an altered artifact', calls: [...rechecked, 'HEAD', 'PUT', 'artifact', 'DELETE'] },
 };
 
-async function openPersonal(page: Page, mode: 'inspect' | 'paid' | 'edit' | 'missingFont' | 'editorial' | 'changedEnvironment' | keyof typeof failures) {
+async function openPersonal(page: Page, mode: 'recover' | 'inspect' | 'paid' | 'edit' | 'missingFont' | 'editorial' | 'changedEnvironment' | keyof typeof failures) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const studio = new URL(page.url()).origin;
@@ -42,7 +42,7 @@ async function openPersonal(page: Page, mode: 'inspect' | 'paid' | 'edit' | 'mis
     { url: studio, name: 'omi_session', value: 'studio-only', httpOnly: true },
     { url: provider, name: 'omi_session', value: 'private', secure: true, sameSite: 'None' },
   ]);
-  const paid = mode === 'paid' || mode === 'requoted' || mode === 'overBudget';
+  const paid = mode === 'recover' || mode === 'paid' || mode === 'requoted' || mode === 'overBudget';
   const quote = personalCapabilities({ ...PERSONAL_LIMITS, region: 'HU', costMicros: paid ? 250_000 : 0 });
   const environment = ['inspect', 'missingFont', 'editorial', 'changedEnvironment'].includes(mode) ? digest(manifest) : undefined;
   const advertised: Record<string, string> = environment ? { [environmentHeader]: environment } : {};
@@ -130,6 +130,9 @@ async function openPersonal(page: Page, mode: 'inspect' | 'paid' | 'edit' | 'mis
     }
     expect(path).toBe(target);
     calls.push(method);
+    if (mode === 'recover' && method === 'GET' && calls.filter(call => call === 'GET').length === 1) {
+      return route.fulfill({ status: 502, headers: cors, body: 'Temporary gateway error' });
+    }
     if (method === 'DELETE') return route.fulfill({ status: 204, headers: cors });
     if (method === 'PUT') {
       const body = request.postDataBuffer()!;
@@ -307,5 +310,12 @@ test('LCC-13h: inspect a provider without preparing or approving a manuscript', 
   await expect(field('consent')).not.toBeChecked();
   await expect(field('start')).toBeDisabled();
   expect(calls).toEqual(Array(3).fill(['policy', 'discover', 'environment']).flat());
+  expect(api.unhandledRequests).toEqual([]);
+});
+
+test('LCC-13k: a paid job recovers a transient status failure with one upload and one authorization', async ({ page }) => {
+  const { api, calls, field } = await openPersonal(page, 'recover');
+  await expect(field('success')).toBeVisible();
+  expect(calls).toEqual([...rechecked, 'HEAD', 'PUT', 'GET', 'GET', 'artifact', 'DELETE']);
   expect(api.unhandledRequests).toEqual([]);
 });

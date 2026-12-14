@@ -62,6 +62,12 @@ export function providerOrigin(input: string): string {
   return url.origin;
 }
 
+// Only an explicit temporary HTTP response can qualify for status recovery.
+// A failed fetch can also mean a blocked redirect or a CORS refusal.
+class TemporaryProviderError extends RemotePdfError {
+  constructor() { super('unavailable'); }
+}
+
 function stop(response: Response) {
   void response.body?.cancel().catch(() => {});
 }
@@ -94,7 +100,10 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
     if (response.status === 401 || response.status === 403) throw new RemotePdfError('authorization');
     if (response.status === 412) throw new PdfEnvironmentError();
     if (response.status === 429) throw new RemotePdfError('busy');
-    if ([502, 503, 504].includes(response.status)) throw new RemotePdfError('unavailable');
+    if ([502, 503, 504].includes(response.status)) {
+      if (response.headers.has('Retry-After')) throw new RemotePdfError('unavailable');
+      throw new TemporaryProviderError();
+    }
     throw new RemotePdfError('failed');
   }
   return response;
@@ -138,11 +147,11 @@ async function receipt(response: Response, signal: AbortSignal, binding: PdfJobB
   return data as unknown as Omit<ProbeReceipt, 'protocol'>;
 }
 
-function pause(signal: AbortSignal) {
+function pause(signal: AbortSignal, delay: number) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
     const abort = () => { clearTimeout(timer); reject(new RemotePdfError('cancelled')); };
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 750);
+    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, delay);
     signal.addEventListener('abort', abort, { once: true });
   });
 }
@@ -315,12 +324,29 @@ export async function renderRemotePdf(job: Job, origin: string, options: {
       response = await request(url, 'GET', active, auth);
     }
     let state = await receipt(response, active, binding, profile.protocol);
+    // Count every status GET against the original deadline and poll limit.
+    // The retry allowance is shared across the job, even after a good poll.
+    const maxPolls = 160;
+    let retries = 0;
+    let delay = 0;
+    let recovering = false;
     for (let poll = 0; state.status !== 'completed'; poll++) {
-      if (poll >= 160) throw new RemotePdfError('timeout');
-      report(state.status === 'queued' ? 'queued' : 'running', state.progress);
-      if (poll) await pause(active);
+      if (poll >= maxPolls) throw new RemotePdfError('timeout');
+      if (!recovering) report(state.status === 'queued' ? 'queued' : 'running', state.progress);
+      if (delay) await pause(active, delay);
       current();
-      state = await receipt(await request(url, 'GET', active, auth), active, binding, profile.protocol, state);
+      try {
+        response = await request(url, 'GET', active, auth);
+      } catch (error) {
+        if (!(error instanceof TemporaryProviderError) || retries >= 2 || poll + 1 >= maxPolls) throw error;
+        retries++;
+        delay = retries * 1000;
+        recovering = true;
+        continue;
+      }
+      state = await receipt(response, active, binding, profile.protocol, state);
+      delay = 750;
+      recovering = false;
     }
     current();
     report('verifying', 100);

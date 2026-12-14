@@ -182,7 +182,10 @@ access. Test with synthetic material before entrusting any manuscript.
 - The [institutional receipt and artifact lifecycle](institutional-pdf-export.md#protocol-and-limits)
   applies with protocol `omi-personal-pdf/1` and the agreed limits. The
   browser uses the quoted render time for the whole attempt. It can check
-  the original job once after an uncertain submission. It polls the job,
+  the original job once after an uncertain submission. After a valid
+  receipt it can [retry a temporary status failure](external-pdf-probe.md#wire-contract)
+  twice within the quoted time. It keeps the same job ID and sends the
+  manuscript once. On completion it
   fetches `/artifact`, verifies the headers and SHA-256 against the receipt
   and allows five seconds for an independent DELETE.
   A deletion acknowledgement confirms logical removal. A worker may

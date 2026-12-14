@@ -218,3 +218,71 @@ test('failure to acknowledge removal remains visible even after successful verif
   const result = await (await discover()).run(options());
   assert.deepEqual(result, { bytes: pdf.length, sha256: output, cleanupConfirmed: false });
 });
+
+test('two temporary status failures keep the same approved job and emit no duplicate progress', async t => {
+  const statuses = [502, 504];
+  const { calls, requests } = setup(t, step => {
+    if (step === 'status' && statuses.length) return new Response(null, { status: statuses.shift() });
+  });
+  const updates: ProbeProgress[] = [];
+  const result = await (await discover()).run({ ...options(), onProgress: state => updates.push(state) });
+  assert.equal(result.sha256, output);
+  assert.equal(updates.filter(update => update.status === 'queued').length, 1);
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'status', 'status', 'artifact', 'delete']);
+  assert.ok(requests.slice(2, 5).every(request => request.url === requests[1].url));
+});
+
+test('a successful poll does not replenish the retry budget', async t => {
+  let polls = 0;
+  const { calls } = setup(t, (step, job) => {
+    if (step !== 'status') return;
+    if (++polls === 2) return Response.json({ protocol: PROBE_PROTOCOL, job, input, status: 'running', progress: 10, output: null });
+    return new Response(null, { status: 503 });
+  });
+  await assert.rejects((await discover()).run(options()), { reason: 'unavailable', cleanupConfirmed: true });
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'status', 'status', 'status', 'delete']);
+});
+
+test('status recovery preserves earlier progress when validating the next receipt', async t => {
+  let polls = 0;
+  const { calls } = setup(t, (step, job) => {
+    if (step === 'status' && ++polls === 1) return new Response(null, { status: 502 });
+    if (step === 'submit' || step === 'status') return Response.json({
+      protocol: PROBE_PROTOCOL, job, input, status: 'running', progress: step === 'submit' ? 50 : 49, output: null,
+    });
+  });
+  await assert.rejects((await discover()).run(options()), { reason: 'integrity', cleanupConfirmed: true });
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'status', 'delete']);
+});
+
+test('status recovery excludes ambiguous submission lookup, artifact, Retry-After and transport failures', async t => {
+  let mode = '';
+  const { calls } = setup(t, step => {
+    if (mode === 'artifact') return step === 'artifact' ? new Response(null, { status: 502 }) : undefined;
+    if (mode === 'uncertain' && step === 'submit') return new Response(null, { status: 502 });
+    if (step !== 'status') return;
+    if (mode === 'transport') throw new TypeError('fetch failed');
+    if (mode === 'delay') return new Response(null, { status: 503, headers: { 'Retry-After': '60' } });
+    return new Response(null, { status: mode === 'busy' ? 429 : mode === 'denied' ? 403 : 504 });
+  });
+  for (mode of ['uncertain', 'transport', 'delay', 'busy', 'denied', 'artifact']) {
+    calls.length = 0;
+    await assert.rejects((await discover()).run(options()), {
+      reason: mode === 'busy' ? 'busy' : mode === 'denied' ? 'authorization' : 'unavailable', cleanupConfirmed: true,
+    });
+    assert.deepEqual(calls, ['capabilities', 'submit', 'status', ...(mode === 'artifact' ? ['artifact'] : []), 'delete']);
+  }
+});
+
+test('cancellation during status backoff still attempts independent cleanup', async t => {
+  const controller = new AbortController();
+  const { calls } = setup(t, step => {
+    if (step === 'status') {
+      setTimeout(() => controller.abort(), 20);
+      return new Response(null, { status: 503 });
+    }
+  });
+  await assert.rejects((await discover()).run({ ...options(), signal: controller.signal }),
+    { reason: 'cancelled', cleanupConfirmed: true });
+  assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'delete']);
+});

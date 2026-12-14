@@ -119,7 +119,25 @@ not an estimate of elapsed time.
 
 After an ambiguous submission, the client can query the original ID once
 to recover its receipt. Further polling follows only a valid receipt.
-The client never repeats the PUT. It allows 10 seconds for discovery,
+The client never repeats the PUT.
+
+After a valid queued or running receipt, the probe, personal and
+institutional clients can repeat a failed status GET on the same job
+(LCC-13k). Only HTTP 502, 503 and 504 qualify. The first retry waits one
+second and the second waits two seconds. The two retries are shared across
+the entire job, including failures separated by successful polls. They
+count toward the existing 160-poll limit and original render deadline.
+Cancellation interrupts the wait. The last valid receipt remains the
+baseline for checking job identity and progress.
+
+A visible `Retry-After` header stops automatic recovery. Expose this header
+through CORS on error responses if the service uses it. Network failures
+without a readable HTTP status, authorization failures, HTTP 429 and
+invalid receipts stop polling. This retry rule does not apply to the single
+lookup after an ambiguous submission, admission, upload, download or
+cleanup. No new job or alternative processor is selected.
+
+The probe allows 10 seconds for discovery,
 120 seconds for the attempt, at most 160 status polls, and a separate
 five-second DELETE. The final job and input identities, output digest,
 pinned renderer and version, media type, exact length, PDF signature and
