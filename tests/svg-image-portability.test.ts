@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { PNG } from 'pngjs';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { createDocumentStructureProfile } from '../src/model/documentProfile.ts';
 import { DEFAULT_IMAGE_EDITS } from '../src/model/imageEditing.ts';
@@ -23,6 +24,7 @@ import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { parseOmiJson, toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
 import { buildPublicationHtmlArtifact } from '../src/services/publicationHtmlArtifact.ts';
 import { readSvgImageDataUrl, svgImagePngFallback } from '../src/services/svgImageExport.ts';
+import { renderEditedSvg } from '../src/services/svgImageEditing.ts';
 import type { OmiImageBlockData, OmiManuscript } from '../src/types/omi.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 
@@ -55,6 +57,108 @@ async function fixture() {
   await putAssetPayload(manuscript.id, edited.id, editedBytes);
   return { manuscript, original, edited };
 }
+
+async function tracedRasterFixture() {
+  clearMemoryAssetCache();
+  const raster = new PNG({ width: 120, height: 80 });
+  for (let index = 0; index < raster.data.length; index += 4) raster.data.set([25, 100, 200, 255], index);
+  const sourceBytes = new Uint8Array(PNG.sync.write(raster));
+  const sourceUrl = `data:image/png;base64,${Buffer.from(sourceBytes).toString('base64')}`;
+  const artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><path id="trace-blue" d="M0 0H120V80H0ZM30 20V60H90V20Z" fill="#1964c8" fill-rule="evenodd"/></svg>';
+  const recipe = { ...DEFAULT_IMAGE_EDITS, crop: { x: .25, y: .25, width: .5, height: .5 }, rotation: 90, outputWidth: 160 };
+  const result = renderEditedSvg(encoder.encode(artwork), recipe);
+  const currentBytes = new Uint8Array(await result.blob.arrayBuffer());
+  const original = await createAssetMetadata(sourceBytes, { id: 'raster-original', mediaType: 'image/png', fileName: 'original.png' });
+  const edited = await createAssetMetadata(currentBytes, { id: 'traced-svg', mediaType: 'image/svg+xml', fileName: 'original-edited.svg' });
+  const draft = createVersionedTestManuscript();
+  draft.documentStructure = createDocumentStructureProfile('study');
+  draft.assets = [original, edited];
+  draft.sections[0]!.blocks.push({ id: 'vector-figure', type: 'image', content: '', visual: {
+    kind: 'image', assetId: edited.id, src: inline(currentBytes), mediaType: 'image/svg+xml', alt: 'Traced blue outline', width: 160, height: 240,
+    imageEditing: { version: 1, source: { assetId: original.id, mediaType: 'image/png', width: 120, height: 80, dataUrl: sourceUrl,
+      displayWidth: 120, displayHeight: 80 }, recipe, renderedAssetId: edited.id, vector: { version: 1, svg: artwork } },
+  } });
+  const manuscript = commitManuscriptRevision(draft, extractManuscriptState(draft), {
+    summary: 'Synthetic raster-to-vector edit', events: [{ operation: 'block.update', targetId: 'vector-figure', nextValue: draft.sections[0]!.blocks.at(-1) }],
+    timestamp: '2026-12-14T21:30:00.000Z',
+  });
+  await putAssetPayload(manuscript.id, original.id, sourceBytes);
+  await putAssetPayload(manuscript.id, edited.id, currentBytes);
+  return { manuscript, original, edited, sourceBytes, sourceUrl, currentBytes, artwork, recipe };
+}
+
+test('traced raster originals, SVG drafts and transformed vector derivatives survive JSON and OMI round trips', async () => {
+  const { manuscript, original, edited, sourceBytes, currentBytes, artwork, recipe } = await tracedRasterFixture();
+  const before = JSON.stringify(manuscript);
+  const json = serializeOmiJson(manuscript);
+  const parsed = parseOmiJson(json);
+  assert.equal(figure(parsed).mediaType, 'image/svg+xml');
+  assert.equal(figure(parsed).imageEditing!.source.mediaType, 'image/png');
+  assert.deepEqual(figure(parsed).imageEditing!.recipe, recipe);
+  assert.equal(figure(parsed).imageEditing!.vector!.svg, artwork);
+  const container = await buildOmiContainer(manuscript);
+  assert.equal(container.validForExport, true, JSON.stringify(container.diagnostics));
+  const reopened = await inspectOmiContainer(container.bytes);
+  assert.equal(reopened.validForImport, true, JSON.stringify(reopened.diagnostics));
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === original.id)!.bytes, sourceBytes);
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === edited.id)!.bytes, currentBytes);
+  assert.equal(figure(reopened.manuscript!).imageEditing!.vector!.svg, artwork);
+  assert.deepEqual(figure(reopened.manuscript!).imageEditing!.recipe, recipe);
+  clearMemoryAssetCache();
+  const native = await readLocalManuscriptBytes(encoder.encode(json));
+  assert.deepEqual(await getAssetPayload(native.manuscript.id, original.id), sourceBytes);
+  assert.deepEqual(await getAssetPayload(native.manuscript.id, edited.id), currentBytes);
+  assert.equal(figure(native.manuscript).imageEditing!.vector!.svg, artwork);
+  assert.equal(JSON.stringify(manuscript), before);
+});
+
+test('raster-backed SVG profiles reject unlinked drafts, invalid viewports, active artwork and incompatible asset metadata including history', async () => {
+  const { manuscript, artwork } = await tracedRasterFixture();
+  const unsafe = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><image href="https://example.invalid/private.png"/></svg>';
+  for (const mutate of [
+    (value: OmiManuscript) => { delete figure(value).imageEditing!.vector; },
+    (value: OmiManuscript) => { figure(value).mediaType = 'image/png'; },
+    (value: OmiManuscript) => { value.assets!.find(asset => asset.id === 'traced-svg')!.mediaType = 'image/png'; },
+    (value: OmiManuscript) => { figure(value).imageEditing!.vector!.svg = artwork.replace('width="120"', 'width="121"'); },
+    (value: OmiManuscript) => { figure(value).imageEditing!.source.width = 120.5; },
+    (value: OmiManuscript) => { figure(value).imageEditing!.vector!.svg = unsafe; },
+    (value: OmiManuscript) => { figure(value).src = inline(encoder.encode(unsafe)); },
+    (value: OmiManuscript) => {
+      const state = value.revisionHistory.revisions.at(-1)!.snapshot.state;
+      const visual = findManuscriptBlock(state.sections, 'vector-figure')!.block.visual as OmiImageBlockData;
+      visual.imageEditing!.vector!.svg = unsafe;
+    },
+  ]) {
+    const copy = structuredClone(toPortableOmiManuscript(manuscript)) as unknown as OmiManuscript;
+    mutate(copy);
+    assert.throws(() => parseOmiJson(JSON.stringify(copy)), /[Ii]mage|SVG/);
+  }
+});
+
+test('publication exports publish the traced SVG and exclude its preserved raster original', async () => {
+  const { manuscript, sourceUrl, currentBytes } = await tracedRasterFixture();
+  for (const html of [(await buildStandaloneHtmlExport(manuscript)).html, await buildPublicationHtmlArtifact(manuscript)]) {
+    assert.ok(html.includes(inline(currentBytes)));
+    assert.ok(!html.includes(sourceUrl));
+    assert.doesNotMatch(html, /imageEditing/);
+  }
+  const archives = [zip((await buildHtmlPackage(manuscript)).bytes),
+    zip(new Uint8Array(await (await buildJatsPackage(manuscript)).blob.arrayBuffer())),
+    zip(buildOdtExport(await hydrateImageAssets(manuscript)).bytes), zip((await buildEpubPublicationExport(manuscript)).bytes)];
+  for (const archive of archives) {
+    const svgFiles = archive.names().filter(name => name.endsWith('.svg'));
+    assert.equal(svgFiles.length, 1);
+    assert.deepEqual(await archive.data(svgFiles[0]!), currentBytes);
+    assert.equal(archive.names().filter(name => /\.(png|jpe?g|webp)$/.test(name)).length, 0);
+  }
+  const word = zip(buildDocxExport(await hydrateImageAssets(manuscript), {
+    svgFallbacks: new Map([[figure(manuscript).src, png]]),
+  }).bytes);
+  const wordSvg = word.names().filter(name => name.endsWith('.svg'));
+  assert.equal(wordSvg.length, 1);
+  assert.deepEqual(await word.data(wordSvg[0]!), currentBytes);
+  assert.match(await word.text('word/document.xml'), /<asvg:svgBlip\b/);
+});
 
 test('SVG editing profiles round trip exact originals, object drafts and derivatives through JSON and OMI containers', async () => {
   const { manuscript, original, edited } = await fixture();

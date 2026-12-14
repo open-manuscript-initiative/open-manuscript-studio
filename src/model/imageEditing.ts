@@ -53,7 +53,8 @@ export interface ImageEditingState {
   };
   recipe: ImageEditRecipe;
   renderedAssetId: string;
-  /** Editable vector artwork before global crop, transforms and tone controls. */
+  /** Editable vector artwork before global crop, transforms and tone controls.
+   * Raster tracing keeps its immutable raster source and stores the traced SVG here. */
   vector?: { version: 1; svg: string };
 }
 
@@ -275,10 +276,10 @@ export function normalizeImageEditingState(value: unknown): ImageEditingState {
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(String(source.mediaType))) {
     throw new ImageEditingError('invalid-state', 'Only PNG, JPEG, WebP and SVG originals can have an image editing profile.');
   }
-  const vector = source.mediaType === 'image/svg+xml';
-  const width = boundedNumber(source.width, vector ? Number.MIN_VALUE : 1, IMAGE_EDIT_MAX_SOURCE_PIXELS, 'Source width', 'invalid-state');
-  const height = boundedNumber(source.height, vector ? Number.MIN_VALUE : 1, IMAGE_EDIT_MAX_SOURCE_PIXELS, 'Source height', 'invalid-state');
-  if ((!vector && (!Number.isSafeInteger(width) || !Number.isSafeInteger(height))) || width * height > IMAGE_EDIT_MAX_SOURCE_PIXELS) {
+  const vectorSource = source.mediaType === 'image/svg+xml';
+  const width = boundedNumber(source.width, vectorSource ? Number.MIN_VALUE : 1, IMAGE_EDIT_MAX_SOURCE_PIXELS, 'Source width', 'invalid-state');
+  const height = boundedNumber(source.height, vectorSource ? Number.MIN_VALUE : 1, IMAGE_EDIT_MAX_SOURCE_PIXELS, 'Source height', 'invalid-state');
+  if ((!vectorSource && (!Number.isSafeInteger(width) || !Number.isSafeInteger(height))) || width * height > IMAGE_EDIT_MAX_SOURCE_PIXELS) {
     throw new ImageEditingError('invalid-state', 'The preserved source dimensions are invalid or exceed 40 megapixels.');
   }
   const normalized: ImageEditingState = {
@@ -321,14 +322,14 @@ export function normalizeImageEditingState(value: unknown): ImageEditingState {
   }
   if (source.dataUrl !== undefined) normalized.source.dataUrl = authoringDataUrl(source.dataUrl, normalized.source.mediaType);
   if (value.vector !== undefined) {
-    if (!vector || !record(value.vector) || value.vector.version !== 1 || typeof value.vector.svg !== 'string' ||
+    if (!record(value.vector) || value.vector.version !== 1 || typeof value.vector.svg !== 'string' ||
         value.vector.svg.length < 1 || value.vector.svg.length > 4 * 1024 * 1024) {
       throw new ImageEditingError('invalid-state', 'The editable vector document is invalid or too large.');
     }
     exactKeys(value.vector, ['version', 'svg'], 'invalid-state');
     normalized.vector = { version: 1, svg: value.vector.svg };
   }
-  const output = imageEditDimensions(width, height, normalized.recipe, { vector });
+  const output = imageEditDimensions(width, height, normalized.recipe, { vector: vectorSource || normalized.vector !== undefined });
   if (output.width > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.width * output.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS) {
     throw new ImageEditingError('invalid-state', 'The saved image editing recipe exceeds the supported output dimensions.');
   }
