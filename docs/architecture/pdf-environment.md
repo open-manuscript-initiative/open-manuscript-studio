@@ -1,9 +1,10 @@
 # Check and record a PDF provider's rendering environment (LCC-13e–g and LCC-13j)
 
-The web Publication Editor can compare a manuscript's font choices and print
+The Publication Editor compares a manuscript's font choices and print
 settings with the environment declared by a [personal](personal-pdf-export.md)
-or [institutional](institutional-pdf-export.md) PDF provider. This check runs
-in the browser before upload. The provider publishes the same small JSON
+provider on the web and in supported native apps. The live
+[institutional](institutional-pdf-export.md) workflow is web-only.
+This check runs on the client before upload. The provider publishes the same small JSON
 manifest for every manuscript. It never needs a list of the fonts or print
 conditions in the document to perform this check.
 
