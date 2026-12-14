@@ -355,6 +355,10 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       await expect.poll(() => records.length, { timeout: 10000 }).toBe(index + 1);
       const record = records[index], source = await record.source;
       requireValue(source?.manuscriptId === documentId, 'LCC_BROWSER_SOURCE_CAPTURE');
+      // Finish the independent transport observation before either download
+      // starts a browser delivery/navigation. Match the stale-export barrier;
+      // a ready UI artifact does not prove that the CDP observer has finished.
+      await expect.poll(() => { active(); return record.successful; }, { timeout: 30000 }).toBe(true);
       const pdf = await download(owner, artifactButton, MAX_PDF_BYTES);
       const sidecar = await download(owner, sidecarButton, 64 * 1024);
       await Promise.all(observations); active();
