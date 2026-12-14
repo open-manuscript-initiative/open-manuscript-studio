@@ -6,6 +6,7 @@ import { getDocumentStructureProfile } from '../model/documentProfile';
 import { createDirectSubmissionSnapshot } from '../model/directSubmissionSnapshot';
 import { getExternalIdentifierValue, getPrimaryAffiliationRorId } from '../model/identity';
 import { buildDocxExport } from '../services/exportDocx';
+import { hydrateImageAssets } from '../services/imageAssetPortability';
 import { getIntegrationCatalog, requestDirectSubmission, type IntegrationConnection } from '../services/integrationApi';
 import type { SubmissionAuthor, SubmissionOptions, SubmissionReceipt, SubmissionSnapshot } from '../services/directSubmissionTypes';
 import type { OmiManuscript } from '../types/omi';
@@ -172,7 +173,8 @@ function SubmissionForm({ manuscript }: { manuscript: OmiManuscript }) {
     try {
       let input: SubmissionSnapshot | undefined;
       if (action === 'prepare') {
-        const snapshot = createDirectSubmissionSnapshot(manuscript, { title, abstract, keywords: keywords.split(';').map((k) => k.trim()).filter(Boolean), locale: language, authors });
+        const source = await hydrateImageAssets(manuscript, { preserveOriginal: true });
+        const snapshot = createDirectSubmissionSnapshot(source, { title, abstract, keywords: keywords.split(';').map((k) => k.trim()).filter(Boolean), locale: language, authors });
         const exported = buildDocxExport(snapshot);
         setWarnings(exported.warnings);
         input = { manuscriptId: manuscript.id, title, abstract, keywords: snapshot.keywords, locale: language, authors,

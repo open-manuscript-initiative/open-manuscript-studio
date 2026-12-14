@@ -51,6 +51,28 @@ test('actual native IO saves the selected manuscript to its own path after anoth
   }
 });
 
+test('native working-file copies preserve legacy image references when their binary payload is unavailable', async () => {
+  const { createReferenceManuscript } = await import('./referenceManuscriptFixture.ts');
+  const { clearMemoryAssetCache } = await import('../src/services/assetRepository.ts');
+  const manuscript = createReferenceManuscript();
+  const before = serializeOmiJson(manuscript);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { value: { __TAURI_INTERNALS__: {} }, configurable: true });
+  try {
+    clearMemoryAssetCache();
+    clearCurrentManuscriptFilePath();
+    selected = 'synthetic-reference-without-image-bytes.omi.json';
+    assert.equal(await savePortableManuscriptCopy(manuscript), selected);
+    assert.equal(saved.at(-1)!.raw, before);
+    assert.equal(serializeOmiJson(manuscript), before);
+    assert.equal(getCurrentManuscriptFilePath(manuscript.id), null);
+  } finally {
+    clearCurrentManuscriptFilePath();
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
 test('Android native opener permits BIN-classified OMI documents through the document picker', async () => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

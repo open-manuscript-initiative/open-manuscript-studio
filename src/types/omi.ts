@@ -397,6 +397,8 @@ export interface OmiImageBlockData {
   height?: number;
   textBoxes?: OmiTextBox[];
   wordPicture?: import('../model/wordPictureLayout').WordPictureLayout;
+  /** Original raster and reproducible local edits; the active asset contains the rendered result. */
+  imageEditing?: import('../model/imageEditing').ImageEditingState;
   provenance?: OmiImportProvenance;
 }
 

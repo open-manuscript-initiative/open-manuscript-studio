@@ -1,5 +1,6 @@
 import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { OJS_ARTICLE_METADATA } from '../model/issueStudyCitationMetadata';
+import { mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import type { OmiManuscript } from '../types/omi';
 import type { DocxImportOptions } from './docxImportStrategy';
 import { type DirectExportFormat, type OfficeImportFormat, resolveStudioExchangeAdapter } from '../model/exchangeAdapterRegistry';
@@ -34,14 +35,35 @@ const builders = {
   latex: async manuscript => (await import('./exportLatex')).buildLatexExport(manuscript),
   epub: async manuscript => {
     const renderer = await import('./exportEpub');
-    return readOjsIssueOrigin(manuscript) || manuscript.extensions?.[OJS_ARTICLE_METADATA]
-      ? renderer.buildEpubPublicationExport(manuscript) : renderer.buildEpubExport(manuscript);
+    if (readOjsIssueOrigin(manuscript) || manuscript.extensions?.[OJS_ARTICLE_METADATA]) {
+      return renderer.buildEpubPublicationExport(manuscript);
+    }
+    // The synchronous EPUB packager accepts embedded images. Its shared HTML
+    // renderer otherwise prefers asset paths even after hydration. Remove only
+    // those locators in this verified, detached publication projection.
+    const inline = { ...manuscript, sections: mapManuscriptBlocks(manuscript.sections, block => {
+      if (block.visual?.kind !== 'image' || !block.visual.assetId) return block;
+      const visual = { ...block.visual };
+      delete visual.assetId;
+      delete visual.imageEditing;
+      return { ...block, visual };
+    }) };
+    return renderer.buildEpubExport(inline);
   },
 } satisfies Record<DirectExportFormat, DirectBuilder>;
 
 export async function buildRegisteredExport(format: DirectExportFormat, manuscript: OmiManuscript): Promise<DirectExportArtifact> {
   const descriptor = resolveStudioExchangeAdapter('export', format);
   if (descriptor.invocation !== 'direct-export' || !Object.hasOwn(builders, format)) throw new Error('MAPPING_UNAVAILABLE');
+  // The synchronous Office/EPUB renderers consume inline images. An OMI
+  // container deliberately stores those bytes separately from document.json.
+  if (['omi-json', 'docx', 'odt', 'epub'].includes(format)) {
+    const { hydrateImageAssets } = await import('./imageAssetPortability');
+    manuscript = await hydrateImageAssets(manuscript, {
+      preserveOriginal: format === 'omi-json',
+      allowMissingUneditedAssets: format === 'omi-json',
+    });
+  }
   return builders[format](manuscript);
 }
 

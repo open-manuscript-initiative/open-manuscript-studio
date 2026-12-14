@@ -1,7 +1,10 @@
-import { collectReferencedManuscriptAssetIds, sha256Hex } from '../model/assets';
-import { mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
+import { collectReferencedManuscriptAssetIds, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
 import { isValidLinearRevisionHistory } from '../model/versioning';
 import { OMI_MANUSCRIPT_SCHEMA_URI } from '../model/omiFormatConstants';
+import {
+  MAX_OMI_IMPORT_BYTES, MAX_OMI_IMPORT_ENTRIES,
+  MAX_OMI_IMPORT_ENTRY_BYTES, MAX_OMI_IMPORT_TOTAL_BYTES,
+} from '../model/omiContainerLimits';
 import {
   OMI_CONTAINER_MEDIA_TYPE,
   OMI_CONTAINER_VERSION,
@@ -17,10 +20,10 @@ import type {
   OmiManuscriptState,
 } from '../types/omi';
 
-export const MAX_OMI_IMPORT_BYTES = 256 * 1024 * 1024;
-export const MAX_OMI_IMPORT_ENTRIES = 2048;
-export const MAX_OMI_IMPORT_ENTRY_BYTES = 128 * 1024 * 1024;
-export const MAX_OMI_IMPORT_TOTAL_BYTES = 512 * 1024 * 1024;
+export {
+  MAX_OMI_IMPORT_BYTES, MAX_OMI_IMPORT_ENTRIES,
+  MAX_OMI_IMPORT_ENTRY_BYTES, MAX_OMI_IMPORT_TOTAL_BYTES,
+} from '../model/omiContainerLimits';
 
 interface ParsedZipEntry {
   path: string;
@@ -72,23 +75,23 @@ export async function inspectOmiContainer(
   input: ArrayBuffer | Uint8Array,
 ): Promise<OmiContainerImportPlan> {
   const diagnostics: OmiContainerDiagnostic[] = [];
-  const bytes = input instanceof Uint8Array ? new Uint8Array(input) : new Uint8Array(input);
   const emptySummary: OmiContainerImportSummary = {
     entryCount: 0,
     assetCount: 0,
     revisionCount: 0,
     declaredChecksums: 0,
     verifiedChecksums: 0,
-    totalBytes: bytes.byteLength,
+    totalBytes: input.byteLength,
   };
 
-  if (bytes.byteLength > MAX_OMI_IMPORT_BYTES) {
+  if (input.byteLength > MAX_OMI_IMPORT_BYTES) {
     diagnostics.push(errorDiagnostic(
       'container-too-large',
       `The OMI package exceeds the ${Math.round(MAX_OMI_IMPORT_BYTES / 1024 / 1024)} MB import limit.`,
     ));
     return invalidPlan(diagnostics, emptySummary);
   }
+  const bytes = input instanceof Uint8Array ? new Uint8Array(input) : new Uint8Array(input);
 
   let entries: Map<string, ParsedZipEntry>;
   try {
@@ -672,13 +675,9 @@ function stableComparableState(state: OmiManuscriptState): string {
 
 function normalizeAssetPreviewFields(state: OmiManuscriptState): OmiManuscriptState {
   return {
-    ...state,
+    ...stripAuthoringAssetPayloads(state),
     schema: OMI_MANUSCRIPT_SCHEMA_URI,
     sourceAttributions: state.sourceAttributions ?? [],
-    sections: mapManuscriptBlocks(state.sections, (block) =>
-      block.visual?.kind === 'image' && block.visual.assetId
-        ? { ...block, visual: { ...block.visual, src: '' } }
-        : block),
   };
 }
 

@@ -181,7 +181,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
   let otherProcessingPosts = 0, staleDownloads;
   const interrupted = () => { void Promise.allSettled(contexts.map(context => context.close())); };
   const active = () => {
-    if (signal?.aborted) throw new Error('LCC_BROWSER_INTERRUPTED');
+    if (signal?.aborted) throw new Error('LCC_BROWSER_' + phase + '_INTERRUPTED');
     if (observerFailure) throw observerFailure;
   };
   signal?.addEventListener('abort', interrupted, { once: true });
@@ -239,7 +239,10 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
         requireValue(response.status() === 200 && (await response.headerValue('content-type'))?.split(';')[0] === 'application/pdf' &&
           await response.headerValue('x-omi-pdf-renderer') === 'vivliostyle-cli' &&
           await response.headerValue('x-omi-pdf-renderer-version') === '11.0.4', 'LCC_BROWSER_RENDER_RESPONSE');
-        requireValue(await response.finished() === null, 'LCC_BROWSER_RENDER_RESPONSE');
+        // body() already waits for the response's terminal network state and
+        // rejects an unavailable/incomplete body. Playwright's client-side
+        // finished() waiter is not settled by requestfailed, so awaiting it
+        // first can deadlock the observer until the whole browser is closed.
         const bytes = await response.body();
         requireValue(bytes.length > 5 && bytes.length <= MAX_PDF_BYTES, 'LCC_BROWSER_RENDER_RESPONSE');
         checkRenderBinding(mode, response.request(), response, bytes, seenJobs);
@@ -343,8 +346,16 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       await expect.poll(() => owner.evaluate(() => globalThis.__lccCollaborativePdfRead?.reached),
         { timeout: 180000 }).toBe(true);
       await expect.poll(() => records.length, { timeout: 10000 }).toBe(2);
+      // The race deliberately holds provenance after actual rendering and
+      // transport. Capture the complete response independently before the peer
+      // edit aborts the shared fetch; do not make CDP response observation race
+      // that cancellation or wait indefinitely after a failed request.
+      phase = 'STALE_RESPONSE_OBSERVATION';
+      await expect.poll(() => { active(); return records[1].successful; }, { timeout: 30000 }).toBe(true);
+      phase = 'STALE_SOURCE_CAPTURE';
       const staleSource = await records[1].source;
       requireValue(staleSource?.manuscriptId === documentId, 'LCC_BROWSER_SOURCE_CAPTURE');
+      phase = 'STALE_EXPORT';
       await expect(artifactButton).toHaveCount(0); await expect(sidecarButton).toHaveCount(0);
       const before = await readSharedState(owner);
       requireValue(before.text === INITIAL_TEXT, 'LCC_BROWSER_INITIAL_SHARED_STATE');
@@ -395,7 +406,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     return validateBrowserResult(result, mode);
   } catch (error) {
     // eslint-disable-next-line preserve-caught-error -- Raw Playwright errors can contain private account inputs or document data.
-    if (signal?.aborted) throw new Error('LCC_BROWSER_INTERRUPTED');
+    if (signal?.aborted) throw new Error('LCC_BROWSER_' + phase + '_INTERRUPTED');
     if (/^LCC_[A-Z0-9_]{1,70}$/.test(error?.message ?? '')) throw error;
     // eslint-disable-next-line preserve-caught-error -- Only bounded stage codes may cross the browser child boundary.
     throw new Error('LCC_BROWSER_' + phase + '_FAILED');

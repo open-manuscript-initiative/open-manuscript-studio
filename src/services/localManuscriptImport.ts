@@ -1,6 +1,8 @@
 import { parseOmiJson } from './omiPortableFormat';
 import { inspectOmiContainer, MAX_OMI_IMPORT_BYTES } from './omiContainerImport';
 import { putAssetPayload } from './assetRepository';
+import { readInlineImageAsset } from './imageAssetPortability';
+import { MAX_CONTAINER_ASSET_BYTES, sha256Hex } from '../model/assets';
 import { assertNoInvalidRevisionStateDigests } from '../model/revisionIntegrity';
 import type { OmiManuscript } from '../types/omi';
 
@@ -17,6 +19,25 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array): Promise<{
   if (!isContainer) {
     const manuscript = parseOmiJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     assertNoInvalidRevisionStateDigests(manuscript);
+    // Portable JSON can carry an edited image and its original without an
+    // existing device cache. Validate the entire incoming set before touching
+    // an existing document's cache, even when identities are reused by a file.
+    const restored: { id: string; bytes: Uint8Array }[] = [];
+    let restoredBytes = 0;
+    for (const asset of manuscript.assets ?? []) {
+      const payload = readInlineImageAsset(manuscript, asset);
+      if (!payload) continue;
+      restoredBytes += payload.length;
+      if (restoredBytes > MAX_CONTAINER_ASSET_BYTES) throw new Error('Embedded images exceed the 100 MiB restoration limit.');
+      if (payload.length !== asset.size || asset.checksum?.algorithm !== 'sha256' ||
+          asset.checksum.scope !== 'raw-bytes' || await sha256Hex(payload) !== asset.checksum.value.toLowerCase()) {
+        throw new Error(`Embedded image ${asset.id} does not match its recorded size or checksum.`);
+      }
+      restored.push({ id: asset.id, bytes: payload });
+    }
+    for (const payload of restored) {
+      await putAssetPayload(manuscript.id, payload.id, payload.bytes);
+    }
     return { manuscript, isContainer };
   }
   const plan = await inspectOmiContainer(bytes);
