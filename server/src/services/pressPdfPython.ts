@@ -11,6 +11,9 @@ r = PdfReader(source_file, strict=True)
 if r.is_encrypted or not 0 < len(r.pages) <= 2000: raise ValueError('PDF page limit')
 w = PdfWriter()
 w.clone_document_from_reader(r)
+# clone_document_from_reader copies the object graph, not the file header.
+# Keeping the writer's 1.3 default would misdeclare SVG masks/transparency.
+w.pdf_header = r.pdf_header
 for key in ['/OpenAction', '/AA', '/Names', '/AcroForm']:
     w._root_object.pop(key, None)
 matched = [0] * len(s['inks'])
@@ -268,13 +271,20 @@ json.dump({'printerMarks':mark_pages,'spotControlPatches':[{'label':'S'+str(i+1)
 `;
 
 export const INSPECT_PRESS_PDF = String.raw`
-import sys, json, hashlib, math, xml.etree.ElementTree as ET
+import sys, json, hashlib, math, re, xml.etree.ElementTree as ET
 from pypdf import PdfReader, __version__
 from pypdf.generic import DictionaryObject, StreamObject
 pdf, target, config = sys.argv[1:]
 s = json.load(open(config)); pdf_file = open(pdf, 'rb'); r = PdfReader(pdf_file, strict=True)
 if r.is_encrypted or not 0 < len(r.pages) <= 2000: raise ValueError('PDF envelope')
 root = r.trailer['/Root']
+def pdf_version(value, prefix):
+    match=re.fullmatch(re.escape(prefix)+r'(\d+)\.(\d+)',str(value))
+    if not match: raise ValueError('Invalid PDF version declaration')
+    return tuple(int(part) for part in match.groups())
+version=pdf_version(r.pdf_header,'%PDF-')
+if '/Version' in root: version=max(version,pdf_version(root['/Version'],'/'))
+if s['standard']=='pdfx-4' and version<(1,6): raise ValueError('PDF/X-4 requires PDF version 1.6 or newer')
 if any(k in root for k in ['/OpenAction','/AA','/AcroForm']): raise ValueError('Active PDF')
 intents = root.get('/OutputIntents',[])
 if len(intents) != 1: raise ValueError('OutputIntent count')
@@ -292,58 +302,123 @@ if s['standard']=='pdfx-4':
     xml=ET.fromstring(packet); key='{http://www.npes.org/pdfx/ns/id/}GTS_PDFXVersion'
     values=[el.attrib[key] for el in xml.iter() if key in el.attrib]+[el.text for el in xml.iter(key)]
     if values!=['PDF/X-4']: raise ValueError('PDF/X-4 XMP identification')
-fonts = set(); spots = set(); visited = set(); images=[]; overprints=0; registration=False
-def resources_check(res, depth=0):
-    global overprints, registration
+fonts = set(); spots = set(); visited = set(); checked = set(); checked_fonts = set(); images=[]; overprints=0; registration=False
+def resolved(value): return value.get_object() if hasattr(value, 'get_object') else value
+def dictionary(value):
+    value = resolved(value)
+    if not isinstance(value, DictionaryObject): raise ValueError('Invalid PDF resource dictionary')
+    return value
+def group_check(obj):
+    group = obj.get('/Group')
+    if group is not None and dictionary(group).get('/S') == '/Transparency' and s['standard']=='pdfx-1a':
+        raise ValueError('Transparency group remains in PDF/X-1a')
+def color_check(color, res, depth=0):
+    global registration
+    if depth>16: raise ValueError('Color space depth')
+    color=resolved(color)
+    if isinstance(color,list) and color:
+        if color[0]=='/Separation' and len(color)>1:
+            if color[1]=='/All': registration=True
+            elif color[1]!='/None': spots.add(str(color[1])[1:])
+        elif color[0]=='/DeviceN' and len(color)>1:
+            for name in resolved(color[1]):
+                if name=='/All': registration=True
+                elif name not in ['/None','/Cyan','/Magenta','/Yellow','/Black']: spots.add(str(name)[1:])
+        elif color[0] in ['/Indexed','/Pattern'] and len(color)>1: color_check(color[1],res,depth+1)
+    elif isinstance(color,str) and color in dictionary(res.get('/ColorSpace',DictionaryObject())):
+        color_check(dictionary(res['/ColorSpace'])[color],res,depth+1)
+def font_check(f, res, depth, mask):
+    f=dictionary(f)
+    key=(id(f),mask)
+    if key in checked_fonts: return
+    checked_fonts.add(key)
+    if f.get('/Subtype') == '/Type3':
+        # Type 3 glyphs are stream programs; their own resources can contain
+        # Forms, patterns and masks just like page content.
+        programs = resolved(f.get('/CharProcs'))
+        if not isinstance(programs, DictionaryObject) or not programs or not all(isinstance(resolved(proc), StreamObject) for proc in programs.values()):
+            raise ValueError('Missing embedded Type 3 glyph programs')
+        local=dictionary(f.get('/Resources',res))
+        resources_check(local,depth+1,mask)
+        for proc in programs.values(): object_check(proc,local,depth+1,mask)
+        fonts.add(('Type3',id(f)))
+        return
+    for font in resolved(f.get('/DescendantFonts',[f])):
+        font=dictionary(font); d=font.get('/FontDescriptor')
+        if not d or not any(k in dictionary(d) for k in ['/FontFile','/FontFile2','/FontFile3']): raise ValueError('Unembedded font')
+        fonts.add(str(font.get('/BaseFont','unknown')))
+def state_check(state, res, depth, mask):
+    global overprints
+    state=dictionary(state)
+    soft=resolved(state.get('/SMask','/None'))
+    if s['standard']=='pdfx-1a' and (any(float(state.get(k,1))!=1 for k in ['/CA','/ca']) or soft!='/None' or state.get('/BM','/Normal') not in ['/Normal','/Compatible']):
+        raise ValueError('Transparency remains in PDF/X-1a')
+    if not mask and any(bool(state[k].value) for k in ['/OP','/op'] if k in state): overprints+=1
+    if '/Font' in state: font_check(resolved(state['/Font'])[0],res,depth,mask)
+    if soft!='/None':
+        soft=dictionary(soft)
+        group=resolved(soft.get('/G'))
+        if soft.get('/S') not in ['/Alpha','/Luminosity'] or not isinstance(group,StreamObject) or group.get('/Subtype')!='/Form':
+            raise ValueError('Invalid PDF soft mask group')
+        # A luminosity mask is coverage data, not a process-colour image or
+        # an additional spot plate. Still inspect all of its font/resources.
+        object_check(group,res,depth+1,True)
+def object_check(obj, res, depth=0, mask=False):
     if depth>16: raise ValueError('Resource depth')
-    res = res.get_object()
-    if id(res) in visited: return
-    visited.add(id(res))
-    for state in res.get('/ExtGState',{}).get_object().values() if '/ExtGState' in res else []:
-        state=state.get_object()
-        if s['standard']=='pdfx-1a' and (any(float(state.get(k,1))!=1 for k in ['/CA','/ca']) or state.get('/SMask','/None')!='/None' or state.get('/BM','/Normal') not in ['/Normal','/Compatible']): raise ValueError('Transparency remains in PDF/X-1a')
-        if any(bool(state[k].value) for k in ['/OP','/op'] if k in state): overprints+=1
-    for f in res.get('/Font',{}).get_object().values() if '/Font' in res else []:
-        f=f.get_object()
-        if f.get('/Subtype') == '/Type3':
-            # Type 3 glyphs are drawn by streams in the PDF itself.
-            programs = f.get('/CharProcs')
-            programs = programs.get_object() if programs is not None else None
-            if not isinstance(programs, DictionaryObject) or not programs or not all(isinstance(proc.get_object(), StreamObject) for proc in programs.values()):
-                raise ValueError('Missing embedded Type 3 glyph programs')
-            if '/Resources' in f: resources_check(f['/Resources'],depth+1)
-            fonts.add(('Type3',id(f)))
-            continue
-        for font in f.get('/DescendantFonts',[f]):
-            font=font.get_object(); d=font.get('/FontDescriptor')
-            if not d or not any(k in d.get_object() for k in ['/FontFile','/FontFile2','/FontFile3']): raise ValueError('Unembedded font')
-            fonts.add(str(font.get('/BaseFont','unknown')))
-    for c in res.get('/ColorSpace',{}).get_object().values() if '/ColorSpace' in res else []:
-        c=c.get_object()
-        if isinstance(c,list) and c and c[0]=='/Separation':
-            if c[1]=='/All': registration=True
-            else: spots.add(str(c[1])[1:])
-    for x in res.get('/XObject',{}).get_object().values() if '/XObject' in res else []:
-        x=x.get_object()
-        if x.get('/Subtype')=='/Form' and '/Resources' in x: resources_check(x['/Resources'],depth+1)
-        mask=x.get('/ImageMask'); is_mask=bool(mask.value) if hasattr(mask,'value') else bool(mask)
-        if x.get('/Subtype')=='/Image' and not is_mask:
-            color=x.get('/ColorSpace'); color=color.get_object() if color is not None else None
-            if isinstance(color,list) and color[0]=='/Indexed': color=color[1].get_object()
-            if isinstance(color,list) and color[0]=='/ICCBased':
-                n=int(color[1].get_object().get('/N',0))
+    obj=dictionary(obj)
+    key=(id(obj),mask)
+    if key in checked: return
+    checked.add(key)
+    group_check(obj)
+    if obj.get('/Subtype')=='/Image':
+        soft=resolved(obj.get('/SMask','/None'))
+        if s['standard']=='pdfx-1a' and (soft!='/None' or resolved(obj.get('/SMaskInData',0))!=0):
+            raise ValueError('Image transparency remains in PDF/X-1a')
+        if soft!='/None':
+            if not isinstance(soft,StreamObject) or soft.get('/Subtype')!='/Image': raise ValueError('Invalid image soft mask')
+            object_check(soft,res,depth+1,True)
+        hard=resolved(obj.get('/Mask'))
+        if isinstance(hard,StreamObject): object_check(hard,res,depth+1,True)
+        stencil=resolved(obj.get('/ImageMask')); is_stencil=bool(stencil.value) if hasattr(stencil,'value') else bool(stencil)
+        if not is_stencil and not mask:
+            color=resolved(obj.get('/ColorSpace'))
+            if isinstance(color,str) and color in dictionary(res.get('/ColorSpace',DictionaryObject())): color=resolved(dictionary(res['/ColorSpace'])[color])
+            if isinstance(color,list) and color and color[0]=='/Indexed': color=resolved(color[1])
+            if isinstance(color,list) and color and color[0]=='/ICCBased':
+                n=int(resolved(color[1]).get('/N',0))
                 if n not in [1,4]: raise ValueError('RGB image remains after CMYK conversion')
                 images.append('ICCBased-'+str(n))
             elif color in ['/DeviceGray','/DeviceCMYK']: images.append(str(color))
             else: raise ValueError('Unsupported output image space')
+    if '/Resources' in obj: resources_check(obj['/Resources'],depth,mask)
+    if obj.get('/PatternType')==2:
+        if '/ExtGState' in obj: state_check(obj['/ExtGState'],res,depth+1,mask)
+        shading=dictionary(obj.get('/Shading'))
+        if not mask and '/ColorSpace' in shading: color_check(shading['/ColorSpace'],res)
+def resources_check(res, depth=0, mask=False):
+    if depth>16: raise ValueError('Resource depth')
+    res=dictionary(res)
+    key=(id(res),mask)
+    if key in visited: return
+    visited.add(key)
+    for state in dictionary(res.get('/ExtGState',DictionaryObject())).values(): state_check(state,res,depth,mask)
+    for font in dictionary(res.get('/Font',DictionaryObject())).values(): font_check(font,res,depth,mask)
+    if not mask:
+        for color in dictionary(res.get('/ColorSpace',DictionaryObject())).values(): color_check(color,res)
+        for shading in dictionary(res.get('/Shading',DictionaryObject())).values():
+            shading=dictionary(shading)
+            if '/ColorSpace' in shading: color_check(shading['/ColorSpace'],res)
+    for obj in dictionary(res.get('/XObject',DictionaryObject())).values(): object_check(obj,res,depth+1,mask)
+    for pattern in dictionary(res.get('/Pattern',DictionaryObject())).values(): object_check(pattern,res,depth+1,mask)
 pages=[]
 for page in r.pages:
     if page.get('/Annots') or page.get('/AA'): raise ValueError('Annotations')
+    group_check(page)
     if '/TrimBox' not in page or '/BleedBox' not in page or '/ArtBox' in page: raise ValueError('Missing page boxes: '+str(list(page.keys())))
     m,b,t = [[float(x) for x in box] for box in [page.mediabox,page.bleedbox,page.trimbox]]
     if not all(math.isfinite(x) for x in m+b+t) or not (m[0]-.1<=b[0]<=t[0]<t[2]<=b[2]<=m[2]+.1 and m[1]-.1<=b[1]<=t[1]<t[3]<=b[3]<=m[3]+.1): raise ValueError('Invalid page boxes')
     pages.append({'mediaMm':[round((m[2]-m[0])*25.4/72,3),round((m[3]-m[1])*25.4/72,3)],'trimMm':[round((t[2]-t[0])*25.4/72,3),round((t[3]-t[1])*25.4/72,3)],'bleedMm':round(min(t[0]-b[0],t[1]-b[1],b[2]-t[2],b[3]-t[3])*25.4/72,3)})
-    resources_check(page.get('/Resources',{}))
+    resources_check(page.get('/Resources',DictionaryObject()))
 json.dump({'pages':pages,'registrationColorUsed':registration,'processImageCount':len(images),'imageColorSpaces':sorted(set(images)),'overprintStateCount':overprints,'pdfLibrary':{'name':'pypdf','version':__version__},'embeddedFontCount':len(fonts),'spotPlates':sorted(spots),'structuralChecks':'passed','independentPdfXValidation':'not-run'},open(target,'w'))
 `;
 
@@ -359,6 +434,8 @@ source_file=open(source,'rb'); converted_file=open(converted,'rb')
 a=PdfReader(source_file,strict=True); b=PdfReader(converted_file,strict=True)
 if len(a.pages)!=len(b.pages): raise ValueError('Press page count changed')
 w=PdfWriter(); w.clone_document_from_reader(b)
+# Preserve the converter's PDF version as well as its cloned /Version entry.
+w.pdf_header=b.pdf_header
 if s['standard']=='pdfx-1a':
     w.add_metadata({'/GTS_PDFXVersion':'PDF/X-1:2001','/GTS_PDFXConformance':'PDF/X-1a:2001'})
     if '/Metadata' in w._root_object:

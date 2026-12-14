@@ -270,7 +270,7 @@ function renderBibliographyRecord(
       rendered = renderApaBibliography(record, locale);
       break;
     case 'chicago-author-date':
-      rendered = renderChicagoAuthorDateBibliography(record, locale);
+      rendered = renderChicagoBibliographyAuthorDate(record, locale);
       break;
     case 'chicago-notes-bibliography':
       rendered = renderChicagoNotesBibliography(record, locale);
@@ -337,7 +337,7 @@ function renderApaBibliography(record: OmiBibliographicRecord, locale: string): 
   ]);
 }
 
-function renderChicagoAuthorDateBibliography(record: OmiBibliographicRecord, locale: string): string {
+function renderChicagoBibliographyAuthorDate(record: OmiBibliographicRecord, locale: string): string {
   const creators = chicagoCreators(record, locale);
   const year = publicationYear(record) || localized(locale, 'noDate');
   return sentence([

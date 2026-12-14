@@ -215,38 +215,84 @@ export function applyPdfInteractionMode(
  * being reinterpreted through document.write(). This keeps DOM-derived selector
  * values away from HTML-writing sinks and preserves the popup's opener isolation.
  */
-export function openPdfPrintView(
+export async function openPdfPrintView(
   manuscript: OmiManuscript,
   mode: PdfExportMode = 'print',
   contentMode: PdfContentMode = 'publication',
-): void {
+): Promise<void> {
   const normalizedMode = normalizePdfExportMode(mode);
   const normalizedContentMode = normalizePdfContentMode(contentMode);
-  const printable = buildPdfPrintDocument(
-    manuscript,
-    undefined,
-    normalizedMode,
-    normalizedContentMode,
-  );
+  // Open while the calling click still has user activation, before reading
+  // assets. A Blob document cannot resolve package-relative media/ URLs.
   const target = window.open('', '_blank');
   if (!target) throw new Error('The browser blocked the PDF print window.');
   target.opener = null;
+  let printUrl: string | undefined;
+  try {
+    const printable = await buildPdfArtifactDocument(manuscript, undefined, normalizedMode, normalizedContentMode);
+    if (target.closed) throw new Error('The PDF print window was closed.');
+    printUrl = URL.createObjectURL(new Blob([printable], { type: 'text/html;charset=utf-8' }));
+    await printPreparedDocument(target, printUrl, pdfDocumentTitle(manuscript, normalizedMode));
+  } catch (error) {
+    try { target.close(); } catch { /* The user may already have navigated or closed it. */ }
+    throw error;
+  } finally {
+    if (printUrl) URL.revokeObjectURL(printUrl);
+  }
+}
 
-  const printUrl = URL.createObjectURL(
-    new Blob([printable], { type: 'text/html;charset=utf-8' }),
-  );
-  target.addEventListener('load', () => {
-    target.document.title = pdfDocumentTitle(manuscript, normalizedMode);
-    target.focus();
-    target.setTimeout(() => {
-      try {
+/** Wait for the actual Blob document, not the initial about:blank load event. */
+function printPreparedDocument(target: Window, url: string, title: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let loading = false;
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(closedCheck);
+      clearTimeout(timeout);
+      try { target.removeEventListener('load', onLoad); } catch { /* A navigated popup can be cross-origin. */ }
+      if (error === undefined) resolve(); else reject(error);
+    };
+    const closedCheck = setInterval(() => {
+      if (target.closed) finish(new Error('The PDF print window was closed.'));
+      // Navigation replaces the Window's event listeners in some browsers.
+      // Poll the same document guards so losing the old load listener is safe.
+      else onLoad();
+    }, 100);
+    const timeout = setTimeout(() => finish(new Error('The PDF print document did not become ready in time.')), 30_000);
+    const onLoad = () => {
+      if (settled || loading) return;
+      void (async () => {
+        // A queued about:blank load must not consume the real document's handler.
+        if (target.closed) throw new Error('The PDF print window was closed.');
+        const document = target.document;
+        if (target.location.href !== url || document.URL !== url || document.readyState !== 'complete') return;
+        loading = true;
+        document.title = title;
+        await document.fonts.ready;
+        await Promise.all(Array.from(document.images, async (image) => {
+          await image.decode();
+          if (!image.naturalWidth) throw new Error('An image in the PDF print document could not be loaded.');
+        }));
+        if (settled) return;
+        if (target.closed || target.document !== document || target.location.href !== url) {
+          throw new Error('The PDF print window was closed or navigated away.');
+        }
+        // A user may keep the native print dialog open. Readiness timeouts
+        // apply to preparation, not to their time spent choosing print options.
+        clearInterval(closedCheck);
+        clearTimeout(timeout);
+        target.focus();
         target.print();
-      } finally {
-        URL.revokeObjectURL(printUrl);
-      }
-    }, 250);
-  }, { once: true });
-  target.location.replace(printUrl);
+        finish();
+      })().catch(finish);
+    };
+    try {
+      target.addEventListener('load', onLoad);
+      target.location.replace(url);
+    } catch (error) { finish(error); }
+  });
 }
 
 export function pdfDocumentTitle(
