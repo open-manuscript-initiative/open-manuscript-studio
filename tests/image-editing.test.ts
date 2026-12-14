@@ -162,7 +162,7 @@ test('vector dimensions retain fractional coordinates and scale up without chang
   }
 });
 
-test('SVG authoring profiles keep independent object drafts and reject wrong versions and raster drafts', () => {
+test('SVG authoring profiles keep independent object drafts and reject invalid vector drafts', () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100.5" height="50.25"><path d="M0 0L10 0L0 10Z"/></svg>';
   const state = { version: 1, source: { assetId: 'original-svg', mediaType: 'image/svg+xml', width: 100.5, height: 50.25,
     dataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` }, recipe: edits({ outputWidth: 402 }),
@@ -171,7 +171,23 @@ test('SVG authoring profiles keep independent object drafts and reject wrong ver
   for (const vector of [{ version: 2, svg }, { version: 1, svg: '' }, { version: 1, svg, extra: true }]) {
     assert.throws(() => normalizeImageEditingState({ ...state, vector }), ImageEditingError);
   }
-  assert.throws(() => normalizeImageEditingState({ ...state, source: { assetId: 'raster', mediaType: 'image/png', width: 500, height: 250 } }), ImageEditingError);
+});
+
+test('traced SVG profiles retain raster originals while applying vector sizing to their editable artwork', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><path d="M0 0L10 0L0 10Z"/></svg>';
+  for (const mediaType of ['image/png', 'image/jpeg', 'image/webp']) {
+    const state = { version: 1, source: { assetId: 'raster-original', mediaType, width: 100, height: 50 },
+      recipe: edits({ crop: { x: .1, y: .1, width: .5, height: .5 }, outputWidth: 1000 }),
+      renderedAssetId: 'traced-svg', vector: { version: 1, svg } };
+    assert.deepEqual(normalizeImageEditingState(state), state);
+    // The original still describes raster pixels even when its derivative is vector.
+    assert.throws(() => normalizeImageEditingState({ ...state, source: { ...state.source, width: 100.5 } }), ImageEditingError);
+    assert.throws(() => normalizeImageEditingState({ ...state, source: { ...state.source, height: .5 } }), ImageEditingError);
+    assert.throws(() => normalizeImageEditingState({ ...state, vector: undefined }), ImageEditingError);
+    assert.throws(() => normalizeImageEditingState({ ...state, vector: { version: 1, svg: '' } }), ImageEditingError);
+    assert.throws(() => normalizeImageEditingState({ ...state, recipe: edits({ outputWidth: 8000 }) }), ImageEditingError);
+    assert.throws(() => normalizeImageEditingState({ ...state, renderedAssetId: state.source.assetId }), ImageEditingError);
+  }
 });
 
 test('tone changes are distinguishable from coordinate changes for annotated images', () => {

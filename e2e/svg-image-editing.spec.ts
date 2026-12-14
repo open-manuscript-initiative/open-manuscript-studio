@@ -37,6 +37,35 @@ async function openVectorFixture(page: Page, ui = false) {
   }, { blockId, sourceAssetId, sourceXml });
 }
 
+async function openRasterVectorFixture(page: Page) {
+  await openVectorFixture(page);
+  return page.evaluate(async ({ blockId, sourceAssetId }) => {
+    const [{ useStudioStore }, { createAssetMetadata }, { putAssetPayload }, versioning] = await Promise.all([
+      import('/src/app/useStudioStore.ts'), import('/src/model/assets.ts'), import('/src/services/assetRepository.ts'),
+      import('/src/model/versioning.ts'),
+    ]);
+    const canvas = document.createElement('canvas'); canvas.width = 240; canvas.height = 120;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#d03020'; context.fillRect(0, 0, 120, 120);
+    context.fillStyle = '#2050d0'; context.fillRect(120, 0, 120, 120);
+    const blob = await new Promise<Blob>(resolve => { canvas.toBlob(value => resolve(value!), 'image/png'); });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const asset = await createAssetMetadata(bytes, { id: sourceAssetId, mediaType: 'image/png', fileName: 'traced-original.png', role: 'figure' });
+    const manuscript = structuredClone(useStudioStore.getState().manuscript);
+    manuscript.assets = [asset];
+    manuscript.sections[0]!.blocks = [{ id: blockId, type: 'image', content: '', visual: {
+      kind: 'image', assetId: asset.id, src: '', mediaType: asset.mediaType, fileName: asset.fileName,
+      alt: 'Raster original with red and blue panels', width: 240, height: 120,
+    } }];
+    await putAssetPayload(manuscript.id, asset.id, bytes);
+    const state = versioning.extractManuscriptState(manuscript);
+    useStudioStore.getState().loadManuscript({ ...state, ...versioning.createInitialVersioningEnvelope(state, {
+      summary: 'Synthetic raster original', timestamp: state.updatedAt, completeness: 'complete',
+    }) });
+    return { sourceDigest: asset.checksum.value };
+  }, { blockId, sourceAssetId });
+}
+
 function storedZipEntries(values: number[]) {
   const bytes = Uint8Array.from(values), view = new DataView(bytes.buffer);
   const entries = new Map<string, Uint8Array>();
@@ -192,6 +221,118 @@ test('SVG service preserves editable artwork through actual Office/HTML/EPUB exp
     expect(media.map(([, data]) => createHash('sha256').update(data).digest('hex')), format).not.toContain(fixture.sourceDigest);
     if (format === 'docx') expect(media.some(([name]) => name.endsWith('.png'))).toBe(true);
   }
+});
+
+test('raster-backed vector drafts preserve exact originals, recipes and editable paths through apply, reopen, reset and restore', async ({ page }) => {
+  const fixture = await openRasterVectorFixture(page);
+  const result = await page.evaluate(async ({ blockId, sourceAssetId }) => {
+    const [{ useStudioStore }, actions, { DEFAULT_IMAGE_EDITS }, repository, { sha256Hex }, { buildRegisteredExport },
+      { readLocalManuscriptBytes }, { findManuscriptBlock }, { renderEditedImage }, { inspectSvgImage }] = await Promise.all([
+      import('/src/app/useStudioStore.ts'), import('/src/app/imageEditingActions.ts'), import('/src/model/imageEditing.ts'),
+      import('/src/services/assetRepository.ts'), import('/src/model/assets.ts'), import('/src/services/exchangeAdapters.ts'),
+      import('/src/services/localManuscriptImport.ts'), import('/src/model/manuscriptTreeTraversal.ts'),
+      import('/src/services/imageEditing.ts'), import('/src/services/svgImageEditing.ts'),
+    ]);
+    const currentVisual = () => {
+      const visual = findManuscriptBlock(useStudioStore.getState().manuscript.sections, blockId)!.block.visual;
+      if (visual?.kind !== 'image') throw new Error('The raster fixture disappeared.');
+      return visual;
+    };
+    const artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120"><path id="trace-red" d="M0 0H120V120H0Z" fill="#d03020"/><path id="trace-blue" d="M120 0H240V120H120Z" fill="#2050d0"/></svg>';
+    const session = await actions.loadImageEditingSession(blockId);
+    const before = JSON.stringify(useStudioStore.getState().manuscript);
+    const rejected: string[] = [];
+    for (const invalid of [artwork.replace('width="240"', 'width="241"'), artwork.replace('</svg>', '<script>alert(1)</script></svg>')]) {
+      try { await actions.applyImageEditingSession(session, DEFAULT_IMAGE_EDITS, undefined, invalid); }
+      catch (error) { rejected.push((error as { code: string }).code); }
+    }
+    const cancelled = new AbortController(); cancelled.abort();
+    let cancellationRejected = false;
+    try { await actions.applyImageEditingSession(session, DEFAULT_IMAGE_EDITS, cancelled.signal, artwork); }
+    catch { cancellationRejected = true; }
+    const invalidUnchanged = JSON.stringify(useStudioStore.getState().manuscript) === before;
+    const recipe = { ...DEFAULT_IMAGE_EDITS, crop: { x: .25, y: 0, width: .5, height: .5 }, rotation: 90, brightness: 10, outputWidth: 120 };
+    await actions.applyImageEditingSession(session, recipe, undefined, artwork);
+    const visual = currentVisual(), manuscript = useStudioStore.getState().manuscript;
+    const output = (await repository.getAssetPayload(manuscript.id, visual.assetId!))!;
+    const size = inspectSvgImage(output);
+    const json = await buildRegisteredExport('omi-json', manuscript);
+    for (const asset of manuscript.assets ?? []) await repository.deleteAssetPayload(manuscript.id, asset.id);
+    const opened = await readLocalManuscriptBytes(new Uint8Array(await json.blob.arrayBuffer()));
+    useStudioStore.getState().loadManuscript(opened.manuscript);
+    const reopened = await actions.loadImageEditingSession(blockId);
+    const nextRecipe = { ...reopened.recipe, brightness: 25 };
+    // Omitting the draft argument must retain traced artwork on later global edits.
+    await actions.applyImageEditingSession(reopened, nextRecipe);
+    const subsequent = currentVisual();
+    const subsequentBytes = (await repository.getAssetPayload(opened.manuscript.id, subsequent.assetId!))!;
+    const expected = await renderEditedImage(new TextEncoder().encode(reopened.vectorSvg!), 'image/svg+xml', nextRecipe);
+    const subsequentMatches = await sha256Hex(subsequentBytes) === await sha256Hex(new Uint8Array(await expected.blob.arrayBuffer()));
+    // Explicit null distinguishes resetting a trace from keeping the current draft.
+    await actions.applyImageEditingSession(await actions.loadImageEditingSession(blockId), DEFAULT_IMAGE_EDITS, undefined, null);
+    const reset = currentVisual();
+    await actions.applyImageEditingSession(await actions.loadImageEditingSession(blockId), DEFAULT_IMAGE_EDITS, undefined, artwork);
+    const neutralTrace = currentVisual();
+    await actions.restoreImageEditingSession(await actions.loadImageEditingSession(blockId));
+    const restored = currentVisual();
+    return { rejected, cancellationRejected, invalidUnchanged, outputSize: [size.width, size.height],
+      outputXml: new TextDecoder().decode(output), mediaType: visual.mediaType, sourceMediaType: visual.imageEditing!.source.mediaType,
+      sourceId: visual.imageEditing!.source.assetId, savedRecipe: visual.imageEditing!.recipe,
+      reopenedMediaType: reopened.sourceMediaType, reopenedRecipe: reopened.recipe, reopenedSvg: reopened.vectorSvg,
+      originalVectorSvg: reopened.originalVectorSvg ?? null, originalPreviewType: reopened.originalPreview.type,
+      subsequentMatches, subsequentVector: subsequent.imageEditing!.vector!.svg,
+      resetType: reset.mediaType, resetId: reset.assetId, resetProfile: reset.imageEditing ?? null,
+      neutralTraceType: neutralTrace.mediaType, neutralTraceSvg: neutralTrace.imageEditing?.vector?.svg,
+      restoredType: restored.mediaType, restoredId: restored.assetId, restoredSize: [restored.width, restored.height],
+      restoredAlt: restored.alt, restoredProfile: restored.imageEditing ?? null,
+      originalDigest: await sha256Hex((await repository.getAssetPayload(opened.manuscript.id, sourceAssetId))!) };
+  }, { blockId, sourceAssetId });
+  expect(result.rejected).toHaveLength(2); expect(result.rejected[0]).toBe('source-mismatch');
+  expect(result.cancellationRejected).toBe(true); expect(result.invalidUnchanged).toBe(true);
+  expect(result.mediaType).toBe('image/svg+xml'); expect(result.sourceMediaType).toBe('image/png');
+  expect(result.sourceId).toBe(sourceAssetId); expect(result.outputSize).toEqual([120, 240]);
+  expect(result.outputXml).toMatch(/<path\b/); expect(result.outputXml).not.toMatch(/<image\b/);
+  expect(result.reopenedMediaType).toBe('image/png'); expect(result.reopenedRecipe).toEqual(result.savedRecipe);
+  expect(result.reopenedSvg).toContain('trace-red'); expect(result.originalVectorSvg).toBeNull();
+  expect(result.originalPreviewType).toBe('image/png'); expect(result.subsequentMatches).toBe(true);
+  expect(result.subsequentVector).toBe(result.reopenedSvg);
+  expect(result.resetType).toBe('image/png'); expect(result.resetId).toBe(sourceAssetId); expect(result.resetProfile).toBeNull();
+  expect(result.neutralTraceType).toBe('image/svg+xml'); expect(result.neutralTraceSvg).toContain('trace-blue');
+  expect(result.restoredType).toBe('image/png'); expect(result.restoredId).toBe(sourceAssetId); expect(result.restoredProfile).toBeNull();
+  expect(result.restoredSize).toEqual([240, 120]); expect(result.restoredAlt).toBe('Raster original with red and blue panels');
+  expect(result.originalDigest).toBe(fixture.sourceDigest);
+});
+
+test('raster vectorization cannot change objects or restore originals after label geometry is attached', async ({ page }) => {
+  const fixture = await openRasterVectorFixture(page);
+  const result = await page.evaluate(async ({ blockId, sourceAssetId }) => {
+    const [{ useStudioStore }, actions, { DEFAULT_IMAGE_EDITS }, { stageUpdateVisualBlock }, { createTextBox },
+      { findManuscriptBlock }, repository, { sha256Hex }] = await Promise.all([
+      import('/src/app/useStudioStore.ts'), import('/src/app/imageEditingActions.ts'), import('/src/model/imageEditing.ts'),
+      import('/src/app/visualBlockActions.ts'), import('/src/model/textBoxes.ts'), import('/src/model/manuscriptTreeTraversal.ts'),
+      import('/src/services/assetRepository.ts'), import('/src/model/assets.ts'),
+    ]);
+    const artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><path d="M0 0H240V120H0Z" fill="blue"/></svg>';
+    await actions.applyImageEditingSession(await actions.loadImageEditingSession(blockId), DEFAULT_IMAGE_EDITS, undefined, artwork);
+    const visual = findManuscriptBlock(useStudioStore.getState().manuscript.sections, blockId)!.block.visual!;
+    if (visual.kind !== 'image') throw new Error('Missing fixture');
+    stageUpdateVisualBlock(blockId, { ...visual, textBoxes: [{ ...createTextBox('Fixed geometry'), x: 20, y: 30, width: 90, height: 24 }] });
+    useStudioStore.getState().checkpoint('manual');
+    const locked = await actions.loadImageEditingSession(blockId);
+    const before = JSON.stringify(findManuscriptBlock(useStudioStore.getState().manuscript.sections, blockId)!.block.visual);
+    const rejected: string[] = [];
+    for (const operation of [
+      () => actions.applyImageEditingSession(locked, locked.recipe, undefined, artwork.replace('blue', 'red')),
+      () => actions.applyImageEditingSession(locked, locked.recipe, undefined, null),
+      () => actions.restoreImageEditingSession(locked),
+    ]) try { await operation(); } catch (error) { rejected.push((error as { code: string }).code); }
+    return { rejected, geometryLocked: locked.geometryLocked, canRestore: locked.canRestore,
+      unchanged: JSON.stringify(findManuscriptBlock(useStudioStore.getState().manuscript.sections, blockId)!.block.visual) === before,
+      originalDigest: await sha256Hex((await repository.getAssetPayload(locked.manuscriptId, sourceAssetId))!) };
+  }, { blockId, sourceAssetId });
+  expect(result.geometryLocked).toBe(true); expect(result.canRestore).toBe(false);
+  expect(result.rejected).toEqual(['geometry-locked', 'geometry-locked', 'geometry-locked']);
+  expect(result.unchanged).toBe(true); expect(result.originalDigest).toBe(fixture.sourceDigest);
 });
 
 test('SVG service projects a transparent PNG only for raster-only OJS JATS transfer and reports that conversion', async ({ page }) => {

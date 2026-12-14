@@ -54,6 +54,48 @@ export function checkRenderBinding(mode, request, response, pdf, seen) {
   seen.add(job);
 }
 
+/** Preserve every transport check while reporting only fixed, content-free
+ * failure categories. In particular, a CDP body-read error must not be confused
+ * with an HTTP failure, nor treated as successful artifact observation. */
+export async function observeRenderResponse(mode, response, seenJobs) {
+  let failure = 'LCC_BROWSER_RENDER_STATUS';
+  try {
+    requireValue(response.status() === 200, failure);
+    failure = 'LCC_BROWSER_RENDER_HEADERS';
+    requireValue((await response.headerValue('content-type'))?.split(';')[0] === 'application/pdf' &&
+      await response.headerValue('x-omi-pdf-renderer') === 'vivliostyle-cli' &&
+      await response.headerValue('x-omi-pdf-renderer-version') === '11.0.4', failure);
+    failure = 'LCC_BROWSER_RENDER_BODY_UNAVAILABLE';
+    // body() already waits for the response's terminal network state and
+    // rejects an unavailable/incomplete body. Playwright's client-side
+    // finished() waiter is not settled by requestfailed, so awaiting it first
+    // can deadlock the observer until the whole browser is closed.
+    const bytes = await response.body();
+    failure = 'LCC_BROWSER_RENDER_BODY_SIZE';
+    requireValue(bytes.length > 5 && bytes.length <= MAX_PDF_BYTES, failure);
+    failure = 'LCC_BROWSER_RENDER_BINDING';
+    checkRenderBinding(mode, response.request(), response, bytes, seenJobs);
+    return bytes;
+  } catch {
+    // Raw protocol errors can contain URLs, request data or browser state.
+    throw new Error(failure);
+  }
+}
+
+const RENDER_OBSERVATION_FAILURES = new Set([
+  'LCC_BROWSER_RENDER_STATUS', 'LCC_BROWSER_RENDER_HEADERS', 'LCC_BROWSER_RENDER_BODY_UNAVAILABLE',
+  'LCC_BROWSER_RENDER_BODY_SIZE', 'LCC_BROWSER_RENDER_BINDING', 'LCC_BROWSER_RENDER_REQUEST_FAILED',
+]);
+
+/** The receipt has a bounded code field, so retain the scenario phase in that
+ * code without copying any observed URL, headers or underlying error text. */
+export function browserFailureCode(error, phase) {
+  const stage = /^[A-Z][A-Z0-9_]{0,31}$/.test(phase ?? '') ? phase : 'SCENARIO';
+  const code = error?.message;
+  if (RENDER_OBSERVATION_FAILURES.has(code)) return 'LCC_BROWSER_' + stage + '_' + code.slice('LCC_BROWSER_'.length);
+  return /^LCC_[A-Z0-9_]{1,70}$/.test(code ?? '') ? code : 'LCC_BROWSER_' + stage + '_FAILED';
+}
+
 export function isProcessingPost(url, method, origin) {
   if (method !== 'POST') return false;
   const parsed = new URL(url);
@@ -235,23 +277,13 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     owner.on('response', response => {
       const record = byRequest.get(response.request());
       if (!record) return;
-      const observed = (async () => {
-        requireValue(response.status() === 200 && (await response.headerValue('content-type'))?.split(';')[0] === 'application/pdf' &&
-          await response.headerValue('x-omi-pdf-renderer') === 'vivliostyle-cli' &&
-          await response.headerValue('x-omi-pdf-renderer-version') === '11.0.4', 'LCC_BROWSER_RENDER_RESPONSE');
-        // body() already waits for the response's terminal network state and
-        // rejects an unavailable/incomplete body. Playwright's client-side
-        // finished() waiter is not settled by requestfailed, so awaiting it
-        // first can deadlock the observer until the whole browser is closed.
-        const bytes = await response.body();
-        requireValue(bytes.length > 5 && bytes.length <= MAX_PDF_BYTES, 'LCC_BROWSER_RENDER_RESPONSE');
-        checkRenderBinding(mode, response.request(), response, bytes, seenJobs);
+      const observed = observeRenderResponse(mode, response, seenJobs).then(bytes => {
         record.responseSha256 = hash(bytes); record.successful = true;
-      })().catch(() => { observerFailure ??= new Error('LCC_BROWSER_RENDER_RESPONSE'); });
+      }).catch(error => { observerFailure ??= error; });
       observations.push(observed);
     });
     owner.on('requestfailed', request => {
-      if (byRequest.has(request)) observerFailure ??= new Error('LCC_BROWSER_RENDER_RESPONSE');
+      if (byRequest.has(request)) observerFailure ??= new Error('LCC_BROWSER_RENDER_REQUEST_FAILED');
     });
 
     phase = 'CREATE_DOCUMENT';
@@ -323,6 +355,10 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       await expect.poll(() => records.length, { timeout: 10000 }).toBe(index + 1);
       const record = records[index], source = await record.source;
       requireValue(source?.manuscriptId === documentId, 'LCC_BROWSER_SOURCE_CAPTURE');
+      // Finish the independent transport observation before either download
+      // starts a browser delivery/navigation. Match the stale-export barrier;
+      // a ready UI artifact does not prove that the CDP observer has finished.
+      await expect.poll(() => { active(); return record.successful; }, { timeout: 30000 }).toBe(true);
       const pdf = await download(owner, artifactButton, MAX_PDF_BYTES);
       const sidecar = await download(owner, sidecarButton, 64 * 1024);
       await Promise.all(observations); active();
@@ -407,9 +443,10 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
   } catch (error) {
     // eslint-disable-next-line preserve-caught-error -- Raw Playwright errors can contain private account inputs or document data.
     if (signal?.aborted) throw new Error('LCC_BROWSER_' + phase + '_INTERRUPTED');
-    if (/^LCC_[A-Z0-9_]{1,70}$/.test(error?.message ?? '')) throw error;
+    // A failed response may prevent the download button from ever appearing.
+    // Keep that observed failure instead of the resulting visibility timeout.
     // eslint-disable-next-line preserve-caught-error -- Only bounded stage codes may cross the browser child boundary.
-    throw new Error('LCC_BROWSER_' + phase + '_FAILED');
+    throw new Error(browserFailureCode(observerFailure ?? error, phase));
   } finally {
     signal?.removeEventListener('abort', interrupted);
     await Promise.allSettled(contexts.map(context => context.close()));

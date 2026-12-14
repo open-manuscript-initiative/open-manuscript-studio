@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Vectorize PNG, JPEG and static WebP figures locally into editable SVG paths. Choose color or monochrome tracing, control palette size, contours, small regions and transparency, compare the draft, and continue editing its objects and nodes. Keep the raster original, undo or cancel tracing, and reopen both states in OMI/JSON working files.
 - Edit static SVG figures without flattening their vector geometry: retain crop, rotation, mirroring, tone adjustments and scaling, and edit individual objects, paths, Bézier handles, styles, groups, order and alignment. Draw new vector figures and combine filled shapes with union, intersection, subtraction and exclusion.
 - Convert text from a chosen local TrueType or OpenType font into separate editable letter outlines. Keep source text metadata, holes and curves, and support guarded undo, cancellation, original restoration and portable working-file reopening.
 - Preserve edited SVG in HTML, EPUB, ODT and JATS packages. DOCX includes its native SVG plus a locally rendered PNG compatibility image and selects the SVG again on import; direct raster-only OJS JATS transfer explicitly projects a PNG. SVG admission excludes active/external content and bounds render complexity; crop remains clipping, not redaction.
