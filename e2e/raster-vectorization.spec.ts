@@ -1,6 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
+// The fixture, the preview and both image workers must work entirely on the
+// test origin. Block third-party assets (including footer badges) before navigation.
+test.use({ serviceWorkers: 'block' });
+test.beforeEach(async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await page.context().route(url => /^https?:$/.test(url.protocol) && url.origin !== origin,
+    route => route.abort('blockedbyclient'));
+});
+
 const blockId = 'traced-raster-fixture';
 const sourceAssetId = 'traced-raster-original';
 
