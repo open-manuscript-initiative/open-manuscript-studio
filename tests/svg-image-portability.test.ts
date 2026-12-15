@@ -25,7 +25,8 @@ import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { parseOmiJson, toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
 import { buildPublicationHtmlArtifact } from '../src/services/publicationHtmlArtifact.ts';
 import { readSvgImageDataUrl, svgImagePngFallback } from '../src/services/svgImageExport.ts';
-import { resizeVectorArtboard } from '../src/services/vectorDocumentEditing.ts';
+import { defaultShape, readShape } from '../src/services/vectorShapes.ts';
+import { applyVectorDocumentEdit, inspectVectorDocument, resizeVectorArtboard } from '../src/services/vectorDocumentEditing.ts';
 import { inspectEditableSvg, renderEditedSvg } from '../src/services/svgImageEditing.ts';
 import type { OmiImageBlockData, OmiManuscript } from '../src/types/omi.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
@@ -39,8 +40,8 @@ const figure = (manuscript: OmiManuscript) => findManuscriptBlock(manuscript.sec
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
 const zip = (bytes: Uint8Array) => new OdtZip(Uint8Array.from(bytes).buffer);
 
-async function fixture(artboard?: { width: number; height: number }) {
-  const artwork = artboard ? resizeVectorArtboard(editedXml, artboard) : editedXml;
+async function fixture(artboard?: { width: number; height: number }, drawing = editedXml) {
+  const artwork = artboard ? resizeVectorArtboard(drawing, artboard) : drawing;
   const bytes = encoder.encode(artwork);
   clearMemoryAssetCache();
   const original = await createAssetMetadata(originalBytes, { id: 'svg-original', fileName: 'original.svg', mediaType: 'image/svg+xml' });
@@ -319,4 +320,23 @@ test('named swatches belong to the publication and survive JSON and OMI without 
   assert.deepEqual(figure(reopened.manuscript!).imageEditing!.vector, figure(manuscript).imageEditing!.vector);
   assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === 'svg-edited')!.bytes, editedBytes);
   assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === 'svg-original')!.bytes, originalBytes);
+});
+
+test('parametric arcs and native markers reopen intact in OMI and JSON, separate from the source bytes', async () => {
+  const shape = applyVectorDocumentEdit(editedXml, { type: 'add', kind: 'shape',
+    settings: { ...defaultShape, kind: 'arc', sweep: 265 } });
+  const id = inspectVectorDocument(shape).elements.at(-1)!.id;
+  const marked = applyVectorDocumentEdit(shape, { type: 'arrows', id, settings: { start: 'dot', end: 'open', size: 5 } });
+  const { manuscript, original } = await fixture(undefined, marked);
+  const container = await buildOmiContainer(manuscript, async () => undefined);
+  const plan = await inspectOmiContainer(container.bytes);
+  assert.ok(plan.validForImport, JSON.stringify(plan.diagnostics));
+  assert.deepEqual(plan.assets.find(asset => asset.metadata.id === original.id)!.bytes, originalBytes);
+  for (const opened of [plan.manuscript!, parseOmiJson(serializeOmiJson(manuscript))]) {
+    const saved = figure(opened).imageEditing!.vector!.svg;
+    assert.equal(saved, marked);
+    const item = inspectVectorDocument(saved).elements.find(element => element.id === id)!;
+    assert.equal(readShape(item.attributes)?.sweep, 265);
+    assert.deepEqual(item.arrows, { start: { kind: 'dot', size: 5 }, end: { kind: 'open', size: 5 } });
+  }
 });

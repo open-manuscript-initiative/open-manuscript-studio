@@ -3,6 +3,8 @@ import test from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import { applyVectorDocumentEdit, copyVectorObjects, pasteVectorObjects, resizeVectorArtboard, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
 import { readSwatches, sameSwatches, solidRgb, SWATCHES_KEY, SWATCH_LIMIT, validSwatches } from '../src/model/publicationSwatches.ts';
+import { defaultShape, readShape, shapeKinds, shapePathData } from '../src/services/vectorShapes.ts';
+import { simplifyVectorPath } from '../src/services/vectorSimplify.ts';
 import { snapVectorPoint } from '../src/services/vectorDrawingTools.ts';
 import { frameArtboard, drawingScale, rulerTicks, paperMapping } from '../src/services/vectorMeasurements.ts';
 
@@ -145,4 +147,104 @@ test('solid paint edits a selection together while protecting locked objects and
   const locked = applyVectorDocumentEdit(source, { type: 'lock', id: 'b', locked: true });
   assert.throws(() => applyVectorDocumentEdit(locked, paint));
   assert.throws(() => applyVectorDocumentEdit(source, { ...paint, ids: ['a'], rgb: 'url(#ref)' }));
+});
+
+test('six native shapes respect the physical page and active layer, remain adjustable, then detach on node editing', () => {
+  const source = svg('<g id="layer" data-omi-vector-layer="true" transform="translate(21,5) scale(2)"/>',
+    'width="300" height="100" viewBox="0 0 100 100" preserveAspectRatio="none"');
+  for (const kind of shapeKinds) {
+    const settings = { ...defaultShape, kind, sides: 7 };
+    const artwork = applyVectorDocumentEdit(source, { type: 'add', kind: 'shape', settings, parentId: 'layer' });
+    const view = inspectVectorDocument(artwork);
+    const item = view.elements[1]!;
+    const shape = readShape(item.attributes)!;
+    assert.equal(item.parentId, 'layer');
+    assert.equal(shape.kind, kind);
+    assert.deepEqual(item.matrix, [1, 0, 0, 1, 0, 0]);
+    close(shape.box.width * 3, shape.box.height);
+    if (kind === 'star') assert.equal(item.path!.length, 15);
+    if (kind === 'arc') assert.equal(item.attributes.fill, 'none');
+    if (kind === 'ring') assert.deepEqual(item.path!.filter(p => p.command === 'A').map(p => p.sweep), [1, 1, 0, 0]);
+    const id = item.id;
+    const updated = applyVectorDocumentEdit(artwork, { type: 'reshape', id, settings: { ...settings, sides: 8, inner: 65, corner: 50, sweep: 265 } });
+    assert.notEqual(inspectVectorDocument(updated).elements[1]!.attributes.d, item.attributes.d);
+    const moved = applyVectorDocumentEdit(updated, { type: 'path-node', id, index: 0, point: 'end', x: 7, y: 9 });
+    assert.equal(readShape(inspectVectorDocument(moved).elements[1]!.attributes), undefined);
+    assert.throws(() => applyVectorDocumentEdit(moved, { type: 'reshape', id, settings }));
+  }
+});
+
+test('out-of-range shape parameters and locked destination layers are rejected', () => {
+  const box = { x: 0, y: 0, width: 100, height: 100 };
+  for (const changes of [{ sides: 65 }, { sides: 2.5 }, { inner: 0 }, { corner: -1 }, { sweep: Infinity }, { angle: NaN }]) {
+    assert.throws(() => shapePathData({ ...defaultShape, box, ...changes }));
+  }
+  assert.throws(() => applyVectorDocumentEdit(svg('<g id="g" data-omi-vector-locked="true"/>'),
+    { type: 'add', kind: 'shape', settings: defaultShape, parentId: 'g' }));
+});
+
+test('arrow ends use independent stroke-scaled markers, shared safely across copies and recoloured on demand', () => {
+  const source = svg('<line id="a" x1="20" y1="30" x2="150" y2="30" stroke="#abc" stroke-opacity="0.6"/>');
+  const settings = { start: 'open', end: 'triangle', size: 6 } as const;
+  const marked = applyVectorDocumentEdit(source, { type: 'arrows', id: 'a', settings });
+  assert.equal(inspectVectorDocument(marked).svg, marked);
+  const markedAgain = applyVectorDocumentEdit(marked, { type: 'arrows', id: 'a', settings });
+  assert.equal((markedAgain.match(/<marker /g) ?? []).length, 2);
+  assert.match(marked, /markerUnits="strokeWidth"/);
+  assert.match(marked, /orient="auto"/);
+  assert.match(marked, /opacity="0.6"/);
+  const duplicated = applyVectorDocumentEdit(marked, { type: 'duplicate', ids: ['a'] });
+  const recoloured = applyVectorDocumentEdit(duplicated, { type: 'paint', ids: ['a'], channel: 'stroke', rgb: '#721a3b' });
+  const [a, b] = inspectVectorDocument(recoloured).elements;
+  assert.equal(a!.arrows?.start?.kind, 'open');
+  assert.equal(b!.arrows?.end?.kind, 'triangle');
+  assert.notEqual(a!.attributes['marker-end'], b!.attributes['marker-end']);
+  const pasted = pasteVectorObjects(svg(''), copyVectorObjects(recoloured, ['a']), null);
+  const copy = inspectVectorDocument(pasted.svg).elements[0]!;
+  assert.deepEqual(copy.arrows, a!.arrows);
+  assert.match(pasted.svg, /#721a3b/);
+  const cleared = applyVectorDocumentEdit(recoloured, { type: 'arrows', id: 'a', settings: { ...settings, start: 'none', end: 'none' } });
+  assert.equal((cleared.match(/<marker /g) ?? []).length, 2);
+  assert.doesNotMatch(cleared, /#721a3b 0.6/);
+  assert.equal(inspectVectorDocument(cleared).elements[0]!.attributes['marker-end'], 'none');
+  assert.equal(inspectVectorDocument(cleared).elements[1]!.attributes['marker-end'], b!.attributes['marker-end']);
+});
+
+test('an imported marker stays intact, including when another endpoint changes', () => {
+  const source = svg('<defs><marker id="m"><circle cx="2" cy="2" r="2"/></marker></defs>' +
+    '<path id="a" d="M1 1L30 30" stroke="#654321" marker-start="url(#m)"/>');
+  const settings = { start: 'keep', end: 'diamond', size: 7 } as const;
+  const draft = applyVectorDocumentEdit(source, { type: 'arrows', id: 'a', settings });
+  assert.match(draft, /<marker id="m"><circle/);
+  assert.equal(inspectVectorDocument(draft).elements[0]!.attributes['marker-start'], 'url(#m)');
+  const locked = applyVectorDocumentEdit(draft, { type: 'lock', id: 'a', locked: true });
+  assert.throws(() => applyVectorDocumentEdit(locked, { type: 'arrows', id: 'a', settings }));
+  assert.throws(() => applyVectorDocumentEdit(source, { type: 'arrows', id: 'a', settings: { ...settings, size: 31 } }));
+});
+
+test('simplification is measured in page pixels, keeps curves and arcs, and separates closed counters', () => {
+  const view = inspectVectorDocument(svg('<path id="a" transform="scale(2)" d="M0 0 L2 .2 L4 0 Q7 8 10 0 A3 3 0 0 1 16 0 L17 0 L18 0 M2 2 L3 2 L4 2 L4 4 L2 4 Z"/>',
+    'width="200" height="300" viewBox="0 0 100 100" preserveAspectRatio="none"'));
+  const item = view.elements[0]!;
+  const fine = simplifyVectorPath(view, item, 1), rough = simplifyVectorPath(view, item, 1.3);
+  assert.equal(fine.before, 12);
+  assert.equal(fine.after, 10);
+  assert.equal(rough.after, 9);
+  assert.deepEqual(rough.segments.filter(segment => ['M','Q','A','Z'].includes(segment.command)),
+    item.path!.filter(segment => ['M','Q','A','Z'].includes(segment.command)));
+  const tiny = inspectVectorDocument(svg('<path id="a" d="M0 0L1 0L1 1L0 1Z M.4 .4L.4 .5L.5 .5Z"/>'));
+  assert.equal(simplifyVectorPath(tiny, tiny.elements[0]!, 100).after, 7);
+  assert.throws(() => simplifyVectorPath(view, item, NaN));
+});
+
+test('simplification keeps reversals and marker tangents, and bounds work on a long polyline', () => {
+  const many = Array.from({ length: 10000 }, (_, i) => i + ',0').join(' ');
+  const view = inspectVectorDocument(svg('<polyline id="a" points="' + many + '"/>'));
+  const item = view.elements[0]!;
+  assert.equal(simplifyVectorPath(view, item, .25).after, 2);
+  const marked = { ...item, attributes: { ...item.attributes, 'marker-start': 'url(#a)', 'marker-end': 'url(#b)' } };
+  assert.equal(simplifyVectorPath(view, marked, .25).after, 4);
+  assert.throws(() => simplifyVectorPath(view, { ...item, locked: true }, .5));
+  const reversed = inspectVectorDocument(svg('<path id="a" d="M0 0 L5 0 L1 0 L8 0"/>'));
+  assert.equal(simplifyVectorPath(reversed, reversed.elements[0]!, 1).after, 4);
 });

@@ -112,3 +112,9 @@
   .vector-paper { flex: none; min-height: 18rem; }
   .vector-paper > .vector-editor-canvas-scroll { flex: 1; }
 }
+
+.vector-editor-properties .vector-shape-preview { display: grid; grid-template-columns: 3.6rem minmax(0,1fr); align-items: center; gap: .6rem; }
+.vector-shape-preview > svg { width: 100%; color: var(--image-editor-accent); background: var(--omi-workspace-stage); border-radius: .3rem; }
+.vector-editor-properties :is(.vector-shape-controls,.vector-arrow-controls,.vector-simplify-controls) summary svg { color: var(--image-editor-accent); vertical-align: middle; }
+.vector-editor-properties :is(.vector-shape-controls,.vector-arrow-controls,.vector-simplify-controls) .vector-property-grid { align-items: end; }
+.vector-editor-properties :is(.vector-shape-controls,.vector-arrow-controls,.vector-simplify-controls) button { white-space: normal; overflow-wrap: anywhere; }

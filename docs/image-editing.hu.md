@@ -168,6 +168,54 @@ A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
 
+### Alakzatok és végjelölők
+
+Az **Elemek szerkesztése** nézetben nyisd meg a bal oldali eszköztár
+**További alakzatok** paneljét. Válassz alakzatot, nézd meg a kis előnézetet,
+majd kattints az **Alakzat hozzáadása** gombra. A rajzlap közepére kerülő
+alakzat az aktív réteghez tartozik, és azonnal kijelölve marad.
+
+- A szabályos sokszögnek 3–64 oldala, a csillagnak 3–64 ága lehet.
+  Mindkettőnél megadhatod a kezdőszöget. A csillag belső sugarával az ágak
+  hosszát változtathatod.
+- A lekerekített téglalapnál a sarkok lekerekítését, a gyűrűnél a belső
+  sugár százalékos arányát állíthatod be. A gyűrű közepe átlátszó.
+- A körív és a körcikk kezdőszöge és ívszöge külön módosítható.
+  A körív nyitott vonal, a körcikk zárt és kitölthető.
+
+A kijelölt alakzat méretét és helyzetét a szokásos fogantyúkkal állíthatod.
+Az **Alakzat beállításai** alatt újra megadhatod a paramétereket. Az
+**Alakzat frissítése** megtartja az elhelyezést és a színezést. Ha egyedi
+csomópontokkal átformálod a görbét, a paraméteres beállítások eltűnnek,
+hogy véletlenül se írhasd felül a kézi módosításokat.
+
+Vonal, törtvonal vagy útvonal kijelölése után a **Nyílhegyek** panelen külön
+választhatsz kezdő- és végjelölőt. A teli és nyitott nyíl mellett rombusz és
+pont is használható. A méret a vonalvastagság többszöröse. Először állíts be
+egyszínű RGB-körvonalat, majd válaszd a **Nyílhegyek alkalmazása** gombot.
+A jelölő a vonal irányát és vastagságát követi. A palettáról választott új
+körvonalszínt a saját végjelölők is átveszik. Importált jelölőnél a
+**Meglévő megtartása** lehetőséggel a másik végpontot külön módosíthatod.
+
+### Útvonal egyszerűsítése
+
+Sűrűn mintavételezett vonal vagy vektorizált ábra javításakor jelölj ki
+egy útvonalat, törtvonalat vagy sokszöget. Az **Útvonal egyszerűsítése**
+panelen add meg a megengedett legnagyobb eltérést a rajzlap kiválasztott
+mértékegységében. Kezdd például 0,1 mm-rel. A nagyítás nem befolyásolja
+a számítást.
+
+Az **Egyszerűsítés előnézete** megmutatja a csomópontok eredeti és új
+számát. A szaggatott vonalat az eredeti rajz fölött láthatod. Ellenőrizd
+a betűk belső nyílásait, a sarkokat, a vékony hézagokat és a szaggatást.
+Az Esc elveti az előnézetet. Az **Egyszerűsítés alkalmazása** egy lépésben
+visszavonható, és törtvonalból vagy sokszögből szerkeszthető útvonalat készít.
+
+A művelet egymást követő, közel egyenes szakaszokat von össze. A megadott
+eltérésen túl hajló Bézier-szakaszok, a körívek és a végjelölők irányát adó
+szakaszok megmaradnak. Köztes jelölőket használó útvonalon az egyszerűsítés
+nem érhető el. Az előnézet jelölései nem kerülnek a mentett ábrába.
+
 ### Közös színminták és színpipetta
 
 A **Kiadvány színmintái** panelt az **Elemek szerkesztése** nézet bal oldali
