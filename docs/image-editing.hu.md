@@ -35,6 +35,39 @@ nagyíthatsz és kicsinyíthetsz, a keret ikonnal a teljes ábrát a képernyőh
 igazíthatod. A megtekintés a kéziratot változatlanul hagyja. A képek
 szerkesztéséhez és új vektorgrafika készítéséhez asztali nézet szükséges.
 
+## PDF-ábra átvétele szerkeszthető vektorgrafikaként
+
+1. Asztali nézetben válaszd a **Beszúrás → PDF-ábra importálása** parancsot.
+   Nyiss meg egy legfeljebb 32 MiB méretű PDF-et. A feldolgozás helyben történik.
+   Jelszót igénylő vagy a másolást tiltó PDF-ből nem lehet ábrát átvenni.
+2. Válaszd ki az oldalt a nyilakkal vagy az oldalszámmal. A bal oldali előnézeten
+   a PDF-oldal, a jobb oldalin a szerkeszthető SVG látható. A Stúdió figyelembe
+   veszi a lap elforgatását és a PDF-ben beállított látható oldalterületet.
+3. A **Beágyazott betűk átalakítása körvonallá** kapcsolóval a támogatott
+   vízszintes, kitöltött betűk külön útvonalakká alakíthatók. Ezek csomópontjait
+   módosíthatod. A szövegként történő átíráshoz készíts új szövegelemet.
+   Sok szöveget tartalmazó oldalon kikapcsolhatod a betűk átvételét.
+4. Ellenőrizd a feliratokat, a vonalakat és az áttetsző részeket. Ha a Stúdió
+   eltérést jelez, a részleges eredményt külön jóvá kell hagynod. A lap vagy a
+   betűbeállítás módosításával az előző jóváhagyás érvényét veszti.
+5. Ellenőrizd a fájlnévből és az oldalszámból javasolt forrásmegjelölést,
+   vagy jelöld az ábrát saját műként. Kattints a **Szerkeszthető SVG beszúrása**
+   gombra. A **Kép szerkesztése → Elemek szerkesztése** nézetben az útvonalakat
+   egyenként kijelölheted, átszínezheted és átrajzolhatod.
+
+A Stúdió egy művelettel egy teljes oldalt vesz át. Az új ábra eredetije az
+ellenőrzött SVG. A PDF-fájl, a betűkészletek, a hivatkozások, a megjegyzések
+és az előnézeti képek nem kerülnek a kéziratba. **A vágás nem törli a takart
+részeket.** Közzététel előtt a réteglistában is ellenőrizd az ábrát.
+
+A vonalvastagság, szaggatás, kitöltés, Bézier-görbék, vágógörbék, egyszerű
+átlátszósági maszkok, valamint egyes lineáris és sugárirányú színátmenetek
+átvihetők. A raszterképek és a kapcsolható PDF-rétegek kimaradnak. Összetett
+maszkoknál, keverési módoknál, mintázatoknál vagy hiányzó betűkészleteknél
+eltérés lehet. Az előnézetek automatikus összevetése kis részleteket
+figyelmen kívül hagyhat. Üres eredmény nem szúrható be. Szkennelt oldalhoz
+nyisd meg a képet PNG vagy JPEG formátumban, majd válaszd a vektorizálást.
+
 ## Megnyitás és használat
 
 A kéziratban az ábra mellett válaszd a **Kép szerkesztése** gombot. A DTP-nézetben
@@ -838,8 +871,8 @@ külön méri a vektorokat, a megjelenést és a nyomdai geometria eltérését.
   maszkok, vágógörbék és támogatott statikus stílusok megmaradnak.
   Szkriptek, eseménykezelők, külső betöltések, animációk, DTD-k és idegen
   aktív tartalom nem engedélyezett. Összetett szerkesztői kiterjesztésnél
-  használj egyszerű SVG-exportot. A PDF, EPS és AI nem közvetlen
-  elemszerkesztési forrásformátum.
+  használj egyszerű SVG-exportot. A PDF-ábrák a külön importparanccsal
+  vehetők át. EPS- és AI-fájlokhoz előbb készíts SVG- vagy PDF-változatot.
 - Az SVG-forrás legfeljebb 4 MiB lehet. A szerkesztő a csomópontok, egymásba
   ágyazások, helyi hivatkozások, szűrők és geometriai adatok összetettségét
   is korlátozza. A betűk és geometriai műveletek külön, megszakítható helyi
@@ -871,6 +904,11 @@ asset-integritási és kiadványbeli elkülönítést vizsgálja. Az
 `e2e/image-editing.spec.ts` tényleges böngészőben ellenőrzi a workert,
 a képpontokat, az EXIF-tájolást, a párbeszédablakot, a megszakítást,
 a DTP-keretet és a mentés–visszanyitás–export folyamatot.
+
+A `tests/pdf-vector-import.test.ts` egy helyben előállított PDF-en ellenőrzi
+az útvonalakat, a betűkontúrokat, a színátmeneteket és az oldal geometriáját.
+Az `e2e/pdf-vector-import.spec.ts` ellenőrzi a lapváltást, az eltérések
+elfogadását, a megszakítást, a beszúrást és a szerkesztés utáni újranyitást.
 
 Az SVG- és vektortesztcsomagok külön ellenőrzik a biztonságos SVG-feldolgozást,
 a vektoros műveleteket, valódi betűkontúrokat, geometriai kombinációkat,

@@ -32,6 +32,8 @@ import { useStudioStore } from '../app/useStudioStore';
 import { stageInsertBlocks } from '../app/visualBlockActions';
 import { useTranslation } from '../i18n';
 import { getVisualElementsCopy } from '../i18n/visualElements';
+import { PdfVectorImportDialog } from './PdfVectorImportDialog';
+import { getPdfVectorCopy } from '../i18n/pdfVectorImport';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import { ResearchModuleInsertPanel } from '../modules/ResearchModuleInsertPanel';
 import type { OmiAnnotation, OmiBibliographicRecord, OmiBlock, OmiSourceAttribution } from '../types/omi';
@@ -80,6 +82,8 @@ export function VisualInsertPanel({
   const [pendingImports, setPendingImports] = useState<Array<{ block: OmiBlock; source: string; selfAuthoredExternal?: boolean }>>([]);
   const sourceCopy = getExternalSourceCopy(locale);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const [pdf, setPdf] = useState<{ file: File; manuscript: typeof manuscript; section: string }>();
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   const selectedSection =
@@ -170,21 +174,23 @@ export function VisualInsertPanel({
     persistGeneratedList('custom', title);
   }
 
-  async function confirmImported(): Promise<void> {
-    if (!stillCurrent() || pendingImports.length === 0) return;
-    if (pendingImports.some((item) => !item.selfAuthoredExternal && !item.source.trim())) {
+  async function confirmImported(drafts: typeof pendingImports, current = () => true): Promise<void> {
+    if (!stillCurrent() || drafts.length === 0) return;
+    if (drafts.some((item) => !item.selfAuthoredExternal && !item.source.trim())) {
       setError(sourceCopy.required);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const { blocks, annotations, bibliographicRecords, sourceAttributions } = buildAttributedVisualImport(pendingImports, sourceCopy.source, new Date().toISOString(), () => crypto.randomUUID(), manuscript.bibliographicRecords ?? []);
+      const { blocks, annotations, bibliographicRecords, sourceAttributions } = buildAttributedVisualImport(drafts, sourceCopy.source, new Date().toISOString(), () => crypto.randomUUID(), manuscript.bibliographicRecords ?? []);
       const externalized = await externalizeBlocksForManuscript(manuscript.id, blocks);
       if (!stillCurrent()) return;
+      if (!current() || useStudioStore.getState().selectedSectionId !== selectedSectionId) return;
       if (insert(externalized.blocks, annotations, sourceAttributions, bibliographicRecords)) {
         stageAssetAttachments(externalized.assets);
         setPendingImports([]);
+        setPdf(undefined);
       }
     } catch (importError) {
       setError(importError instanceof Error ? importError.message : copy.importFailed);
@@ -269,6 +275,9 @@ export function VisualInsertPanel({
           src: `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><title>Vector drawing</title></svg>')}`,
           mediaType: 'image/svg+xml', fileName: 'drawing.svg', alt: vectorCopy.newGraphic, width: 600, height: 400,
         })])}><PenTool size={17} aria-hidden="true" />{vectorCopy.newGraphic}</button>}
+        {!viewArtwork && <button type="button" disabled={busy || pendingImports.length > 0} onClick={() => pdfInputRef.current?.click()}>
+          <FileInput size={17} aria-hidden="true" />{getPdfVectorCopy(locale).title}
+        </button>}
         <button type="button" onClick={() => insert([createTextBoxBlock(createTextBox())])}><span aria-hidden="true">T</span>{copy.textBox}</button>
         <button type="button" onClick={() => {
           const block=createTableBlock();
@@ -370,7 +379,7 @@ export function VisualInsertPanel({
             </div>
           ))}
           <div className="omi-visual-insert-actions">
-            <button type="button" disabled={busy || pendingImports.some((item) => !item.source.trim())} onClick={confirmImported}>{sourceCopy.confirm}</button>
+            <button type="button" disabled={busy || pendingImports.some((item) => !item.source.trim())} onClick={() => confirmImported(pendingImports)}>{sourceCopy.confirm}</button>
             <button type="button" onClick={() => { setPendingImports([]); setError(null); }}>{sourceCopy.cancel}</button>
           </div>
         </div>
@@ -379,6 +388,18 @@ export function VisualInsertPanel({
       <small className="omi-visual-format-hint">{copy.fileFormats}</small>
       {error ? <p className="omi-visual-import-error" role="alert">{error}</p> : null}
 
+      {!viewArtwork && <input ref={pdfInputRef} className="omi-visually-hidden-input" type="file" accept=".pdf,application/pdf"
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file && stillCurrent()) {
+            setError(null);
+            setPdf({ file, manuscript, section: selectedSection.id });
+          }
+        }} />}
+      {!viewArtwork && pdf && pdf.manuscript === manuscript && pdf.section === selectedSection.id &&
+        <PdfVectorImportDialog file={pdf.file} labels={sourceCopy} onCancel={() => setPdf(undefined)}
+          saving={busy} failed={!!error} onInsert={(draft, current) => confirmImported([draft], current)} />}
       <input
         ref={imageInputRef}
         className="omi-visually-hidden-input"
