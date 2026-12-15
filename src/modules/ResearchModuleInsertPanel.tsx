@@ -87,7 +87,7 @@ export function ResearchModuleInsertPanel({
     }
     const current = readResearchExcerpts(activeModuleId, userId)
       .find((item) => item.id === selected.id);
-    if (!current || current.text !== selected.text || current.label !== selected.label) {
+    if (!current || current.text !== selected.text || current.label !== selected.label || current.source !== selected.source) {
       setApproved(false);
       setError(actionCopy.changed);
       return;

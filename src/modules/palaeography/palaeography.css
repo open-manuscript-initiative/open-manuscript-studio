@@ -1,0 +1,78 @@
+.paleo-launch > button, .paleo-dialog button {
+  display: inline-flex; gap: .38rem; align-items: center; justify-content: center; cursor: pointer;
+  font: inherit; font-size: .79rem; font-weight: 550; line-height: 1.32; border-radius: .35rem;
+  padding: .38rem .55rem; background: #fff; color: #233449; border: 1px solid #cbd5e1; min-height: 2rem;
+}
+.paleo-launch > button, .paleo-dialog button.paleo-primary { background: #6d2130; color: white; border-color: #6d2130; }
+.paleo-launch p { font-size: .78rem; color: var(--omi-editor-text-muted, #536278); }
+.paleo-dialog {
+  width: min(98vw, 1780px); height: 95dvh; max-width: none; max-height: none; margin: auto;
+  border: 1px solid #b8bec8; border-top: 3px solid #6d2130; border-radius: .55rem; padding: 0;
+  background: #fff; color: #17273a; font: inherit; font-size: .84rem; line-height: 1.4; overflow: hidden;
+  box-shadow: 0 16px 54px #10152040;
+}
+.paleo-dialog::backdrop { background: #10152099; }
+.paleo-dialog[open] { display: flex; flex-direction: column; }
+.paleo-dialog * { box-sizing: border-box; }
+.paleo-dialog :is(h2,h3,p) { margin: 0; }
+.paleo-dialog button:disabled { opacity: .48; cursor: default; }
+.paleo-dialog button:not(.paleo-mark):hover:not(:disabled) { border-color: #6d2130; box-shadow: 0 0 0 1px #6d213044; }
+.paleo-dialog :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.paleo-dialog :is(input, select, textarea) { font: inherit; color: inherit; min-width: 0; max-width: 100%; accent-color: #6d2130; }
+.paleo-dialog :is(input:not([type=checkbox],[type=range],[type=file]), select, textarea) {
+  border-radius: .32rem; background: #fff; padding: .34rem .45rem; border: 1px solid #c3cedb;
+}
+.paleo-dialog :is(small, summary) { color: #52647a; font-size: .76rem; overflow-wrap: anywhere; }
+.paleo-dialog summary { cursor: pointer; font-weight: 600; }
+.paleo-row { display: flex; min-width: 0; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.paleo-row label { display: flex; gap: .35rem; align-items: center; font-size: .78rem; min-width: 0; }
+.paleo-row svg { flex: none; }
+.paleo-push { margin-inline-start: auto; }
+.paleo-dialog > header, .paleo-files, .paleo-tools, .paleo-caption { padding: .48rem .75rem; border-bottom: 1px solid #cbd5e1; }
+.paleo-dialog h2 { display: flex; gap: .4rem; align-items: center; font-size: 1.05rem; }
+.paleo-dialog h2 svg, .paleo-dialog legend { color: #6d2130; }
+.paleo-dialog > header > span { border-left: 1px solid #cbd5e1; padding-left: .55rem; color: #536278; }
+.paleo-files, .paleo-tools { background: #f8fafc; }
+.paleo-dialog .paleo-files select { max-width: min(100%, 16rem); }
+.paleo-dialog .paleo-notice { padding: .32rem .75rem; background: #e9f5ef; color: #166149; }
+.paleo-dialog [role=alert] { background: #fff1eb; color: #872a12; padding: .55rem .8rem; }
+.paleo-desk { display: grid; grid-template-columns: minmax(0, 1fr) clamp(20rem, 27vw, 26rem); min-height: 0; flex: 1; }
+.paleo-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.paleo-tools { gap: .8rem; }
+.paleo-tools input[type=range] { width: 7rem; }
+.paleo-stage, .paleo-empty { display: flex; background: #d5d9df; min-height: 0; flex: 1; padding: 1.2rem; }
+.paleo-empty { flex-direction: column; align-items: center; justify-content: center; gap: .8rem; text-align: center; overflow-wrap: anywhere; }
+.paleo-empty > * { max-width: min(100%, 26rem); }
+.paleo-stage { container-type: size; overflow: auto; overscroll-behavior: contain; }
+.paleo-sheet { margin: auto; flex: none; position: relative; background: white; box-shadow: 0 2px 12px #1720362b; }
+.paleo-sheet canvas { position: absolute; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+.paleo-dialog .paleo-mark { display: block; position: absolute; padding: 0; min-height: 0; min-width: 0; border: 2px solid currentColor; border-radius: 2px; background: transparent; }
+.paleo-dialog .verified { color: #057352; }
+.paleo-dialog .uncertain { color: #9c5406; }
+.paleo-dialog .hit { color: #235db5; }
+.paleo-dialog .paleo-mark.hit { border-style: dashed; }
+.paleo-dialog .paleo-mark:hover { box-shadow: 0 0 0 2px white; }
+.paleo-dialog .paleo-mark.active { pointer-events: none; color: #a4123a; box-shadow: 0 0 0 1px white; background: #b51a4120; }
+.paleo-caption { font-size: .75rem; gap: .85rem; border-top: 1px solid #cbd5e1; border-bottom: 0; }
+.paleo-caption span:first-child { margin-right: auto; }
+.paleo-caption span:not(:first-child)::before { content: ''; display: inline-block; margin-right: .25rem; width: .56rem; height: .56rem; background: currentColor; }
+.paleo-inspector { overflow: auto; overscroll-behavior: contain; border-left: 1px solid #cbd5e1; }
+.paleo-inspector fieldset { display: grid; min-width: 0; border: 0; border-top: 1px solid #d6dfe8; margin: .85rem 0 0; padding: .6rem .9rem; gap: .48rem; }
+.paleo-inspector legend { font-weight: 650; padding-right: .55rem; }
+.paleo-inspector label { display: grid; gap: .18rem; font-size: .78rem; min-width: 0; }
+.paleo-inspector details label { margin-top: .4rem; }
+.paleo-inspector canvas { display: block; margin: auto; width: 100%; max-height: 7rem; object-fit: contain; }
+.paleo-coordinates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; }
+.paleo-inspector .paleo-instruction, .paleo-proposal { margin: .4rem .8rem; border-left: 3px solid #6d2130; padding: .65rem; background: #faf4f5; font-size: .8rem; overflow-wrap: anywhere; }
+.paleo-instruction svg { vertical-align: middle; margin-right: .3rem; }
+.paleo-list { display: grid; gap: .3rem; max-height: 16rem; overflow: auto; }
+.paleo-list button { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: .4rem; min-width: 0; overflow-wrap: anywhere; text-align: start; font-size: .75rem; }
+.paleo-list button[aria-pressed=true] { border-color: #6d2130; background: #fbf3f5; }
+.paleo-list button canvas { max-height: 2.8rem; }
+@media (max-width: 820px) {
+  .paleo-dialog { width: 100vw; height: 100dvh; border-radius: 0; overflow: auto; }
+  .paleo-desk { display: block; flex: none; }
+  .paleo-stage { flex: none; height: 52dvh; }
+  .paleo-inspector { overflow: visible; }
+  .paleo-dialog .paleo-push { margin: 0; }
+}

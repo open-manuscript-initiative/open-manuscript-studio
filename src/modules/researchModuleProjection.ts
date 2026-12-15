@@ -1,3 +1,4 @@
+import { parseProject, reviewedExcerpts } from './palaeography/model';
 import { projectHealthSummary } from './health-research/model';
 import { getDisciplineWorkspaceStorageKey } from './disciplineWorkspace';
 
@@ -10,6 +11,7 @@ export interface ResearchExcerpt {
 }
 
 const storagePrefixes: Readonly<Record<string, string>> = {
+  'org.omi.palaeography': '',
   'org.omi.critical-text-edition': 'omi:critical-edition:v1:',
   'org.omi.literary-studies': '',
   'org.omi.corpus-linguistics': 'omi:corpus-linguistics:v1:',
@@ -44,6 +46,9 @@ export function readResearchExcerpts(moduleId: string, userId: string): Research
   let project: Record<string, unknown> | null;
   try {
     const json = window.localStorage.getItem(key);
+    if (json && moduleId === 'org.omi.palaeography') {
+      return reviewedExcerpts(parseProject(json)).map(item => ({ ...item, moduleId }));
+    }
     project = json ? record(JSON.parse(json) as unknown) : null;
   } catch {
     return [];

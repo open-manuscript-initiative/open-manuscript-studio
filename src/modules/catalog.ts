@@ -1,3 +1,4 @@
+import { palaeographyModule } from './palaeography/index';
 import { genealogyModule, relationshipNetworkModule } from './genealogy/index';
 import { moduleManifest as psychologyModule } from './psychology/index';
 import { moduleManifest as medicalSciencesModule } from './medical-sciences/index';
@@ -25,6 +26,7 @@ export {
   historyArchivesModule,
   religiousTextsModule,
   criticalTextEditionModule,
+  palaeographyModule,
   literaryStudiesModule,
   corpusLinguisticsModule,
   musicologyModule,
@@ -47,6 +49,7 @@ export const builtinModuleManifests = [
   historyArchivesModule,
   religiousTextsModule,
   criticalTextEditionModule,
+  palaeographyModule,
   literaryStudiesModule,
   corpusLinguisticsModule,
   musicologyModule,
