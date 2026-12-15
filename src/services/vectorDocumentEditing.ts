@@ -80,7 +80,7 @@ export type VectorDocumentEdit =
   | { type: 'delete' | 'duplicate' | 'group' | 'convert-to-path'; ids: string[] }
   | { type: 'reorder'; id: string; direction: 'front' | 'back' | 'forward' | 'backward' }
   | { type: 'ungroup'; id: string }
-  | { type: 'transform'; ids: string[]; translateX?: number; translateY?: number; scaleX?: number; scaleY?: number; rotation?: number; centerX?: number; centerY?: number }
+  | { type: 'transform'; ids: string[]; translateX?: number; translateY?: number; scaleX?: number; scaleY?: number; rotation?: number; skewX?: number; skewY?: number; centerX?: number; centerY?: number }
   | { type: 'path'; id: string; segments: VectorPathSegment[] }
   | { type: 'path-node'; id: string; index: number; point: 'end' | 'control1' | 'control2'; x: number; y: number }
   | { type: 'insert-node'; id: string; index: number; fraction?: number }
@@ -1293,7 +1293,12 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       if (!sx || !sy) invalid('Object scaling must not collapse a dimension to zero.');
       const cx = number(command.centerX ?? 0), cy = number(command.centerY ?? 0), degrees = number(command.rotation ?? 0);
       const rotation = parseVectorTransform(`rotate(${format(degrees)})`);
-      const transformation = multiplyVectorMatrices(multiplyVectorMatrices(multiplyVectorMatrices(translation(dx + cx, dy + cy), rotation), [sx, 0, 0, sy, 0, 0]), translation(-cx, -cy));
+      const skewX = number(command.skewX ?? 0), skewY = number(command.skewY ?? 0);
+      if (Math.max(Math.abs(skewX), Math.abs(skewY)) > 85) invalid('Skew must be between −85 and 85 degrees.');
+      // Two successive shears preserve area even at 45° on both axes.
+      const shear: VectorMatrix = skewX || skewY ? parseVectorTransform(`skewY(${format(skewY)}) skewX(${format(skewX)})`) : [1, 0, 0, 1, 0, 0];
+      const linear = multiplyVectorMatrices(rotation, multiplyVectorMatrices(shear, [sx, 0, 0, sy, 0, 0]));
+      const transformation = multiplyVectorMatrices(multiplyVectorMatrices(translation(dx + cx, dy + cy), linear), translation(-cx, -cy));
       for (const element of selected(state, command.ids)) {
         const parent = state.parentMatrices.get(element.getAttribute('id')!)!;
         const next = multiplyVectorMatrices(multiplyVectorMatrices(multiplyVectorMatrices(invertVectorMatrix(parent), transformation), parent), ownTransform(element, state.presentations[element.getAttribute('id')!]));

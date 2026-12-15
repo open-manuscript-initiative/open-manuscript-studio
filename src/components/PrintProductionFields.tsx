@@ -6,25 +6,28 @@ type PrintProductionFieldsProps = {
   locale: string;
   settings: PrintProductionSettings;
   size: { width: number; height: number };
-} & ({ mode: 'live'; disabled: boolean; change: (next: PrintProductionSettings) => void; pageSize: (width: number, height: number) => void } | { mode: 'preview' });
+} & ({ mode: 'live'; disabled: boolean; change: (next: PrintProductionSettings) => void; pageSize: (width: number, height: number) => void } | { mode: 'artwork'; disabled: boolean; change: (next: PrintProductionSettings) => void } | { mode: 'preview' });
 
 /** Shared presentation only. Preview props cannot carry operational callbacks. */
 export function PrintProductionFields(props: PrintProductionFieldsProps) {
   const { locale, settings, size } = props;
   const c = printProductionCopy(locale);
   const disabled = props.mode === 'preview' || props.disabled;
+  const artwork = props.mode === 'artwork';
   const marks = settings.marks ?? defaultPrintControlMarks();
   const screening = settings.screening ?? printScreeningForMethod('printer-default');
   const preset = PRINT_PAGE_FORMATS.find(f => Math.abs(f.width-size.width)<.05 && Math.abs(f.height-size.height)<.05)?.id ?? '';
-  const change = (next: PrintProductionSettings) => { if (props.mode === 'live' && !props.disabled) props.change(next); };
+  const change = (next: PrintProductionSettings) => { if (props.mode !== 'preview' && !props.disabled) props.change(next); };
   const pageSize = (width: number, height: number) => { if (props.mode === 'live' && !props.disabled) props.pageSize(width,height); };
   return <>
     <div className="studio-manuscript-fields">
+      {!artwork && <>
       <label>{c.format}<select value={preset} onChange={e => { const f = PRINT_PAGE_FORMATS.find(x => x.id === e.target.value); if (f) pageSize(f.width,f.height); }}>
         <option value="">{c.custom}</option>{PRINT_PAGE_FORMATS.map(f => <option key={f.id} value={f.id}>{f.name} — {f.width} × {f.height} mm</option>)}
       </select></label>
       <label>{c.width}<input type="number" min={20} max={1200} step={.1} value={Number.isFinite(size.width) ? size.width : ''} onChange={e => pageSize(e.target.valueAsNumber, size.height)} /></label>
       <label>{c.height}<input type="number" min={20} max={1200} step={.1} value={Number.isFinite(size.height) ? size.height : ''} onChange={e => pageSize(size.width, e.target.valueAsNumber)} /></label>
+      </>}
       <label>{c.standard}<select value={settings.standard} onChange={e => change({ ...settings, standard: e.target.value as PrintProductionSettings['standard'] })}>
         <option value="pdfx-4">PDF/X-4 (ISO 15930-7)</option><option value="pdfx-1a">PDF/X-1a:2001 (ISO 15930-1)</option>
       </select></label>
@@ -34,14 +37,14 @@ export function PrintProductionFields(props: PrintProductionFieldsProps) {
       <label>{c.intent}<select value={settings.intent} onChange={e => change({ ...settings, intent: e.target.value as PrintProductionSettings['intent'] })}>
         {(['relative','perceptual','absolute','saturation'] as const).map(x => <option key={x} value={x}>{c[x]}</option>)}
       </select></label>
-      <label>{c.bleed}<input type="number" min={0} max={20} step={.1} value={settings.bleedMm} onChange={e => change({ ...settings, bleedMm: e.target.valueAsNumber })} /></label>
+      {!artwork && <label>{c.bleed}<input type="number" min={0} max={20} step={.1} value={settings.bleedMm} onChange={e => change({ ...settings, bleedMm: e.target.valueAsNumber })} /></label>}
       <label>{c.limit}<input type="number" min={100} max={400} value={settings.maxInkPercent} onChange={e => change({ ...settings, maxInkPercent: e.target.valueAsNumber })} /></label>
       <label>{c.overprint}<select value={settings.overprint} onChange={e => change({ ...settings, overprint: e.target.value as PrintProductionSettings['overprint'] })}>
         <option value="preserve">{c.preserve}</option><option value="knockout">{c.knockout}</option>
       </select></label>
     </div>
     <div className="print-production-basic-checks">
-    {(['cropMarks','blackPointCompensation','preserveBlack'] as const).map((key,i) => <label key={key} className="print-production-check"><input type="checkbox" checked={settings[key]} onChange={e => change({ ...settings, [key]: e.target.checked })} />{[c.marks,c.bpc,c.black][i]}</label>)}
+    {(['cropMarks','blackPointCompensation','preserveBlack'] as const).map((key,i) => artwork && key === 'cropMarks' ? null : <label key={key} className="print-production-check"><input type="checkbox" checked={settings[key]} onChange={e => change({ ...settings, [key]: e.target.checked })} />{[c.marks,c.bpc,c.black][i]}</label>)}
     </div>
     <fieldset>
       <legend>{c.printerProfile}</legend>
@@ -62,7 +65,7 @@ export function PrintProductionFields(props: PrintProductionFieldsProps) {
       </div>}
     </fieldset>
     <div className="print-production-technical-grid">
-    <fieldset className="print-production-control-marks">
+    {!artwork && <fieldset className="print-production-control-marks">
       <legend>{c.controlMarks}</legend>
       <p className="studio-settings-hint">{c.markHelp}</p>
       {(['registrationMarks','bleedMarks','colorBars','grayScale','pageInformation'] as const).map(key =>
@@ -84,7 +87,7 @@ export function PrintProductionFields(props: PrintProductionFieldsProps) {
       </div>)}
       <button type="button" disabled={marks.foldMarks.length >= 16} onClick={() => change({ ...settings,
         marks: { ...marks, foldMarks: [...marks.foldMarks, { axis: 'vertical', positionMm: Array.from({length:17},(_,i) => Number((size.width/(i+2)).toFixed(2))).find(p => !marks.foldMarks.some(f => f.axis === 'vertical' && f.positionMm === p)) ?? size.width/2 }] } })}>{c.addFold}</button>
-    </fieldset>
+    </fieldset>}
     <fieldset className="print-production-screening">
       <legend>{c.screening}</legend>
       <p className="studio-settings-hint">{c.screeningHelp}</p>

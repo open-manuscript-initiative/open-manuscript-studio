@@ -93,3 +93,27 @@ export async function previewPdfVectors(file: File, number: number, outlines: bo
     dispose();
   }
 }
+
+/** Standalone figure exports must be one sheet. Only decode the page tree
+ * and visible dimensions, never rasterize or extract the PDF contents. */
+export async function artworkPageSize(pdf: Blob, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const data = new Uint8Array(await pdf.arrayBuffer());
+  signal.throwIfAborted();
+  const task = pdfjs.getDocument({ data, disableWorkerRendering: true, stopAtErrors: true, enableXfa: false,
+    disableFontFace: true, useWorkerFetch: false, useSystemFonts: false, useWasm: false });
+  const dispose = () => { void task.destroy().catch(() => undefined); };
+  const cancel = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+  cancel.addEventListener('abort', dispose, { once: true });
+  try {
+    const doc = await task.promise;
+    if (doc.numPages !== 1) return;
+    const page = await doc.getPage(1);
+    cancel.throwIfAborted();
+    const { width, height } = page.getViewport({ scale: 25.4 / 72 });
+    return { width, height };
+  } finally {
+    cancel.removeEventListener('abort', dispose);
+    if (!cancel.aborted) dispose();
+  }
+}

@@ -6,7 +6,7 @@ import { applyVectorDefinitionEdit, defaultVectorGradient } from '../src/service
 import { readSwatches, sameSwatches, solidRgb, SWATCHES_KEY, SWATCH_LIMIT, validSwatches } from '../src/model/publicationSwatches.ts';
 import { defaultShape, readShape, shapeKinds, shapePathData } from '../src/services/vectorShapes.ts';
 import { simplifyVectorPath } from '../src/services/vectorSimplify.ts';
-import { collectVectorSnapTargets, snapVectorPoint, snapVectorTranslation } from '../src/services/vectorDrawingTools.ts';
+import { vectorMarqueeSelection, collectVectorSnapTargets, snapVectorPoint, snapVectorTranslation } from '../src/services/vectorDrawingTools.ts';
 import { frameArtboard, drawingScale, rulerTicks, paperMapping } from '../src/services/vectorMeasurements.ts';
 
 const svg = (body: string, attrs = 'width="200" height="100"') =>
@@ -475,4 +475,23 @@ test('switching a patterned fill to a gradient releases unused tiles without aff
   const changed = applyVectorDefinitionEdit(shared, { type: 'gradient', ids: ['b'], paint: 'fill', gradient: defaultVectorGradient() });
   assert.deepEqual(inspectVectorDocument(changed).elements.filter(item => item.tile).map(item => item.tile), [tile]);
   assert.throws(() => applyVectorDocumentEdit(changed, { type: 'symbol-delete', symbol }));
+});
+
+test('select all skips hidden and locked descendants without moving their parents', () => {
+  const view = inspectVectorDocument(svg('<g id="mixed">' + rect +
+    '<rect width="15" height="10" data-omi-vector-locked="true"/></g>' +
+    '<g id="hidden"><circle id="b" r="10"/><circle display="none" r="5"/></g>' +
+    '<g id="free"><circle id="c" r="10"/></g>'));
+  assert.deepEqual(vectorMarqueeSelection(view.elements), ['a', 'b', 'free']);
+});
+
+test('two-axis skew preserves area and the world-space pivot under transformed parents', () => {
+  const source = svg('<g transform="translate(20 30) scale(2)">' + rect + '</g>');
+  const command = { type: 'transform' as const, ids: ['a'], skewX: 45, skewY: 45, centerX: 95, centerY: 64 };
+  const result = inspectVectorDocument(applyVectorDocumentEdit(source, command));
+  const [a,b,c,d,e,f] = result.elements.find(item => item.id === 'a')!.matrix;
+  close(a, 2); close(b, 2); close(c, 2); close(d, 4); close(a*d-b*c, 4);
+  close(a*37.5+c*17+e, 95); close(b*37.5+d*17+f, 64);
+  for (const skewX of [NaN, -86, 90, Infinity]) assert.throws(() => applyVectorDocumentEdit(source, { ...command, skewX }));
+  assert.throws(() => applyVectorDocumentEdit(svg('<g data-omi-vector-locked="true">' + rect + '</g>'), command));
 });

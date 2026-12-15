@@ -182,3 +182,16 @@ export function printProductionCopy(locale: string): typeof en {
     locale.startsWith('hu') ? hu : locale.startsWith('de') ? de : en
   );
 }
+
+export function printProcessorFailure(c: ReturnType<typeof printProductionCopy>, code: string): string | undefined {
+  const diagnostics: Record<string, string> = {
+    PRESS_WORKER_BUSY: c.workerBusy, PRESS_WORKER_TIMEOUT: c.workerTimeout,
+    PRESS_WORKER_UNAVAILABLE: c.workerUnavailable, PRESS_WORKER_INCOMPATIBLE: c.workerIncompatible,
+    PRESS_ICC_FAILED: c.iccFailed, PRESS_SESSION_REQUIRED: c.sessionRequired,
+    PRESS_VALIDATION_POLICY_FAILED: c.policyFailed, PRESS_SOURCE_RENDER_FAILED: c.sourceRenderFailed,
+    PRESS_PREPARATION_FAILED: c.preparationFailed, PRESS_GHOSTSCRIPT_FAILED: c.ghostscriptFailed,
+    PRESS_ARTIFACT_FAILED: c.artifactFailed, PRESS_STRUCTURE_FAILED: c.structureFailed,
+    PRESS_PARTIAL_PREFLIGHT_FAILED: c.partialFailed, PRESS_PDFX_VALIDATION_FAILED: c.fullValidationFailed,
+  };
+  return Object.hasOwn(diagnostics, code) ? diagnostics[code] : undefined;
+}

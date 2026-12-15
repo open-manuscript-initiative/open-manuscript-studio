@@ -170,7 +170,11 @@ hoz létre; ezután a képnél a **Kép szerkesztése** nyitja meg a szerkesztő
 - **Kijelölés:** a rajzfelületen vagy az elemlistában kattints az elemre.
   A Ctrl vagy Shift több elem kijelölését teszi lehetővé. Az elemlistából
   a takarásban lévő elemek és egy csoport gyermekei is elérhetők. Üres
-  rajzterületen húzva kijelölőtéglalapot készíthetsz.
+  rajzterületen húzva kijelölőtéglalapot készíthetsz. Kijelölő módban a
+  vásznon a **Ctrl+A** kijelöli a látható, szerkeszthető objektumokat.
+  A rejtett és zárolt elemek a szülőcsoportjukon keresztül sem mozdulnak el.
+  A **Ctrl+D** megkettőzi a kijelölést. Macen a Ctrl helyett a ⌘ használható.
+  Csomópont módban a Ctrl+A továbbra is az útvonal pontjait jelöli ki.
 - **Elhelyezés:** húzással, nyílbillentyűvel vagy számszerű koordinátákkal
   mozgathatsz. A Shift tíz egységgel léptet. Beállítható a méret és a
   forgatás, és mindkét irányban tükrözhetsz. A kijelölés sarokfogantyúival
@@ -240,6 +244,14 @@ a szerkesztő elutasítja. A szűrők és a keverési módok az SVG-ben, valamin
 fogadott JATS SVG-profil nem támogatja az effektust, a Studio az átvitelhez
 PNG-változatot készít. PDF-ben egyes effektusokat a megjelenítő képpontokra
 bonthat, ezért a végleges nyomat előtt ellenőrizd az ábrát nagyítva is.
+
+### Nyírás
+
+Jelölj ki egy vagy több elemet, majd a tulajdonságoknál állítsd be a
+**Vízszintes nyírás** vagy a **Függőleges nyírás** szögét −85° és 85° között.
+A **Nyírás alkalmazása** a teljes kijelölés középpontját rögzíti. Ha mindkét
+szöget megadod, a vízszintes műveletet követi a függőleges. A két művelet
+együtt őrzi meg a területet, és egy lépésben vonható vissza.
 
 ### Igazítás és egyenlő térközök
 
@@ -811,6 +823,40 @@ A görbére írt vagy többféleképpen formázott feliratokhoz a betűnkénti
 elhelyezés nem érhető el. A betűformák átrajzolása a grafikát módosítja,
 a telepített betűtípus változatlan marad.
 
+## Ábra mentése külön fájlba
+
+Asztali nézetben az **Ábra exportálása** gomb a szerkesztőben látható
+változatból készít másolatot. Az eredeti fájl, a kézirat és a kiadvány
+nyomdai beállításai változatlanok maradnak. Ha a kéziratba is át szeretnéd
+vezetni a módosításokat, külön alkalmazd őket. Előbb fejezd be a folyamatban
+lévő rajzolást vagy az effektus előnézetét. A képre helyezett külön
+szövegdobozok esetén az önálló export nem érhető el, mert a feliratok
+a kézirathoz tartoznak.
+
+| Formátum | Mit tartalmaz a fájl? |
+| --- | --- |
+| SVG | A szerkesztett vektoros ábrát a vágással, forgatással és színmódosításokkal, a Studio belső szerkesztési attribútumai nélkül. Raszterképet előbb vektorizálni kell. |
+| PNG | A látható képet az átlátszóságával. Vektorgrafikánál 36–1200 ppi közötti mintavétel választható. A szélesség és magasság legfeljebb 8192 képpont, a teljes kép legfeljebb 16 millió képpont. Raszteres forrásnál a beállított kimeneti képméret érvényes. |
+| PDF | Egy oldalt az ábra méretében, képaláírás nélkül. A méret alapja 96 képpont hüvelykenként. A Studio ellenőrzi a visszakapott PDF oldalszámát és méretét. |
+| Nyomdai csomag (ZIP) | A PDF/X-4 vagy PDF/X-1a célra készült PDF-et, az ellenőrzési jelentéseket és a nyomdai munkalapot. Mindkét oldal 20–1200 mm lehet. Az ábra körül nincs kifutó vagy nyomdai jel. |
+
+Az SVG és a PNG a saját gépeden készül. A PDF-hez és a nyomdai csomaghoz
+a kiválasztott munkaállomás vagy szerver az ábrát és a kimeneti
+beállításokat kapja meg. A vektoros adatok megőrizhetik a rejtett
+és a vágáson kívüli elemeket. Ha bizalmas részletet vágtál le,
+a látható részt PNG-ként oszd meg.
+
+A **Nyomdai csomag** beállításainál kattints az ábra egyik színmintájára.
+A felvett festéknél módosíthatod a CMYK-értékeket, a direkt szín nevét és
+a felülnyomást. Az RGB-ből becsült értékeket egyeztesd a nyomdával.
+A feldolgozó a vektoros RGB-színmegadásokat keresi, így egy színátmenetben,
+effektusban vagy képpontként megjelenő színhez nem feltétlenül készül
+külön lemez. Az **Előkészítés ellenőrzésre** után nézd át a ténylegesen
+jelentett direkt színeket, a hiányzó lemezeket és az ICC-profil azonosítóját.
+A szerkezeti és a részleges ellenőrzés eredménye külön jelenik meg a teljes
+független PDF/X-ellenőrzéstől. A **Fájl mentése** a már ellenőrzött PDF-et
+csomagolja be. A beállítások módosítása után újra el kell készíteni a PDF-et.
+
 ## Mentés és közzététel
 
 Az `.omi` munkacsomag megőrzi az eredeti és a szerkesztett képet, valamint a
@@ -909,6 +955,12 @@ A `tests/pdf-vector-import.test.ts` egy helyben előállított PDF-en ellenőrzi
 az útvonalakat, a betűkontúrokat, a színátmeneteket és az oldal geometriáját.
 Az `e2e/pdf-vector-import.spec.ts` ellenőrzi a lapváltást, az eltérések
 elfogadását, a megszakítást, a beszúrást és a szerkesztés utáni újranyitást.
+
+Az `e2e/artwork-export.spec.ts` a letöltött SVG és PNG adatait, a hibás
+oldalszám elutasítását és a nyomdai csomag jóváhagyását vizsgálja.
+A PDF-feldolgozó válaszait a böngészőteszt szimulálja. A
+`server/src/services/pressPdfInspection.test.ts` a nyomdai átalakítóval
+ellenőrzi a négy tizedesre kerekített RGB-színek felismerését.
 
 Az SVG- és vektortesztcsomagok külön ellenőrzik a biztonságos SVG-feldolgozást,
 a vektoros műveleteket, valódi betűkontúrokat, geometriai kombinációkat,
