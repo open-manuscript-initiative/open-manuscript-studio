@@ -4,7 +4,7 @@ import { ArtworkTool, ArtworkWorkspace } from './ArtworkWorkspace';
 import { ArtworkExportDialog } from './ArtworkExportDialog';
 import { artworkExportCopy } from '../i18n/artworkExport';
 import { Check, Download, Crop as CropIcon, FlipHorizontal, FlipVertical, Image as ImageIcon, Maximize, PenTool, Scaling,
-  SlidersHorizontal, RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
+  SlidersHorizontal, ZoomIn, RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
 import {
   applyImageEditingSession, loadImageEditingSession, restoreImageEditingSession,
   type ImageEditingSession,
@@ -15,7 +15,7 @@ import { useTranslation } from '../i18n';
 import { getImageEditingCopy, type ImageEditingCopy } from '../i18n/imageEditing';
 import { getRasterVectorizationCopy } from '../i18n/rasterVectorization';
 import {
-  DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS, ImageEditingError,
+  DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, ImageEditingError,
   imageEditDimensions, normalizeImageEdits, type ImageEditRecipe, type VectorArtboard,
 } from '../model/imageEditing';
 import { sameSwatches, type Swatches } from '../model/publicationSwatches';
@@ -25,7 +25,13 @@ import { renderEditedImage } from '../services/imageEditing';
 import { vectorizeRasterImage } from '../services/rasterVectorization';
 import { DEFAULT_RASTER_VECTORIZATION_OPTIONS, type RasterVectorizationOptions } from '../services/rasterVectorizationProtocol';
 import { RasterVectorizationControls, type RasterVectorizationSummary } from './RasterVectorizationControls';
-import type { FrameSize } from '../services/vectorMeasurements';
+import type { PublicationFrame } from '../model/publicationFrames';
+import { frameImagePlacement } from '../model/publicationLayoutDiagnostics';
+import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
+import { exceedsImageLimits, largestRasterOutput } from '../model/rasterOutput';
+import { rasterWorkspaceCopy } from '../i18n/rasterWorkspace';
+import { RasterDetailDialog } from './RasterDetailDialog';
+import { RasterPrintSize } from './RasterPrintSize';
 import { ArtworkColors } from './PublicationSwatches';
 import { VectorArtworkEditor } from './VectorArtworkEditor';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
@@ -57,14 +63,22 @@ const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: 
 });
 
 /** Local drafts never change the manuscript. Apply performs a guarded asset transaction. */
-export function ImageEditorDialog({ blockId, frame, production, onClose }: { blockId: string; production?: PrintProductionSettings; frame?: FrameSize; onClose(): void }) {
+export function ImageEditorDialog({ blockId, frame, production, onClose }: { blockId: string; production?: PrintProductionSettings; frame?: PublicationFrame; onClose(): void }) {
   const { locale } = useTranslation();
   const copy = getImageEditingCopy(locale);
   const vectorCopy = getVectorEditingCopy(locale);
+  const raster = rasterWorkspaceCopy(locale);
+  const [printWidth, setPrintWidth] = useState<number | undefined>();
+  const [targetPpi, setTargetPpi] = useState(300);
+  const minimum = useStudioStore(({ manuscript }) => (production ??
+    (getAppliedPublicationTemplate(manuscript)?.style ?? manuscript.embeddedPublicationProfile?.publicationStyle)?.printProduction
+  )?.preflightProfile?.minImageAxisDpi);
+  const target = minimum ?? targetPpi;
   const traceCopy = getRasterVectorizationCopy(locale);
   const titleId = useId(), descriptionId = useId(), cropHintId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const imageSections = useRef<Partial<Record<'crop' | 'orientation' | 'size' | 'adjustments', HTMLFieldSetElement | null>>>({});
+  const [detail, setDetail] = useState(false);
   const [largePreview, setLargePreview] = useState(false);
   const sourceBoard = useRef<HTMLDivElement>(null);
   const cropStage = useRef<HTMLDivElement>(null);
@@ -106,7 +120,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   const unavailable = busy || tracePending || mutationBlocked || stale;
   useEffect(() => {
     if (unavailable || vectorPending || exportDraft && (session !== exportDraft.session || history.present !== exportDraft.draft)) {
-      setExportDraft(undefined);
+      setDetail(false); setExportDraft(undefined);
     }
   }, [session, history.present, vectorPending, unavailable, exportDraft]);
   const geometryLocked = !!session?.geometryLocked;
@@ -122,8 +136,11 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   const sourceHeight = history.present.artboard?.height ?? session?.sourceHeight ?? 1;
   const outputSize = useMemo(() => dimensions(sourceWidth, sourceHeight, recipe, vector), [sourceWidth, sourceHeight, recipe, vector]);
   const nativeSize = useMemo(() => dimensions(sourceWidth, sourceHeight, { ...recipe, outputWidth: undefined }, vector), [sourceWidth, sourceHeight, recipe, vector]);
-  const outputTooLarge = !!outputSize && (outputSize.width > IMAGE_EDIT_MAX_OUTPUT_EDGE
-    || outputSize.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || outputSize.width * outputSize.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS);
+  const outputTooLarge = !!outputSize && exceedsImageLimits(outputSize);
+  const fit = outputTooLarge && !vector && outputSize ? largestRasterOutput(outputSize) : undefined;
+  const placed = !vector && frame && outputSize ? frameImagePlacement(frame, outputSize) : undefined;
+  const widthMm = printWidth ?? placed?.width ?? (outputSize?.width ?? 1) * 25.4 / 96;
+  const previewPpi = !vector && outputSize ? placed?.ppi ?? outputSize.width * 25.4 / widthMm : undefined;
   const displayScale = Math.min(boardSize.width / sourceWidth, boardSize.height / sourceHeight);
   const cropPixels = {
     x: recipe.crop.x * sourceWidth, y: recipe.crop.y * sourceHeight,
@@ -151,6 +168,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     let url = '';
     const controller = new AbortController();
     loadController.current = controller;
+    setDetail(false); setPrintWidth(undefined); setTargetPpi(300);
     setLoading(true); setSession(null); setSourceUrl(''); setFailure(null); setPreview(null);
     setTraceError(undefined); setTraceSummary(null); setEditMode('image'); setVectorPending(false);
     void loadImageEditingSession(blockId, controller.signal).then(result => {
@@ -304,14 +322,17 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     controller?.abort();
     setTracePending(false);
   }
-  async function traceRaster() {
+  const cropped = recipe.crop.width < 1 || recipe.crop.height < 1;
+  async function traceRaster(region = false) {
     if (!session || !rasterSource || unavailable || vectorPending || geometryLocked || traceController.current) return;
     const target = session, before = historyRef.current;
     const controller = new AbortController();
     traceController.current = controller;
     endGroup(); setTracePending(true); setTraceError(undefined); setFailure(null);
     try {
-      const result = await vectorizeRasterImage(target.sourceBytes, target.sourceMediaType, traceSettings, { signal: controller.signal });
+      const result = await vectorizeRasterImage(target.sourceBytes, target.sourceMediaType, traceSettings, {
+        signal: controller.signal, crop: region ? before.present.recipe.crop : undefined,
+      });
       const context = traceContext.current;
       if (!alive.current || closed.current || controller.signal.aborted || traceController.current !== controller ||
           context.blockId !== target.blockId || context.session !== target || context.stale || context.mutationBlocked ||
@@ -328,7 +349,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
       if (result.svg !== before.present.vectorSvg) replaceHistory({
         past: [...before.past, before.present], present: { ...before.present, vectorSvg: result.svg, artboard: undefined }, future: [],
       });
-      setTraceSummary(result); setComparison('edited'); setEditMode('image');
+      setTraceSummary(result); setComparison('edited'); setEditMode(region ? 'objects' : 'image');
     } catch (error) {
       if (alive.current && !closed.current && !controller.signal.aborted && traceController.current === controller) {
         if (error instanceof ImageEditingError && error.code === 'stale-session') setFailure({ phase: 'apply', error });
@@ -462,12 +483,13 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   }
 
   const error = stale ? copy.stale : mutationBlocked ? copy.locked : failure ? errorText(failure, copy, vector)
-    : dirty && outputTooLarge ? copy.outputLimit : '';
+    : outputTooLarge ? copy.outputLimit : '';
   const tracing = rasterSource ? <RasterVectorizationControls locale={locale} settings={traceSettings}
         disabled={unavailable || vectorPending} locked={geometryLocked} pending={tracePending} hasVector={vector}
         objectMode={vector && editMode === 'objects'}
         summary={traceSummary && traceSummary.svg === vectorSvg ? traceSummary : undefined} error={traceError}
         onChange={settings => { setTraceSettings(settings); setTraceError(undefined); }}
+        onTraceRegion={cropped ? () => void traceRaster(true) : undefined}
         onTrace={() => void traceRaster()} onCancel={cancelTrace} /> : null;
   const objects = vector && editMode === 'objects' && vectorSvg !== undefined;
   return createPortal(<dialog ref={dialog} className="image-editor-dialog" aria-labelledby={titleId}
@@ -485,6 +507,8 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
           <button type="button" disabled={unavailable || vectorPending || !history.past.length} onClick={undo}><Undo2 size={16} aria-hidden="true" />{copy.undo}</button>
           <button type="button" disabled={unavailable || vectorPending || !history.future.length} onClick={redo}><Redo2 size={16} aria-hidden="true" />{copy.redo}</button>
           <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
+          {!vector && rasterSource && <button type="button" disabled={unavailable || !outputSize || !previewReady} onClick={() => setDetail(true)}>
+            <ZoomIn size={16} aria-hidden="true" />{raster.details}</button>}
           {!geometryLocked && <button type="button" disabled={unavailable || vectorPending || !previewReady || !outputSize || outputTooLarge}
             onClick={() => setExportDraft({ session, draft: history.present })}><Download size={16} aria-hidden="true" />{artworkExportCopy(locale).title}</button>}
         </div>
@@ -496,7 +520,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
       </div>
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
       {objects ? <ArtworkColors inks={production?.inks} swatches={history.present.swatches} onSwatches={changeSwatches}>
-        <VectorArtworkEditor frame={frame} tracing={tracing} value={vectorSvg} onChange={changeVector}
+        <VectorArtworkEditor frame={frame} tracing={tracing} initialRegion={rasterSource && cropped ? recipe.crop : undefined} value={vectorSvg} onChange={changeVector}
         onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} />
       </ArtworkColors> :
       <ArtworkWorkspace label={vectorCopy.wholeImage} dockLabel={copy.inspector} disabled={unavailable}
@@ -548,6 +572,15 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
               onChange={outputWidth => patch({ outputWidth: Math.round(outputWidth) }, 'output-width')} onEnd={endGroup} />
             <small className="image-editor-hint">{copy.proportional}</small>
             <button type="button" disabled={recipe.outputWidth === undefined} onClick={() => patch({ outputWidth: undefined })}>{copy.nativeSize}</button>
+            {!vector && outputSize && <>
+              {minimum != null ? <span>{raster.profile} · {minimum} ppi</span> :
+                <NumberField label={raster.target} min={1} max={9600} value={targetPpi} onChange={setTargetPpi} onEnd={endGroup} />}
+              {placed && <RasterPrintSize locale={locale} width={outputSize.width} target={target} placement={placed} frame />}
+              <NumberField label={raster.width} min={.01} max={Number.MAX_SAFE_INTEGER} value={widthMm} onChange={setPrintWidth} onEnd={endGroup} />
+              <RasterPrintSize locale={locale} width={outputSize.width} target={target} placement={{ width: widthMm,
+                height: widthMm * outputSize.height / outputSize.width, ppi: outputSize.width * 25.4 / widthMm }} />
+              <small className="image-editor-hint">{raster.physical}</small>
+            </>}
           </fieldset>
         </div>
         <fieldset tabIndex={-1} ref={element => { imageSections.current.adjustments = element; }} disabled={unavailable}><legend>{copy.adjustments}</legend>
@@ -591,20 +624,30 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
                 : <span>{failure?.phase === 'preview' ? copy.previewFailed : copy.preparing}</span>}
           </div>
           <div className="image-editor-preview-meta"><span>{copy.resultSize}: {outputSize ? `${outputSize.width} × ${outputSize.height} ${copy.pixels}` : '—'}</span>
+            {previewPpi !== undefined && <span className="raster-density" data-low={previewPpi + 1e-8 < target}
+              title={placed ? raster.frame : raster.sheet}>
+              {placed ? 'DTP' : 'PDF'} · {previewPpi.toLocaleString(locale, { maximumFractionDigits: 2 })} ppi
+              {previewPpi + 1e-8 < target && <span> · {raster.low}</span>}
+            </span>}
             <span role="status" aria-live="polite">{previewReady ? copy.previewReady : failure?.phase === 'preview' ? '' : copy.preparing}</span></div>
         </section>
       </div>
       </ArtworkWorkspace>}
     </div> : null}
-    {error ? <div className="image-editor-error" role="alert">{error}</div> : null}
+    {error ? <div className="image-editor-error" role="alert">{error}
+      {fit && !geometryLocked && !unavailable && <button type="button" className="raster-fit" onClick={() => patch({ outputWidth: fit.width })}>
+        {raster.fit} · {fit.width} × {fit.height} px</button>}
+    </div> : null}
     <footer className="image-editor-footer"><span className="image-editor-hint">{busy ? copy.applying : objects ? (rasterSource ? traceCopy.retained : vectorCopy.retained) : copy.description}</span>
       <div className="image-editor-actions"><button type="button" onClick={close}>{copy.cancel}</button>
         <button type="button" className="image-editor-primary" disabled={loading || unavailable || vectorPending || !dirty || !previewReady || !outputSize || outputTooLarge}
           onClick={() => void apply()}><Check size={15} aria-hidden="true" />{busy ? copy.applying : copy.apply}</button></div>
     </footer>
+    {detail && session && !vector && !unavailable && outputSize && <RasterDetailDialog session={session}
+      geometry={outputSize} recipe={recipe} locale={locale} onClose={() => setDetail(false)} />}
     {session && exportDraft?.session === session && exportDraft.draft === history.present && !unavailable && !vectorPending &&
       previewReady && outputSize && !outputTooLarge && <ArtworkExportDialog session={session} draft={history.present}
-        preview={preview.url} size={outputSize} production={production} onClose={() => setExportDraft(undefined)} />}
+        preview={preview.url} size={outputSize} production={production} rasterWidthMm={vector ? undefined : widthMm} targetPpi={targetPpi} onClose={() => setExportDraft(undefined)} />}
   </dialog>, document.body);
 }
 
@@ -634,7 +677,7 @@ function aspectRatio(aspect: Aspect, width: number, height: number) {
   return aspect === 'free' ? null : aspect === 'original' ? width / height : aspect === 'square' ? 1
     : aspect === '4:3' ? 4 / 3 : aspect === '3:2' ? 3 / 2 : aspect === '16:9' ? 16 / 9 : 3 / 4;
 }
-function dimensions(width: number, height: number, recipe: ImageEditRecipe, vector = false): { width: number; height: number } | null {
+function dimensions(width: number, height: number, recipe: ImageEditRecipe, vector = false) {
   try { return imageEditDimensions(width, height, recipe, { vector }); } catch { return null; }
 }
 

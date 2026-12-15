@@ -203,3 +203,23 @@ test('worker reply decoding rejects malformed status, metrics and overlong SVG b
   const failure = { kind: 'raster-vectorization/1', status: 'failed', code: 'output-limit', message: 'Too many nodes' };
   assert.equal(decodeRasterVectorizationReply(failure), failure);
 });
+
+test('tracing a selection keeps each thin line at the original offset and scales only the selected grid', () => {
+  const heights = [1, 2, 4, 8, 16];
+  const sample = pixels(256, 256, (x, y) => x >= 16 && x < 216 &&
+    heights.some((h, i) => y >= 20 + i * 40 && y < 20 + i * 40 + h) ? black : white, { mode: 'monochrome' });
+  const region = { x: 1024, y: 768, width: 256, height: 256 };
+  const request = { ...sample, region, sourceWidth: 4096, sourceHeight: 3072 };
+  const result = buildRasterVectorization(request);
+  assert.equal(result.pathCount, 5);
+  assert.match(result.svg, /viewBox="0 0 4096 3072"/);
+  heights.forEach((h, i) => {
+    const y = 788 + i * 40;
+    assert.ok(result.svg.includes('M1040 ' + y + ' L1240 ' + y + ' L1240 ' + (y + h) + ' L1040 ' + (y + h) + ' Z'));
+  });
+  const scaled = buildRasterVectorization({ ...request, region: { ...region, width: 512, height: 1024 } });
+  assert.match(scaled.svg, /M1056 848 L1456 848 L1456 852 L1056 852 Z/);
+  for (const bad of [{ x: -1 }, { y: .5 }, { x: 3841 }, { y: 2900 }, { width: 255 }, { height: Infinity }]) {
+    assert.throws(() => buildRasterVectorization({ ...request, region: { ...region, ...bad } }), ImageEditingError);
+  }
+});

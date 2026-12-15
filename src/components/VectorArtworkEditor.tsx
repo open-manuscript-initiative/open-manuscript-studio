@@ -64,12 +64,13 @@ interface Gesture {
 interface Props {
   value: string; locale: string; disabled: boolean; tracing?: ReactNode;
   frame?: FrameSize;
+  initialRegion?: { x: number; y: number; width: number; height: number };
   onChange(svg: string, group?: string | null, board?: VectorArtboard): void;
   onEndGroup(): void; onPendingChange(pending: boolean): void;
 }
 
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
-export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
+export function VectorArtworkEditor({ value, frame, initialRegion, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
   const [measure, setMeasure] = useState<DrawingUnit>(frame ? 'mm' : 'px');
   const [rulers, setRulers] = useState(false);
@@ -117,7 +118,9 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [pathOperationPending, setPathOperationPending] = useState(false);
   const [error, setError] = useState('');
   const [url, setUrl] = useState('');
-  const [zoom, setZoom] = useState(1);
+  const [region] = useState(initialRegion);
+  const [zoom, setZoom] = useState(() => region ?
+    [8, 4, 2, 1.5].find(n => n * Math.max(region.width, region.height) <= .95) ?? 1 : 1);
   const [angle, setAngle] = useState(0);
   const [skewX, setSkewX] = useState(0), [skewY, setSkewY] = useState(0);
   const [font, setFont] = useState<{ bytes: Uint8Array; name: string } | null>(null);
@@ -138,6 +141,16 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [marquee, setMarquee] = useState<VectorBounds | null>(null);
   const [penHover, setPenHover] = useState<Point | null>(null);
   const overlay = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    if (!region) return;
+    const frame = requestAnimationFrame(() => {
+      const canvas = overlay.current?.parentElement, scroll = canvas?.parentElement;
+      if (!canvas || !scroll) return;
+      scroll.scrollLeft = canvas.clientWidth * (region.x + region.width / 2) - scroll.clientWidth / 2;
+      scroll.scrollTop = canvas.clientHeight * (region.y + region.height / 2) - scroll.clientHeight / 2;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [region]);
   const gesture = useRef<Gesture | null>(null);
   const pendingController = useRef<AbortController | null>(null);
   const operationSource = useRef<string | null>(null);

@@ -13,6 +13,9 @@ import {
   type ImageEditRecipe,
 } from '../src/model/imageEditing.ts';
 import { imageEditingRenderPlan } from '../src/services/imageEditingWorkerProtocol.ts';
+import { exceedsImageLimits, largestRasterOutput, printAdvice } from '../src/model/rasterOutput.ts';
+import { frameImagePlacement, estimateFrameImageDpi } from '../src/model/publicationLayoutDiagnostics.ts';
+import type { PublicationFrame } from '../src/model/publicationFrames.ts';
 
 function edits(change: Partial<ImageEditRecipe> = {}): ImageEditRecipe {
   return normalizeImageEdits({ ...structuredClone(DEFAULT_IMAGE_EDITS), ...change });
@@ -232,4 +235,35 @@ test('grayscale and zero saturation use luminance and preserve alpha', () => {
   assert.deepEqual(Array.from(gray), [54, 54, 54, 255, 182, 182, 182, 127, 18, 18, 18, 0]);
   assert.deepEqual(desaturated, gray);
   assert.deepEqual(Array.from(source), [255, 0, 0, 255, 0, 255, 0, 127, 0, 0, 255, 0]);
+});
+
+test('the largest suggested raster fits both limits after integer rounding and never enlarges a crop', () => {
+  const size = imageEditDimensions(4961, 7016, edits());
+  assert.deepEqual(largestRasterOutput(size), { width: 3363, height: 4756 });
+  assert.equal(exceedsImageLimits(imageEditDimensions(4961, 7016, edits({ outputWidth: 3364 }))), true);
+  for (const [w, h, rotation] of [[4961,7016,90], [5600,4700,32], [20000,20,0], [30,20000,0], [12,7,0]]) {
+    const native = imageEditDimensions(w, h, edits({ rotation }));
+    const fit = largestRasterOutput(native)!;
+    assert.ok(fit.width <= native.width);
+    assert.equal(exceedsImageLimits(fit), false);
+    assert.equal(imageEditDimensions(w, h, edits({ rotation, outputWidth: fit.width })).height, fit.height);
+    if (fit.width < Math.min(native.width, 16384)) {
+      assert.ok(exceedsImageLimits(imageEditDimensions(w, h, edits({ rotation, outputWidth: fit.width + 1 }))));
+    }
+  }
+});
+
+test('print advice follows the placed image, crop, resizing and lower transformed axis of the frame', () => {
+  const frame = { widthMm: 150, heightMm: 100 } as PublicationFrame;
+  const source = { width: 2400, height: 1600 };
+  const cropped = imageEditDimensions(source.width, source.height, edits({ crop: { x: .25, y: .25, width: .5, height: .5 } }));
+  assert.equal(estimateFrameImageDpi(frame, source), 406.4);
+  const placed = frameImagePlacement(frame, cropped)!;
+  assert.deepEqual(placed, { width: 150, height: 100, ppi: 203.2 });
+  assert.deepEqual(printAdvice(cropped.width, placed.ppi, 300), { low: true, requiredPixels: 1772, maxWidthMm: 101.6 });
+  assert.equal(printAdvice(cropped.width, placed.ppi, 200).low, false);
+  assert.equal(estimateFrameImageDpi({ ...frame, widthMm: 75 }, cropped), 406.4);
+  frame.graphicTransform = { widthMm: 150, heightMm: 200, intrinsicWidthMm: 150, intrinsicHeightMm: 100,
+    rotation: 17, offsetXMm: 10, offsetYMm: -7, keepAspectRatio: false };
+  assert.deepEqual(frameImagePlacement(frame, cropped), { width: 150, height: 200, ppi: 101.6 });
 });

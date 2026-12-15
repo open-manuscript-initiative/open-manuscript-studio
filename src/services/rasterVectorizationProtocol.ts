@@ -32,6 +32,8 @@ export interface RasterVectorizationRequest {
   /** EXIF-oriented original viewport; tracing may use a smaller pixel grid. */
   sourceWidth: number;
   sourceHeight: number;
+  /** Integer bounds in the oriented source. The working grid covers this rectangle only. */
+  region?: { x: number; y: number; width: number; height: number };
   rgba: Uint8ClampedArray;
   options: RasterVectorizationOptions;
 }
@@ -90,6 +92,12 @@ export function validateRasterVectorizationRequest(request: RasterVectorizationR
   if (request.sourceWidth > 1_000_000 || request.sourceHeight > 1_000_000 ||
       request.width > request.sourceWidth || request.height > request.sourceHeight)
     throw new ImageEditingError('invalid-source', 'The vectorization viewport is invalid or exceeds the original image.');
+  const rect = request.region;
+  if (rect !== undefined && (!record(rect) ||
+      ![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) ||
+      rect.x < 0 || rect.y < 0 || rect.width < request.width || rect.height < request.height ||
+      rect.x + rect.width > request.sourceWidth || rect.y + rect.height > request.sourceHeight))
+    throw new ImageEditingError('invalid-source', 'The tracing region must lie inside the oriented original.');
   if (!(request.rgba instanceof Uint8ClampedArray) || !(request.rgba.buffer instanceof ArrayBuffer) ||
       request.rgba.length !== request.width * request.height * 4)
     throw new ImageEditingError('invalid-source', 'Vectorization requires a complete, private RGBA pixel buffer.');

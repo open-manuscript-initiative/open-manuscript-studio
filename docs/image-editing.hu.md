@@ -99,6 +99,49 @@ az SVG elemszintű módosításai betöltődnek. A teljes képre vonatkozó műv
 ismételt alkalmazása nem okoz egymásra halmozott átméretezést vagy újabb
 veszteséges tömörítést.
 
+### Nyomtatási méret és felbontás
+
+A **Kimeneti méret** részen a képpontok száma mellett a nyomtatáskor
+elérhető felbontást is látod. A ppi azt mutatja, hány képpont jut egy
+hüvelykre a nyomaton. A kiadvány nyomdai profilja adja a minimumot.
+Ha nincs megadva, a 300 ppi kiinduló célérték, amelyet átírhatsz.
+
+A DTP-keretből megnyitott képnél a számítás figyelembe veszi a képarányt,
+a keretbe illesztést és a grafika külön méretezését. Eltérő vízszintes és
+függőleges nyújtásnál a kisebb felbontást jelzi. A vágás, a forgatás és a
+képpontszám módosítása után az értékek rögtön frissülnek.
+
+Egy 2400 × 1600 képpontos kép 150 × 100 mm-en 406,4 ppi-t ad. Ha csak
+1200 × 800 képpontot hagysz meg, ez 203,2 ppi-re csökken. A 300 ppi-s
+célhoz a kivágás legfeljebb 101,6 mm széles lehet. Ha a 150 mm-es
+szélesség fontos, hagyj meg legalább 1772 képpontot a forrásból, vagy
+használj nagyobb felbontású eredetit.
+
+A **Nyomtatási szélesség (mm)** az önálló PDF és nyomdai csomag lapméretét
+adja meg. A magasság a képarányt követi. A keret, a PNG képpontszáma és a
+kézirat változatlan marad. A szélesség az adott szerkesztési alkalomra
+szól, és az exportablakban külön is módosítható.
+
+Túl nagy kimenetnél az **Igazítás a képponthatárhoz** gomb a legnagyobb
+arányos, megengedett képpontméretet ajánlja fel. A csökkentés visszavonható.
+Egy 4961 × 7016 képpontos szkennelt lapnál így 3363 × 4756 képpont marad.
+210 mm-es nyomtatási szélességgel ez körülbelül 297 mm magas és 407 ppi
+felbontású. A PNG 25 MiB-os fájlmérethatára csak kódoláskor ellenőrizhető.
+
+### Részletnézet
+
+A **Részletnézet** a helyben megnyitott eredetiből számolja a látható
+részletet. 100%-on egy kimeneti képpont egy képernyőbeli CSS-képpontot
+foglal el, 200%-on mindkét irányban kettőt. Húzással vagy a nyilakkal
+pásztázhatsz. A Shift és egy nyíl együttes lenyomása nagyobb lépést tesz.
+
+A függőleges választóvonal vagy az alsó csúszka húzásával állíthatod a két
+nézet arányát. Balra a színkorrekció előtti, jobbra a módosított
+változat látszik. A két oldal kivágása, forgatása, tükrözése és méretezése
+azonos, így ugyanazt a vonalat vagy betűt hasonlíthatod össze. Az Escape
+bezárja a részletnézetet és megszakítja a feldolgozást. A szerkesztés
+közben beállított értékek megmaradnak.
+
 ## Raszterképek vektorizálása
 
 1. Nyisd meg a PNG-, JPEG- vagy statikus WebP-ábra képszerkesztőjét, és nyisd
@@ -122,6 +165,15 @@ veszteséges tömörítést.
    Ez az eredeti raszterből indul, és lecseréli az aktuális vektoros elemeket.
    Egy vektorizálás egyetlen visszavonható lépés; a **Visszavonás** a korábbi
    rajzot vagy a raszteres állapotot hozza vissza.
+
+Ha csak egy pecsétet, ábrát vagy vékony vonalakat szeretnél átvenni,
+előbb jelöld ki a részletet a vágókerettel. A **Kivágás vektorizálása**
+gomb a kijelölt részt az eredeti képből veszi ki, még a munkakép
+kicsinyítése előtt. A grafikus szerkesztő a részletre közelítve nyílik meg.
+Az útvonalak az eredeti koordinátáikra kerülnek, a rajzlap többi része
+átlátszó. A vágókeret későbbi tágítása nem hoz elő további alakzatokat.
+Új területhez vektorizáld újra az eredetit. A teljes kép vektorizálása
+továbbra is külön választható.
 
 A vektorizálás az eredeti, tájoláshelyesen megnyitott képet dolgozza fel.
 A kivágás, a forgatás, a tükrözés és a színállítások ezután, a szokásos
@@ -837,7 +889,7 @@ a kézirathoz tartoznak.
 | --- | --- |
 | SVG | A szerkesztett vektoros ábrát a vágással, forgatással és színmódosításokkal, a Studio belső szerkesztési attribútumai nélkül. Raszterképet előbb vektorizálni kell. |
 | PNG | A látható képet az átlátszóságával. Vektorgrafikánál 36–1200 ppi közötti mintavétel választható. A szélesség és magasság legfeljebb 8192 képpont, a teljes kép legfeljebb 16 millió képpont. Raszteres forrásnál a beállított kimeneti képméret érvényes. |
-| PDF | Egy oldalt az ábra méretében, képaláírás nélkül. A méret alapja 96 képpont hüvelykenként. A Studio ellenőrzi a visszakapott PDF oldalszámát és méretét. |
+| PDF | Egy oldalt az ábra méretében, képaláírás nélkül. Raszterképnél a megadott nyomtatási szélesség, vektoros ábránál 96 képpont hüvelykenként a méretezés alapja. A Studio ellenőrzi a visszakapott PDF oldalszámát és méretét. |
 | Nyomdai csomag (ZIP) | A PDF/X-4 vagy PDF/X-1a célra készült PDF-et, az ellenőrzési jelentéseket és a nyomdai munkalapot. Mindkét oldal 20–1200 mm lehet. Az ábra körül nincs kifutó vagy nyomdai jel. |
 
 Az SVG és a PNG a saját gépeden készül. A PDF-hez és a nyomdai csomaghoz
@@ -950,6 +1002,11 @@ asset-integritási és kiadványbeli elkülönítést vizsgálja. Az
 `e2e/image-editing.spec.ts` tényleges böngészőben ellenőrzi a workert,
 a képpontokat, az EXIF-tájolást, a párbeszédablakot, a megszakítást,
 a DTP-keretet és a mentés–visszanyitás–export folyamatot.
+
+Az `e2e/raster-workspace.spec.ts` az A4-es lapméretet, a nyomdai csomaghoz
+átadott tényleges PNG képpontszámát, a DTP-felbontást, az egymásra
+illesztett részleteket és az ötvonalas kivágás vektorizálását vizsgálja.
+A nyomdai feldolgozó válaszát a teszt szimulálja.
 
 A `tests/pdf-vector-import.test.ts` egy helyben előállított PDF-en ellenőrzi
 az útvonalakat, a betűkontúrokat, a színátmeneteket és az oldal geometriáját.

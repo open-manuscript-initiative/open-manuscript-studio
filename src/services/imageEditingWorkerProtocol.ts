@@ -77,11 +77,17 @@ export async function paintImageEditingCanvas(
   edits: ImageEditRecipe,
   plan: ImageEditingRenderPlan,
   checkpoint?: () => Promise<void>,
+  detail?: { x: number; y: number; before: CanvasRenderingContext2D; after: CanvasRenderingContext2D },
 ): Promise<void> {
   const recipe = normalizeImageEdits(edits);
   const { crop, rotatedWidth, rotatedHeight } = plan.geometry;
+  // The destination canvas clips to a bounded output tile. Translate in
+  // output pixels before the common crop / rotation / resize transform.
+  const width = detail ? context.canvas.width : plan.width;
+  const height = detail ? context.canvas.height : plan.height;
   context.save();
   try {
+    if (detail) context.translate(-detail.x, -detail.y);
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
     context.scale(plan.width / rotatedWidth, plan.height / rotatedHeight);
@@ -91,14 +97,23 @@ export async function paintImageEditingCanvas(
     context.drawImage(source, crop.x, crop.y, crop.width, crop.height,
       -crop.width / 2, -crop.height / 2, crop.width, crop.height);
   } finally { context.restore(); }
-  if (!hasImageEditTones(recipe)) return;
-  const pixels = context.getImageData(0, 0, plan.width, plan.height);
+  const pixels = hasImageEditTones(recipe) ? context.getImageData(0, 0, width, height) : undefined;
   // A chunk is 262,144 pixels (~1 MiB); cancellation is checked between chunks.
-  for (let offset = 0; offset < pixels.data.length; offset += 1_048_576) {
+  for (let offset = 0; pixels && offset < pixels.data.length; offset += 1_048_576) {
     applyImageEditTones(pixels.data.subarray(offset, Math.min(offset + 1_048_576, pixels.data.length)), recipe);
     if (checkpoint) await checkpoint();
   }
-  context.putImageData(pixels, 0, 0);
+  if (detail) {
+    // Publish both halves together. A cancelled pan cannot show uncorrected
+    // pixels on the edited side, or compare tiles from different positions.
+    for (const target of [detail.before, detail.after]) {
+      target.canvas.width = width;
+      target.canvas.height = height;
+    }
+    detail.before.drawImage(context.canvas, 0, 0);
+    if (!pixels) detail.after.drawImage(context.canvas, 0, 0);
+  }
+  if (pixels) (detail?.after ?? context).putImageData(pixels, 0, 0);
 }
 
 /** PNG encoding is checked without a second pixel decode. */
