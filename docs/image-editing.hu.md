@@ -181,6 +181,51 @@ Az ezt tartalmazó OMI- és JSON-munkafájlok megnyitásához frissített Stúdi
 kell, akkor is, ha a korrekció már csak az előzményekben szerepel. A
 kiadványba a jóváhagyott kép kerül.
 
+## Kézírás vektorizálása
+
+Egy aláírás, kéziratsor vagy lapszéli bejegyzés betűformáit a
+**Kép szerkesztése → Kézírás vektorizálása** paranccsal emelheted ki.
+Az eredmény átlátszó hátterű, szerkeszthető SVG. Kereshető szöveges
+átiratot a művelet nem készít.
+
+1. Ha szükséges, előbb igazítsd helyre a lap sarkait. Nagy felbontású
+   forrásból érdemes egy sort vagy szót kijelölni a vágókerettel.
+   A program a kijelölt részletet még a kicsinyítés előtt veszi ki.
+   Kijelölés hiányában az egész lapot dolgozza fel. A fejlécben
+   a munkakép mérete látható, legfeljebb 1024 képpont oldalanként
+   és egymillió képpont összesen.
+2. A program a környező papírhoz méri a tinta sötétségét.
+   Ha egy halvány vonás kimarad, csökkentsd a **Legkisebb kontraszt**
+   értékét. Ha egy vastag vonás közepe üres, növeld a mintavételi
+   sugarat. Az 1-es foltméret kikapcsolja az apró foltok szűrését.
+   Nagyobb értéknél ellenőrizd a pontokat, ékezeteket és rövidítésjeleket.
+3. A **Kijelölés** nézetben a kék a felismert tinta, a zöld a kézi
+   kiegészítés, a narancssárga a kizárt rész. A **Tinta hozzáadása**
+   ecsettel összekötheted a megszakadt vonásokat. A **Radír** eltávolítja
+   a foltokat és az átütő írást. A **Felismerés visszaállítása** ecset
+   csak az érintett területen törli a kézi döntést. A felismerés újrahangolása
+   megőrzi a kézi javításokat.
+4. A nagyítás legfeljebb 1600%. A nyilakkal egy, a Shift és a nyíl
+   együttes lenyomásával tíz képponttal léphetsz. A szóköz az aktuális
+   ecsettel egy foltot helyez el. A javítóablakban a Ctrl+Z és a Ctrl+Y
+   az ecsetvonásokra vonatkozik. Az Escape elveti a nyitott ablakban
+   végzett munkát.
+5. Hasonlítsd össze a **Forráskép** és a **Csak a tinta** nézetet.
+   A kontúrsimítás az SVG előállításakor érvényesül. A **Szerkeszthető
+   útvonalak készítése** után az **Elemek szerkesztése** nézetben
+   igazíthatod a csomópontokat. A **Forráskép az útvonalak mögött**
+   kapcsoló és a fedettség csúszkája csak az ellenőrző nézetet változtatja.
+   Az eredeti kép és a javítások színjelölései kimaradnak az SVG-ből.
+6. A **Módosítások alkalmazása** a kéziratba menti a vektoros alakzatokat
+   és megőrzi az eredeti képet. Újranyitáskor az útvonalak szerkeszthetők.
+   A kézi kijelölés és a korábbi ecsetvonások külön nem tárolódnak.
+   Az újravektorizálás az eredeti képből indul, és lecseréli az aktuális
+   útvonalakat. Ez a lépés a képszerkesztőben egyben visszavonható.
+
+Forrásközléskor őrizd meg a fakszimilét, és jelezd a kézi kiegészítéseket.
+A foltot, az átütő írást és a valódi tollvonást a program összetévesztheti.
+Ha a lap túl sok körvonalat eredményez, dolgozz rövidebb részlettel.
+
 ## Raszterképek vektorizálása
 
 1. Nyisd meg a PNG-, JPEG- vagy statikus WebP-ábra képszerkesztőjét, és nyisd

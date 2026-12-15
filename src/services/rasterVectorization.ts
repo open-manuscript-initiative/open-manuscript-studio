@@ -174,14 +174,14 @@ async function previewPixels(blob: Blob, width: number, height: number, signal: 
   }
 }
 
-/** Convert an immutable raster original to editable SVG in original oriented
- * coordinates. Whole-image edits remain a separate recipe and are not baked
- * into the trace, so reopening never applies crop or tone adjustments twice.
- * No image bytes leave the device and no source/asset is changed by this call. */
-export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
-  settings: RasterVectorizationOptions, options: RasterVectorizationRunOptions & { crop?: ImageEditRecipe['crop']; perspective?: ScanCorners } = {}): Promise<RasterVectorizedImage> {
+type GridOptions = RasterVectorizationRunOptions & { crop?: ImageEditRecipe['crop']; perspective?: ScanCorners };
+export type RasterTraceGrid = Omit<RasterVectorizationRequest, 'options'>;
+
+/** Sample the same bounded, oriented grid for ordinary tracing and manual ink review.
+ * Keep the deadline and single-job guard around both sampling and consumption. */
+async function withRasterGrid<T>(bytes: Uint8Array, mediaType: string, options: GridOptions,
+  consume: (grid: RasterTraceGrid, signal: AbortSignal) => Promise<T>): Promise<T> {
   checkCancelled(options.signal);
-  const normalized = normalizeRasterVectorizationOptions(settings);
   const info = inspectImageEditSource(bytes, mediaType);
   const page = scanSurface(info, options.perspective);
   // Only the crop is sampled here. Map paths back to the full page so the
@@ -209,15 +209,29 @@ export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
       { previewMaxEdge, signal: controller.signal, perspective: options.perspective });
     checkCancelled(controller.signal);
     const rgba = await previewPixels(preview.blob, preview.width, preview.height, controller.signal);
-    const result = await vectorizeRasterPixels({ kind: 'raster-vectorization/1', width: preview.width, height: preview.height,
-      sourceWidth: page.width, sourceHeight: page.height, ...(cropped && { region: crop }), rgba, options: normalized },
-    { signal: controller.signal, workerFactory: options.workerFactory });
+    const result = await consume({ kind: 'raster-vectorization/1', width: preview.width, height: preview.height,
+      sourceWidth: page.width, sourceHeight: page.height, ...(cropped && { region: crop }), rgba }, controller.signal);
     checkCancelled(controller.signal);
-    return { ...result, workingWidth: preview.width, workingHeight: preview.height };
+    return result;
   } catch (error) {
     checkCancelled(controller.signal);
     throw error;
   } finally {
     clearTimeout(deadline); options.signal?.removeEventListener('abort', abort); active = false;
   }
+}
+
+export function prepareRasterGrid(bytes: Uint8Array, mediaType: string, options: GridOptions): Promise<RasterTraceGrid> {
+  return withRasterGrid(bytes, mediaType, options, async grid => grid);
+}
+
+/** Whole-image edits remain separate so reopening never applies them twice. */
+export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
+  settings: RasterVectorizationOptions, options: GridOptions = {}): Promise<RasterVectorizedImage> {
+  checkCancelled(options.signal);
+  const normalized = normalizeRasterVectorizationOptions(settings);
+  return withRasterGrid(bytes, mediaType, options, async (grid, signal) => {
+    const result = await vectorizeRasterPixels({ ...grid, options: normalized }, { signal, workerFactory: options.workerFactory });
+    return { ...result, workingWidth: grid.width, workingHeight: grid.height };
+  });
 }

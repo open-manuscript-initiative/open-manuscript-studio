@@ -1,3 +1,4 @@
+import { inkCopy } from '../i18n/manuscriptInk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   AlignStartHorizontal, Blend, Blocks, CaseSensitive, Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
@@ -64,14 +65,19 @@ interface Gesture {
 interface Props {
   value: string; locale: string; disabled: boolean; tracing?: ReactNode;
   frame?: FrameSize;
+  scan?: { width: number; height: number; url?: string; enabled: boolean;
+    region?: { x: number; y: number; width: number; height: number } };
   initialRegion?: { x: number; y: number; width: number; height: number };
   onChange(svg: string, group?: string | null, board?: VectorArtboard): void;
   onEndGroup(): void; onPendingChange(pending: boolean): void;
 }
 
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
-export function VectorArtworkEditor({ value, frame, initialRegion, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
+export function VectorArtworkEditor({ value, frame, scan, initialRegion, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
+  const ink = inkCopy(locale);
+  const [showScan, setShowScan] = useState(scan?.enabled ?? false);
+  const [pathOpacity, setPathOpacity] = useState(65);
   const [measure, setMeasure] = useState<DrawingUnit>(frame ? 'mm' : 'px');
   const [rulers, setRulers] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -829,6 +835,10 @@ export function VectorArtworkEditor({ value, frame, initialRegion, locale, disab
   const scale = drawingScale(view, measure);
   const unit = Math.max(view.viewBox.width, view.viewBox.height) / (180 * zoom);
   const box = view.viewBox;
+  // Only align an unmodified tracing viewport. The reference stays outside
+  // the SVG so it cannot affect sampling, exported artwork or history.
+  const reference = scan && box.x === 0 && box.y === 0 && box.width === scan.width && box.height === scan.height
+    && view.width === scan.width && view.height === scan.height ? scan.url : undefined;
   const sheet = { x: paper!.local('x', 0), y: paper!.local('y', 0),
     width: paper!.local('width', view.width), height: paper!.local('height', view.height) };
   const lines = showGrid ? vectorGridLines({ x: 0, y: 0, width: view.width, height: view.height }, gridSpacing) : { x: [], y: [] };
@@ -1033,6 +1043,13 @@ export function VectorArtworkEditor({ value, frame, initialRegion, locale, disab
         </div>
       </aside>;
   const properties = <aside className="vector-editor-properties" data-effects-active={!!fx.draft} aria-label={copy.properties}>
+        {reference && <div className="ink-reference">
+          <label className="image-editor-checkbox"><input type="checkbox" checked={showScan}
+            onChange={e => setShowScan(e.target.checked)} />{ink.reference}</label>
+          {showScan && <label>{ink.opacity} · {pathOpacity}%
+            <input aria-label={ink.opacity} type="range" min={0} max={100} value={pathOpacity}
+              onChange={e => setPathOpacity(e.target.valueAsNumber)} /></label>}
+        </div>}
         {tracing}
         <VectorArtboardControls copy={copy} board={view} frame={frame} unit={measure} disabled={blocked}
           blank={!view.elements.length} onResize={resizeBoard} />
@@ -1274,7 +1291,11 @@ export function VectorArtworkEditor({ value, frame, initialRegion, locale, disab
       <div className="vector-paper" data-rulers={rulers}>
       <div className="vector-editor-canvas-scroll">
         <div className="vector-editor-canvas" style={vectorCanvasStyle(view, zoom)}>
-          {url ? <img ref={image} src={url} alt="" draggable={false} /> : null}
+          {reference && showScan && <img className="ink-underlay" alt="" draggable={false} src={reference}
+            style={scan?.region && { left: scan.region.x * 100 / scan.width + '%', top: scan.region.y * 100 / scan.height + '%',
+              width: scan.region.width * 100 / scan.width + '%', height: scan.region.height * 100 / scan.height + '%' }} />}
+          {url ? <img ref={image} src={url} alt="" draggable={false}
+            style={reference && showScan ? { opacity: pathOpacity / 100 } : undefined} /> : null}
           <svg ref={overlay} data-effects-preview={fx.draft ? 'true' : undefined} className={sampling ? 'is-sampling' : undefined} onPointerDownCapture={sample} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
             preserveAspectRatio={view.preserveAspectRatio ?? 'xMidYMid meet'} tabIndex={0} role="application" aria-label={copy.canvas}
             onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={event => finish(event)}

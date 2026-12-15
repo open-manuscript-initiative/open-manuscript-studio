@@ -4,11 +4,11 @@ import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 const blockId = 'traced-raster-fixture';
 const sourceAssetId = 'traced-raster-original';
 
-async function openRasterFixture(page: Page) {
+async function openRasterFixture(page: Page, writing = false) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  return page.evaluate(async ({ blockId, sourceAssetId }) => {
+  return page.evaluate(async ({ blockId, sourceAssetId, writing }) => {
     const [{ useStudioStore }, { createAssetMetadata }, { createVersionedTestManuscript }, { createDocumentStructureProfile }, repository, versioning] = await Promise.all([
       import('/src/app/useStudioStore.ts'), import('/src/model/assets.ts'), import('/tests/testManuscriptFixture.ts'),
       import('/src/model/documentProfile.ts'), import('/src/services/assetRepository.ts'), import('/src/model/versioning.ts'),
@@ -18,6 +18,21 @@ async function openRasterFixture(page: Page) {
     context.fillStyle = '#d03020'; context.fillRect(4, 4, 48, 64);
     context.clearRect(16, 20, 24, 32);
     context.fillStyle = '#2050d0'; context.fillRect(72, 12, 32, 48);
+    if (writing) {
+      // A faded letter with a broken top, an isolated dot and a stain on shaded paper.
+      const paper = context.createLinearGradient(0, 0, 120, 0);
+      paper.addColorStop(0, '#a08d66'); paper.addColorStop(1, '#fff2ce');
+      context.fillStyle = paper; context.fillRect(0, 0, 120, 80);
+      context.fillStyle = 'rgba(32,12,8,.35)';
+      context.fillRect(60, 16, 1, 1);
+      context.fillRect(90, 50, 1, 1);
+      context.strokeStyle = '#58432c'; context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(50, 26); context.bezierCurveTo(26, 22, 31, 65, 50, 53);
+      context.bezierCurveTo(61, 44, 60, 29, 55, 26); context.stroke();
+      context.beginPath();
+      context.moveTo(53, 50); context.bezierCurveTo(49, 72, 81, 24, 84, 34); context.stroke();
+    }
     const blob = await new Promise<Blob>(resolve => { canvas.toBlob(value => resolve(value!), 'image/png'); });
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const asset = await createAssetMetadata(bytes, { id: sourceAssetId, mediaType: 'image/png', fileName: 'tracing-fixture.png', role: 'figure' });
@@ -34,7 +49,7 @@ async function openRasterFixture(page: Page) {
       summary: 'Synthetic tracing fixture', timestamp: state.updatedAt, completeness: 'complete',
     }) });
     return { sourceDigest: asset.checksum.value, manuscriptId: manuscript.id };
-  }, { blockId, sourceAssetId });
+  }, { blockId, sourceAssetId, writing });
 }
 
 async function openEditor(page: Page) {
@@ -264,4 +279,178 @@ test('cancel and close terminate pending UI traces and never apply a partial ima
   await dialog.getByRole('button', { name: 'Create vector preview', exact: true }).click();
   await expect(dialog.getByText('The vector draft is ready.', { exact: false })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
+});
+
+test('handwriting review keeps manual corrections through detection, then saves editable paths without the reference scan', async ({ page }, testInfo) => {
+  const fixture = await openRasterFixture(page, true);
+  let editor = await openEditor(page);
+  await editor.getByRole('button', { name: 'Trace handwriting' }).click();
+  const panel = page.getByRole('dialog', { name: 'Trace handwriting' });
+  const canvas = panel.locator('canvas');
+  await expect(canvas).toBeVisible();
+  const pixel = (x: number, y: number) => canvas.evaluate((el: HTMLCanvasElement, { x, y }) =>
+    el.getContext('2d')!.getImageData(x, y, 1, 1).data[3], { x, y });
+  const draw = async (x: number, y: number, end = x) => {
+    const rect = (await canvas.boundingBox())!;
+    const px = (value: number) => rect.x + (value + .5) * rect.width / 120;
+    const py = rect.y + (y + .5) * rect.height / 80;
+    await page.mouse.move(px(x), py); await page.mouse.down();
+    if (end !== x) await page.mouse.move(px(end), py, { steps: 3 });
+    await page.mouse.up();
+  };
+  await panel.getByRole('button', { name: 'Ink only' }).click();
+  expect(await pixel(60, 16)).toBe(255);
+  expect(await pixel(52, 26)).toBe(0);
+  expect(await pixel(90, 50)).toBe(255);
+  await draw(49, 26, 56);
+  expect(await pixel(52, 26)).toBe(255);
+  await panel.getByRole('button', { name: 'Erase ink' }).click();
+  await draw(90, 50);
+  expect(await pixel(90, 50)).toBe(0);
+  await panel.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(await pixel(90, 50)).toBe(255);
+  await panel.getByRole('button', { name: 'Redo', exact: true }).click();
+  await panel.getByRole('slider', { name: 'Minimum contrast' }).press('ArrowRight');
+  await expect(canvas).toBeVisible();
+  expect(await pixel(90, 50)).toBe(0);
+  expect(await pixel(52, 26)).toBe(255);
+  await panel.getByRole('button', { name: 'Overlay' }).click();
+  await panel.screenshot({ path: testInfo.outputPath('manuscript-ink.png') });
+  await panel.getByRole('button', { name: 'Create editable paths' }).click();
+  await expect(panel).not.toBeVisible();
+  const reference = editor.getByLabel('Show scan behind paths');
+  await expect(reference).toBeChecked();
+  await expect(editor.locator('.ink-underlay')).toBeVisible();
+  await editor.getByLabel('Path opacity in preview').press('Home');
+  await expect(editor.locator('.vector-editor-canvas img:not(.ink-underlay)')).toHaveCSS('opacity', '0');
+  await reference.uncheck();
+  await expect(editor.locator('.ink-underlay')).toHaveCount(0);
+  await expect(editor.locator('.vector-editor-canvas img')).toHaveCSS('opacity', '1');
+  await editor.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(editor.getByRole('button', { name: 'Apply changes' })).toBeDisabled();
+  await editor.getByRole('button', { name: 'Redo', exact: true }).click();
+  await editor.locator('[data-element-id="trace-1"]').click();
+  await editor.getByRole('button', { name: 'Nodes', exact: true }).click();
+  const nodeX = editor.getByRole('spinbutton', { name: 'Node X', exact: true });
+  const editedX = Number(await nodeX.inputValue()) + .25;
+  await nodeX.fill(String(editedX)); await nodeX.press('Enter');
+  await expect(nodeX).toHaveValue(String(editedX));
+  await editor.getByRole('button', { name: 'Apply changes' }).click();
+  await expect(editor).not.toBeVisible();
+  const saved = await page.evaluate(async blockId => {
+    const { loadImageEditingSession } = await import('/src/app/imageEditingActions.ts');
+    const { sha256Hex } = await import('/src/model/assets.ts');
+    const { inspectVectorDocument } = await import('/src/services/vectorDocumentEditing.ts');
+    const session = await loadImageEditingSession(blockId);
+    const svg = session.vectorSvg!;
+    const objects = inspectVectorDocument(svg).elements;
+    const hits = (x: number, y: number) => objects.some(o => document.createElement('canvas').getContext('2d')!
+      .isPointInPath(new Path2D(o.attributes.d!), x + .5, y + .5, 'evenodd'));
+    return { svg, source: await sha256Hex(session.sourceBytes), editedX: objects[0].path![0].x,
+      gap: hits(52, 26), hole: hits(46, 40), stain: hits(90, 50) };
+  }, blockId);
+  expect(saved).toMatchObject({ source: fixture.sourceDigest, editedX, gap: true, hole: false, stain: false });
+  expect(saved.svg).not.toMatch(/<image\b|data:image|blob:|ink-underlay/);
+  editor = await openEditor(page);
+  await editor.getByRole('button', { name: 'Object editing' }).click();
+  await expect(editor.locator('[data-element-id="trace-1"]')).toBeVisible();
+  await editor.getByLabel('Show scan behind paths').check();
+  await expect(editor.locator('.ink-underlay')).toBeVisible();
+});
+
+test('handwriting on a cropped page supports keyboard repair, local restore, cancellation and aligned reference', async ({ page }) => {
+  await openRasterFixture(page, true);
+  const editor = await openEditor(page);
+  const button = editor.getByRole('button', { name: 'Trace handwriting' });
+  const panel = page.getByRole('dialog', { name: 'Trace handwriting' });
+  await button.click();
+  const canvas = panel.locator('canvas');
+  await expect(canvas).toBeVisible();
+  await panel.getByRole('button', { name: 'Ink only' }).click();
+  await panel.getByLabel('Zoom').selectOption('16');
+  await canvas.press('ArrowRight');
+  await canvas.press('Space');
+  const atCursor = () => canvas.evaluate((el: HTMLCanvasElement) => el.getContext('2d')!.getImageData(61, 40, 1, 1).data[3]);
+  expect(await atCursor()).toBe(255);
+  await panel.getByRole('button', { name: 'Restore detection' }).click();
+  await canvas.press('Space');
+  expect(await atCursor()).toBe(0);
+  await canvas.press('Control+z');
+  expect(await atCursor()).toBe(255);
+  await panel.getByRole('button', { name: 'Clear corrections' }).click();
+  expect(await atCursor()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(panel).not.toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Apply changes' })).toBeDisabled();
+  await editor.getByLabel('Crop width (px)').fill('72');
+  await editor.getByLabel('Crop width (px)').press('Enter');
+  await editor.getByLabel('Crop X (px)').fill('24');
+  await editor.getByLabel('Crop X (px)').press('Enter');
+  await button.click();
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveAttribute('width', '72');
+  await panel.getByRole('button', { name: 'Create editable paths' }).click();
+  const paper = editor.locator('.ink-underlay');
+  await expect(paper).toBeVisible();
+  expect(await paper.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.style.left, img.style.width])).toEqual([72, '20%', '60%']);
+  await editor.getByRole('button', { name: 'Apply changes' }).click();
+  await expect(editor).not.toBeVisible();
+  const result = await page.evaluate(async blockId => {
+    const { loadImageEditingSession } = await import('/src/app/imageEditingActions.ts');
+    const { vectorSvg, recipe } = await loadImageEditingSession(blockId);
+    return { svg: vectorSvg, crop: recipe.crop };
+  }, blockId);
+  expect(result.crop.x).toBeCloseTo(.2);
+  expect(result.svg).toContain('viewBox="0 0 120 80"');
+  expect(result.svg).toContain('M60 16');
+});
+
+test('handwriting samples a line at full detail after page correction and preserves its offset and isolated ink', async ({ page }) => {
+  await installMockStudioApi(page); await page.goto('/');
+  const evidence = await page.evaluate(async () => {
+    const [{ prepareRasterGrid, vectorizeRasterPixels }, { detectManuscriptInk, inkTraceRequest },
+      { rectangleCorners }, { inspectVectorDocument }] = await Promise.all([
+      import('/src/services/rasterVectorization.ts'), import('/src/services/manuscriptInk.ts'),
+      import('/src/model/scanCorrection.ts'), import('/src/services/vectorDocumentEditing.ts'),
+    ]);
+    const paper = document.createElement('canvas');
+    paper.width = 2048; paper.height = 1536;
+    const context = paper.getContext('2d')!;
+    const shade = context.createLinearGradient(0, 0, 2048, 0);
+    shade.addColorStop(0, '#9e8360'); shade.addColorStop(1, '#fff3d4');
+    context.fillStyle = shade; context.fillRect(0, 0, paper.width, paper.height);
+    context.strokeStyle = '#533625'; context.lineWidth = 3;
+    // Repeated narrow loops, lighter downstrokes and isolated punctuation.
+    for (const baseline of [550, 690]) {
+      for (let word = 0; word < 5; word++) {
+        const start = 552 + 172 * word;
+        context.globalAlpha = .35 + word * .12;
+        context.beginPath(); context.moveTo(start, baseline);
+        for (let pen = 0; pen < 4; pen++) {
+          const x = start + pen * 34;
+          context.bezierCurveTo(x + 46, baseline - 54, x + 23, baseline - 80, x + 13, baseline - 12);
+          context.quadraticCurveTo(x + 10, baseline + 12, x + 34, baseline);
+        }
+        context.stroke();
+        context.fillStyle = '#533625'; context.fillRect(start + 48, baseline - 70, 1, 1);
+      }
+    }
+    const png = await new Promise<Blob>(resolve => { paper.toBlob(blob => resolve(blob!), 'image/png'); });
+    const bytes = new Uint8Array(await png.arrayBuffer());
+    const grid = await prepareRasterGrid(bytes, 'image/png', {
+      perspective: rectangleCorners({ x: .125, y: .125, width: .75, height: .75 }),
+      crop: { x: 256 / 1536, y: 256 / 1152, width: 900 / 1536, height: 128 / 1152 },
+    });
+    const mask = detectManuscriptInk({ grid, settings: { contrast: 18, radius: 12, minArea: 1 } });
+    const trace = await vectorizeRasterPixels(inkTraceRequest(grid, mask, new Int8Array(mask.length), 1.5));
+    const elements = inspectVectorDocument(trace.svg).elements;
+    return { width: grid.width, height: grid.height, viewport: [trace.width, trace.height],
+      dots: elements.filter(o => o.bounds.width === 1 && o.bounds.height === 1 && o.bounds.y === 288).map(o => o.bounds.x),
+      inRegion: elements.every(o => o.bounds.y >= 256 && o.bounds.y + o.bounds.height <= 384),
+      paths: trace.pathCount, nodes: trace.nodeCount };
+  });
+  expect(evidence).toMatchObject({ width: 900, height: 128, viewport: [1536, 1152],
+    dots: [344, 516, 688, 860, 1032], inRegion: true });
+  expect(evidence.paths).toBeGreaterThanOrEqual(10);
+  expect(evidence.nodes).toBeGreaterThan(100);
 });
