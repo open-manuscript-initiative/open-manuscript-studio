@@ -1,3 +1,4 @@
+import type { ScanCorners } from '../model/scanCorrection';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { assertImageEditingSessionCurrent, type ImageEditingSession } from '../app/imageEditingActions';
@@ -21,7 +22,7 @@ import { PrintProductionFields } from './PrintProductionFields';
 
 interface Props {
   session: ImageEditingSession;
-  draft: { vectorSvg?: string; recipe: ImageEditRecipe };
+  draft: { perspective?: ScanCorners; vectorSvg?: string; recipe: ImageEditRecipe };
   size: ArtworkSize;
   preview: string;
   rasterWidthMm?: number;

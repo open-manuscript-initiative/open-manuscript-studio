@@ -142,6 +142,45 @@ azonos, így ugyanazt a vonalat vagy betűt hasonlíthatod össze. Az Escape
 bezárja a részletnézetet és megszakítja a feldolgozást. A szerkesztés
 közben beállított értékek megmaradnak.
 
+### Szkennelt lap javítása
+
+Nyisd meg a **Kép szerkesztése → Szkennelt lap javítása** ablakot. Balra a
+kijelölést látod, jobbra az eredményt. Kattints a számozás sorrendjében a
+képre, vagy húzd a pontokat a helyükre. A nyílbillentyűkkel egy képpontot,
+a Shift és a nyíl együttes lenyomásával tíz képpontot léphetsz.
+
+1. Ha a fényképen a lap trapéznak látszik, válaszd a **Perspektíva** eszközt.
+   A bal felső saroktól indulva az óramutató járása szerint jelöld meg a négy
+   sarkot. Kereszteződő oldalaknál az eredmény nem fogadható el. A Stúdió a
+   szélek hosszából becsüli a képarányt. A módszer sík lapra való, a kötésnél
+   meghajló sorokat nem egyenesíti ki.
+2. A **Kiegyenesítés** eszköz két pontját tedd ugyanarra a szövegsorra vagy
+   lapszélre, lehetőleg távol egymástól. A program a közelebbi vízszintes
+   vagy függőleges irányhoz igazítja a vonalat. A forgatásnál keletkező
+   üres sarkok átlátszóak.
+3. A **Szélevágás** lapon válaszd a **Szélek felismerése** gombot. A program
+   az előnézet szélén mért háttérszínt keresi. Kisebb **Színeltérés** mellett
+   a halvány részletek is könnyebben bekerülnek a kijelölésbe. A **Ráhagyás**
+   a rövidebb oldal százalékában növeli a megtartott területet. Állítás után
+   futtasd újra a felismerést. A keretet kézzel is módosíthatod.
+4. **Ellenőrizd a sötétített széleket is.** A kicsinyített előnézeten egy
+   halvány széljegyzet vagy apró pecsét elkerülheti a felismerést. A
+   **Javítás használata** egyetlen visszavonható lépésben viszi át a
+   beállításokat a képszerkesztőbe. Az Escape elveti a nyitott ablakban
+   végzett módosításokat. Mentés előtt a **Részletnézet** segít ellenőrizni
+   a betűket. A **Módosítások alkalmazása** ment a kéziratba.
+
+A perspektívakorrekció után a vágókeret és a vektorizálás a helyesbített
+lapot használja. A sarkokat a raszterkép szerkesztőjében az eredetin
+igazíthatod újra. Vektorizálás előtt ellenőrizd őket. Szerkeszthető
+szövegdobozokkal ellátott ábrán a lapjavítás zárolva van.
+
+**Kompatibilitás.** A forgatás és a szélevágás a korábbi v1-es képprofillal
+menthető. A négy sarok megőrzéséhez a Stúdió v2-es képprofilt használ.
+Az ezt tartalmazó OMI- és JSON-munkafájlok megnyitásához frissített Stúdió
+kell, akkor is, ha a korrekció már csak az előzményekben szerepel. A
+kiadványba a jóváhagyott kép kerül.
+
 ## Raszterképek vektorizálása
 
 1. Nyisd meg a PNG-, JPEG- vagy statikus WebP-ábra képszerkesztőjét, és nyisd
@@ -175,10 +214,11 @@ Az útvonalak az eredeti koordinátáikra kerülnek, a rajzlap többi része
 Új területhez vektorizáld újra az eredetit. A teljes kép vektorizálása
 továbbra is külön választható.
 
-A vektorizálás az eredeti, tájoláshelyesen megnyitott képet dolgozza fel.
+A vektorizálás a tájoláshelyes eredetiből indul ki, és figyelembe veszi a
+perspektívakorrekciót.
 A kivágás, a forgatás, a tükrözés és a színállítások ezután, a szokásos
 képszerkesztési beállítások szerint érvényesülnek. A művelet nem változtatja
-meg a kép eredeti koordinátarendszerét vagy DTP-keretét.
+meg a DTP-keretet.
 
 A funkció logókhoz, diagramokhoz és vonalas rajzokhoz használható a legjobban.
 A fotók és színátmenetek egyszerűsített, véges számú színfolttá alakulnak;
@@ -1006,7 +1046,9 @@ a DTP-keretet és a mentés–visszanyitás–export folyamatot.
 Az `e2e/raster-workspace.spec.ts` az A4-es lapméretet, a nyomdai csomaghoz
 átadott tényleges PNG képpontszámát, a DTP-felbontást, az egymásra
 illesztett részleteket és az ötvonalas kivágás vektorizálását vizsgálja.
-A nyomdai feldolgozó válaszát a teszt szimulálja.
+A nyomdai feldolgozó válaszát a teszt szimulálja. A szkennelt lapoknál
+ellenőrzi a szélek felismerését, a visszavonást, a sarokpontok megőrzését
+és a részletnézet képpontjainak egyezését az exportált PNG-vel.
 
 A `tests/pdf-vector-import.test.ts` egy helyben előállított PDF-en ellenőrzi
 az útvonalakat, a betűkontúrokat, a színátmeneteket és az oldal geometriáját.

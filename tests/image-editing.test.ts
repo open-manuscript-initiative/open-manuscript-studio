@@ -13,6 +13,7 @@ import {
   type ImageEditRecipe,
 } from '../src/model/imageEditing.ts';
 import { imageEditingRenderPlan } from '../src/services/imageEditingWorkerProtocol.ts';
+import { pageProjection, rectangleCorners, scanSurface, straightenAngle, suggestScanCrop, validCorners, type ScanCorners } from '../src/model/scanCorrection.ts';
 import { exceedsImageLimits, largestRasterOutput, printAdvice } from '../src/model/rasterOutput.ts';
 import { frameImagePlacement, estimateFrameImageDpi } from '../src/model/publicationLayoutDiagnostics.ts';
 import type { PublicationFrame } from '../src/model/publicationFrames.ts';
@@ -266,4 +267,67 @@ test('print advice follows the placed image, crop, resizing and lower transforme
   frame.graphicTransform = { widthMm: 150, heightMm: 200, intrinsicWidthMm: 150, intrinsicHeightMm: 100,
     rotation: 17, offsetXMm: 10, offsetYMm: -7, keepAspectRatio: false };
   assert.deepEqual(frameImagePlacement(frame, cropped), { width: 150, height: 200, ppi: 101.6 });
+});
+
+test('deskew measures oriented pixels, respects mirrors and preserves the nearest quarter turn', () => {
+  const size = { width: 800, height: 400 };
+  const a = { x: .1, y: .1 }, b = { x: .6, y: .2 };
+  assert.equal(straightenAngle(a, b, size, edits()), -5.710593);
+  assert.equal(straightenAngle(b, a, size, edits()), -5.710593);
+  assert.equal(straightenAngle(a, b, size, edits({ rotation: 90 })), 84.289407);
+  assert.equal(straightenAngle(a, b, size, edits({ flipY: true })), 5.710593);
+  assert.equal(straightenAngle(a, b, size, edits({ flipX: true })), 5.710593);
+  assert.equal(straightenAngle(a, { x: .125, y: .6 }, size, edits()), 5.710593);
+  assert.equal(straightenAngle(a, a, size, edits()), undefined);
+});
+
+test('trim proposes a bounded crop on light, dark and transparent backgrounds and refuses ambiguous borders', () => {
+  for (const [grey, alpha] of [[255, 255], [3, 255], [0, 0]]) {
+    const data = new Uint8ClampedArray(100 * 80 * 4);
+    for (let i = 0; i < data.length; i += 4) data.set([grey, grey, grey, alpha], i);
+    const image = { data, width: 100, height: 80 };
+    assert.equal(suggestScanCrop(image, 12, 1), undefined);
+    for (const [x, y] of [[2, 20], [90, 60], [40, 10]]) data.set([179, 30, 70, 255], (100 * y + x) * 4);
+    assert.deepEqual(suggestScanCrop(image, 12, 1), { x: .01, y: 9 / 80, width: .91, height: 53 / 80 });
+    assert.deepEqual(suggestScanCrop(image, 12, 5), { x: 0, y: 6 / 80, width: .95, height: 59 / 80 });
+    for (let x = 0; x < 100; x++) data.set([128, 128, 128, 255], 4 * x);
+    assert.equal(suggestScanCrop(image, 12, 1), undefined);
+  }
+});
+
+test('inverse perspective maps all corners and the diagonal intersection, then applies crop, rotation and limits', () => {
+  const corners: ScanCorners = [{ x: .2, y: .1 }, { x: .8, y: .1 }, { x: 1, y: .9 }, { x: 0, y: .9 }];
+  const size = { width: 800, height: 600 };
+  assert.deepEqual(scanSurface(size, corners), { width: 800, height: 506 });
+  const m = pageProjection(size, corners);
+  for (const [i, p] of [...rectangleCorners(edits().crop), { x: .5, y: .5 }].entries()) {
+    const x = (m.xx * p.x + m.xy * p.y + m.x) / (1 + m.g * p.x + m.h * p.y);
+    const y = (m.yx * p.x + m.yy * p.y + m.y) / (1 + m.g * p.x + m.h * p.y);
+    const target = corners[i] ?? { x: .5, y: .4 };
+    assert.ok(Math.abs(x - target.x * size.width) < 1e-8 && Math.abs(y - target.y * size.height) < 1e-8);
+  }
+  const plan = imageEditingRenderPlan(800, 600, edits({ crop: { x: .25, y: 0, width: .5, height: 1 }, rotation: 90 }), 253, corners);
+  assert.deepEqual([plan.width, plan.height], [253, 200]);
+  assert.throws(() => imageEditingRenderPlan(8000, 4000, edits(), undefined, corners), ImageEditingError);
+  assert.throws(() => imageEditingRenderPlan(8000, 5001, edits(), 800, corners), ImageEditingError);
+});
+
+test('only strict v2 raster profiles retain a convex scan mapping, independently of v1 and the input', () => {
+  const perspective = rectangleCorners({ x: .25, y: .25, width: .5, height: .5 });
+  const state = { version: 2, perspective, source: { assetId: 'original', mediaType: 'image/png', width: 400, height: 200 },
+    recipe: edits(), renderedAssetId: 'edited' };
+  const normalized = normalizeImageEditingState(state);
+  assert.deepEqual(normalized, state);
+  assert.notEqual(normalized.perspective?.[0], perspective[0]);
+  const [a, b, c, d] = perspective;
+  for (const bad of [[], [a, b, c], [a, c, b, d], [a, d, c, b], [a, b, b, d], [a, b, { x: .3, y: .3 }, d],
+    [a, b, { ...c, x: NaN }, d], [a, b, { ...c, remote: true }, d], [a, b, { ...c, y: 1.01 }, d]]) {
+    assert.equal(validCorners(bad), false);
+    assert.throws(() => imageEditingRenderPlan(400, 200, edits(), 100, bad as ScanCorners), ImageEditingError);
+    assert.throws(() => normalizeImageEditingState({ ...state, perspective: bad }), ImageEditingError);
+  }
+  for (const change of [{ version: 1 }, { version: 3 }, { perspective: undefined }, { recipe: edits({ outputWidth: 201 }) },
+    { source: { ...state.source, mediaType: 'image/svg+xml' } }]) {
+    assert.throws(() => normalizeImageEditingState({ ...state, ...change }), ImageEditingError);
+  }
 });

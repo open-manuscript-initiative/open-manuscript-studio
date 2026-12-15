@@ -1,3 +1,4 @@
+import type { ScanCorners } from '../model/scanCorrection';
 import { XMLSerializer } from '@xmldom/xmldom';
 import { hasImageEdits, type ImageEditRecipe } from '../model/imageEditing';
 import { defaultPrintProductionSettings, validatePrintProductionSettings, type PrintProductionSettings } from '../model/printProduction';
@@ -9,7 +10,7 @@ import { svgImagePngFallback } from './svgImageExport';
 
 export type ArtworkFormat = 'svg' | 'png' | 'pdf' | 'press';
 export type ArtworkSize = { width: number; height: number };
-export type ArtworkDraft = { vectorSvg?: string; recipe: ImageEditRecipe; sourceBytes: Uint8Array; sourceMediaType: string };
+export type ArtworkDraft = { perspective?: ScanCorners; vectorSvg?: string; recipe: ImageEditRecipe; sourceBytes: Uint8Array; sourceMediaType: string };
 
 export function artworkFileName(original: string | undefined, format: ArtworkFormat) {
   const name = original?.split(/[/\\]/).pop()?.replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N} _-]/gu, '_').trim();
@@ -64,7 +65,7 @@ export async function renderArtwork(draft: ArtworkDraft, format: ArtworkFormat, 
   const input = vector ? new TextEncoder().encode(vectorSvg) : sourceBytes;
   // Preserve the native object hierarchy when no crop, tone or resize is needed.
   const rendered = vector && !hasImageEdits(recipe) ? undefined :
-    await renderEditedImage(input, vector ? 'image/svg+xml' : sourceMediaType, recipe, { signal });
+    await renderEditedImage(input, vector ? 'image/svg+xml' : sourceMediaType, recipe, { signal, perspective: vector ? undefined : draft.perspective });
   let bytes: Uint8Array = rendered ? new Uint8Array(await rendered.blob.arrayBuffer()) : input;
   signal.throwIfAborted();
   if (vector && format === 'png') bytes = await svgImagePngFallback(bytes, { ppi, signal });

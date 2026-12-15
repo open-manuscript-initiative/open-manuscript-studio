@@ -482,6 +482,7 @@ test('annotated images keep label geometry fixed while tone edits and exact orig
   await expect(dialog.getByRole('spinbutton', { name: 'Crop X (px)', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'Rotate right', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'Flip horizontally', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Correct scan' })).toHaveCount(0);
   await dialog.getByRole('checkbox', { name: 'Grayscale', exact: true }).check();
   await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
@@ -494,8 +495,15 @@ test('annotated images keep label geometry fixed while tone edits and exact orig
   const rejected = await page.evaluate(async blockId => {
     const actions = await import('/src/app/imageEditingActions.ts');
     const session = await actions.loadImageEditingSession(blockId);
-    try { await actions.applyImageEditingSession(session, { ...session.recipe, rotation: 90 }); return false; }
-    catch (error) { return (error as { code?: string }).code === 'geometry-locked'; }
+    const corners = [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+    for (const change of [
+      () => actions.applyImageEditingSession(session, { ...session.recipe, rotation: 90 }),
+      () => actions.applyImageEditingSession(session, session.recipe, undefined, undefined, undefined, corners),
+    ]) {
+      try { await change(); return false; }
+      catch (error) { if ((error as { code?: string }).code !== 'geometry-locked') return false; }
+    }
+    return true;
   }, blockId);
   expect(rejected).toBe(true);
   expect((await readImage(page)).visual).toEqual(gray.visual);

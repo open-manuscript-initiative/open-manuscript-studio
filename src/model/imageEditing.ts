@@ -1,3 +1,4 @@
+import { scanSurface, validCorners, type ScanCorners } from './scanCorrection';
 import { normalizeWordPictureLayout, type WordPictureLayout } from './wordPictureLayout';
 
 export const IMAGE_EDIT_MAX_SOURCE_BYTES = 32 * 1024 * 1024;
@@ -50,7 +51,9 @@ export function normalizeVectorArtboard(value: unknown): VectorArtboard {
 }
 
 export interface ImageEditingState {
-  version: 1;
+  version: 1 | 2;
+  /** Present only in v2. Crop and traced paths use the rectified page. */
+  perspective?: ScanCorners;
   source: {
     assetId: string;
     mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml';
@@ -280,10 +283,12 @@ function authoringDataUrl(value: unknown, mediaType: string): string {
 
 export function normalizeImageEditingState(value: unknown,
   inspectVector?: (svg: string, original: VectorArtboard) => VectorArtboard): ImageEditingState {
-  if (!record(value) || value.version !== 1 || !record(value.source) || !record(value.recipe)) {
-    throw new ImageEditingError('invalid-state', 'The image editing profile must have version 1, a source and a recipe.');
+  if (!record(value) || (value.version !== 1 && value.version !== 2) || !record(value.source) || !record(value.recipe)) {
+    throw new ImageEditingError('invalid-state', 'The image editing profile must have a supported version, a source and a recipe.');
   }
-  exactKeys(value, ['version', 'source', 'recipe', 'renderedAssetId', 'vector'], 'invalid-state');
+  const keys = ['version', 'source', 'recipe', 'renderedAssetId', 'vector'];
+  if (value.version === 2) keys.push('perspective');
+  exactKeys(value, keys, 'invalid-state');
   const source = value.source;
   exactKeys(source, ['assetId', 'mediaType', 'fileName', 'width', 'height', 'displayWidth', 'displayHeight', 'wordPicture', 'dataUrl'], 'invalid-state');
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(String(source.mediaType))) {
@@ -296,7 +301,7 @@ export function normalizeImageEditingState(value: unknown,
     throw new ImageEditingError('invalid-state', 'The preserved source dimensions are invalid or exceed 40 megapixels.');
   }
   const normalized: ImageEditingState = {
-    version: 1,
+    version: value.version,
     source: { assetId: assetId(source.assetId), mediaType: source.mediaType as ImageEditingState['source']['mediaType'], width, height },
     recipe: normalizeImageEdits(value.recipe),
     renderedAssetId: assetId(value.renderedAssetId),
@@ -342,9 +347,16 @@ export function normalizeImageEditingState(value: unknown,
     exactKeys(value.vector, ['version', 'svg'], 'invalid-state');
     normalized.vector = { version: 1, svg: value.vector.svg };
   }
-  // Existing profiles crop the immutable source. An explicitly resized SVG
-  // is validated by the XML service before using its own editing viewport.
-  const surface = normalized.vector && inspectVector ? inspectVector(normalized.vector.svg, normalized.source) : normalized.source;
+  let page: VectorArtboard = normalized.source;
+  if (value.version === 2) {
+    if (vectorSource || !validCorners(value.perspective)) {
+      throw new ImageEditingError('invalid-state', 'A rectified scan requires a raster and four clockwise corners.');
+    }
+    normalized.perspective = structuredClone(value.perspective);
+    try { page = scanSurface(normalized.source, normalized.perspective); }
+    catch { throw new ImageEditingError('invalid-state', 'Invalid scan dimensions.'); }
+  }
+  const surface = normalized.vector && inspectVector ? inspectVector(normalized.vector.svg, page) : page;
   const output = imageEditDimensions(surface.width, surface.height, normalized.recipe, { vector: vectorSource || normalized.vector !== undefined });
   if (output.width > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.width * output.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS) {
     throw new ImageEditingError('invalid-state', 'The saved image editing recipe exceeds the supported output dimensions.');

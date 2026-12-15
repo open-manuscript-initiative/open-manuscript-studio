@@ -1,4 +1,5 @@
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
+import validateImageAuthoringScan from '../schemas/generated/imageAuthoringScan.js';
 import validateImageAuthoring from '../schemas/generated/imageAuthoring.js';
 import { normalizeImageEditingState } from '../model/imageEditing';
 import { inspectEditableSvg } from './svgImageEditing';
@@ -632,7 +633,8 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
         entry.block.visual.imageEditing === undefined) continue;
     const visual = entry.block.visual;
     try {
-      if (!validateImageAuthoring(visual.imageEditing)) {
+      const validate = visual.imageEditing?.version === 2 ? validateImageAuthoringScan : validateImageAuthoring;
+      if (!validate(visual.imageEditing)) {
         invalid(`Image ${entry.block.id} has an invalid image-editing profile.`);
       }
       const state = normalizeImageEditingState(visual.imageEditing, inspectEditableSvg);
