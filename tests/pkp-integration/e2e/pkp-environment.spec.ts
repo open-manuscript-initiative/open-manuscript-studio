@@ -105,6 +105,11 @@ test('Studio API and the installed PKP context are healthy', async ({ page, requ
   expect(capabilities.json).toMatchObject({
     protocol: 'omi-integration/1',
     profile: `omi-integration/1/${platform}`,
+    capabilities: expect.arrayContaining(['publication.jats.write', 'publication.jats.svg.write']),
+    publicationArtifacts: {
+      protocol: 'omi-publication-artifact/1',
+      jatsImageTransfer: JSON.parse(readFileSync(new URL('../../fixtures/omi-jats-images-1.json', import.meta.url), 'utf8')),
+    },
     context: {
       externalId: fixture.context.id,
       path: fixture.context.path,

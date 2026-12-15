@@ -349,7 +349,7 @@ export async function requestPublicationArtifact(
     validation?: import('./publicationArtifact').PublicationArtifactValidation;
 }> {
   const response = await studioApiFetch(
-    `/api/integrations/connections/${encodeURIComponent(connectionId)}/publication-artifact`,
+    `/api/v1/integrations/connections/${encodeURIComponent(connectionId)}/publication-artifact`,
     {
       method: 'POST',
       credentials: 'include',

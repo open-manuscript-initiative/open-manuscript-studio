@@ -1,3 +1,4 @@
+import { publicationArtifactResponse, publicationArtifactSchema } from '../contracts/publicationArtifactContract.js';
 import { MAX_JATS_VALIDATION_BYTES, validateJats14ArticleAuthoring } from '../services/jatsValidator.js';
 import { createHash } from 'node:crypto';
 import { JatsImageTransferError, verifyNativeJatsImageTransfer } from '../services/jatsImageTransfer.js';
@@ -30,44 +31,10 @@ function publicReceipt(row: { id: string; status: string; externalId: number | n
     url: row.externalId ? `${row.baseUrl}/authorDashboard/submission/${row.externalId}` : null };
 }
 
-const publicationArtifactFormatSchema = z.enum([
-  'html',
-  'jats',
-  'pdf-print',
-  'pdf-interactive',
-  'epub',
-]);
-const publicationArtifactSchema = z.object({
-  action: z.enum(['inspect', 'validate', 'transfer']),
-  manuscriptId: z.string().min(1).max(128),
-  submissionId: z.number().int().positive(),
-  publicationId: z.number().int().positive().optional(),
-  locale: z.string().min(2).max(32).optional(),
-  genreId: z.number().int().positive().optional(),
-  format: publicationArtifactFormatSchema.optional(),
-  mediaType: z.string().trim().min(1).max(128).optional(),
-  fileName: z.string().trim().min(1).max(255).optional(),
-  artifactBase64: z.string().max(46 * 1024 * 1024).optional(),
-  build: z.record(z.string(), z.unknown()).optional(),
-  confirmed: z.literal(true).optional(),
-  nativeJats: z.literal(true).optional(),
-  jatsImageSet: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  jatsImages: z.array(z.object({
-    sha256: z.string().regex(/^[a-f0-9]{64}$/), fileName: z.string().min(1).max(180),
-    mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp', 'image/svg+xml']),
-    contentBase64: z.string().min(4).max(32 * 1024 * 1024),
-  })).min(1).max(100).optional(),
-  expectedWorkflowToken: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  expectedJournalId: z.number().int().positive().optional(),
-  expectedIssueId: z.number().int().positive().optional(),
-  expectedInstallationId: z.string().min(1).max(255).optional(),
-  expectedContextId: z.number().int().positive().optional(),
-  chapterId: z.number().int().positive().optional(),
-  expectedSourceChapterId: z.number().int().positive().nullable().optional(),
-  chapterPublicationFormatId: z.number().int().positive().optional(),
-});
-
-directSubmissionRouter.post('/integrations/connections/:connectionId/publication-artifact', requireSession, async (request: AuthenticatedRequest, response) => {
+// Only this operation is exposed on both prefixes; direct submission remains legacy.
+export const publicationArtifactRouter = Router();
+directSubmissionRouter.use(publicationArtifactRouter);
+publicationArtifactRouter.post('/integrations/connections/:connectionId/publication-artifact', requireSession, async (request: AuthenticatedRequest, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const body = publicationArtifactSchema.safeParse(request.body);
   const id = z.string().uuid().safeParse(request.params.connectionId);
@@ -100,10 +67,6 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
   const matchesChapter = (value: Record<string, unknown>) => chapterScoped ?
     value.chapterId === data.chapterId && value.sourceChapterId === data.expectedSourceChapterId &&
     value.chapterPublicationFormatId === data.chapterPublicationFormatId : value.chapterId === undefined;
-  if (data.action === 'validate' && data.expectedContextId === undefined) {
-    response.status(400).json({ error: { message: 'Proof validation requires a bound OMP volume.' } });
-    return;
-  }
   if (data.expectedContextId !== undefined && (!data.expectedInstallationId || !data.publicationId ||
       (data.action !== 'inspect' && !data.expectedWorkflowToken))) {
     response.status(400).json({ error: { message: 'An exact OMP installation, press, publication and inspected workflow token are required.' } });
@@ -114,29 +77,6 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
     response.status(400).json({ error: { message: 'An exact installation, issue, publication and inspected workflow token are required for issue transfer.' } });
     return;
   }
-  if (
-    data.action !== 'inspect' &&
-    (
-      (data.action === 'transfer' && !data.confirmed) ||
-      !data.publicationId ||
-      !data.genreId ||
-      !data.locale ||
-      !data.format ||
-      !data.mediaType ||
-      !data.fileName ||
-      !data.artifactBase64 ||
-      !data.build
-    )
-  ) {
-    response.status(400).json({
-      error: {
-        message:
-          'Confirm an inspected destination and provide a complete publication artifact with provenance.',
-      },
-    });
-    return;
-  }
-
   try {
     const connection = await prisma.userIntegration.findFirst({
       where: {
@@ -315,6 +255,11 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
         data,
       ),
     );
+    const reply = publicationArtifactResponse.safeParse(data.action === 'inspect'
+      ? { target: result } : data.action === 'validate' ? { validation: result } : { receipt: result });
+    if (!reply.success || (data.publicationId !== undefined && result.publicationId !== data.publicationId)) {
+      throw new Error('Incompatible publication artifact response. Inspect the destination before retrying.');
+    }
     if (data.jatsImages && JSON.stringify(result.jatsImageDigests) !== JSON.stringify(data.jatsImages.map(image => image.sha256))) {
       throw new Error(platform + ' did not confirm the expected JATS images.');
     }
@@ -340,7 +285,7 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
           result.sha256 !== record(record(data.build?.output).digest).value) {
         throw new Error('OMP returned an incompatible proof validation result. No transfer was requested.');
       }
-      response.json({ validation: result });
+      response.json(reply.data);
       return;
     }
     if (
@@ -379,9 +324,7 @@ directSubmissionRouter.post('/integrations/connections/:connectionId/publication
           result.sha256 !== record(record(data.build?.output).digest).value)) {
       throw new Error(platform + ' returned an incompatible EPUB proof receipt; inspect the destination before retrying.');
     }
-    response.json(
-      data.action === 'inspect' ? { target: result } : { receipt: result },
-    );
+    response.json(reply.data);
   } catch (error) {
     const status =
       error instanceof RemoteError &&

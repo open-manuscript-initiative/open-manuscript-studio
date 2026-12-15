@@ -63,6 +63,13 @@ csomagot egy már megkísérelt átadás után.
 
 ## Közös statikus SVG-profil
 
+Az [OMI-forrás](https://github.com/open-manuscript-initiative/omi/tree/498df100d128d8979cefb8f2628b0bbce115caa6/static)
+rögzíti a profilt, a képesség sémáját és a mintákat. A Studio
+[verziózott végpontja](api/editorial-v1.openapi.json)
+a `POST /api/v1/integrations/connections/{connectionId}/publication-artifact`.
+A korábbi cím ugyanazt a kezelőt éri el; hibás válasz után a kliens
+nem próbálkozik újra a régi címen. Lásd [ADR-041](architecture/adr-041-jats-images.md).
+
 A géppel olvasható profil a Studio
 `server/src/contracts/omi-svg-static-v1.json` fájljában, valamint az OJS- és
 OMP-plugin `schemas/omi-svg-static-v1.json` fájljában azonos. A böngésző és a Studio

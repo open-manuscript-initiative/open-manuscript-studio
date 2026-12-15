@@ -1,5 +1,7 @@
 import { issueHtmlResponse, issuePdfRequest, issuePdfResponse } from './ojsIssuePdfContract.js';
 import { z } from 'zod';
+import { publicationArtifactSchema, publicationArtifactResponse, publicationArtifactError } from './publicationArtifactContract.js';
+import imageCapability from './omi-jats-images-1.schema.json' with { type: 'json' };
 import { ompMetadataRequest, ompMetadataResponse } from './ompMetadataContract.js';
 import { ompWorkflowInspectionResponse } from './ompWorkflowContract.js';
 import { ompChapterPagesRequest, ompChapterPagesResponse } from './ompChapterPagesContract.js';
@@ -36,7 +38,7 @@ export function editorialOpenApi() {
     'Cache-Control': { schema: { const: 'no-store' } },
     'X-Request-Id': { schema: { type: 'string', format: 'uuid' } },
   };
-  const responses = (schema: string) => ({
+  const responses = (schema: string, error = 'EditorialError') => ({
     '200': {
       description:
         'Current authorized projection. A workflow version is a CAS precondition, not a publication approval.',
@@ -51,7 +53,7 @@ export function editorialOpenApi() {
             status === 409
               ? 'Stale version/token or unsupported connector capability; inspect current state, never blind retry.'
               : 'Request denied or unavailable; no side effects on validation/authorization failure.',
-          ...json(ref('EditorialError')),
+          ...json(ref(error)),
         },
       ]),
     ),
@@ -161,6 +163,17 @@ export function editorialOpenApi() {
           description: 'OMP profile only. Inspect exact chapter identity before confirmed printed page-range writeback with expectedWorkflowToken. Native production permission and unpublished state remain required. No physical-screen page indices or publication approval.',
         },
       },
+      [`${connector}/publication-artifact`]: {
+        parameters: [parameter('connectionId')],
+        post: {
+          ...operation('exchangePublicationArtifact', 'PublicationArtifactResponse', 'PublicationArtifactRequest'),
+          description: 'Inspect the target first. Validate is OMP-only. Validate and transfer require publicationId, locale, genreId, format, mediaType, fileName, artifactBase64 and build. Transfer requires confirmed=true. Bind issue or press writes to the inspected installation and workflow token. OJS nativeJats requires a planned issue; OMP illustrated proofs require a matching jatsImageSet. Native SVG requires image/svg+xml and omi-svg-static/1 within both limits. Verify ordered SHA-256 receipts; never auto-retry a POST or publish.',
+          responses: {
+            ...responses('PublicationArtifactResponse', 'PublicationArtifactError'),
+            '413': { description: 'Authenticated JSON body exceeds 48 MiB.' },
+          },
+        },
+      },
       [`${connector}/issue-pdf`]: {
         parameters: [parameter('connectionId')],
         post: operation('transferIssuePdf', 'OjsIssuePdfResponse', 'OjsIssuePdfRequest'),
@@ -182,29 +195,35 @@ export function editorialOpenApi() {
         session: { type: 'apiKey', in: 'cookie', name: 'omi_session' },
         bearer: { type: 'http', scheme: 'bearer' },
       },
-      schemas: Object.fromEntries(
-        Object.entries({
-          OjsIssuePdfRequest: issuePdfRequest,
-          OjsIssuePdfResponse: issuePdfResponse,
-          OjsIssueHtmlResponse: issueHtmlResponse,
-          ProductionCommand: productionCommandSchema,
-          ProductionResponse: productionResponseSchema,
-          ProductionTasks: productionTasksSchema,
-          MetadataRequest: ojsMetadataRequest,
-          MetadataResponse: ojsMetadataResponse,
-          OmpMetadataRequest: ompMetadataRequest,
-          OmpMetadataResponse: ompMetadataResponse,
-          OmpWorkflowResponse: ompWorkflowInspectionResponse,
-          OmpChapterPagesRequest: ompChapterPagesRequest,
-          OmpChapterPagesResponse: ompChapterPagesResponse,
-          OjsIssuePagesRequest: ojsIssuePagesRequest,
-          OjsIssuePagesResponse: ojsIssuePagesResponse,
-          WorkflowRequest: workflowInspectionRequest,
-          WorkflowResponse: workflowInspectionResponse,
-          EditorialCapabilities: editorialCapabilitiesSchema,
-          EditorialError: editorialErrorSchema,
-        }).map(([name, schema]) => [name, z.toJSONSchema(schema)]),
-      ),
+      schemas: {
+        JatsImageTransferCapability: imageCapability,
+        ...Object.fromEntries(
+          Object.entries({
+            PublicationArtifactRequest: publicationArtifactSchema,
+            PublicationArtifactResponse: publicationArtifactResponse,
+            PublicationArtifactError: publicationArtifactError,
+            OjsIssuePdfRequest: issuePdfRequest,
+            OjsIssuePdfResponse: issuePdfResponse,
+            OjsIssueHtmlResponse: issueHtmlResponse,
+            ProductionCommand: productionCommandSchema,
+            ProductionResponse: productionResponseSchema,
+            ProductionTasks: productionTasksSchema,
+            MetadataRequest: ojsMetadataRequest,
+            MetadataResponse: ojsMetadataResponse,
+            OmpMetadataRequest: ompMetadataRequest,
+            OmpMetadataResponse: ompMetadataResponse,
+            OmpWorkflowResponse: ompWorkflowInspectionResponse,
+            OmpChapterPagesRequest: ompChapterPagesRequest,
+            OmpChapterPagesResponse: ompChapterPagesResponse,
+            OjsIssuePagesRequest: ojsIssuePagesRequest,
+            OjsIssuePagesResponse: ojsIssuePagesResponse,
+            WorkflowRequest: workflowInspectionRequest,
+            WorkflowResponse: workflowInspectionResponse,
+            EditorialCapabilities: editorialCapabilitiesSchema,
+            EditorialError: editorialErrorSchema,
+          }).map(([name, schema]) => [name, z.toJSONSchema(schema)]),
+        ),
+      },
     },
   };
 }

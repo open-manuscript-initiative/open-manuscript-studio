@@ -8,6 +8,11 @@ ilyenkor szerkeszthető SVG-útvonalak készülnek. Az SVG alakzatai, szövegei 
 görbepontjai külön is szerkeszthetők, és betűkből is készíthető módosítható
 vektoros körvonal.
 
+A [szerkesztési profil](architecture/adr-040-image-authoring.md) az eredetit és a
+szerkesztési lépéseket a kéziratban tartja. Az átadott kép és a belőle készült
+PDF vektorhűsége külön ellenőrzést igényel. A [mérési eredmények](testing/pdf-vector-fidelity-results-2026-12-14.hu.md)
+a maszkok és színátmenetek korlátait is bemutatják.
+
 ## Megnyitás és használat
 
 A kéziratban az ábra mellett válaszd a **Kép szerkesztése** gombot. A DTP-nézetben

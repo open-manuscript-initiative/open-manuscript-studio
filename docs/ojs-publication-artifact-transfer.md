@@ -70,11 +70,12 @@ HTML is self-contained and uses the existing restricted OJS galley policy.
 
 ### JATS ancillary assets
 
-The current direct JATS protocol transfers one XML artifact. It does not yet
-package ancillary binary files. Studio therefore blocks direct JATS transfer
-when the XML refers to package-local binary media. Use HTML/PDF for a
-self-contained visual artifact, or wait for the later JATS package/downstream
-profile instead of creating a JATS galley with dangling local references.
+An ordinary XML-only galley cannot contain dangling package-local references.
+For native JATS in a planned issue, inspect the exact article first. The OJS
+1.16.0.0 plugin can also advertise native static SVG. A raster-only target
+with image support can receive a warned PNG projection before transfer.
+Use the [Studio v1 operation](api/editorial-v1.openapi.json) and follow
+[ADR-041](architecture/adr-041-jats-images.md) for limits and receipt checks.
 
 ## Provenance
 

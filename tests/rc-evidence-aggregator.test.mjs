@@ -63,6 +63,9 @@ test('complete same-SHA workflows yield only readiness for a later manual review
   assert.equal(report.status, 'ready-for-manual-review');
   assert.equal(report.counts.required, 7);
   assert.equal(report.counts.passed, 7);
+  assert.equal(report.supplemental.pdfVectorFidelity.required, false);
+  assert.equal(report.supplemental.pdfVectorFidelity.status, 'unverified');
+  assert.match(renderRcEvidence(report), /PDF vector fidelity: [*]{2}unverified[*]{2}.*PDF\/X/);
   assert.deepEqual(report.failures, []);
   assert.equal(report.ownerGoNoGoApproved, false);
   assert.equal(report.deviceAcceptanceVerified, false);

@@ -24,6 +24,7 @@ test('published editorial API snapshot is generated from current transport DTOs'
   );
   const connector = '/api/v1/integrations/connections/{connectionId}';
   for (const [path, operationId, request, response] of [
+    ['publication-artifact', 'exchangePublicationArtifact', 'PublicationArtifactRequest', 'PublicationArtifactResponse'],
     ['omp-metadata', 'reconcileOmpVolumeMetadata', 'OmpMetadataRequest', 'OmpMetadataResponse'],
     ['omp-workflow-status', 'inspectOmpEditorialWorkflow', 'WorkflowRequest', 'OmpWorkflowResponse'],
     ['chapter-page-range', 'reconcileOmpChapterPages', 'OmpChapterPagesRequest', 'OmpChapterPagesResponse'],

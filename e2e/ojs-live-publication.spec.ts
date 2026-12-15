@@ -52,7 +52,7 @@ for (const width of [1440, 393]) {
         body: Buffer.from('%PDF-1.7\nSynthetic fixture\n%%EOF'),
       });
     });
-    await page.route('**/publication-artifact', async (route) => {
+    await page.route(`**/api/v1/integrations/connections/${connectionId}/publication-artifact`, async (route) => {
       const body = route.request().postDataJSON();
       if (body.action === 'inspect')
         return route.fulfill({
