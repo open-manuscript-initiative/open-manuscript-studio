@@ -29,6 +29,8 @@ export interface VectorElementInfo {
   isLayer: boolean; ownLocked: boolean; locked: boolean; ownHidden: boolean; hidden: boolean;
   /** Element coordinates to the root viewBox. Text bounds are an estimate. */
   matrix: VectorMatrix; bounds: VectorBounds;
+  /** Untransformed geometric box, without stroke, for objectBoundingBox effects. */
+  geometryBox?: VectorBounds;
 }
 export interface VectorDocumentView {
   svg: string; width: number; height: number; viewBox: VectorBounds;
@@ -254,7 +256,7 @@ function presentation(element: XmlElement, name: string, fallback: string): stri
   }
   return fallback;
 }
-function ownTransform(element: XmlElement, resolved?: Record<string, string>): VectorMatrix {
+export function ownTransform(element: XmlElement, resolved?: Record<string, string>): VectorMatrix {
   const declarations = style(element), value = (resolved?.transform ?? declarations.transform ?? element.getAttribute('transform') ?? '').replace(/\s*!important\s*$/i, '').trim();
   if (value && value !== 'none') {
     const origin = (resolved?.['transform-origin'] ?? declarations['transform-origin'] ?? element.getAttribute('transform-origin') ?? '0 0').replace(/\s*!important\s*$/i, '').trim();
@@ -512,6 +514,8 @@ function inspect(source: string): Inspected {
     const children = skipChildren.has(tag) ? [] : elements(element).map(child => visit(child, matrix, nested?.viewBox ?? viewport, depth + 1, id,
       entry.locked, ancestorDisplayNone || displayNone)).filter((value): value is VectorBounds => !!value);
     const ownBounds = managedPathTextBounds(element, allNodes, presentations) ?? localBounds(element, nested?.viewBox ?? viewport, presentations[id]);
+    if (ownBounds && ['rect', 'circle', 'ellipse', 'line', 'polygon', 'polyline', 'path'].includes(tag))
+      entry.geometryBox = ownBounds;
     entry.bounds = nested ? transformedBounds(nested.bounds, ownMatrix) : ownBounds ? transformedBounds(ownBounds, matrix) : union(children);
     return entry.bounds;
   };

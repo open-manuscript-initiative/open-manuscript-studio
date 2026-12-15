@@ -11,6 +11,8 @@ import {
   type VectorGuide, type VectorPenAnchor, type VectorResizeCorner, type VectorSnapContext, type VectorSnapIndicator, type VectorSnapTargets,
 } from '../services/vectorDrawingTools';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
+import { checkEffectCanvas } from '../services/vectorEffectGeometry';
+import { VectorEffectCanvas, type VectorEffectSession } from './VectorEffectCanvas';
 import { VectorDefinitionControls } from './VectorDefinitionControls';
 import { VectorPathOperationControls } from './VectorPathOperationControls';
 import './vector-artwork-editor.css';
@@ -37,6 +39,7 @@ interface Props {
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
 export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
+  const [effectSession, setEffectSession] = useState<VectorEffectSession | null>(null);
   const [tool, setTool] = useState<Tool>('select');
   const [selected, setSelected] = useState<string[]>([]);
   const [nodeIndex, setNodeIndex] = useState(0);
@@ -92,12 +95,15 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const blocked = baseBlocked || pathOperationPending;
   const protectedSelection = hasProtectedSelection(view?.elements ?? [], picked);
   const contentBlocked = blocked || protectedSelection;
-  const pending = dragging || waiting || drawing || pathOperationPending;
+  const pending = !!effectSession || dragging || waiting || drawing || pathOperationPending;
   const layers = view?.elements.filter(element => element.isLayer) ?? [];
   const drawingLayer = activeLayer ? layers.find(element => element.id === activeLayer) : undefined;
   const drawingLayerAvailable = !activeLayer || !!drawingLayer && !drawingLayer.hidden && !drawingLayer.locked;
   const defaultGuidePosition = view ? (guideAxis === 'x' ? view.viewBox.x + view.viewBox.width / 2 : view.viewBox.y + view.viewBox.height / 2) : undefined;
 
+  useEffect(() => {
+    if (effectSession && (disabled || effectSession.source !== value)) setEffectSession(null);
+  }, [value, disabled, effectSession]);
   useEffect(() => { onPendingChange(pending); return () => onPendingChange(false); }, [pending, onPendingChange]);
   useEffect(() => () => { pendingController.current?.abort(); fontReadGeneration.current++; }, []);
   useEffect(() => {
@@ -520,6 +526,15 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const unit = Math.max(view.viewBox.width, view.viewBox.height) / (180 * zoom);
   const box = view.viewBox;
   const grid = showGrid ? vectorGridLines(box, gridSpacing) : { x: [], y: [] };
+  if (effectSession && effectSession.source === value && !disabled) {
+    return <VectorEffectCanvas view={view} session={effectSession} locale={locale}
+      zoom={zoom} setZoom={setZoom} grid={grid} guides={showGuides ? guides : []}
+      snapping={snapContext()} snapObjects={snapObjects} snapNodes={snapNodes}
+      onExit={svg => {
+        if (svg && valueRef.current === effectSession.source && !disabledRef.current) externalChange(svg);
+        setEffectSession(null);
+      }} />;
+  }
   const closing = pen.length > 1 && penHover === pen[0];
   const penPath = pen.length ? serializeVectorPath(buildVectorPenPath(
     penHover && !closing && pen.length < 4000 ? [...pen, penHover] : pen, closing)) : '';
@@ -802,7 +817,14 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
             </details>
           </div> : null}
           </fieldset>
-          <VectorDefinitionControls value={view.svg} selected={selected} locale={locale} disabled={contentBlocked} onChange={externalChange} />
+          <VectorDefinitionControls value={view.svg} selected={selected} locale={locale} disabled={contentBlocked} onChange={externalChange}
+            onEditEffect={(id, effect, path) => {
+              if (contentBlocked || first?.id !== id) return;
+              try {
+                checkEffectCanvas(readVectorPath(path.d), path.matrix);
+                onEndGroup(); setError(''); setEffectSession({ source: value, id, effect, path });
+              } catch (failure) { report(failure); }
+            }} />
           <VectorPathOperationControls value={view.svg} selected={selected} nodeIndex={nodeIndex} locale={locale}
             disabled={baseBlocked || protectedSelection} onChange={externalChange} onPendingChange={setPathOperationPending} />
         </>}

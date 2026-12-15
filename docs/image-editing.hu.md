@@ -196,12 +196,38 @@ forrásalakzatot a panelen. A **vágógörbe** geometriai határt ad; az
 fedettségét használja. A maszk területe külön megadható. A vágás és a
 maszkolás feloldható, így az elem korábbi megjelenése visszahozható.
 
-Egyetlen célelem kijelölésekor a **Vágógörbe szerkesztése** vagy a
+### A kontúr szerkesztése a vásznon
+
+1. Jelöld ki a vágott vagy maszkolt objektumot. Nyisd meg a vágás és a
+   maszkolás beállításait. Válaszd a **Vágógörbe szerkesztése a vásznon**
+   vagy a **Maszk szerkesztése a vásznon** gombot. Több útvonal esetén
+   a sorszámok az SVG-ben elfoglalt sorrendet követik.
+2. A körvonalat húzva az egész útvonalat áthelyezheted. A csomópontokkal
+   az alakját, a fogantyúkkal az ívét változtathatod meg. Az előnézetben
+   rögtön látszik, melyik részt takarja el a maszk. A rács és a segédvonalak
+   korábbi beállításai érvényesek. Az **Alt** nyomva tartásával átmenetileg
+   kikapcsolhatod az illesztést.
+3. A listából is kiválaszthatsz egy csomópontot és annak fogantyúját.
+   Az X és Y mező a görbe saját koordinátáit mutatja. Az objektum
+   befoglaló téglalapjához viszonyított ábrán az 1 a teljes szélességnek
+   vagy magasságnak felel meg. A vásznon a nyílgombok egy rajzi egységgel,
+   a **Shift** billentyűvel együtt tízzel mozdítják el a kijelölt pontot.
+4. A szerkesztés lépéseit külön visszavonhatod és megismételheted.
+   A **Kontúr alkalmazása** a teljes módosítást egyetlen visszavonható
+   lépésként adja át a képszerkesztőnek. Az **Escape** húzás közben az
+   aktuális húzást szakítja meg, egyébként elveti a kontúr módosításait.
+
+A vásznon egy definíción belül legfeljebb 32 közvetlen `path` elem közül
+választhatsz. Egy szerkeszthető útvonal legfeljebb 2048 normalizált
+SVG-parancsból állhat. A csoportba ágyazott, zárolt, beágyazott stíluslaptól
+függő és biztonságosan vissza nem számítható alakzatokat a szerkesztő megőrzi.
+A művelethez a definíciónak egy `defs` elemben kell lennie, és az SVG nem
+tartalmazhat beágyazott stíluslapot.
+
+Egyetlen útvonal esetén a **Vágógörbe szerkesztése** vagy a
 **Maszkgörbe szerkesztése** panelen a görbe SVG-adatait közvetlenül is
 átírhatod. A két eltolásmező a görbe saját koordinátáiban mozgatja a határt.
 A pozitív X jobbra, a pozitív Y lefelé mutat az elforgatás előtti rajztérben.
-Ez a szerkesztés a `defs` alatt tárolt, egyetlen `path` elemből álló
-definícióknál érhető el, ha az SVG nem tartalmaz beágyazott stíluslapot.
 
 A kijelölt cél saját definíciót kap, ezért egy közös SVG-színátmenet vagy
 maszk módosítása nem színezi át a rajz többi elemét. A forrásalakzat
@@ -270,6 +296,13 @@ görbemáson alapul. A görbe későbbi alakváltozását új alkalmazással leh
 görbéjét fordítja meg. Ilyenkor a kezdőpont távolságát az új irány szerint
 kell megadni. Középre helyezett felirathoz válassz 50%-os eltolást és
 középre igazítást.
+
+A **Szöveg alapvonalának szerkesztése a vásznon** gombbal közvetlenül
+igazíthatod a felirat ívét. A módosítás a kijelölt szöveg saját másolatán
+történik. A forrásgörbe és az azonos görbéhez kapcsolt többi felirat
+változatlan marad. A görbe irányát is megfordíthatod. A szöveg, az igazítás
+és a kezdőpont eltolása megmarad. Leválasztáskor a Stúdióban csatolt felirat
+visszakerül az eredeti helyére.
 
 Az összetett, külön pozicionált szövegrészleteket és nem támogatott
 szövegeffektusokat az új művelet nem egyszerűsíti le automatikusan.
