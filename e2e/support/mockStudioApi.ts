@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import { expect, type Page, type Route } from '@playwright/test';
 import type { WorkflowRole } from '../../src/model/workflowRole';
 
 const TEST_USER = {
@@ -322,8 +322,13 @@ export async function installMockStudioApi(
 
 export async function signInToStudio(page: Page): Promise<void> {
   await page.goto('/');
-  await page.getByLabel('Email address').fill('editor@example.test');
-  await page.getByLabel('Password').fill('correct-horse-battery-staple');
+  const email = page.getByLabel('Email address', { exact: true });
+  const password = page.getByLabel('Password', { exact: true });
+  await expect(email).toBeEditable();
+  await email.fill(TEST_USER.email);
+  await password.fill('correct-horse-battery-staple');
+  await expect(email).toHaveValue(TEST_USER.email);
+  await expect(password).toHaveValue('correct-horse-battery-staple');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('heading', { name: 'No document is open' }).waitFor();
 }

@@ -85,7 +85,20 @@ export async function observeRenderResponse(mode, response, seenJobs) {
 const RENDER_OBSERVATION_FAILURES = new Set([
   'LCC_BROWSER_RENDER_STATUS', 'LCC_BROWSER_RENDER_HEADERS', 'LCC_BROWSER_RENDER_BODY_UNAVAILABLE',
   'LCC_BROWSER_RENDER_BODY_SIZE', 'LCC_BROWSER_RENDER_BINDING', 'LCC_BROWSER_RENDER_REQUEST_FAILED',
+  'LCC_BROWSER_RENDER_ABORTED', 'LCC_BROWSER_RENDER_DISCONNECTED', 'LCC_BROWSER_RENDER_TIMEOUT',
 ]);
+
+export function renderRequestFailure(request) {
+  // Only release fixed categories. Never log the browser's raw error text.
+  switch (request.failure()?.errorText) {
+    case 'net::ERR_ABORTED': return new Error('LCC_BROWSER_RENDER_ABORTED');
+    case 'net::ERR_CONNECTION_RESET':
+    case 'net::ERR_CONNECTION_CLOSED':
+    case 'net::ERR_EMPTY_RESPONSE': return new Error('LCC_BROWSER_RENDER_DISCONNECTED');
+    case 'net::ERR_TIMED_OUT': return new Error('LCC_BROWSER_RENDER_TIMEOUT');
+    default: return new Error('LCC_BROWSER_RENDER_REQUEST_FAILED');
+  }
+}
 
 /** The receipt has a bounded code field, so retain the scenario phase in that
  * code without copying any observed URL, headers or underlying error text. */
@@ -274,16 +287,21 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
         records.push(record); byRequest.set(request, record);
       } catch { observerFailure ??= new Error('LCC_BROWSER_RENDER_REQUEST'); }
     });
-    owner.on('response', response => {
-      const record = byRequest.get(response.request());
+    // Observe the completed transfer once. The response event only means
+    // headers arrived. A terminal failure must never compete with a body read.
+    owner.on('requestfinished', request => {
+      const record = byRequest.get(request);
       if (!record) return;
-      const observed = observeRenderResponse(mode, response, seenJobs).then(bytes => {
+      const observed = request.response().then(response => {
+        requireValue(response, 'LCC_BROWSER_RENDER_BODY_UNAVAILABLE');
+        return observeRenderResponse(mode, response, seenJobs);
+      }, () => { throw new Error('LCC_BROWSER_RENDER_BODY_UNAVAILABLE'); }).then(bytes => {
         record.responseSha256 = hash(bytes); record.successful = true;
       }).catch(error => { observerFailure ??= error; });
       observations.push(observed);
     });
     owner.on('requestfailed', request => {
-      if (byRequest.has(request)) observerFailure ??= new Error('LCC_BROWSER_RENDER_REQUEST_FAILED');
+      if (byRequest.has(request)) observerFailure ??= renderRequestFailure(request);
     });
 
     phase = 'CREATE_DOCUMENT';
@@ -351,7 +369,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     await expect(save).toBeEnabled({ timeout: 30000 });
 
     const verifyExport = async (index, recovered) => {
-      await expect(artifactButton).toBeVisible({ timeout: 180000 });
+      await expect.poll(() => { active(); return artifactButton.isVisible(); }, { timeout: 180000 }).toBe(true);
       await expect.poll(() => records.length, { timeout: 10000 }).toBe(index + 1);
       const record = records[index], source = await record.source;
       requireValue(source?.manuscriptId === documentId, 'LCC_BROWSER_SOURCE_CAPTURE');
@@ -379,7 +397,7 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     await installPdfReadGate(owner);
     try {
       await save.click();
-      await expect.poll(() => owner.evaluate(() => globalThis.__lccCollaborativePdfRead?.reached),
+      await expect.poll(() => { active(); return owner.evaluate(() => globalThis.__lccCollaborativePdfRead?.reached); },
         { timeout: 180000 }).toBe(true);
       await expect.poll(() => records.length, { timeout: 10000 }).toBe(2);
       // The race deliberately holds provenance after actual rendering and

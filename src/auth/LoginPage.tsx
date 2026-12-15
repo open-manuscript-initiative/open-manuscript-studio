@@ -47,7 +47,9 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
   const { t, locale } = useTranslation();
   const login = useAuthStore((state) => state.login);
   const loginWithPasskey = useAuthStore((state) => state.loginWithPasskey);
-  const isLoading = useAuthStore((state) => state.isLoading);
+  // The hosted gate paints the form before its session effect starts.
+  // Keep the first render disabled too, so it cannot take and then lose focus.
+  const isLoading = useAuthStore((state) => !state.isInitialized || state.isLoading);
   const error = useAuthStore((state) => state.error);
   const clearError = useAuthStore((state) => state.clearError);
 

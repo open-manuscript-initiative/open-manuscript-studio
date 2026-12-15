@@ -79,7 +79,9 @@ async function main() {
     process.env.VITE_BUILD_NUMBER = '0';
     frontend = await createServer({ root: repository, logLevel: 'silent',
       cacheDir: join(instruction.verificationDirectory, 'vite-cache'),
-      server: { host: '127.0.0.1', port: 5317, strictPort: true,
+      // The evidence run is pinned to one commit. A dev-server refresh while
+      // lazy modules load would tear down both live editors and pending POSTs.
+      server: { host: '127.0.0.1', port: 5317, strictPort: true, hmr: false, watch: null,
         proxy: { '/api': { target: instruction.apiOrigin, changeOrigin: false },
           '/collaboration/ws': { target: new URL(instruction.wsUrl).origin, ws: true } } } });
     cleanup.frontendStopped = false;

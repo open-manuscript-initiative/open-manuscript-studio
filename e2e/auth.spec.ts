@@ -2,6 +2,40 @@ import { expect, test } from '@playwright/test';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
+test('hosted sign-in is visible but cannot take input before session initialization', async ({ page }) => {
+  const api = await installMockStudioApi(page);
+  const session = Promise.withResolvers<void>();
+  await page.route('**/api/auth/me', async route => {
+    await session.promise;
+    await route.fallback();
+  });
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const email = document.querySelector<HTMLInputElement>('#login-email');
+      if (!email) return;
+      observer.disconnect();
+      email.dataset.initiallyDisabled = String(email.disabled);
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  const email = page.getByLabel('Email address', { exact: true });
+  const password = page.getByLabel('Password', { exact: true });
+  try {
+    await page.goto('/');
+    await expect(email).toBeVisible();
+    await expect(email).toHaveAttribute('data-initially-disabled', 'true');
+    await expect(email).toBeDisabled();
+    await expect(password).toBeDisabled();
+    await expect(page.locator('.auth-login-email-form button[type=submit]')).toBeDisabled();
+  } finally { session.resolve(); }
+  await email.fill('editor@example.test');
+  await password.fill('correct-horse-battery-staple');
+  await expect(email).toHaveValue('editor@example.test');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
+  expect(api.loginRequests).toHaveLength(1);
+});
+
 test('a user can sign in to and sign out of Studio', async ({ page }) => {
   const api = await installMockStudioApi(page);
 
