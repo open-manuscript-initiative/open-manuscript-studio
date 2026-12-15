@@ -5,7 +5,7 @@ import { installMockStudioApi, signInToStudio } from './mockStudioApi';
 export const advancedVectorBlock = 'advanced-vector-fixture';
 export const advancedVectorSource = readFileSync(new URL('../../tests/fixtures/vector-editing/advanced-tools.svg', import.meta.url), 'utf8');
 
-export async function openAdvancedVectorEditor(page: Page) {
+export async function openAdvancedVectorEditor(page: Page, svgSource = advancedVectorSource) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
@@ -29,7 +29,7 @@ export async function openAdvancedVectorEditor(page: Page) {
     useStudioStore.getState().loadManuscript({ ...state, ...createInitialVersioningEnvelope(state, {
       summary: 'Synthetic advanced vector fixture', timestamp: state.updatedAt, completeness: 'complete',
     }) });
-  }, { source: advancedVectorSource, blockId: advancedVectorBlock });
+  }, { source: svgSource, blockId: advancedVectorBlock });
   await page.locator(`.omi-visual-block--image[data-block-id="${advancedVectorBlock}"]`).getByRole('button', { name: 'Edit image', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit image', exact: true });
   await expect(dialog.getByText('Preview ready', { exact: true })).toBeVisible();

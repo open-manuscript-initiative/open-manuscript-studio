@@ -73,3 +73,10 @@
   .vector-editor-toolbar button { min-height: 36px; }
   .vector-settings-grid, .vector-guide-create { grid-template-columns: minmax(0, 1fr); }
 }
+
+.vector-effect-editor .vector-editor-workspace { grid-template-columns: minmax(0, 1fr) minmax(210px, 265px); }
+.vector-effect-editor .vector-editor-properties { font-size: .82rem; }
+.vector-effect-editor .vector-editor-properties .vector-editor-toolbar button { flex: 1 1 90px; }
+@media (max-width: 950px) {
+  .vector-effect-editor .vector-editor-workspace { grid-template-columns: minmax(0, 1fr); }
+}

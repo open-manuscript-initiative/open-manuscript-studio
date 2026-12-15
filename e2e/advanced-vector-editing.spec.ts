@@ -332,3 +332,124 @@ test('pen uses the release position when the final pointer move is coalesced', a
   expect(Math.abs(Number(await handle.getAttribute('cx')) - 200)).toBeLessThan(1.5);
   expect(Math.abs(Number(await handle.getAttribute('cy')) - 125)).toBeLessThan(1.5);
 });
+
+for (const effect of ['clip', 'mask'] as const) {
+  test('canvas edits a shared two-part ' + effect + ' in object coordinates and commits only one undo step', async ({ page }) => {
+    const clip = effect === 'clip', tag = clip ? 'clipPath' : 'mask';
+    const name = clip ? 'clip-path' : 'mask', units = clip ? 'clipPathUnits' : 'maskContentUnits';
+    const source = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240">' +
+      '<defs><' + tag + ' id="shared" ' + units + '="objectBoundingBox">' +
+      '<path d="M0 0 H.15 V1 H0 Z" fill="white"/>' +
+      '<path d="M.35 .1 C.45 .1 .6 .1 .7 .1 L.7 .9 L.35 .9 Z" fill="white"/></' + tag + '></defs>' +
+      '<rect id="target" x="20" y="20" width="100" height="80" fill="red" ' + name + '="url(#shared)"/>' +
+      '<rect id="peer" x="220" y="20" width="100" height="80" fill="blue" ' + name + '="url(#shared)"/></svg>';
+    const dialog = await openAdvancedVectorEditor(page, source);
+    await dialog.locator('[data-element-id="target"]').click();
+    const original = await vectorDraft(page);
+    const open = async () => {
+      await dialog.getByText('Clipping and masks', { exact: true }).click();
+      await dialog.getByRole('button', { name: clip ? 'Edit clipping path on canvas 2' : 'Edit mask on canvas 2' }).click();
+      await dialog.locator('[data-effect-outline]').waitFor();
+      await dialog.locator('.vector-effect-editor img').waitFor();
+      await dialog.getByRole('application', { name: 'Vector canvas' }).scrollIntoViewIfNeeded();
+    };
+    await open();
+    await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeDisabled();
+    const anchor = dialog.locator('[data-effect-node="0"][data-effect-point="end"]');
+    await expect(anchor).toHaveAttribute('cx', '55');
+    await expect(anchor).toHaveAttribute('cy', '28');
+    const alpha = async (x: number) => (await vectorDraftPixel(page, x, 60))[3];
+    expect(await alpha(98)).toBe(0);
+    const start = await vectorCanvasPoint(page, 70, 60), end = await vectorCanvasPoint(page, 90, 60);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 4 }); await page.mouse.up();
+    await expect.poll(() => alpha(98)).toBe(255);
+    expect(await alpha(25)).toBe(255);
+    expect(await alpha(298)).toBe(0);
+    await dialog.getByRole('button', { name: 'Undo contour edit' }).click();
+    await expect.poll(() => alpha(98)).toBe(0);
+    await dialog.getByRole('button', { name: 'Redo contour edit' }).click();
+    await expect.poll(() => alpha(98)).toBe(255);
+    await dialog.getByRole('button', { name: 'Apply contour' }).click();
+    await expect(dialog.locator('.vector-effect-editor')).toHaveCount(0);
+    await expect.poll(() => vectorDraftAttribute(page, 'target', name)).not.toBe('url(#shared)');
+    expect(await vectorDraftAttribute(page, 'peer', name)).toBe('url(#shared)');
+    expect(await alpha(98)).toBe(255);
+    await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => vectorDraft(page)).toBe(original);
+    await open();
+    await dialog.locator('[data-effect-point="control1"]').click();
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect(dialog.locator('[data-effect-point="control1"]')).toHaveAttribute('cy', '38');
+    await page.keyboard.press('Escape');
+    await expect(dialog.locator('.vector-effect-editor')).toHaveCount(0);
+    expect(await vectorDraft(page)).toBe(original);
+  });
+}
+
+test('canvas handles edit the private path with snapping and exact node subdivision', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Enable snapping' }).check();
+  await dialog.getByRole('checkbox', { name: 'Snap to grid' }).check();
+  await dialog.getByRole('checkbox', { name: 'Snap to object edges and centres' }).uncheck();
+  await dialog.getByRole('checkbox', { name: 'Snap to path nodes' }).uncheck();
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await dialog.locator('[data-element-id="rectangle"]').click();
+  const original = await vectorDraftAttribute(page, 'curve', 'd');
+  await dialog.getByText('Clipping and masks', { exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Source shape' }).selectOption('curve');
+  await dialog.getByRole('button', { name: 'Apply clipping path' }).click();
+  await dialog.getByRole('button', { name: 'Edit clipping path on canvas' }).click();
+  const control = dialog.locator('[data-effect-point="control1"]').first();
+  await control.hover();
+  const end = await vectorCanvasPoint(page, 101, 51);
+  await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 5 }); await page.mouse.up();
+  await expect(control).toHaveAttribute('cx', '100');
+  await expect(control).toHaveAttribute('cy', '50');
+  await dialog.getByRole('button', { name: 'Insert node', exact: true }).click();
+  await expect(dialog.locator('[data-effect-point="end"]')).toHaveCount(3);
+  await dialog.getByRole('button', { name: 'Apply contour' }).click();
+  expect(await vectorDraftAttribute(page, 'curve', 'd')).toEqual(original);
+  await dialog.getByText('Clipping and masks', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Edit clipping path on canvas' }).click();
+  await expect(dialog.locator('[data-effect-point="end"]')).toHaveCount(3);
+  await dialog.getByRole('button', { name: 'Discard contour edits' }).click();
+  await expect(dialog.locator('.vector-effect-editor')).toHaveCount(0);
+});
+
+test('editing a text baseline redraws live glyphs while preserving the original curve and flat text position', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  const original = await vectorDraftAttribute(page, 'curve', 'd');
+  await dialog.locator('[data-element-id="label"]').click();
+  await dialog.getByText('Text on path', { exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Text path source', exact: true }).selectOption('curve');
+  await dialog.getByRole('button', { name: 'Attach text to path', exact: true }).click();
+  const rendered = () => dialog.locator('.vector-editor-canvas img').evaluate(async image => {
+    const snapshot = new Image();
+    snapshot.src = (image as HTMLImageElement).src;
+    await snapshot.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 400; canvas.height = 240;
+    canvas.getContext('2d')!.drawImage(snapshot, 0, 0);
+    return canvas.toDataURL();
+  });
+  await expect.poll(() => vectorDraft(page)).toContain('<textPath');
+  const before = await rendered();
+  await dialog.getByRole('button', { name: 'Edit text baseline on canvas' }).click();
+  const control = dialog.locator('[data-effect-point="control1"]');
+  await control.click();
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(control).toHaveAttribute('cy', '65');
+  await dialog.getByRole('button', { name: 'Reverse path direction' }).click();
+  await expect.poll(() => vectorDraft(page)).toContain('M350 140 C220 220 90 65 20 155');
+  await dialog.getByRole('button', { name: 'Apply contour' }).click();
+  await expect(dialog.locator('.vector-effect-editor')).toHaveCount(0);
+  expect(await vectorDraftAttribute(page, 'curve', 'd')).toEqual(original);
+  await expect.poll(async () => (await rendered()) !== before).toBe(true);
+  await dialog.getByText('Text on path', { exact: true }).click();
+  await expect(dialog.getByRole('textbox', { name: 'Path text content' })).toHaveValue('Árvíz — OMI');
+  await dialog.getByRole('button', { name: 'Release text from path' }).click();
+  await expect.poll(() => vectorDraftAttribute(page, 'label', 'x')).toBe('200');
+  expect(await vectorDraftAttribute(page, 'label', 'y')).toBe('55');
+});

@@ -1,8 +1,9 @@
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
+import { MAX_EFFECT_CANVAS_SEGMENTS, translatedEffectPath } from './vectorEffectGeometry';
 import { ImageEditingError } from '../model/imageEditing';
 import {
   applyVectorDocumentEdit, assertVectorElementsEditable, inspectVectorDocument, invertVectorMatrix,
-  multiplyVectorMatrices, parseVectorTransform, readVectorPath, reverseVectorPath, serializeVectorPath, type VectorElementInfo, type VectorMatrix,
+  multiplyVectorMatrices, ownTransform, parseVectorTransform, readVectorPath, reverseVectorPath, serializeVectorPath, type VectorElementInfo, type VectorMatrix,
 } from './vectorDocumentEditing';
 import { inspectSvgImage, resolveSvgPresentations, SVG_IMAGE_MAX_SOURCE_BYTES } from './svgImageEditing';
 
@@ -38,16 +39,20 @@ export interface VectorTextPathSettings { startOffset: number; offsetUnit: 'perc
 export type VectorDefinitionEdit =
   | { type: 'gradient'; ids: readonly string[]; paint: 'fill' | 'stroke'; gradient: VectorGradient }
   | { type: 'clip' | 'mask'; ids: readonly string[]; sourceId: string; settings?: VectorMaskSettings }
-  | { type: 'effect-path'; id: string; effect: 'clip' | 'mask'; d: string; dx: number; dy: number }
+  | { type: 'effect-path'; id: string; effect: 'clip' | 'mask'; pathIndex?: number; d: string; dx: number; dy: number }
   | { type: 'release-clip' | 'release-mask'; ids: readonly string[] }
   | ({ type: 'text-path'; id: string; pathId: string; text?: string; reverse?: boolean } & VectorTextPathSettings)
   | ({ type: 'update-text-path'; id: string; text: string } & VectorTextPathSettings)
+  | { type: 'text-baseline'; id: string; d: string }
   | { type: 'release-text-path'; id: string; position?: { x: number; y: number } };
 export interface VectorGradientDefinition { id: string; gradient: VectorGradient | null }
-export interface VectorClipDefinition { id: string; sourceId?: string; managed: boolean; pathData?: string }
+export interface VectorEffectPath { index: number; d: string; matrix: VectorMatrix }
+export interface VectorClipDefinition {
+  id: string; sourceId?: string; managed: boolean; pathData?: string; canvasPaths?: VectorEffectPath[];
+}
 export interface VectorMaskDefinition extends VectorClipDefinition { settings: VectorMaskSettings | null }
 export interface VectorTextPathDefinition extends VectorTextPathSettings {
-  pathId: string; sourceId?: string; text: string; supported: boolean; restorable: boolean;
+  pathId: string; sourceId?: string; canvasPath?: VectorEffectPath; text: string; supported: boolean; restorable: boolean;
 }
 export interface VectorObjectDefinitions {
   fillGradient?: string; strokeGradient?: string;
@@ -156,7 +161,8 @@ function pruneDefinitions(state: State) {
       }
     }
     let removed = false;
-    for (const element of nodes) if (element.hasAttribute('data-omi-definition') && !used.has(element.getAttribute('id') ?? '')) {
+    for (const element of nodes) if (element.hasAttribute('data-omi-definition') && !used.has(element.getAttribute('id') ?? '')
+        && !children(element).some(child => used.has(child.getAttribute('id') ?? ''))) {
       element.parentNode?.removeChild(element); removed = true;
     }
     if (!removed) break;
@@ -347,14 +353,52 @@ function applyClip(state: State, command: Extract<VectorDefinitionEdit, { type: 
   }
 }
 
-// Only fork a self-contained, single path. Changing IDs under a stylesheet
-// can alter the cascade, so more complex sources keep their original definitions.
-function effectPath(node: XmlElement): XmlElement | undefined {
-  if ((node.parentNode as XmlElement | null)?.localName !== 'defs' || node.getAttribute('data-omi-vector-locked') === 'true') return;
-  const parts = children(node), path = parts[0];
-  if (parts.length !== 1 || path?.localName !== 'path' || children(path).length ||
-      path.getAttribute('data-omi-vector-locked') === 'true' || !path.getAttribute('d')) return;
-  return path;
+// Fork all siblings together so the target retains paint order. Never guess a
+// path index for a compound definition or rewrite selectors under a stylesheet.
+function effectShapes(node: XmlElement): XmlElement[] | undefined {
+  const parent = node.parentNode as XmlElement | null;
+  if (parent?.localName !== 'defs' || parent.getAttribute('data-omi-vector-locked') === 'true'
+      || node.getAttribute('data-omi-vector-locked') === 'true') return;
+  const paths = children(node);
+  if (!paths.length || paths.length > 32 || paths.some(path => path.localName !== 'path' || children(path).length
+      || path.getAttribute('data-omi-vector-locked') === 'true' || path.hasAttribute('data-omi-definition')
+      || !path.getAttribute('d') || style(path).d)) return;
+  return paths;
+}
+
+function localEffectPaths(node: XmlElement, shapes: XmlElement[]): VectorEffectPath[] {
+  try {
+    const parent = ownTransform(node);
+    // mask transforms are not consistently rendered across SVG engines.
+    if (node.localName === 'mask' && parent.some((n, i) => n !== (i === 0 || i === 3 ? 1 : 0))) return [];
+    return shapes.flatMap((shape, index) => {
+      const d = shape.getAttribute('d')!;
+      const segments = readVectorPath(d);
+      if (segments.length > MAX_EFFECT_CANVAS_SEGMENTS || !segments.some(part => part.command !== 'M' && part.command !== 'Z')) return [];
+      const matrix = multiplyVectorMatrices(parent, ownTransform(shape));
+      invertVectorMatrix(matrix);
+      return [{ index, d, matrix }];
+    });
+  } catch { return []; }
+}
+
+function canvasEffectPaths(target: VectorElementInfo, node: XmlElement, paths: VectorEffectPath[]): VectorEffectPath[] {
+  const units = node.getAttribute(node.localName === 'clipPath' ? 'clipPathUnits' : 'maskContentUnits') ?? 'userSpaceOnUse';
+  if (!paths.length) return [];
+  try {
+    let space = target.matrix;
+    if (units === 'objectBoundingBox') {
+      // A rotated object's world-aligned selection box cannot be used here.
+      const box = target.geometryBox;
+      if (!box || !box.width || !box.height) return [];
+      space = multiplyVectorMatrices(space, [box.width, 0, 0, box.height, box.x, box.y]);
+    } else if (units !== 'userSpaceOnUse') return [];
+    return paths.map(path => {
+      const matrix = multiplyVectorMatrices(space, path.matrix);
+      invertVectorMatrix(matrix);
+      return { ...path, matrix };
+    });
+  } catch { return []; }
 }
 
 function editEffectPath(state: State, command: Extract<VectorDefinitionEdit, { type: 'effect-path' }>) {
@@ -363,23 +407,25 @@ function editEffectPath(state: State, command: Extract<VectorDefinitionEdit, { t
   const name = command.effect === 'clip' ? 'clip-path' : 'mask';
   const tag = command.effect === 'clip' ? 'clipPath' : 'mask';
   const id = referencedId(target.attributes[name]), original = id ? state.nodes.get(id) : undefined;
-  const source = original && effectPath(original);
-  if (!original || original.localName !== tag || !source || state.root.getElementsByTagNameNS(SVG, 'style').length)
-    unsupported('Use an unstyled definition containing one editable path.');
+  const shapes = original && effectShapes(original);
+  if (!original || original.localName !== tag || !shapes || state.root.getElementsByTagNameNS(SVG, 'style').length)
+    unsupported('Choose a definition with simple editable paths.');
+  const index = command.pathIndex === undefined && shapes.length === 1 ? 0 : command.pathIndex;
+  if (index === undefined || !Number.isSafeInteger(index) || !shapes[index]) invalid('Select an existing effect path.');
   const dx = finite(command.dx, 'Horizontal displacement'), dy = finite(command.dy, 'Vertical displacement');
   const segments = readVectorPath(command.d);
   if (!segments.some(segment => segment.command !== 'M' && segment.command !== 'Z')) invalid('Enter a nonempty path.');
-  for (const segment of segments) {
-    for (const key of ['x', 'x1', 'x2'] as const) if (segment[key] !== undefined) segment[key] += dx;
-    for (const key of ['y', 'y1', 'y2'] as const) if (segment[key] !== undefined) segment[key] += dy;
-  }
   // Keep the same defs parent for inherited paint and viewport units. The
   // original may still be shared, or needed by release after multiple edits.
   const copy = managedDefinition(state, tag, original);
-  const path = source.cloneNode(true) as XmlElement;
-  path.setAttribute('id', unique(state, 'definition-shape'));
-  path.setAttribute('d', serializeVectorPath(segments));
-  copy.appendChild(path);
+  shapes.forEach((shape, i) => {
+    const path = shape.cloneNode(true) as XmlElement;
+    const id = unique(state, 'definition-shape');
+    path.setAttribute('id', id);
+    state.nodes.set(id, path);
+    if (i === index) path.setAttribute('d', translatedEffectPath(segments, dx, dy));
+    copy.appendChild(path);
+  });
   const object = state.nodes.get(command.id)!;
   saveProperty(object, name);
   property(object, name, 'url(#' + copy.getAttribute('id') + ')');
@@ -411,6 +457,42 @@ function textNode(state: State, id: string): { element: XmlElement; path?: XmlEl
       (parts.length && (content(element).trim() || children(parts[0]!).some(child => !['title', 'desc'].includes(child.localName ?? '')))))
     unsupported('This text has separately formatted spans. Keep its rich layout or convert it explicitly in its source application.');
   return { element, path: parts[0], entry };
+}
+// A text path can be shared with another label. Copy the geometry only,
+// retaining the original text run, its spacing and its saved flat layout.
+function baselineSource(state: State, textPath: XmlElement): XmlElement | undefined {
+  const ref = href(textPath);
+  const source = ref?.startsWith('#') ? state.nodes.get(ref.slice(1)) : undefined;
+  const parent = source?.parentNode as XmlElement | undefined;
+  if (!source || source.localName !== 'path' || !source.getAttribute('d') || children(source).length ||
+      parent?.localName !== 'defs' || style(source).d || state.root.getElementsByTagNameNS(SVG, 'style').length ||
+      [textPath, source, parent].some(node => node.getAttribute('data-omi-vector-locked') === 'true')) return;
+  return source;
+}
+function baselineGeometry(state: State, target: VectorElementInfo, path: XmlElement): VectorEffectPath | undefined {
+  const source = baselineSource(state, path);
+  if (!source) return;
+  try {
+    const d = source.getAttribute('d')!, segments = readVectorPath(d);
+    if (segments.length > MAX_EFFECT_CANVAS_SEGMENTS || !segments.some(segment => !['M', 'Z'].includes(segment.command))) return;
+    const matrix = multiplyVectorMatrices(target.matrix, ownTransform(source));
+    invertVectorMatrix(matrix);
+    return { d, matrix, index: 0 };
+  } catch { return; }
+}
+function editTextBaseline(state: State, id: string, d: string) {
+  const target = textNode(state, id);
+  const original = target.path && baselineSource(state, target.path);
+  if (!target.path || !original || !baselineGeometry(state, target.entry, target.path))
+    unsupported('Select simple path text with a local baseline.');
+  const segments = readVectorPath(d);
+  if (segments.length > MAX_EFFECT_CANVAS_SEGMENTS || !segments.some(segment => !['M', 'Z'].includes(segment.command)))
+    invalid('Select a nonempty baseline within the canvas limit.');
+  const copy = managedDefinition(state, 'path', original);
+  copy.setAttribute('d', serializeVectorPath(segments));
+  const ref = '#' + copy.getAttribute('id');
+  if (target.path.hasAttribute('href')) target.path.setAttribute('href', ref);
+  if (target.path.hasAttributeNS(XLINK, 'href')) target.path.setAttributeNS(XLINK, 'xlink:href', ref);
 }
 function saveTextLayout(element: XmlElement) {
   if (element.hasAttribute('data-omi-text-layout')) return;
@@ -528,6 +610,7 @@ export function applyVectorDefinitionEdit(source: string, command: VectorDefinit
       if (!target.path) unsupported('The selected text is not attached to a path.');
       updateTextPath(state, target.path, command); break;
     }
+    case 'text-baseline': editTextBaseline(state, command.id, command.d); break;
     case 'release-text-path': detachTextPath(state, command); break;
     default: invalid('The definition operation is unsupported.');
   }
@@ -574,11 +657,12 @@ export function inspectVectorDefinitions(source: string): VectorDefinitionsView 
     return { id: node.getAttribute('id') ?? '', gradient };
   }).filter(node => node.id);
   const objects: Record<string, VectorObjectDefinitions> = Object.create(null);
-  const effectPaths = new Map<string, string>();
+  const effectPaths = new Map<string, { d?: string; local: VectorEffectPath[] }>();
   if (!state.root.getElementsByTagNameNS(SVG, 'style').length) {
     for (const [id, node] of state.nodes) if (node.localName === 'mask' || node.localName === 'clipPath') {
-      const d = effectPath(node)?.getAttribute('d');
-      if (d) effectPaths.set(id, d);
+      const shapes = effectShapes(node);
+      if (shapes) effectPaths.set(id, { d: shapes.length === 1 ? shapes[0]!.getAttribute('d')! : undefined,
+        local: localEffectPaths(node, shapes) });
     }
   }
   for (const entry of state.view.elements) {
@@ -590,7 +674,9 @@ export function inspectVectorDefinitions(source: string): VectorDefinitionsView 
     for (const name of ['clip-path', 'mask'] as const) {
       const id = referencedId(entry.attributes[name]), node = id ? state.nodes.get(id) : undefined;
       if (!id || !node || node.localName !== (name === 'clip-path' ? 'clipPath' : 'mask')) continue;
-      const base = { id, pathData: effectPaths.get(id), sourceId: node.getAttribute('data-omi-source-id') ?? undefined, managed: node.hasAttribute('data-omi-definition') };
+      const geometry = effectPaths.get(id);
+      const base = { id, pathData: geometry?.d, canvasPaths: geometry && canvasEffectPaths(entry, node, geometry.local),
+        sourceId: node.getAttribute('data-omi-source-id') ?? undefined, managed: node.hasAttribute('data-omi-definition') };
       if (name === 'clip-path') result.clip = base;
       else {
         let settings: VectorMaskSettings | null = null;
@@ -615,6 +701,7 @@ export function inspectVectorDefinitions(source: string): VectorDefinitionsView 
           !content(element).trim() && children(path).every(child => ['title', 'desc'].includes(child.localName ?? '')) &&
           /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?%?$/i.test(raw) && Number.isFinite(startOffset) && ['start', 'middle', 'end'].includes(anchor);
         result.textPath = { pathId, sourceId: state.nodes.get(pathId)?.getAttribute('data-omi-source-id') ?? undefined,
+          canvasPath: supported ? baselineGeometry(state, entry, path) : undefined,
           text: content(path), startOffset, offsetUnit, anchor, supported, restorable: element.hasAttribute('data-omi-text-layout') };
       }
     }
