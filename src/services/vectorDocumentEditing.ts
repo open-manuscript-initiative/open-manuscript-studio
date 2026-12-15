@@ -2,6 +2,8 @@ import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as
 import { ImageEditingError, normalizeVectorArtboard, type VectorArtboard } from '../model/imageEditing';
 import { arrowColor, arrowInfo, createArrow, markerId, pruneArrowheads, type ArrowEnd, type ArrowInfo, type ArrowSettings } from './vectorArrowheads';
 import { readShape, shapeBox, shapeMetadata, shapePathData, SHAPE_KEY, type ShapeSettings } from './vectorShapes';
+import { editableLetters, letterBounds, restoreOutlinedText, setLetterPosition, type LetterLayout } from './vectorTypography';
+import type { LetterPosition } from './vectorFontOutlineProtocol';
 import { paperMapping } from './vectorMeasurements';
 import { bezierJunction, canCreateHandles, createBezierHandles } from './vectorBezierHandles';
 import { inspectSvgImage, resolveSvgPresentations } from './svgImageEditing';
@@ -29,6 +31,7 @@ export interface VectorPathSegment {
 export interface VectorElementInfo {
   id: string; tag: string; label: string; parentId?: string; depth: number;
   arrows?: Partial<Record<ArrowEnd, ArrowInfo>>;
+  letters?: LetterLayout;
   attributes: Record<string, string>; text?: string; path?: VectorPathSegment[];
   /** Editor metadata is stored in the SVG; effective flags include ancestors. */
   isLayer: boolean; ownLocked: boolean; locked: boolean; ownHidden: boolean; hidden: boolean;
@@ -55,6 +58,8 @@ export type VectorDocumentEdit =
   | { type: 'move-to-layer'; ids: string[]; layerId: string | null }
   | { type: 'add'; kind: 'rect' | 'ellipse' | 'line' | 'path' | 'text'; parentId?: string; attributes?: Record<string, string | number | null>; text?: string }
   | { type: 'add'; kind: 'shape'; parentId?: string; settings: ShapeSettings }
+  | { type: 'letter'; id: string; index: number; position: LetterPosition | null }
+  | { type: 'restore-text'; id: string }
   | { type: 'reshape'; id: string; settings: ShapeSettings }
   | { type: 'arrows'; id: string; settings: ArrowSettings }
   | { type: 'paint'; ids: string[]; channel: 'fill' | 'stroke'; rgb: string }
@@ -432,7 +437,7 @@ function pathBounds(segments: VectorPathSegment[]): VectorBounds {
   return fromPoints(points);
 }
 
-function localBounds(element: XmlElement, viewport: VectorBounds, resolved?: Record<string, string>): VectorBounds | undefined {
+function localBounds(element: XmlElement, viewport: VectorBounds, resolved?: Record<string, string>, letters?: LetterLayout): VectorBounds | undefined {
   const n = (name: string, fallback = 0) => length(element.getAttribute(name), fallback,
     /^(?:y|y1|y2|cy|height|ry)$/.test(name) ? viewport.height : name === 'r' ? Math.hypot(viewport.width, viewport.height) / Math.SQRT2 : viewport.width);
   switch (element.localName) {
@@ -452,6 +457,7 @@ function localBounds(element: XmlElement, viewport: VectorBounds, resolved?: Rec
       // Exact font metrics are unavailable until a font is explicitly selected.
       const x = length((element.getAttribute('x') ?? '').split(/[\s,]+/)[0] ?? null, 0, viewport.width);
       const y = length((element.getAttribute('y') ?? '').split(/[\s,]+/)[0] ?? null, 0, viewport.height);
+      if (letters) return letterBounds(letters, x, y, size, anchor, resolved ?? {});
       return { x: x - (anchor === 'middle' ? width / 2 : anchor === 'end' ? width : 0), y: y - size, width, height: size * 1.2 };
     }
     default: return undefined;
@@ -540,12 +546,15 @@ function inspect(source: string, identifyStops = false): Inspected {
       const info = ref && arrowInfo(allNodes.get(ref), side);
       if (info) (entry.arrows ??= {})[side] = info;
     }
-    if (tag === 'text') entry.text = renderedText(element);
+    if (tag === 'text') {
+      entry.text = renderedText(element);
+      entry.letters = editableLetters(element, entry.text, resolved);
+    }
     if (tag === 'path') entry.path = readVectorPath(element.getAttribute('d') ?? '');
     if (element !== root) list.push(entry);
     const children = skipChildren.has(tag) ? [] : elements(element).map(child => visit(child, matrix, nested?.viewBox ?? viewport, depth + 1, id,
       entry.locked, ancestorDisplayNone || displayNone)).filter((value): value is VectorBounds => !!value);
-    const ownBounds = managedPathTextBounds(element, allNodes, presentations) ?? localBounds(element, nested?.viewBox ?? viewport, presentations[id]);
+    const ownBounds = managedPathTextBounds(element, allNodes, presentations) ?? localBounds(element, nested?.viewBox ?? viewport, presentations[id], entry.letters);
     if (ownBounds && ['rect', 'circle', 'ellipse', 'line', 'polygon', 'polyline', 'path'].includes(tag))
       entry.geometryBox = ownBounds;
     entry.bounds = nested ? transformedBounds(nested.bounds, ownMatrix) : ownBounds ? transformedBounds(ownBounds, matrix) : union(children);
@@ -1116,6 +1125,18 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       }
       if (command.kind === 'text') writeText(object, command.text ?? 'Text');
       parent.appendChild(object); break;
+    }
+    case 'letter': {
+      const layout = state.elements.find(item => item.id === command.id)?.letters;
+      if (!layout) unsupported('The selected text has complex positioning or formatting.');
+      setLetterPosition(one(command.id), layout, command.index, command.position);
+      break;
+    }
+    case 'restore-text': {
+      if (state.elements.some(el => (el.id === command.id && el.isLayer) || (el.parentId === command.id && el.hidden)))
+        unsupported('Restore a lettering group with visible glyphs.');
+      restoreOutlinedText(one(command.id));
+      break;
     }
     case 'reshape': {
       const element = one(command.id);

@@ -5,12 +5,14 @@ export const VECTOR_FONT_MAX_GLYPHS = 256;
 export const VECTOR_FONT_MAX_COMMANDS = 12_000;
 export const VECTOR_FONT_TIMEOUT_MS = 8_000;
 
+export interface LetterPosition { dx: number; rise: number; angle: number }
 export interface VectorFontOutlineRequest {
   kind: 'vector-font-outline/1';
   fontBytes: Uint8Array;
   text: string;
   x: number; y: number; fontSize: number;
   letterSpacing: number; wordSpacing: number;
+  positions?: LetterPosition[];
   anchor: 'start' | 'middle' | 'end';
 }
 export interface VectorOutlinedGlyph { d: string; glyphIndex: number }
@@ -72,6 +74,11 @@ export function validateVectorFontRequest(request: VectorFontOutlineRequest): vo
   // does not provide a complete browser shaping engine for all scripts.
   if (/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gujarati}\p{Script=Gurmukhi}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}\p{M}]/u.test(text.normalize('NFC')))
     throw new ImageEditingError('unsupported-source', 'This text needs a complex text shaping engine. Convert it to outlines in its source application to preserve the layout.');
+  if (request.positions !== undefined && (!Array.isArray(request.positions) ||
+      request.positions.length !== [...text.normalize('NFC')].length ||
+      Array.from(request.positions).some(p => !p || ![p.dx, p.rise, p.angle].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000)))) {
+    throw new ImageEditingError('invalid-source', 'The character placement list is invalid.');
+  }
   if (![request.x, request.y, request.fontSize, request.letterSpacing, request.wordSpacing].every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000) ||
       request.fontSize <= 0 || !['start', 'middle', 'end'].includes(request.anchor))
     throw new ImageEditingError('invalid-source', 'The text position, size, spacing, or anchor is invalid.');

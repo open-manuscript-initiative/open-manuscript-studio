@@ -118,3 +118,13 @@
 .vector-editor-properties :is(.vector-shape-controls,.vector-arrow-controls,.vector-simplify-controls) summary svg { color: var(--image-editor-accent); vertical-align: middle; }
 .vector-editor-properties :is(.vector-shape-controls,.vector-arrow-controls,.vector-simplify-controls) .vector-property-grid { align-items: end; }
 .vector-editor-properties :is(.vector-shape-controls,.vector-arrow-controls,.vector-simplify-controls) button { white-space: normal; overflow-wrap: anywhere; }
+
+.vector-editor-properties .vector-typography summary svg, .vector-glyph-controls strong svg { vertical-align: middle; color: var(--image-editor-accent); }
+.vector-editor-properties .vector-letter-controls { display: grid; min-width: 0; gap: .45rem; border-top: 1px solid var(--image-editor-border); padding-top: .55rem; }
+.vector-typography .vector-property-grid { align-items: end; }
+.vector-editor-properties .vector-letter-controls :is(button,small), .vector-font-selection { overflow-wrap: anywhere; white-space: normal; }
+.vector-character-picker { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: .35rem; }
+.vector-glyph-picker { display: flex; gap: .25rem; flex-wrap: wrap; max-height: 7rem; overflow: auto; }
+.vector-editor-properties .vector-glyph-picker button { min-width: 2rem; font-size: 1rem; line-height: 1.15; padding: .3rem; }
+.vector-editor-properties .vector-glyph-picker button[aria-pressed=true] { border-color: var(--image-editor-accent); color: var(--image-editor-accent); background: #6d213017; }
+.vector-editor-properties .vector-glyph-picker button:focus-visible { outline-offset: -2px; }

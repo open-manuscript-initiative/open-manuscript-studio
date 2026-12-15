@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
-  Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
+  CaseSensitive, Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
 } from 'lucide-react';
+import { textLengthInUnits } from '../services/vectorTypography';
+import { getVectorTypographyCopy } from '../i18n/vectorTypography';
+import { GlyphControls, LetterControls, outlinedGroup } from './VectorTypographyControls';
 import { getVectorShapeCopy } from '../i18n/vectorShapes';
 import { ArrowControls, ShapeControls, SimplifyControls, type SimplifyPreview } from './VectorShapeControls';
 import { getSwatchCopy } from '../i18n/publicationSwatches';
@@ -76,6 +79,9 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
   const [layersOpen, setLayersOpen] = useState(true);
   const [tool, setTool] = useState<Tool>('select');
+  const typography = getVectorTypographyCopy(locale);
+  const typePanel = useRef<HTMLDetailsElement>(null);
+  const glyphPanel = useRef<HTMLDivElement>(null);
   const shapePanel = useRef<HTMLDetailsElement>(null);
   const shapes = getVectorShapeCopy(locale);
   const [proposal, setProposal] = useState<SimplifyPreview>();
@@ -140,6 +146,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   }, [gradientPanel, view, selected]);
   const picked = selectionRoots(view?.elements ?? [], selected);
   const first = picked.length === 1 ? picked[0] : undefined;
+  const lettering = outlinedGroup(view?.elements ?? [], first);
   const bounds = combinedBounds(picked);
   const node = first?.path?.[nodeIndex];
   const pathLength = first?.path?.length;
@@ -695,6 +702,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
       const result = await outlineVectorText(svg, id, font.bytes, { fileName: font.name, signal: controller.signal });
       if (pendingController.current !== controller || controller.signal.aborted || disabledRef.current || valueRef.current !== source) return;
       onChange(result.svg); setSelected([id]); setTool('nodes'); onEndGroup();
+      requestAnimationFrame(() => glyphPanel.current?.scrollIntoView({ block: 'nearest' }));
     } catch (failure) {
       if (pendingController.current === controller && !controller.signal.aborted && !disabledRef.current && valueRef.current === source) { report(failure); setError(copy.outlineUnsupported); }
     } finally {
@@ -1021,6 +1029,17 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
           {protectedSelection ? <p className="image-editor-notice">{copy.selectionProtected}</p> : null}
           <fieldset disabled={contentBlocked}>
+          {lettering && first && <GlyphControls key={first.id} group={lettering} selected={first.id} elements={view.elements}
+            panel={glyphPanel} copy={typography} onSelect={id => {
+              choose(id); setTool(id === lettering.id ? 'select' : 'nodes');
+            }} onRestore={() => {
+              if (contentBlocked) return;
+              onEndGroup();
+              if (commit({ type: 'restore-text', id: lettering.id })) {
+                setSelected([lettering.id]); setTool('select'); setNodeIndex(0);
+                requestAnimationFrame(() => typePanel.current?.scrollIntoView({ block: 'nearest' }));
+              }
+            }} />}
           {first?.path && <ShapeControls copy={shapes} selected={first} disabled={contentBlocked}
             onCommit={settings => { onEndGroup(); commit({ type: 'reshape', id: first.id, settings }); }} />}
           {tool === 'nodes' && nodePanel}
@@ -1080,6 +1099,30 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
               <VectorText label={copy.fontWeight} value={styleValue(first, 'font-weight', 'normal')} onChange={value => attr('font-weight', value)} onEnd={onEndGroup} />
               <VectorNumber label={copy.letterSpacing} value={numericStyle(first, 'letter-spacing', 0)} onChange={value => attr('letter-spacing', value)} onEnd={onEndGroup} />
             </div>
+            <details className="vector-drawing-settings vector-typography" ref={typePanel} tabIndex={-1}>
+              <summary><CaseSensitive size={16} aria-hidden="true" /> {typography.title}</summary>
+              <fieldset>
+                <div className="vector-property-grid">
+                  <VectorNumber label={typography.sizePt} value={numericStyle(first, 'font-size', 16) / pixelsPerUnit.pt}
+                    min={.01} max={10000} onChange={size => attr('font-size', size * pixelsPerUnit.pt)} onEnd={onEndGroup} />
+                  <VectorNumber label={typography.words} value={numericStyle(first, 'word-spacing', 0)}
+                    onChange={distance => attr('word-spacing', distance)} onEnd={onEndGroup} />
+                  <label>{typography.fontStyle}<select value={styleValue(first, 'font-style', 'normal')}
+                    onChange={event => { onEndGroup(); attr('font-style', event.target.value); onEndGroup(); }}>
+                    {(['normal', 'italic', 'oblique'] as const).map(style => <option key={style} value={style}>{typography[style]}</option>)}
+                  </select></label>
+                  {first.letters && <label>{typography.anchor}<select value={styleValue(first, 'text-anchor', 'start')}
+                    onChange={event => { onEndGroup(); attr('text-anchor', event.target.value); onEndGroup(); }}>
+                    {(['start', 'middle', 'end'] as const).map(anchor => <option key={anchor} value={anchor}>{typography[anchor]}</option>)}
+                  </select></label>}
+                </div>
+                {first.letters ? <LetterControls key={first.id + '-' + first.text} layout={first.letters} copy={typography}
+                  onChange={(index, position) => {
+                    if (contentBlocked) return;
+                    onEndGroup(); commit({ type: 'letter', id: first.id, index, position });
+                  }} /> : <small className="image-editor-hint">{typography.unavailable}</small>}
+              </fieldset>
+            </details>
             <label>{copy.fontFile}<input type="file" aria-label={copy.fontFile} accept=".ttf,.otf" onChange={event => {
               const file = event.target.files?.[0], generation = ++fontReadGeneration.current; setFont(null); setError('');
               if (!file) return;
@@ -1088,6 +1131,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
                 if (!disabledRef.current && fontReadGeneration.current === generation) setFont({ bytes: new Uint8Array(buffer), name: file.name });
               }).catch(failure => { if (fontReadGeneration.current === generation) report(failure); });
             }} /></label>
+            {font && <small className="vector-font-selection">{typography.file} · {font.name}</small>}
             <p className="image-editor-hint">{copy.fontHint}</p>
             <button type="button" disabled={!font} onClick={() => void outline()}>{copy.outlineText}</button>
           </div> : null}
@@ -1135,6 +1179,11 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         {([['rect', Square, copy.addRect], ['ellipse', Circle, copy.addEllipse], ['line', Minus, copy.addLine], ['text', Type, copy.addText]] as const)
           .map(([kind, icon, label]) => <ArtworkTool key={kind} label={label} icon={icon} disabled={blocked || !drawingLayerAvailable} onClick={() => add(kind)} />)}
         <hr />
+        <ArtworkTool icon={CaseSensitive} label={typography.title}
+          disabled={contentBlocked || (first?.tag !== 'text' && !lettering)} onClick={() => {
+            if (typePanel.current) typePanel.current.open = true;
+            reveal(typePanel.current ?? glyphPanel.current);
+          }} />
         <ArtworkTool icon={Shapes} label={shapes.shapes} disabled={blocked || !drawingLayerAvailable} onClick={() => {
           if (shapePanel.current) { shapePanel.current.open = true; reveal(shapePanel.current); }
         }} />
@@ -1330,7 +1379,12 @@ function styleValue(element: VectorElementInfo, key: string, fallback: string): 
   return inline || fallback;
 }
 function numericStyle(element: VectorElementInfo, key: string, fallback: number): number {
-  const parsed = Number.parseFloat(styleValue(element, key, String(fallback)));
+  const value = styleValue(element, key, String(fallback));
+  if (['font-size', 'letter-spacing', 'word-spacing'].includes(key)) {
+    try { return textLengthInUnits(value, fallback); }
+    catch { return fallback; }
+  }
+  const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 function VectorNumber({ label, value, min = -1_000_000, max = 1_000_000, onChange, onEnd }: {

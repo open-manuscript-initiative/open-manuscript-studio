@@ -610,31 +610,57 @@ külön művelet; az utóbbihoz egyszerű, síkban elhelyezett szöveg szükség
 
 ## Betűformák vektoros átszerkesztése
 
-1. Adj hozzá szöveget, vagy jelölj ki egy meglévő SVG-szövegelemet.
-2. Írd be a szöveget; állítsd be a betűméretet, betűcsaládot, betűvastagságot
-   és betűközt. Ebben az állapotban a felirat szövegként módosítható.
-3. A **Betűtípusfájl** mezőben válaszd ki a használni kívánt statikus
-   `.ttf` vagy `.otf` fájlt. Az átalakítás ennek a fájlnak a valódi
-   betűkontúrjait használja. A fájl a felhasználó eszközén marad.
-4. Válaszd a **Szöveg körvonallá alakítása** gombot. A betűk külön útvonalak
-   lesznek egy csoportban; az elemlistában egyenként kijelölhetők. A betűk
-   belső nyílásai is megmaradnak.
-5. Jelölj ki egy betűútvonalat, majd a **Csomópontok** módban módosítsd a
-   pontjait és görbéit. A betű el is forgatható, tükrözhető, színezhető,
-   vagy más kitöltött alakzattal kombinálható.
+Jelölj ki egy SVG-feliratot, és kattints az **Aa** ikonra. A **Tipográfia**
+panelen a betűméretet pontban is megadhatod. Beállíthatod a betűstílust és a
+szóköz méretét. A **Szöveg rögzítése** mezőben kiválaszthatod, hogy a felirat
+eleje, közepe vagy vége maradjon a megadott helyen, ha változik a szélessége.
 
-A körvonalazás után az adott változat betűformái útvonalak, ezért közvetlen
-szövegbevitel helyett a pontjaikat szerkeszted. A párbeszédablak visszavonása
-visszahozza a korábbi szöveges állapotot. Az eredeti fájl a munkapéldányban
-mindvégig megmarad; a körvonalazott csoport a forrásszöveg megjelölését is
-őrzi. Ez grafikai betűszerkesztés, nem telepíthető betűtípusfájl készítése.
+### Betűnkénti elhelyezés
 
-A kiválasztott fájlnak tartalmaznia kell a szükséges karaktereket; nincs
-észrevétlen helyettesítő betűtípus. Egy művelet legfeljebb 256 karaktert
-alakít át, a betűtípusfájl legfeljebb 16 MiB lehet. A változó betűtípusok,
-az összetett írásrendszerek és az összetett SVG-szövegelrendezések külön
-előzetes körvonalazást igényelhetnek. Ilyenkor a szerkesztő megőrzi a
-szöveget, és jelzi, hogy az átalakítás nem alkalmazható.
+Egyszerű, vízszintes, legfeljebb 256 karakteres feliratnál a nyilakkal vagy
+a sorszámozott listából válassz karaktert. A szóközök is kapnak sorszámot.
+
+- A **Térköz előtte** módosítja a kijelölt betű előtti távolságot. Ez a
+  következő betűk helyére is hat.
+- Az **Alapvonal-eltolás** pozitív értéke megemeli, negatív értéke süllyeszti
+  a kiválasztott betűt. A következő betű megtartja a saját alapvonalát.
+- A **Karakter forgatása** fokban értendő. Pozitív értékkel az óramutató
+  járásával megegyező irányban fordíthatod el a betűt.
+
+A térközt és az eltolást a rajz helyi SVG-egységeiben add meg. Kattints a
+**Karakterbeállítások alkalmazása** gombra. A beállítások a karakterek
+sorszámához kötődnek, így szövegmódosítás után érdemes ellenőrizni őket.
+Az **Összes eltolás és forgatás törlése** az importált `dx`, `dy` és
+`rotate` értékeket is eltávolítja. A művelet visszavonható.
+
+### Egy betű átrajzolása és a szöveg visszaállítása
+
+1. A **Betűtípusfájl** mezőben válaszd ki a feliratnak megfelelő statikus
+   `.ttf` vagy `.otf` fájlt. Dőlt vagy félkövér felirathoz az adott változat
+   fájljára van szükség. A fájl a saját eszközödön marad.
+2. Válaszd a **Szöveg körvonallá alakítása** gombot. A betűk külön útvonalak
+   lesznek egy csoportban. Megmaradnak a belső nyílások, az egyéni eltolások
+   és a forgatások.
+3. A **Körvonalazott betűk** panelen kattints a kívánt betűre. A **Csomópontok**
+   módban módosíthatod a pontjait és görbéit. A betű el is forgatható,
+   tükrözhető vagy színezhető.
+4. Ha újra gépelni szeretnél, jelöld ki a betűcsoportot vagy egyik betűjét,
+   majd válaszd a **Szerkeszthető szöveg visszaállítása** lehetőséget.
+   A **Körvonalak cseréje szövegre** az eredeti feliratot és a körvonalazás
+   előtti betűbeállításokat hozza vissza. Az egyedileg átrajzolt kontúrok
+   ezzel elvesznek. A művelet visszavonásával visszakapod őket.
+
+A visszaállításhoz a Studio által mentett elhelyezési adatokat tartalmazó,
+ép, látható és feloldott betűcsoport szükséges. A szerkesztett rajzot
+`.omi` vagy JSON formátumban elmentve később is folytathatod a munkát.
+
+A betűtípusfájl legfeljebb 16 MiB lehet, és minden felhasznált karaktert
+tartalmaznia kell. Egyszerre legfeljebb 256 karakter alakítható át.
+A változó betűtípusok, az összetett írásrendszerek és az összetett
+SVG-szövegelrendezések külön előzetes körvonalazást igényelhetnek.
+A görbére írt vagy többféleképpen formázott feliratokhoz a betűnkénti
+elhelyezés nem érhető el. A betűformák átrajzolása a grafikát módosítja,
+a telepített betűtípus változatlan marad.
 
 ## Mentés és közzététel
 
