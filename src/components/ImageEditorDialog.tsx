@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArtworkTool, ArtworkWorkspace } from './ArtworkWorkspace';
 import { ArtworkExportDialog } from './ArtworkExportDialog';
 import { artworkExportCopy } from '../i18n/artworkExport';
-import { Check, Download, Crop as CropIcon, FlipHorizontal, FlipVertical, Image as ImageIcon, Maximize, PenTool, Scaling,
+import { Check, Download, Feather, Crop as CropIcon, FlipHorizontal, FlipVertical, Image as ImageIcon, Maximize, PenTool, Scaling,
   ScanLine, SlidersHorizontal, ZoomIn, RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
 import {
   applyImageEditingSession, loadImageEditingSession, restoreImageEditingSession,
@@ -22,8 +22,10 @@ import { sameSwatches, type Swatches } from '../model/publicationSwatches';
 import type { PrintProductionSettings } from '../model/printProduction';
 import { findManuscriptBlock } from '../model/manuscriptTreeTraversal';
 import { renderEditedImage } from '../services/imageEditing';
-import { vectorizeRasterImage } from '../services/rasterVectorization';
-import { DEFAULT_RASTER_VECTORIZATION_OPTIONS, type RasterVectorizationOptions } from '../services/rasterVectorizationProtocol';
+import { ManuscriptInkDialog } from './ManuscriptInkDialog';
+import { inkCopy } from '../i18n/manuscriptInk';
+import { vectorizeRasterImage, vectorizeRasterPixels } from '../services/rasterVectorization';
+import { DEFAULT_RASTER_VECTORIZATION_OPTIONS, type RasterVectorizationOptions, type RasterVectorizationRequest } from '../services/rasterVectorizationProtocol';
 import { RasterVectorizationControls, type RasterVectorizationSummary } from './RasterVectorizationControls';
 import type { PublicationFrame } from '../model/publicationFrames';
 import { frameImagePlacement } from '../model/publicationLayoutDiagnostics';
@@ -102,6 +104,8 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   const [vectorSourceUrl, setVectorSourceUrl] = useState('');
   const [editMode, setEditMode] = useState<'image' | 'objects'>('image');
   const [vectorPending, setVectorPending] = useState(false);
+  const [inkDraft, setInkDraft] = useState<{ session: ImageEditingSession; draft: Draft }>();
+  const [inkOverlay, setInkOverlay] = useState(false);
   const [tracePending, setTracePending] = useState(false);
   const [traceSettings, setTraceSettings] = useState<RasterVectorizationOptions>(() => ({ ...DEFAULT_RASTER_VECTORIZATION_OPTIONS }));
   const [traceError, setTraceError] = useState<unknown>();
@@ -134,10 +138,18 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   const vectorSvg = history.present.vectorSvg;
   const vector = vectorSvg !== undefined;
   const perspective = history.present.perspective;
-  const corrected = useScanPreview(session, !vector && perspective ? DEFAULT_IMAGE_EDITS : undefined, perspective);
+  const rasterSource = !!session && ['image/png', 'image/jpeg', 'image/webp'].includes(session.sourceMediaType);
+  const inkOpen = !!session && inkDraft?.session === session && inkDraft.draft === history.present &&
+    !vectorPending && !stale && !mutationBlocked && !busy && !geometryLocked;
+  const cropped = recipe.crop.width < 1 || recipe.crop.height < 1;
+  // Sample a selected line before downscaling. Enlarging the full-page
+  // thumbnail behind its paths would hide the fine strokes under review.
+  const scanRecipe = useMemo(() => vector && editMode === 'objects' && rasterSource && cropped
+    ? normalizeImageEdits({ crop: recipe.crop }) : undefined, [vector, editMode, rasterSource, cropped, recipe.crop]);
+  const corrected = useScanPreview(session, scanRecipe ?? ((!vector || editMode === 'objects') && perspective
+    ? DEFAULT_IMAGE_EDITS : undefined), perspective);
   const cropUrl = vector ? vectorSourceUrl : perspective ? corrected?.url : sourceUrl;
   const page = session && scanSurface(session.source, perspective);
-  const rasterSource = !!session && ['image/png', 'image/jpeg', 'image/webp'].includes(session.sourceMediaType);
   const recipeKey = JSON.stringify(recipe);
   const paletteChanged = !!session && !sameSwatches(session.swatches, history.present.swatches);
   const dirty = !!session && (paletteChanged || JSON.stringify(perspective) !== JSON.stringify(session.perspective)
@@ -182,7 +194,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     loadController.current = controller;
     setCorrecting(false); setDetail(false); setPrintWidth(undefined); setTargetPpi(300);
     setLoading(true); setSession(null); setSourceUrl(''); setFailure(null); setPreview(null);
-    setTraceError(undefined); setTraceSummary(null); setEditMode('image'); setVectorPending(false);
+    setInkDraft(undefined); setInkOverlay(false); setTraceError(undefined); setTraceSummary(null); setEditMode('image'); setVectorPending(false);
     void loadImageEditingSession(blockId, controller.signal).then(result => {
       if (!active || controller.signal.aborted) return;
       url = URL.createObjectURL(result.originalPreview);
@@ -201,7 +213,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     const controller = traceController.current;
     traceController.current = null;
     controller?.abort();
-    setTracePending(false);
+    setTracePending(false); setInkDraft(undefined);
     return () => {
       traceController.current?.abort();
       traceController.current = null;
@@ -342,17 +354,18 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     controller?.abort();
     setTracePending(false);
   }
-  const cropped = recipe.crop.width < 1 || recipe.crop.height < 1;
-  async function traceRaster(region = false) {
+  async function traceRaster(region = false, ink?: RasterVectorizationRequest) {
     if (!session || !rasterSource || unavailable || vectorPending || geometryLocked || traceController.current) return;
     const target = session, before = historyRef.current;
     const controller = new AbortController();
     traceController.current = controller;
     endGroup(); setTracePending(true); setTraceError(undefined); setFailure(null);
     try {
-      const result = await vectorizeRasterImage(target.sourceBytes, target.sourceMediaType, traceSettings, {
-        signal: controller.signal, perspective: before.present.perspective, crop: region ? before.present.recipe.crop : undefined,
-      });
+      const result = ink
+        ? { ...await vectorizeRasterPixels(ink, { signal: controller.signal }), workingWidth: ink.width, workingHeight: ink.height }
+        : await vectorizeRasterImage(target.sourceBytes, target.sourceMediaType, traceSettings, {
+          signal: controller.signal, perspective: before.present.perspective, crop: region ? before.present.recipe.crop : undefined,
+        });
       const context = traceContext.current;
       if (!alive.current || closed.current || controller.signal.aborted || traceController.current !== controller ||
           context.blockId !== target.blockId || context.session !== target || context.stale || context.mutationBlocked ||
@@ -369,7 +382,8 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
       if (result.svg !== before.present.vectorSvg) replaceHistory({
         past: [...before.past, before.present], present: { ...before.present, vectorSvg: result.svg, artboard: undefined }, future: [],
       });
-      setTraceSummary(result); setComparison('edited'); setEditMode(region ? 'objects' : 'image');
+      setInkOverlay(!!ink); setInkDraft(undefined);
+      setTraceSummary(result); setComparison('edited'); setEditMode(region || ink ? 'objects' : 'image');
     } catch (error) {
       if (alive.current && !closed.current && !controller.signal.aborted && traceController.current === controller) {
         if (error instanceof ImageEditingError && error.code === 'stale-session') setFailure({ phase: 'apply', error });
@@ -529,6 +543,9 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
           <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
           {!vector && rasterSource && !geometryLocked && <button type="button" disabled={unavailable}
             onClick={() => setCorrecting(true)}><ScanLine size={16} aria-hidden="true" />{scan.title}</button>}
+          {rasterSource && !geometryLocked && <button type="button" disabled={unavailable || vectorPending}
+            onClick={() => { endGroup(); setTraceError(undefined); setInkDraft({ session, draft: history.present }); }}>
+            <Feather size={16} aria-hidden="true" />{inkCopy(locale).title}</button>}
           {!vector && rasterSource && <button type="button" disabled={unavailable || !outputSize || !previewReady} onClick={() => setDetail(true)}>
             <ZoomIn size={16} aria-hidden="true" />{raster.details}</button>}
           {!geometryLocked && <button type="button" disabled={unavailable || vectorPending || !previewReady || !outputSize || outputTooLarge}
@@ -542,7 +559,10 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
       </div>
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
       {objects ? <ArtworkColors inks={production?.inks} swatches={history.present.swatches} onSwatches={changeSwatches}>
-        <VectorArtworkEditor frame={frame} tracing={tracing} initialRegion={rasterSource && cropped ? recipe.crop : undefined} value={vectorSvg} onChange={changeVector}
+        <VectorArtworkEditor frame={frame} tracing={tracing}
+          scan={rasterSource && page ? { ...page, url: perspective || scanRecipe ? corrected?.url : sourceUrl,
+            region: scanRecipe && imageEditDimensions(page.width, page.height, scanRecipe).crop, enabled: inkOverlay } : undefined}
+          initialRegion={rasterSource && cropped ? recipe.crop : undefined} value={vectorSvg} onChange={changeVector}
         onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} />
       </ArtworkColors> :
       <ArtworkWorkspace label={vectorCopy.wholeImage} dockLabel={copy.inspector} disabled={unavailable}
@@ -666,6 +686,10 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
         <button type="button" className="image-editor-primary" disabled={loading || unavailable || vectorPending || !dirty || !previewReady || !outputSize || outputTooLarge}
           onClick={() => void apply()}><Check size={15} aria-hidden="true" />{busy ? copy.applying : copy.apply}</button></div>
     </footer>
+    {inkOpen && <ManuscriptInkDialog session={session} locale={locale} perspective={perspective}
+      crop={cropped ? recipe.crop : undefined} replacing={vector} pending={tracePending} error={traceError}
+      onTrace={request => void traceRaster(cropped, request)}
+      onClose={() => { cancelTrace(); setInkDraft(undefined); setTraceError(undefined); }} />}
     {correcting && session && !vector && !geometryLocked && !unavailable && <ScanCorrectionDialog
       session={session} sourceUrl={sourceUrl} recipe={recipe} perspective={perspective} locale={locale}
       onClose={() => setCorrecting(false)} onAccept={acceptScan} />}

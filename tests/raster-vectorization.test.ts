@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { detectManuscriptInk, paintInk, inkTraceRequest, inkPixels } from '../src/services/manuscriptInk.ts';
 import { ImageEditingError } from '../src/model/imageEditing.ts';
 import { inspectSvgImage } from '../src/services/svgImageEditing.ts';
 import { inspectVectorDocument, readVectorPath } from '../src/services/vectorDocumentEditing.ts';
@@ -222,4 +223,66 @@ test('tracing a selection keeps each thin line at the original offset and scales
   for (const bad of [{ x: -1 }, { y: .5 }, { x: 3841 }, { y: 2900 }, { width: 255 }, { height: Infinity }]) {
     assert.throws(() => buildRasterVectorization({ ...request, region: { ...region, ...bad } }), ImageEditingError);
   }
+});
+
+test('manuscript ink adapts to shaded paper, preserves a faint accent and excludes transparent RGB', () => {
+  const page = pixels(128, 40, (x, y) => {
+    if (y === 0) return [0, 0, 0, 0];
+    const ink = (x === 106 && y === 5) || ((x === 25 || x === 106) && y >= 10 && y <= 32);
+    const v = 108 + x - (ink ? 26 : 0);
+    return [v + 10, v, v - 21, 255];
+  });
+  const settings = { contrast: 18, radius: 5, minArea: 1 };
+  const mask = detectManuscriptInk({ grid: page, settings });
+  assert.equal(mask.filter(Boolean).length, 47);
+  assert.equal(mask[5 * page.width + 106], 1);
+  assert.equal(mask[21 * page.width + 25], 1);
+  assert.equal(mask[21 * page.width + 106], 1);
+  assert.equal(detectManuscriptInk({ grid: page, settings: { ...settings, contrast: 45 } }).some(Boolean), false);
+  assert.equal(detectManuscriptInk({ grid: page, settings: { ...settings, minArea: 2 } }).filter(Boolean).length, 46);
+  assert.throws(() => detectManuscriptInk({ grid: page, settings: { ...settings, radius: Infinity } }));
+  assert.throws(() => detectManuscriptInk({ grid: { ...page, width: 0 }, settings }));
+});
+
+test('manual ink survives re-detection, repairs a pen gap, keeps a letter counter and maps into the page', () => {
+  const grid = pixels(32, 24, (x, y) => {
+    const letter = x >= 5 && x <= 15 && y >= 6 && y <= 18 && (x === 5 || x === 15 || y === 6 || y === 18);
+    return (letter && !(y === 6 && x >= 8 && x <= 11)) || x === 26 && y >= 4 && y <= 10 ? black : white;
+  });
+  grid.sourceWidth = 160; grid.sourceHeight = 120;
+  grid.region = { x: 20, y: 30, width: 64, height: 48 };
+  const original = grid.rgba.slice();
+  const edits = new Int8Array(grid.width * grid.height);
+  paintInk(edits, grid.width, { x: 8, y: 6 }, { x: 11, y: 6 }, 0, 'add');
+  paintInk(edits, grid.width, { x: 26, y: 4 }, { x: 26, y: 10 }, 1, 'erase');
+  paintInk(edits, grid.width, { x: 12, y: 3 }, { x: 12, y: 3 }, 0, 'add');
+  const before = edits.slice();
+  for (const contrast of [10, 55]) {
+    const mask = detectManuscriptInk({ grid, settings: { contrast, minArea: 3, radius: 5 } });
+    const trace = inkTraceRequest(grid, mask, edits, 0);
+    const paths = checked(buildRasterVectorization(trace));
+    assert.equal(paths.length, 2);
+    assert.ok(paths.some(p => covers(p.attributes.d!, 45, 37)), 'manual single-pixel accent');
+    assert.ok(paths.some(p => covers(p.attributes.d!, 41, 43)), 'repaired top');
+    assert.ok(!paths.some(p => covers(p.attributes.d!, 41, 55)), 'transparent counter');
+    assert.ok(!paths.some(p => covers(p.attributes.d!, 73, 43)), 'excluded stain');
+    assert.equal(paths[1].path!.filter(p => p.command === 'M').length, 2);
+    assert.deepEqual(inkPixels(grid, mask, edits, 'source'), original);
+    assert.notDeepEqual(inkPixels(grid, mask, edits, 'overlay'), trace.rgba);
+    assert.deepEqual(grid.rgba, original);
+    assert.deepEqual(edits, before);
+  }
+  paintInk(edits, grid.width, { x: 26, y: 4 }, { x: 26, y: 10 }, 1, 'restore');
+  const mask = detectManuscriptInk({ grid, settings: { contrast: 15, minArea: 1, radius: 5 } });
+  assert.equal(checked(buildRasterVectorization(inkTraceRequest(grid, mask, edits, 0))).length, 3);
+});
+
+test('ink brush clips at edges, does not wrap and rejects mismatched masks', () => {
+  const grid = pixels(9, 6, () => white);
+  const edits = new Int8Array(54);
+  paintInk(edits, 9, { x: 0, y: 0 }, { x: 0, y: 5 }, 1, 'add');
+  assert.equal(edits.filter(Boolean).length, 12);
+  assert.equal(edits[8], 0);
+  assert.throws(() => inkTraceRequest(grid, new Uint8Array(4), edits, 1));
+  assert.equal(detectManuscriptInk({ grid, settings: { contrast: 1, minArea: 1, radius: 64 } }).some(Boolean), false);
 });

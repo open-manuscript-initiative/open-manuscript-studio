@@ -1,0 +1,31 @@
+.ink-review {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) clamp(17rem, 23vw, 21rem);
+  flex: 1;
+  min-height: 0;
+}
+.ink-review .artwork-context, .ink-review .image-editor-footer { grid-column: 1 / -1; flex-wrap: wrap; }
+.ink-review .artwork-context .artwork-switch { margin: 0 auto 0 0; }
+.ink-dialog .artwork-context label { display: flex; align-items: center; gap: .5rem; }
+.ink-tools { padding: .5rem .85rem 1rem; border-inline-start: 1px solid var(--image-editor-border); overflow: auto; }
+.ink-tools fieldset + fieldset { margin-top: .9rem; }
+.ink-stage { container-type: size; display: flex; overflow: auto; padding: 1rem; background: var(--omi-workspace-stage); }
+.ink-stage > p, .ink-sheet { margin: auto; }
+.ink-sheet { flex: none; position: relative; background: white; box-shadow: 0 2px 10px #17203622; }
+.ink-sheet canvas { display: block; position: absolute; width: 100%; height: 100%; touch-action: none; cursor: crosshair; image-rendering: pixelated; }
+.ink-sheet canvas[data-source=true] { image-rendering: auto; cursor: default; }
+.ink-sheet canvas:focus-visible { outline: 2px solid var(--omi-workspace-focus); outline-offset: 3px; }
+.ink-ring {
+  position: absolute; pointer-events: none; transform: translate(-50%, -50%); aspect-ratio: 1;
+  min-width: 3px; border-radius: 50%; border: 1px solid white; box-shadow: 0 0 0 1px #131c2a;
+}
+.ink-sheet:not(:hover):not(:focus-within) .ink-ring { display: none; }
+.ink-key { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .75rem; }
+.ink-key span::before { content: ''; display: inline-block; margin-right: .4rem; width: .72rem; height: .72rem; background: #0856d2; border-radius: 50%; }
+.ink-key span:nth-child(2)::before { background: #009060; }
+.ink-key span:last-child::before { background: #dc8000; }
+.ink-reference { display: grid; gap: .4rem; padding: .45rem .25rem .7rem; }
+.ink-reference input[type=range] { width: 100%; }
+.ink-stage { position: relative; }
+.ink-stage > p { position: sticky; left: 50%; top: 50%; z-index: 1; width: 0; overflow: visible; white-space: nowrap; }
+.ink-sheet[data-loading=true] { visibility: hidden; }
