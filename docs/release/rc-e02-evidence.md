@@ -20,7 +20,7 @@ The E02 report is a **candidate evidence inventory**, even when all seven workfl
 
 | Workflow file | Required jobs/acceptance | Required SHA-256 GitHub archive |
 |---|---|---|
-| `ci.yml` | Aggregate Build, compilation, four smoke shards, strict regressions, five vendor browser targets, collaboration and PostgreSQL | A successful build; other CI artifacts are not accepted as RC installers |
+| `ci.yml` | Aggregate Build, compilation, four smoke shards, four strict regression suites, five vendor browser targets, collaboration and PostgreSQL | A successful build; other CI artifacts are not accepted as RC installers |
 | `1.0-readiness.yml` | Build release evidence and Strict candidate readiness (dispatch with `strict_release=true`) | `omi-1.0-readiness-<attempt>` |
 | `codeql.yml` | Successful Actions, JavaScript/TypeScript, Rust and Java/Kotlin analyses | None |
 | `omi-spec-320-conformance.yml` | Completed `conformance` job | None |

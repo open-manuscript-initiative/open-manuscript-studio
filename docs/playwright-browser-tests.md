@@ -35,11 +35,22 @@ Playwright starts Vite automatically on `127.0.0.1:5173`. To target an already r
 
 ## CI diagnostics
 
-The main Build job runs unit, server and production build checks once. Four independent browser smoke matrix jobs each run one Playwright shard with two workers (eight workers total); the matrix does not cancel other shards on failure. Existing explicit no-retry browser regression commands run in a separate mandatory job, unchanged. All browser jobs install pinned Chromium and start their own Vite development server; no production API or deployment secrets are used. A report job merges blob reports into one HTML artifact, including failed test results, and selects the newest available report per shard on partial reruns. Failed shards retain uniquely named diagnostic artifacts for 14 days. Production deployment requires Build, all smoke shards, the report job, strict regressions, collaboration and PostgreSQL gates to succeed.
+The compile job runs unit, server and production build checks once. Four smoke jobs each run a Playwright shard with two workers. The report job merges their blob reports into one HTML artifact, including failed results, and selects the newest report per shard on partial reruns.
+
+Four separate **Browser regressions** jobs use one worker each and zero retries. The groups balance the measured run times of the strict checks. The two longest publication groups run on different machines.
+
+| Suite | Coverage |
+| --- | --- |
+| `provenance` | JATS transfer, print validation, PDF provenance, response budgets and Office recovery |
+| `print` | Cover workspace, print production and the slower-CPU typing stress run |
+| `editor` | Publication editing, selection, layout, formatting and the normal typing run |
+| `delivery` | Contributor forms, local processing, delivery and remote compute policy |
+
+Each job installs pinned Chromium and starts its own Vite server without production credentials. A failure leaves the other suites running. Failed strict suites store diagnostics for 14 days under `playwright-diagnostics-strict-<suite>-<attempt>`. A failed suite can be rerun independently. The required Build check waits for every suite, smoke shard and other existing gate. Release evidence also requires all four strict suite results.
 
 GitHub-hosted runners supply the browser's runtime libraries. The workflows install the browser version matching the lockfile without `--with-deps`, so an Ubuntu mirror or DNS outage while downloading additional system fonts cannot block browser setup. Browser startup and all test gates remain mandatory. For a minimal local Linux system that lacks the runtime libraries, use `npx playwright install --with-deps --only-shell chromium`.
 
-The test configuration retries failed cases twice in CI. A trace is captured on the first retry; screenshots and videos are retained only for failures.
+Smoke tests retry failed cases twice in CI and capture a trace on the first retry. Both smoke and strict tests retain screenshots and videos only for failures.
 
 
 ## 1.0 hardening scenarios

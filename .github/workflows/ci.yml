@@ -380,7 +380,12 @@ jobs:
           retention-days: 30
 
   browser-regressions:
-    name: Browser regressions (no retries)
+    name: Browser regressions (${{ matrix.suite }}, no retries)
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        suite: [provenance, print, editor, delivery]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -395,54 +400,72 @@ jobs:
       - run: npx playwright install chromium
 
       - name: Verify native OJS/OMP SVG JATS transfer and PNG fallback
+        if: matrix.suite == 'provenance'
         run: npm run test:jats-svg-transfer:e2e -- --workers=1 --retries=0
 
       - name: Verify print validator integration without retries
+        if: matrix.suite == 'provenance'
         run: npx playwright test e2e/press-validation-integration.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify publication verification backpressure and recovery without retries
+        if: matrix.suite == 'provenance'
         run: npx playwright test e2e/lcc-09-provenance-admission.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify native metadata digests and guarded PDF delivery without retries
+        if: matrix.suite == 'provenance'
         run: npx playwright test e2e/lcc-09-metadata-provenance.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify asynchronous issue PDF provenance and sequential extraction without retries
+        if: matrix.suite == 'provenance'
         run: npx playwright test e2e/lcc-09-issue-provenance.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify asynchronous PDF provenance and stale delivery guards without retries
+        if: matrix.suite == 'provenance'
         run: npx playwright test e2e/lcc-09-async-provenance.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify streamed PDF response budgets and cancellation without retries
+        if: matrix.suite == 'provenance'
         run: npx playwright test e2e/lcc-09-response-budgets.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Verify Office recovery transactions and process termination without retries
+        if: matrix.suite == 'provenance'
         run: npm run test:office-recovery:e2e
 
-      - name: Verify contributor draft saving and compact form layout
-        run: npx playwright test e2e/contributor-draft.spec.ts e2e/desktop-form-layout.spec.ts --project=desktop-chromium --workers=1 --retries=0
-
-      - name: Verify publication and selection regressions without retries
-        run: npx playwright test e2e/menu-selection.spec.ts e2e/inactive-author-editor.spec.ts e2e/publication-front-matter-layout.spec.ts e2e/publication-cover-workspace.spec.ts e2e/print-production.spec.ts e2e/publication-editor.spec.ts e2e/publication-spreads.spec.ts e2e/publication-templates.spec.ts e2e/publication-flow-controls.spec.ts e2e/publication-frames.spec.ts e2e/publication-page-styles.spec.ts e2e/publication-page-navigation.spec.ts e2e/selection-toolbar-layout.spec.ts e2e/formatting-import-edit.spec.ts --project=desktop-chromium --workers=1 --retries=0
-
-      - name: Verify local processor transport, priority queue and destination boundary
-        run: npx playwright test e2e/lcc-02-pdf-processor.spec.ts e2e/lcc-09-pdf-export-delivery.spec.ts e2e/lcc-13-compute-provider.spec.ts e2e/lcc-13b-external-pdf-probe.spec.ts e2e/lcc-13c-institutional-pdf.spec.ts e2e/lcc-13d-personal-pdf.spec.ts --project=desktop-chromium --workers=1 --retries=0
-
-      - name: Verify shared processing policy and no-upload failures
-        run: npx playwright test e2e/lcc-11-remote-compute-policy.spec.ts --project=desktop-chromium --workers=1 --retries=0
+      - name: Verify cover design and print production without retries
+        if: matrix.suite == 'print'
+        run: npx playwright test e2e/publication-cover-workspace.spec.ts e2e/print-production.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Exercise sustained publication typing with a slower CPU
+        if: matrix.suite == 'print'
         env:
           OMI_STRESS_PUBLICATION_TYPING: '1'
         run: npx playwright test e2e/inactive-author-editor.spec.ts --grep coalesces --project=desktop-chromium --workers=1 --retries=0
 
+      - name: Verify publication and selection regressions without retries
+        if: matrix.suite == 'editor'
+        run: npx playwright test e2e/menu-selection.spec.ts e2e/inactive-author-editor.spec.ts e2e/publication-front-matter-layout.spec.ts e2e/publication-editor.spec.ts e2e/publication-spreads.spec.ts e2e/publication-templates.spec.ts e2e/publication-flow-controls.spec.ts e2e/publication-frames.spec.ts e2e/publication-page-styles.spec.ts e2e/publication-page-navigation.spec.ts e2e/selection-toolbar-layout.spec.ts e2e/formatting-import-edit.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
       - name: Verify paragraph style and hyphenation regressions without retries
+        if: matrix.suite == 'editor'
         run: npx playwright test e2e/publication-paragraph-formatting.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Verify contributor draft saving and compact form layout
+        if: matrix.suite == 'delivery'
+        run: npx playwright test e2e/contributor-draft.spec.ts e2e/desktop-form-layout.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Verify local processor transport, priority queue and destination boundary
+        if: matrix.suite == 'delivery'
+        run: npx playwright test e2e/lcc-02-pdf-processor.spec.ts e2e/lcc-09-pdf-export-delivery.spec.ts e2e/lcc-13-compute-provider.spec.ts e2e/lcc-13b-external-pdf-probe.spec.ts e2e/lcc-13c-institutional-pdf.spec.ts e2e/lcc-13d-personal-pdf.spec.ts --project=desktop-chromium --workers=1 --retries=0
+
+      - name: Verify shared processing policy and no-upload failures
+        if: matrix.suite == 'delivery'
+        run: npx playwright test e2e/lcc-11-remote-compute-policy.spec.ts --project=desktop-chromium --workers=1 --retries=0
 
       - name: Upload strict browser diagnostics
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-diagnostics-strict-${{ github.run_attempt }}
+          name: playwright-diagnostics-strict-${{ matrix.suite }}-${{ github.run_attempt }}
           path: |
             playwright-report/
             test-results/

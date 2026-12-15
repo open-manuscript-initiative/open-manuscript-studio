@@ -113,6 +113,27 @@ test('a skipped mandatory PKP version or Android native build is a release block
   assert.ok(failureCodes(assess(other)).includes('MISSING_OR_SKIPPED_JOB'));
 });
 
+test('each strict browser suite runs independently and is required for release', () => {
+  const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const section = name => ci.split(`\n  ${name}:\n`)[1].split(/\n {2}\S/)[0];
+  const job = section('browser-regressions');
+  const suites = ['provenance', 'print', 'editor', 'delivery'];
+  assert.ok(job.includes('suite: [' + suites.join(', ') + ']'));
+  assert.ok(job.includes('fail-fast: false'));
+  assert.ok(job.includes('name: Browser regressions (${{ matrix.suite }}, no retries)'));
+  assert.ok(job.includes('playwright-diagnostics-strict-${{ matrix.suite }}-${{ github.run_attempt }}'));
+  assert.match(section('required'), /needs: \[[^\]\n]*\bbrowser-regressions\b/);
+  const checks = job.split('\n      - name: ').filter(step => /run: (npx playwright test|npm run test:)/.test(step));
+  const routes = checks.map(step => step.match(/if: matrix\.suite == '([^']+)'/u)?.[1]);
+  assert.deepEqual(new Set(routes), new Set(suites));
+  for (const suite of suites) {
+    const workflows = complete();
+    const name = `Browser regressions (${suite}, no retries)`;
+    workflows['ci.yml'].jobs.find(job => job.name === name).conclusion = 'skipped';
+    assert.ok(failureCodes(assess(workflows)).includes('MISSING_OR_SKIPPED_JOB'), name);
+  }
+});
+
 test('a skipped browser shard, vendor release or strict candidate cannot certify 1.0', () => {
   for (const [file, name] of [
     ['ci.yml', 'Browser smoke (1/4)'],
