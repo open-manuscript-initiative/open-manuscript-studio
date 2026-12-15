@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
-  Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, SlidersHorizontal, Square, Spline, Type, Unlock,
+  Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
 } from 'lucide-react';
+import { getVectorShapeCopy } from '../i18n/vectorShapes';
+import { ArrowControls, ShapeControls, SimplifyControls, type SimplifyPreview } from './VectorShapeControls';
 import { getSwatchCopy } from '../i18n/publicationSwatches';
 import { solidRgb } from '../model/publicationSwatches';
 import { PublicationSwatches } from './PublicationSwatches';
@@ -74,6 +76,9 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
   const [layersOpen, setLayersOpen] = useState(true);
   const [tool, setTool] = useState<Tool>('select');
+  const shapePanel = useRef<HTMLDetailsElement>(null);
+  const shapes = getVectorShapeCopy(locale);
+  const [proposal, setProposal] = useState<SimplifyPreview>();
   const palettePanel = useRef<HTMLDetailsElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const colors = getSwatchCopy(locale);
@@ -169,6 +174,8 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   }, [view]);
   const currentRgb = picked.length ? solidRgb(styleValue(picked[0]!, channel, channel === 'fill' ? '#000000' : 'none')) : sampled;
   useEffect(() => { if (contentBlocked && sampling) setTool('select'); }, [contentBlocked, sampling]);
+  const preview = !contentBlocked && proposal && proposal.source === view?.svg && proposal.id === first?.id ? proposal : undefined;
+  useEffect(() => { setProposal(undefined); }, [value, first?.id, measure, disabled]);
   const pending = !!effectSession || dragging || waiting || drawing || pathOperationPending;
   const layers = view?.elements.filter(element => element.isLayer) ?? [];
   const drawingLayer = activeLayer ? layers.find(element => element.id === activeLayer) : undefined;
@@ -999,12 +1006,23 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         <VectorArtboardControls copy={copy} board={view} frame={frame} unit={measure} disabled={blocked}
           blank={!view.elements.length} onResize={resizeBoard} />
         {guidePanel}
+        <ShapeControls copy={shapes} panel={shapePanel} disabled={blocked || !drawingLayerAvailable}
+          onCommit={settings => {
+            if (blocked || !drawingLayerAvailable) return;
+            onEndGroup();
+            if (commit({ type: 'add', kind: 'shape', parentId: activeLayer ?? undefined, settings })) {
+              setTool('select');
+              if (shapePanel.current) shapePanel.current.open = false;
+            }
+          }} />
         <PublicationSwatches panel={palettePanel} locale={locale} channel={channel} artwork={artwork} rgb={currentRgb}
           onChannel={key => { if (key !== 'color') setChannel(key); }} disabled={contentBlocked} onPick={pickColor} />
         <h3><SlidersHorizontal size={15} aria-hidden="true" />{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
           {protectedSelection ? <p className="image-editor-notice">{copy.selectionProtected}</p> : null}
           <fieldset disabled={contentBlocked}>
+          {first?.path && <ShapeControls copy={shapes} selected={first} disabled={contentBlocked}
+            onCommit={settings => { onEndGroup(); commit({ type: 'reshape', id: first.id, settings }); }} />}
           {tool === 'nodes' && nodePanel}
           <div className="vector-property-grid">
             {bounds ? (['x', 'y', 'width', 'height'] as const).map(axis => <VectorNumber key={axis} label={copy[axis]} value={scale.display(axis, bounds[axis])}
@@ -1026,6 +1044,17 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
             <label>{copy.linejoin}<select aria-label={copy.linejoin} value={styleValue(picked[0]!, 'stroke-linejoin', 'miter')} onChange={event => attr('stroke-linejoin', event.target.value)} onBlur={onEndGroup}>
               {['miter', 'round', 'bevel'].map(value => <option key={value}>{value}</option>)}</select></label>
           </div>
+          {first && <ArrowControls item={first} copy={shapes}
+            onCommit={settings => { onEndGroup(); commit({ type: 'arrows', id: first.id, settings }); }} />}
+          {first && ['path', 'polygon', 'polyline'].includes(first.tag) &&
+            <SimplifyControls key={first.id + measure} copy={shapes} view={view} item={first} unit={measure}
+              preview={preview} onPreview={setProposal} onCommit={result => {
+                if (contentBlocked || result.source !== view.svg || result.id !== first.id) return;
+                onEndGroup();
+                if (commit({ type: 'path', id: first.id, segments: result.segments })) {
+                  setNodeIndex(0); setProposal(undefined);
+                }
+              }} />}
           <VectorText label={copy.dash} value={styleValue(picked[0]!, 'stroke-dasharray', 'none')} onChange={value => attr('stroke-dasharray', value)} onEnd={onEndGroup} />
           <div className="vector-editor-toolbar">
             <button type="button" onClick={() => commit({ type: 'duplicate', ids: selected })}>{copy.duplicate}</button>
@@ -1090,7 +1119,9 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         </>}
       </aside>;
   return <section className="vector-editor" aria-label={copy.objects} onKeyDown={clipboardKey} onKeyDownCapture={event => {
-    if (sampling && event.key === 'Escape') {
+    if (preview && event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); setProposal(undefined);
+    } else if (sampling && event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); setTool('select');
     }
   }}>
@@ -1104,6 +1135,9 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         {([['rect', Square, copy.addRect], ['ellipse', Circle, copy.addEllipse], ['line', Minus, copy.addLine], ['text', Type, copy.addText]] as const)
           .map(([kind, icon, label]) => <ArtworkTool key={kind} label={label} icon={icon} disabled={blocked || !drawingLayerAvailable} onClick={() => add(kind)} />)}
         <hr />
+        <ArtworkTool icon={Shapes} label={shapes.shapes} disabled={blocked || !drawingLayerAvailable} onClick={() => {
+          if (shapePanel.current) { shapePanel.current.open = true; reveal(shapePanel.current); }
+        }} />
         <ArtworkTool icon={Pipette} label={colors.pipette} aria-pressed={sampling} disabled={contentBlocked} onClick={() => {
           onEndGroup(); setEmptySample(false); setTool(sampling ? 'select' : 'eyedropper');
           if (!sampling && palettePanel.current) { palettePanel.current.open = true; reveal(palettePanel.current); }
@@ -1158,6 +1192,11 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
               x1={guide.axis === 'x' ? guide.position : sheet.x} y1={guide.axis === 'y' ? guide.position : sheet.y}
               x2={guide.axis === 'x' ? guide.position : sheet.x + sheet.width} y2={guide.axis === 'y' ? guide.position : sheet.y + sheet.height}
               vectorEffect="non-scaling-stroke" onPointerDown={event => startGuide(event, guide)} />) : null}
+            {preview && first && preview.after < preview.before &&
+              <g transform={'matrix(' + first.matrix.join(' ') + ')'} pointerEvents="none" fill="none" aria-hidden="true">
+                <path d={preview.d} stroke="white" strokeWidth="4" vectorEffect="non-scaling-stroke" />
+                <path d={preview.d} data-simplify-preview="true" stroke="#a2145d" strokeWidth="2" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+              </g>}
             {picked.filter(element => !element.hidden).map(element => <rect key={element.id} {...element.bounds} fill="none" className="vector-selection"
               strokeWidth={unit / 3} strokeDasharray={`${unit} ${unit / 2}`} pointerEvents="none" />)}
             {tool === 'select' && bounds && !disabled && !waiting && !pathOperationPending && !drawing && !protectedSelection ? <g className="vector-transform-handles">

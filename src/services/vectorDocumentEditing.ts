@@ -1,5 +1,7 @@
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
 import { ImageEditingError, normalizeVectorArtboard, type VectorArtboard } from '../model/imageEditing';
+import { arrowColor, arrowInfo, createArrow, markerId, pruneArrowheads, type ArrowEnd, type ArrowInfo, type ArrowSettings } from './vectorArrowheads';
+import { readShape, shapeBox, shapeMetadata, shapePathData, SHAPE_KEY, type ShapeSettings } from './vectorShapes';
 import { paperMapping } from './vectorMeasurements';
 import { bezierJunction, canCreateHandles, createBezierHandles } from './vectorBezierHandles';
 import { inspectSvgImage, resolveSvgPresentations } from './svgImageEditing';
@@ -26,6 +28,7 @@ export interface VectorPathSegment {
 }
 export interface VectorElementInfo {
   id: string; tag: string; label: string; parentId?: string; depth: number;
+  arrows?: Partial<Record<ArrowEnd, ArrowInfo>>;
   attributes: Record<string, string>; text?: string; path?: VectorPathSegment[];
   /** Editor metadata is stored in the SVG; effective flags include ancestors. */
   isLayer: boolean; ownLocked: boolean; locked: boolean; ownHidden: boolean; hidden: boolean;
@@ -51,6 +54,9 @@ export type VectorDocumentEdit =
   | { type: 'visibility'; id: string; visible: boolean }
   | { type: 'move-to-layer'; ids: string[]; layerId: string | null }
   | { type: 'add'; kind: 'rect' | 'ellipse' | 'line' | 'path' | 'text'; parentId?: string; attributes?: Record<string, string | number | null>; text?: string }
+  | { type: 'add'; kind: 'shape'; parentId?: string; settings: ShapeSettings }
+  | { type: 'reshape'; id: string; settings: ShapeSettings }
+  | { type: 'arrows'; id: string; settings: ArrowSettings }
   | { type: 'paint'; ids: string[]; channel: 'fill' | 'stroke'; rgb: string }
   | { type: 'attributes'; id: string; attributes: Record<string, string | number | null>; text?: string }
   | { type: 'delete' | 'duplicate' | 'group' | 'convert-to-path'; ids: string[] }
@@ -529,6 +535,11 @@ function inspect(source: string, identifyStops = false): Inspected {
       isLayer: tag === 'g' && element.getAttribute('data-omi-vector-layer') === 'true', ownLocked,
       locked: ancestorLocked || ownLocked, ownHidden: displayNone || ownInvisible, hidden: ancestorDisplayNone || displayNone || invisible,
       parentId, depth, attributes: resolved, matrix, viewport: nested?.viewBox ?? viewport, bounds: { x: 0, y: 0, width: 0, height: 0 } };
+    for (const side of ['start', 'end'] as const) {
+      const ref = markerId(resolved['marker-' + side]);
+      const info = ref && arrowInfo(allNodes.get(ref), side);
+      if (info) (entry.arrows ??= {})[side] = info;
+    }
     if (tag === 'text') entry.text = renderedText(element);
     if (tag === 'path') entry.path = readVectorPath(element.getAttribute('d') ?? '');
     if (element !== root) list.push(entry);
@@ -688,6 +699,30 @@ function writeAttributes(element: XmlElement, changes: Record<string, string | n
     }
   }
 }
+function writeArrow(state: Inspected, element: XmlElement, side: ArrowEnd, arrow?: ArrowInfo, rgb?: string, opacity = '1') {
+  const name = 'marker-' + side;
+  const ref = arrow && rgb && createArrow(state.document.documentElement!, side, arrow, rgb, opacity,
+    stem => uniqueId(state.document, stem));
+  const value = ref ? 'url(#' + ref + ')' : 'none';
+  const declarations = style(element);
+  declarations[name] = value + ' !important';
+  element.setAttribute(name, value);
+  element.setAttribute('style', Object.entries(declarations).map(([k, v]) => k + ':' + v).join(';'));
+}
+
+function refreshArrows(state: Inspected, element: XmlElement, changes: Record<string, string | number | null>) {
+  if (changes.stroke === undefined && changes['stroke-opacity'] === undefined) return;
+  const info = state.elements.find(item => item.id === element.getAttribute('id'));
+  if (!info?.arrows) return;
+  const rgb = arrowColor({ ...info.attributes, stroke: String(changes.stroke ?? info.attributes.stroke) });
+  if (!rgb) return;
+  const opacity = String(changes['stroke-opacity'] ?? info.attributes['stroke-opacity'] ?? 1);
+  for (const side of ['start', 'end'] as const) {
+    const arrow = info.arrows[side];
+    if (arrow) writeArrow(state, element, side, arrow, rgb, opacity);
+  }
+}
+
 function writeText(element: XmlElement, text: string): void {
   if (element.localName !== 'text') unsupported('Text content can only be changed on a text object.');
   if (typeof text !== 'string' || [...text].length > 4096 || [...text].some(character => character.charCodeAt(0) < 32 && !['\t', '\n', '\r'].includes(character))) invalid('The vector text is invalid or too long.');
@@ -1057,11 +1092,11 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
     }
     case 'move-to-layer': reparentLayerObjects(state, command.ids, command.layerId); break;
     case 'add': {
-      if (!['rect', 'ellipse', 'line', 'path', 'text'].includes(command.kind)) invalid('The new vector object type is invalid.');
+      if (!['rect', 'ellipse', 'line', 'path', 'text', 'shape'].includes(command.kind)) invalid('The new vector object type is invalid.');
       const parent = command.parentId ? state.byId.get(command.parentId) : root;
       if (!parent || !['g', 'svg'].includes(parent.localName ?? '')) invalid('Add objects to the canvas or a group.');
       editableContainer(state, parent);
-      const object = state.document.createElementNS(SVG, command.kind), box = state.viewBox;
+      const object = state.document.createElementNS(SVG, command.kind === 'shape' ? 'path' : command.kind), box = state.viewBox;
       object.setAttribute('id', uniqueId(state.document));
       const x = box.x + box.width * .1, y = box.y + box.height * .1, width = box.width * .3, height = box.height * .3;
       const defaults: Record<string, string | number> = command.kind === 'rect' ? { x, y, width, height, fill: '#6d2130' }
@@ -1069,21 +1104,55 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
           : command.kind === 'line' ? { x1: x, y1: y, x2: x + width, y2: y + height, stroke: '#1e293b', 'stroke-width': 2 }
             : command.kind === 'path' ? { d: `M${format(x)} ${format(y)} L${format(x + width)} ${format(y)} L${format(x + width / 2)} ${format(y + height)} Z`, fill: '#6d2130' }
               : { x, y: y + 20, 'font-size': 20, 'font-family': 'sans-serif', fill: '#1e293b' };
-      writeAttributes(object, { ...defaults, ...command.attributes });
-      if (command.attributes?.transform === undefined) {
+      if (command.kind === 'shape') {
+        const shape = { ...command.settings, box: shapeBox(state) };
+        writeAttributes(object, { d: shapePathData(shape), fill: shape.kind === 'arc' ? 'none' : '#99b9e8',
+          stroke: '#243c5a', 'stroke-width': 2 });
+        object.setAttribute(SHAPE_KEY, shapeMetadata(shape));
+      } else writeAttributes(object, { ...defaults, ...command.attributes });
+      if (command.kind === 'shape' || command.attributes?.transform === undefined) {
         const parentMatrix = parent === root ? state.rootMatrix : state.elements.find(element => element.id === parent.getAttribute('id'))!.matrix;
         writeTransform(object, invertVectorMatrix(parentMatrix));
       }
       if (command.kind === 'text') writeText(object, command.text ?? 'Text');
       parent.appendChild(object); break;
     }
+    case 'reshape': {
+      const element = one(command.id);
+      const original = readShape(attributes(element));
+      if (element.localName !== 'path' || !original || original.kind !== command.settings.kind)
+        unsupported('Only an intact parametric shape can be adjusted.');
+      const shape = { ...command.settings, box: original.box };
+      element.setAttribute('d', shapePathData(shape));
+      element.setAttribute(SHAPE_KEY, shapeMetadata(shape));
+      break;
+    }
+    case 'arrows': {
+      const element = one(command.id);
+      if (!['line', 'path', 'polyline'].includes(element.localName ?? '')) unsupported('Select a line or an open path.');
+      const info = state.elements.find(item => item.id === command.id)!;
+      const { start, end, size } = command.settings;
+      const rgb = arrowColor(info.attributes);
+      for (const side of ['start', 'end'] as const) {
+        const kind = side === 'start' ? start : end;
+        if (kind === 'keep') continue;
+        if (kind !== 'none' && !rgb) unsupported('Choose a solid RGB stroke before adding arrows.');
+        writeArrow(state, element, side, kind === 'none' ? undefined : { kind, size }, rgb, info.attributes['stroke-opacity']);
+      }
+      break;
+    }
     case 'paint': {
       if (!['fill', 'stroke'].includes(command.channel) || !/^#[0-9a-f]{6}$/i.test(command.rgb)) invalid('Invalid solid paint.');
-      for (const element of selected(state, command.ids)) writeAttributes(element, { [command.channel]: command.rgb });
+      for (const element of selected(state, command.ids)) {
+        const changes = { [command.channel]: command.rgb };
+        writeAttributes(element, changes);
+        refreshArrows(state, element, changes);
+      }
       break;
     }
     case 'attributes': {
       const element = one(command.id); writeAttributes(element, command.attributes);
+      refreshArrows(state, element, command.attributes);
       if (command.text !== undefined) writeText(element, command.text); break;
     }
     case 'delete': for (const element of selected(state, command.ids)) element.parentNode!.removeChild(element); break;
@@ -1159,6 +1228,11 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       element.setAttribute('d', serializeVectorPath(next)); break;
     }
     default: invalid('The vector operation is unsupported.');
+  }
+  if (command.type === 'arrows' || command.type === 'delete' ||
+      (command.type === 'paint' && command.channel === 'stroke') ||
+      (command.type === 'attributes' && ('stroke' in command.attributes || 'stroke-opacity' in command.attributes))) {
+    pruneArrowheads(root);
   }
   return inspectSvgImage(new TextEncoder().encode(serialized(state.document))).svg;
 }

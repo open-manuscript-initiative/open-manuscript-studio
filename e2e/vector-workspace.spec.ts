@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { advancedVectorBlock, openAdvancedVectorEditor, vectorCanvasPoint, vectorDraft, vectorDraftAttribute } from './support/advancedVectorFixture';
+import { advancedVectorBlock, openAdvancedVectorEditor, vectorCanvasPoint, vectorDraft, vectorDraftAttribute, vectorDraftPixel } from './support/advancedVectorFixture';
 import { fillStudioField } from './support/fillStudioField';
 import { openPublicationWorkspace } from './support/publicationWorkspace';
 
@@ -240,4 +240,95 @@ test('spot ink uses its exact RGB selector and a conflicting palette prevents a 
       getAppliedPublicationTemplate(manuscript)?.style.printProduction?.inks[0]];
   })).toEqual([[{ name: 'Newer', rgb: '#444444' }], ['advanced-vector-original'],
     { name: 'Cover plate', kind: 'spot', sourceRgb: '#123abc', cmyk: [0, 100, 50, 0], overprint: true }]);
+});
+
+test('native stars stay adjustable across undo and reopening, and a ring has a transparent counter', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"/>');
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  const create = dialog.locator('.vector-shape-controls').first();
+  await button('More shapes').click();
+  await create.getByRole('combobox', { name: 'Shape type' }).selectOption('ring');
+  await button('Add shape').click();
+  expect((await vectorDraftPixel(page, 200, 120))[3]).toBe(0);
+  expect((await vectorDraftPixel(page, 240, 120))[3]).toBe(255);
+  await button('Undo').click();
+  await button('More shapes').click();
+  await create.getByRole('combobox', { name: 'Shape type' }).selectOption('star');
+  await fillStudioField(create.getByRole('spinbutton', { name: 'Star points' }), '7');
+  await button('Add shape').click();
+  const id = (await dialog.locator('[data-element-id][aria-pressed=true]').getAttribute('data-element-id'))!;
+  const sides = async () => (await vectorDraftAttribute(page, id, 'd'))!.split('L').length;
+  expect(await sides()).toBe(14);
+  await dialog.getByText('Shape settings', { exact: true }).click();
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Star points' }), '9');
+  await button('Update shape').click();
+  expect(await sides()).toBe(18);
+  await button('Undo').click();
+  expect(await sides()).toBe(14);
+  await button('Redo').click();
+  await button('Apply changes').click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit image', exact: true }).click();
+  await button('Object editing').click();
+  await dialog.locator('[data-element-id="' + id + '"]').click();
+  await dialog.getByText('Shape settings', { exact: true }).click();
+  await expect(dialog.getByRole('spinbutton', { name: 'Star points' })).toHaveValue('9');
+  expect(await sides()).toBe(18);
+});
+
+test('both arrowheads render, follow stroke colour and can be removed or restored independently of the line', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">' +
+    '<line id="testline" x1="40" y1="50" x2="240" y2="50" stroke="#243c5a" stroke-width="4" stroke-linecap="round"/></svg>');
+  await dialog.locator('[data-element-id="testline"]').click();
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await dialog.getByText('Arrowheads', { exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Start marker' }).selectOption('triangle');
+  await dialog.getByRole('combobox', { name: 'End marker' }).selectOption('triangle');
+  await button('Apply arrowheads').click();
+  expect((await vectorDraftPixel(page, 242, 50))[3]).toBeGreaterThan(200);
+  for (const x of [52, 228]) expect(await vectorDraftPixel(page, x, 54)).toEqual([36, 60, 90, 255]);
+  await button('Publication swatches').click();
+  await dialog.locator('.publication-swatches').getByRole('button', { name: 'Stroke', exact: true }).click();
+  await button('Basic colors #b91c1c').click();
+  expect(await vectorDraftPixel(page, 228, 54)).toEqual([185, 28, 28, 255]);
+  await button('Remove both markers').click();
+  expect((await vectorDraftPixel(page, 228, 54))[3]).toBe(0);
+  expect(await vectorDraftPixel(page, 100, 50)).toEqual([185, 28, 28, 255]);
+  await button('Undo').click();
+  expect(await vectorDraftPixel(page, 228, 54)).toEqual([185, 28, 28, 255]);
+  await button('Apply changes').click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit image', exact: true }).click();
+  await button('Object editing').click();
+  await dialog.locator('[data-element-id="testline"]').click();
+  await dialog.getByText('Arrowheads', { exact: true }).click();
+  await expect(dialog.getByRole('combobox', { name: 'End marker' })).toHaveValue('triangle');
+  expect(await vectorDraftPixel(page, 52, 54)).toEqual([185, 28, 28, 255]);
+});
+
+test('simplification is an overlay until applied, with physical units, cancellation and one undo', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">' +
+    '<path id="trace" d="M10 10L20 10.1L30 10L40 10L40 20L40 30" fill="none" stroke="#222222" transform="translate(40 20) scale(2)"/></svg>');
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await dialog.locator('[data-element-id="trace"]').click();
+  await dialog.getByRole('combobox', { name: 'Drawing unit' }).selectOption('mm');
+  const original = await vectorDraft(page);
+  await dialog.getByText('Simplify path', { exact: true }).click();
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Maximum deviation (mm)' }), '0.1');
+  await button('Preview simplification').click();
+  const preview = dialog.locator('[data-simplify-preview]');
+  await expect(preview).toHaveCount(1);
+  await expect(dialog.getByText('Nodes 6 → 3', { exact: true })).toBeVisible();
+  expect(await vectorDraft(page)).toBe(original);
+  await expect(button('Apply changes')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  await button('Preview simplification').click();
+  await button('Apply simplification').click();
+  await expect(preview).toHaveCount(0);
+  expect(await vectorDraftAttribute(page, 'trace', 'd')).toBe('M10 10 L40 10 L40 30');
+  await button('Undo').click();
+  expect(await vectorDraft(page)).toBe(original);
+  await button('Redo').click();
+  expect(await vectorDraft(page)).not.toContain('data-simplify-preview');
 });
