@@ -1,0 +1,41 @@
+const en = {
+  arrange: 'Align and distribute', relative: 'Align to', selection: 'Selection', artboard: 'Artboard',
+  key: 'Key object', fixed: 'Fixed gap', gap: 'Gap', horizontal: 'Space horizontally', vertical: 'Space vertically',
+  smart: 'Snap to equal gaps', library: 'Symbols and patterns', name: 'New symbol name', save: 'Save selection as symbol',
+  symbol: 'Symbol', rename: 'Rename symbol', insert: 'Insert linked instance', detach: 'Detach instance',
+  replace: 'Update from selection', warning: 'Replace the artwork in every linked instance and pattern?',
+  confirm: 'Update all', cancel: 'Keep symbol', remove: 'Delete symbol',
+  used: 'In use. Detach or remove the linked instances and patterns before deleting.',
+  pattern: 'Repeating fill', width: 'Motif width', gapX: 'Column gap', gapY: 'Row gap', angle: 'Tile rotation (°)',
+  x: 'Pattern offset X', y: 'Pattern offset Y', apply: 'Apply pattern', release: 'Restore previous fill',
+  hint: 'Tile dimensions use local SVG units. Select a filled shape or text.',
+  error: 'Check the selection, spacing, locked references and the number of tiles.',
+};
+const hu: typeof en = {
+  arrange: 'Igazítás és elosztás', relative: 'Igazítás alapja', selection: 'Kijelölés', artboard: 'Rajzlap',
+  key: 'Kulcsobjektum', fixed: 'Rögzített térköz', gap: 'Térköz', horizontal: 'Vízszintes térköz', vertical: 'Függőleges térköz',
+  smart: 'Illesztés egyenlő térközökhöz', library: 'Szimbólumok és mintázatok', name: 'Új szimbólum neve',
+  save: 'Kijelölés mentése szimbólumként', symbol: 'Szimbólum', rename: 'Szimbólum átnevezése',
+  insert: 'Kapcsolt példány beszúrása', detach: 'Példány leválasztása', replace: 'Frissítés a kijelölésből',
+  warning: 'Lecseréled a rajzot az összes kapcsolt példányban és mintázatban?',
+  confirm: 'Összes frissítése', cancel: 'Szimbólum megtartása', remove: 'Szimbólum törlése',
+  used: 'Használatban van. Törlés előtt válaszd le vagy távolítsd el a kapcsolt példányokat és mintázatokat.',
+  pattern: 'Ismétlődő kitöltés', width: 'Motívum szélessége', gapX: 'Oszlopköz', gapY: 'Sorköz', angle: 'Mintázat forgatása (°)',
+  x: 'Mintázat X-eltolása', y: 'Mintázat Y-eltolása', apply: 'Mintázat alkalmazása', release: 'Korábbi kitöltés visszaállítása',
+  hint: 'A méretek helyi SVG-egységben értendők. Válassz kitöltött alakzatot vagy szöveget.',
+  error: 'Ellenőrizd a kijelölést, a térközt, a zárolt hivatkozásokat és az ismétlések számát.',
+};
+const de: typeof en = {
+  arrange: 'Ausrichten und verteilen', relative: 'Ausrichten an', selection: 'Auswahl', artboard: 'Zeichenfläche',
+  key: 'Schlüsselobjekt', fixed: 'Fester Abstand', gap: 'Abstand', horizontal: 'Horizontaler Abstand', vertical: 'Vertikaler Abstand',
+  smart: 'An gleichen Abständen einrasten', library: 'Symbole und Muster', name: 'Neuer Symbolname',
+  save: 'Auswahl als Symbol speichern', symbol: 'Symbol', rename: 'Symbol umbenennen', insert: 'Verknüpfte Instanz einfügen',
+  detach: 'Instanz lösen', replace: 'Aus Auswahl aktualisieren', warning: 'Alle verknüpften Instanzen und Muster aktualisieren?',
+  confirm: 'Alle aktualisieren', cancel: 'Symbol behalten', remove: 'Symbol löschen',
+  used: 'In Verwendung. Vor dem Löschen verknüpfte Instanzen und Muster lösen oder entfernen.',
+  pattern: 'Musterfüllung', width: 'Motivbreite', gapX: 'Spaltenabstand', gapY: 'Zeilenabstand', angle: 'Musterdrehung (°)',
+  x: 'Musterversatz X', y: 'Musterversatz Y', apply: 'Muster anwenden', release: 'Vorherige Füllung wiederherstellen',
+  hint: 'Maße in lokalen SVG-Einheiten. Eine gefüllte Form oder Text auswählen.',
+  error: 'Auswahl, Abstände, gesperrte Verweise und Anzahl der Kacheln prüfen.',
+};
+export const getVectorLayoutCopy = (locale: string) => locale === 'hu' ? hu : locale === 'de' ? de : en;

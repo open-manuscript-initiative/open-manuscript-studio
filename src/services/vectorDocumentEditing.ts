@@ -5,6 +5,11 @@ import { effectProperties, pruneEffects, readFilter, type GraphicEffects, type F
 import { readShape, shapeBox, shapeMetadata, shapePathData, SHAPE_KEY, type ShapeSettings } from './vectorShapes';
 import { editableLetters, letterBounds, restoreOutlinedText, setLetterPosition, type LetterLayout } from './vectorTypography';
 import type { LetterPosition } from './vectorFontOutlineProtocol';
+import {
+  beforePattern, createTile, libraryDefs, localHref, pruneTiles, readLibrary, readTile, symbolKey, symbolUse,
+  type ArtworkSymbol, type LibraryEdit, type TileSettings,
+} from './vectorSymbols';
+import { arrangeObjects, type Arrangement } from './vectorArrangement';
 import { paperMapping } from './vectorMeasurements';
 import { bezierJunction, canCreateHandles, createBezierHandles } from './vectorBezierHandles';
 import { inspectSvgImage, resolveSvgPresentations } from './svgImageEditing';
@@ -34,6 +39,8 @@ export interface VectorElementInfo {
   arrows?: Partial<Record<ArrowEnd, ArrowInfo>>;
   letters?: LetterLayout;
   effects?: FilterSettings;
+  tile?: TileSettings;
+  symbolId?: string;
   attributes: Record<string, string>; text?: string; path?: VectorPathSegment[];
   /** Editor metadata is stored in the SVG; effective flags include ancestors. */
   isLayer: boolean; ownLocked: boolean; locked: boolean; ownHidden: boolean; hidden: boolean;
@@ -50,8 +57,10 @@ export interface VectorDocumentView {
   /** Outermost SVG transform, conjugated into overlay/root-viewBox units. */
   rootMatrix: VectorMatrix;
   elements: VectorElementInfo[];
+  symbols: ArtworkSymbol[];
 }
 export type VectorDocumentEdit =
+  | LibraryEdit
   | { type: 'layer-add'; name: string }
   | { type: 'layer-role'; id: string; enabled: boolean }
   | { type: 'rename'; id: string; name: string }
@@ -63,6 +72,7 @@ export type VectorDocumentEdit =
   | { type: 'letter'; id: string; index: number; position: LetterPosition | null }
   | { type: 'restore-text'; id: string }
   | { type: 'reshape'; id: string; settings: ShapeSettings }
+  | { type: 'arrange'; ids: string[]; rule: Arrangement }
   | { type: 'effects'; id: string; settings: GraphicEffects }
   | { type: 'arrows'; id: string; settings: ArrowSettings }
   | { type: 'paint'; ids: string[]; channel: 'fill' | 'stroke'; rgb: string }
@@ -440,7 +450,7 @@ function pathBounds(segments: VectorPathSegment[]): VectorBounds {
   return fromPoints(points);
 }
 
-function localBounds(element: XmlElement, viewport: VectorBounds, resolved?: Record<string, string>, letters?: LetterLayout): VectorBounds | undefined {
+export function localBounds(element: XmlElement, viewport: VectorBounds, resolved?: Record<string, string>, letters?: LetterLayout): VectorBounds | undefined {
   const n = (name: string, fallback = 0) => length(element.getAttribute(name), fallback,
     /^(?:y|y1|y2|cy|height|ry)$/.test(name) ? viewport.height : name === 'r' ? Math.hypot(viewport.width, viewport.height) / Math.SQRT2 : viewport.width);
   switch (element.localName) {
@@ -514,6 +524,8 @@ function inspect(source: string, identifyStops = false): Inspected {
   const list: VectorElementInfo[] = [], byId = new Map<string, XmlElement>(), parentMatrices = new Map<string, VectorMatrix>(), viewports = new Map<string, VectorBounds>();
   const allNodes = new Map(allElements(root).filter(element => element.hasAttribute('id')).map(element => [element.getAttribute('id')!, element]));
   const presentations = resolveSvgPresentations(new TextEncoder().encode(serialized(document)));
+  const symbols = root.getElementsByTagNameNS(SVG, 'symbol').length ? readLibrary(root, referencesIn(root)) : [];
+  const library = new Set(symbols.map(item => item.id));
   const hasStyles = !!root.getElementsByTagName('style').length;
   const outer = root.cloneNode(false) as XmlElement;
   outer.setAttribute('x', '0'); outer.setAttribute('y', '0'); outer.setAttribute('width', String(admitted.width)); outer.setAttribute('height', String(admitted.height));
@@ -550,6 +562,12 @@ function inspect(source: string, identifyStops = false): Inspected {
       const info = ref && arrowInfo(allNodes.get(ref), side);
       if (info) (entry.arrows ??= {})[side] = info;
     }
+    const fillId = markerId(resolved.fill);
+    if (fillId) entry.tile = readTile(allNodes.get(fillId));
+    if (tag === 'use') {
+      const symbol = localHref(element);
+      if (symbol && library.has(symbol)) entry.symbolId = symbol;
+    }
     const filter = markerId(resolved.filter);
     if (filter) entry.effects = readFilter(allNodes.get(filter), hasStyles, presentations);
     if (tag === 'text') {
@@ -568,12 +586,12 @@ function inspect(source: string, identifyStops = false): Inspected {
   };
   visit(root, identity(), viewBox, -1);
   return { document, byId, parentMatrices, viewports, presentations, svg: serialized(document), width: admitted.width, height: admitted.height,
-    viewBox, preserveAspectRatio: root.getAttribute('preserveAspectRatio') || 'xMidYMid meet', rootMatrix, elements: list };
+    viewBox, preserveAspectRatio: root.getAttribute('preserveAspectRatio') || 'xMidYMid meet', rootMatrix, elements: list, symbols };
 }
 
 export function inspectVectorDocument(source: string): VectorDocumentView {
-  const { svg, width, height, viewBox, preserveAspectRatio, rootMatrix, elements: list } = inspect(source);
-  return { svg, width, height, viewBox, preserveAspectRatio, rootMatrix, elements: list };
+  const { svg, width, height, viewBox, preserveAspectRatio, rootMatrix, elements: list, symbols } = inspect(source);
+  return { svg, width, height, viewBox, preserveAspectRatio, rootMatrix, elements: list, symbols };
 }
 function selected(state: Inspected, ids: readonly string[]): XmlElement[] {
   if (!Array.isArray(ids) || !ids.length || ids.length > 1024 || new Set(ids).size !== ids.length) invalid('Select one or more distinct vector objects.');
@@ -594,28 +612,34 @@ function editable(state: Inspected, ids: readonly string[], descendants = true):
       state.elements.find(item => item.id === child.getAttribute('id'))?.locked))
       unsupported('The selection contains a locked object. Unlock it before changing its container.');
   }
-  {
-    // A locked <use> or textPath must not be changed indirectly by editing its
-    // unlocked source. Follow the already-admitted local reference graph once.
-    const pending = state.elements.filter(item => item.locked).map(item => state.byId.get(item.id)!);
-    if (!pending.length) return roots;
-    // Container additions change the referenced container without modifying
-    // its unrelated locked children. They still change a locked <use> of it.
-    const changed = new Set(descendants ? roots.flatMap(element => allElements(element)) : roots);
-    const all = new Map(allElements(state.document.documentElement!).map(element => [element.getAttribute('id'), element]));
-    const visited = new Set<XmlElement>();
-    while (pending.length) {
-      const element = pending.pop()!;
-      if (visited.has(element)) continue;
-      visited.add(element);
-      if (changed.has(element)) unsupported('This object is referenced by a locked object. Unlock that object before editing its source.');
-      pending.push(...elements(element));
-      for (const id of localReferences(element, state.presentations[element.getAttribute('id')!])) {
-        const referenced = all.get(id); if (referenced) pending.push(referenced);
-      }
+  checkLockedReferences(state, roots, descendants);
+  return roots;
+}
+
+function checkLockedReferences(state: Inspected, roots: XmlElement[], descendants = true) {
+  // A locked <use> or textPath must not be changed indirectly by editing its
+  // unlocked source. Follow the already-admitted local reference graph once.
+  const pending = state.elements.filter(item => item.locked).map(item => state.byId.get(item.id)!);
+  if (!pending.length) return;
+  // Container additions change the referenced container without modifying
+  // its unrelated locked children. They still change a locked <use> of it.
+  const changed = new Set(descendants ? roots.flatMap(element => allElements(element)) : roots);
+  const all = new Map(allElements(state.document.documentElement!).map(element => [element.getAttribute('id'), element]));
+  const visited = new Set<XmlElement>();
+  while (pending.length) {
+    const element = pending.pop()!;
+    if (visited.has(element)) continue;
+    visited.add(element);
+    if (changed.has(element)) unsupported('This object is referenced by a locked object. Unlock that object before editing its source.');
+    pending.push(...elements(element));
+    for (const id of localReferences(element, state.presentations[element.getAttribute('id')!])) {
+      const referenced = all.get(id); if (referenced) pending.push(referenced);
     }
   }
-  return roots;
+}
+
+function referencesIn(root: XmlElement): Set<string> {
+  return new Set(allElements(root).flatMap(node => localReferences(node)));
 }
 
 function localReferences(element: XmlElement, presentation?: Record<string, string>): string[] {
@@ -694,6 +718,7 @@ function writeAttributes(element: XmlElement, changes: Record<string, string | n
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) invalid('The vector attributes are invalid.');
   for (const [name, raw] of Object.entries(changes)) {
     if (!writable.has(name)) unsupported(`The ${name} attribute is not editable through this control.`);
+    if (name === 'fill') element.removeAttribute(beforePattern);
     const previous = style(element);
     if (raw === null) {
       element.removeAttribute(name); delete previous[name];
@@ -1138,6 +1163,22 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       setLetterPosition(one(command.id), layout, command.index, command.position);
       break;
     }
+    case 'symbol-save': case 'symbol-place': case 'symbol-rename': case 'symbol-delete': case 'symbol-detach': case 'pattern':
+      editLibrary(state, command); break;
+    case 'arrange': {
+      const ids = new Set(selected(state, command.ids).map(item => item.getAttribute('id')));
+      const items = state.elements.filter(item => ids.has(item.id));
+      const { x, y, sx, sy } = paperMapping(state);
+      const sheet = { x: -x / sx, y: -y / sy, width: state.width / sx, height: state.height / sy };
+      for (const { id, delta } of arrangeObjects(items, sheet, command.rule)) {
+        if (Math.abs(delta) < 1e-9) continue;
+        const el = one(id), parent = state.parentMatrices.get(id)!;
+        const move = command.rule.axis === 'x' ? translation(delta, 0) : translation(0, delta);
+        const local = multiplyVectorMatrices(multiplyVectorMatrices(invertVectorMatrix(parent), move), parent);
+        writeTransform(el, multiplyVectorMatrices(local, ownTransform(el, state.presentations[id])));
+      }
+      break;
+    }
     case 'effects': {
       const element = one(command.id);
       const item = state.elements.find(el => el.id === command.id)!;
@@ -1271,10 +1312,12 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
     }
     default: invalid('The vector operation is unsupported.');
   }
+  if (root.getElementsByTagNameNS(SVG, 'pattern').length &&
+      ['pattern', 'delete', 'symbol-delete', 'symbol-save', 'attributes', 'paint', 'restore-text'].includes(command.type))
+    pruneTiles(root, referencesIn(root));
   if ((command.type === 'effects' || command.type === 'delete' || command.type === 'restore-text') &&
       root.getElementsByTagNameNS(SVG, 'filter').length) {
-    const referenced = new Set(allElements(root).flatMap(node => localReferences(node)));
-    pruneEffects(root, referenced);
+    pruneEffects(root, referencesIn(root));
   }
   if (command.type === 'arrows' || command.type === 'delete' ||
       (command.type === 'paint' && command.channel === 'stroke') ||
@@ -1282,4 +1325,114 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
     pruneArrowheads(root);
   }
   return inspectSvgImage(new TextEncoder().encode(serialized(state.document))).svg;
+}
+
+function editLibrary(state: Inspected, command: LibraryEdit) {
+  const { document, symbols } = state, root = document.documentElement!;
+  const symbol = (id: string) => {
+    const entry = symbols.find(item => item.id === id);
+    if (!entry) unsupported('Select a symbol in this drawing.');
+    return entry;
+  };
+  const definition = (entry: ArtworkSymbol) => {
+    const node = Array.from(root.getElementsByTagNameNS(SVG, 'symbol')).find(el => el.getAttribute('id') === entry.id);
+    if (!entry.managed || !node || allElements(node).some(el => el.getAttribute('data-omi-vector-locked') === 'true'))
+      unsupported('Choose an editable Studio symbol.');
+    return node;
+  };
+  const editableDefinition = (id: string) => {
+    editableContainer(state, root);
+    const node = definition(symbol(id));
+    checkLockedReferences(state, [node]);
+    return node;
+  };
+  if (command.type === 'symbol-delete' || command.type === 'symbol-rename') {
+    const node = editableDefinition(command.symbol);
+    if (command.type === 'symbol-rename') node.setAttribute(symbolKey, vectorName(command.name));
+    else {
+      if (symbol(command.symbol).referenced) unsupported('Detach or remove all symbol instances first.');
+      node.parentNode!.removeChild(node);
+    }
+    return;
+  }
+  if (command.type === 'symbol-save') {
+    editableContainer(state, root);
+    const old = command.replace === undefined ? undefined : editableDefinition(command.replace);
+    if (!old && symbols.length >= 128) unsupported('The symbol library is full.');
+    const roots = new Set(selected(state, command.ids).map(el => el.getAttribute('id')));
+    const items = state.elements.filter(item => roots.has(item.id));
+    if (items.some(item => item.isLayer)) unsupported('Select objects inside the layer.');
+    const box = union(items.map(item => item.bounds));
+    if (box.width < 1e-6 || box.height < 1e-6) unsupported('A symbol needs a positive width and height.');
+    // The clipboard projection freezes the cascade, resolves percentages and
+    // flattens ancestor transforms. Keep references to this drawing's defs.
+    const snapshot = new DOMParser().parseFromString(copyVectorObjects(state.svg, command.ids), 'image/svg+xml');
+    const master = document.createElementNS(SVG, 'symbol');
+    for (const child of elements(snapshot.documentElement!)) if (drawable.has(child.localName ?? ''))
+      master.appendChild(document.importNode(child, true));
+    remapCloneIds(document, master);
+    master.setAttribute('id', old?.getAttribute('id') ?? uniqueId(document, 'omi-symbol'));
+    master.setAttribute(symbolKey, vectorName(command.name));
+    master.setAttribute('viewBox', [box.x, box.y, box.width, box.height].map(format).join(' '));
+    master.setAttribute('preserveAspectRatio', 'none');
+    master.setAttribute('style', 'overflow:visible !important');
+    if (old) old.parentNode!.replaceChild(master, old);
+    else libraryDefs(root).appendChild(master);
+    return;
+  }
+  if (command.type === 'symbol-place') {
+    const entry = symbol(command.symbol);
+    const parent = command.parentId ? state.byId.get(command.parentId) : root;
+    if (!parent || (parent !== root && parent.getAttribute('data-omi-vector-layer') !== 'true'))
+      unsupported('Select a drawing layer.');
+    editableContainer(state, parent);
+    const matrix = parent === root ? state.rootMatrix : state.elements.find(item => item.id === command.parentId)!.matrix;
+    const { x, y, sx, sy } = paperMapping(state);
+    const centre = translation((state.width / 2 - x) / sx - entry.width / 2, (state.height / 2 - y) / sy - entry.height / 2);
+    const use = symbolUse(root, uniqueId(document, 'omi-instance'), entry.id, entry.width, entry.height);
+    writeTransform(use, multiplyVectorMatrices(invertVectorMatrix(matrix), centre));
+    parent.appendChild(use);
+    return;
+  }
+  const item = state.elements.find(el => el.id === command.id)!;
+  const target = state.byId.get(command.id)!;
+  if (command.type === 'symbol-detach') {
+    if (!item.symbolId) unsupported('Select a linked instance.');
+    const entry = symbol(item.symbolId), source = definition(entry);
+    const box = localBounds(target, state.viewports.get(item.id)!)!;
+    if (!box.width || !box.height) unsupported('This instance has no visible size.');
+    const group = document.createElementNS(SVG, 'g');
+    for (const attr of Array.from(target.attributes)) {
+      if (attr.localName === 'href' || ['x', 'y', 'width', 'height'].includes(attr.name)) continue;
+      group.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+    }
+    freezePresentation(group, state.presentations[item.id]);
+    const sx = box.width / entry.width, sy = box.height / entry.height;
+    const placement: VectorMatrix = [sx, 0, 0, sy, box.x - entry.x * sx, box.y - entry.y * sy];
+    const children = document.createElementNS(SVG, 'g');
+    for (const child of elements(source)) {
+      if (!drawable.has(child.localName ?? '')) unsupported('This symbol has unsupported child content.');
+      const clone = child.cloneNode(true) as XmlElement;
+      writeTransform(clone, multiplyVectorMatrices(placement, ownTransform(child, state.presentations[child.getAttribute('id')!])));
+      children.appendChild(clone);
+    }
+    remapCloneIds(document, children);
+    for (const child of elements(children)) group.appendChild(child);
+    for (const child of elements(target)) if (['title', 'desc'].includes(child.localName ?? '')) group.appendChild(child.cloneNode(true));
+    target.parentNode!.replaceChild(group, target);
+    return;
+  }
+  if (!['rect', 'circle', 'ellipse', 'polygon', 'polyline', 'path', 'text'].includes(item.tag))
+    unsupported('Select a filled shape or text object.');
+  if (command.tile === null) {
+    if (!item.tile) unsupported('Choose an object with a Studio pattern.');
+    const before = target.getAttribute(beforePattern) ?? 'none';
+    if (!before || before.length > 4096 || /[;{}]/.test(before)) invalid('Invalid saved fill.');
+    writeAttributes(target, { fill: before });
+    return;
+  }
+  const fill = createTile(root, symbol(command.tile.symbol), command.tile, stem => uniqueId(document, stem));
+  const saved = item.tile ? target.getAttribute(beforePattern) : item.attributes.fill;
+  writeAttributes(target, { fill });
+  target.setAttribute(beforePattern, saved ?? 'black');
 }

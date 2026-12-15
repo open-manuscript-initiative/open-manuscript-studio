@@ -238,3 +238,37 @@ test('JATS compatibility PNG renders graphic effects without changing the editab
   expect(transfer[0]!.alpha).toBe(0);
   expect(transfer[1]!.alpha).toBeGreaterThan(180);
 });
+
+test('JATS compatibility PNG renders a linked symbol, repeating motifs and transparent gaps', async ({ page }) => {
+  await installMockStudioApi(page); await page.goto('/');
+  const transfer = await page.evaluate(async capability => {
+    const [{ prepareJatsImages }, { createVersionedTestManuscript }, { applyVectorDocumentEdit, inspectVectorDocument }] = await Promise.all([
+      import('/src/services/publicationArtifact.ts'), import('/tests/testManuscriptFixture.ts'),
+      import('/src/services/vectorDocumentEditing.ts'),
+    ]);
+    const master = applyVectorDocumentEdit('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100">' +
+      '<rect id="stamp" width="20" height="20" fill="#007799"/><rect id="paper" x="90" width="70" height="90"/></svg>',
+      { type: 'symbol-save', ids: ['stamp'], name: 'Fejléc' });
+    const symbol = inspectVectorDocument(master).symbols[0]!.id;
+    const linked = applyVectorDocumentEdit(master, { type: 'symbol-place', symbol });
+    const drawing = applyVectorDocumentEdit(linked, { type: 'pattern', id: 'paper',
+      tile: { symbol, width: 20, gapX: 10, gapY: 10, x: 0, y: 0, angle: 0 } });
+    const manuscript = createVersionedTestManuscript();
+    manuscript.sections[0]!.blocks = [{ id: 'artwork', type: 'image', content: '', visual: { kind: 'image',
+      src: 'data:image/svg+xml,' + encodeURIComponent(drawing), mediaType: 'image/svg+xml', alt: 'Linked decorations' } }];
+    const original = JSON.stringify(manuscript);
+    const output = await prepareJatsImages(manuscript, manuscript.id,
+      'https://journal.example.test/12/13/OMI_IMAGE_SHA256', capability);
+    const image = output.images[0]!, png = new Image();
+    png.src = 'data:' + image.mediaType + ';base64,' + image.contentBase64;
+    await png.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 100;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(png, 0, 0, 160, 100);
+    return { media: image.mediaType, preserved: original === JSON.stringify(manuscript),
+      pixels: [80, 100, 115, 130].map(x => Array.from(context.getImageData(x, 45, 1, 1).data)) };
+  }, support);
+  const teal = [0, 119, 153, 255];
+  expect(transfer).toEqual({ media: 'image/png', preserved: true, pixels: [teal, teal, [0, 0, 0, 0], teal] });
+});

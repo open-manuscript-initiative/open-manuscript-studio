@@ -1,3 +1,4 @@
+import { equalSpacing, type GapGuide } from './vectorArrangement';
 import { ImageEditingError } from '../model/imageEditing';
 import { transformVectorPoint, type VectorBounds, type VectorElementInfo, type VectorPathSegment } from './vectorDocumentEditing';
 
@@ -7,8 +8,9 @@ export interface VectorGuide { id: string; axis: 'x' | 'y'; position: number }
 export type VectorSnapKind = 'grid' | 'guide' | 'edge' | 'centre' | 'node';
 export interface VectorSnapLine { position: number; kind: VectorSnapKind; targetId?: string }
 export interface VectorSnapNode extends VectorPoint { targetId?: string }
-export interface VectorSnapTargets { x: VectorSnapLine[]; y: VectorSnapLine[]; nodes: VectorSnapNode[] }
+export interface VectorSnapTargets { boxes?: VectorBounds[]; x: VectorSnapLine[]; y: VectorSnapLine[]; nodes: VectorSnapNode[] }
 export type VectorSnapIndicator =
+  | GapGuide
   | { kind: Exclude<VectorSnapKind, 'node'>; axis: 'x' | 'y'; position: number; targetId?: string }
   | { kind: 'node'; point: VectorPoint; targetId?: string };
 export interface VectorSnapContext {
@@ -100,6 +102,7 @@ export function buildVectorPenPath(anchors: readonly VectorPenAnchor[], close = 
 export function collectVectorSnapTargets(elements: readonly VectorElementInfo[], options: {
   excludeIds?: readonly string[];
   bounds?: boolean;
+  spacing?: boolean;
   nodes?: boolean;
   editingNode?: { id: string; index: number; indices?: readonly number[] };
 } = {}): VectorSnapTargets {
@@ -123,6 +126,8 @@ export function collectVectorSnapTargets(elements: readonly VectorElementInfo[],
   for (const element of elements) {
     if (element.hidden || element.locked || ancestors.has(element.id)) continue;
     const omitted = excludedByParent(element);
+    if (options.spacing && !omitted && !element.isLayer && element.bounds.width > 0 && element.bounds.height > 0)
+      (targets.boxes ??= []).push(element.bounds);
     if (options.bounds !== false && !omitted && !element.isLayer) {
       const bounds = element.bounds;
       for (const axis of ['x', 'y'] as const) {
@@ -226,6 +231,20 @@ export function snapVectorTranslation(bounds: VectorBounds, delta: VectorPoint, 
     x: bounds.x + delta.x + bounds.width * x, y: bounds.y + delta.y + bounds.height * y,
   })));
   const snapped = snapAnchors(anchors, context);
+  const boxes = context.targets?.boxes;
+  if (boxes && context.enabled && !context.bypass && !snapped.indicators.some(item => item.kind === 'node')) {
+    const moved = { ...bounds, x: bounds.x + delta.x, y: bounds.y + delta.y };
+    for (const axis of ['x', 'y'] as const) {
+      const current = snapped.indicators.find(item => item.kind !== 'node' && item.axis === axis);
+      const tolerance = context.tolerancePx / (axis === 'x' ? context.scaleX : context.scaleY);
+      const match = equalSpacing(moved, boxes, axis, tolerance);
+      if (!match || (current && (Math.abs(snapped.delta[axis]) < Math.abs(match.correction) - 1e-8 ||
+        (current.kind === 'guide' && Math.abs(snapped.delta[axis]) <= Math.abs(match.correction) + 1e-8)))) continue;
+      snapped.delta[axis] = match.correction;
+      if (current) snapped.indicators.splice(snapped.indicators.indexOf(current), 1);
+      snapped.indicators.push(match.guide);
+    }
+  }
   return { delta: point({ x: delta.x + snapped.delta.x, y: delta.y + snapped.delta.y }), indicators: snapped.indicators };
 }
 
