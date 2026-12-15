@@ -10,6 +10,7 @@ import {
 } from '../src/services/vectorDocumentEditing.ts';
 import { inspectSvgImage, resolveSvgPresentations } from '../src/services/svgImageEditing.ts';
 import { checkEffectCanvas, effectHandlePoint, moveEffectPoint, translatedEffectPath } from '../src/services/vectorEffectGeometry.ts';
+import { changeGradientStop, gradientGeometry, gradientOffset, gradientSpace, moveGradientHandle } from '../src/services/vectorGradientGeometry.ts';
 import { getVectorDefinitionsCopy } from '../src/i18n/vectorDefinitions.ts';
 
 const svg = (body: string, root = '') => '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100" ' + root + '>' + body + '</svg>';
@@ -57,6 +58,9 @@ test('radial geometry, transformed user-space gradients, opacity and CSS stop co
   assert.equal(definition.kind, 'radial'); assert.equal(definition.units, 'userSpaceOnUse'); assert.equal(definition.spread, 'reflect');
   assert.deepEqual(definition.stops, gradient.stops);
   sameMatrix(parseVectorTransform(definition.transform), parseVectorTransform(gradient.transform));
+  const rendered = resolveSvgPresentations(new TextEncoder().encode(output));
+  const appliedId = inspect(output).objects.a!.strokeGradient!;
+  sameMatrix(parseVectorTransform(rendered[appliedId]!.transform!), parseVectorTransform(gradient.transform));
   assert.equal(paint(output, 'a', 'fill'), '#ff0000');
   const inherited = svg('<style>.cool { stop-color: #0000ff !important; stop-opacity: .5 }</style><defs>' +
     '<linearGradient id="original" x1="20%"><stop class="cool" offset="0"/><stop offset="1" stop-color="white"/></linearGradient>' +
@@ -440,4 +444,90 @@ test('imported labels sharing an xlink baseline can diverge without rewriting th
   assert.throws(() => edit(source.replace('<defs>', '<style>text {fill:blue}</style><defs>'), change));
   assert.throws(() => edit(source.replace('<path ', '<path data-omi-vector-locked="true" '), change));
   assert.throws(() => edit(source.replace('<text id="a"', '<text data-omi-vector-locked="true" id="a"'), change));
+});
+
+test('gradient handles resolve a transformed paint inside a rotated geometric box, then invert a canvas drag', () => {
+  const shape = object(svg('<g transform="translate(120 0) rotate(90)"><rect id="a" x="10" y="20" width="60" height="40"/></g>'), 'a');
+  const g = { ...defaultVectorGradient(), transform: 'translate(.1 .2) scale(.5)' };
+  const space = gradientSpace(shape, g);
+  sameMatrix(space.matrix, [0, 30, -20, 0, 92, 16]);
+  const { axis: [a, b] } = gradientGeometry(space, g);
+  sameMatrix([a.x, a.y, b.x, b.y], [92, 16, 92, 46]);
+  const result = moveGradientHandle(space, g, 'end', { x: 82, y: 31 });
+  assert.equal(result.kind, 'linear');
+  assert.equal(result.x2, '50%'); assert.equal(result.y2, '50%');
+  assert.equal(result.x1, '0%');
+  assert.equal(g.transform, 'translate(.1 .2) scale(.5)');
+});
+
+test('moving an entire gradient retains mixed units and its vector in a nested viewport', () => {
+  const shape = object(svg('<svg x="20" y="10" width="100" height="50" viewBox="0 0 400 200">' +
+    '<rect id="a" width="400" height="200"/></svg>'), 'a');
+  const g: VectorGradient = { ...defaultVectorGradient(), kind: 'linear', units: 'userSpaceOnUse',
+    x1: '25.4mm', y1: '50%', x2: '75%', y2: '72pt' };
+  const space = gradientSpace(shape, g);
+  const { axis: [a, b] } = gradientGeometry(space, g);
+  sameMatrix([a.x, a.y, b.x, b.y], [44, 35, 95, 34]);
+  const moved = moveGradientHandle(space, g, 'move', { x: 68, y: 23 });
+  assert.equal(moved.kind, 'linear');
+  assert.deepEqual([moved.x1, moved.y1, moved.x2, moved.y2], ['50.8mm', '26%', '99%', '36pt']);
+  const output = edit(base, { type: 'gradient', ids: ['a'], paint: 'stroke', gradient: moved });
+  assert.deepEqual(inspect(output).gradients[0]!.gradient, moved);
+});
+
+test('non-square radial gradients have independent inner and outer handles and translate their focus with the centre', () => {
+  const g: VectorGradient = { ...defaultVectorGradient(), kind: 'radial',
+    cx: '50%', cy: '.5', fx: '25%', fy: '25%', r: '50%', fr: '10%' };
+  const space = gradientSpace(object(base, 'a'), g);
+  const { handles, axis } = gradientGeometry(space, g);
+  assert.deepEqual(handles.centre, { x: 40, y: 30 });
+  assert.deepEqual(handles.focus, { x: 25, y: 20 });
+  assert.deepEqual(handles.inner, { x: 25, y: 16 });
+  assert.deepEqual(axis, [{ x: 31, y: 20 }, { x: 70, y: 30 }]);
+  const shifted = moveGradientHandle(space, g, 'centre', { x: 46, y: 34 });
+  assert.equal(shifted.kind, 'radial');
+  assert.deepEqual([shifted.cx, shifted.cy, shifted.fx, shifted.fy], ['60%', '0.6', '35%', '35%']);
+  const focused = moveGradientHandle(space, shifted, 'focus', { x: 22, y: 18 });
+  assert.equal(focused.kind, 'radial');
+  assert.deepEqual([focused.cx, focused.cy, focused.fx, focused.fy], ['60%', '0.6', '20%', '20%']);
+  const resized = moveGradientHandle(space, moveGradientHandle(space, g, 'radius', { x: 40, y: 40 }), 'inner', { x: 25, y: 12 });
+  assert.equal(resized.kind, 'radial');
+  assert.equal(resized.r, '25%'); assert.equal(resized.fr, '20%');
+});
+
+test('percentage radii in SVG units use the normalized viewport diagonal', () => {
+  const g: VectorGradient = { ...defaultVectorGradient('radial'), units: 'userSpaceOnUse' };
+  const space = gradientSpace(object(base, 'b'), g);
+  const { handles, circles } = gradientGeometry(space, g);
+  sameMatrix([handles.radius!.x, handles.radius!.y, circles[0]!.r], [100 + Math.sqrt(6250), 50, Math.sqrt(6250)]);
+  assert.deepEqual(gradientGeometry(space, moveGradientHandle(space, g, 'inner', { x: 100, y: 50 })).handles.focus, { x: 100, y: 50 });
+});
+
+test('dragging stops projects on a slanted rail and preserves hard edges, alpha, neighbours and input identity', () => {
+  const g = defaultVectorGradient();
+  g.stops.splice(1, 0, { offset: .25, color: 'blue', opacity: .5 }, { offset: .7, color: 'red', opacity: 0 });
+  const axis: [{ x: number; y: number }, { x: number; y: number }] = [{ x: 5, y: 10 }, { x: 25, y: 30 }];
+  assert.equal(gradientOffset(axis, { x: 10, y: 25 }), .5);
+  assert.equal(gradientOffset(axis, { x: 0, y: 0 }), 0);
+  assert.equal(gradientOffset(axis, { x: 70, y: 80 }), 1);
+  const next = changeGradientStop(g, 1, { offset: .9 });
+  assert.deepEqual(next.stops[1], { offset: .7, color: 'blue', opacity: .5 });
+  assert.deepEqual(next.stops[2], g.stops[2]);
+  assert.equal(g.stops[1]!.offset, .25);
+  assert.throws(() => changeGradientStop(g, 1, { color: 'url(#paint)' }));
+  assert.throws(() => changeGradientStop(g, 1, { opacity: NaN }));
+  assert.throws(() => gradientOffset([axis[0], axis[0]], axis[0]));
+});
+
+test('gradient geometry rejects locked, hidden, singular, estimated and nonfinite targets', () => {
+  const g = defaultVectorGradient(), a = object(base, 'a');
+  for (const shape of [{ ...a, locked: true }, { ...a, hidden: true }, { ...a, geometryBox: undefined },
+    object(svg('<line id="a" x2="20"/>'), 'a'), object(svg('<text id="a">Text</text>'), 'a')])
+    assert.throws(() => gradientSpace(shape, g));
+  assert.doesNotThrow(() => gradientSpace(object(svg('<line id="a" x2="20"/>'), 'a'), { ...g, units: 'userSpaceOnUse' }));
+  assert.throws(() => gradientSpace(a, { ...g, transform: 'scale(0)' }));
+  const space = gradientSpace(a, g);
+  assert.throws(() => moveGradientHandle(space, g, 'start', { x: Infinity, y: 0 }));
+  assert.throws(() => moveGradientHandle(space, g, 'focus', { x: 30, y: 10 }));
+  assert.throws(() => moveGradientHandle(space, defaultVectorGradient('radial'), 'radius', { x: 40, y: 30 }));
 });

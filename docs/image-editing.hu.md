@@ -190,6 +190,42 @@ A **Színátmenet megfordítása** tükrözi a színpontok helyét és sorrendj�
 A fedettség a színponttal együtt mozog. Az eredményt a **Színátmenet alkalmazása**
 gombbal rögzítheted.
 
+### Színátmenet a vásznon
+
+1. Jelölj ki egy alakzatot, majd válaszd ki a kitöltést vagy a körvonalat.
+   Használhatod a meglévő színátmenetet, vagy beállíthatsz egy újat.
+   Nyomd meg a **Színátmenet szerkesztése a vásznon** gombot.
+2. Lineáris átmenetnél húzd a kezdőpontot vagy a végpontot. A köztük
+   lévő vonallal az egész átmenetet elmozdíthatod. A rács és a segédvonalak
+   érvényben maradnak. Az **Alt** átmenetileg kikapcsolja az illesztést.
+3. Sugárirányú átmenetnél a gyűrűvel együtt mozdul a középpont és a
+   fókusz. A kis sárga ponttal külön mozgathatod a fókuszt. A külső és
+   belső sugarat húzással vagy számmal állíthatod be. Ha a belső sugár
+   nulla, válaszd a **Belső sugár** elemet a fogantyúk listájából.
+4. A vonalra duplán kattintva vagy kétszer koppintva új színpontot
+   szúrhatsz be. A kezdőszínt és a fedettséget a két szomszédos színpont
+   alapján számítja a szerkesztő. A **Színpont hozzáadása** gomb a
+   legnagyobb szabad szakasz közepére teszi az új pontot. A színpontok
+   a szomszédjukig húzhatók. Egymásra húzva éles színváltást adnak.
+   Az egymást fedő pontokat a **Kijelölt színpont** listából választhatod ki.
+5. A vásznon a nyílgombokkal finomíthatod a kijelölt fogantyú vagy
+   színpont helyét. A **Shift** tízszeres lépésközt ad. A színpontot
+   a **Delete** billentyűvel törölheted, ha legalább két pont megmarad.
+6. Az előnézetben külön visszavonhatod és megismételheted a lépéseket.
+   Az **Escape** húzás közben az aktuális mozdulatot szakítja meg, egyébként
+   visszatér a panelen megadott értékekhez. A **Színátmenet alkalmazása**
+   egyetlen visszavonható lépésben menti a változtatásokat a képszerkesztőbe.
+   Az azonos átmenetet használó többi objektum változatlan marad.
+
+A vásznon egyszerre egy látható, szerkeszthető objektummal dolgozhatsz.
+A relatív elhelyezéshez ismert, pozitív szélességű és magasságú befoglaló
+téglalap szükséges. Szövegnél és vízszintes vagy függőleges vonalnál
+válassz SVG-koordinátákat. A beágyazott SVG-k százalékos értékei a saját
+rajzterükhöz igazodnak. A pontok X és Y mezői a vászon koordinátáit
+mutatják, a mentés megőrzi az átmenet eredeti mértékegységeit.
+
+### Vágás és maszkolás
+
 Vágáshoz vagy maszkoláshoz jelöld ki a célelemet, majd válaszd ki a
 forrásalakzatot a panelen. A **vágógörbe** geometriai határt ad; az
 **alfa-maszk** a fedettséget, a **fényességmaszk** a szín világosságát és

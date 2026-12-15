@@ -453,3 +453,143 @@ test('editing a text baseline redraws live glyphs while preserving the original 
   await expect.poll(() => vectorDraftAttribute(page, 'label', 'x')).toBe('200');
   expect(await vectorDraftAttribute(page, 'label', 'y')).toBe('55');
 });
+
+const gradientArt = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240">' +
+  '<defs><linearGradient id="tint" y1="50%" y2="50%"><stop offset="0" stop-color="#ff0000"/>' +
+  '<stop offset="1" stop-color="#0000ff"/></linearGradient></defs>' +
+  '<rect id="target" x="30" y="40" width="150" height="140" fill="url(#tint)" stroke="#123456" stroke-width="8"/>' +
+  '<rect id="peer" x="220" y="40" width="150" height="140" fill="url(#tint)" data-omi-vector-locked="true"/></svg>';
+
+test('on-canvas linear gradient changes rendered fill only on the chosen shape, with local and global undo', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, gradientArt);
+  await dialog.locator('[data-element-id="target"]').click();
+  const original = await vectorDraft(page);
+  const peer = await vectorDraftPixel(page, 330, 100);
+  const target = await vectorDraftPixel(page, 140, 100);
+  await dialog.getByRole('button', { name: 'Edit gradient on canvas' }).click();
+  const panel = dialog.locator('.vector-gradient-editor');
+  await panel.getByRole('application').scrollIntoViewIfNeeded();
+  await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeDisabled();
+  const handle = panel.locator('[data-gradient-handle="end"]');
+  await expect(handle).toHaveAttribute('cx', '180');
+  const start = await vectorCanvasPoint(page, 180, 110), dest = await vectorCanvasPoint(page, 105, 110);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down(); await page.mouse.move(dest.x, dest.y, { steps: 4 }); await page.mouse.up();
+  await expect.poll(() => vectorDraftPixel(page, 140, 100)).toEqual([0, 0, 255, 255]);
+  await expect.poll(() => vectorDraftPixel(page, 330, 100)).toEqual(peer);
+  await panel.getByRole('button', { name: 'Undo gradient edit' }).click();
+  await expect.poll(() => vectorDraftPixel(page, 140, 100)).toEqual(target);
+  await panel.getByRole('button', { name: 'Redo gradient edit' }).click();
+  await panel.getByRole('button', { name: 'Apply gradient', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(() => vectorDraftAttribute(page, 'target', 'fill')).not.toBe('url(#tint)');
+  expect(await vectorDraftAttribute(page, 'target', 'stroke')).toBe('#123456');
+  expect(await vectorDraftAttribute(page, 'peer', 'fill')).toBe('url(#tint)');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('on-canvas gradient inserts an interpolated stop, drags it and keeps its opacity when reversed', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, gradientArt);
+  await dialog.locator('[data-element-id="target"]').click();
+  await dialog.getByRole('button', { name: 'Edit gradient on canvas' }).click();
+  const panel = dialog.locator('.vector-gradient-editor');
+  await panel.getByRole('application').scrollIntoViewIfNeeded();
+  const middle = await vectorCanvasPoint(page, 105, 110);
+  await page.mouse.dblclick(middle.x, middle.y);
+  const stops = panel.locator('[data-gradient-stop]');
+  await expect(stops).toHaveCount(3);
+  const color = await stops.nth(1).getAttribute('fill');
+  expect(color).toMatch(/^#(?:7f|80)00(?:7f|80)$/);
+  const coords = await stops.nth(1).boundingBox();
+  const x = coords!.x + coords!.width / 2, y = coords!.y + coords!.height / 2;
+  const offset = (await vectorCanvasPoint(page, 142.5, 110)).x - middle.x;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + offset, y, { steps: 3 }); await page.mouse.up();
+  const pos = panel.getByRole('spinbutton', { name: 'Stop position (%)' });
+  expect(Number(await pos.inputValue())).toBeCloseTo(75, 0);
+  await fillStudioField(panel.getByRole('spinbutton', { name: 'Stop opacity (%)' }), '40');
+  await panel.getByRole('button', { name: 'Reverse gradient colors' }).click();
+  expect(Number(await pos.inputValue())).toBeCloseTo(25, 0);
+  await expect(stops.nth(1)).toHaveAttribute('fill-opacity', '0.4');
+  await panel.getByRole('button', { name: 'Remove color stop' }).click();
+  await expect(stops).toHaveCount(2);
+  await panel.getByRole('button', { name: 'Undo gradient edit' }).click();
+  await panel.getByRole('button', { name: 'Apply gradient', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toContain('stop-opacity="0.4"');
+});
+
+test('on-canvas radial stroke keeps its draft on cancel and moves the focus independently of the centre', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, gradientArt);
+  await dialog.locator('[data-element-id="target"]').click();
+  const before = await vectorDraft(page);
+  const paint = dialog.getByRole('combobox', { name: 'Apply to', exact: true });
+  const kind = dialog.getByRole('combobox', { name: 'Gradient type' });
+  await paint.selectOption('stroke');
+  await kind.selectOption('radial');
+  const edit = dialog.getByRole('button', { name: 'Edit gradient on canvas' });
+  await edit.click();
+  const panel = dialog.locator('.vector-gradient-editor');
+  const focus = panel.locator('[data-gradient-handle="focus"]');
+  await focus.click();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await expect.poll(async () => Number(await focus.getAttribute('cx'))).toBeCloseTo(95, 8);
+  await expect(panel.locator('[data-gradient-handle="centre"]')).toHaveAttribute('cx', '105');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(paint).toHaveValue('stroke');
+  await expect(kind).toHaveValue('radial');
+  expect(await vectorDraft(page)).toBe(before);
+  await edit.click();
+  await expect(focus).toHaveAttribute('cx', '105');
+  await panel.getByRole('combobox', { name: 'Gradient handle' }).selectOption('inner');
+  await fillStudioField(panel.getByRole('spinbutton', { name: 'Inner radius (%)', exact: true }), '10');
+  await panel.getByRole('button', { name: 'Apply gradient', exact: true }).click();
+  await expect.poll(() => vectorDraftAttribute(page, 'target', 'stroke')).toMatch(/^url\(#omi-radialgradient-/);
+  expect(await vectorDraft(page)).toContain('fr="10%"');
+  expect(await vectorDraftAttribute(page, 'target', 'fill')).toBe('url(#tint)');
+});
+
+test('on-canvas gradient respects grid snapping and keeps protected objects unavailable', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, gradientArt);
+  const edit = dialog.getByRole('button', { name: 'Edit gradient on canvas' });
+  await dialog.locator('[data-element-id="peer"]').click();
+  await expect(edit).toBeDisabled();
+  await dialog.locator('[data-element-id="target"]').click();
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Enable snapping', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: 'Snap to grid', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: 'Snap to object edges and centres', exact: true }).uncheck();
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await edit.click();
+  const panel = dialog.locator('.vector-gradient-editor');
+  await panel.getByRole('application').scrollIntoViewIfNeeded();
+  const start = await vectorCanvasPoint(page, 30, 110), end = await vectorCanvasPoint(page, 52, 112);
+  await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(end.x, end.y); await page.mouse.up();
+  await expect.poll(async () => Number(await panel.locator('[data-gradient-handle="start"]').getAttribute('cx'))).toBeCloseTo(50, 8);
+  await expect.poll(async () => Number(await panel.locator('[data-gradient-handle="start"]').getAttribute('cy'))).toBeCloseTo(110, 8);
+  await panel.getByRole('button', { name: 'Discard gradient edits' }).click();
+  expect(await vectorDraftAttribute(page, 'target', 'fill')).toBe('url(#tint)');
+});
+
+test('on-canvas transformed gradient preview matches original pixels and moves as a unit', async ({ page }) => {
+  const source = gradientArt.replace('id="tint"', 'id="tint" gradientTransform="rotate(90 .5 .5)" spreadMethod="reflect"');
+  const dialog = await openAdvancedVectorEditor(page, source);
+  await dialog.locator('[data-element-id="target"]').click();
+  const top = await vectorDraftPixel(page, 105, 54), bottom = await vectorDraftPixel(page, 105, 166);
+  expect(top[0]).toBeGreaterThan(220); expect(bottom[2]).toBeGreaterThan(220);
+  await dialog.getByRole('button', { name: 'Edit gradient on canvas' }).click();
+  const panel = dialog.locator('.vector-gradient-editor');
+  await panel.getByRole('application').scrollIntoViewIfNeeded();
+  await panel.locator('img').waitFor();
+  expect(await vectorDraftPixel(page, 105, 54)).toEqual(top);
+  expect(await vectorDraftPixel(page, 105, 166)).toEqual(bottom);
+  const a = await vectorCanvasPoint(page, 105, 110), b = await vectorCanvasPoint(page, 105, 75);
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 4 }); await page.mouse.up();
+  const y = (name: string) => panel.locator('[data-gradient-handle="' + name + '"]').getAttribute('cy').then(Number);
+  await expect.poll(() => y('start')).toBeCloseTo(5, 0);
+  expect(await y('end')).toBeCloseTo(145, 0);
+  await expect.poll(async () => (await vectorDraftPixel(page, 105, 54))[0]).toBeLessThan(180);
+  await panel.getByRole('button', { name: 'Apply gradient', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toContain('gradientTransform="matrix(');
+  expect(await vectorDraftAttribute(page, 'peer', 'fill')).toBe('url(#tint)');
+});

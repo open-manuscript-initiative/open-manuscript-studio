@@ -31,6 +31,8 @@ export interface VectorElementInfo {
   matrix: VectorMatrix; bounds: VectorBounds;
   /** Untransformed geometric box, without stroke, for objectBoundingBox effects. */
   geometryBox?: VectorBounds;
+  /** Nearest SVG viewport in local units, including nested viewBoxes. */
+  viewport?: VectorBounds;
 }
 export interface VectorDocumentView {
   svg: string; width: number; height: number; viewBox: VectorBounds;
@@ -305,8 +307,11 @@ function length(value: string | null, fallback: number, reference = fallback): n
   if (value === null || value.trim() === '') return fallback;
   const match = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(px|pt|pc|mm|cm|in|%)?\s*$/i.exec(value);
   if (!match) unsupported('This SVG uses a relative length that cannot be edited geometrically.');
-  const units: Record<string, number> = { px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, '%': reference / 100 };
-  return number(Number(match[1]) * (match[2] ? units[match[2].toLowerCase()]! : 1));
+  return number(Number(match[1]) * svgLengthFactor(match[2] ?? '', reference));
+}
+export function svgLengthFactor(unit: string, reference: number): number {
+  const units: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, '%': reference / 100 };
+  return number(units[unit.toLowerCase()]!);
 }
 function values(source: string): number[] {
   const scanner = new NumberScanner(source), output: number[] = [];
@@ -507,7 +512,7 @@ function inspect(source: string): Inspected {
     const entry: VectorElementInfo = { id, tag, label: element.getAttribute('data-omi-vector-name') || `${tag}${tag === 'text' ? `: ${renderedText(element).slice(0, 80)}` : ` (${id})`}`,
       isLayer: tag === 'g' && element.getAttribute('data-omi-vector-layer') === 'true', ownLocked,
       locked: ancestorLocked || ownLocked, ownHidden: displayNone || ownInvisible, hidden: ancestorDisplayNone || displayNone || invisible,
-      parentId, depth, attributes: resolved, matrix, bounds: { x: 0, y: 0, width: 0, height: 0 } };
+      parentId, depth, attributes: resolved, matrix, viewport: nested?.viewBox ?? viewport, bounds: { x: 0, y: 0, width: 0, height: 0 } };
     if (tag === 'text') entry.text = renderedText(element);
     if (tag === 'path') entry.path = readVectorPath(element.getAttribute('d') ?? '');
     if (element !== root) list.push(entry);

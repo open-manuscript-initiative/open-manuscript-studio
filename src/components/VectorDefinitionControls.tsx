@@ -4,9 +4,14 @@ import {
   type VectorDefinitionEdit, type VectorEffectPath, type VectorGradient, type VectorGradientStop, type VectorMaskSettings, type VectorTextPathSettings,
 } from '../services/vectorDefinitions';
 import { getVectorDefinitionsCopy } from '../i18n/vectorDefinitions';
+import { gradientSpace } from '../services/vectorGradientGeometry';
+import type { GradientPanel } from './VectorGradientCanvas';
+import { hexColor } from './vectorGradientColor';
 import './vector-definition-controls.css';
 
 export interface VectorDefinitionControlsProps {
+  initialPanel?: GradientPanel;
+  onEditGradient(panel: GradientPanel): void;
   onEditEffect(id: string, effect: 'clip' | 'mask' | 'text', path: VectorEffectPath): void;
   value: string; selected: string[]; locale: string; disabled: boolean; onChange(svg: string): void;
 }
@@ -14,17 +19,6 @@ const SOURCE_SHAPES = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'pol
 const PREVIEW = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 100 100" preserveAspectRatio="none"><rect id="preview" width="100" height="100"/></svg>';
 const valueOf = (value: number) => Number.isFinite(value) ? String(value) : '';
 const parseNumber = (value: string) => value.trim() ? Number(value) : Number.NaN;
-function hexColor(value: string): string {
-  if (/^#[0-9a-f]{6}$/i.test(value)) return value;
-  if (typeof document === 'undefined') return '#000000';
-  const context = document.createElement('canvas').getContext('2d');
-  if (!context) return '#000000';
-  context.fillStyle = value;
-  const normalized = context.fillStyle;
-  if (/^#[0-9a-f]{6}$/i.test(normalized)) return normalized;
-  const channels = /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i.exec(normalized);
-  return channels ? '#' + channels.slice(1, 4).map(channel => Number(channel).toString(16).padStart(2, '0')).join('') : '#000000';
-}
 function Numeric({ label, value, onChange, min, max }: { label: string; value: number; onChange(value: number): void; min?: number; max?: number }) {
   return <label>{label}<input type="number" step="any" min={min} max={max} aria-label={label}
     value={valueOf(value)} onChange={event => onChange(parseNumber(event.target.value))} /></label>;
@@ -54,14 +48,15 @@ function EffectPathEditor({ id, effect, d, copy, apply }: {
 
 /** Controls create validated, isolated definitions. Imported artwork is never
  * inserted as page markup; the gradient preview is also an isolated SVG image. */
-export function VectorDefinitionControls({ value, selected, locale, disabled, onChange, onEditEffect }: VectorDefinitionControlsProps) {
+export function VectorDefinitionControls({ value, selected, locale, disabled, onChange, onEditEffect, initialPanel, onEditGradient }: VectorDefinitionControlsProps) {
   const copy = getVectorDefinitionsCopy(locale);
   const inspection = useMemo(() => { try { return inspectVectorDefinitions(value); } catch { return null; } }, [value]);
   const selectionKey = selected.join('\0');
   const ids = useMemo(() => selectionKey ? selectionKey.split('\0') : [], [selectionKey]);
-  const [paint, setPaint] = useState<'fill' | 'stroke'>('fill');
+  const [paint, setPaint] = useState<'fill' | 'stroke'>(initialPanel?.paint ?? 'fill');
   const [gradient, setGradient] = useState<VectorGradient>(() => defaultVectorGradient());
   const [gradientId, setGradientId] = useState('');
+  const [restored, setRestored] = useState(initialPanel);
   const [sourceId, setSourceId] = useState('');
   const [mask, setMask] = useState<VectorMaskSettings>({ ...DEFAULT_VECTOR_MASK });
   const [pathId, setPathId] = useState('');
@@ -97,12 +92,24 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
       { type: 'gradient', ids: ['preview'], paint: 'fill', gradient })); } catch { return ''; }
   }, [gradient]);
 
+  const canvasAvailable = useMemo(() => {
+    if (!preview || ids.length !== 1 || !inspection || (gradientId &&
+      !inspection.gradients.find(item => item.id === gradientId)?.gradient)) return false;
+    const target = inspection.elements.find(item => item.id === ids[0]);
+    if (!target) return false;
+    try { gradientSpace(target, gradient); return true; } catch { return false; }
+  }, [gradient, gradientId, ids, inspection, preview]);
+
   useEffect(() => {
+    if (restored && restored.source === value && ids.length === 1 && restored.id === ids[0] && restored.paint === paint) {
+      setGradient(restored.gradient); setGradientId(restored.gradientId); return;
+    }
+    setRestored(undefined);
     const object = inspection?.objects[ids[0] ?? ''];
     const id = object?.[paint === 'fill' ? 'fillGradient' : 'strokeGradient'];
     const current = inspection?.gradients.find(item => item.id === id)?.gradient;
     setGradient(current ? structuredClone(current) : defaultVectorGradient()); setGradientId(id ?? '');
-  }, [inspection, ids, paint]);
+  }, [inspection, ids, paint, restored, value]);
   useEffect(() => {
     const current = inspection?.objects[ids[0] ?? ''];
     const shapes = inspection?.elements.filter(element => SOURCE_SHAPES.has(element.tag) && !element.locked && !element.hidden) ?? [];
@@ -186,6 +193,10 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
         }}><option value="">{copy.newGradient}</option>{inspection?.gradients.map(item =>
           <option key={item.id} value={item.id} disabled={!item.gradient}>{item.id}</option>)}</select></label>
         <div className="vector-gradient-preview">{preview ? <img src={preview} alt={copy.preview} /> : <p>{copy.previewInvalid}</p>}</div>
+        <button type="button" disabled={!canvasAvailable} onClick={() => {
+          if (!blocked && canvasAvailable) onEditGradient({ source: value, id: ids[0]!, paint, gradientId, gradient });
+        }}>{copy.gradientCanvas}</button>
+        {!canvasAvailable && picked.length ? <p className="image-editor-hint">{copy.gradientUnavailable}</p> : null}
         <h4>{copy.stops}</h4>
         <div className="vector-gradient-stops">{gradient.stops.map((stop, index) => <div key={index} className="vector-gradient-stop">
           <div className="vector-gradient-color">
