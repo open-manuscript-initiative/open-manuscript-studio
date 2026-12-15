@@ -13,7 +13,8 @@ import { RASTER_VECTORIZATION_TIMEOUT_MS, type RasterVectorizationRequest } from
 import './manuscript-ink.css';
 
 interface Props {
-  session: ImageEditingSession;
+  session: Pick<ImageEditingSession, 'sourceBytes' | 'sourceMediaType'>;
+  standalone?: { outputLabel: string; contrast: number };
   crop?: ImageEditRecipe['crop'];
   perspective?: ScanCorners;
   locale: string;
@@ -44,7 +45,7 @@ export function ManuscriptInkDialog(props: Props) {
     }, 0);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [session, crop, perspective]);
-  return <dialog ref={dialog} aria-labelledby={title} className="raster-detail ink-dialog"
+  return <dialog ref={dialog} aria-labelledby={title} className={props.standalone ? 'image-editor-dialog raster-detail ink-dialog' : 'raster-detail ink-dialog'}
     onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); onClose(); }}>
     <header className="image-editor-header">
       <h2 id={title}><Feather size={17} />{c.title}</h2>
@@ -79,10 +80,10 @@ const actions = { add: Brush, erase: Eraser, restore: RotateCcw };
 interface History { past: Int8Array[]; edits: Int8Array; future: Int8Array[] }
 interface Gesture { id: number; last: InkPoint; draft: Int8Array; radius: number; action: InkAction }
 
-function InkReview({ grid, locale, onTrace, onClose, pending, error, replacing }: Props & { grid: RasterTraceGrid }) {
+function InkReview({ grid, locale, onTrace, onClose, pending, error, replacing, standalone }: Props & { grid: RasterTraceGrid }) {
   const c = inkCopy(locale), copy = getImageEditingCopy(locale), trace = getRasterVectorizationCopy(locale);
   const { width, height } = grid;
-  const [settings, setSettings] = useState<InkSettings>({ radius: 12, contrast: 18, minArea: 1 });
+  const [settings, setSettings] = useState<InkSettings>({ radius: 12, contrast: standalone?.contrast ?? 18, minArea: 1 });
   const result = useDetection(grid, settings), mask = result?.mask;
   const [history, setHistory] = useState<History>(() => ({ past: [], edits: new Int8Array(width * height), future: [] }));
   const [action, setAction] = useState<InkAction>('add');
@@ -226,7 +227,7 @@ function InkReview({ grid, locale, onTrace, onClose, pending, error, replacing }
       <div className="image-editor-actions">
         <button type="button" onClick={onClose}>{copy.cancel}</button>
         <button type="button" className="image-editor-primary" disabled={blocked || !mask || !selection}
-          onClick={() => { if (mask) onTrace(inkTraceRequest(grid, mask, history.edits, smoothing)); }}>{c.output}</button>
+          onClick={() => { if (mask) onTrace(inkTraceRequest(grid, mask, history.edits, smoothing)); }}>{standalone?.outputLabel ?? c.output}</button>
       </div>
     </footer>
   </div>;

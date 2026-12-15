@@ -63,6 +63,28 @@ test('recovers from hdiutil contention and retries only packaging', (t) => {
   assert.deepEqual(result.waits, [['10'], ['20']]);
 });
 
+test('retries the DMG only when the temporary image is busy during eject', (t) => {
+  const message = 'hdiutil: couldn\'t eject "disk2" - Resource busy';
+  const result = runBundler(t, [
+    { code: 1, error: ['Error running bundle_dmg.sh', message, message, message + '`'].join('\n') },
+    { code: 0 },
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.waits, [['10']]);
+  assert.equal(result.calls.length, 2);
+  assert.deepEqual(result.calls[1], result.calls[0]);
+});
+
+test('stops immediately if an eject retry reports a permanent error', (t) => {
+  const result = runBundler(t, [
+    { code: 1, error: 'hdiutil: couldn\'t eject "/dev/disk12s1" - Resource busy' },
+    { code: 12, error: 'hdiutil: couldn\'t eject "disk2" - Permission denied' },
+  ], 'aarch64-apple-darwin');
+  assert.equal(result.status, 12);
+  assert.equal(result.calls.length, 2);
+  assert.deepEqual(result.waits, [['10']]);
+});
+
 test('fails after three busy attempts and preserves the failure status', (t) => {
   const result = runBundler(t, Array.from({ length: 3 }, () => ({ code: 47, error: 'hdiutil: create failed - Resource busy' })));
   assert.equal(result.status, 47);
@@ -72,7 +94,8 @@ test('fails after three busy attempts and preserves the failure status', (t) => 
 });
 
 test('does not retry unrelated packaging failures', (t) => {
-  for (const error of ['Code signing failed', 'another tool: Resource busy']) {
+  for (const error of ['Code signing failed', 'another tool: Resource busy',
+    'hdiutil: couldn\'t eject "disk2" - Permission denied', 'hdiutil: couldn\'t eject "unrelated" - Resource busy']) {
     const result = runBundler(t, [{ code: 42, error }]);
     assert.equal(result.status, 42);
     assert.equal(result.calls.length, 1);

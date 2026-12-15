@@ -30,6 +30,7 @@ The initial catalog includes these modules:
 | History and archives | History, archival studies | Search Europeana and NARA, and navigate official archival portals including Italy's 2026 Archivi Nazionali unified portal, eLevéltár, the Vatican Apostolic Library and BeWeB. Historical SIUSA access remains available separately. |
 | Religious texts | Theology, religious studies | Search Sefaria's Jewish text and commentary library live, display short excerpts with citation and edition metadata, and link to Bible, Qur'an, and Buddhist text portals. The first embedded full-text connector covers Sefaria only. |
 | Critical text edition | Philology, classical philology, literary studies, philosophy | Manage transcriptions, textual variants, manuscript witnesses, critical apparatus, and digital editions; search philosophy and textual-studies scholarship in OpenAlex. |
+| [Palaeography and handwriting recognition](../palaeography.hu.md) | Palaeography, history, philology, archival studies | Compare word images locally against verified examples for one scribal hand. Review suggested readings, trace selected ink to SVG, and export a portable project or verified excerpts. |
 | Literary studies | Literary studies, comparative literature, narratology, poetics, reception studies, digital humanities | Catalogue works/editions, annotate exact quotations, examine word frequencies and concordances, record intertextual relations, and export project JSON or annotation CSV. |
 | Corpus linguistics | Linguistics | Search corpora, produce concordances, align texts, and annotate linguistic features. |
 | Musicology | Musicology | Import uncompressed MusicXML, catalog musical events, and link score events to recording timestamps. |
@@ -185,7 +186,8 @@ title and description. A separate **Select saved excerpt** action reads the
 supported local module project only after the researcher opens it, exposes
 allow-listed fields for explicit selection, and requires a non-empty source,
 exact excerpt/source preview and an acknowledgement before inserting a visible
-source line. The current typed projections cover critical-edition lemmas,
+source line. The current typed projections cover verified diplomatic readings with their
+source, scribal hand and pixel coordinates, critical-edition lemmas,
 corpus documents, musicology events, cultural-heritage descriptions, legal-source
 versions, reproducibility notes, spatial-feature notes, archaeological contexts,
 laboratory protocol steps and the social-research methodology. Transcript,

@@ -27,7 +27,10 @@ for attempt in 1 2 3; do
     exit 0
   fi
 
-  if ! grep -Eq 'hdiutil: (create|attach|convert) failed - Resource busy' "$log_file"; then
+  # hdiutil reports a busy eject differently. Retry the packaging command
+  # without detaching any device named in the log.
+  if ! grep -Eq -e 'hdiutil: (create|attach|convert) failed - Resource busy' \
+      -e "hdiutil: couldn't eject \"(/dev/)?disk[0-9]+(s[0-9]+)*\" - Resource busy" "$log_file"; then
     exit "$status"
   fi
   if [[ "$attempt" -eq 3 ]]; then
