@@ -568,8 +568,17 @@ test('pointer crop handles, keyboard movement and draft undo/redo stay local unt
   expect(stage).not.toBeNull(); expect(handle).not.toBeNull();
   const start = { x: handle!.x + handle!.width / 2, y: handle!.y + handle!.height / 2 };
   await page.mouse.move(start.x, start.y); await page.mouse.down();
-  await page.mouse.move(start.x - stage!.width / 4, start.y - stage!.height / 4, { steps: 4 });
+  const end = { x: start.x - stage!.width / 4, y: start.y - stage!.height / 4 };
+  await page.mouse.move(end.x, end.y, { steps: 4 });
   await page.mouse.up();
+  // Check both fields against the release position before taking the undo
+  // snapshot. An intermediate frame must not be accepted as the final size.
+  const expectedWidth = (end.x - stage!.x) * 320 / stage!.width;
+  const expectedHeight = (end.y - stage!.y) * 160 / stage!.height;
+  await expect.poll(async () => Math.max(
+    Math.abs(Number(await width.inputValue()) - expectedWidth),
+    Math.abs(Number(await height.inputValue()) - expectedHeight),
+  )).toBeLessThan(1);
   const cropped = { width: await width.inputValue(), height: await height.inputValue() };
   expect(Number(cropped.width)).toBeGreaterThan(1); expect(Number(cropped.width)).toBeLessThan(320);
   expect(Number(cropped.height)).toBeGreaterThan(1); expect(Number(cropped.height)).toBeLessThan(160);
