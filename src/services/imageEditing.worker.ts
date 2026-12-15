@@ -25,7 +25,7 @@ scope.onmessage = async ({ data }) => {
     }
     validateImageEditSourceDimensions(data.sourceWidth, data.sourceHeight);
     const recipe = normalizeImageEdits(data.recipe);
-    const plan = imageEditingRenderPlan(data.sourceWidth, data.sourceHeight, recipe, data.previewMaxEdge);
+    const plan = imageEditingRenderPlan(data.sourceWidth, data.sourceHeight, recipe, data.previewMaxEdge, data.perspective);
     if (typeof OffscreenCanvas !== 'function' || typeof createImageBitmap !== 'function' ||
         typeof OffscreenCanvas.prototype.convertToBlob !== 'function') {
       scope.postMessage({ kind: 'image-edit/1', status: 'unsupported' });

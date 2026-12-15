@@ -3,20 +3,22 @@ import { ZoomIn, X } from 'lucide-react';
 import type { ImageEditingSession } from '../app/imageEditingActions';
 import { getImageEditingCopy } from '../i18n/imageEditing';
 import { rasterWorkspaceCopy } from '../i18n/rasterWorkspace';
+import type { ScanCorners } from '../model/scanCorrection';
 import type { ImageEditDimensions, ImageEditRecipe } from '../model/imageEditing';
 import { openRasterDetail } from '../services/imageEditing';
-import { paintImageEditingCanvas } from '../services/imageEditingWorkerProtocol';
+import { scanRenderPage, paintImageEditingCanvas } from '../services/imageEditingWorkerProtocol';
 
 interface Props {
   session: ImageEditingSession;
   geometry: ImageEditDimensions;
+  perspective?: ScanCorners;
   recipe: ImageEditRecipe;
   locale: string;
   onClose(): void;
 }
 const clamp = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n)));
 
-export function RasterDetailDialog({ session, geometry, recipe, locale, onClose }: Props) {
+export function RasterDetailDialog({ session, geometry, recipe, perspective, locale, onClose }: Props) {
   const c = rasterWorkspaceCopy(locale), copy = getImageEditingCopy(locale), title = useId();
   const dialog = useRef<HTMLDialogElement>(null), viewport = useRef<HTMLDivElement>(null);
   const [tile] = useState(() => document.createElement('canvas'));
@@ -65,14 +67,16 @@ export function RasterDetailDialog({ session, geometry, recipe, locale, onClose 
       const a = original.getContext('2d'), b = result.getContext('2d');
       const context = tile.getContext('2d', { willReadFrequently: true });
       if (!a || !b || !context) { setFailed(true); return; }
-      void paintImageEditingCanvas(context, source, recipe, { geometry, width: geometry.width, height: geometry.height },
+      const plan = { geometry, width: geometry.width, height: geometry.height,
+        page: scanRenderPage(session.sourceWidth, session.sourceHeight, perspective) };
+      void paintImageEditingCanvas(context, source, recipe, plan,
         async () => {
           await new Promise<void>(resolve => { setTimeout(resolve, 0); });
           controller.signal.throwIfAborted();
         }, { x, y, before: a, after: b }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     });
     return () => { cancelAnimationFrame(frame); controller.abort(); };
-  }, [source, recipe, geometry, x, y, width, height, tile]);
+  }, [source, recipe, geometry, session, perspective, x, y, width, height, tile]);
 
   return <dialog ref={dialog} className="raster-detail" aria-labelledby={title}
     onKeyDown={event => event.stopPropagation()} onCancel={event => { event.stopPropagation(); event.preventDefault(); onClose(); }}>

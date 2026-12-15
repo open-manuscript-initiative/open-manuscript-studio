@@ -1,5 +1,7 @@
+import { scanSurface, type ScanCorners } from '../model/scanCorrection';
+import { paintScan } from './scanProjection';
 import {
-  applyImageEditTones, hasImageEditTones, imageEditDimensions, normalizeImageEdits,
+  applyImageEditTones, hasImageEditTones, validateImageEditSourceDimensions, imageEditDimensions, normalizeImageEdits,
   ImageEditingError, IMAGE_EDIT_MAX_OUTPUT_BYTES, IMAGE_EDIT_MAX_OUTPUT_EDGE,
   IMAGE_EDIT_MAX_OUTPUT_PIXELS, IMAGE_EDIT_MAX_PREVIEW_EDGE,
   type ImageEditDimensions, type ImageEditRecipe, type ImageEditingErrorCode,
@@ -14,6 +16,7 @@ export interface ImageEditingWorkerRequest {
   sourceWidth: number;
   sourceHeight: number;
   recipe: ImageEditRecipe;
+  perspective?: ScanCorners;
   previewMaxEdge?: number;
 }
 
@@ -49,11 +52,24 @@ export interface ImageEditingRenderPlan {
   width: number;
   height: number;
   geometry: ImageEditDimensions;
+  page?: { source: { width: number; height: number }; corners: ScanCorners; width: number; height: number };
+}
+
+export function scanRenderPage(sourceWidth: number, sourceHeight: number, perspective?: ScanCorners) {
+  const source = { width: sourceWidth, height: sourceHeight };
+  let page: ImageEditingRenderPlan['page'];
+  if (perspective !== undefined) {
+    validateImageEditSourceDimensions(sourceWidth, sourceHeight);
+    try { page = { source, corners: perspective, ...scanSurface(source, perspective) }; }
+    catch { throw new ImageEditingError('invalid-recipe', 'Invalid scan corners.'); }
+  }
+  return page;
 }
 
 export function imageEditingRenderPlan(sourceWidth: number, sourceHeight: number,
-  recipe: ImageEditRecipe, previewMaxEdge?: number): ImageEditingRenderPlan {
-  const geometry = imageEditDimensions(sourceWidth, sourceHeight, recipe);
+  recipe: ImageEditRecipe, previewMaxEdge?: number, perspective?: ScanCorners): ImageEditingRenderPlan {
+  const page = scanRenderPage(sourceWidth, sourceHeight, perspective);
+  const geometry = imageEditDimensions(page?.width ?? sourceWidth, page?.height ?? sourceHeight, recipe);
   let width = geometry.width, height = geometry.height;
   if (previewMaxEdge !== undefined) {
     if (!Number.isSafeInteger(previewMaxEdge) || previewMaxEdge < 1 || previewMaxEdge > IMAGE_EDIT_MAX_PREVIEW_EDGE) {
@@ -66,7 +82,7 @@ export function imageEditingRenderPlan(sourceWidth: number, sourceHeight: number
   if (width > IMAGE_EDIT_MAX_OUTPUT_EDGE || height > IMAGE_EDIT_MAX_OUTPUT_EDGE || width * height > IMAGE_EDIT_MAX_OUTPUT_PIXELS) {
     throw new ImageEditingError('output-limit', 'The edited image exceeds 16 megapixels or 16,384 pixels on one side. Choose a smaller output width.');
   }
-  return { width, height, geometry };
+  return { width, height, geometry, ...(page && { page }) };
 }
 
 /** Shared drawing order keeps worker and compatibility output identical. The
@@ -85,18 +101,22 @@ export async function paintImageEditingCanvas(
   // output pixels before the common crop / rotation / resize transform.
   const width = detail ? context.canvas.width : plan.width;
   const height = detail ? context.canvas.height : plan.height;
-  context.save();
-  try {
-    if (detail) context.translate(-detail.x, -detail.y);
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = 'high';
-    context.scale(plan.width / rotatedWidth, plan.height / rotatedHeight);
-    context.translate(rotatedWidth / 2, rotatedHeight / 2);
-    context.rotate(recipe.rotation * Math.PI / 180);
-    context.scale(recipe.flipX ? -1 : 1, recipe.flipY ? -1 : 1);
-    context.drawImage(source, crop.x, crop.y, crop.width, crop.height,
-      -crop.width / 2, -crop.height / 2, crop.width, crop.height);
-  } finally { context.restore(); }
+  if (plan.page) {
+    await paintScan(context, source, recipe, plan, checkpoint, detail);
+  } else {
+    context.save();
+    try {
+      if (detail) context.translate(-detail.x, -detail.y);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.scale(plan.width / rotatedWidth, plan.height / rotatedHeight);
+      context.translate(rotatedWidth / 2, rotatedHeight / 2);
+      context.rotate(recipe.rotation * Math.PI / 180);
+      context.scale(recipe.flipX ? -1 : 1, recipe.flipY ? -1 : 1);
+      context.drawImage(source, crop.x, crop.y, crop.width, crop.height,
+        -crop.width / 2, -crop.height / 2, crop.width, crop.height);
+    } finally { context.restore(); }
+  }
   const pixels = hasImageEditTones(recipe) ? context.getImageData(0, 0, width, height) : undefined;
   // A chunk is 262,144 pixels (~1 MiB); cancellation is checked between chunks.
   for (let offset = 0; pixels && offset < pixels.data.length; offset += 1_048_576) {

@@ -217,3 +217,30 @@ test('a later invalid embedded original cannot overwrite an existing cached imag
   await assert.rejects(readLocalManuscriptBytes(bytes), /checksum/);
   assert.deepEqual(await getAssetPayload(manuscript.id, edited.id), existing);
 });
+
+test('v2 is opt-in per image and revision, with strict geometry and private scan data', async () => {
+  const { manuscript } = await fixture();
+  const file = toPortableOmiManuscript(manuscript) as OmiManuscript;
+  const image = figure(file);
+  const corners = [{ x: .5, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: .5, y: 1 }];
+  Object.assign(image.imageEditing!, { version: 2, perspective: corners, recipe: DEFAULT_IMAGE_EDITS });
+  const parsed = parseOmiJson(JSON.stringify(file));
+  assert.deepEqual(figure(parsed).imageEditing, image.imageEditing);
+  assert.equal(figure(publicPublicationManuscript(parsed)).imageEditing, undefined);
+  const previous = (copy: OmiManuscript) => {
+    const snapshot = copy.revisionHistory.revisions.at(-1)!.snapshot.state;
+    return (findManuscriptBlock(snapshot.sections, figureId)!.block.visual as OmiImageBlockData).imageEditing!;
+  };
+  assert.equal(previous(parsed).version, 1);
+  for (const update of [
+    { version: 1 }, { version: 3 }, { perspective: corners.slice(0, 3) }, { perspective: corners.toReversed() },
+    { perspective: [{ ...corners[0], unexpected: true }, ...corners.slice(1)] }, { url: 'file.bin' },
+    { recipe: { unknown: true } }, { renderedAssetId: image.imageEditing!.source.assetId },
+  ]) {
+    for (const history of [false, true]) {
+      const bad = structuredClone(file);
+      Object.assign(history ? previous(bad) : figure(bad).imageEditing!, image.imageEditing, update);
+      assert.throws(() => parseOmiJson(JSON.stringify(bad)), /invalid image-editing profile/);
+    }
+  }
+});

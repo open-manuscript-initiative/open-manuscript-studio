@@ -1,3 +1,4 @@
+import { scanSurface, type ScanCorners } from '../model/scanCorrection';
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { createAssetMetadata, decodeDataUrl, sha256Hex } from '../model/assets';
 import {
@@ -29,6 +30,7 @@ export interface ImageEditingSession {
   sourceHeight: number;
   originalPreview: Blob;
   recipe: ImageEditRecipe;
+  perspective?: ScanCorners;
   geometryLocked: boolean;
   canRestore: boolean;
   sourceAsset: OmiAsset;
@@ -155,8 +157,8 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
   };
   const session: ImageEditingSession = { ...expected, swatches: readSwatches(manuscript), sourceBytes: bytes, sourceMediaType: mime,
     sourceWidth: preview.sourceWidth, sourceHeight: preview.sourceHeight, originalPreview: preview.blob,
-    recipe, geometryLocked, canRestore: Boolean(previous) &&
-      (!geometryLocked || sameImageEditGeometry(recipe, DEFAULT_IMAGE_EDITS)),
+    recipe, perspective: previous?.perspective, geometryLocked, canRestore: Boolean(previous) &&
+      (!geometryLocked || (!previous?.perspective && sameImageEditGeometry(recipe, DEFAULT_IMAGE_EDITS))),
     sourceAsset: asset!, sourceWasRegistered, source };
   if (mime === 'image/svg+xml') {
     session.originalVectorSvg = inspectSvgImage(bytes).svg;
@@ -204,11 +206,17 @@ function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, ad
 }
 
 export async function applyImageEditingSession(session: ImageEditingSession, input: ImageEditRecipe,
-  signal?: AbortSignal, vectorSvg?: string | null, swatches?: Swatches): Promise<void> {
+  signal?: AbortSignal, vectorSvg?: string | null, swatches?: Swatches,
+  corners: ScanCorners | null | undefined = session.perspective): Promise<void> {
+  const perspective = corners === null ? undefined : structuredClone(corners);
+  const pageChanged = !same(perspective, session.perspective);
+  if (perspective && session.sourceMediaType === 'image/svg+xml') {
+    throw new ImageEditingError('invalid-recipe', 'Only a raster can be rectified.');
+  }
   const recipe = normalizeImageEdits(input);
   signal?.throwIfAborted();
   assertCurrent(session);
-  if (session.geometryLocked && !sameImageEditGeometry(recipe, session.recipe)) {
+  if (session.geometryLocked && (pageChanged || !sameImageEditGeometry(recipe, session.recipe))) {
     throw new ImageEditingError('geometry-locked', 'Keep the geometry of editable labels unchanged.');
   }
   // Resetting the editing recipe must show the uncropped source. Restoring a
@@ -218,20 +226,22 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   // artwork to its original, including dropping a raster-backed vector trace.
   const requestedArtwork = vectorSvg === null ? session.originalVectorSvg
     : vectorSvg ?? session.vectorSvg ?? session.originalVectorSvg;
-  const board = requestedArtwork === undefined ? undefined : inspectEditableSvg(requestedArtwork, session.source);
+  const page = scanSurface(session.source, perspective);
+  const board = requestedArtwork === undefined ? undefined : inspectEditableSvg(requestedArtwork, page);
   const vectorArtwork = board?.svg;
-  const resized = (board?.width ?? session.sourceWidth) !== (session.artboard?.width ?? session.sourceWidth)
-    || (board?.height ?? session.sourceHeight) !== (session.artboard?.height ?? session.sourceHeight);
+  const resized = (board?.width ?? page.width) !== (session.artboard?.width ?? page.width)
+    || (board?.height ?? page.height) !== (session.artboard?.height ?? page.height);
+  const geometryChanged = resized || pageChanged || !sameImageEditGeometry(recipe, session.recipe);
   if (session.geometryLocked && (resized || vectorArtwork !== session.vectorSvg)) {
     throw new ImageEditingError('geometry-locked', 'Keep vector objects aligned with their editable labels.');
   }
   if (swatches && sameSwatches(session.swatches, swatches)) swatches = undefined;
-  if (swatches && vectorArtwork === session.vectorSvg && same(recipe, normalizeImageEdits(session.recipe))) {
+  if (swatches && !pageChanged && vectorArtwork === session.vectorSvg && same(recipe, normalizeImageEdits(session.recipe))) {
     savePublicationSwatches(session.manuscriptId, session.swatches, swatches);
     return;
   }
   const objectEdits = vectorArtwork !== undefined && vectorArtwork !== session.originalVectorSvg;
-  if (!hasImageEdits(recipe) && !importedCrop && !objectEdits) {
+  if (!perspective && !hasImageEdits(recipe) && !importedCrop && !objectEdits) {
     if (session.visual.imageEditing) await restoreImageEditingSession(session, signal, swatches);
     else if (swatches) savePublicationSwatches(session.manuscriptId, session.swatches, swatches);
     return;
@@ -242,7 +252,7 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   signal?.throwIfAborted();
   assertCurrent(session);
   const result = await renderEditedImage(vectorArtwork === undefined ? sourceBytes : new TextEncoder().encode(vectorArtwork),
-    vectorArtwork === undefined ? session.sourceMediaType : 'image/svg+xml', recipe, { signal });
+    vectorArtwork === undefined ? session.sourceMediaType : 'image/svg+xml', recipe, { signal, perspective: vectorArtwork ? undefined : perspective });
   signal?.throwIfAborted();
   assertCurrent(session);
   const bytes = new Uint8Array(await result.blob.arrayBuffer());
@@ -270,16 +280,17 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
     signal?.throwIfAborted();
     assertCurrent(session);
     const source = { ...session.source, dataUrl: dataUrl(sourceBytes, session.sourceMediaType) };
-    const editing = normalizeImageEditingState({ version: 1, source, recipe, renderedAssetId: asset.id,
+    const editing = normalizeImageEditingState({ ...(perspective ? { version: 2, perspective } : { version: 1 }),
+      source, recipe, renderedAssetId: asset.id,
       ...(objectEdits ? { vector: { version: 1, svg: vectorArtwork } } : {}) }, () => board!);
     let width = session.visual.width, height = session.visual.height;
-    if (!session.geometryLocked && (resized || !sameImageEditGeometry(recipe, session.recipe) || !width || !height)) {
+    if (!session.geometryLocked && (geometryChanged || !width || !height)) {
       width = resized && !session.visual.wordPicture ? result.width : width || Math.min(600, result.width);
       height = width * result.height / result.width;
     }
     const wordPicture = session.visual.wordPicture && {
       cx: session.visual.wordPicture.cx,
-      cy: resized || !sameImageEditGeometry(recipe, session.recipe)
+      cy: geometryChanged
         ? Math.max(1, Math.round(session.visual.wordPicture.cx * result.height / result.width))
         : session.visual.wordPicture.cy,
       ...(session.visual.wordPicture.floating ? { floating: session.visual.wordPicture.floating } : {}),

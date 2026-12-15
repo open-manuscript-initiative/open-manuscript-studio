@@ -31,3 +31,24 @@ The manifest and generated validator are checked by the existing conformance job
 Run `npm run schemas:check` and the image portability and SVG round-trip tests
 after changing either layer. A breaking profile needs a new version, migration
 fixtures and review of unknown-field handling. No database migration.
+
+## IMG-04 — Rectified scans
+
+Keep the pinned v1 contract unchanged. A manual perspective correction opts
+the image into the [Studio v2 profile](../../src/schemas/studio-image-authoring-2.schema.json).
+This local profile references the v1 source, asset, vector and recipe definitions
+and requires a raster original plus four normalized pixel-edge points. The
+points start at the upper left and run clockwise in the EXIF-oriented original.
+Only strictly convex selections with resolvable edges are admitted. Readers
+validate the version and the corresponding schema and geometry in every
+snapshot. A v1-only reader rejects a working file containing v2, including in
+history. No automatic rewriting of earlier snapshots takes place.
+
+Rectify before tracing or cropping. Estimate each page dimension from the
+longer opposing edge, cap area at the source pixel count and round to whole
+pixels. The page replaces the original viewport for crop and trace coordinates.
+An explicit SVG artboard can still override the page. A stored vector has
+already been traced in that space and must never be projected twice.
+The two-point guide and border detection only set the usual rotation and
+crop. Removing perspective writes v1 for the current edit, or restores the
+original if no changes remain. V2 uses the same public projection as v1.

@@ -1,3 +1,4 @@
+import { scanSurface, type ScanCorners } from '../model/scanCorrection';
 import { DOMParser } from '@xmldom/xmldom';
 import { imageEditDimensions, normalizeImageEdits, ImageEditingError, type ImageEditRecipe } from '../model/imageEditing';
 import { runBoundedLocalWorker, type LocalWorkerPort } from './boundedLocalWorker';
@@ -178,15 +179,16 @@ async function previewPixels(blob: Blob, width: number, height: number, signal: 
  * into the trace, so reopening never applies crop or tone adjustments twice.
  * No image bytes leave the device and no source/asset is changed by this call. */
 export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
-  settings: RasterVectorizationOptions, options: RasterVectorizationRunOptions & { crop?: ImageEditRecipe['crop'] } = {}): Promise<RasterVectorizedImage> {
+  settings: RasterVectorizationOptions, options: RasterVectorizationRunOptions & { crop?: ImageEditRecipe['crop']; perspective?: ScanCorners } = {}): Promise<RasterVectorizedImage> {
   checkCancelled(options.signal);
   const normalized = normalizeRasterVectorizationOptions(settings);
   const info = inspectImageEditSource(bytes, mediaType);
-  // Only the crop is sampled here. Map paths back to the full source so the
+  const page = scanSurface(info, options.perspective);
+  // Only the crop is sampled here. Map paths back to the full page so the
   // existing editable recipe still determines the final visible region.
   const cropped = !!options.crop;
   const selection = normalizeImageEdits({ crop: options.crop });
-  const { crop } = imageEditDimensions(info.width, info.height, selection);
+  const { crop } = imageEditDimensions(page.width, page.height, selection);
   if (!options.workerFactory && typeof Worker !== 'function')
     throw new ImageEditingError('unsupported-browser', 'Image vectorization requires a local worker.');
   if (active) throw new ImageEditingError('busy', 'Another local image vectorization is still running.');
@@ -204,11 +206,11 @@ export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
       Math.sqrt(RASTER_VECTORIZATION_MAX_PIXELS / (crop.width * crop.height)));
     const previewMaxEdge = Math.max(1, Math.floor(Math.max(crop.width, crop.height) * factor));
     const preview = await renderEditedImage(bytes, info.mediaType, selection,
-      { previewMaxEdge, signal: controller.signal });
+      { previewMaxEdge, signal: controller.signal, perspective: options.perspective });
     checkCancelled(controller.signal);
     const rgba = await previewPixels(preview.blob, preview.width, preview.height, controller.signal);
     const result = await vectorizeRasterPixels({ kind: 'raster-vectorization/1', width: preview.width, height: preview.height,
-      sourceWidth: info.width, sourceHeight: info.height, ...(cropped && { region: crop }), rgba, options: normalized },
+      sourceWidth: page.width, sourceHeight: page.height, ...(cropped && { region: crop }), rgba, options: normalized },
     { signal: controller.signal, workerFactory: options.workerFactory });
     checkCancelled(controller.signal);
     return { ...result, workingWidth: preview.width, workingHeight: preview.height };

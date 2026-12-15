@@ -1,3 +1,4 @@
+import type { ScanCorners } from '../model/scanCorrection';
 import {
   ImageEditingError, IMAGE_EDIT_MAX_SOURCE_BYTES, normalizeImageEdits,
   validateImageEditSourceDimensions, type ImageEditRecipe,
@@ -358,7 +359,7 @@ export async function openRasterDetail(bytes: Uint8Array, mediaType: string, sig
 }
 
 async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recipe: ImageEditRecipe,
-  previewMaxEdge: number | undefined, signal?: AbortSignal): Promise<EditedImageResult> {
+  previewMaxEdge: number | undefined, signal?: AbortSignal, perspective?: ScanCorners): Promise<EditedImageResult> {
   if (typeof document === 'undefined') throw new ImageEditingError('unsupported-browser', 'This browser cannot run the local image editor.');
   const controller = new AbortController();
   const abort = () => controller.abort(new ImageEditingError('cancelled', 'Image editing was cancelled.'));
@@ -371,7 +372,7 @@ async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recip
   let canvas: HTMLCanvasElement | undefined;
   try {
     checkCancelled(localSignal);
-    const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge);
+    const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge, perspective);
     canvas = document.createElement('canvas');
     canvas.width = plan.width;
     canvas.height = plan.height;
@@ -402,11 +403,13 @@ async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recip
 /** Immutable original bytes in, a separate local PNG or SVG out. No asset mutation or
  * network access. Preview sizing is explicit and never used implicitly on Apply. */
 export async function renderEditedImage(bytes: Uint8Array, mediaType: string, edits: ImageEditRecipe,
-  options: { previewMaxEdge?: number; signal?: AbortSignal } = {}): Promise<EditedImageResult> {
+  options: { previewMaxEdge?: number; signal?: AbortSignal; perspective?: ScanCorners } = {}): Promise<EditedImageResult> {
   const { signal, previewMaxEdge } = options;
+  const perspective = options.perspective === undefined ? undefined : structuredClone(options.perspective);
   checkCancelled(signal);
   const recipe = normalizeImageEdits(edits);
   if (mediaType.trim().toLowerCase() === 'image/svg+xml') {
+    if (perspective) throw new ImageEditingError('invalid-recipe', 'Only raster originals can be rectified.');
     // Keep an immutable local vector source. The SVG renderer admits the full
     // document before constructing an image Blob; no vector is rasterized here.
     const snapshot = Uint8Array.from(bytes);
@@ -415,7 +418,7 @@ export async function renderEditedImage(bytes: Uint8Array, mediaType: string, ed
     return renderEditedSvg(snapshot, recipe, options);
   }
   const info = inspectImageEditSource(bytes, mediaType);
-  const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge);
+  const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge, perspective);
   // Blob snapshots the bytes before waiting for a decode slot; callers cannot
   // change a queued original by modifying their Uint8Array later.
   const source = new Blob([Uint8Array.from(bytes)], { type: info.mediaType });
@@ -425,7 +428,7 @@ export async function renderEditedImage(bytes: Uint8Array, mediaType: string, ed
     if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function') {
       const outcome = await runBoundedLocalWorker(
         () => new Worker(new URL('./imageEditing.worker.ts', import.meta.url), { type: 'module' }) as unknown as LocalWorkerPort<ImageEditingWorkerRequest>,
-        { kind: 'image-edit/1', source, sourceWidth: info.width, sourceHeight: info.height, recipe, previewMaxEdge },
+        { kind: 'image-edit/1', source, sourceWidth: info.width, sourceHeight: info.height, recipe, previewMaxEdge, perspective },
         decodeImageEditingWorkerReply, IMAGE_EDIT_WORKER_TIMEOUT_MS, signal,
       );
       checkCancelled(signal);
@@ -447,7 +450,7 @@ export async function renderEditedImage(bytes: Uint8Array, mediaType: string, ed
           outcome.reason === 'timeout' ? 'Local image editing exceeded its 30-second limit.' : 'The local image worker could not complete the edit.');
       }
     }
-    return await renderOnMainThread(source, info, recipe, previewMaxEdge, signal);
+    return await renderOnMainThread(source, info, recipe, previewMaxEdge, signal, perspective);
   } catch (error) {
     checkCancelled(signal);
     if (error instanceof ImageEditingError) throw error;

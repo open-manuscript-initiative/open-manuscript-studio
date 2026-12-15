@@ -315,3 +315,23 @@
 }
 .raster-detail .raster-detail-compare { display: flex; align-items: center; gap: .75rem; padding: .6rem .8rem; }
 .raster-detail-compare input { flex: 1 1 0; min-width: 3rem; accent-color: var(--image-editor-accent); }
+
+.scan-correction .image-editor-header { flex-wrap: wrap; }
+.scan-correction .artwork-context { gap: .75rem; }
+.scan-correction .artwork-context button:last-child { margin-inline-start: auto; }
+.scan-correction > p { padding: .5rem .85rem; }
+.scan-correction .image-editor-previews { background: var(--omi-workspace-stage); gap: 1.5rem; }
+.scan-correction .image-editor-board { min-width: 0; min-height: 0; }
+.scan-correction .image-editor-preview-panel > p { text-align: center; margin: auto; }
+.scan-correction .scan-stage { overflow: visible; touch-action: none; user-select: none; cursor: crosshair; }
+.scan-correction .scan-stage > img { object-fit: fill; pointer-events: none; }
+.scan-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.scan-stage .scan-point {
+  position: absolute; transform: translate(-50%, -50%); touch-action: none; cursor: move;
+  width: 1.6rem; height: 1.6rem; min-height: 0; padding: 0; border-radius: 50%;
+  color: var(--image-editor-accent); border: 2px solid currentColor; box-shadow: 0 1px 5px #0005;
+}
+.scan-stage .scan-point:is([data-active=true],:focus-visible,:hover) {
+  background: var(--image-editor-accent); color: white; border-color: white; z-index: 1;
+}
+.scan-correction .image-editor-footer > span { flex: 1; color: var(--image-editor-muted); font-size: .75rem; }
