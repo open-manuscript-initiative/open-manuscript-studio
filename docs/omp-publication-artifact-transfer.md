@@ -20,6 +20,15 @@ through the native PKP author API.
 
 The OMP integration shared secret is not used as an editor credential.
 
+## JATS proof images
+
+The OMP 1.9.0.0 plugin can advertise static SVG on a standalone study or
+an individual chapter proof. Inspect the exact publication and digital
+format with a fresh `jatsImageSet`; validation and transfer must confirm
+the same set and ordered digests. Files remain private under the parent
+proof. A whole edited volume is not an article. See the [Studio v1
+operation](api/editorial-v1.openapi.json) and [ADR-041](architecture/adr-041-jats-images.md).
+
 ## Supported output
 
 Studio inspects the destination before it enables transfer. OMP 1.4 can

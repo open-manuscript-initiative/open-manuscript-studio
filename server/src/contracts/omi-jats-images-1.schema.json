@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:omi:jats-images:1",
+  "title": "omi-jats-images/1 inspect capability",
+  "description": "Receiver limits are ceilings, never authorization. Unknown profiles do not enable native SVG. Require both image/svg+xml and omi-svg-static/1 for v1 native transfer.",
+  "type": "object",
+  "required": [
+    "protocol",
+    "mediaTypes",
+    "maxBytes",
+    "maxImages"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "omi-jats-images/1"
+    },
+    "mediaTypes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$"
+      }
+    },
+    "maxBytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "maxImages": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "svg": {
+      "type": "object",
+      "required": [
+        "profile",
+        "maxBytes"
+      ],
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      }
+    }
+  }
+}

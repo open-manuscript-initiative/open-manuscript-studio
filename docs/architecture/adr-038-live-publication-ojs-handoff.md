@@ -2,6 +2,10 @@
 
 Date: 2026-11-18. Status: maintainer-approved direction; proposed implementation pending merge/CI and separate deployment acceptance. Refines ADR-009/010/014/017/019/032/037.
 
+The subsequent [ADR-041](adr-041-jats-images.md) adds a versioned Studio alias and
+defines the native JATS image extension. The original HTML/PDF handoff below
+retains its publication and review boundaries.
+
 ## Decision
 
 Connect the live continuous publication editor to the existing OJS production artifact adapter. Let the editor select HTML and/or one PDF mode, prepare every selected output, preview and explicitly confirm transfer. Keep OJS stage/role/publication authority and the current immutable source history. No automatic publication, scientific acceptance, external review seal or authoring restriction is introduced.

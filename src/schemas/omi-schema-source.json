@@ -1,6 +1,6 @@
 {
   "repository": "open-manuscript-initiative/omi",
-  "revision": "d01c4e4db7ac14ec51e9fd5ba25f46ce9d70779a",
+  "revision": "498df100d128d8979cefb8f2628b0bbce115caa6",
   "schemas": [
     {
       "path": "src/schemas/omi-manuscript-0.3.schema.json",
@@ -26,6 +26,31 @@
       "path": "src/schemas/fixtures/research-project-0.1.json",
       "sourcePath": "static/examples/research-project/0.1.json",
       "sha256": "1afbb86797a479fde38569840f13edef9bb73908d70a7d75297319be9e79c055"
+    },
+    {
+      "path": "src/schemas/studio-image-authoring-1.schema.json",
+      "sourcePath": "static/schemas/studio-image-authoring-1.schema.json",
+      "sha256": "c25ed1212002fcb775848d0b2949442b8d85428fe217cb4a44538ab9000f65c2"
+    },
+    {
+      "path": "server/src/contracts/omi-jats-images-1.schema.json",
+      "sourcePath": "static/schemas/omi-jats-images-1.schema.json",
+      "sha256": "f2d4c1ac04749267888206c15b98fbe4a8dba7d02238155ca925d7545157c8ac"
+    },
+    {
+      "path": "server/src/contracts/omi-svg-static-v1.json",
+      "sourcePath": "static/profiles/omi-svg-static-v1.json",
+      "sha256": "d5ba2e1258ce9b9cb6a97e5ec9d8fe375e3aa20ce883ea0058fa082025ce8d67"
+    },
+    {
+      "path": "tests/fixtures/omi-svg-static-v1.json",
+      "sourcePath": "static/examples/omi-svg-static-v1.json",
+      "sha256": "5d97d7d7cc04dd756660f1289b1095bb0a6bcacaeda8a37ad52b55b30f862b98"
+    },
+    {
+      "path": "tests/fixtures/omi-jats-images-1.json",
+      "sourcePath": "static/examples/omi-jats-images-1.json",
+      "sha256": "372e0f9d51f4dd8920caf57964c853f5a67d42152121edcfb4c93059a4af9fdd"
     }
   ]
 }

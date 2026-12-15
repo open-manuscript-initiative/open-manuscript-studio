@@ -1,4 +1,5 @@
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
+import validateImageAuthoring from '../schemas/generated/imageAuthoring.js';
 import { normalizeImageEditingState } from '../model/imageEditing';
 import { inspectSvgImage } from './svgImageEditing';
 import { readSvgImageDataUrl } from './svgImageExport';
@@ -631,6 +632,9 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
         entry.block.visual.imageEditing === undefined) continue;
     const visual = entry.block.visual;
     try {
+      if (!validateImageAuthoring(visual.imageEditing)) {
+        invalid(`Image ${entry.block.id} has an invalid image-editing profile.`);
+      }
       const state = normalizeImageEditingState(visual.imageEditing);
       const renderedType = state.source.mediaType === 'image/svg+xml' || state.vector ? 'image/svg+xml' : 'image/png';
       if (state.renderedAssetId !== visual.assetId || visual.mediaType !== renderedType) {

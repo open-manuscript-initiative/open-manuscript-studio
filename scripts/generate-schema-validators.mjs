@@ -25,6 +25,7 @@ function emit(file, content, outputDirectory = directory) {
 for (const [name, schemaFile, formats] of [
   ['manuscript', 'omi-manuscript-0.3.schema.json', manuscriptFormats],
   ['report', 'studio-validation-report-0.1.schema.json', reportFormats],
+  ['imageAuthoring', 'studio-image-authoring-1.schema.json', {}],
   ['textBoxContent', 'text-box-content-0.1.schema.json', {}],
   ['researchProject', 'research-project-0.1.schema.json', reportFormats],
 ]) {
@@ -35,8 +36,8 @@ for (const [name, schemaFile, formats] of [
   });
   for (const [format, validate] of Object.entries(formats)) ajv.addFormat(format, validate);
   let code = standaloneCode(ajv, ajv.compile(schema));
-  const outputDirectory = ['textBoxContent', 'researchProject'].includes(name) ? new URL('../src/schemas/generated/', import.meta.url) : directory;
-  let imports = name === 'textBoxContent' ? '' : `import { ${name === 'manuscript' ? 'manuscriptFormats' : 'reportFormats'} as formats } from '../schemaFormats';\n`;
+  const outputDirectory = ['textBoxContent', 'imageAuthoring', 'researchProject'].includes(name) ? new URL('../src/schemas/generated/', import.meta.url) : directory;
+  let imports = ['textBoxContent', 'imageAuthoring'].includes(name) ? '' : `import { ${name === 'manuscript' ? 'manuscriptFormats' : 'reportFormats'} as formats } from '../schemaFormats';\n`;
   if (name === 'researchProject') imports = "import { reportFormats as formats } from '../../services/schemaFormats';\n";
   // Ajv emits CommonJS references for its two pure runtime helpers even in ESM
   // mode. Import those helpers through our npm alias without shipping the compiler.

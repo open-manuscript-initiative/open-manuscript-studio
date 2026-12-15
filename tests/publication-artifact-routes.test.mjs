@@ -9,6 +9,7 @@ const destination = 'https://publishing.example.test/index.php/demo';
 let enabled = true;
 let provider = 'ojs';
 let remoteStatus = 200;
+let invalidArtifactReply;
 let trusted = true;
 let calls = [];
 let invalidMetadataReceipt = false;
@@ -118,13 +119,15 @@ mock.module(new URL('../server/dist/services/personalPublishingCredentialService
  mock.module(new URL('../server/dist/cloud/security/connectionPinnedHttp.js', import.meta.url).href, {
    namedExports: { fetchPinnedPublicUrl: (...args) => globalThis.fetch(...args) },
  });
- const { directSubmissionRouter } = await import(
+const { editorialConnectorRouter } = await import('../server/dist/routes/editorialConnectorRoutes.js');
+const { directSubmissionRouter, publicationArtifactRouter } = await import(
   '../server/dist/routes/directSubmissionRoutes.js'
 );
 const app = express();
 app.use(express.json({ limit: '48mb' }));
 app.use(directSubmissionRouter);
-app.use(['/api/v1','/api'], directSubmissionRouter);
+app.use('/api/v1', editorialConnectorRouter, publicationArtifactRouter);
+app.use('/api', directSubmissionRouter);
 const server = await new Promise((resolve) => {
   const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
 });
@@ -237,6 +240,7 @@ mock.method(globalThis, 'fetch', async (url, init) => {
     Object.assign(success, { issueId: 21, mediaType: body.mediaType, artifactFileName: body.fileName,
       format: body.format, buildId: body.build.id, sha256: body.build.output.digest.value });
   }
+  if (invalidArtifactReply) Object.assign(success, invalidArtifactReply);
   const rejectedKey =
     provider === 'omp'
       ? 'omp-editorial-test-key'
@@ -322,11 +326,11 @@ function exactJats(input, xml = validJats) {
   } } };
 }
 
-async function request(body = inspect, user = 'editor') {
+async function request(body = inspect, user = 'editor', prefix = '/api/v1') {
   const response = await originalFetch(
     'http://127.0.0.1:' +
       server.address().port +
-      '/integrations/connections/' +
+      prefix + '/integrations/connections/' +
       connectionId +
       '/publication-artifact',
     {
@@ -350,6 +354,7 @@ test('publication artifact proxy authorization and OJS/OMP protocol', async (t) 
 
   await t.test('requires a session and an owned enabled publishing connection', async () => {
     assert.equal((await request(inspect, null)).status, 401);
+    assert.equal((await request(inspect, null, '/api')).status, 401);
     assert.equal((await request(inspect, 'another-user')).status, 404);
     enabled = false;
     assert.equal((await request()).status, 404);
@@ -381,6 +386,8 @@ test('publication artifact proxy authorization and OJS/OMP protocol', async (t) 
     assert.equal(inspected.status, 200);
     assert.equal(inspected.cache, 'no-store');
     assert.equal(inspected.body.target.publicationId, 13);
+    const legacy = await request(inspect, 'editor', '/api');
+    assert.deepEqual(legacy, inspected);
     assert.equal(
       calls.at(-1).url,
       destination + '/api/v1/omi-integration/publication-artifact',
@@ -396,6 +403,18 @@ test('publication artifact proxy authorization and OJS/OMP protocol', async (t) 
     assert.equal(transferred.body.receipt.galleyId, 14);
     assert.equal(transferred.body.receipt.provenanceVerified, true);
     assert.equal(transferred.body.receipt.published, false);
+  });
+
+  await t.test('rejects publication claims and wrong receipts without replaying the transfer', async () => {
+    try {
+      for (const prefix of ['/api/v1', '/api']) {
+        for (invalidArtifactReply of [{ published: true }, { publicationId: 99 }, { provenanceVerified: false }]) {
+          const before = calls.length;
+          assert.equal((await request(transfer, 'editor', prefix)).status, 502);
+          assert.equal(calls.length, before + 1);
+        }
+      }
+    } finally { invalidArtifactReply = undefined; }
   });
 
   await t.test('uses only the personal OMP editor key and preserves OMP authority metadata', async () => {

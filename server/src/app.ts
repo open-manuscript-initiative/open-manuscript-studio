@@ -69,7 +69,7 @@ import { publicationValidationRouter } from './routes/publicationValidationRoute
 import { referenceManagerRouter } from './routes/referenceManagerRoutes.js';
 import { reviewManuscriptRouter } from './routes/reviewManuscriptRoutes.js';
 import { editorialConnectorRouter } from './routes/editorialConnectorRoutes.js';
-import { directSubmissionRouter } from './routes/directSubmissionRoutes.js';
+import { directSubmissionRouter, publicationArtifactRouter } from './routes/directSubmissionRoutes.js';
 import { userIntegrationRouter } from './routes/userIntegrationRoutes.js';
 import { transkribusRouter } from './routes/transkribusRoutes.js';
 import { requireSession } from './middleware/requireSession.js';
@@ -119,7 +119,7 @@ app.use(createServerComputePolicyRouter(undefined, (successor) => {
 app.use('/api/integrations/connections/:connectionId/direct-submission', requireSession, express.json({ limit: '25mb' }));
 app.use(['/api/v1/integrations/connections/:connectionId/issue-pdf', '/api/integrations/connections/:connectionId/issue-pdf'], requireSession, express.json({ limit: '48mb' }));
 app.use(['/api/v1/integrations/connections/:connectionId/issue-html', '/api/integrations/connections/:connectionId/issue-html'], requireSession, express.json({ limit: '12mb' }));
-app.use('/api/integrations/connections/:connectionId/publication-artifact', requireSession, express.json({ limit: '48mb' }));
+app.use(['/api/v1/integrations/connections/:connectionId/publication-artifact', '/api/integrations/connections/:connectionId/publication-artifact'], requireSession, express.json({ limit: '48mb' }));
 app.use(['/api/v1/native-editorial/production', '/api/native-editorial/production'], requireSession, express.json({ limit: '68mb' }));
 app.use('/api/native-editorial/submissions', requireSession, express.json({ limit: '68mb' }));
 app.use('/integrations/omp/native/author/:contextId/revision', express.json({ limit: '36mb' }));
@@ -189,7 +189,7 @@ app.use('/api', referenceManagerRouter);
 app.use('/api/v1', transkribusRouter);
 app.use('/api', transkribusRouter); // Legacy compatibility facade.
 app.use('/api', personalReferenceLibraryRouter);
-app.use('/api/v1', editorialConnectorRouter);
+app.use('/api/v1', editorialConnectorRouter, publicationArtifactRouter);
 app.use('/api', directSubmissionRouter);
 app.use('/api', agentReviewRouter);
 app.use(['/api/v1', '/api'], extensionRegistryRouter); // Shared extension contract and legacy facade.

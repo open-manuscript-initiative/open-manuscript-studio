@@ -1349,6 +1349,159 @@
         "description": "OMP profile only. Inspect exact chapter identity before confirmed printed page-range writeback with expectedWorkflowToken. Native production permission and unpublished state remain required. No physical-screen page indices or publication approval."
       }
     },
+    "/api/v1/integrations/connections/{connectionId}/publication-artifact": {
+      "parameters": [
+        {
+          "name": "connectionId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "exchangePublicationArtifact",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authorized projection. A workflow version is a CAS precondition, not a publication approval.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version/token or unsupported connector capability; inspect current state, never blind retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Authenticated JSON body exceeds 48 MiB."
+          },
+          "422": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request denied or unavailable; no side effects on validation/authorization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationArtifactError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationArtifactRequest"
+              }
+            }
+          }
+        },
+        "description": "Inspect the target first. Validate is OMP-only. Validate and transfer require publicationId, locale, genreId, format, mediaType, fileName, artifactBase64 and build. Transfer requires confirmed=true. Bind issue or press writes to the inspected installation and workflow token. OJS nativeJats requires a planned issue; OMP illustrated proofs require a matching jatsImageSet. Native SVG requires image/svg+xml and omi-svg-static/1 within both limits. Verify ordered SHA-256 receipts; never auto-retry a POST or publish."
+      }
+    },
     "/api/v1/integrations/connections/{connectionId}/issue-pdf": {
       "parameters": [
         {
@@ -1811,6 +1964,1095 @@
       }
     },
     "schemas": {
+      "JatsImageTransferCapability": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "urn:omi:jats-images:1",
+        "title": "omi-jats-images/1 inspect capability",
+        "description": "Receiver limits are ceilings, never authorization. Unknown profiles do not enable native SVG. Require both image/svg+xml and omi-svg-static/1 for v1 native transfer.",
+        "type": "object",
+        "required": [
+          "protocol",
+          "mediaTypes",
+          "maxBytes",
+          "maxImages"
+        ],
+        "properties": {
+          "protocol": {
+            "const": "omi-jats-images/1"
+          },
+          "mediaTypes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$"
+            }
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "maxImages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "svg": {
+            "type": "object",
+            "required": [
+              "profile",
+              "maxBytes"
+            ],
+            "properties": {
+              "profile": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "maxBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            }
+          }
+        }
+      },
+      "PublicationArtifactRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "manuscriptId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "submissionId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "publicationId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 32
+              },
+              "genreId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "jats",
+                  "pdf-print",
+                  "pdf-interactive",
+                  "epub"
+                ]
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "fileName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "artifactBase64": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48234496
+              },
+              "build": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "confirmed": {
+                "type": "boolean",
+                "const": true
+              },
+              "nativeJats": {
+                "type": "boolean",
+                "const": true
+              },
+              "jatsImageSet": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "jatsImages": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "fileName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "mediaType": {
+                      "type": "string",
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                        "image/tiff",
+                        "image/bmp",
+                        "image/svg+xml"
+                      ]
+                    },
+                    "contentBase64": {
+                      "type": "string",
+                      "minLength": 4,
+                      "maxLength": 33554432
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "fileName",
+                    "mediaType",
+                    "contentBase64"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "expectedWorkflowToken": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "expectedJournalId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedIssueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedInstallationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "expectedContextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "chapterId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedSourceChapterId": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "chapterPublicationFormatId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "action": {
+                "type": "string",
+                "const": "inspect"
+              }
+            },
+            "required": [
+              "manuscriptId",
+              "submissionId",
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "manuscriptId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "submissionId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "publicationId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 32
+              },
+              "genreId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "jats",
+                  "pdf-print",
+                  "pdf-interactive",
+                  "epub"
+                ]
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "fileName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "artifactBase64": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48234496
+              },
+              "build": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "confirmed": {
+                "type": "boolean",
+                "const": true
+              },
+              "nativeJats": {
+                "type": "boolean",
+                "const": true
+              },
+              "jatsImageSet": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "jatsImages": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "fileName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "mediaType": {
+                      "type": "string",
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                        "image/tiff",
+                        "image/bmp",
+                        "image/svg+xml"
+                      ]
+                    },
+                    "contentBase64": {
+                      "type": "string",
+                      "minLength": 4,
+                      "maxLength": 33554432
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "fileName",
+                    "mediaType",
+                    "contentBase64"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "expectedWorkflowToken": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "expectedJournalId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedIssueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedInstallationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "expectedContextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "chapterId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedSourceChapterId": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "chapterPublicationFormatId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "action": {
+                "type": "string",
+                "const": "validate"
+              }
+            },
+            "required": [
+              "manuscriptId",
+              "submissionId",
+              "publicationId",
+              "locale",
+              "genreId",
+              "format",
+              "mediaType",
+              "fileName",
+              "artifactBase64",
+              "build",
+              "expectedWorkflowToken",
+              "expectedInstallationId",
+              "expectedContextId",
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "manuscriptId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "submissionId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "publicationId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "locale": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 32
+              },
+              "genreId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "jats",
+                  "pdf-print",
+                  "pdf-interactive",
+                  "epub"
+                ]
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "fileName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "artifactBase64": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48234496
+              },
+              "build": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "confirmed": {
+                "type": "boolean",
+                "const": true
+              },
+              "nativeJats": {
+                "type": "boolean",
+                "const": true
+              },
+              "jatsImageSet": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "jatsImages": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "fileName": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "mediaType": {
+                      "type": "string",
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/gif",
+                        "image/webp",
+                        "image/tiff",
+                        "image/bmp",
+                        "image/svg+xml"
+                      ]
+                    },
+                    "contentBase64": {
+                      "type": "string",
+                      "minLength": 4,
+                      "maxLength": 33554432
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "fileName",
+                    "mediaType",
+                    "contentBase64"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "expectedWorkflowToken": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "expectedJournalId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedIssueId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedInstallationId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "expectedContextId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "chapterId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedSourceChapterId": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "chapterPublicationFormatId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "action": {
+                "type": "string",
+                "const": "transfer"
+              }
+            },
+            "required": [
+              "manuscriptId",
+              "submissionId",
+              "publicationId",
+              "locale",
+              "genreId",
+              "format",
+              "mediaType",
+              "fileName",
+              "artifactBase64",
+              "build",
+              "confirmed",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PublicationArtifactResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "object",
+                "properties": {
+                  "submissionId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "publicationId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "published": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "installationId": {
+                    "type": "string"
+                  },
+                  "contextId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "issueId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chapterId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sourceChapterId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chapterPublicationFormatId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "const": "omi-publication-artifact/1"
+                  },
+                  "workflowToken": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "locales": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "genres": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "formats": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "available": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "available"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "nativeJats": {
+                    "type": "object",
+                    "properties": {
+                      "locale": {
+                        "type": "string"
+                      },
+                      "genreIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "imageUrlTemplate": {
+                        "type": "string"
+                      },
+                      "imageTransfer": {
+                        "$ref": "#/components/schemas/JatsImageTransferCapability"
+                      }
+                    },
+                    "required": [
+                      "locale",
+                      "genreIds"
+                    ],
+                    "additionalProperties": {}
+                  },
+                  "jatsImages": {
+                    "type": "object",
+                    "properties": {
+                      "imageSet": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "imageUrlTemplate": {
+                        "type": "string"
+                      },
+                      "imageTransfer": {
+                        "$ref": "#/components/schemas/JatsImageTransferCapability"
+                      }
+                    },
+                    "required": [
+                      "imageSet",
+                      "imageUrlTemplate"
+                    ],
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "submissionId",
+                  "publicationId",
+                  "published",
+                  "protocol",
+                  "locales",
+                  "genres",
+                  "formats"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "receipt": {
+                "type": "object",
+                "properties": {
+                  "submissionId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "publicationId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "published": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "installationId": {
+                    "type": "string"
+                  },
+                  "contextId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "issueId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chapterId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sourceChapterId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chapterPublicationFormatId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "html",
+                      "jats",
+                      "pdf-print",
+                      "pdf-interactive",
+                      "epub"
+                    ]
+                  },
+                  "mediaType": {
+                    "type": "string"
+                  },
+                  "artifactFileName": {
+                    "type": "string"
+                  },
+                  "buildId": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "jatsImageDigests": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "jatsImageSet": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "const": "omi-publication-artifact/1"
+                  },
+                  "provenanceVerified": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "submissionFileId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "nativeJatsFileId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "galleyId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "publicationFormatId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "submissionId",
+                  "publicationId",
+                  "published",
+                  "format",
+                  "mediaType",
+                  "artifactFileName",
+                  "buildId",
+                  "sha256",
+                  "protocol",
+                  "provenanceVerified",
+                  "submissionFileId"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "receipt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "validation": {
+                "type": "object",
+                "properties": {
+                  "submissionId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "publicationId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "published": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "installationId": {
+                    "type": "string"
+                  },
+                  "contextId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "issueId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chapterId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "sourceChapterId": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chapterPublicationFormatId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "html",
+                      "jats",
+                      "pdf-print",
+                      "pdf-interactive",
+                      "epub"
+                    ]
+                  },
+                  "mediaType": {
+                    "type": "string"
+                  },
+                  "artifactFileName": {
+                    "type": "string"
+                  },
+                  "buildId": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "jatsImageDigests": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "jatsImageSet": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "protocol": {
+                    "type": "string",
+                    "const": "omi-publication-artifact-validation/1"
+                  },
+                  "validated": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "workflowToken": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "submissionId",
+                  "publicationId",
+                  "published",
+                  "installationId",
+                  "contextId",
+                  "format",
+                  "mediaType",
+                  "artifactFileName",
+                  "buildId",
+                  "sha256",
+                  "protocol",
+                  "validated",
+                  "workflowToken"
+                ],
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "validation"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PublicationArtifactError": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "message"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
       "OjsIssuePdfRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "oneOf": [

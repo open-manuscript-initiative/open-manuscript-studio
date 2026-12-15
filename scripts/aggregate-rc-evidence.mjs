@@ -210,6 +210,12 @@ export function assessRcEvidence({
     status: failures.length === 0 ? 'ready-for-manual-review' : 'blocked',
     counts: { required: required.length, passed: results.filter(item => item.status === 'pass').length },
     workflows: results, failures,
+    supplemental: {
+      pdfVectorFidelity: {
+        status: 'unverified', required: false, workflow: 'press-production.yml',
+        reason: 'E02 does not inspect rendered PDFs. Unit tests and reproducible fixtures do not verify vector preservation, colour or PDF/X.',
+      },
+    },
     independentSecurityReviewVerified: false,
     publisherWorkflowPluginCommitPinned: false,
     deviceAcceptanceVerified: false,
@@ -239,8 +245,10 @@ export function renderRcEvidence(report) {
     ...(problems.length ? ['## Blocking evidence gaps', '', ...problems, ''] : []),
     '## Boundaries of this automated check',
     '',
+    '- PDF vector fidelity: **' + report.supplemental.pdfVectorFidelity.status + '**. ' +
+      report.supplemental.pdfVectorFidelity.reason,
     '- Each listed archive digest is the GitHub Actions **archive** digest, not a per-installer signature.',
-    '- Plugin checkouts from external main branches are not yet pinned to independently recorded commits.',
+    '- The PKP workflow pins the plugin commits. E02 verifies the archive digest, not the plugin identity recorded inside acceptance-source.json.',
     '- Host egress/PDF sandbox, reference hardware, signed installers and owner Go/No-Go must be accepted separately.',
     '- No private manuscripts, GitHub tokens or personal benchmark titles belong in evidence artifacts.',
     '',

@@ -50,6 +50,8 @@ test('portable image-editing profiles require valid recipes and resolvable origi
   const portable = toPortableOmiManuscript(manuscript);
   assert.deepEqual(figure(parseOmiJson(JSON.stringify(portable))).imageEditing, figure(manuscript).imageEditing);
   for (const mutate of [
+    (copy: OmiManuscript) => { Object.assign(figure(copy).imageEditing!, { version: 2 }); },
+    (copy: OmiManuscript) => { Object.assign(figure(copy).imageEditing!.recipe, { futureTransform: 1 }); },
     (copy: OmiManuscript) => { figure(copy).imageEditing!.recipe.crop.width = 2; },
     (copy: OmiManuscript) => { figure(copy).imageEditing!.renderedAssetId = 'unregistered'; },
     (copy: OmiManuscript) => { copy.assets = copy.assets!.filter(asset => asset.id !== 'original-asset'); },

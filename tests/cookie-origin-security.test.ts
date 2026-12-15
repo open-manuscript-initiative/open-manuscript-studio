@@ -74,7 +74,6 @@ test('large document parsers authenticate before JSON decode and keep the OMP si
   const source = readFileSync(new URL('../server/src/app.ts', import.meta.url), 'utf8');
   for (const route of [
     '/api/integrations/connections/:connectionId/direct-submission',
-    '/api/integrations/connections/:connectionId/publication-artifact',
     '/api/native-editorial/submissions',
     '/api/publication/render/pdf',
     '/api/publication/render/press',
@@ -86,6 +85,9 @@ test('large document parsers authenticate before JSON decode and keep the OMP si
   ]) {
     assert.ok(source.includes("app.use('" + route + "', requireSession, express.json"), route);
   }
+  assert.ok(source.includes(
+    "app.use(['/api/v1/integrations/connections/:connectionId/publication-artifact', '/api/integrations/connections/:connectionId/publication-artifact'], requireSession, express.json({ limit: '48mb' }))"
+  ));
   assert.ok(source.includes(
     "app.use('/integrations/omp/native/author/:contextId/revision', express.json"
   ));
