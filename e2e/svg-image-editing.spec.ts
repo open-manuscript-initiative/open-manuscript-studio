@@ -537,13 +537,13 @@ test('a new blank SVG accepts real letter outlines and a long freehand path whil
   await expect(dialog.getByText('Preview ready', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Object editing', exact: true }).click();
   await dialog.getByRole('button', { name: 'Add text', exact: true }).click();
-  const selected = dialog.locator('.vector-element-list button[aria-pressed="true"]');
+  const selected = dialog.locator('.vector-element-list button[data-element-id][aria-pressed="true"]');
   const textId = await selected.getAttribute('data-element-id');
   await dialog.getByRole('textbox', { name: 'Text content', exact: true }).fill('AO');
   await dialog.getByLabel('Font file', { exact: true }).setInputFiles({ name: 'omi-blank-fixture.otf', mimeType: 'font/otf', buffer: fixtureFont() });
   await dialog.getByRole('button', { name: 'Convert text to paths', exact: true }).click();
   await expect(dialog.locator(`[data-element-id="${textId}-glyph-2"]`)).toBeVisible();
-  const elementCount = await dialog.locator('.vector-element-list button').count();
+  const elementCount = await dialog.locator('.vector-element-list button[data-element-id]').count();
   const canvas = dialog.getByRole('application', { name: 'Vector canvas', exact: true });
   await dialog.getByRole('button', { name: 'Freehand', exact: true }).click();
   await canvas.scrollIntoViewIfNeeded();
@@ -559,7 +559,7 @@ test('a new blank SVG accepts real letter outlines and a long freehand path whil
   const pointerId = Number(await canvas.getAttribute('data-test-pointer-id'));
   await canvas.dispatchEvent('pointercancel', { pointerId, pointerType: 'mouse', bubbles: true });
   await page.mouse.up();
-  await expect(dialog.locator('.vector-element-list button')).toHaveCount(elementCount);
+  await expect(dialog.locator('.vector-element-list button[data-element-id]')).toHaveCount(elementCount);
   await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Freehand', exact: true }).click();
   await canvas.scrollIntoViewIfNeeded();
@@ -571,7 +571,7 @@ test('a new blank SVG accepts real letter outlines and a long freehand path whil
       drawing.y + drawing.height * (.7 + Math.sin(index / 5) * .08));
   }
   await page.mouse.up();
-  await expect(dialog.locator('.vector-element-list button')).toHaveCount(elementCount + 1);
+  await expect(dialog.locator('.vector-element-list button[data-element-id]')).toHaveCount(elementCount + 1);
   expect(await dialog.getByRole('combobox', { name: 'Node', exact: true }).locator('option').count()).toBeGreaterThan(50);
   await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();

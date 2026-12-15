@@ -54,6 +54,13 @@ test('union, intersection, subtraction, and exclusion preserve the expected fill
   }
 });
 
+test('Boolean operations respect layer locks before creating a geometry worker', async () => {
+  const source = svg('<g data-omi-vector-locked="true"><rect id="a" width="10" height="10"/><rect id="b" x="5" width="10" height="10"/></g>');
+  const { factory, state } = workerFactory();
+  await assert.rejects(applyVectorBoolean(source, ['a', 'b'], 'union', { workerFactory: factory }), /lock/i);
+  assert.equal(state.started, 0);
+});
+
 test('Boolean subtraction preserves an interior hole and evenodd source contours keep their meaning', () => {
   const result = buildVectorBoolean(request('subtract', [rectangle(0, 0, 20, 20), rectangle(5, 5, 10, 10)]));
   assert.equal(signedArea(result), 300);

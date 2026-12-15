@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
 import {
@@ -30,6 +30,8 @@ interface Draft { recipe: ImageEditRecipe; aspect: Aspect; vectorSvg?: string }
 interface DraftHistory { past: Draft[]; present: Draft; future: Draft[] }
 interface CropDrag {
   pointerId: number;
+  lastClientX: number;
+  lastClientY: number;
   mode: 'move' | 'create' | Corner;
   x: number;
   y: number;
@@ -354,7 +356,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     if (!point) return;
     event.preventDefault(); event.stopPropagation();
     const current = historyRef.current;
-    drag.current = { pointerId: event.pointerId, mode,
+    drag.current = { pointerId: event.pointerId, mode, lastClientX: event.clientX, lastClientY: event.clientY,
       x: mode === 'create' ? clamp(point.x, 0, 1 - 1 / sourceWidth) : point.x,
       y: mode === 'create' ? clamp(point.y, 0, 1 - 1 / sourceHeight) : point.y,
       crop: { ...current.present.recipe.crop }, before: current };
@@ -366,6 +368,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     if (!current || current.pointerId !== event.pointerId || unavailable || geometryLocked) return;
     const point = sourcePoint(event.clientX, event.clientY);
     if (!point) return;
+    current.lastClientX = event.clientX; current.lastClientY = event.clientY;
     const ratio = aspectRatio(historyRef.current.present.aspect, sourceWidth, sourceHeight);
     let crop: Crop;
     if (current.mode === 'move') crop = { ...current.crop,
@@ -381,6 +384,9 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   function finishCrop(event: PointerEvent<HTMLDivElement>, cancel = false) {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
+    // A fast resize can end between pointer moves. Include the release in
+    // the same history entry without resizing on an ordinary handle click.
+    if (!cancel && (event.clientX !== current.lastClientX || event.clientY !== current.lastClientY)) moveCrop(event);
     drag.current = null;
     if (cancel) replaceHistory(current.before);
     endGroup();
@@ -556,7 +562,7 @@ function NumberField({ label, value, min, max, onChange, onEnd }: {
   label: string; value: number; min: number; max: number; onChange(value: number): void; onEnd(): void;
 }) {
   const [text, setText] = useState(() => formatNumber(value));
-  useEffect(() => setText(formatNumber(value)), [value]);
+  useLayoutEffect(() => setText(formatNumber(value)), [value]);
   return <label>{label}<input type="number" aria-label={label} value={text} min={min} max={max} step="any"
     onChange={event => { setText(event.target.value); const next = event.target.valueAsNumber; if (Number.isFinite(next)) onChange(clamp(next, min, max)); }}
     onBlur={() => { setText(formatNumber(value)); onEnd(); }}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode } from '../scripts/lcc-collaborative/browser.mjs';
+import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure } from '../scripts/lcc-collaborative/browser.mjs';
 import { canonicalJson, captureYjsState } from '../scripts/lcc-collaborative/browser-runtime.mjs';
 import { BLOCK_ID, INITIAL_TEXT, FINAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 
@@ -221,5 +221,18 @@ test('browser failure codes retain the export phase without emitting raw protoco
   assert.equal(browserFailureCode(new Error('LCC_BROWSER_SOURCE_CAPTURE'), 'INITIAL_EXPORT'), 'LCC_BROWSER_SOURCE_CAPTURE');
   for (const phase of ['private URL', 'A'.repeat(33), undefined]) {
     assert.equal(browserFailureCode(new Error('LCC_BROWSER_RENDER_STATUS'), phase), 'LCC_BROWSER_SCENARIO_RENDER_STATUS');
+  }
+});
+
+test('terminal render failures retain only a bounded transport category and the affected phase', () => {
+  for (const [errorText, expected] of [
+    ['net::ERR_ABORTED', 'ABORTED'], ['net::ERR_CONNECTION_RESET', 'DISCONNECTED'],
+    ['net::ERR_CONNECTION_CLOSED', 'DISCONNECTED'], ['net::ERR_EMPTY_RESPONSE', 'DISCONNECTED'],
+    ['net::ERR_TIMED_OUT', 'TIMEOUT'], ['net::ERR_ABORTED with private data', 'REQUEST_FAILED'],
+    [null, 'REQUEST_FAILED'],
+  ]) {
+    const error = renderRequestFailure({ failure: () => errorText ? { errorText } : null });
+    assert.equal(browserFailureCode(error, 'INITIAL_EXPORT'), 'LCC_BROWSER_INITIAL_EXPORT_RENDER_' + expected);
+    assert.equal(error.cause, undefined);
   }
 });

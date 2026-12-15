@@ -17,9 +17,24 @@ test('an unclosed edited manuscript is restored after a browser reload', async (
   await page.keyboard.type(RECOVERY_SENTINEL);
   await expect(editor).toContainText(RECOVERY_SENTINEL);
 
-  // The persisted-session layer debounces IndexedDB writes by 250 ms.
-  await page.waitForTimeout(750);
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  // A debounced write can still be queued on a busy runner. Observe the
+  // committed autosave without forcing a flush or relying on pagehide.
+  await expect.poll(() => page.evaluate(async sentinel => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open('omi-studio-session', 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction('session', 'readonly');
+        const read = tx.objectStore('session').get('last-session');
+        tx.oncomplete = () => resolve(JSON.stringify(read.result?.manuscript?.sections ?? []).includes(sentinel));
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }, RECOVERY_SENTINEL)).toBe(true);
+  await page.reload();
 
   const restoredEditor = page.locator('.omi-tiptap-editor[contenteditable="true"]').first();
   await expect(restoredEditor).toBeVisible();

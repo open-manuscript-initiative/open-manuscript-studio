@@ -1,18 +1,32 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
 import {
   applyVectorDocumentEdit, inspectVectorDocument, invertVectorMatrix, readVectorPath,
   serializeVectorPath, transformVectorPoint,
   type VectorBounds, type VectorDocumentEdit, type VectorElementInfo, type VectorPathSegment,
 } from '../services/vectorDocumentEditing';
+import {
+  adjustVectorPenHandle, buildVectorPenPath, collectVectorSnapTargets, snapVectorPoint, snapVectorTranslation, vectorBoundsFromPoints,
+  vectorGridLines, vectorMarqueeSelection, vectorPenAnchor, vectorResizeTransform,
+  type VectorGuide, type VectorPenAnchor, type VectorResizeCorner, type VectorSnapContext, type VectorSnapIndicator, type VectorSnapTargets,
+} from '../services/vectorDrawingTools';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
+import { VectorDefinitionControls } from './VectorDefinitionControls';
+import { VectorPathOperationControls } from './VectorPathOperationControls';
 import './vector-artwork-editor.css';
 
 type Point = { x: number; y: number };
 type Tool = 'select' | 'nodes' | 'pen' | 'freehand';
 type Handle = { index: number; point: 'end' | 'control1' | 'control2' };
 interface Gesture {
+  kind: 'move' | 'node' | 'freehand' | 'pen' | 'marquee' | 'guide' | 'resize' | 'rotate';
   pointerId: number; start: Point; base: string; output: string;
   ids: string[]; element?: VectorElementInfo; handle?: Handle; points?: Point[];
+  source: string; parentId?: string; bounds?: VectorBounds; targets?: VectorSnapTargets;
+  lastPenClient?: Point;
+  penHandle?: { index: number; side: 'incoming' | 'outgoing' };
+  penBefore?: VectorPenAnchor[]; guideId?: string; guidesBefore?: VectorGuide[];
+  corner?: VectorResizeCorner; additive?: boolean;
 }
 interface Props {
   value: string; locale: string; disabled: boolean;
@@ -28,17 +42,37 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const [nodeIndex, setNodeIndex] = useState(0);
   const [draft, setDraft] = useState<string | null>(null);
   const [points, setPoints] = useState<Point[]>([]);
+  const [pen, setPen] = useState<VectorPenAnchor[]>([]);
+  const penRef = useRef(pen);
+  const penBase = useRef<{ svg: string; source: string; parentId?: string; targets: VectorSnapTargets } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [operation, setOperation] = useState<'font' | 'boolean' | null>(null);
+  const [pathOperationPending, setPathOperationPending] = useState(false);
   const [error, setError] = useState('');
   const [url, setUrl] = useState('');
   const [zoom, setZoom] = useState(1);
   const [angle, setAngle] = useState(0);
   const [font, setFont] = useState<{ bytes: Uint8Array; name: string } | null>(null);
   const [pathData, setPathData] = useState('');
+  const [activeLayer, setActiveLayer] = useState<string | null>(null);
+  const [layerName, setLayerName] = useState('');
+  const [renameText, setRenameText] = useState('');
+  const [targetLayer, setTargetLayer] = useState<string | null>(null);
+  const [showGrid, setShowGrid] = useState(false), [showGuides, setShowGuides] = useState(true);
+  const [snapEnabled, setSnapEnabled] = useState(false);
+  const [snapGrid, setSnapGrid] = useState(true), [snapGuides, setSnapGuides] = useState(true);
+  const [snapObjects, setSnapObjects] = useState(true), [snapNodes, setSnapNodes] = useState(true);
+  const [gridSpacing, setGridSpacing] = useState(10), [snapTolerance, setSnapTolerance] = useState(8);
+  const [guides, setGuides] = useState<VectorGuide[]>([]);
+  const [guideAxis, setGuideAxis] = useState<'x' | 'y'>('x'), [guidePosition, setGuidePosition] = useState(0);
+  const guideSequence = useRef(0);
+  const [snapIndicators, setSnapIndicators] = useState<VectorSnapIndicator[]>([]);
+  const [marquee, setMarquee] = useState<VectorBounds | null>(null);
+  const [penHover, setPenHover] = useState<Point | null>(null);
   const overlay = useRef<SVGSVGElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const pendingController = useRef<AbortController | null>(null);
+  const operationSource = useRef<string | null>(null);
   const fontReadGeneration = useRef(0);
   const valueRef = useRef(value), disabledRef = useRef(disabled);
   valueRef.current = value; disabledRef.current = disabled;
@@ -53,8 +87,16 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const node = first?.path?.[nodeIndex];
   const pathLength = first?.path?.length;
   const waiting = operation !== null;
-  const blocked = disabled || waiting || dragging || points.length > 0;
-  const pending = dragging || waiting || points.length > 0;
+  const drawing = points.length > 0 || pen.length > 0;
+  const baseBlocked = disabled || waiting || dragging || drawing;
+  const blocked = baseBlocked || pathOperationPending;
+  const protectedSelection = hasProtectedSelection(view?.elements ?? [], picked);
+  const contentBlocked = blocked || protectedSelection;
+  const pending = dragging || waiting || drawing || pathOperationPending;
+  const layers = view?.elements.filter(element => element.isLayer) ?? [];
+  const drawingLayer = activeLayer ? layers.find(element => element.id === activeLayer) : undefined;
+  const drawingLayerAvailable = !activeLayer || !!drawingLayer && !drawingLayer.hidden && !drawingLayer.locked;
+  const defaultGuidePosition = view ? (guideAxis === 'x' ? view.viewBox.x + view.viewBox.width / 2 : view.viewBox.y + view.viewBox.height / 2) : undefined;
 
   useEffect(() => { onPendingChange(pending); return () => onPendingChange(false); }, [pending, onPendingChange]);
   useEffect(() => () => { pendingController.current?.abort(); fontReadGeneration.current++; }, []);
@@ -67,12 +109,37 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     setPathData(first?.attributes.d ?? '');
     if (pathLength !== undefined && nodeIndex >= pathLength) setNodeIndex(Math.max(0, pathLength - 1));
   }, [first?.attributes.d, first?.id, pathLength, nodeIndex]);
+  useEffect(() => { setRenameText(first?.label ?? ''); }, [first?.id, first?.label]);
+  useEffect(() => {
+    if (defaultGuidePosition !== undefined) setGuidePosition(defaultGuidePosition);
+  }, [defaultGuidePosition]);
+  useEffect(() => {
+    if (activeLayer && !view?.elements.some(element => element.id === activeLayer && element.isLayer)) setActiveLayer(null);
+    if (targetLayer && !view?.elements.some(element => element.id === targetLayer && element.isLayer)) setTargetLayer(null);
+  }, [activeLayer, targetLayer, view]);
   useEffect(() => {
     if (!disabled) return;
-    pendingController.current?.abort(); gesture.current = null;
+    pendingController.current?.abort(); pendingController.current = null; operationSource.current = null;
+    const current = gesture.current; gesture.current = null;
+    if (current?.guidesBefore) setGuides(current.guidesBefore);
+    if (current && overlay.current?.hasPointerCapture(current.pointerId)) overlay.current.releasePointerCapture(current.pointerId);
     fontReadGeneration.current++;
-    setDraft(null); setPoints([]); setDragging(false); setOperation(null);
+    penRef.current = []; penBase.current = null;
+    setDraft(null); setPoints([]); setPen([]); setPenHover(null); setDragging(false); setOperation(null); setMarquee(null); setSnapIndicators([]);
   }, [disabled]);
+  useEffect(() => {
+    if (operationSource.current !== null && operationSource.current !== value) {
+      pendingController.current?.abort(); pendingController.current = null; operationSource.current = null; setOperation(null);
+    }
+    // A gesture or unfinished path may outlive an external document revision.
+    // Never let its captured SVG overwrite the newer artwork on pointer-up.
+    if ((!gesture.current || gesture.current.source === value) && (!penBase.current || penBase.current.source === value)) return;
+    const current = gesture.current; gesture.current = null;
+    if (current?.guidesBefore) setGuides(current.guidesBefore);
+    if (current && overlay.current?.hasPointerCapture(current.pointerId)) overlay.current.releasePointerCapture(current.pointerId);
+    penBase.current = null; penRef.current = [];
+    setDraft(null); setPoints([]); setPen([]); setPenHover(null); setDragging(false); setMarquee(null); setSnapIndicators([]);
+  }, [value]);
 
   function report(failure: unknown) {
     const code = failure && typeof failure === 'object' && 'code' in failure ? failure.code : '';
@@ -83,19 +150,47 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     try {
       const svg = applyVectorDocumentEdit(view.svg, command);
       const next = inspectVectorDocument(svg);
-      if (command.type === 'add' || command.type === 'duplicate' || command.type === 'group') {
+      if (command.type === 'add' || command.type === 'duplicate' || command.type === 'group' || command.type === 'layer-add') {
         const previous = new Set(view.elements.map(element => element.id));
         const created = next.elements.filter(element => !previous.has(element.id));
         setSelected(command.type === 'group' ? created.filter(element => element.tag === 'g').map(element => element.id)
           : created.filter(element => !created.some(parent => parent.id === element.parentId)).map(element => element.id));
+        if (command.type === 'layer-add') { setActiveLayer(created.find(element => element.isLayer)?.id ?? null); setLayerName(''); }
       } else setSelected(current => current.filter(id => next.elements.some(element => element.id === id)));
+      if (command.type === 'layer-role') setActiveLayer(containingLayer(next.elements, command.id));
       onChange(svg, group); setError('');
     } catch (failure) { report(failure); }
   }
   function choose(id: string, additive = false) {
     if (blocked) return;
     setSelected(current => additive ? current.includes(id) ? current.filter(value => value !== id) : [...current, id] : [id]);
+    setActiveLayer(containingLayer(view?.elements ?? [], id));
     setNodeIndex(0); setError(''); onEndGroup();
+  }
+  function changePen(anchors: VectorPenAnchor[]) { penRef.current = anchors; setPen(anchors); }
+  function snapContext(targets?: VectorSnapTargets, bypass = false, excludedGuide?: string): VectorSnapContext {
+    const matrix = overlay.current?.getScreenCTM();
+    return { enabled: snapEnabled, bypass, tolerancePx: snapTolerance,
+      scaleX: matrix ? Math.hypot(matrix.a, matrix.b) : 1, scaleY: matrix ? Math.hypot(matrix.c, matrix.d) : 1,
+      ...(snapGrid && view ? { grid: { spacing: gridSpacing, origin: { x: view.viewBox.x, y: view.viewBox.y } } } : {}),
+      ...(snapGuides && showGuides ? { guides: guides.filter(guide => guide.id !== excludedGuide) } : {}), targets };
+  }
+  function targets(ids: string[] = [], handle?: Handle): VectorSnapTargets {
+    return collectVectorSnapTargets(view?.elements ?? [], { excludeIds: ids, bounds: snapObjects, nodes: snapNodes,
+      ...(handle && first ? { editingNode: { id: first.id, index: handle.index } } : {}) });
+  }
+  function beginGesture(event: PointerEvent<SVGElement>, next: Gesture) {
+    if (next.kind === 'pen') next.lastPenClient = { x: event.clientX, y: event.clientY };
+    gesture.current = next; setDragging(true); setPenHover(null); onEndGroup();
+    overlay.current?.setPointerCapture(event.pointerId);
+  }
+  function cancelDrawing() {
+    const current = gesture.current;
+    gesture.current = null;
+    if (current?.guidesBefore) setGuides(current.guidesBefore);
+    if (current && overlay.current?.hasPointerCapture(current.pointerId)) overlay.current.releasePointerCapture(current.pointerId);
+    penBase.current = null; changePen([]); setPoints([]); setPenHover(null); setDraft(null);
+    setDragging(false); setMarquee(null); setSnapIndicators([]); onEndGroup();
   }
   function pointAt(clientX: number, clientY: number): Point | null {
     const matrix = overlay.current?.getScreenCTM();
@@ -106,52 +201,148 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     } catch { return null; }
   }
   function start(event: PointerEvent<SVGSVGElement>, handle?: Handle) {
-    if (!view || disabled || waiting || event.button !== 0) return;
+    if (!view || disabled || waiting || pathOperationPending || dragging || event.button !== 0) return;
     const point = pointAt(event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault(); event.stopPropagation();
-    overlay.current?.focus();
-    if (tool === 'pen') {
-      if (points.length < 4000) setPoints(current => [...current, point]);
+    overlay.current?.focus({ preventScroll: true });
+    const base = { pointerId: event.pointerId, base: view.svg, output: view.svg, source: value,
+      ...(activeLayer ? { parentId: activeLayer } : {}) };
+    if (tool === 'pen' || tool === 'freehand') {
+      if (!drawingLayerAvailable) { setError(copy.layerUnavailable); return; }
+      if (tool === 'pen' && penRef.current.length >= 4000) { setError(copy.drawingLimit); return; }
+      try {
+        const magnets = penBase.current?.targets ?? targets();
+        const snapped = snapVectorPoint(point, snapContext(magnets, event.altKey));
+        setSnapIndicators(snapped.indicators);
+        if (tool === 'pen') {
+          const before = penRef.current;
+          if (!before.length) penBase.current = { svg: view.svg, source: value, parentId: base.parentId, targets: magnets };
+          changePen([...before, vectorPenAnchor(snapped.point)]);
+          beginGesture(event, { ...base, kind: 'pen', start: snapped.point, ids: [], penBefore: before, targets: magnets });
+        } else {
+          beginGesture(event, { ...base, kind: 'freehand', start: snapped.point, ids: [], points: [snapped.point], targets: magnets });
+          setPoints([snapped.point]);
+        }
+      } catch (failure) { report(failure); }
       return;
-    }
-    if (tool === 'freehand') {
-      gesture.current = { pointerId: event.pointerId, start: point, base: view.svg, output: view.svg, ids: [], points: [point] };
-      setPoints([point]); setDragging(true); overlay.current?.setPointerCapture(event.pointerId); return;
     }
     let ids = selected;
     if (handle && first?.path) setNodeIndex(handle.index);
     else {
-      const tolerance = Math.max(view.viewBox.width, view.viewBox.height) / 180;
+      const screen = snapContext(), tolerance = 5 / Math.min(screen.scaleX, screen.scaleY);
       const hit = [...view.elements].reverse().find(element => {
+        if (element.hidden || element.locked || element.isLayer) return false;
         const b = element.bounds;
         return point.x >= b.x - tolerance && point.x <= b.x + b.width + tolerance
           && point.y >= b.y - tolerance && point.y <= b.y + b.height + tolerance;
       });
-      if (!hit) { if (!event.shiftKey && !event.ctrlKey && !event.metaKey) setSelected([]); return; }
+      if (!hit) {
+        const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+        if (!additive) setSelected([]);
+        setMarquee(vectorBoundsFromPoints(point, point));
+        beginGesture(event, { ...base, kind: 'marquee', start: point, ids: additive ? selected : [], additive });
+        return;
+      }
       if (event.shiftKey || event.ctrlKey || event.metaKey) { choose(hit.id, true); return; }
       ids = selected.includes(hit.id) ? selected : [hit.id];
-      setSelected(ids); setNodeIndex(0);
+      setSelected(ids); setNodeIndex(0); setActiveLayer(containingLayer(view.elements, hit.id));
     }
-    if (!ids.length) return;
-    gesture.current = { pointerId: event.pointerId, start: point, base: view.svg, output: view.svg,
-      ids, ...(handle && first ? { handle, element: first } : {}) };
-    setDragging(true); onEndGroup(); overlay.current?.setPointerCapture(event.pointerId);
+    const roots = selectionRoots(view.elements, ids);
+    if (!ids.length || hasProtectedSelection(view.elements, roots)) return;
+    beginGesture(event, { ...base, kind: handle ? 'node' : 'move', start: point, ids,
+      bounds: combinedBounds(roots) ?? undefined, targets: targets(ids, handle),
+      ...(handle && first ? { handle, element: first } : {}) });
+  }
+  function startPenHandle(event: PointerEvent<SVGCircleElement>, index: number, side: 'incoming' | 'outgoing') {
+    event.stopPropagation();
+    const base = penBase.current, anchor = penRef.current[index];
+    if (!base || !anchor || disabled || waiting || dragging || event.button !== 0 || base.source !== value) return;
+    event.preventDefault(); overlay.current?.focus({ preventScroll: true });
+    beginGesture(event, { kind: 'pen', pointerId: event.pointerId, start: anchor, base: base.svg,
+      output: base.svg, source: base.source, ids: [], penBefore: penRef.current, penHandle: { index, side }, targets: base.targets });
+  }
+  function startTransform(event: PointerEvent<SVGElement>, corner: VectorResizeCorner | 'rotate') {
+    if (!view || !bounds || contentBlocked || event.button !== 0) return;
+    const point = pointAt(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault(); event.stopPropagation(); overlay.current?.focus({ preventScroll: true });
+    beginGesture(event as unknown as PointerEvent<SVGSVGElement>, { kind: corner === 'rotate' ? 'rotate' : 'resize',
+      pointerId: event.pointerId, start: point, base: view.svg, output: view.svg, source: value,
+      ids: selected, bounds, targets: targets(selected), ...(corner === 'rotate' ? {} : { corner }) });
+  }
+  function startGuide(event: PointerEvent<SVGLineElement>, guide: VectorGuide) {
+    if (event.altKey || blocked || !view || event.button !== 0) return;
+    const point = pointAt(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault(); event.stopPropagation(); overlay.current?.focus({ preventScroll: true });
+    beginGesture(event as unknown as PointerEvent<SVGSVGElement>, { kind: 'guide', pointerId: event.pointerId,
+      start: point, base: view.svg, output: view.svg, source: value, ids: [], guideId: guide.id, guidesBefore: guides, targets: targets() });
   }
   function move(event: PointerEvent<SVGSVGElement>) {
     const current = gesture.current, point = pointAt(event.clientX, event.clientY);
-    if (!current || current.pointerId !== event.pointerId || !point || disabled) return;
+    if (!point || disabled) return;
+    if (!current) {
+      if (tool === 'pen' && penRef.current.length && penBase.current) {
+        try {
+          if (event.target instanceof SVGCircleElement) {
+            setPenHover(event.target.dataset.penAnchor === '0' ? penRef.current[0]! : null);
+            setSnapIndicators([]); return;
+          }
+          const snapped = snapVectorPoint(point, snapContext(penBase.current.targets, event.altKey));
+          setPenHover(snapped.point); setSnapIndicators(snapped.indicators);
+        } catch (failure) { report(failure); }
+      }
+      return;
+    }
+    if (current.pointerId !== event.pointerId || current.source !== valueRef.current) return;
     try {
-      if (current.points) {
+      if (current.kind === 'pen') {
+        current.lastPenClient = { x: event.clientX, y: event.clientY };
+        const screen = snapContext(current.targets, event.altKey);
+        const distance = Math.hypot((point.x - current.start.x) * screen.scaleX, (point.y - current.start.y) * screen.scaleY);
+        const snapped = event.shiftKey ? { point, indicators: [] } : snapVectorPoint(point, screen);
+        const endpoint = distance >= 3 ? snapped.point : undefined;
+        const before = current.penBefore ?? [];
+        if (current.penHandle) {
+          const { index, side } = current.penHandle;
+          const changed = adjustVectorPenHandle(before[index]!, side, endpoint, event.shiftKey, event.ctrlKey || event.metaKey);
+          changePen(before.map((anchor, i) => i === index ? changed : anchor));
+        } else changePen([...before, vectorPenAnchor(current.start, endpoint, event.shiftKey)]);
+        setSnapIndicators(snapped.indicators);
+      } else if (current.kind === 'marquee') setMarquee(vectorBoundsFromPoints(current.start, point));
+      else if (current.kind === 'guide') {
+        const source = current.guidesBefore?.find(guide => guide.id === current.guideId);
+        if (!source) return;
+        const snapped = snapVectorPoint(point, snapContext(current.targets, event.altKey, source.id));
+        setGuides(previous => previous.map(guide => guide.id === source.id ? { ...guide, position: snapped.point[source.axis] } : guide));
+        setSnapIndicators(snapped.indicators.filter(indicator => indicator.kind === 'node' || indicator.axis === source.axis));
+      } else if (current.points) {
+        setSnapIndicators([]);
         const previous = current.points.at(-1)!;
         if (current.points.length < 4000 && Math.hypot(point.x - previous.x, point.y - previous.y) > 0.5) {
           current.points.push(point); setPoints([...current.points]);
         }
       } else {
-        const local = current.handle && current.element ? transformVectorPoint(invertVectorMatrix(current.element.matrix), point.x, point.y) : point;
-        current.output = applyVectorDocumentEdit(current.base, current.handle && current.element
-          ? { type: 'path-node', id: current.element.id, ...current.handle, ...local }
-          : { type: 'transform', ids: current.ids, translateX: point.x - current.start.x, translateY: point.y - current.start.y });
+        let command: VectorDocumentEdit;
+        if (current.kind === 'node' && current.handle && current.element) {
+          const snapped = snapVectorPoint(point, snapContext(current.targets, event.altKey));
+          const local = transformVectorPoint(invertVectorMatrix(current.element.matrix), snapped.point.x, snapped.point.y);
+          command = { type: 'path-node', id: current.element.id, ...current.handle, ...local }; setSnapIndicators(snapped.indicators);
+        } else if (current.kind === 'resize' && current.bounds && current.corner) {
+          const snapped = snapVectorPoint(point, snapContext(current.targets, event.altKey || event.shiftKey));
+          command = { type: 'transform', ids: current.ids, ...vectorResizeTransform(current.bounds, current.corner, snapped.point, event.shiftKey) };
+          setSnapIndicators(snapped.indicators);
+        } else if (current.kind === 'rotate' && current.bounds) {
+          const centerX = current.bounds.x + current.bounds.width / 2, centerY = current.bounds.y + current.bounds.height / 2;
+          let rotation = (Math.atan2(point.y - centerY, point.x - centerX) - Math.atan2(current.start.y - centerY, current.start.x - centerX)) * 180 / Math.PI;
+          if (event.shiftKey) rotation = Math.round(rotation / 15) * 15;
+          command = { type: 'transform', ids: current.ids, rotation, centerX, centerY }; setSnapIndicators([]);
+        } else if (current.bounds) {
+          const snapped = snapVectorTranslation(current.bounds, { x: point.x - current.start.x, y: point.y - current.start.y }, snapContext(current.targets, event.altKey));
+          command = { type: 'transform', ids: current.ids, translateX: snapped.delta.x, translateY: snapped.delta.y }; setSnapIndicators(snapped.indicators);
+        } else return;
+        current.output = applyVectorDocumentEdit(current.base, command);
         setDraft(current.output);
       }
     } catch (failure) { report(failure); }
@@ -159,18 +350,32 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   function finish(event: PointerEvent<SVGSVGElement>, cancel = false) {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
+    const abandon = cancel || disabledRef.current || current.source !== valueRef.current;
+    // A browser can coalesce the final move. Use the actual release position,
+    // but do not mirror an independent handle when it was only clicked.
+    const last = current.lastPenClient;
+    if (!abandon && last && (last.x !== event.clientX || last.y !== event.clientY)) move(event);
     gesture.current = null;
-    if (!cancel && !disabled && current.points && current.points.length > 1) finishDrawing(false, current.points, current.base);
-    else if (!cancel && !disabled && current.output !== current.base) onChange(current.output);
-    setDraft(null); setPoints([]); setDragging(false); onEndGroup();
+    if (current.kind === 'pen') {
+      if (abandon) changePen(current.penBefore ?? []);
+      if (!penRef.current.length) penBase.current = null;
+    } else if (current.kind === 'guide') {
+      if (abandon && current.guidesBefore) setGuides(current.guidesBefore);
+    } else if (!abandon && current.kind === 'marquee' && view && marquee) {
+      try { setSelected([...new Set([...current.ids, ...vectorMarqueeSelection(view.elements, marquee)])]); setNodeIndex(0); }
+      catch (failure) { report(failure); }
+    } else if (!abandon && current.points && current.points.length > 1) {
+      finishDrawing(false, current.points, current.base, current.parentId);
+    } else if (!abandon && current.output !== current.base) onChange(current.output);
+    setDraft(null); setPoints([]); setDragging(false); setMarquee(null); setSnapIndicators([]); onEndGroup();
     if (overlay.current?.hasPointerCapture(event.pointerId)) overlay.current.releasePointerCapture(event.pointerId);
   }
-  function finishDrawing(close: boolean, vertices = points, base = view?.svg) {
+  function finishDrawing(close: boolean, vertices = points, base = view?.svg, parentId?: string) {
     if (!base || disabled || vertices.length < 2) return;
     try {
       const path: VectorPathSegment[] = vertices.map((point, index) => ({ command: index === 0 ? 'M' : 'L', ...point }));
       if (close) path.push({ command: 'Z' });
-      const svg = applyVectorDocumentEdit(base, { type: 'add', kind: 'path', attributes: {
+      const svg = applyVectorDocumentEdit(base, { type: 'add', kind: 'path', parentId, attributes: {
         d: serializeVectorPath(path), fill: close ? '#99b9e8' : 'none', stroke: '#243c5a', 'stroke-width': 2,
       } });
       const previous = new Set(inspectVectorDocument(base).elements.map(element => element.id));
@@ -178,19 +383,32 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       setPoints([]); setTool('nodes'); onChange(svg); onEndGroup(); setError('');
     } catch (failure) { report(failure); }
   }
+  function finishPen(close: boolean) {
+    const base = penBase.current;
+    if (!base || disabled || waiting || dragging || penRef.current.length < 2 || base.source !== valueRef.current) return;
+    try {
+      const path = buildVectorPenPath(penRef.current, close);
+      const svg = applyVectorDocumentEdit(base.svg, { type: 'add', kind: 'path', parentId: base.parentId,
+        attributes: { d: serializeVectorPath(path), fill: close ? '#99b9e8' : 'none', stroke: '#243c5a', 'stroke-width': 2 } });
+      const previous = new Set(inspectVectorDocument(base.svg).elements.map(element => element.id));
+      setSelected(inspectVectorDocument(svg).elements.filter(element => !previous.has(element.id)).map(element => element.id));
+      penBase.current = null; changePen([]); setPenHover(null); setSnapIndicators([]);
+      setTool('nodes'); onChange(svg); onEndGroup(); setError('');
+    } catch (failure) { report(failure); }
+  }
   function add(kind: 'rect' | 'ellipse' | 'line' | 'text') {
-    if (!view) return;
+    if (!view || blocked || !drawingLayerAvailable) return;
     const b = view.viewBox, x = b.x + b.width / 4, y = b.y + b.height / 4, width = b.width / 3, height = b.height / 3;
     const attributes: Record<string, string | number | null> = kind === 'ellipse' ? { cx: x + width / 2, cy: y + height / 2, rx: width / 2, ry: height / 2 }
       : kind === 'line' ? { x1: x, y1: y, x2: x + width, y2: y + height }
       : kind === 'text' ? { x, y: y + height / 2, 'font-size': Math.max(12, b.height / 8), 'font-family': 'serif' }
       : { x, y, width, height };
-    commit({ type: 'add', kind, attributes: { ...attributes, fill: kind === 'line' ? 'none' : kind === 'text' ? '#243c5a' : '#99b9e8',
+    commit({ type: 'add', kind, ...(activeLayer ? { parentId: activeLayer } : {}), attributes: { ...attributes, fill: kind === 'line' ? 'none' : kind === 'text' ? '#243c5a' : '#99b9e8',
       stroke: kind === 'text' ? 'none' : '#243c5a', 'stroke-width': 2 }, ...(kind === 'text' ? { text: copy.textSample } : {}) });
     setTool('select');
   }
   function attr(name: string, value: string | number) {
-    if (!view || blocked || !picked.length) return;
+    if (!view || contentBlocked || !picked.length) return;
     try {
       let next = view.svg;
       for (const element of picked) next = applyVectorDocumentEdit(next, { type: 'attributes', id: element.id, attributes: { [name]: value } });
@@ -205,7 +423,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       scaleX: axis === 'width' ? value / bounds.width : 1, scaleY: axis === 'height' ? value / bounds.height : 1 }, `vector-${axis}`);
   }
   function align(axis: 'x' | 'y', fraction: number, distribute = false) {
-    if (!view || !bounds || picked.length < (distribute ? 3 : 2) || blocked) return;
+    if (!view || !bounds || picked.length < (distribute ? 3 : 2) || contentBlocked) return;
     try {
       let next = view.svg;
       const extent = axis === 'x' ? 'width' : 'height';
@@ -241,34 +459,45 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     commit({ type: 'path', id: first.id, segments }, `vector-node-${first.id}-${nodeIndex}-${key}`);
   }
   async function outline() {
-    if (!first || first.tag !== 'text' || !view || blocked) return;
+    if (!first || first.tag !== 'text' || !view || contentBlocked || pendingController.current) return;
     if (!font) { setError(copy.noFont); return; }
     const source = value, id = first.id, svg = view.svg, controller = new AbortController();
-    pendingController.current = controller; setOperation('font'); setError('');
+    pendingController.current = controller; operationSource.current = source; setOperation('font'); setError('');
     try {
       const { outlineVectorText } = await import('../services/vectorFontOutlines');
       const result = await outlineVectorText(svg, id, font.bytes, { fileName: font.name, signal: controller.signal });
-      if (controller.signal.aborted || disabledRef.current || valueRef.current !== source) return;
+      if (pendingController.current !== controller || controller.signal.aborted || disabledRef.current || valueRef.current !== source) return;
       onChange(result.svg); setSelected([id]); setTool('nodes'); onEndGroup();
-    } catch (failure) { if (!controller.signal.aborted) { report(failure); setError(copy.outlineUnsupported); } }
-    finally { if (!controller.signal.aborted) setOperation(null); }
+    } catch (failure) {
+      if (pendingController.current === controller && !controller.signal.aborted && !disabledRef.current && valueRef.current === source) { report(failure); setError(copy.outlineUnsupported); }
+    } finally {
+      if (pendingController.current === controller) { pendingController.current = null; operationSource.current = null; setOperation(null); }
+    }
   }
   async function boolean(operation: 'union' | 'intersection' | 'subtract' | 'exclude') {
-    if (!view || blocked || selected.length < 2) return;
+    if (!view || contentBlocked || selected.length < 2 || pendingController.current) return;
     const source = value, svg = view.svg, controller = new AbortController();
-    pendingController.current = controller; setOperation('boolean'); setError('');
+    pendingController.current = controller; operationSource.current = source; setOperation('boolean'); setError('');
     try {
       const { applyVectorBoolean } = await import('../services/vectorBooleanOperations');
       const result = await applyVectorBoolean(svg, selected, operation, { signal: controller.signal });
-      if (controller.signal.aborted || disabledRef.current || valueRef.current !== source) return;
+      if (pendingController.current !== controller || controller.signal.aborted || disabledRef.current || valueRef.current !== source) return;
       onChange(result); setSelected([]); setTool('nodes'); onEndGroup();
-    } catch (failure) { if (!controller.signal.aborted) report(failure); }
-    finally { if (!controller.signal.aborted) setOperation(null); }
+    } catch (failure) {
+      if (pendingController.current === controller && !controller.signal.aborted && !disabledRef.current && valueRef.current === source) report(failure);
+    } finally {
+      if (pendingController.current === controller) { pendingController.current = null; operationSource.current = null; setOperation(null); }
+    }
   }
   function keyboard(event: KeyboardEvent<SVGSVGElement>) {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); gesture.current = null; setDraft(null); setDragging(false); setPoints([]); return; }
-    if (event.key === 'Enter' && points.length > 1) { event.preventDefault(); finishDrawing(false); return; }
-    if (blocked) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelDrawing(); return; }
+    if (event.key === 'Enter' && penRef.current.length > 1) { event.preventDefault(); event.stopPropagation(); finishPen(false); return; }
+    if (event.key === 'Backspace' && penRef.current.length && !dragging) {
+      event.preventDefault(); event.stopPropagation(); changePen(penRef.current.slice(0, -1)); setPenHover(null); setSnapIndicators([]);
+      if (!penRef.current.length) penBase.current = null;
+      return;
+    }
+    if (contentBlocked || !selected.length) return;
     if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); commit({ type: 'delete', ids: selected }); return; }
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault(); event.stopPropagation();
@@ -278,10 +507,22 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       index: nodeIndex, point: 'end', x: node.x + dx, y: node.y + dy }, 'vector-keyboard-node');
     else commit({ type: 'transform', ids: selected, translateX: dx, translateY: dy }, 'vector-keyboard');
   }
+  function externalChange(svg: string) {
+    if (disabledRef.current) return;
+    try {
+      const next = inspectVectorDocument(svg);
+      setSelected(current => current.filter(id => next.elements.some(element => element.id === id)));
+      onEndGroup(); onChange(next.svg); onEndGroup(); setError('');
+    } catch (failure) { report(failure); }
+  }
 
   if (!view) return <p role="alert">{inspection.error}</p>;
   const unit = Math.max(view.viewBox.width, view.viewBox.height) / (180 * zoom);
   const box = view.viewBox;
+  const grid = showGrid ? vectorGridLines(box, gridSpacing) : { x: [], y: [] };
+  const closing = pen.length > 1 && penHover === pen[0];
+  const penPath = pen.length ? serializeVectorPath(buildVectorPenPath(
+    penHover && !closing && pen.length < 4000 ? [...pen, penHover] : pen, closing)) : '';
   const centre = bounds ? { centerX: bounds.x + bounds.width / 2, centerY: bounds.y + bounds.height / 2 } : {};
   const handle = (index: number, point: Handle['point'], x: number, y: number) => {
     if (!first) return null;
@@ -292,32 +533,103 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   };
   return <section className="vector-editor" aria-label={copy.objects}>
     <div className="vector-editor-toolbar" role="toolbar" aria-label={copy.objects}>
-      {(['select', 'nodes', 'pen', 'freehand'] as const).map(item => <button key={item} type="button" disabled={blocked}
-        aria-pressed={tool === item} onClick={() => { setTool(item); onEndGroup(); }}>{copy[item]}</button>)}
-      {(['rect', 'ellipse', 'line', 'text'] as const).map(kind => <button key={kind} type="button" disabled={blocked} onClick={() => add(kind)}>
+      {(['select', 'nodes', 'pen', 'freehand'] as const).map(item => <button key={item} type="button" disabled={blocked || ((item === 'pen' || item === 'freehand') && !drawingLayerAvailable)}
+        aria-pressed={tool === item} onClick={() => { setTool(item); setSnapIndicators([]); setPenHover(null); onEndGroup(); }}>{copy[item]}</button>)}
+      {(['rect', 'ellipse', 'line', 'text'] as const).map(kind => <button key={kind} type="button" disabled={blocked || !drawingLayerAvailable} onClick={() => add(kind)}>
         {copy[({ rect: 'addRect', ellipse: 'addEllipse', line: 'addLine', text: 'addText' } as const)[kind]]}</button>)}
-      <label className="vector-zoom">{copy.zoom}<select aria-label={copy.zoom} value={zoom} onChange={event => setZoom(Number(event.target.value))}>
+      <label className="vector-zoom">{copy.zoom}<select aria-label={copy.zoom} value={zoom} disabled={dragging} onChange={event => setZoom(Number(event.target.value))}>
         {[0.5, 1, 1.5, 2, 4, 8].map(value => <option key={value} value={value}>{value * 100}%</option>)}
       </select></label>
     </div>
+    <details className="vector-drawing-settings"><summary>{copy.gridAndGuides}</summary>
+      <fieldset disabled={blocked}>
+        <div className="vector-settings-grid">
+          {([[copy.showGrid, showGrid, setShowGrid], [copy.showGuides, showGuides, setShowGuides],
+            [copy.snapEnabled, snapEnabled, setSnapEnabled], [copy.snapGrid, snapGrid, setSnapGrid],
+            [copy.snapGuides, snapGuides, setSnapGuides], [copy.snapObjects, snapObjects, setSnapObjects],
+            [copy.snapNodes, snapNodes, setSnapNodes]] as const).map(([label, checked, change]) => <label key={label} className="vector-checkbox">
+            <input type="checkbox" checked={checked} onChange={event => change(event.target.checked)} />{label}</label>)}
+          <VectorNumber label={copy.gridSpacing} value={gridSpacing} min={0.0001} onChange={setGridSpacing} onEnd={() => {}} />
+          <VectorNumber label={copy.snapTolerance} value={snapTolerance} min={0} max={64} onChange={setSnapTolerance} onEnd={() => {}} />
+        </div>
+        <p className="image-editor-hint">{copy.snapHint}</p>
+        <div className="vector-guide-create">
+          <label>{copy.guideDirection}<select aria-label={copy.guideDirection} value={guideAxis} onChange={event => setGuideAxis(event.target.value as 'x' | 'y')}>
+            <option value="x">{copy.vertical}</option><option value="y">{copy.horizontal}</option></select></label>
+          <VectorNumber label={copy.guidePosition} value={guidePosition} onChange={setGuidePosition} onEnd={() => {}} />
+          <button type="button" disabled={guides.length >= 128} onClick={() => {
+            setGuides(current => [...current, { id: `guide-${++guideSequence.current}`, axis: guideAxis, position: guidePosition }]); setShowGuides(true);
+          }}>{copy.addGuide}</button>
+        </div>
+        {guides.length ? <ul className="vector-guide-list">{guides.map(guide => <li key={guide.id}>
+          <span>{guide.axis === 'x' ? copy.vertical : copy.horizontal}: {Number(guide.position.toFixed(3))}</span>
+          <button type="button" aria-label={`${copy.deleteGuide} ${guide.id}`} onClick={() => setGuides(current => current.filter(item => item.id !== guide.id))}>{copy.deleteGuide}</button>
+        </li>)}</ul> : null}
+      </fieldset>
+    </details>
     <p className="image-editor-hint">{tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}</p>
-    {points.length ? <div className="vector-editor-toolbar">
-      <button type="button" disabled={disabled || dragging || points.length < 2} onClick={() => finishDrawing(false)}>{copy.finishPath}</button>
-      <button type="button" disabled={disabled || dragging || points.length < 3} onClick={() => finishDrawing(true)}>{copy.closePath}</button>
-      <button type="button" onClick={() => { gesture.current = null; setPoints([]); setDragging(false); setDraft(null); }}>{copy.cancelPath}</button>
+    {!drawingLayerAvailable ? <p className="image-editor-notice">{copy.layerUnavailable}</p> : null}
+    {/* Reserve the controls before pointer-down so the first drag cannot shift the canvas. */}
+    {tool === 'pen' || tool === 'freehand' ? <div className="vector-editor-toolbar">
+      <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(false)}>{copy.finishPath}</button>
+      <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(true)}>{copy.closePath}</button>
+      <button type="button" disabled={!drawing} onClick={cancelDrawing}>{copy.cancelPath}</button>
     </div> : null}
     {waiting ? <div className="vector-editor-toolbar"><span role="status">{operation === 'font' ? copy.outlining : copy.processing}</span>
-      <button type="button" onClick={() => { pendingController.current?.abort(); setOperation(null); }}>{copy.cancelOperation}</button></div> : null}
+      <button type="button" onClick={() => {
+        pendingController.current?.abort(); pendingController.current = null; operationSource.current = null; setOperation(null);
+      }}>{copy.cancelOperation}</button></div> : null}
     <div className="vector-editor-workspace">
-      <aside className="vector-editor-elements" aria-label={copy.elements}>
-        <h3>{copy.elements}</h3>
+      <aside className="vector-editor-elements" aria-label={copy.layers}>
+        <h3>{copy.layers}</h3>
+        <label className="vector-active-layer">{copy.activeLayer}<select aria-label={copy.activeLayer} disabled={blocked}
+          value={activeLayer ?? ''} onChange={event => setActiveLayer(event.target.value || null)}>
+          <option value="">{copy.rootLayer}</option>
+          {layers.map(layer => <option key={layer.id} value={layer.id} disabled={layer.hidden || layer.locked}>{layer.label}</option>)}
+        </select></label>
+        <details className="vector-layer-management"><summary>{copy.layerManagement}</summary>
+          <fieldset disabled={blocked}>
+            <label>{copy.layerName}<input type="text" aria-label={copy.layerName} value={layerName} maxLength={120} placeholder={copy.newLayer}
+              onChange={event => setLayerName(event.target.value)} /></label>
+            <button type="button" onClick={() => commit({ type: 'layer-add', name: layerName.trim() || copy.newLayer })}>{copy.addLayer}</button>
+            {first?.tag === 'g' ? <button type="button" disabled={protectedSelection}
+              onClick={() => commit({ type: 'layer-role', id: first.id, enabled: !first.isLayer })}>
+              {first.isLayer ? copy.layerToGroup : copy.groupToLayer}
+            </button> : null}
+            {first ? <><label>{copy.objectName}<input type="text" aria-label={copy.objectName} value={renameText} maxLength={120}
+              disabled={protectedSelection} onChange={event => setRenameText(event.target.value)} /></label>
+            <button type="button" disabled={protectedSelection || !renameText.trim() || renameText.trim() === first.label}
+              onClick={() => commit({ type: 'rename', id: first.id, name: renameText })}>{copy.rename}</button></> : null}
+            <label>{copy.targetLayer}<select aria-label={copy.targetLayer} value={targetLayer ?? ''}
+              onChange={event => setTargetLayer(event.target.value || null)}>
+              <option value="">{copy.rootLayer}</option>
+              {layers.map(layer => <option key={layer.id} value={layer.id} disabled={layer.hidden || layer.locked || invalidLayerTarget(view.elements, selected, layer.id)}>{layer.label}</option>)}
+            </select></label>
+            <button type="button" disabled={!picked.length || protectedSelection || !!targetLayer && (invalidLayerTarget(view.elements, selected, targetLayer)
+              || !layers.some(layer => layer.id === targetLayer && !layer.hidden && !layer.locked))}
+              onClick={() => commit({ type: 'move-to-layer', ids: selected, layerId: targetLayer })}>{copy.moveToLayer}</button>
+          </fieldset>
+        </details>
         <div className="vector-element-list">
-          {view.elements.map(element => <button key={element.id} type="button" data-element-id={element.id}
+          {view.elements.map(element => <div key={element.id} className={`vector-element-row${element.isLayer ? ' is-layer' : ''}${element.hidden ? ' is-hidden' : ''}${element.locked ? ' is-locked' : ''}`}
+            data-layer-id={element.isLayer ? element.id : undefined} data-locked={element.locked} data-hidden={element.hidden}>
+          <button type="button" data-element-id={element.id}
             aria-pressed={selected.includes(element.id)} disabled={blocked} title={`${element.tag} · ${element.id}`}
-            style={{ paddingInlineStart: `${8 + Math.min(element.depth, 12) * 12}px` }}
+            style={{ paddingInlineStart: `${5 + Math.min(element.depth, 8) * 8}px` }}
             onClick={event => choose(element.id, event.ctrlKey || event.metaKey || event.shiftKey)}>
-            <span className="vector-element-tag">{element.tag}</span> {element.label || element.id}
-          </button>)}
+            <span className="vector-element-tag">{element.isLayer ? copy.newLayer : element.tag}</span> {element.label || element.id}
+          </button>
+          <button type="button" className="vector-element-toggle" disabled={blocked} data-visibility-id={element.id}
+            aria-label={`${element.ownHidden ? copy.show : copy.hide} ${element.label || element.id}`}
+            title={element.hidden && !element.ownHidden ? copy.inheritedProtection : element.ownHidden ? copy.show : copy.hide}
+            onClick={() => commit({ type: 'visibility', id: element.id, visible: element.ownHidden })}>
+            {element.ownHidden ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}</button>
+          <button type="button" className="vector-element-toggle" disabled={blocked} data-lock-id={element.id}
+            aria-label={`${element.ownLocked ? copy.unlock : copy.lock} ${element.label || element.id}`}
+            title={element.locked && !element.ownLocked ? copy.inheritedProtection : element.ownLocked ? copy.unlock : copy.lock}
+            onClick={() => commit({ type: 'lock', id: element.id, locked: !element.ownLocked })}>
+            {element.ownLocked ? <Lock size={14} aria-hidden="true" /> : <Unlock size={14} aria-hidden="true" />}</button>
+          </div>)}
         </div>
       </aside>
       <div className="vector-editor-canvas-scroll">
@@ -327,10 +639,31 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
             preserveAspectRatio={view.preserveAspectRatio ?? 'xMidYMid meet'} tabIndex={0} role="application" aria-label={copy.canvas}
             onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={event => finish(event)}
             onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}
+            onPointerLeave={() => { if (!gesture.current) { setPenHover(null); setSnapIndicators([]); } }}
             onKeyDown={keyboard} onKeyUp={onEndGroup}>
-            {picked.map(element => <rect key={element.id} {...element.bounds} fill="none" className="vector-selection"
+            <g className="vector-grid" pointerEvents="none" aria-hidden="true">
+              {grid.x.map(x => <line key={`x${x}`} x1={x} y1={box.y} x2={x} y2={box.y + box.height} vectorEffect="non-scaling-stroke" />)}
+              {grid.y.map(y => <line key={`y${y}`} x1={box.x} y1={y} x2={box.x + box.width} y2={y} vectorEffect="non-scaling-stroke" />)}
+            </g>
+            {showGuides ? guides.map(guide => <line key={guide.id} data-guide-id={guide.id} className={`vector-guide vector-guide--${guide.axis}`}
+              x1={guide.axis === 'x' ? guide.position : box.x} y1={guide.axis === 'y' ? guide.position : box.y}
+              x2={guide.axis === 'x' ? guide.position : box.x + box.width} y2={guide.axis === 'y' ? guide.position : box.y + box.height}
+              vectorEffect="non-scaling-stroke" onPointerDown={event => startGuide(event, guide)} />) : null}
+            {picked.filter(element => !element.hidden).map(element => <rect key={element.id} {...element.bounds} fill="none" className="vector-selection"
               strokeWidth={unit / 3} strokeDasharray={`${unit} ${unit / 2}`} pointerEvents="none" />)}
-            {tool === 'nodes' && first?.path ? first.path.flatMap((segment, index) => {
+            {tool === 'select' && bounds && !disabled && !waiting && !pathOperationPending && !drawing && !protectedSelection ? <g className="vector-transform-handles">
+              {bounds.width > 0 && bounds.height > 0 ? (['nw', 'ne', 'sw', 'se'] as const).map(corner => {
+                const x = bounds.x + (corner.endsWith('e') ? bounds.width : 0), y = bounds.y + (corner.startsWith('s') ? bounds.height : 0);
+                return <rect key={corner} data-transform-handle={corner} x={x - unit} y={y - unit} width={unit * 2} height={unit * 2}
+                  className={`vector-resize-handle vector-resize-handle--${corner}`} strokeWidth={unit / 3}
+                  onPointerDown={event => startTransform(event, corner)}><title>{copy.resizeHandle}</title></rect>;
+              }) : null}
+              <line x1={bounds.x + bounds.width / 2} y1={bounds.y} x2={bounds.x + bounds.width / 2} y2={bounds.y - unit * 6}
+                strokeWidth={unit / 3} className="vector-control-line" pointerEvents="none" />
+              <circle data-transform-handle="rotate" cx={bounds.x + bounds.width / 2} cy={bounds.y - unit * 6} r={unit * 1.2}
+                className="vector-rotate-handle" strokeWidth={unit / 3} onPointerDown={event => startTransform(event, 'rotate')}><title>{copy.rotateHandle}</title></circle>
+            </g> : null}
+            {tool === 'nodes' && first?.path && !protectedSelection ? first.path.flatMap((segment, index) => {
               const items = [];
               if (segment.x !== undefined && segment.y !== undefined) items.push(handle(index, 'end', segment.x, segment.y));
               if (nodeIndex !== index) return items;
@@ -345,13 +678,38 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
               return items;
             }) : null}
             {points.length ? <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#2671cc" strokeWidth={unit / 2} pointerEvents="none" /> : null}
+            {penPath ? <g className="vector-pen-preview" pointerEvents="none">
+              <path data-pen-preview="true" d={penPath} fill="none" stroke="#2671cc" strokeWidth={unit / 2} />
+              {pen.flatMap((anchor, index) => [
+                <circle key={`${index}-anchor`} data-pen-anchor={index} cx={anchor.x} cy={anchor.y}
+                  r={unit * (index === 0 && pen.length > 1 ? 1.65 : 1)} className={closing && !index ? 'vector-node is-selected' : 'vector-node'}
+                  pointerEvents={index === 0 && pen.length > 1 ? 'all' : 'none'} onPointerDown={event => {
+                    if (index !== 0 || event.button !== 0 || pen.length < 2) return;
+                    event.stopPropagation(); event.preventDefault(); finishPen(true);
+                  }}>{index === 0 && pen.length > 1 ? <title>{copy.closePath}</title> : null}</circle>,
+                ...(['incoming', 'outgoing'] as const).flatMap(side => anchor[side] ? [
+                  <line key={`${index}-${side}-line`} x1={anchor.x} y1={anchor.y} x2={anchor[side]!.x} y2={anchor[side]!.y} className="vector-control-line" strokeWidth={unit / 3} />,
+                  <circle key={`${index}-${side}`} data-pen-handle={`${index}-${side}`} cx={anchor[side]!.x} cy={anchor[side]!.y} r={unit * 1.1}
+                    pointerEvents="all" onPointerDown={event => startPenHandle(event, index, side)} className="vector-node vector-node--control" />,
+                ] : []),
+              ])}
+            </g> : null}
+            {marquee ? <rect data-vector-marquee="true" {...marquee} className="vector-marquee" vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null}
+            <g className="vector-snap-indicators" pointerEvents="none" aria-hidden="true">{snapIndicators.map((indicator, index) => indicator.kind === 'node'
+              ? <circle key={index} data-snap-kind="node" cx={indicator.point.x} cy={indicator.point.y} r={unit * 2} vectorEffect="non-scaling-stroke" />
+              : <line key={index} data-snap-kind={indicator.kind} data-snap-axis={indicator.axis}
+                x1={indicator.axis === 'x' ? indicator.position : box.x} y1={indicator.axis === 'y' ? indicator.position : box.y}
+                x2={indicator.axis === 'x' ? indicator.position : box.x + box.width} y2={indicator.axis === 'y' ? indicator.position : box.y + box.height}
+                vectorEffect="non-scaling-stroke" />)}</g>
           </svg>
         </div>
+        <span className="vector-snap-status" role="status">{snapIndicators.length ? copy.snapped : ''}</span>
       </div>
       <aside className="vector-editor-properties" aria-label={copy.properties}>
         <h3>{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
-          <fieldset disabled={blocked}><div className="vector-property-grid">
+          {protectedSelection ? <p className="image-editor-notice">{copy.selectionProtected}</p> : null}
+          <fieldset disabled={contentBlocked}><div className="vector-property-grid">
             {bounds ? (['x', 'y', 'width', 'height'] as const).map(axis => <VectorNumber key={axis} label={copy[axis]} value={bounds[axis]}
               min={axis === 'width' || axis === 'height' ? 0.0001 : undefined} onChange={value => resize(axis, value)} onEnd={onEndGroup} />) : null}
             <VectorNumber label={copy.rotation} value={angle} onChange={setAngle} onEnd={onEndGroup} />
@@ -389,7 +747,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
           <button type="button" onClick={() => { commit({ type: 'convert-to-path', ids: selected }); setTool('nodes'); }}>{copy.convertPath}</button>
           {first?.tag === 'text' ? <div className="vector-text-controls">
             <p className="image-editor-hint">{copy.textHint}</p>
-            <VectorText label={copy.text} value={first.text ?? ''} onChange={text => commit({ type: 'attributes', id: first.id, attributes: {}, text }, `vector-text-${first.id}`)} onEnd={onEndGroup} />
+            {!first.attributes['data-omi-text-layout'] && <VectorText label={copy.text} value={first.text ?? ''} onChange={text => commit({ type: 'attributes', id: first.id, attributes: {}, text }, `vector-text-${first.id}`)} onEnd={onEndGroup} />}
             <VectorText label={copy.fontFamily} value={styleValue(first, 'font-family', 'serif')} onChange={value => attr('font-family', value)} onEnd={onEndGroup} />
             <div className="vector-property-grid">
               <VectorNumber label={copy.fontSize} value={numericStyle(first, 'font-size', 16)} min={0.01} onChange={value => attr('font-size', value)} onEnd={onEndGroup} />
@@ -444,6 +802,9 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
             </details>
           </div> : null}
           </fieldset>
+          <VectorDefinitionControls value={view.svg} selected={selected} locale={locale} disabled={contentBlocked} onChange={externalChange} />
+          <VectorPathOperationControls value={view.svg} selected={selected} nodeIndex={nodeIndex} locale={locale}
+            disabled={baseBlocked || protectedSelection} onChange={externalChange} onPendingChange={setPathOperationPending} />
         </>}
       </aside>
     </div>
@@ -462,6 +823,38 @@ function selectionRoots(elements: VectorElementInfo[], ids: string[]): VectorEle
     }
     return true;
   });
+}
+
+function containingLayer(elements: VectorElementInfo[], id: string): string | null {
+  const byId = new Map(elements.map(element => [element.id, element]));
+  let current = byId.get(id);
+  while (current) {
+    if (current.isLayer) return current.id;
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return null;
+}
+function invalidLayerTarget(elements: VectorElementInfo[], ids: string[], layerId: string): boolean {
+  const selected = new Set(ids), byId = new Map(elements.map(element => [element.id, element]));
+  let current: string | undefined = layerId;
+  while (current) {
+    if (selected.has(current)) return true;
+    current = byId.get(current)?.parentId;
+  }
+  return false;
+}
+function hasProtectedSelection(elements: VectorElementInfo[], selected: VectorElementInfo[]): boolean {
+  if (selected.some(element => element.hidden || element.locked)) return true;
+  const roots = new Set(selected.map(element => element.id)), byId = new Map(elements.map(element => [element.id, element]));
+  for (const element of elements) {
+    if (!element.locked) continue;
+    let parent = element.parentId;
+    while (parent) {
+      if (roots.has(parent)) return true;
+      parent = byId.get(parent)?.parentId;
+    }
+  }
+  return false;
 }
 
 function combinedBounds(elements: VectorElementInfo[]): VectorBounds | null {

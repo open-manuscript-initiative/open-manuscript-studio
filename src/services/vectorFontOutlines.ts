@@ -1,6 +1,6 @@
 import { DOMParser, XMLSerializer, type Element as XmlElement } from '@xmldom/xmldom';
 import { ImageEditingError } from '../model/imageEditing';
-import { inspectVectorDocument, parseVectorTransform, readVectorPath } from './vectorDocumentEditing';
+import { assertVectorElementsEditable, inspectVectorDocument, parseVectorTransform, readVectorPath } from './vectorDocumentEditing';
 import { inspectSvgImage } from './svgImageEditing';
 import { runBoundedLocalWorker, type LocalWorkerPort } from './boundedLocalWorker';
 import { decodeVectorFontReply, validateVectorFontRequest, VECTOR_FONT_MAX_COMMANDS, VECTOR_FONT_TIMEOUT_MS,
@@ -27,6 +27,7 @@ function numericLength(value: string, fallback = 0): number {
   return Number(match[1]) * (match[2] ? units[match[2].toLowerCase()]! : 1);
 }
 function prepared(source: string, id: string, bytes: Uint8Array) {
+  assertVectorElementsEditable(source, [id]);
   const view = inspectVectorDocument(source), info = view.elements.find(element => element.id === id);
   if (!info || info.tag !== 'text') throw new ImageEditingError('unsupported-source', 'Select a text object to convert its letters to paths.');
   const document = new DOMParser().parseFromString(view.svg, 'image/svg+xml');

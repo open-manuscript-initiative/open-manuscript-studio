@@ -25,6 +25,8 @@ export interface VectorPathSegment {
 export interface VectorElementInfo {
   id: string; tag: string; label: string; parentId?: string; depth: number;
   attributes: Record<string, string>; text?: string; path?: VectorPathSegment[];
+  /** Editor metadata is stored in the SVG; effective flags include ancestors. */
+  isLayer: boolean; ownLocked: boolean; locked: boolean; ownHidden: boolean; hidden: boolean;
   /** Element coordinates to the root viewBox. Text bounds are an estimate. */
   matrix: VectorMatrix; bounds: VectorBounds;
 }
@@ -36,6 +38,12 @@ export interface VectorDocumentView {
   elements: VectorElementInfo[];
 }
 export type VectorDocumentEdit =
+  | { type: 'layer-add'; name: string }
+  | { type: 'layer-role'; id: string; enabled: boolean }
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'lock'; id: string; locked: boolean }
+  | { type: 'visibility'; id: string; visible: boolean }
+  | { type: 'move-to-layer'; ids: string[]; layerId: string | null }
   | { type: 'add'; kind: 'rect' | 'ellipse' | 'line' | 'path' | 'text'; parentId?: string; attributes?: Record<string, string | number | null>; text?: string }
   | { type: 'attributes'; id: string; attributes: Record<string, string | number | null>; text?: string }
   | { type: 'delete' | 'duplicate' | 'group' | 'convert-to-path'; ids: string[] }
@@ -157,6 +165,34 @@ export function serializeVectorPath(segments: readonly VectorPathSegment[]): str
   // The parser also rejects an implicit drawing command following a close.
   readVectorPath(output);
   return output;
+}
+
+/** Reverse every contour without flattening curves. A closed contour retains
+ * its seam, which is also the origin of text offsets on a closed text path. */
+export function reverseVectorPath(segments: readonly VectorPathSegment[]): VectorPathSegment[] {
+  const result: VectorPathSegment[] = [];
+  for (let begin = 0; begin < segments.length;) {
+    const start = segments[begin]!;
+    if (start.command !== 'M') unsupported('Begin each reversed contour with a move command.');
+    let end = begin + 1;
+    while (end < segments.length && segments[end]!.command !== 'M' && segments[end]!.command !== 'Z') end++;
+    const closed = segments[end]?.command === 'Z', last = segments[end - 1]!;
+    result.push(closed ? { ...start } : { command: 'M', x: last.x, y: last.y });
+    if (closed && (start.x !== last.x || start.y !== last.y)) result.push({ command: 'L', x: last.x, y: last.y });
+    for (let i = end - 1; i > begin; i--) {
+      const segment = segments[i]!, previous = segments[i - 1]!;
+      if (closed && i === begin + 1 && segment.command === 'L') break; // Z supplies this edge.
+      const reversed = { ...segment, x: previous.x, y: previous.y };
+      if (segment.command === 'C') {
+        reversed.x1 = segment.x2; reversed.y1 = segment.y2;
+        reversed.x2 = segment.x1; reversed.y2 = segment.y1;
+      } else if (segment.command === 'A') reversed.sweep = segment.sweep ? 0 : 1;
+      result.push(reversed);
+    }
+    if (closed) result.push({ command: 'Z' });
+    begin = end + (closed ? 1 : 0);
+  }
+  return result;
 }
 
 export function parseVectorTransform(source: string): VectorMatrix {
@@ -392,6 +428,23 @@ function localBounds(element: XmlElement, viewport: VectorBounds, resolved?: Rec
     default: return undefined;
   }
 }
+
+function managedPathTextBounds(element: XmlElement, nodes: ReadonlyMap<string, XmlElement>,
+  presentations: Record<string, Record<string, string>>): VectorBounds | undefined {
+  if (element.localName !== 'text') return;
+  const textPath = elements(element).find(child => child.localName === 'textPath' && child.getAttribute('data-omi-text-path') === '1');
+  const href = textPath?.getAttribute('href') ?? textPath?.getAttribute('xlink:href');
+  const path = href?.startsWith('#') ? nodes.get(href.slice(1)) : undefined;
+  if (!path || path.localName !== 'path' || path.getAttribute('data-omi-definition') !== 'path') return;
+  const curve = transformedBounds(pathBounds(readVectorPath(path.getAttribute('d') ?? '')), ownTransform(path, presentations[path.getAttribute('id')!]));
+  const fontSize = length(presentations[element.getAttribute('id')!]?.['font-size'] ?? '16', 16);
+  // A managed path is stored in this text object's coordinate frame. Without
+  // selected font metrics, use a conservative curve envelope so canvas hit
+  // testing and transform handles follow the visible path instead of (0, 0).
+  const margin = Math.max(1, fontSize * 1.2);
+  return { x: curve.x - margin, y: curve.y - margin, width: curve.width + margin * 2, height: curve.height + margin * 2 };
+}
+
 function nestedViewport(element: XmlElement, parent: VectorBounds): { matrix: VectorMatrix; viewBox: VectorBounds; bounds: VectorBounds } {
   const bounds = { x: length(element.getAttribute('x'), 0, parent.width), y: length(element.getAttribute('y'), 0, parent.height),
     width: length(element.getAttribute('width'), parent.width, parent.width), height: length(element.getAttribute('height'), parent.height, parent.height) };
@@ -421,12 +474,14 @@ function inspect(source: string): Inspected {
   const box = values(root.getAttribute('viewBox') || `0 0 ${admitted.width} ${admitted.height}`);
   const viewBox = { x: box[0]!, y: box[1]!, width: box[2]!, height: box[3]! };
   const list: VectorElementInfo[] = [], byId = new Map<string, XmlElement>(), parentMatrices = new Map<string, VectorMatrix>(), viewports = new Map<string, VectorBounds>();
+  const allNodes = new Map(allElements(root).filter(element => element.hasAttribute('id')).map(element => [element.getAttribute('id')!, element]));
   const presentations = resolveSvgPresentations(new TextEncoder().encode(serialized(document)));
   const outer = root.cloneNode(false) as XmlElement;
   outer.setAttribute('x', '0'); outer.setAttribute('y', '0'); outer.setAttribute('width', String(admitted.width)); outer.setAttribute('height', String(admitted.height));
   const rootViewport = nestedViewport(outer, { x: 0, y: 0, width: admitted.width, height: admitted.height }).matrix;
   let rootMatrix = identity();
-  const visit = (element: XmlElement, parentMatrix: VectorMatrix, viewport: VectorBounds, depth: number, parentId?: string): VectorBounds | undefined => {
+  const visit = (element: XmlElement, parentMatrix: VectorMatrix, viewport: VectorBounds, depth: number, parentId?: string,
+    ancestorLocked = false, ancestorDisplayNone = false): VectorBounds | undefined => {
     if (!drawable.has(element.localName ?? '')) return undefined;
     const id = element.getAttribute('id')!, tag = element.localName!;
     const local = ownTransform(element, presentations[id]);
@@ -441,13 +496,22 @@ function inspect(source: string): Inspected {
     byId.set(id, element); parentMatrices.set(id, parentMatrix);
     viewports.set(id, nested?.viewBox ?? viewport);
     const resolved = { ...attributes(element), ...presentations[id] };
-    const entry: VectorElementInfo = { id, tag, label: `${tag}${tag === 'text' ? `: ${renderedText(element).slice(0, 80)}` : ` (${id})`}`,
+    const ownLocked = element.getAttribute('data-omi-vector-locked') === 'true';
+    const displayNone = (resolved.display ?? '').replace(/\s*!important\s*$/i, '').trim() === 'none';
+    const invisible = ['hidden', 'collapse'].includes((resolved.visibility ?? '').replace(/\s*!important\s*$/i, '').trim());
+    const ownVisibility = style(element).visibility ?? element.getAttribute('visibility');
+    const ownInvisible = invisible && (!!ownVisibility && ownVisibility !== 'inherit' ||
+      !parentId || presentations[parentId]?.visibility !== resolved.visibility);
+    const entry: VectorElementInfo = { id, tag, label: element.getAttribute('data-omi-vector-name') || `${tag}${tag === 'text' ? `: ${renderedText(element).slice(0, 80)}` : ` (${id})`}`,
+      isLayer: tag === 'g' && element.getAttribute('data-omi-vector-layer') === 'true', ownLocked,
+      locked: ancestorLocked || ownLocked, ownHidden: displayNone || ownInvisible, hidden: ancestorDisplayNone || displayNone || invisible,
       parentId, depth, attributes: resolved, matrix, bounds: { x: 0, y: 0, width: 0, height: 0 } };
     if (tag === 'text') entry.text = renderedText(element);
     if (tag === 'path') entry.path = readVectorPath(element.getAttribute('d') ?? '');
     if (element !== root) list.push(entry);
-    const children = skipChildren.has(tag) ? [] : elements(element).map(child => visit(child, matrix, nested?.viewBox ?? viewport, depth + 1, id)).filter((value): value is VectorBounds => !!value);
-    const ownBounds = localBounds(element, nested?.viewBox ?? viewport, presentations[id]);
+    const children = skipChildren.has(tag) ? [] : elements(element).map(child => visit(child, matrix, nested?.viewBox ?? viewport, depth + 1, id,
+      entry.locked, ancestorDisplayNone || displayNone)).filter((value): value is VectorBounds => !!value);
+    const ownBounds = managedPathTextBounds(element, allNodes, presentations) ?? localBounds(element, nested?.viewBox ?? viewport, presentations[id]);
     entry.bounds = nested ? transformedBounds(nested.bounds, ownMatrix) : ownBounds ? transformedBounds(ownBounds, matrix) : union(children);
     return entry.bounds;
   };
@@ -460,7 +524,7 @@ export function inspectVectorDocument(source: string): VectorDocumentView {
   const { svg, width, height, viewBox, preserveAspectRatio, rootMatrix, elements: list } = inspect(source);
   return { svg, width, height, viewBox, preserveAspectRatio, rootMatrix, elements: list };
 }
-function selected(state: Inspected, ids: string[]): XmlElement[] {
+function selected(state: Inspected, ids: readonly string[]): XmlElement[] {
   if (!Array.isArray(ids) || !ids.length || ids.length > 1024 || new Set(ids).size !== ids.length) invalid('Select one or more distinct vector objects.');
   const result = ids.map(id => {
     const element = state.byId.get(id);
@@ -468,6 +532,112 @@ function selected(state: Inspected, ids: string[]): XmlElement[] {
     return element;
   });
   return result.filter(element => !result.some(other => other !== element && allElements(other).includes(element)));
+}
+
+function editable(state: Inspected, ids: readonly string[], descendants = true): XmlElement[] {
+  const roots = selected(state, ids);
+  for (const element of roots) {
+    const info = state.elements.find(item => item.id === element.getAttribute('id'))!;
+    if (info.locked || info.hidden) unsupported('Unlock and show the selected vector objects before editing them.');
+    if (descendants && allElements(element).some(child => child !== element &&
+      state.elements.find(item => item.id === child.getAttribute('id'))?.locked))
+      unsupported('The selection contains a locked object. Unlock it before changing its container.');
+  }
+  {
+    // A locked <use> or textPath must not be changed indirectly by editing its
+    // unlocked source. Follow the already-admitted local reference graph once.
+    const pending = state.elements.filter(item => item.locked).map(item => state.byId.get(item.id)!);
+    if (!pending.length) return roots;
+    // Container additions change the referenced container without modifying
+    // its unrelated locked children. They still change a locked <use> of it.
+    const changed = new Set(descendants ? roots.flatMap(element => allElements(element)) : roots);
+    const all = new Map(allElements(state.document.documentElement!).map(element => [element.getAttribute('id'), element]));
+    const visited = new Set<XmlElement>();
+    while (pending.length) {
+      const element = pending.pop()!;
+      if (visited.has(element)) continue;
+      visited.add(element);
+      if (changed.has(element)) unsupported('This object is referenced by a locked object. Unlock that object before editing its source.');
+      pending.push(...elements(element));
+      for (const id of localReferences(element, state.presentations[element.getAttribute('id')!])) {
+        const referenced = all.get(id); if (referenced) pending.push(referenced);
+      }
+    }
+  }
+  return roots;
+}
+
+function localReferences(element: XmlElement, presentation?: Record<string, string>): string[] {
+  const result: string[] = [];
+  const values = Array.from(element.attributes).map(attribute => {
+    if (attribute.localName === 'href' && attribute.value.startsWith('#')) result.push(attribute.value.slice(1));
+    return attribute.value;
+  });
+  if (presentation) values.push(...Object.values(presentation));
+  if (element.localName === 'style') values.push(element.textContent ?? '');
+  for (const value of values) for (const match of value.matchAll(/url\(\s*['"]?#([A-Za-z0-9_.:-]+)['"]?\s*\)/g)) result.push(match[1]!);
+  return result;
+}
+
+/** All editor entry points, including disposable geometry workers and shared
+ * definition controls, use the same effective lock and visibility boundary. */
+export function assertVectorElementsEditable(source: string, ids: readonly string[]): void {
+  editable(inspect(source), ids);
+}
+
+function editableContainer(state: Inspected, container: XmlElement): void {
+  if (container !== state.document.documentElement) { editable(state, [container.getAttribute('id')!], false); return; }
+  const presentation = state.presentations[container.getAttribute('id')!] ?? {};
+  if (container.getAttribute('data-omi-vector-locked') === 'true' || presentation.display === 'none' ||
+    ['hidden', 'collapse'].includes(presentation.visibility ?? '')) unsupported('Unlock and show the drawing before adding objects.');
+}
+
+function vectorName(value: string): string {
+  if (typeof value !== 'string' || !value.trim() || [...value].length > 120 ||
+    [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))
+    invalid('An object or layer name must contain between 1 and 120 printable characters.');
+  return value.trim();
+}
+
+function ancestors(element: XmlElement): XmlElement[] {
+  const result: XmlElement[] = [];
+  for (let parent = element.parentNode; parent?.nodeType === 1; parent = parent.parentNode) result.push(parent as XmlElement);
+  return result;
+}
+
+function reparentLayerObjects(state: Inspected, ids: string[], layerId: string | null): void {
+  const root = state.document.documentElement!, items = editable(state, ids);
+  const target = layerId === null ? root : state.byId.get(layerId);
+  if (!target || (target !== root && (target.localName !== 'g' || target.getAttribute('data-omi-vector-layer') !== 'true')))
+    invalid('Choose an existing layer or the drawing root.');
+  editableContainer(state, target);
+  if (items.some(element => allElements(element).includes(target))) invalid('A layer cannot be moved inside itself or one of its descendants.');
+  const targetMatrix = target === root ? state.rootMatrix : state.elements.find(item => item.id === layerId)!.matrix;
+  const inverse = invertVectorMatrix(targetMatrix), targetAncestors = [target, ...ancestors(target)];
+  const targetViewport = state.viewports.get(target.getAttribute('id')!)!;
+  for (const element of items) {
+    if (element.parentNode === target) continue;
+    const subtree = new Set(allElements(element)), identifiers = new Set([...subtree].map(child => child.getAttribute('id')));
+    if (allElements(root).some(other => !subtree.has(other) && localReferences(other, state.presentations[other.getAttribute('id')!]).some(id => identifiers.has(id))))
+      unsupported('Detach external uses of this object before moving it between layers.');
+    const originalParent = element.parentNode as XmlElement;
+    const sourceViewport = state.viewports.get(originalParent.getAttribute('id')!)!;
+    const sourceAncestors = ancestors(element);
+    if (sourceAncestors.find(item => item.localName === 'svg') !== targetAncestors.find(item => item.localName === 'svg') ||
+      sourceViewport.width !== targetViewport.width || sourceViewport.height !== targetViewport.height)
+      unsupported('Keep objects in the same SVG viewport when moving them between layers.');
+    for (const parent of [...sourceAncestors.filter(item => !targetAncestors.includes(item)),
+      ...targetAncestors.filter(item => !sourceAncestors.includes(item))]) {
+      const presentation = state.presentations[parent.getAttribute('id')!] ?? {};
+      if (['opacity', 'filter', 'clip-path', 'mask', 'mix-blend-mode', 'isolation'].some(name =>
+        presentation[name] !== undefined && !['1', 'none', 'normal', 'auto'].includes(presentation[name]!)))
+        unsupported('Moving across a compositing layer would change its appearance. Release that effect first.');
+    }
+    const info = state.elements.find(item => item.id === element.getAttribute('id'))!;
+    for (const child of allElements(element)) freezePresentation(child, state.presentations[child.getAttribute('id')!]);
+    writeTransform(element, multiplyVectorMatrices(inverse, info.matrix));
+    target.appendChild(element);
+  }
 }
 function writeAttributes(element: XmlElement, changes: Record<string, string | number | null>): void {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) invalid('The vector attributes are invalid.');
@@ -669,11 +839,49 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
   const state = inspect(source), root = state.document.documentElement!;
   if (!command || typeof command !== 'object') invalid('The vector operation is invalid.');
   const one = (id: string) => selected(state, [id])[0]!;
+  if (command.type !== 'add' && command.type !== 'layer-add' && command.type !== 'lock' && command.type !== 'visibility') {
+    if ('ids' in command) editable(state, command.ids);
+    else if ('id' in command) editable(state, [command.id], command.type !== 'rename');
+  }
   switch (command.type) {
+    case 'layer-add': {
+      editableContainer(state, root);
+      const layer = state.document.createElementNS(SVG, 'g');
+      layer.setAttribute('id', uniqueId(state.document, 'omi-layer'));
+      layer.setAttribute('data-omi-vector-layer', 'true');
+      layer.setAttribute('data-omi-vector-name', vectorName(command.name));
+      // New editor structure must not accidentally acquire effects from a
+      // broad imported `g` stylesheet selector.
+      freezePresentation(layer, { opacity: '1', filter: 'none', 'clip-path': 'none', mask: 'none', transform: 'none', display: 'inline', visibility: 'visible' });
+      root.appendChild(layer); break;
+    }
+    case 'layer-role': {
+      const group = one(command.id);
+      if (group.localName !== 'g' || typeof command.enabled !== 'boolean') invalid('Choose a group to change its layer role.');
+      // Preserve the actual group and its inherited paint, clipping, and transforms.
+      if (command.enabled) group.setAttribute('data-omi-vector-layer', 'true');
+      else group.removeAttribute('data-omi-vector-layer');
+      break;
+    }
+    case 'rename': one(command.id).setAttribute('data-omi-vector-name', vectorName(command.name)); break;
+    case 'lock': {
+      if (typeof command.locked !== 'boolean') invalid('The object lock state is invalid.');
+      const element = one(command.id);
+      if (command.locked) element.setAttribute('data-omi-vector-locked', 'true');
+      else element.removeAttribute('data-omi-vector-locked');
+      break;
+    }
+    case 'visibility': {
+      if (typeof command.visible !== 'boolean') invalid('The object visibility is invalid.');
+      writeAttributes(one(command.id), command.visible ? { display: 'inline', visibility: 'visible' } : { display: 'none' });
+      break;
+    }
+    case 'move-to-layer': reparentLayerObjects(state, command.ids, command.layerId); break;
     case 'add': {
       if (!['rect', 'ellipse', 'line', 'path', 'text'].includes(command.kind)) invalid('The new vector object type is invalid.');
       const parent = command.parentId ? state.byId.get(command.parentId) : root;
       if (!parent || !['g', 'svg'].includes(parent.localName ?? '')) invalid('Add objects to the canvas or a group.');
+      editableContainer(state, parent);
       const object = state.document.createElementNS(SVG, command.kind), box = state.viewBox;
       object.setAttribute('id', uniqueId(state.document));
       const x = box.x + box.width * .1, y = box.y + box.height * .1, width = box.width * .3, height = box.height * .3;

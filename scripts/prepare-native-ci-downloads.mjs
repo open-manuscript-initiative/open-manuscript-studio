@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,6 +16,28 @@ export function gradleRelease(source) {
   return { tag: `v${match[1]}`, assetName: `gradle-${match[1]}-${match[2]}.zip` };
 }
 
+// buildSrc is a separate Gradle build. Its project repositories are not
+// available to the kotlin-dsl plugin classpath during plugin resolution.
+export async function prepareBuildSrcRepositories(androidRoot) {
+  const directory = join(androidRoot, 'buildSrc');
+  let files;
+  try { files = await readdir(directory); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  if (!files.includes('build.gradle.kts') || files.includes('settings.gradle') || files.includes('settings.gradle.kts')) return;
+  await writeFile(join(directory, 'settings.gradle.kts'), `pluginManagement {
+    repositories {
+        mavenCentral {
+            content {
+                includeGroup("org.jetbrains.kotlin")
+                includeGroup("org.jetbrains.kotlinx")
+            }
+        }
+        gradlePluginPortal()
+    }
+}
+`, { flag: 'wx' });
+}
+
 export async function prepareGradle(properties = resolve('src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties')) {
   const source = await readFile(properties, 'utf8');
   const release = gradleRelease(source);
@@ -23,6 +45,7 @@ export async function prepareGradle(properties = resolve('src-tauri/gen/android/
   const sha256 = await downloadReleaseAsset({ repository: 'gradle/gradle-distributions', ...release,
     destination, sha256: /^distributionSha256Sum\s*[=:](.*)$/m.exec(source)?.[1]?.trim() });
   const embeddedVersion = await prepareBundledKotlinCompiler(destination);
+  await prepareBuildSrcRepositories(resolve(dirname(properties), '../..'));
   try {
     const rootBuild = await readFile(resolve(dirname(properties), '../../build.gradle.kts'), 'utf8');
     const pluginVersion = /org\.jetbrains\.kotlin:kotlin-gradle-plugin:(\d+\.\d+\.\d+)/.exec(rootBuild)?.[1];
