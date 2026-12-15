@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { fillStudioField } from './support/fillStudioField';
 import { advancedVectorBlock, advancedVectorSource, openAdvancedVectorEditor, vectorCanvasPoint, vectorDraft, vectorDraftAttribute, vectorDraftPixel } from './support/advancedVectorFixture';
 
 test('layers preserve placement, enforce inherited locks, undo and reopen their editable metadata', async ({ page }) => {
   const dialog = await openAdvancedVectorEditor(page);
   await dialog.getByText('Manage layers', { exact: true }).click();
-  await dialog.getByRole('textbox', { name: 'New layer name', exact: true }).fill('Ábrák — szerkesztett');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'New layer name', exact: true }), 'Ábrák — szerkesztett');
   await dialog.getByRole('button', { name: 'Add layer', exact: true }).click();
   const layerId = await dialog.getByRole('combobox', { name: 'Drawing layer', exact: true }).inputValue();
   expect(layerId).toBeTruthy();
@@ -49,7 +50,7 @@ test('layers preserve placement, enforce inherited locks, undo and reopen their 
   await dialog.getByRole('button', { name: 'Object editing', exact: true }).click();
   await expect(dialog.locator(`[data-element-id="${layerId}"]`)).toContainText('Ábrák — szerkesztett');
   await dialog.locator('[data-element-id="rectangle"]').click();
-  await dialog.getByRole('textbox', { name: 'Fill', exact: true }).fill('#00ff00');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Fill', exact: true }), '#00ff00');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   const afterCancel = await page.evaluate(async blockId => {
     const [{ useStudioStore }, { findManuscriptBlock }] = await Promise.all([import('/src/app/useStudioStore.ts'), import('/src/model/manuscriptTreeTraversal.ts')]);
@@ -66,9 +67,9 @@ test('Bézier pen drags real control handles and snapping remains a nonprinting 
   await dialog.getByRole('checkbox', { name: 'Snap to grid', exact: true }).check();
   await dialog.getByRole('checkbox', { name: 'Snap to object edges and centres', exact: true }).uncheck();
   await dialog.getByRole('checkbox', { name: 'Snap to path nodes', exact: true }).uncheck();
-  await dialog.getByRole('spinbutton', { name: 'Grid spacing', exact: true }).fill('20');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Grid spacing', exact: true }), '20');
   await dialog.getByRole('spinbutton', { name: 'Grid spacing', exact: true }).press('Enter');
-  await dialog.getByRole('spinbutton', { name: 'Guide position', exact: true }).fill('280');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Guide position', exact: true }), '280');
   await dialog.getByRole('button', { name: 'Add guide', exact: true }).click();
   await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Drawing layer', exact: true }).selectOption('destination');
@@ -111,8 +112,8 @@ test('gradient, clipping, masks and editable path text render and survive portab
   test.setTimeout(75_000);
   const dialog = await openAdvancedVectorEditor(page);
   await dialog.locator('[data-element-id="rectangle"]').click();
-  await dialog.getByRole('textbox', { name: 'Stop color value 1', exact: true }).fill('#ff0000');
-  await dialog.getByRole('textbox', { name: 'Stop color value 2', exact: true }).fill('#0000ff');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Stop color value 1', exact: true }), '#ff0000');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Stop color value 2', exact: true }), '#0000ff');
   await dialog.getByRole('button', { name: 'Apply gradient', exact: true }).click();
   await expect.poll(() => vectorDraftAttribute(page, 'rectangle', 'fill')).toMatch(/^url\(#/);
   const left = await vectorDraftPixel(page, 25, 25), right = await vectorDraftPixel(page, 115, 25);
@@ -135,8 +136,8 @@ test('gradient, clipping, masks and editable path text render and survive portab
   await dialog.locator('[data-element-id="label"]').click();
   await dialog.getByText('Text on path', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Text path source', exact: true }).selectOption('curve');
-  await dialog.getByRole('textbox', { name: 'Path text content', exact: true }).fill('Árvíztűrő tükörfúrógép — OMI');
-  await dialog.getByRole('spinbutton', { name: 'Text start offset', exact: true }).fill('35');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Path text content', exact: true }), 'Árvíztűrő tükörfúrógép — OMI');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Text start offset', exact: true }), '35');
   await dialog.getByRole('combobox', { name: 'Text alignment', exact: true }).selectOption('middle');
   await dialog.getByRole('button', { name: 'Attach text to path', exact: true }).click();
   await expect.poll(() => vectorDraft(page)).toContain('startOffset="35%"');
@@ -148,9 +149,9 @@ test('gradient, clipping, masks and editable path text render and survive portab
   const pathTextPoint = await vectorCanvasPoint(page, 160, 140);
   await page.mouse.click(pathTextPoint.x, pathTextPoint.y);
   await expect(dialog.locator('[data-element-id="label"]')).toHaveAttribute('aria-pressed', 'true');
-  await dialog.getByRole('textbox', { name: 'Path text content', exact: true }).fill('Szerkeszthető felirat');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Path text content', exact: true }), 'Szerkeszthető felirat');
   await dialog.getByRole('button', { name: 'Update path text', exact: true }).click();
-  await dialog.getByRole('spinbutton', { name: 'Font size', exact: true }).fill('28');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Font size', exact: true }), '28');
   await dialog.getByRole('spinbutton', { name: 'Font size', exact: true }).press('Enter');
   await expect.poll(() => vectorDraftAttribute(page, 'label', 'font-size')).toBe('28');
   const attached = await vectorDraft(page);
@@ -218,7 +219,7 @@ test('real local worker joins and splits exact curves, outlines strokes and offs
   expect(await vectorDraftPixel(page, 20, 155)).toEqual(strokePixel);
   expect(strokePixel[3]).toBe(255);
   await dialog.locator('[data-element-id="rectangle"]').click();
-  await dialog.getByRole('spinbutton', { name: 'Offset (path units)', exact: true }).fill('10');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Offset (path units)', exact: true }), '10');
   await dialog.getByRole('button', { name: 'Apply offset / inset', exact: true }).click();
   await expect.poll(() => vectorDraftAttribute(page, 'rectangle', 'data-omi-path-operation')).toBe('offset');
   await expect(dialog.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('10');
@@ -226,7 +227,7 @@ test('real local worker joins and splits exact curves, outlines strokes and offs
   await expect(dialog.getByRole('spinbutton', { name: 'Width', exact: true })).toHaveValue('120');
   await expect(dialog.getByRole('spinbutton', { name: 'Height', exact: true })).toHaveValue('100');
   expect((await vectorDraftPixel(page, 12, 12))[3]).toBe(255);
-  await dialog.getByRole('spinbutton', { name: 'Offset (path units)', exact: true }).fill('-10');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Offset (path units)', exact: true }), '-10');
   await dialog.getByRole('button', { name: 'Apply offset / inset', exact: true }).click();
   await expect(dialog.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('20');
   await expect(dialog.getByRole('spinbutton', { name: 'Width', exact: true })).toHaveValue('100');
@@ -243,14 +244,16 @@ test('pen handles can break symmetry during a draft and the first anchor closes 
   const incoming = dialog.locator('[data-pen-handle="0-incoming"]');
   const outgoing = dialog.locator('[data-pen-handle="0-outgoing"]');
   const x = await incoming.getAttribute('cx'), y = await incoming.getAttribute('cy');
-  const moved = await vectorCanvasPoint(page, 220, 60);
+  expect(await vectorCanvasPoint(page, 180, 90)).toEqual(start);
+  expect(Math.abs(Number(await outgoing.getAttribute('cy')) - 110)).toBeLessThan(1.5);
   await outgoing.hover();
+  const moved = await vectorCanvasPoint(page, 220, 60);
   await page.keyboard.down('Control');
   await page.mouse.down(); await page.mouse.move(moved.x, moved.y, { steps: 4 }); await page.mouse.up();
   await page.keyboard.up('Control');
   await expect(incoming).toHaveAttribute('cx', x!);
   await expect(incoming).toHaveAttribute('cy', y!);
-  expect(Number(await outgoing.getAttribute('cy'))).toBeLessThan(70);
+  expect(Math.abs(Number(await outgoing.getAttribute('cy')) - 60)).toBeLessThan(1.5);
   const next = await vectorCanvasPoint(page, 310, 120);
   await page.mouse.click(next.x, next.y);
   await expect(dialog.locator('[data-pen-anchor]')).toHaveCount(2);
@@ -288,8 +291,8 @@ test('layer roles, reversed curves and reversed text baselines preserve the orig
 test('reversed stop colors and independent mask and clip edits change actual canvas pixels', async ({ page }) => {
   const dialog = await openAdvancedVectorEditor(page);
   await dialog.locator('[data-element-id="rectangle"]').click();
-  await dialog.getByRole('textbox', { name: 'Stop color value 1', exact: true }).fill('#ff0000');
-  await dialog.getByRole('textbox', { name: 'Stop color value 2', exact: true }).fill('#0000ff');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Stop color value 1', exact: true }), '#ff0000');
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Stop color value 2', exact: true }), '#0000ff');
   await dialog.getByRole('button', { name: 'Reverse gradient colors' }).click();
   await dialog.getByRole('button', { name: 'Apply gradient', exact: true }).click();
   await expect.poll(async () => (await vectorDraftPixel(page, 25, 25))[2]).toBeGreaterThan(220);
@@ -299,11 +302,33 @@ test('reversed stop colors and independent mask and clip edits change actual can
     await dialog.getByRole('button', { name: 'Apply ' + effect, exact: true }).click();
     await expect.poll(async () => (await vectorDraftPixel(page, 30, 60))[3]).toBe(0);
     await dialog.getByText(summary!, { exact: true }).click();
-    await dialog.getByRole('spinbutton', { name: 'Local shift X' }).fill('-50');
+    await fillStudioField(dialog.getByRole('spinbutton', { name: 'Local shift X' }), '-50');
     await dialog.getByRole('button', { name: 'Apply path changes' }).click();
     await expect.poll(async () => (await vectorDraftPixel(page, 30, 60))[3]).toBe(255);
     expect(await vectorDraftAttribute(page, 'cutter', 'cx')).toBe('80');
     await dialog.getByRole('button', { name: 'Release ' + effect, exact: true }).click();
     await expect.poll(async () => (await vectorDraftPixel(page, 115, 25))[3]).toBe(255);
   }
+});
+
+test('pen uses the release position when the final pointer move is coalesced', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  await dialog.getByRole('button', { name: 'Draw path', exact: true }).click();
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas', exact: true });
+  await canvas.scrollIntoViewIfNeeded();
+  const start = await vectorCanvasPoint(page, 140, 80), end = await vectorCanvasPoint(page, 200, 125);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  // Simulate a browser that delivers only down and up for a fast drag.
+  await canvas.evaluate(element => {
+    const stop = (event: Event) => event.stopPropagation();
+    element.addEventListener('pointermove', stop);
+    element.addEventListener('pointerup', () => element.removeEventListener('pointermove', stop), { once: true });
+  });
+  await page.mouse.move(end.x, end.y);
+  await page.mouse.up();
+  const handle = dialog.locator('[data-pen-handle="0-outgoing"]');
+  await expect(handle).toBeVisible();
+  expect(Math.abs(Number(await handle.getAttribute('cx')) - 200)).toBeLessThan(1.5);
+  expect(Math.abs(Number(await handle.getAttribute('cy')) - 125)).toBeLessThan(1.5);
 });

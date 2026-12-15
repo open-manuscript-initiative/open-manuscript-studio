@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fillStudioField } from './support/fillStudioField';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -28,8 +29,8 @@ test('hosted sign-in is visible but cannot take input before session initializat
     await expect(password).toBeDisabled();
     await expect(page.locator('.auth-login-email-form button[type=submit]')).toBeDisabled();
   } finally { session.resolve(); }
-  await email.fill('editor@example.test');
-  await password.fill('correct-horse-battery-staple');
+  await fillStudioField(email, 'editor@example.test');
+  await fillStudioField(password, 'correct-horse-battery-staple');
   await expect(email).toHaveValue('editor@example.test');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
@@ -87,8 +88,8 @@ test('an OJS manuscript waits for sign-in and opens automatically afterwards', a
   await expect(page.getByText('OJS manuscript waiting to open', { exact: true })).toBeVisible();
   expect(handoffRequests).toBe(0);
 
-  await page.getByLabel('Email address').fill('editor@example.test');
-  await page.getByLabel('Password').fill('correct-horse-battery-staple');
+  await fillStudioField(page.getByLabel('Email address'), 'editor@example.test');
+  await fillStudioField(page.getByLabel('Password'), 'correct-horse-battery-staple');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
   await expect(page.getByText('Opened after Studio sign-in.', { exact: true })).toBeVisible();

@@ -23,6 +23,7 @@ interface Gesture {
   pointerId: number; start: Point; base: string; output: string;
   ids: string[]; element?: VectorElementInfo; handle?: Handle; points?: Point[];
   source: string; parentId?: string; bounds?: VectorBounds; targets?: VectorSnapTargets;
+  lastPenClient?: Point;
   penHandle?: { index: number; side: 'incoming' | 'outgoing' };
   penBefore?: VectorPenAnchor[]; guideId?: string; guidesBefore?: VectorGuide[];
   corner?: VectorResizeCorner; additive?: boolean;
@@ -179,6 +180,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       ...(handle && first ? { editingNode: { id: first.id, index: handle.index } } : {}) });
   }
   function beginGesture(event: PointerEvent<SVGElement>, next: Gesture) {
+    if (next.kind === 'pen') next.lastPenClient = { x: event.clientX, y: event.clientY };
     gesture.current = next; setDragging(true); setPenHover(null); onEndGroup();
     overlay.current?.setPointerCapture(event.pointerId);
   }
@@ -203,7 +205,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     const point = pointAt(event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault(); event.stopPropagation();
-    overlay.current?.focus();
+    overlay.current?.focus({ preventScroll: true });
     const base = { pointerId: event.pointerId, base: view.svg, output: view.svg, source: value,
       ...(activeLayer ? { parentId: activeLayer } : {}) };
     if (tool === 'pen' || tool === 'freehand') {
@@ -256,7 +258,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     event.stopPropagation();
     const base = penBase.current, anchor = penRef.current[index];
     if (!base || !anchor || disabled || waiting || dragging || event.button !== 0 || base.source !== value) return;
-    event.preventDefault(); overlay.current?.focus();
+    event.preventDefault(); overlay.current?.focus({ preventScroll: true });
     beginGesture(event, { kind: 'pen', pointerId: event.pointerId, start: anchor, base: base.svg,
       output: base.svg, source: base.source, ids: [], penBefore: penRef.current, penHandle: { index, side }, targets: base.targets });
   }
@@ -264,7 +266,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     if (!view || !bounds || contentBlocked || event.button !== 0) return;
     const point = pointAt(event.clientX, event.clientY);
     if (!point) return;
-    event.preventDefault(); event.stopPropagation(); overlay.current?.focus();
+    event.preventDefault(); event.stopPropagation(); overlay.current?.focus({ preventScroll: true });
     beginGesture(event as unknown as PointerEvent<SVGSVGElement>, { kind: corner === 'rotate' ? 'rotate' : 'resize',
       pointerId: event.pointerId, start: point, base: view.svg, output: view.svg, source: value,
       ids: selected, bounds, targets: targets(selected), ...(corner === 'rotate' ? {} : { corner }) });
@@ -273,7 +275,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     if (event.altKey || blocked || !view || event.button !== 0) return;
     const point = pointAt(event.clientX, event.clientY);
     if (!point) return;
-    event.preventDefault(); event.stopPropagation(); overlay.current?.focus();
+    event.preventDefault(); event.stopPropagation(); overlay.current?.focus({ preventScroll: true });
     beginGesture(event as unknown as PointerEvent<SVGSVGElement>, { kind: 'guide', pointerId: event.pointerId,
       start: point, base: view.svg, output: view.svg, source: value, ids: [], guideId: guide.id, guidesBefore: guides, targets: targets() });
   }
@@ -296,6 +298,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     if (current.pointerId !== event.pointerId || current.source !== valueRef.current) return;
     try {
       if (current.kind === 'pen') {
+        current.lastPenClient = { x: event.clientX, y: event.clientY };
         const screen = snapContext(current.targets, event.altKey);
         const distance = Math.hypot((point.x - current.start.x) * screen.scaleX, (point.y - current.start.y) * screen.scaleY);
         const snapped = event.shiftKey ? { point, indicators: [] } : snapVectorPoint(point, screen);
@@ -347,8 +350,12 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   function finish(event: PointerEvent<SVGSVGElement>, cancel = false) {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
-    gesture.current = null;
     const abandon = cancel || disabledRef.current || current.source !== valueRef.current;
+    // A browser can coalesce the final move. Use the actual release position,
+    // but do not mirror an independent handle when it was only clicked.
+    const last = current.lastPenClient;
+    if (!abandon && last && (last.x !== event.clientX || last.y !== event.clientY)) move(event);
+    gesture.current = null;
     if (current.kind === 'pen') {
       if (abandon) changePen(current.penBefore ?? []);
       if (!penRef.current.length) penBase.current = null;
@@ -562,10 +569,11 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     </details>
     <p className="image-editor-hint">{tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}</p>
     {!drawingLayerAvailable ? <p className="image-editor-notice">{copy.layerUnavailable}</p> : null}
-    {drawing ? <div className="vector-editor-toolbar">
+    {/* Reserve the controls before pointer-down so the first drag cannot shift the canvas. */}
+    {tool === 'pen' || tool === 'freehand' ? <div className="vector-editor-toolbar">
       <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(false)}>{copy.finishPath}</button>
       <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(true)}>{copy.closePath}</button>
-      <button type="button" onClick={cancelDrawing}>{copy.cancelPath}</button>
+      <button type="button" disabled={!drawing} onClick={cancelDrawing}>{copy.cancelPath}</button>
     </div> : null}
     {waiting ? <div className="vector-editor-toolbar"><span role="status">{operation === 'font' ? copy.outlining : copy.processing}</span>
       <button type="button" onClick={() => {

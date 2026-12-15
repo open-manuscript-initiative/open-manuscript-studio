@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from '@playwright/test';
+import { fillStudioField } from './fillStudioField';
 import type { WorkflowRole } from '../../src/model/workflowRole';
 
 const TEST_USER = {
@@ -325,8 +326,8 @@ export async function signInToStudio(page: Page): Promise<void> {
   const email = page.getByLabel('Email address', { exact: true });
   const password = page.getByLabel('Password', { exact: true });
   await expect(email).toBeEditable();
-  await email.fill(TEST_USER.email);
-  await password.fill('correct-horse-battery-staple');
+  await fillStudioField(email, TEST_USER.email);
+  await fillStudioField(password, 'correct-horse-battery-staple');
   await expect(email).toHaveValue(TEST_USER.email);
   await expect(password).toHaveValue('correct-horse-battery-staple');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
