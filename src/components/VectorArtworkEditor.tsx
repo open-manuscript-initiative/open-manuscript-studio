@@ -10,6 +10,10 @@ import {
   vectorGridLines, vectorMarqueeSelection, vectorPenAnchor, vectorResizeTransform,
   type VectorGuide, type VectorPenAnchor, type VectorResizeCorner, type VectorSnapContext, type VectorSnapIndicator, type VectorSnapTargets,
 } from '../services/vectorDrawingTools';
+import {
+  bezierJunction, canCreateHandles, createBezierHandles, cubicFromEdge, handleMetrics, handlePosition,
+  moveBezierHandle, pairedHandles, type HandleMode, type HandleSide,
+} from '../services/vectorBezierHandles';
 import { placeVectorNodes, removeVectorNodes, vectorNodeLayout, vectorNodesInBox, type NodePlacement } from '../services/vectorNodeSelection';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import { checkEffectCanvas } from '../services/vectorEffectGeometry';
@@ -23,7 +27,8 @@ import './vector-artwork-editor.css';
 
 type Point = { x: number; y: number };
 type Tool = 'select' | 'nodes' | 'pen' | 'freehand';
-type Handle = { index: number; point: 'end' | 'control1' | 'control2' };
+type Handle = { index: number; point: 'end' | HandleSide };
+const handleSides = ['incoming', 'outgoing'] as const;
 interface Gesture {
   kind: 'move' | 'node' | 'freehand' | 'pen' | 'marquee' | 'node-marquee' | 'guide' | 'resize' | 'rotate';
   pointerId: number; start: Point; base: string; output: string;
@@ -49,6 +54,8 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const [selected, setSelected] = useState<string[]>([]);
   const [nodeIndex, setPrimaryNode] = useState(0);
   const [nodeGroup, setNodeGroup] = useState<number[]>([]);
+  const handleInput = useRef<{ group: string; svg: string; path: VectorPathSegment[] } | null>(null);
+  const [handleMode, setHandleMode] = useState<HandleMode>('free');
   const [addNodes, setAddNodes] = useState(false);
   function setNodeIndex(index: number) { setPrimaryNode(index); setNodeGroup([]); }
   const [draft, setDraft] = useState<string | null>(null);
@@ -110,6 +117,8 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     if (current !== undefined && current >= 0) selectedNodes.add(current);
   }
   const multipleNodes = selectedNodes.size > 1;
+  const junction = tool === 'nodes' && first?.path && !multipleNodes ? bezierJunction(first.path, nodeIndex) : undefined;
+  const paired = junction && pairedHandles(junction);
   const nodeTopology = first?.path?.map(segment => segment.command).join('');
   useEffect(() => { setNodeGroup([]); setAddNodes(false); }, [first?.id, nodeTopology, tool]);
   const waiting = operation !== null;
@@ -187,7 +196,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
         if (command.type === 'layer-add') { setActiveLayer(created.find(element => element.isLayer)?.id ?? null); setLayerName(''); }
       } else setSelected(current => current.filter(id => next.elements.some(element => element.id === id)));
       if (command.type === 'layer-role') setActiveLayer(containingLayer(next.elements, command.id));
-      onChange(svg, group); setError(''); return true;
+      onChange(svg, group); setError(''); return svg;
     } catch (failure) { report(failure); }
   }
   function choose(id: string, additive = false) {
@@ -289,7 +298,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
         if (additiveNodes) { toggleNode(handle.index); return; }
         nodeIndices = selectedNodes.has(handle.index) ? [...selectedNodes] : [handle.index];
         selectNodes(nodeIndices, handle.index);
-      } else setNodeIndex(handle.index);
+      }
     } else if (tool === 'nodes' && first?.path && !protectedSelection) {
       setMarquee(vectorBoundsFromPoints(point, point));
       beginGesture(event, { ...base, kind: 'node-marquee', start: point, ids, element: first,
@@ -388,25 +397,30 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
         if (current.kind === 'node' && current.handle && current.element) {
           current.lastClient = { x: event.clientX, y: event.clientY };
           const { element, handle, nodeIndices } = current;
-          const context = snapContext(current.targets, event.altKey);
-          if (handle.point === 'end' && nodeIndices && element.path) {
-            const anchor = element.path[handle.index]!;
-            const origin = transformVectorPoint(element.matrix, anchor.x!, anchor.y!);
-            const dx = point.x - current.start.x, dy = point.y - current.start.y;
-            if (dx === 0 && dy === 0) {
-              current.output = current.base; setDraft(null); setSnapIndicators([]); return;
-            }
-            const snapped = snapVectorPoint({ x: origin.x + dx, y: origin.y + dy }, context);
+          if (!element.path) return;
+          const dx = point.x - current.start.x, dy = point.y - current.start.y;
+          if (!dx && !dy) {
+            current.output = current.base; setDraft(null); setSnapIndicators([]); return;
+          }
+          const side = handle.point;
+          const joint = side === 'end' ? undefined : bezierJunction(element.path, handle.index);
+          const target = side === 'end' ? element.path[handle.index] : joint?.[side]?.control?.position;
+          if (!target) return;
+          const origin = transformVectorPoint(element.matrix, target.x!, target.y!);
+          const constrain = side !== 'end' && event.shiftKey;
+          const snapped = snapVectorPoint({ x: origin.x + dx, y: origin.y + dy }, snapContext(current.targets, event.altKey || constrain));
+          if (side === 'end' && nodeIndices) {
             const segments = placeVectorNodes(element.path, element.matrix, nodeIndices, {
               type: 'move', dx: snapped.point.x - origin.x, dy: snapped.point.y - origin.y,
             });
             command = { type: 'path', id: element.id, segments };
-            setSnapIndicators(snapped.indicators);
-          } else {
-            const snapped = snapVectorPoint(point, context);
+          } else if (side !== 'end' && joint) {
             const local = transformVectorPoint(invertVectorMatrix(element.matrix), snapped.point.x, snapped.point.y);
-            command = { type: 'path-node', id: element.id, ...handle, ...local }; setSnapIndicators(snapped.indicators);
-          }
+            const mode = event.ctrlKey || event.metaKey || !pairedHandles(joint) ? 'free' : handleMode;
+            command = { type: 'path', id: element.id,
+              segments: moveBezierHandle(element.path, handle.index, side, local, mode, element.matrix, constrain) };
+          } else return;
+          setSnapIndicators(snapped.indicators);
         } else if (current.kind === 'resize' && current.bounds && current.corner) {
           const snapped = snapVectorPoint(point, snapContext(current.targets, event.altKey || event.shiftKey));
           command = { type: 'transform', ids: current.ids, ...vectorResizeTransform(current.bounds, current.corner, snapped.point, event.shiftKey) };
@@ -548,6 +562,28 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       }
     } catch { setError(copy.keepNodes); }
   }
+  function updateHandle(side: HandleSide, field?: 'x' | 'y' | 'length' | 'angle', inputValue = 0) {
+    if (!first?.path || !junction) return;
+    // Keep an exact baseline while typing multiple digits. Intermediate SVG
+    // rounding or a temporary length of zero must not change the tangent.
+    const group = field ? ['vector-handle', first.id, nodeIndex, side, field].join('-') : null;
+    const input = handleInput.current;
+    const path = input && input.group === group && input.svg === value ? input.path : first.path;
+    try {
+      const position = bezierJunction(path, nodeIndex)?.[side]?.control?.position;
+      if (!position) return;
+      let next = position;
+      if (field === 'x' || field === 'y') next = { ...position, [field]: inputValue };
+      else if (field) {
+        const { length, angle } = handleMetrics(first.matrix, junction.anchor, position);
+        next = handlePosition(first.matrix, junction.anchor, field === 'length' ? inputValue : length, field === 'angle' ? inputValue : angle);
+      }
+      const segments = moveBezierHandle(path, nodeIndex, side, next, paired ? handleMode : 'free', first.matrix);
+      const svg = commit({ type: 'path', id: first.id, segments }, group);
+      handleInput.current = svg && group ? { group, svg, path } : null;
+    } catch (failure) { report(failure); }
+  }
+  function finishHandleInput() { handleInput.current = null; onEndGroup(); }
   function updateNode(key: keyof VectorPathSegment, value: number | VectorPathSegment['command']) {
     if (!first?.path || !node) return;
     if (typeof value === 'number' && ['x', 'y', 'x1', 'y1', 'x2', 'y2'].includes(key)) {
@@ -564,7 +600,11 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       return;
     }
     const segments = first.path.map(segment => ({ ...segment }));
-    if (key === 'command') {
+    if (key === 'command' && value === 'C' && node.command === 'Q') {
+      const edge = bezierJunction(first.path, nodeIndex)?.incoming;
+      if (!edge) { setError(copy.unsupportedEdit); return; }
+      segments[nodeIndex] = cubicFromEdge(edge);
+    } else if (key === 'command') {
       const previous = segments.slice(0, nodeIndex).reverse().find(segment => segment.x !== undefined && segment.y !== undefined);
       const x = node.x ?? 0, y = node.y ?? 0, px = previous?.x ?? x, py = previous?.y ?? y;
       segments[nodeIndex] = { command: value as VectorPathSegment['command'], x, y,
@@ -667,13 +707,15 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const penPath = pen.length ? serializeVectorPath(buildVectorPenPath(
     penHover && !closing && pen.length < 4000 ? [...pen, penHover] : pen, closing)) : '';
   const centre = bounds ? { centerX: bounds.x + bounds.width / 2, centerY: bounds.y + bounds.height / 2 } : {};
-  const handle = (index: number, point: Handle['point'], x: number, y: number) => {
+  const handle = (index: number, point: 'end' | 'control1' | 'control2', x: number, y: number, side?: HandleSide) => {
     if (!first) return null;
     const transformed = transformVectorPoint(first.matrix, x, y);
-    const chosen = point === 'end' ? selectedNodes.has(index) : nodeIndex === index;
-    return <circle key={`${index}-${point}`} cx={transformed.x} cy={transformed.y} r={unit * (point === 'end' ? 1.25 : 0.9)}
-      data-node-index={index} data-node-point={point} data-active-node={point === 'end' && activeNode === index || undefined} className={`vector-node ${point === 'end' ? 'vector-node--end' : 'vector-node--control'} ${chosen ? 'is-selected' : ''}`}
-      onPointerDown={event => { event.stopPropagation(); start(event as unknown as PointerEvent<SVGSVGElement>, { index, point }); }} />;
+    const chosen = point === 'end' && selectedNodes.has(index);
+    return <circle key={`${index}-${point}`} cx={transformed.x} cy={transformed.y} r={unit * (point === 'end' ? 1.25 : 1.15)}
+      data-node-index={index} data-node-point={point} data-bezier-side={side} data-active-node={point === 'end' && activeNode === index || undefined} className={`vector-node ${point === 'end' ? 'vector-node--end' : 'vector-node--control'} ${chosen ? 'is-selected' : ''}`}
+      onPointerDown={event => { event.stopPropagation(); start(event as unknown as PointerEvent<SVGSVGElement>, side ? { index: nodeIndex, point: side } : { index, point: 'end' }); }}>
+      {side && <title>{side === 'incoming' ? copy.incomingHandle : copy.outgoingHandle}</title>}
+    </circle>;
   };
   const nodePanel = first?.path ? <div className="vector-node-controls">
     {tool === 'nodes' && <>
@@ -708,11 +750,11 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       <div className="vector-property-grid">
         <VectorNumber label={copy.nodeX} value={node.x ?? 0} onChange={value => updateNode('x', value)} onEnd={onEndGroup} />
         <VectorNumber label={copy.nodeY} value={node.y ?? 0} onChange={value => updateNode('y', value)} onEnd={onEndGroup} />
-        {!multipleNodes && (node.command === 'C' || node.command === 'Q') ? <>
+        {tool !== 'nodes' && (node.command === 'C' || node.command === 'Q') ? <>
           <VectorNumber label={copy.control1X} value={node.x1 ?? 0} onChange={value => updateNode('x1', value)} onEnd={onEndGroup} />
           <VectorNumber label={copy.control1Y} value={node.y1 ?? 0} onChange={value => updateNode('y1', value)} onEnd={onEndGroup} />
         </> : null}
-        {!multipleNodes && node.command === 'C' ? <>
+        {tool !== 'nodes' && node.command === 'C' ? <>
           <VectorNumber label={copy.control2X} value={node.x2 ?? 0} onChange={value => updateNode('x2', value)} onEnd={onEndGroup} />
           <VectorNumber label={copy.control2Y} value={node.y2 ?? 0} onChange={value => updateNode('y2', value)} onEnd={onEndGroup} />
         </> : null}
@@ -724,6 +766,33 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
           <label><input type="checkbox" checked={node.sweep === 1} onChange={event => updateNode('sweep', event.target.checked ? 1 : 0)} />{copy.sweep}</label>
         </> : null}
       </div>
+      {junction && <>
+        {canCreateHandles(junction) && <button type="button" onClick={() => {
+          try { commit({ type: 'path', id: first.id, segments: createBezierHandles(first.path!, nodeIndex) }); }
+          catch (failure) { report(failure); }
+        }}>{copy.createHandles}</button>}
+        {paired && <label>{copy.handleMode}<select aria-label={copy.handleMode} value={handleMode}
+          onChange={event => { setHandleMode(event.target.value as HandleMode); onEndGroup(); }}>
+          <option value="free">{copy.freeHandles}</option><option value="smooth">{copy.smoothHandles}</option>
+          <option value="symmetric">{copy.symmetricHandles}</option>
+        </select></label>}
+        {handleSides.map(side => {
+          const position = junction[side]?.control?.position;
+          if (!position) return null;
+          const { length, angle } = handleMetrics(first.matrix, junction.anchor, position);
+          const label = side === 'incoming' ? copy.incomingHandle : copy.outgoingHandle;
+          return <div key={side} className="vector-property-grid vector-handle-fields" data-control-side={side}>
+            <VectorNumber label={label + ' X'} value={position.x} onChange={value => updateHandle(side, 'x', value)} onEnd={finishHandleInput} />
+            <VectorNumber label={label + ' Y'} value={position.y} onChange={value => updateHandle(side, 'y', value)} onEnd={finishHandleInput} />
+            <VectorNumber label={label + ' · ' + copy.handleLength} value={length} min={0} onChange={value => updateHandle(side, 'length', value)} onEnd={finishHandleInput} />
+            <VectorNumber label={label + ' · ' + copy.handleAngle} value={angle} min={-360} max={360} onChange={value => updateHandle(side, 'angle', value)} onEnd={finishHandleInput} />
+            {paired && handleMode !== 'free' && <button type="button" onClick={() => updateHandle(side)}>
+              {side === 'incoming' ? copy.matchIncoming : copy.matchOutgoing}
+            </button>}
+          </div>;
+        })}
+        {(junction.incoming?.control || junction.outgoing?.control) && <p className="image-editor-hint">{copy.handleHint}</p>}
+      </>}
     </> : null}
     <div className="vector-editor-toolbar">
       {multipleNodes ? <button type="button" onClick={deleteNodes}>{copy.deleteNodes}</button>
@@ -881,16 +950,20 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
                 }
                 items.push(handle(index, 'end', segment.x, segment.y));
               }
-              if (multipleNodes || nodeIndex !== index) return items;
-              for (const [point, x, y] of [['control1', segment.x1, segment.y1], ['control2', segment.x2, segment.y2]] as const) {
-                if (x === undefined || y === undefined) continue;
-                const endpoint = point === 'control1' ? first.path![nodeLayout.previous[index]!] : segment;
-                const start = transformVectorPoint(first.matrix, endpoint?.x ?? segment.x ?? 0, endpoint?.y ?? segment.y ?? 0);
-                const end = transformVectorPoint(first.matrix, x, y);
-                items.push(<line key={`${index}-${point}-line`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} className="vector-control-line" strokeWidth={unit / 3} pointerEvents="none" />);
-                items.push(handle(index, point, x, y));
-              }
               return items;
+            }) : null}
+            {first && junction && !protectedSelection ? handleSides.map(side => {
+              const edge = junction[side], control = edge?.control;
+              if (!edge || !control) return null;
+              const { x, y } = control.position;
+              if (x === junction.anchor.x && y === junction.anchor.y) return null;
+              if (side === 'outgoing' && edge.command === 'Q' && edge.index === junction.incoming?.index) return null;
+              const start = transformVectorPoint(first.matrix, junction.anchor.x, junction.anchor.y);
+              const end = transformVectorPoint(first.matrix, x, y);
+              return <g key={side}>
+                <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} className="vector-control-line" strokeWidth={unit / 3} pointerEvents="none" />
+                {handle(edge.index, control.key, x, y, side)}
+              </g>;
             }) : null}
             {points.length ? <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#2671cc" strokeWidth={unit / 2} pointerEvents="none" /> : null}
             {penPath ? <g className="vector-pen-preview" pointerEvents="none">

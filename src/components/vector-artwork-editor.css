@@ -94,3 +94,9 @@
 .vector-node-arrange button { min-width: 0; overflow-wrap: anywhere; font-size: .79rem; }
 .vector-node-controls output[data-node-count] { grid-column: 1 / -1; font-size: .8rem; font-weight: 600; }
 .vector-node--end.is-selected { fill: #1555a4; stroke: #fff; }
+.vector-node[data-bezier-side] { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.vector-node[data-bezier-side="outgoing"] { fill: #b6f2de; }
+.vector-handle-fields { align-items: end; padding-block-start: .45rem; }
+.vector-handle-fields[data-control-side="incoming"] { border-block-start: 3px solid #e6ac37; }
+.vector-handle-fields[data-control-side="outgoing"] { border-block-start: 3px solid #4bbfa1; }
+.vector-handle-fields button { grid-column: 1 / -1; font-size: .79rem; }
