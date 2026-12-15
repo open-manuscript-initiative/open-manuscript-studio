@@ -22,6 +22,7 @@ import { stageFrameLayout } from '../app/publicationFrameActions';
 import { getPublicationFramesCopy } from '../i18n/publicationFrames';
 import { getImageEditingCopy } from '../i18n/imageEditing';
 import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { FrameSwatches } from './PublicationSwatches';
 import { ImageEditorDialog } from './ImageEditorDialog';
 import { useTranslation } from '../i18n';
 import {
@@ -452,7 +453,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
       </aside> : null}
     </div>
     </div>
-    {imageFrame && !preview ? <ImageEditorDialog blockId={imageFrame.blockId} frame={imageFrame} onClose={() => setImageFrame(null)} /> : null}
+    {imageFrame && !preview ? <ImageEditorDialog blockId={imageFrame.blockId} frame={imageFrame} inks={printInks} onClose={() => setImageFrame(null)} /> : null}
   </section>;
 }
 function clamp(value: number, min: number, max: number): number { return Math.min(max, Math.max(min, value)); }
@@ -473,6 +474,7 @@ function StyleFields({ copy, value, inks, onChange }: { copy: Copy; value: Frame
     <label className="omi-frame-checkbox"><input type="checkbox" checked={value.fontWeight === 700} onChange={(event) => onChange({ fontWeight: event.target.checked ? 700 : 400 })} />{copy.weight}</label>
     <label className="omi-frame-checkbox"><input type="checkbox" checked={value.fontStyle === 'italic'} onChange={(event) => onChange({ fontStyle: event.target.checked ? 'italic' : 'normal' })} />{copy.italic}</label>
     {(['color', 'fill', 'stroke'] as const).map((key) => <Fragment key={key}><label>{copy[key]}<input type="color" value={value[key]} onChange={(event) => onChange({ [key]: event.target.value })} /></label><PublicationInkSwatches channel={key} rgb={value[key]} inks={inks} label={copy[key]} onChange={onChange} /></Fragment>)}
+    <FrameSwatches value={value} onChange={onChange} />
     <NumberInput label={copy.strokeWidth} min={0} max={10} value={value.strokeWidthMm} onChange={(strokeWidthMm) => onChange({ strokeWidthMm })} />
   </div>;
 }

@@ -51,6 +51,7 @@ export type VectorDocumentEdit =
   | { type: 'visibility'; id: string; visible: boolean }
   | { type: 'move-to-layer'; ids: string[]; layerId: string | null }
   | { type: 'add'; kind: 'rect' | 'ellipse' | 'line' | 'path' | 'text'; parentId?: string; attributes?: Record<string, string | number | null>; text?: string }
+  | { type: 'paint'; ids: string[]; channel: 'fill' | 'stroke'; rgb: string }
   | { type: 'attributes'; id: string; attributes: Record<string, string | number | null>; text?: string }
   | { type: 'delete' | 'duplicate' | 'group' | 'convert-to-path'; ids: string[] }
   | { type: 'reorder'; id: string; direction: 'front' | 'back' | 'forward' | 'backward' }
@@ -1075,6 +1076,11 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       }
       if (command.kind === 'text') writeText(object, command.text ?? 'Text');
       parent.appendChild(object); break;
+    }
+    case 'paint': {
+      if (!['fill', 'stroke'].includes(command.channel) || !/^#[0-9a-f]{6}$/i.test(command.rgb)) invalid('Invalid solid paint.');
+      for (const element of selected(state, command.ids)) writeAttributes(element, { [command.channel]: command.rgb });
+      break;
     }
     case 'attributes': {
       const element = one(command.id); writeAttributes(element, command.attributes);

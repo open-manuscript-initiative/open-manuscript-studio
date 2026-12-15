@@ -6,6 +6,8 @@ import {
   type VectorArtboard, type ImageEditRecipe, type ImageEditingState,
 } from '../model/imageEditing';
 import { findManuscriptBlock, mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
+import { readSwatches, sameSwatches, type Swatches } from '../model/publicationSwatches';
+import { savePublicationSwatches, swatchChange } from './publicationSwatchActions';
 import { extractManuscriptState } from '../model/versioning';
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import { stagePendingChanges } from '../model/workingState';
@@ -18,6 +20,7 @@ import { useStudioStore } from './useStudioStore';
 
 export interface ImageEditingSession {
   manuscriptId: string;
+  swatches: Swatches | null;
   blockId: string;
   visual: OmiImageBlockData;
   sourceBytes: Uint8Array;
@@ -148,7 +151,7 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
     ...(visual.height ? { displayHeight: visual.height } : {}),
     ...(wordPicture ? { wordPicture } : {}),
   };
-  const session: ImageEditingSession = { ...expected, sourceBytes: bytes, sourceMediaType: mime,
+  const session: ImageEditingSession = { ...expected, swatches: readSwatches(manuscript), sourceBytes: bytes, sourceMediaType: mime,
     sourceWidth: preview.sourceWidth, sourceHeight: preview.sourceHeight, originalPreview: preview.blob,
     recipe, geometryLocked, canRestore: Boolean(previous) &&
       (!geometryLocked || sameImageEditGeometry(recipe, DEFAULT_IMAGE_EDITS)),
@@ -163,12 +166,13 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
   return session;
 }
 
-function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, additions: OmiAsset[]): void {
+function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, additions: OmiAsset[], swatches?: Swatches): void {
   assertCurrent(session);
   let committed = false;
   useStudioStore.setState(state => {
     assertCurrent(session);
     const located = findManuscriptBlock(state.manuscript.sections, session.blockId)!;
+    const palette = swatches && swatchChange(state.manuscript, session.swatches, swatches);
     const nextBlock = { ...located.block, visual };
     const timestamp = new Date().toISOString();
     const assets = [...(state.manuscript.assets ?? [])];
@@ -178,6 +182,7 @@ function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, ad
       baseRevisionId: state.manuscript.headRevisionId,
       summary: visual.imageEditing ? 'Edited image with preserved original' : 'Restored original image',
       events: [
+        ...(palette ? [palette.event] : []),
         ...attached.map(asset => ({ operation: 'asset.attach' as never,
           targetId: asset.id, path: '/assets/-', nextValue: asset })),
         { operation: 'block.update' as never, targetId: session.blockId,
@@ -187,6 +192,7 @@ function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, ad
     });
     committed = true;
     return { manuscript: { ...state.manuscript, ...extractManuscriptState(state.manuscript), assets,
+      ...(palette ? { extensions: palette.extensions } : {}),
       sections: mapManuscriptBlocks(state.manuscript.sections, block => block.id === session.blockId ? nextBlock : block),
       updatedAt: timestamp }, pendingChangeSet };
   });
@@ -196,7 +202,7 @@ function commitImage(session: ImageEditingSession, visual: OmiImageBlockData, ad
 }
 
 export async function applyImageEditingSession(session: ImageEditingSession, input: ImageEditRecipe,
-  signal?: AbortSignal, vectorSvg?: string | null): Promise<void> {
+  signal?: AbortSignal, vectorSvg?: string | null, swatches?: Swatches): Promise<void> {
   const recipe = normalizeImageEdits(input);
   signal?.throwIfAborted();
   assertCurrent(session);
@@ -217,9 +223,15 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   if (session.geometryLocked && (resized || vectorArtwork !== session.vectorSvg)) {
     throw new ImageEditingError('geometry-locked', 'Keep vector objects aligned with their editable labels.');
   }
+  if (swatches && sameSwatches(session.swatches, swatches)) swatches = undefined;
+  if (swatches && vectorArtwork === session.vectorSvg && same(recipe, normalizeImageEdits(session.recipe))) {
+    savePublicationSwatches(session.manuscriptId, session.swatches, swatches);
+    return;
+  }
   const objectEdits = vectorArtwork !== undefined && vectorArtwork !== session.originalVectorSvg;
   if (!hasImageEdits(recipe) && !importedCrop && !objectEdits) {
-    if (session.visual.imageEditing) await restoreImageEditingSession(session, signal);
+    if (session.visual.imageEditing) await restoreImageEditingSession(session, signal, swatches);
+    else if (swatches) savePublicationSwatches(session.manuscriptId, session.swatches, swatches);
     return;
   }
   // Verify again after a potentially long-lived editing dialog.
@@ -276,7 +288,7 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
     const visual: OmiImageBlockData = { ...session.visual, assetId: asset.id,
       src: dataUrl(bytes, outputType), mediaType: outputType, fileName: asset.fileName,
       width, height, imageEditing: editing, wordPicture };
-    commitImage(session, visual, [session.sourceAsset, asset]);
+    commitImage(session, visual, [session.sourceAsset, asset], swatches);
     committed = true;
   } finally {
     if (!committed) {
@@ -291,7 +303,7 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   }
 }
 
-export async function restoreImageEditingSession(session: ImageEditingSession, signal?: AbortSignal): Promise<void> {
+export async function restoreImageEditingSession(session: ImageEditingSession, signal?: AbortSignal, swatches?: Swatches): Promise<void> {
   signal?.throwIfAborted();
   assertCurrent(session);
   if (!session.visual.imageEditing) return;
@@ -311,5 +323,5 @@ export async function restoreImageEditingSession(session: ImageEditingSession, s
     fileName: session.source.fileName, width: session.source.displayWidth, height: session.source.displayHeight,
     wordPicture: session.source.wordPicture };
   delete visual.imageEditing;
-  commitImage(session, visual, []);
+  commitImage(session, visual, [], swatches);
 }

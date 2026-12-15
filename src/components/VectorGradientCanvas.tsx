@@ -1,3 +1,4 @@
+import { GradientSwatches } from './PublicationSwatches';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { getVectorDefinitionsCopy } from '../i18n/vectorDefinitions';
 import { checkedGradient, reverseVectorGradient, type VectorDefinitionEdit, type VectorGradient, type VectorGradientStop } from '../services/vectorDefinitions';
@@ -264,6 +265,7 @@ export function VectorGradientCanvas({ session, view, locale, zoom, setZoom, gri
           {stop ? <div className="vector-gradient-stop">
             <label>{copy.stopColor}<input type="color" value={hexColor(stop.color)}
               onChange={event => adjustStop({ color: event.target.value })} /></label>
+            <GradientSwatches locale={locale} onPick={color => adjustStop({ color })} />
             <label>{copy.stopPosition}<VectorCoordinate value={stop.offset * 100} onEdit={value => adjustStop({ offset: value / 100 })} /></label>
             <label>{copy.stopOpacity}<VectorCoordinate value={stop.opacity * 100} onEdit={value => adjustStop({ opacity: value / 100 })} /></label>
             <button type="button" disabled={g.stops.length <= 2} onClick={remove}>{copy.removeStop}</button>

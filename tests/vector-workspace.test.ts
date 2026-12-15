@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
-import { copyVectorObjects, pasteVectorObjects, resizeVectorArtboard, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
+import { applyVectorDocumentEdit, copyVectorObjects, pasteVectorObjects, resizeVectorArtboard, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
+import { readSwatches, sameSwatches, solidRgb, SWATCHES_KEY, SWATCH_LIMIT, validSwatches } from '../src/model/publicationSwatches.ts';
 import { snapVectorPoint } from '../src/services/vectorDrawingTools.ts';
 import { frameArtboard, drawingScale, rulerTicks, paperMapping } from '../src/services/vectorMeasurements.ts';
 
@@ -102,4 +103,46 @@ test('selected forward clone references are remapped without duplicating their s
   const next = pasteVectorObjects(svg(rect), part, null);
   assert.equal(next.ids.length, 2);
   assert.equal(inspectVectorDocument(next.svg).elements.find(e => e.id === next.ids[0])!.attributes.href, '#' + next.ids[1]);
+});
+
+test('only explicit opaque RGB colors become inventory swatches', () => {
+  assert.equal(solidRgb(' #AbC '), '#aabbcc');
+  assert.equal(solidRgb('rgb(31, 97, 255)'), '#1f61ff');
+  for (const paint of [undefined, 'url(#paint)', 'none', '#0000', '#123456ff', 'rgb(256,0,0)', 'red;display:none']) {
+    assert.equal(solidRgb(paint), undefined);
+  }
+});
+
+test('named publication swatches validate atomically, preserve foreign versions and compare by value', () => {
+  const item = { name: 'Árvíz', rgb: '#AC1234' };
+  const read = (items: unknown, version = 1) => readSwatches({ extensions: { [SWATCHES_KEY]: { version, items } } });
+  assert.deepEqual(readSwatches({}), []);
+  assert.equal(read([item], 2), null);
+  assert.equal(readSwatches({ extensions: { [SWATCHES_KEY]: { version: 1, items: [], extra: 'preserve' } } }), null);
+  const items = read([item])!;
+  assert.deepEqual(items, [{ name: 'Árvíz', rgb: '#ac1234' }]);
+  assert.equal(item.rgb, '#AC1234');
+  assert.ok(sameSwatches(items, read([item])));
+  assert.ok(!sameSwatches(items, read([{ ...item, name: 'Cover' }])));
+  assert.ok(!sameSwatches(null, []));
+  for (const bad of [null, { name: ' ', rgb: '#112233' }, { name: 'Missing' }, { ...item, name: 'Other' },
+    { name: 'Bad\nname', rgb: '#010203' }, { name: 'Test', rgb: 'url(#ink)' },
+    { name: 'árvíz'.normalize('NFD'), rgb: '#000000' }, { name: 'Long'.repeat(20), rgb: '#001122' }]) {
+    assert.equal(read([item, bad]), null);
+  }
+  const full = Array.from({ length: SWATCH_LIMIT }, (_, n) => ({ name: String(n), rgb: '#' + n.toString(16).padStart(6, '0') }));
+  assert.ok(validSwatches(full));
+  assert.ok(!validSwatches([...full, item]));
+});
+
+test('solid paint edits a selection together while protecting locked objects and existing alpha', () => {
+  const second = '<circle id="b" cx="70" cy="50" r="20" fill-opacity="0.5"/>';
+  const paint = { type: 'paint' as const, ids: ['a', 'b'], channel: 'fill' as const, rgb: '#345abc' };
+  const source = svg(rect + second);
+  const target = inspectVectorDocument(applyVectorDocumentEdit(source, paint));
+  assert.deepEqual(target.elements.map(item => item.attributes.fill), ['#345abc', '#345abc']);
+  assert.equal(target.elements[1]!.attributes['fill-opacity'], '0.5');
+  const locked = applyVectorDocumentEdit(source, { type: 'lock', id: 'b', locked: true });
+  assert.throws(() => applyVectorDocumentEdit(locked, paint));
+  assert.throws(() => applyVectorDocumentEdit(source, { ...paint, ids: ['a'], rgb: 'url(#ref)' }));
 });
