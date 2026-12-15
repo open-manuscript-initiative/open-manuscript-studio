@@ -1,0 +1,50 @@
+.omi-pdf-import {
+  width: min(58rem, 94vw);
+  max-height: 92dvh;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-radius: .75rem;
+  color: #233044;
+  background: #fff;
+  box-shadow: 0 16px 48px #0f172a35;
+  font: 400 .9rem/1.45 system-ui, sans-serif;
+}
+.omi-pdf-import[open] { display: flex; flex-direction: column; }
+.omi-pdf-import::backdrop { background: #0f172a69; }
+.omi-pdf-import header, .omi-pdf-import footer, .omi-pdf-controls, .omi-pdf-import label {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+.omi-pdf-import header, .omi-pdf-import footer { padding: .8rem 1rem; background: #f7f8fa; }
+.omi-pdf-import header { border-bottom: 1px solid #dbe2ea; color: #6d2130; }
+.omi-pdf-import header h3 { font-size: 1rem; margin: 0; flex-shrink: 0; }
+.omi-pdf-import header span { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #475569; }
+.omi-pdf-import footer { justify-content: flex-end; border-top: 1px solid #dbe2ea; }
+.omi-pdf-import section { padding: .75rem 1rem; overflow: auto; }
+.omi-pdf-controls { flex-wrap: wrap; }
+.omi-pdf-controls label:last-child { margin-left: auto; }
+.omi-pdf-import label { padding: .25rem 0; }
+.omi-pdf-import input[type="checkbox"] { width: 1rem; height: 1rem; accent-color: #6d2130; flex-shrink: 0; }
+.omi-pdf-import input[type="text"], .omi-pdf-import input[type="number"], .omi-pdf-import button {
+  padding: .4rem .65rem;
+  font: inherit;
+  color: inherit;
+  border: 1px solid #cbd5e1;
+  border-radius: .4rem;
+  background: #fff;
+}
+.omi-pdf-import input[type="number"] { width: 5rem; }
+.omi-pdf-import input[type="text"] { flex: 1; min-width: 0; }
+.omi-pdf-import button { display: inline-flex; cursor: pointer; min-height: 2rem; align-items: center; }
+.omi-pdf-import button.omi-pdf-accept { background: #6d2130; color: white; border-color: #6d2130; }
+.omi-pdf-import button:disabled { opacity: .5; cursor: default; }
+.omi-pdf-import button:hover:enabled { border-color: #6d2130; box-shadow: 0 1px 5px #6d213042; }
+.omi-pdf-import p { margin: .55rem 0; }
+.omi-pdf-import [role="alert"] { color: #9f1239; }
+.omi-pdf-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin: .75rem 0; }
+.omi-pdf-comparison figure { margin: 0; padding: .65rem; background: #eef1f5; border-radius: .5rem; }
+.omi-pdf-comparison figcaption { margin: 0 0 .45rem; color: #374151; text-align: center; font-weight: 600; }
+.omi-pdf-comparison img { width: 100%; height: clamp(9rem, 36dvh, 30rem); background: white; object-fit: contain; display: block; }
+.omi-pdf-differences { margin: .65rem 0; border-left: 3px solid #d97706; padding: .1rem .75rem .4rem; background: #fffbeb; color: #78350f; }
