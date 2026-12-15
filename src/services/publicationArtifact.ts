@@ -1,5 +1,10 @@
 import { getAssetPayload } from './assetRepository';
 import { readSvgImageDataUrl, svgImagePngFallback } from './svgImageExport';
+import { inspectSvgImage } from './svgImageEditing';
+import {
+  assertJatsImageTransfer, inspectJatsSvg, isJatsSvgTransferSupported, JatsSvgProfileError,
+  JATS_RASTER_MEDIA_TYPES, type JatsImageTransferCapability,
+} from '../../server/src/contracts/jatsImageTransfer';
 import { decodeDataUrl, sha256Hex } from '../model/assets';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { buildEpubPublicationExport, OMI_EPUB_PUBLICATION_RENDERER_VERSION } from './exportEpub';
@@ -80,7 +85,9 @@ export interface PublicationArtifactTarget extends OmpChapterProofIdentity {
   contextId?: number;
   locales: string[];
   genres: { id: number; label: string }[];
-  nativeJats?: { locale: string; genreIds: number[]; imageUrlTemplate?: string };
+  nativeJats?: { locale: string; genreIds: number[]; imageUrlTemplate?: string; imageTransfer?: JatsImageTransferCapability };
+  /** OMP proof-image transport; separate from OJS native article-source storage. */
+  jatsImages?: { imageSet: string; imageUrlTemplate: string; imageTransfer?: JatsImageTransferCapability };
   formats: PublicationArtifactFormatCapability[];
   provenance: {
     required: true;
@@ -108,6 +115,7 @@ export interface PublicationArtifactReceipt extends OmpChapterProofIdentity {
   submissionFileId: number;
   nativeJatsFileId?: number;
   jatsImageDigests?: string[];
+  jatsImageSet?: string;
   sha256: string;
   buildId: string;
   provenanceVerified: true;
@@ -132,10 +140,13 @@ export interface PublicationArtifactValidation extends OmpChapterProofIdentity {
   buildId: string;
   validated: true;
   published: false;
+  jatsImageDigests?: string[];
+  jatsImageSet?: string;
 }
 
 export type PublicationArtifactRequest = {
   manuscriptId: string;
+  jatsImageSet?: string;
   submissionId: number;
   expectedIssueId?: number;
   expectedJournalId?: number;
@@ -166,6 +177,7 @@ export type PublicationArtifactRequest = {
     }
   | {
       action: 'validate';
+      jatsImages?: JatsImagePayload[];
       publicationId: number;
       locale: string;
       genreId: number;
@@ -201,7 +213,7 @@ export function publicationArtifactFormatAvailableForDocument(
 export async function preparePublicationArtifact(
   manuscript: OmiManuscript,
   format: PublicationArtifactFormat,
-  options: { assetOwnerId?: string; jatsImageUrlTemplate?: string } = {},
+  options: { assetOwnerId?: string; jatsImageUrlTemplate?: string; jatsImageTransfer?: JatsImageTransferCapability } = {},
 ): Promise<PreparedPublicationArtifact> {
   if (!publicationArtifactFormatAvailableForDocument(manuscript, format)) {
     throw new Error(
@@ -248,7 +260,7 @@ export async function preparePublicationArtifact(
 
   if (format === 'jats') {
     const illustrated = options.jatsImageUrlTemplate
-      ? await prepareOjsJatsImages(manuscript, options.assetOwnerId ?? manuscript.id, options.jatsImageUrlTemplate)
+      ? await prepareJatsImages(manuscript, options.assetOwnerId ?? manuscript.id, options.jatsImageUrlTemplate, options.jatsImageTransfer)
       : undefined;
     const rendered = renderJatsArticle(illustrated?.study ?? manuscript, profile);
     const validation = await validateJatsSchema(rendered.xml);
@@ -325,16 +337,20 @@ export async function preparePublicationArtifact(
 }
 
 /** Render destination-bound references on a copy; issue imports store image bytes under the parent manuscript. */
-async function prepareOjsJatsImages(manuscript: OmiManuscript, ownerId: string, template: string) {
+export async function prepareJatsImages(
+  manuscript: OmiManuscript, ownerId: string, template: string, capability?: JatsImageTransferCapability,
+) {
   const url = new URL(template);
-  if (!['https:', 'http:'].includes(url.protocol) || template.split('OMI_IMAGE_SHA256').length !== 2) {
-    throw new Error('Invalid OJS JATS image URL from inspection.');
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || /[\s\\#]/.test(template) ||
+      Array.from(template).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) ||
+      template.split('OMI_IMAGE_SHA256').length !== 2) {
+    throw new Error('Invalid JATS image URL from inspection.');
   }
   const study = { ...manuscript, sections: structuredClone(manuscript.sections) };
   const assets = new Map(manuscript.assets?.map(asset => [asset.id, asset]));
   const images = new Map<string, JatsImagePayload>();
   const warnings: string[] = [];
-  let total = 0;
+  const imageSizes: { mediaType: string; byteLength: number }[] = [];
   for (const item of walkManuscriptStructure(study.sections)) {
     if (item.kind !== 'block' || item.block.visual?.kind !== 'image') continue;
     const image = item.block.visual;
@@ -350,18 +366,36 @@ async function prepareOjsJatsImages(manuscript: OmiManuscript, ownerId: string, 
     let digest = await sha256Hex(bytes);
     if (asset && (asset.size !== bytes.length || asset.checksum.value !== digest)) throw new Error('JATS image integrity mismatch: ' + fileName);
     if (mediaType === 'image/svg+xml') {
-      bytes = await svgImagePngFallback(bytes);
-      mediaType = 'image/png';
-      fileName = fileName.replace(/\.svg$/i, '') + '.png';
-      digest = await sha256Hex(bytes);
-      if (!warnings.length) warnings.push('SVG figures are transferred to this OJS JATS destination as PNG compatibility images. The manuscript retains its editable SVG figures.');
+      // Always admit the original with the full editing safety boundary before
+      // choosing a route. Unsafe SVG must never enter a browser rasterizer.
+      inspectSvgImage(bytes);
+      let native = isJatsSvgTransferSupported(capability, bytes.byteLength);
+      if (native) {
+        try { inspectJatsSvg(bytes); } catch (error) {
+          if (!(error instanceof JatsSvgProfileError) || error.reason !== 'unsupported') throw error;
+          native = false;
+        }
+      }
+      if (!native) {
+        bytes = await svgImagePngFallback(bytes);
+        mediaType = 'image/png';
+        fileName = fileName.replace(/\.svg$/i, '') + '.png';
+        digest = await sha256Hex(bytes);
+        if (!warnings.length) warnings.push('SVG figures outside this destination’s supported native SVG profile are transferred as PNG compatibility images. The manuscript retains its editable SVG figures.');
+      } else {
+        fileName = /\.svg$/i.test(fileName) ? fileName : fileName + '.svg';
+      }
     }
-    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'image/bmp'].includes(mediaType)) {
+    if (mediaType !== 'image/svg+xml' && !(JATS_RASTER_MEDIA_TYPES as readonly string[]).includes(mediaType)) {
       throw new Error('Unsupported JATS image format: ' + mediaType + ' (' + fileName + ')');
     }
+    if (new TextEncoder().encode(fileName).byteLength > 180 ||
+        Array.from(fileName).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+      throw new Error('JATS image filename exceeds the safe transfer limit.');
+    }
     if (!images.has(digest)) {
-      total += bytes.byteLength;
-      if (images.size >= 100 || total > 24 * 1024 * 1024) throw new Error('JATS images exceed the article transfer limit.');
+      imageSizes.push({ mediaType, byteLength: bytes.byteLength });
+      assertJatsImageTransfer(imageSizes, capability);
       images.set(digest, { sha256: digest, fileName, mediaType, contentBase64: bytesToBase64(bytes) });
     }
     delete image.assetId;
@@ -370,6 +404,9 @@ async function prepareOjsJatsImages(manuscript: OmiManuscript, ownerId: string, 
   }
   return { study, images: [...images.values()], warnings };
 }
+
+/** Compatibility alias for existing OJS callers. Both providers use the same admission policy. */
+export const prepareOjsJatsImages = prepareJatsImages;
 
 export function assertJatsDirectTransferHasNoPackageLocalAssets(xml: string): void {
   for (const match of xml.matchAll(

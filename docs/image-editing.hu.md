@@ -191,8 +191,13 @@ megmaradnak.
 | OMI és hordozható JSON | Eredeti, szerkesztett SVG és elemszerkesztési állapot |
 | HTML, HTML-csomag, EPUB, ODT és JATS-csomag | Ellenőrzött, aktuális SVG |
 | DOCX | Natív SVG és PNG-kompatibilitási kép; a Stúdió visszaimportáláskor az SVG-t választja |
-| Közvetlen OJS JATS-képküldés | A kiszolgáló jelenlegi raszterkép-fogadásához helyben készített PNG, jelzett átalakítással |
+| Közvetlen OJS JATS-képküldés | A célcikk által jelzett `omi-svg-static/1` támogatás esetén ellenőrzött, bájtpontosan megőrzött SVG; régebbi célhoz vagy biztonságos, nem támogatott SVG-funkcióhoz helyben készített PNG, jelzett átalakítással |
+| OMP önálló vagy fejezethez kötött JATS-korrektúra | Képesség alapján SVG vagy PNG, a pontos kiadványhoz és korrektúrához kötött képkészlettel; a helyi képek átviteléhez JATS-képfogadást támogató OMP-plugin szükséges |
 | PDF | A közös kiadványforrás SVG-je kerül a kiválasztott PDF-feldolgozóhoz; az egyes SVG-effektusok végső leképezése a feldolgozótól függ |
+
+A képességfelismerést, a statikus SVG-profilt, az integritási láncot és az
+OJS- és OMP-hozzáférésvédelmet a [natív SVG JATS-átadás leírása](native-svg-jats-transfer.hu.md)
+részletezi.
 
 A PNG-kompatibilitási kép átlátszó, legfeljebb 8192 képpont oldalhosszú és
 16 millió képpontos; a készítés 300 dpi-nek megfelelő méretezést céloz,

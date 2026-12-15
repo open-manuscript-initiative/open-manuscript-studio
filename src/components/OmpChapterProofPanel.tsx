@@ -10,6 +10,8 @@ import { loadPublicationStyle, loadPublicationPublisherIdentity } from '../servi
 import { requestPublicationArtifact, type IntegrationConnection } from '../services/integrationApi';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import type { PreparedPublicationArtifact, PublicationArtifactTarget, PublicationArtifactReceipt } from '../services/publicationArtifact';
+import { prepareIssueStudyPublication } from '../services/issueStudyPublication';
+import { issueStudyExportManuscriptId } from '../model/issueStudyExport';
 import type { ApprovedIssuePdfSet } from './IssuePdfRangeReviewPanel';
 import type { PreparedOmpChapterStructuredSet } from './OmpChapterStructuredExportPanel';
 
@@ -41,12 +43,20 @@ export function OmpChapterProofPanel({ pdfSet, structuredSet, connections, disab
   try { chapters = requireCompleteOmpChapterMapping(source); } catch { /* Export panels explain missing mapping. */ }
   const pdfCurrent = pdfSet?.plan.source === source && pdfSet.origin === server && pdfSet.plan.layoutKey === layoutKey();
   const structuredCurrent = structuredSet?.source === source && structuredSet.server === server;
-  const options = [
+  const options: { key: string; root: string; title: string; manuscriptId: string; format: 'pdf-print' | 'html' | 'jats';
+    get: (target: PublicationArtifactTarget) => Promise<PreparedPublicationArtifact> }[] = [
     ...(pdfCurrent ? pdfSet.outputs.map(a => ({ key: 'pdf:' + a.rootSectionId + ':' + a.build.id, root: a.rootSectionId, title: a.fileName,
+      format: 'pdf-print' as const, manuscriptId: a.build.manuscript.id,
       get: async (): Promise<PreparedPublicationArtifact> => ({ format: 'pdf-print', fileName: a.fileName, mediaType: 'application/pdf', build: a.build,
         bytes: new Uint8Array(await a.pdf.arrayBuffer()), artifactBase64: '' }) })) : []),
-    ...(structuredCurrent ? structuredSet.artifacts.map(a => ({ key: 'structured:' + structuredSet.rootSectionId + ':' + a.build.id,
-      root: structuredSet.rootSectionId, title: a.fileName, get: async () => a })) : []),
+    ...(structuredCurrent ? structuredSet.artifacts.filter(a => a.format === 'html').map(a => ({ key: 'structured:' + structuredSet.rootSectionId + ':' + a.build.id,
+      format: 'html' as const, manuscriptId: a.build.manuscript.id, root: structuredSet.rootSectionId, title: a.fileName, get: async () => a })) : []),
+    ...chapters.map(c => ({ key: 'jats:' + c.rootSectionId, root: c.rootSectionId, title: 'JATS XML', format: 'jats' as const,
+      manuscriptId: issueStudyExportManuscriptId(source.id, c.rootSectionId, 'omp-chapter'),
+      get: async (remote: PublicationArtifactTarget) => (await prepareIssueStudyPublication(source, c.rootSectionId, ['jats'], {
+        scope: 'omp-chapter', jatsImageUrlTemplate: remote.jatsImages?.imageUrlTemplate,
+        jatsImageTransfer: remote.jatsImages?.imageTransfer,
+      })).artifacts[0]! })),
   ];
   const option = options.find(a => a.key === selected), chapter = chapters.find(c => c.rootSectionId === option?.root);
   const clearPrepared = () => { setPrepared(undefined); setConfirmed(false); setReceipt(undefined); setError(''); };
@@ -59,7 +69,7 @@ export function OmpChapterProofPanel({ pdfSet, structuredSet, connections, disab
         latest.current.selected !== selected || latest.current.connection !== connection ||
         !latest.current.connections.some(c => c.id === connection && c.enabled && c.providerId === 'omp') ||
         (selected.startsWith('pdf:') ? latest.current.pdfSet !== pdfSet || !pdfSet || pdfSet.plan.layoutKey !== layoutKey() :
-          latest.current.structuredSet !== structuredSet)) throw new Error(copy[12]);
+          selected.startsWith('structured:') && latest.current.structuredSet !== structuredSet)) throw new Error(copy[12]);
   }
   async function inspect() {
     if (lock.current || disabled || uncertain || !chapter || !connection) return;
@@ -83,9 +93,8 @@ export function OmpChapterProofPanel({ pdfSet, structuredSet, connections, disab
     try {
       guard();
       if (!target.chapterProofFormats?.some(f => f.id === Number(formatId))) throw new Error(copy[18]);
-      const artifact = await option.get();
-      guard();
-      const next = await prepareOmpChapterProof({ chapter, formatId: Number(formatId), artifact, locale: language, genreId: Number(genre),
+      const next = await prepareOmpChapterProof({ chapter, formatId: Number(formatId), manuscriptId: option.manuscriptId,
+        format: option.format, prepare: option.get, locale: language, genreId: Number(genre),
         assertCurrent: guard, send: request => requestPublicationArtifact(connection, request) });
       guard(); setPrepared(next);
     } catch (e) { fail(e); } finally { finish(); }
@@ -118,6 +127,10 @@ export function OmpChapterProofPanel({ pdfSet, structuredSet, connections, disab
         <button type="button" disabled={!formatId || !language || !genre} onClick={() => void validate()}>{copy[9]}</button>
       </> : null}
       {prepared && option ? <>
+        <p>{prepared.artifact.fileName} · SHA-256: <code>{prepared.artifact.build.output.digest.value}</code></p>
+        {prepared.artifact.warnings?.map(warning => <p role="status" key={warning}>{warning}</p>)}
+        {prepared.artifact.previewText ? <details><summary>{prepared.artifact.format === 'jats' ? 'JATS XML' : 'HTML'}</summary>
+          <textarea readOnly rows={12} value={prepared.artifact.previewText} aria-label={prepared.artifact.format === 'jats' ? 'JATS XML' : 'HTML'} /></details> : null}
         <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{copy[10]}</label>
         <button type="button" disabled={!confirmed} onClick={() => void transfer()}>{copy[11]}</button>
       </> : null}

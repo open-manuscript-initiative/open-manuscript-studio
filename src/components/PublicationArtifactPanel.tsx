@@ -8,6 +8,7 @@ import { OmpVolumeBatchPanel } from './OmpVolumeBatchPanel';
 import { IssuePdfRangeReviewPanel, type ApprovedIssuePdfSet } from './IssuePdfRangeReviewPanel';
 import { OmpChapterStructuredExportPanel, type PreparedOmpChapterStructuredSet } from './OmpChapterStructuredExportPanel';
 import { OmpChapterProofPanel } from './OmpChapterProofPanel';
+import { prepareOmpPublicationProof } from '../app/ompChapterProofActions';
 import { OjsWorkflowStatusPanel } from './OjsWorkflowStatusPanel';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -154,6 +155,7 @@ function platformText(
 interface PreparedState {
   artifact: PreparedPublicationArtifact;
   source: OmiManuscript;
+  ompProof?: Awaited<ReturnType<typeof prepareOmpPublicationProof>>;
 }
 
 export function PublicationArtifactPanel() {
@@ -345,7 +347,24 @@ function PublicationArtifactForm({
       await externalizeActiveManuscriptAssets();
       checkpoint('export');
       const committed = useStudioStore.getState().manuscript;
-      const artifact = await preparePublicationArtifact(committed, format);
+      let ompProof: PreparedState['ompProof'];
+      if (provider === 'omp' && format === 'jats') {
+        if (!target.installationId || !target.contextId) throw new Error('Inspect an exact OMP publication before preparing JATS.');
+        const identity = { installationId: target.installationId, contextId: target.contextId,
+          submissionId: target.submissionId, publicationId: target.publicationId };
+        assertOmpPublicationTarget(identity, target);
+        ompProof = await prepareOmpPublicationProof({ identity, manuscriptId: committed.id, format: 'jats', locale,
+          genreId: Number(genreId), assertCurrent: () => {
+            if (useStudioStore.getState().manuscript !== committed) throw new Error(copy.changed);
+          }, send: request => requestPublicationArtifact(connectionId, request),
+          prepare: remote => {
+            if (remote.workflowToken !== target.workflowToken) throw new Error('OMP publication changed. Inspect again.');
+            return preparePublicationArtifact(committed, 'jats', { jatsImageUrlTemplate: remote.jatsImages?.imageUrlTemplate,
+              jatsImageTransfer: remote.jatsImages?.imageTransfer });
+          },
+        });
+      }
+      const artifact = ompProof?.artifact ?? await preparePublicationArtifact(committed, format);
       if (
         selectedCapability &&
         artifact.bytes.byteLength > selectedCapability.maxBytes
@@ -356,7 +375,7 @@ function PublicationArtifactForm({
           )}).`,
         );
       }
-      setPrepared({ artifact, source: committed });
+      setPrepared({ artifact, source: committed, ompProof });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -380,6 +399,13 @@ function PublicationArtifactForm({
     setReceipt(undefined);
 
     try {
+      if (prepared.ompProof) {
+        // Consume this exact prepared request even if the transfer result is uncertain.
+        setPrepared(undefined);
+        setConfirmed(false);
+        setReceipt(await prepared.ompProof.execute(true));
+        return;
+      }
       const artifact = prepared.artifact;
       if (importedVolume) {
         if (!volumeTarget || provider !== 'omp') throw new Error('Invalid imported OMP volume destination.');

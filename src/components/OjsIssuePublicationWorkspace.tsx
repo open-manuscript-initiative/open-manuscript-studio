@@ -147,12 +147,14 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
           if (request.action === 'inspect' && response.target?.workflowToken !== selected.find(row => row.target.submissionId === request.submissionId)?.remote.workflowToken) throw new Error(copy.stale);
           return response;
         },
-        prepare: async (target, wanted) => {
+        prepare: async (target, wanted, remote) => {
           const outputs: PreparedPublicationArtifact[] = [];
           const textual = wanted.filter((format): format is 'html' | 'jats' | 'epub' => format !== 'pdf-print');
+          const native = selected.find(row => row.target.rootSectionId === target.rootSectionId)?.locale === remote.nativeJats?.locale
+            ? remote.nativeJats : undefined;
           if (textual.length) outputs.push(...(await prepareIssueStudyPublication(source, target.rootSectionId, textual, {
-            jatsImageUrlTemplate: selected.find(row => row.target.rootSectionId === target.rootSectionId &&
-              row.locale === row.remote.nativeJats?.locale)?.remote.nativeJats?.imageUrlTemplate,
+            jatsImageUrlTemplate: native?.imageUrlTemplate,
+            jatsImageTransfer: native?.imageTransfer,
             reviewedPrintedPages: currentPageReview?.ranges.find(range => range.rootSectionId === target.rootSectionId),
           })).artifacts);
           if (wanted.includes('pdf-print')) {

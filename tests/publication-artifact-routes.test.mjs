@@ -22,6 +22,11 @@ let nativeJatsAvailable = false;
 let nativeJatsReceipt = false;
 let nativeImageTemplate;
 let nativeImageDigests;
+let nativeImageTransfer;
+let ompImageTemplate;
+let ompImageTransfer;
+let ompImageDigests;
+let ompReceiptImageSet;
 let epubAvailable = true;
 let epubValid = true;
 const epubGate = new URL('../server/dist/services/epubCheckGate.js', import.meta.url).href;
@@ -205,22 +210,25 @@ mock.method(globalThis, 'fetch', async (url, init) => {
                 proofViewable: false,
               }
             : { galleyId: 14, submissionFileId: 15 }),
-          sha256: body.chapterId !== undefined ? body.build.output.digest.value : 'a'.repeat(64),
+          sha256: body.expectedContextId !== undefined ? body.build.output.digest.value : 'a'.repeat(64),
           buildId: body.build.id,
           provenanceVerified: true,
           unchanged: false,
           published: false,
         };
 
-  if (omp && body.chapterId !== undefined && !legacyChapterInspection) {
+  if (omp && body.expectedContextId !== undefined && !legacyChapterInspection) {
     Object.assign(success, { installationId: 'press-a', contextId: 7,
-      chapterId: body.chapterId, sourceChapterId: body.expectedSourceChapterId,
-      chapterPublicationFormatId: body.chapterPublicationFormatId, workflowToken: 'f'.repeat(64) });
+      ...(body.chapterId !== undefined ? { chapterId: body.chapterId, sourceChapterId: body.expectedSourceChapterId,
+        chapterPublicationFormatId: body.chapterPublicationFormatId } : {}), workflowToken: 'f'.repeat(64) });
+    if (body.action === 'inspect' && ompImageTemplate) success.jatsImages = { imageSet: body.jatsImageSet, imageUrlTemplate: ompImageTemplate, imageTransfer: ompImageTransfer };
+    if (body.action !== 'inspect' && ompImageDigests !== undefined) Object.assign(success, {
+      ...(ompReceiptImageSet === null ? {} : { jatsImageSet: ompReceiptImageSet ?? body.jatsImageSet }), jatsImageDigests: ompImageDigests });
     if (body.action === 'validate') Object.assign(success, { protocol: 'omi-publication-artifact-validation/1', validated: true });
   }
   if (journalProof && body.action === 'inspect') {
     Object.assign(success, { contextId: 7, installationId: 'journal-a', issueId: 21, workflowToken: 'c'.repeat(64) });
-    if (nativeJatsAvailable) success.nativeJats = { locale: 'hu', genreIds: [2], imageUrlTemplate: nativeImageTemplate };
+    if (nativeJatsAvailable) success.nativeJats = { locale: 'hu', genreIds: [2], imageUrlTemplate: nativeImageTemplate, imageTransfer: nativeImageTransfer };
     success.formats.push({ id: 'epub', available: epubAvailable, mediaType: 'application/epub+zip', maxBytes: 32 * 1024 * 1024 });
   }
   if (journalProof && body.action === 'transfer') {
@@ -304,6 +312,15 @@ const transfer = {
   build,
   confirmed: true,
 };
+
+const validJats = '<article dtd-version="1.4" xml:lang="hu"><front><article-meta><title-group><article-title>Fejezet</article-title></title-group><contrib-group><contrib contrib-type="author"><name><surname>Minta</surname></name></contrib></contrib-group><abstract><p>Minta</p></abstract></article-meta></front><body><p>Szöveg.</p></body></article>';
+function exactJats(input, xml = validJats) {
+  const bytes = Buffer.from(xml);
+  return { ...input, artifactBase64: bytes.toString('base64'), build: { ...input.build, output: {
+    ...input.build.output, format: 'jats', mediaType: 'application/xml', fileName: input.fileName, byteLength: bytes.length,
+    digest: { algorithm: 'sha256', value: createHash('sha256').update(bytes).digest('hex') },
+  } } };
+}
 
 async function request(body = inspect, user = 'editor') {
   const response = await originalFetch(
@@ -540,7 +557,7 @@ test('OMP chapter proof proxy requires exact native chapter response before send
   provider = 'omp'; enabled = true; trusted = true; remoteStatus = 200; calls = [];
   const binding = { expectedInstallationId: 'press-a', expectedContextId: 7, chapterId: 31,
     expectedSourceChapterId: null, chapterPublicationFormatId: 21, publicationId: 13 };
-  const input = { ...transfer, ...binding, expectedWorkflowToken: 'f'.repeat(64) };
+  const input = exactJats({ ...transfer, ...binding, expectedWorkflowToken: 'f'.repeat(64) });
   assert.equal((await request({ ...input, chapterPublicationFormatId: undefined })).status, 400);
   assert.equal(calls.length, 0);
   legacyChapterInspection = true;
@@ -619,7 +636,7 @@ test('native JATS validates the XML and binds the primary article source before 
     assert.deepEqual(calls.map(call => call.body.action), ['inspect', 'transfer']);
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
     const sha256 = createHash('sha256').update(png).digest('hex');
-    const template = 'https://journal.example/omiIntegration/jatsImage/12/13/OMI_IMAGE_SHA256';
+    const template = destination + '/omiIntegration/jatsImage/12/13/OMI_IMAGE_SHA256';
     const jatsImages = [{ sha256, mediaType: 'image/png', fileName: 'abra.png', contentBase64: png.toString('base64') }];
     const xml = Buffer.from(bytes.toString().replace('</body>', '<fig><graphic xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="' + template.replace('OMI_IMAGE_SHA256', sha256) + '"/></fig></body>'));
     const illustrated = { ...proof, jatsImages, artifactBase64: xml.toString('base64'), build: { ...proof.build, output: {
@@ -638,4 +655,152 @@ test('native JATS validates the XML and binds the primary article source before 
     assert.deepEqual(accepted.body.receipt.jatsImageDigests, [sha256]);
     assert.deepEqual(calls.at(-1).body.jatsImages, jatsImages);
   } finally { journalProof = false; nativeJatsAvailable = false; nativeJatsReceipt = false; nativeImageTemplate = undefined; nativeImageDigests = undefined; }
+});
+
+test('native SVG is independently negotiated, byte-bound and validated before the proxy writes to OJS', async () => {
+  provider = 'ojs'; enabled = true; remoteStatus = 200; trusted = true; journalProof = true;
+  nativeJatsAvailable = true; nativeJatsReceipt = true;
+  nativeImageTemplate = destination + '/omiIntegration/jatsImage/12/13/OMI_IMAGE_SHA256';
+  const capability = { protocol: 'omi-jats-images/1', mediaTypes: ['image/png', 'image/svg+xml'],
+    maxBytes: 25165824, maxImages: 100, svg: { profile: 'omi-svg-static/1', maxBytes: 4194304 } };
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><defs><linearGradient id="g"><stop offset="0" stop-color="#123456"/><stop offset="1" stop-color="#abcdef"/></linearGradient></defs><path data-omi-source-text="Ő" d="M10 10 C20 0 70 0 80 10 L80 60 L10 60 Z M30 20 L30 40 L60 40 L60 20 Z" fill="url(#g)" fill-rule="evenodd" opacity="0.75"/></svg>';
+  const makeProof = (source = svg, overrides = {}) => {
+    const imageBytes = Buffer.from(source);
+    const sha256 = createHash('sha256').update(imageBytes).digest('hex');
+    const image = { sha256, mediaType: 'image/svg+xml', fileName: 'abra.svg', contentBase64: imageBytes.toString('base64'), ...overrides };
+    const href = nativeImageTemplate.replace('OMI_IMAGE_SHA256', image.sha256).replaceAll('&', '&amp;');
+    const xml = Buffer.from('<article dtd-version="1.4" xml:lang="hu"><front><article-meta><title-group><article-title>Cikk</article-title></title-group><contrib-group><contrib contrib-type="author"><name><surname>Minta</surname></name></contrib></contrib-group><abstract><p>Minta</p></abstract></article-meta></front><body><p>Szöveg.</p><fig><graphic xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="' + href + '"/></fig></body></article>');
+    return { ...transfer, format: 'jats', mediaType: 'application/xml', fileName: 'article.xml', nativeJats: true,
+      expectedInstallationId: 'journal-a', expectedIssueId: 21, expectedWorkflowToken: 'c'.repeat(64),
+      jatsImages: [image], artifactBase64: xml.toString('base64'), build: { ...build, output: {
+        format: 'jats', fileName: 'article.xml', mediaType: 'application/xml', byteLength: xml.length,
+        digest: { algorithm: 'sha256', value: createHash('sha256').update(xml).digest('hex') },
+      } } };
+  };
+  const rejected = async (proof, status) => {
+    calls = [];
+    const result = await request(proof);
+    assert.equal(result.status, status, JSON.stringify(result.body));
+    assert.ok(calls.every(call => call.body.action === 'inspect'), 'rejection must happen before any transfer');
+  };
+  try {
+    for (const unavailable of [undefined, {}, { ...capability, protocol: 'omi-jats-images/2' },
+      { ...capability, mediaTypes: ['image/png'] }, { ...capability, svg: { profile: 'unknown', maxBytes: 4194304 } },
+      { ...capability, svg: { profile: 'omi-svg-static/1', maxBytes: 20 } }]) {
+      nativeImageTransfer = unavailable;
+      await rejected(makeProof(), 409);
+    }
+    nativeImageTransfer = capability;
+    const proof = makeProof();
+    nativeImageDigests = proof.jatsImages.map(image => image.sha256);
+    calls = [];
+    const result = await request(proof);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(calls.map(call => call.body.action), ['inspect', 'transfer']);
+    assert.deepEqual(calls.at(-1).body.jatsImages, proof.jatsImages);
+    assert.equal(Buffer.from(calls.at(-1).body.jatsImages[0].contentBase64, 'base64').toString(), svg);
+    await rejected(makeProof(svg.replace('</svg>', '<script>alert(1)</script></svg>')), 422);
+    await rejected(makeProof(svg.replace('fill="url(#g)"', 'fill="url(https://attacker.invalid/paint.svg#g)"')), 422);
+    await rejected(makeProof(svg, { sha256: '0'.repeat(64) }), 422);
+    await rejected(makeProof(svg, { mediaType: 'image/png' }), 422);
+    await rejected(makeProof(svg, { contentBase64: Buffer.from(svg).toString('base64') + '\n' }), 422);
+    await rejected(makeProof(svg, { fileName: '../figure.svg' }), 422);
+    await rejected({ ...proof, jatsImages: [...proof.jatsImages, ...proof.jatsImages] }, 422);
+    await rejected({ ...proof, jatsImages: [] }, 400);
+    await rejected({ ...proof, jatsImages: undefined }, 422);
+    const misplaced = makeProof();
+    const wrongXml = Buffer.from(Buffer.from(misplaced.artifactBase64, 'base64').toString().replace('/jatsImage/12/13/', '/jatsImage/12/14/'));
+    misplaced.artifactBase64 = wrongXml.toString('base64');
+    misplaced.build.output.byteLength = wrongXml.length;
+    misplaced.build.output.digest.value = createHash('sha256').update(wrongXml).digest('hex');
+    await rejected(misplaced, 422);
+    nativeImageTemplate = 'https://foreign.example/omiIntegration/jatsImage/12/13/OMI_IMAGE_SHA256';
+    await rejected(makeProof(), 409);
+    // Both supported OJS URL styles use the exact inspected template.
+    nativeImageTemplate = new URL(destination).origin + '/index.php?journal=demo&page=omiIntegration&op=jatsImage&path[]=12&path[]=13&path[]=OMI_IMAGE_SHA256';
+    const queryProof = makeProof();
+    nativeImageDigests = queryProof.jatsImages.map(image => image.sha256);
+    assert.equal((await request(queryProof)).status, 200);
+    // Losing the capability is a preflight conflict, never an automatic retry.
+    nativeImageTransfer = undefined;
+    await rejected(queryProof, 409);
+  } finally {
+    journalProof = false; nativeJatsAvailable = false; nativeJatsReceipt = false;
+    nativeImageTemplate = undefined; nativeImageDigests = undefined; nativeImageTransfer = undefined;
+  }
+});
+
+test('OMP JATS images use fresh publication/chapter capabilities for validation and transfer', async () => {
+  provider = 'omp'; enabled = true; remoteStatus = 200; trusted = true; calls = [];
+  const capability = { protocol: 'omi-jats-images/1', mediaTypes: ['image/png', 'image/svg+xml'],
+    maxBytes: 24 * 1024 * 1024, maxImages: 100, svg: { profile: 'omi-svg-static/1', maxBytes: 4 * 1024 * 1024 } };
+  const imageFrom = (svg) => { const bytes = Buffer.from(svg); return { sha256: createHash('sha256').update(bytes).digest('hex'),
+    mediaType: 'image/svg+xml', fileName: 'figure.svg', contentBase64: bytes.toString('base64') }; };
+  const image = imageFrom('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><path d="M0 0L10 20Z"/></svg>');
+  try {
+    for (const chapterScope of [false, true]) {
+      const imageSet = 'e'.repeat(64);
+      const template = destination + `/omiIntegration/jatsImage/12/13/${chapterScope ? '31/21' : '0/0'}/${imageSet}/OMI_IMAGE_SHA256`;
+      ompImageTemplate = template; ompImageTransfer = capability; ompImageDigests = [image.sha256];
+      const binding = { expectedInstallationId: 'press-a', expectedContextId: 7, expectedWorkflowToken: 'f'.repeat(64), jatsImageSet: imageSet,
+        ...(chapterScope ? { chapterId: 31, expectedSourceChapterId: null, chapterPublicationFormatId: 21 } : {}) };
+      const input = (payload = image, href = template.replace('OMI_IMAGE_SHA256', payload.sha256)) => exactJats({ ...transfer, ...binding,
+        jatsImages: [payload] }, validJats.replace('</body>', '<fig><graphic xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="' + href + '"/></fig></body>'));
+      const proof = input();
+      for (const action of ['validate', 'transfer']) {
+        calls = [];
+        const result = await request({ ...proof, action, confirmed: action === 'transfer' ? true : undefined });
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        assert.deepEqual((result.body.validation ?? result.body.receipt).jatsImageDigests, [image.sha256]);
+        assert.equal((result.body.validation ?? result.body.receipt).jatsImageSet, imageSet);
+        assert.deepEqual(calls.map(c => c.body.action), ['inspect', action]);
+        assert.deepEqual(calls.at(-1).body.jatsImages, [image]);
+        assert.equal(calls.at(-1).body.nativeJats, undefined);
+        assert.equal(calls[0].body.expectedContextId, 7);
+        assert.equal(calls[0].body.chapterId, chapterScope ? 31 : undefined);
+      }
+      async function rejectBeforeWrite(value, status) {
+        calls = [];
+        const result = await request(value);
+        assert.equal(result.status, status, JSON.stringify(result.body));
+        assert.ok(calls.every(c => c.body.action === 'inspect'));
+      }
+      for (const missing of [undefined, {}, { ...capability, svg: undefined }, { ...capability, maxBytes: 1 },
+        { ...capability, protocol: 'omi-jats-images/2' }]) {
+        ompImageTransfer = missing;
+        await rejectBeforeWrite(proof, missing?.maxBytes === 1 ? 422 : 409);
+      }
+      ompImageTransfer = capability;
+      ompImageTemplate = undefined; await rejectBeforeWrite(proof, 409); ompImageTemplate = template;
+      await rejectBeforeWrite({ ...proof, jatsImages: undefined }, 422);
+      await rejectBeforeWrite({ ...proof, jatsImages: [{ ...image, contentBase64: image.contentBase64 + '\n' }] }, 422);
+      await rejectBeforeWrite({ ...proof, expectedWorkflowToken: '0'.repeat(64) }, 409);
+      await rejectBeforeWrite({ ...proof, expectedContextId: undefined }, 400);
+      await rejectBeforeWrite({ ...proof, jatsImageSet: undefined }, 400);
+      await rejectBeforeWrite({ ...proof, format: 'html' }, 400);
+      await rejectBeforeWrite({ ...proof, action: 'inspect' }, 400);
+      await rejectBeforeWrite(input(image, template.replace('/13/', '/14/').replace('OMI_IMAGE_SHA256', image.sha256)), 422);
+      await rejectBeforeWrite(input(imageFrom('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><script/></svg>')), 422);
+      ompImageTemplate = 'https://foreign.example/OMI_IMAGE_SHA256'; await rejectBeforeWrite(proof, 409); ompImageTemplate = template;
+      calls = []; assert.equal((await request(proof, '')).status, 401); assert.equal(calls.length, 0);
+      for (const digests of [undefined, [], ['0'.repeat(64)]]) {
+        ompImageDigests = digests; calls = [];
+        const result = await request({ ...proof, action: 'validate', confirmed: undefined });
+        assert.equal(result.status, 502);
+        assert.deepEqual(calls.map(c => c.body.action), ['inspect', 'validate']);
+      }
+      ompImageDigests = [image.sha256];
+      for (const imageSetReceipt of [null, '0'.repeat(64)]) {
+        ompReceiptImageSet = imageSetReceipt; calls = [];
+        assert.equal((await request({ ...proof, action: 'validate', confirmed: undefined })).status, 502);
+        assert.deepEqual(calls.map(c => c.body.action), ['inspect', 'validate']);
+      }
+      ompReceiptImageSet = undefined;
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
+      const fallback = { sha256: createHash('sha256').update(png).digest('hex'), mediaType: 'image/png', fileName: 'figure.png', contentBase64: png.toString('base64') };
+      ompImageTransfer = undefined; ompImageDigests = [fallback.sha256]; calls = [];
+      assert.equal((await request(input(fallback))).status, 200);
+      assert.equal(calls.at(-1).body.jatsImages[0].mediaType, 'image/png');
+    }
+  } finally { provider = 'ojs'; ompImageTemplate = undefined; ompImageTransfer = undefined; ompImageDigests = undefined; ompReceiptImageSet = undefined; calls = []; }
 });
