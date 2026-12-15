@@ -294,26 +294,15 @@ function cancellable<T>(operation: Promise<T>, signal: AbortSignal, disposeLate?
   });
 }
 
-async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recipe: ImageEditRecipe,
-  previewMaxEdge: number | undefined, signal?: AbortSignal): Promise<EditedImageResult> {
-  if (typeof document === 'undefined') throw new ImageEditingError('unsupported-browser', 'This browser cannot run the local image editor.');
-  const controller = new AbortController();
-  const abort = () => controller.abort(new ImageEditingError('cancelled', 'Image editing was cancelled.'));
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
-  const deadline = setTimeout(() => controller.abort(new ImageEditingError('timeout', 'Local image editing exceeded its 30-second limit.')),
-    IMAGE_EDIT_WORKER_TIMEOUT_MS);
-  const localSignal = controller.signal;
+async function decodeOrientedRaster(source: Blob, info: ImageEditSourceInfo, localSignal: AbortSignal) {
   let bitmap: ImageBitmap | undefined, image: HTMLImageElement | undefined, imageUrl: string | undefined;
-  let canvas: HTMLCanvasElement | undefined;
+  function dispose() {
+    bitmap?.close();
+    if (image) image.removeAttribute('src');
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+  }
   try {
     checkCancelled(localSignal);
-    const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge);
-    canvas = document.createElement('canvas');
-    canvas.width = plan.width;
-    canvas.height = plan.height;
-    const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
-    if (!context) throw new ImageEditingError('unsupported-browser', 'This browser cannot create a local image canvas.');
     let decoded: CanvasImageSource;
     let sourceWidth: number, sourceHeight: number;
     try {
@@ -340,6 +329,56 @@ async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recip
     if (sourceWidth !== info.width || sourceHeight !== info.height) {
       throw new ImageEditingError('decode-failed', 'The decoded image dimensions or EXIF orientation differ from the source header.');
     }
+    return { decoded, sourceWidth, sourceHeight, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+/** Decode the admitted original once for a cancellable, local inspection.
+ * The caller owns the decoded source until the inspection closes. */
+export async function openRasterDetail(bytes: Uint8Array, mediaType: string, signal: AbortSignal) {
+  checkCancelled(signal);
+  const info = inspectImageEditSource(bytes, mediaType);
+  const source = new Blob([Uint8Array.from(bytes)], { type: info.mediaType });
+  const release = await acquireEdit(source.size, signal);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, IMAGE_EDIT_WORKER_TIMEOUT_MS);
+  try {
+    checkCancelled(signal);
+    return await decodeOrientedRaster(source, info, controller.signal);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    release();
+  }
+}
+
+async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recipe: ImageEditRecipe,
+  previewMaxEdge: number | undefined, signal?: AbortSignal): Promise<EditedImageResult> {
+  if (typeof document === 'undefined') throw new ImageEditingError('unsupported-browser', 'This browser cannot run the local image editor.');
+  const controller = new AbortController();
+  const abort = () => controller.abort(new ImageEditingError('cancelled', 'Image editing was cancelled.'));
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+  const deadline = setTimeout(() => controller.abort(new ImageEditingError('timeout', 'Local image editing exceeded its 30-second limit.')),
+    IMAGE_EDIT_WORKER_TIMEOUT_MS);
+  const localSignal = controller.signal;
+  let raster: Awaited<ReturnType<typeof decodeOrientedRaster>> | undefined;
+  let canvas: HTMLCanvasElement | undefined;
+  try {
+    checkCancelled(localSignal);
+    const plan = imageEditingRenderPlan(info.width, info.height, recipe, previewMaxEdge);
+    canvas = document.createElement('canvas');
+    canvas.width = plan.width;
+    canvas.height = plan.height;
+    const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
+    if (!context) throw new ImageEditingError('unsupported-browser', 'This browser cannot create a local image canvas.');
+    raster = await decodeOrientedRaster(source, info, localSignal);
+    const { decoded, sourceWidth, sourceHeight } = raster;
     await paintImageEditingCanvas(context, decoded, recipe, plan, async () => {
       checkCancelled(localSignal);
       await new Promise<void>(resolve => { setTimeout(resolve, 0); });
@@ -355,9 +394,7 @@ async function renderOnMainThread(source: Blob, info: ImageEditSourceInfo, recip
   } finally {
     clearTimeout(deadline);
     signal?.removeEventListener('abort', abort);
-    bitmap?.close();
-    if (image) image.removeAttribute('src');
-    if (imageUrl) URL.revokeObjectURL(imageUrl);
+    raster?.dispose();
     if (canvas) { canvas.width = 0; canvas.height = 0; }
   }
 }

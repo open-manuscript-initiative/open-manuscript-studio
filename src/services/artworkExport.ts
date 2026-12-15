@@ -74,17 +74,22 @@ export async function renderArtwork(draft: ArtworkDraft, format: ArtworkFormat, 
   return new Blob([Uint8Array.from(bytes)], { type: mediaType });
 }
 
-export function artworkMm(size: ArtworkSize) {
+export function artworkMm(size: ArtworkSize, widthMm?: number) {
+  if (widthMm !== undefined) {
+    const height = widthMm * size.height / size.width;
+    if (![widthMm, height].every(mm => Number.isFinite(mm) && mm > 0)) throw new Error('Invalid print dimensions.');
+    return { width: widthMm, height };
+  }
   return { width: size.width * 25.4 / 96, height: size.height * 25.4 / 96 };
 }
 
 /** A single self-contained sheet. Never interpolate manuscript HTML, original
  * filenames, or editable SVG markup into the processor document. */
-export async function artworkPdfDocument(blob: Blob) {
+export async function artworkPdfDocument(blob: Blob, widthMm?: number) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (blob.type !== 'image/png' && blob.type !== 'image/svg+xml') throw new Error('Invalid artwork format.');
   const { width, height } = blob.type === 'image/png' ? inspectImageEditSource(bytes, blob.type) : inspectSvgImage(bytes);
-  const mm = artworkMm({ width, height });
+  const mm = artworkMm({ width, height }, blob.type === 'image/png' ? widthMm : undefined);
   const w = mm.width.toFixed(6) + 'mm', h = mm.height.toFixed(6) + 'mm';
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Figure</title><style>
 @page { size: ${w} ${h}; margin: 0; bleed: 0; marks: none }

@@ -73,19 +73,24 @@ export function collectFrameLayoutIssues(layout: PublicationFrameLayout, flow: P
 
 /** Frame HTML uses object-fit:contain in the intrinsic box followed by the
  * explicit graphic transform. Clipping and rotation do not change axis DPI.
- * For unparsed orientation, take the lower estimate of the two axis orders. */
-export function estimateFrameImageDpi(frame: PublicationFrame,
-  pixels: { width: number; height: number }, orientationUncertain = false): number | undefined {
+ */
+export function frameImagePlacement(frame: PublicationFrame, pixels: { width: number; height: number }) {
   const g = frame.graphicTransform;
   const iw = g?.intrinsicWidthMm ?? frame.widthMm, ih = g?.intrinsicHeightMm ?? frame.heightMm;
   const sx = g ? g.widthMm / iw : 1, sy = g ? g.heightMm / ih : 1;
   if (![iw, ih, sx, sy, pixels.width, pixels.height].every(n => Number.isFinite(n) && n > 0)) return undefined;
-  const estimate = (w: number, h: number) => {
-    const mmPerPixel = Math.min(iw / w, ih / h);
-    return 25.4 / (mmPerPixel * Math.max(sx, sy));
-  };
-  const dpi = estimate(pixels.width, pixels.height);
-  return orientationUncertain ? Math.min(dpi, estimate(pixels.height, pixels.width)) : dpi;
+  const mmPerPixel = Math.min(iw / pixels.width, ih / pixels.height);
+  return { width: pixels.width * mmPerPixel * sx, height: pixels.height * mmPerPixel * sy,
+    ppi: 25.4 / (mmPerPixel * Math.max(sx, sy)) };
+}
+
+/** For unparsed orientation, take the lower estimate of the two axis orders. */
+export function estimateFrameImageDpi(frame: PublicationFrame,
+  pixels: { width: number; height: number }, orientationUncertain = false): number | undefined {
+  const dpi = frameImagePlacement(frame, pixels)?.ppi;
+  if (!orientationUncertain || dpi === undefined) return dpi;
+  const swapped = frameImagePlacement(frame, { width: pixels.height, height: pixels.width });
+  return swapped && Math.min(dpi, swapped.ppi);
 }
 
 export function collectFrameImageIssues(layout: PublicationFrameLayout,

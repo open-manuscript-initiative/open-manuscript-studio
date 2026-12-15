@@ -172,7 +172,7 @@ function simplifyClosed(points: Point[], smoothing: number, budget: Budget): Poi
 
 function coordinate(value: number): string { return String(Number(value.toFixed(6))); }
 
-function contourPath(points: Point[], options: RasterVectorizationOptions, scaleX: number, scaleY: number, budget: Budget): string {
+function contourPath(points: Point[], options: RasterVectorizationOptions, scaleX: number, scaleY: number, origin: Point, budget: Budget): string {
   const simplified = simplifyClosed(points, options.smoothing, budget);
   const corners = simplified.map((point, index) => {
     const previous = simplified[(index + simplified.length - 1) % simplified.length]!;
@@ -188,7 +188,7 @@ function contourPath(points: Point[], options: RasterVectorizationOptions, scale
       entry: { x: point.x + (previous.x - point.x) * radius / before, y: point.y + (previous.y - point.y) * radius / before },
       exit: { x: point.x + (next.x - point.x) * radius / after, y: point.y + (next.y - point.y) * radius / after } };
   });
-  const pair = (point: Point) => `${coordinate(point.x * scaleX)} ${coordinate(point.y * scaleY)}`;
+  const pair = (point: Point) => `${coordinate(origin.x + point.x * scaleX)} ${coordinate(origin.y + point.y * scaleY)}`;
   const commands = [`M${pair(corners[0]!.entry)}`];
   let nodes = 2; // The initial M and the closing Z.
   for (let index = 0; index < corners.length; index++) {
@@ -243,6 +243,7 @@ export function buildRasterVectorization(request: RasterVectorizationRequest): R
   const options = normalizeRasterVectorizationOptions(request.options);
   const { labels, palette } = quantize(request, options);
   const { width, height, sourceWidth, sourceHeight } = request;
+  const region = request.region ?? { x: 0, y: 0, width: sourceWidth, height: sourceHeight };
   const visited = new Uint8Array(labels.length), queue = new Int32Array(labels.length);
   const stride = width + 1, mask = new Uint8Array(stride * (height + 1));
   const budget: Budget = { edges: 0, contours: 0, comparisons: 0, nodes: 0 };
@@ -278,7 +279,8 @@ export function buildRasterVectorization(request: RasterVectorizationRequest): R
       if (y + 1 === height || labels[pixel + width] !== label) edge(vertex + stride + 1, 2);
       if (!x || labels[pixel - 1] !== label) edge(vertex + stride, 3);
     }
-    const d = contours(edges, mask, stride, budget).map(contour => contourPath(contour, options, sourceWidth / width, sourceHeight / height, budget)).join(' ');
+    const d = contours(edges, mask, stride, budget).map(contour => contourPath(contour, options,
+      region.width / width, region.height / height, region, budget)).join(' ');
     const color = palette[label]!, fill = color.slice(0, 3).map(channel => channel.toString(16).padStart(2, '0')).join('');
     const path = `<path id="trace-${paths.length + 1}" fill="#${fill}" fill-opacity="${coordinate(color[3] / 255)}" fill-rule="evenodd" d="${d}"/>`;
     svgBytes += path.length;

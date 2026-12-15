@@ -1,3 +1,4 @@
+import { rasterWorkspaceCopy } from '../i18n/rasterWorkspace';
 import { useEffect, useRef } from 'react';
 import { getRasterVectorizationCopy, type RasterVectorizationCopy } from '../i18n/rasterVectorization';
 import type { RasterVectorizationOptions } from '../services/rasterVectorizationProtocol';
@@ -24,13 +25,15 @@ interface Props {
   error?: unknown;
   onChange(settings: RasterVectorizationOptions): void;
   onTrace(): void;
+  onTraceRegion?: () => void;
   onCancel(): void;
 }
 
 /** Tracing only prepares the enclosing editor's draft; Apply owns persistence. */
 export function RasterVectorizationControls({ locale, settings, disabled, locked, pending, hasVector, objectMode,
-  summary, error, onChange, onTrace, onCancel }: Props) {
+  summary, error, onChange, onTrace, onTraceRegion, onCancel }: Props) {
   const copy = getRasterVectorizationCopy(locale);
+  const raster = rasterWorkspaceCopy(locale);
   const details = useRef<HTMLDetailsElement>(null);
   const lastSummary = useRef<RasterVectorizationSummary | undefined>(undefined);
   useEffect(() => {
@@ -70,10 +73,12 @@ export function RasterVectorizationControls({ locale, settings, disabled, locked
         {settings.mode === 'monochrome' ? <p className="image-editor-hint">{copy.monochromeHint}</p> : null}
       </fieldset>
       <p className="image-editor-hint">{copy.sourceHint}</p>
+      <p className="image-editor-hint">{raster.region}</p>
       {hasVector ? <p className="image-editor-hint">{copy.retraceHint}</p> : null}
       {locked ? <p className="image-editor-notice">{copy.locked}</p> : null}
       <div className="image-editor-button-row">
         <button type="button" disabled={disabled || locked || pending} onClick={onTrace}>{hasVector ? copy.retrace : copy.start}</button>
+        {onTraceRegion && <button type="button" disabled={disabled || locked || pending} onClick={onTraceRegion}>{raster.trace}</button>}
         {pending ? <><span role="status">{copy.processing}</span><button type="button" onClick={onCancel}>{copy.cancel}</button></> : null}
       </div>
       {error ? <p className="image-editor-error" role="alert">{errorText(error, copy)}</p> : null}

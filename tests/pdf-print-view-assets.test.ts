@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { artworkFileName, artworkPaints, artworkPdfDocument, artworkPrintSettings, matchesArtworkPage, renderArtwork } from '../src/services/artworkExport.ts';
+import { artworkMm, artworkFileName, artworkPaints, artworkPdfDocument, artworkPrintSettings, matchesArtworkPage, renderArtwork } from '../src/services/artworkExport.ts';
 import { artworkPngSize } from '../src/services/svgImageExport.ts';
 import { defaultPrintProductionSettings, defaultPrintControlMarks } from '../src/model/printProduction.ts';
 import { DOMParser } from '@xmldom/xmldom';
@@ -300,4 +300,14 @@ test('export bounds and sheet setup are independent of the publication', () => {
   assert.ok(!matchesArtworkPage(size, [page, page]));
   assert.ok(!matchesArtworkPage(size, [{ ...page, bleedMm: 3 }]));
   assert.ok(!matchesArtworkPage(size, [{ ...page, trimMm: [75,110] }]));
+});
+
+test('physical raster sheet dimensions preserve the exact PNG payload and aspect ratio', async () => {
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const png = new Blob([bytes], { type: 'image/png' });
+  const page = await artworkPdfDocument(png, 210);
+  assert.ok(page.html.includes('size: 210.000000mm 210.000000mm'));
+  assert.ok(page.html.includes(bytes.toString('base64')));
+  assert.ok(matchesArtworkPage(artworkMm({ width: 3363, height: 4756 }, 210), [{ trimMm: [210, 297], bleedMm: 0 }]));
+  for (const invalid of [-1, 0, NaN, Infinity]) await assert.rejects(artworkPdfDocument(png, invalid));
 });

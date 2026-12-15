@@ -15,6 +15,8 @@ import { artworkPngSize } from '../services/svgImageExport';
 import { saveExportBlob } from '../services/exportFileDelivery';
 import type { PreparedPressPackage } from '../services/printProductionExport';
 import { PressEvidenceOverview } from './PressEvidenceOverview';
+import { RasterPrintSize } from './RasterPrintSize';
+import { rasterWorkspaceCopy } from '../i18n/rasterWorkspace';
 import { PrintProductionFields } from './PrintProductionFields';
 
 interface Props {
@@ -22,15 +24,19 @@ interface Props {
   draft: { vectorSvg?: string; recipe: ImageEditRecipe };
   size: ArtworkSize;
   preview: string;
+  rasterWidthMm?: number;
+  targetPpi: number;
   production?: PrintProductionSettings;
   onClose(): void;
 }
 
-export function ArtworkExportDialog({ session, draft, size, preview, production, onClose }: Props) {
+export function ArtworkExportDialog({ session, draft, size, preview, production, rasterWidthMm, targetPpi, onClose }: Props) {
   const { locale } = useTranslation();
   const c = artworkExportCopy(locale), print = printProductionCopy(locale), copy = getImageEditingCopy(locale);
   const title = useId(), dialog = useRef<HTMLDialogElement>(null), active = useRef<AbortController | null>(null);
   const vector = draft.vectorSvg !== undefined;
+  const raster = rasterWorkspaceCopy(locale);
+  const [printWidth, setPrintWidth] = useState<number | ''>(() => rasterWidthMm ?? artworkMm(size).width);
   const [format, setFormat] = useState<ArtworkFormat>(vector ? 'svg' : 'png');
   const [ppi, setPpi] = useState<number | ''>(() => artworkPngSize(size.width, size.height, 300) ? 300 : 96);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -43,7 +49,9 @@ export function ArtworkExportDialog({ session, draft, size, preview, production,
   });
   const [settings, setSettings] = useState(initial.settings);
   const press = format === 'press', pdf = press || format === 'pdf', sampling = vector && format === 'png';
-  const mm = artworkMm(size), png = sampling ? artworkPngSize(size.width, size.height, Number(ppi)) : size;
+  const validWidth = Number(printWidth) >= .01 && Number(printWidth) <= Number.MAX_SAFE_INTEGER;
+  const widthMm = !vector && validWidth ? Number(printWidth) : undefined;
+  const mm = artworkMm(size, widthMm), png = sampling ? artworkPngSize(size.width, size.height, Number(ppi)) : size;
   const file = artworkFileName(session.visual.fileName, format);
   const paints = useMemo(() => press && draft.vectorSvg ? artworkPaints(draft.vectorSvg) : [], [draft.vectorSvg, press]);
   const missing = review?.report.settings.inks.filter(ink => ink.kind === 'spot' && !review.report.spotPlates.includes(ink.name));
@@ -52,6 +60,7 @@ export function ArtworkExportDialog({ session, draft, size, preview, production,
     if ([mm.width, mm.height].some(x => x < 20 - 1e-6 || x > 1200 + 1e-6)) problem = c.limits;
     try { validatePrintProductionSettings(settings); } catch { problem = print.invalid; }
   }
+  if (pdf && !vector && !validWidth) problem = raster.invalid;
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -90,7 +99,7 @@ export function ArtworkExportDialog({ session, draft, size, preview, production,
         check();
         if (!pdf) output = artwork;
         else {
-          const document = await artworkPdfDocument(artwork);
+          const document = await artworkPdfDocument(artwork, widthMm);
           check();
           if (press) {
             const [{ requestPressPackage }, { artworkPageSize }] = await Promise.all([
@@ -136,13 +145,14 @@ export function ArtworkExportDialog({ session, draft, size, preview, production,
     }
   }
   const pixels = png && `${+png.width.toFixed(2)} × ${+png.height.toFixed(2)} px`;
+  const paper = !vector && !validWidth ? '—' : `${+mm.width.toFixed(2)} × ${+mm.height.toFixed(2)} mm`;
   return <dialog ref={dialog} className="artwork-export" aria-labelledby={title}
     onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); close(); }}>
     <header className="image-editor-header"><h2 id={title}><Download size={17} />{c.title}</h2></header>
     <div className="artwork-export-body">
       <div className="artwork-export-summary">
         <img src={preview} alt={copy.preview} />
-        <div><strong>{file}</strong><p>{pdf ? `${+mm.width.toFixed(2)} × ${+mm.height.toFixed(2)} mm` : pixels}</p></div>
+        <div><strong>{file}</strong><p>{pdf ? paper : pixels}</p></div>
       </div>
       {review ? <section className="artwork-export-report" role="status">
         <h3>{print.reviewTitle}</h3>
@@ -159,12 +169,17 @@ export function ArtworkExportDialog({ session, draft, size, preview, production,
             {vector && <option value="svg">SVG</option>}<option value="png">PNG</option>
             <option value="pdf">PDF</option><option value="press">{c.press}</option>
           </select></label>
+          {pdf && !vector && <label>{raster.width}<input type="number" step="any" min={.01}
+            value={printWidth} onChange={e => { setError(''); setPrintWidth(e.target.value === '' ? '' : e.target.valueAsNumber); }} /></label>}
           {sampling && <label>{c.ppi}<input type="number" min={36} max={1200} step={1} value={ppi}
             onChange={e => { setError(''); setPpi(e.target.value === '' ? '' : e.target.valueAsNumber); }} /></label>}
         </div>
         <p>{pdf ? c.processor : c.local}</p>
         {vector && !sampling && <p>{c.hidden}</p>}
-        {pdf && <p>{c.page}</p>}
+        {pdf && <p>{vector ? c.page : raster.physical}</p>}
+        {pdf && !vector && validWidth && <RasterPrintSize locale={locale} width={size.width}
+          target={(press ? settings : initial.settings).preflightProfile?.minImageAxisDpi ?? targetPpi}
+          placement={{ ...mm, ppi: size.width * 25.4 / mm.width }} />}
         {press && <fieldset className="print-production-panel">
           <legend>{print.title}</legend>
           {initial.reset && <p role="alert">{c.reset}</p>}

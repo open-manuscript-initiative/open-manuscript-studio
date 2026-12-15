@@ -1,5 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom';
-import { DEFAULT_IMAGE_EDITS, ImageEditingError } from '../model/imageEditing';
+import { imageEditDimensions, normalizeImageEdits, ImageEditingError, type ImageEditRecipe } from '../model/imageEditing';
 import { runBoundedLocalWorker, type LocalWorkerPort } from './boundedLocalWorker';
 import { inspectImageEditSource, renderEditedImage } from './imageEditing';
 import {
@@ -78,6 +78,7 @@ export async function vectorizeRasterPixels(request: RasterVectorizationRequest,
   checkCancelled(options.signal);
   validateRasterVectorizationRequest(request);
   const snapshot: RasterVectorizationRequest = { ...request,
+    ...(request.region && { region: { ...request.region } }),
     options: normalizeRasterVectorizationOptions(request.options), rgba: Uint8ClampedArray.from(request.rgba) };
   try {
     const outcome = await runBoundedLocalWorker(options.workerFactory ?? (() => new Worker(
@@ -177,10 +178,15 @@ async function previewPixels(blob: Blob, width: number, height: number, signal: 
  * into the trace, so reopening never applies crop or tone adjustments twice.
  * No image bytes leave the device and no source/asset is changed by this call. */
 export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
-  settings: RasterVectorizationOptions, options: RasterVectorizationRunOptions = {}): Promise<RasterVectorizedImage> {
+  settings: RasterVectorizationOptions, options: RasterVectorizationRunOptions & { crop?: ImageEditRecipe['crop'] } = {}): Promise<RasterVectorizedImage> {
   checkCancelled(options.signal);
   const normalized = normalizeRasterVectorizationOptions(settings);
   const info = inspectImageEditSource(bytes, mediaType);
+  // Only the crop is sampled here. Map paths back to the full source so the
+  // existing editable recipe still determines the final visible region.
+  const cropped = !!options.crop;
+  const selection = normalizeImageEdits({ crop: options.crop });
+  const { crop } = imageEditDimensions(info.width, info.height, selection);
   if (!options.workerFactory && typeof Worker !== 'function')
     throw new ImageEditingError('unsupported-browser', 'Image vectorization requires a local worker.');
   if (active) throw new ImageEditingError('busy', 'Another local image vectorization is still running.');
@@ -194,15 +200,15 @@ export async function vectorizeRasterImage(bytes: Uint8Array, mediaType: string,
   try {
     // Reuse the image editor's header/animation checks, EXIF orientation,
     // decode concurrency limits, worker backend and cancellation handling.
-    const factor = Math.min(1, RASTER_VECTORIZATION_MAX_EDGE / Math.max(info.width, info.height),
-      Math.sqrt(RASTER_VECTORIZATION_MAX_PIXELS / (info.width * info.height)));
-    const previewMaxEdge = Math.max(1, Math.floor(Math.max(info.width, info.height) * factor));
-    const preview = await renderEditedImage(bytes, info.mediaType, DEFAULT_IMAGE_EDITS,
+    const factor = Math.min(1, RASTER_VECTORIZATION_MAX_EDGE / Math.max(crop.width, crop.height),
+      Math.sqrt(RASTER_VECTORIZATION_MAX_PIXELS / (crop.width * crop.height)));
+    const previewMaxEdge = Math.max(1, Math.floor(Math.max(crop.width, crop.height) * factor));
+    const preview = await renderEditedImage(bytes, info.mediaType, selection,
       { previewMaxEdge, signal: controller.signal });
     checkCancelled(controller.signal);
     const rgba = await previewPixels(preview.blob, preview.width, preview.height, controller.signal);
     const result = await vectorizeRasterPixels({ kind: 'raster-vectorization/1', width: preview.width, height: preview.height,
-      sourceWidth: info.width, sourceHeight: info.height, rgba, options: normalized },
+      sourceWidth: info.width, sourceHeight: info.height, ...(cropped && { region: crop }), rgba, options: normalized },
     { signal: controller.signal, workerFactory: options.workerFactory });
     checkCancelled(controller.signal);
     return { ...result, workingWidth: preview.width, workingHeight: preview.height };
