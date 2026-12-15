@@ -3,7 +3,7 @@ import { createAssetMetadata, decodeDataUrl, sha256Hex } from '../model/assets';
 import {
   DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_SOURCE_BYTES, ImageEditingError,
   hasImageEdits, normalizeImageEditingState, normalizeImageEdits, sameImageEditGeometry,
-  type ImageEditRecipe, type ImageEditingState,
+  type VectorArtboard, type ImageEditRecipe, type ImageEditingState,
 } from '../model/imageEditing';
 import { findManuscriptBlock, mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import { extractManuscriptState } from '../model/versioning';
@@ -11,7 +11,7 @@ import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import { stagePendingChanges } from '../model/workingState';
 import { deleteAssetPayload, getAssetPayload, putAssetPayload } from '../services/assetRepository';
 import { renderEditedImage } from '../services/imageEditing';
-import { inspectSvgImage } from '../services/svgImageEditing';
+import { inspectEditableSvg, inspectSvgImage, type SvgImageInfo } from '../services/svgImageEditing';
 import type { OmiAsset } from '../types/assets';
 import type { OmiImageBlockData } from '../types/omi';
 import { useStudioStore } from './useStudioStore';
@@ -33,6 +33,7 @@ export interface ImageEditingSession {
   source: ImageEditingState['source'];
   /** Editable artwork before whole-image operations; separate from its immutable original. */
   vectorSvg?: string;
+  artboard?: VectorArtboard;
   originalVectorSvg?: string;
 }
 
@@ -91,7 +92,11 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
   const visual = structuredClone(image);
   const expected = { manuscriptId: manuscript.id, blockId, visual };
   assertCurrent(expected);
-  const previous = visual.imageEditing ? normalizeImageEditingState(visual.imageEditing) : undefined;
+  let previousVector: SvgImageInfo | undefined;
+  const previous = visual.imageEditing ? normalizeImageEditingState(visual.imageEditing, (svg, original) => {
+    previousVector = inspectEditableSvg(svg, original);
+    return previousVector;
+  }) : undefined;
   if (previous && previous.renderedAssetId !== visual.assetId) {
     throw new ImageEditingError('source-mismatch', 'The edited image does not match its source profile.');
   }
@@ -151,11 +156,9 @@ export async function loadImageEditingSession(blockId: string, signal?: AbortSig
   if (mime === 'image/svg+xml') {
     session.originalVectorSvg = inspectSvgImage(bytes).svg;
   }
-  const vectorArtwork = previous?.vector?.svg ?? session.originalVectorSvg;
-  if (vectorArtwork !== undefined) {
-    session.vectorSvg = checkedVectorArtwork(session, vectorArtwork);
-    if (geometryLocked && session.vectorSvg !== session.originalVectorSvg) session.canRestore = false;
-  }
+  session.vectorSvg = previousVector?.svg ?? session.originalVectorSvg;
+  if (previousVector) session.artboard = { width: previousVector.width, height: previousVector.height };
+  if (geometryLocked && session.vectorSvg !== session.originalVectorSvg) session.canRestore = false;
   assertCurrent(session);
   return session;
 }
@@ -207,8 +210,11 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   // artwork to its original, including dropping a raster-backed vector trace.
   const requestedArtwork = vectorSvg === null ? session.originalVectorSvg
     : vectorSvg ?? session.vectorSvg ?? session.originalVectorSvg;
-  const vectorArtwork = requestedArtwork === undefined ? undefined : checkedVectorArtwork(session, requestedArtwork);
-  if (session.geometryLocked && vectorArtwork !== session.vectorSvg) {
+  const board = requestedArtwork === undefined ? undefined : inspectEditableSvg(requestedArtwork, session.source);
+  const vectorArtwork = board?.svg;
+  const resized = (board?.width ?? session.sourceWidth) !== (session.artboard?.width ?? session.sourceWidth)
+    || (board?.height ?? session.sourceHeight) !== (session.artboard?.height ?? session.sourceHeight);
+  if (session.geometryLocked && (resized || vectorArtwork !== session.vectorSvg)) {
     throw new ImageEditingError('geometry-locked', 'Keep vector objects aligned with their editable labels.');
   }
   const objectEdits = vectorArtwork !== undefined && vectorArtwork !== session.originalVectorSvg;
@@ -251,15 +257,15 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
     assertCurrent(session);
     const source = { ...session.source, dataUrl: dataUrl(sourceBytes, session.sourceMediaType) };
     const editing = normalizeImageEditingState({ version: 1, source, recipe, renderedAssetId: asset.id,
-      ...(objectEdits ? { vector: { version: 1, svg: vectorArtwork } } : {}) });
+      ...(objectEdits ? { vector: { version: 1, svg: vectorArtwork } } : {}) }, () => board!);
     let width = session.visual.width, height = session.visual.height;
-    if (!session.geometryLocked && (!sameImageEditGeometry(recipe, session.recipe) || !width || !height)) {
-      width = width || Math.min(600, result.width);
+    if (!session.geometryLocked && (resized || !sameImageEditGeometry(recipe, session.recipe) || !width || !height)) {
+      width = resized && !session.visual.wordPicture ? result.width : width || Math.min(600, result.width);
       height = width * result.height / result.width;
     }
     const wordPicture = session.visual.wordPicture && {
       cx: session.visual.wordPicture.cx,
-      cy: !sameImageEditGeometry(recipe, session.recipe)
+      cy: resized || !sameImageEditGeometry(recipe, session.recipe)
         ? Math.max(1, Math.round(session.visual.wordPicture.cx * result.height / result.width))
         : session.visual.wordPicture.cy,
       ...(session.visual.wordPicture.floating ? { floating: session.visual.wordPicture.floating } : {}),
@@ -283,15 +289,6 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
       }
     }
   }
-}
-
-function checkedVectorArtwork(session: Pick<ImageEditingSession, 'sourceWidth' | 'sourceHeight'>, svg: string): string {
-  const admitted = inspectSvgImage(new TextEncoder().encode(svg));
-  const matches = (left: number, right: number) => Math.abs(left - right) <= Math.max(1, right) * 1e-9;
-  if (!matches(admitted.width, session.sourceWidth) || !matches(admitted.height, session.sourceHeight)) {
-    throw new ImageEditingError('source-mismatch', 'The editable vector viewport must match its original. Use output sizing to resize the artwork.');
-  }
-  return admitted.svg;
 }
 
 export async function restoreImageEditingSession(session: ImageEditingSession, signal?: AbortSignal): Promise<void> {

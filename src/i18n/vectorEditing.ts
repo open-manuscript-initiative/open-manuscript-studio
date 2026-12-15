@@ -1,4 +1,11 @@
 const ENGLISH = {
+  artboard: 'Artboard', boardWidth: 'Artboard width', boardHeight: 'Artboard height', measure: 'Drawing unit',
+  resizeBoard: 'Resize artboard', frameSize: 'Use frame size', swapSize: 'Swap dimensions', rulers: 'Show rulers',
+  boardHint: 'The sheet changes from the top left. Objects outside the sheet are clipped. Crop and rotation apply afterwards.',
+  boardError: 'Check the artboard dimensions and unlock the drawing. Use 1–16,384 px per side and up to 16 million pixels.',
+  rulerHint: 'Click the ruler to place a guide', copyObjects: 'Copy objects', cutObjects: 'Cut objects', pasteObjects: 'Paste objects',
+  copied: 'Selection copied. You can paste it into another drawing in this manuscript.',
+  transferError: 'Cannot transfer this selection. Check locks, nested viewports and references, or copy the whole group.',
   mode: 'Editing mode', wholeImage: 'Whole image', objects: 'Object editing',
   retained: 'The original SVG is retained. Shapes, paths and letters remain editable.',
   newGraphic: 'New vector graphic', select: 'Select', nodes: 'Nodes', pen: 'Draw path', freehand: 'Freehand',
@@ -60,6 +67,13 @@ const ENGLISH = {
 };
 export type VectorEditingCopy = { [K in keyof typeof ENGLISH]: string };
 const HUNGARIAN: VectorEditingCopy = {
+  artboard: 'Rajzlap', boardWidth: 'Rajzlap szélessége', boardHeight: 'Rajzlap magassága', measure: 'Mértékegység',
+  resizeBoard: 'Rajzlap átméretezése', frameSize: 'Képkeret méretének átvétele', swapSize: 'Méretek felcserélése', rulers: 'Vonalzók megjelenítése',
+  boardHint: 'A rajzlap bal felső sarka rögzített. A lapon kívüli elemek nem látszanak. A körbevágás és a forgatás ezután érvényesül.',
+  boardError: 'Ellenőrizd a méreteket és oldd fel a zárolást. Oldalanként 1–16 384 px, összesen legfeljebb 16 millió képpont adható meg.',
+  rulerHint: 'Kattints a vonalzóra segédvonal elhelyezéséhez', copyObjects: 'Elemek másolása', cutObjects: 'Elemek kivágása', pasteObjects: 'Elemek beillesztése',
+  copied: 'Kijelölés másolva. A kézirat másik ábrájába is beillesztheted.',
+  transferError: 'Az átvitel nem sikerült. Ellenőrizd a zárolást, a beágyazott rajzlapokat és a hivatkozásokat, vagy másold a teljes csoportot.',
   mode: 'Szerkesztési mód', wholeImage: 'Teljes kép', objects: 'Elemek szerkesztése',
   retained: 'Az eredeti SVG megmarad. Az alakzatok, görbék és betűk szerkeszthetők maradnak.',
   newGraphic: 'Új vektorgrafika', select: 'Kijelölés', nodes: 'Csomópontok', pen: 'Görbe rajzolása', freehand: 'Szabadkézi rajz',
@@ -120,6 +134,13 @@ const HUNGARIAN: VectorEditingCopy = {
   drawingLimit: 'A rajz elérte a 4000 pontos korlátot. A folytatás előtt fejezd be vagy vesd el.',
 };
 const GERMAN: VectorEditingCopy = {
+  artboard: 'Zeichenfläche', boardWidth: 'Breite der Zeichenfläche', boardHeight: 'Höhe der Zeichenfläche', measure: 'Maßeinheit',
+  resizeBoard: 'Größe anwenden', frameSize: 'Rahmengröße übernehmen', swapSize: 'Maße tauschen', rulers: 'Lineale anzeigen',
+  boardHint: 'Die linke obere Ecke bleibt fest. Objekte außerhalb der Fläche werden beschnitten. Zuschnitt und Drehung folgen danach.',
+  boardError: 'Maße und Sperren prüfen. Pro Seite sind 1–16.384 px erlaubt, insgesamt höchstens 16 Millionen Pixel.',
+  rulerHint: 'Zum Setzen einer Hilfslinie auf das Lineal klicken', copyObjects: 'Objekte kopieren', cutObjects: 'Objekte ausschneiden', pasteObjects: 'Objekte einfügen',
+  copied: 'Auswahl kopiert. Sie kann in eine andere Grafik dieses Manuskripts eingefügt werden.',
+  transferError: 'Übertragung nicht möglich. Sperren, eingebettete Zeichenflächen und Verweise prüfen oder die ganze Gruppe kopieren.',
   mode: 'Bearbeitungsmodus', wholeImage: 'Gesamtes Bild', objects: 'Objekte bearbeiten',
   retained: 'Das ursprüngliche SVG bleibt erhalten. Formen, Pfade und Buchstaben bleiben bearbeitbar.',
   newGraphic: 'Neue Vektorgrafik', select: 'Auswählen', nodes: 'Knoten', pen: 'Pfad zeichnen', freehand: 'Freihand',

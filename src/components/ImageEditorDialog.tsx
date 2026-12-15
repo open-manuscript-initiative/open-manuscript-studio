@@ -14,13 +14,14 @@ import { getImageEditingCopy, type ImageEditingCopy } from '../i18n/imageEditing
 import { getRasterVectorizationCopy } from '../i18n/rasterVectorization';
 import {
   DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS, ImageEditingError,
-  imageEditDimensions, normalizeImageEdits, type ImageEditRecipe,
+  imageEditDimensions, normalizeImageEdits, type ImageEditRecipe, type VectorArtboard,
 } from '../model/imageEditing';
 import { findManuscriptBlock } from '../model/manuscriptTreeTraversal';
 import { renderEditedImage } from '../services/imageEditing';
 import { vectorizeRasterImage } from '../services/rasterVectorization';
 import { DEFAULT_RASTER_VECTORIZATION_OPTIONS, type RasterVectorizationOptions } from '../services/rasterVectorizationProtocol';
 import { RasterVectorizationControls, type RasterVectorizationSummary } from './RasterVectorizationControls';
+import type { FrameSize } from '../services/vectorMeasurements';
 import { VectorArtworkEditor } from './VectorArtworkEditor';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import './image-editor.css';
@@ -28,7 +29,7 @@ import './image-editor.css';
 type Aspect = 'free' | 'original' | 'square' | '4:3' | '3:2' | '16:9' | '3:4';
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 type Crop = ImageEditRecipe['crop'];
-interface Draft { recipe: ImageEditRecipe; aspect: Aspect; vectorSvg?: string }
+interface Draft { recipe: ImageEditRecipe; aspect: Aspect; vectorSvg?: string; artboard?: VectorArtboard }
 interface DraftHistory { past: Draft[]; present: Draft; future: Draft[] }
 interface CropDrag {
   pointerId: number;
@@ -46,12 +47,12 @@ interface Failure { phase: 'load' | 'preview' | 'apply'; error: unknown }
 const MAX_DRAFT_HISTORY = 60;
 const PREVIEW_DELAY_MS = 180;
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
-const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string): DraftHistory => ({
-  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg }, future: [],
+const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: VectorArtboard): DraftHistory => ({
+  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg, artboard }, future: [],
 });
 
 /** Local drafts never change the manuscript. Apply performs a guarded asset transaction. */
-export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClose(): void }) {
+export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string; frame?: FrameSize; onClose(): void }) {
   const { locale } = useTranslation();
   const copy = getImageEditingCopy(locale);
   const vectorCopy = getVectorEditingCopy(locale);
@@ -105,7 +106,8 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const recipeKey = JSON.stringify(recipe);
   const dirty = !!session && (recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe)) || vectorSvg !== session.vectorSvg);
   const previewReady = !!session && preview?.session === session && preview.key === recipeKey && preview.vectorSvg === vectorSvg;
-  const sourceWidth = session?.sourceWidth ?? 1, sourceHeight = session?.sourceHeight ?? 1;
+  const sourceWidth = history.present.artboard?.width ?? session?.sourceWidth ?? 1;
+  const sourceHeight = history.present.artboard?.height ?? session?.sourceHeight ?? 1;
   const outputSize = useMemo(() => dimensions(sourceWidth, sourceHeight, recipe, vector), [sourceWidth, sourceHeight, recipe, vector]);
   const nativeSize = useMemo(() => dimensions(sourceWidth, sourceHeight, { ...recipe, outputWidth: undefined }, vector), [sourceWidth, sourceHeight, recipe, vector]);
   const outputTooLarge = !!outputSize && (outputSize.width > IMAGE_EDIT_MAX_OUTPUT_EDGE
@@ -142,7 +144,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     void loadImageEditingSession(blockId, controller.signal).then(result => {
       if (!active || controller.signal.aborted) return;
       url = URL.createObjectURL(result.originalPreview);
-      const next = initialHistory(result.recipe, result.vectorSvg);
+      const next = initialHistory(result.recipe, result.vectorSvg, result.artboard);
       historyRef.current = next; historyGroup.current = null;
       setHistory(next); setSourceUrl(url); setSession(result);
     }).catch(error => {
@@ -246,11 +248,11 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   function patch(changes: Partial<ImageEditRecipe>, group: string | null = null) {
     change({ ...historyRef.current.present.recipe, ...changes }, group);
   }
-  function changeVector(svg: string, group: string | null = null) {
+  function changeVector(svg: string, group: string | null = null, artboard = historyRef.current.present.artboard) {
     if (!session || unavailable || geometryLocked || svg === historyRef.current.present.vectorSvg) return;
     const current = historyRef.current;
     replaceHistory({ past: group && historyGroup.current === group ? current.past : [...current.past, current.present],
-      present: { ...current.present, vectorSvg: svg }, future: [] });
+      present: { ...current.present, vectorSvg: svg, artboard }, future: [] });
     historyGroup.current = group;
     setFailure(current => current?.phase === 'apply' ? null : current);
   }
@@ -272,7 +274,8 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     if (!session || unavailable || vectorPending) return;
     const current = historyRef.current;
     const next: Draft = { recipe: geometryLocked ? { ...normalizeImageEdits(DEFAULT_IMAGE_EDITS), ...geometry(session.recipe) }
-      : normalizeImageEdits(DEFAULT_IMAGE_EDITS), aspect: 'free', vectorSvg: geometryLocked ? session.vectorSvg : session.originalVectorSvg };
+      : normalizeImageEdits(DEFAULT_IMAGE_EDITS), aspect: 'free', vectorSvg: geometryLocked ? session.vectorSvg : session.originalVectorSvg,
+      artboard: geometryLocked ? session.artboard : undefined };
     if (JSON.stringify(next) === JSON.stringify(current.present)) return;
     endGroup(); replaceHistory({ past: [...current.past, current.present], present: next, future: [] });
   }
@@ -304,7 +307,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
         throw new ImageEditingError('stale-session', 'The image or active manuscript changed. Reopen the image editor.');
       }
       if (result.svg !== before.present.vectorSvg) replaceHistory({
-        past: [...before.past, before.present], present: { ...before.present, vectorSvg: result.svg }, future: [],
+        past: [...before.past, before.present], present: { ...before.present, vectorSvg: result.svg, artboard: undefined }, future: [],
       });
       setTraceSummary(result); setComparison('edited'); setEditMode('image');
     } catch (error) {
@@ -470,7 +473,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
         </div> : null}
       </div>
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
-      {objects ? <VectorArtworkEditor tracing={tracing} value={vectorSvg} onChange={changeVector}
+      {objects ? <VectorArtworkEditor frame={frame} tracing={tracing} value={vectorSvg} onChange={changeVector}
         onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} /> :
       <ArtworkWorkspace label={vectorCopy.wholeImage} dockLabel={copy.inspector} disabled={unavailable}
         tools={reveal => <>

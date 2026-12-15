@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DOMParser } from '@xmldom/xmldom';
+import { copyVectorObjects, pasteVectorObjects, resizeVectorArtboard, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
+import { snapVectorPoint } from '../src/services/vectorDrawingTools.ts';
+import { frameArtboard, drawingScale, rulerTicks, paperMapping } from '../src/services/vectorMeasurements.ts';
+
+const svg = (body: string, attrs = 'width="200" height="100"') =>
+  '<svg xmlns="http://www.w3.org/2000/svg" ' + attrs + '>' + body + '</svg>';
+const rect = '<rect id="a" x="30" y="12" width="15" height="10"/>';
+const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, a + ' vs ' + b);
+
+test('artboards keep absolute geometry across SVG unit scales and CSS dimensions', () => {
+  const size = frameArtboard({ widthMm: 85, heightMm: 120 });
+  for (const alignment of ['xMidYMid meet', 'xMaxYMin slice', 'none']) {
+    const source = svg(rect, 'style="width:2in;height:96px;fill:navy" viewBox="10 -5 100 80" preserveAspectRatio="' + alignment + '"');
+    const before = inspectVectorDocument(source), resized = inspectVectorDocument(resizeVectorArtboard(source, size));
+    close(resized.width, 85 * 96 / 25.4); close(resized.height, 120 * 96 / 25.4);
+    const old = paperMapping(before), next = paperMapping(resized);
+    for (const k of ['sx', 'sy', 'x', 'y'] as const) close(old[k], next[k]);
+    assert.equal(resized.elements[0]!.attributes.fill, 'navy');
+    const scale = drawingScale(resized, 'mm');
+    close(scale.display('width', resized.viewBox.width), 85);
+    close(drawingScale(resized, 'pt').display('height', resized.viewBox.height), 120 * 72 / 25.4);
+    close(scale.local('x', scale.display('x', 30)), 30);
+  }
+});
+test('artboard rejects invalid, locked and excessive dimensions', () => {
+  for (const width of [0, -1, NaN, Infinity, 17000, 5000])
+    assert.throws(() => resizeVectorArtboard(svg(rect), { width, height: 4000 }));
+  assert.throws(() => resizeVectorArtboard(svg('<g data-omi-vector-locked="true">' + rect + '</g>'), { width: 100, height: 50 }));
+});
+test('ruler labels and ticks stay aligned with the sheet at different zoom and scroll positions', () => {
+  assert.deepEqual(rulerTicks(200, 2000, -500, 300).filter(tick => tick.label).map(t => t.label), ['50', '60', '70', '80']);
+  assert.ok(rulerTicks(200, 4000, -1000, 300).some(t => t.at === 100 && t.label === '55'));
+  assert.equal(rulerTicks(1, 0, 0, 50).length, 0);
+});
+test('a square physical grid uses separate snap distances under nonuniform viewBox scaling', () => {
+  const view = inspectVectorDocument(svg(rect, 'width="200" height="100" viewBox="0 0 100 100" preserveAspectRatio="none"'));
+  const paper = drawingScale(view, 'px');
+  const grid = { spacing: paper.local('width', 10), spacingY: paper.local('height', 10), origin: { x: 0, y: 0 } };
+  const context = { enabled: true, tolerancePx: 3, scaleX: 2, scaleY: 1, grid };
+  assert.deepEqual(snapVectorPoint({ x: 6, y: 8 }, context).point, { x: 5, y: 10 });
+  assert.throws(() => snapVectorPoint({ x: 6, y: 8 }, { ...context, grid: { ...grid, spacingY: 0 } }));
+});
+test('clipboard preserves visual order, inherited colours, physical size and active layer placement', () => {
+  const source = svg('<style>.a{fill:#151515}</style><g transform="translate(6 4)" class="a">' + rect +
+    '<path id="p" d="M3 8L10 15"/></g><text id="omit">private unrelated caption</text>');
+  const part = copyVectorObjects(source, ['p', 'a']);
+  assert.doesNotMatch(part, /private|<style/);
+  const target = svg('<g id="layer" data-omi-vector-layer="true" transform="translate(-10 7) scale(2)"/>',
+    'width="400" height="200" viewBox="10 10 200 100"');
+  const pasted = pasteVectorObjects(target, part, 'layer');
+  const view = inspectVectorDocument(pasted.svg), info = view.elements[1]!;
+  assert.equal(info.id, pasted.ids[0]); assert.equal(info.tag, 'rect'); assert.equal(info.parentId, 'layer');
+  assert.equal(info.attributes.fill, '#151515');
+  const scale = drawingScale(view, 'px');
+  close(scale.display('width', info.bounds.width), 15); close(scale.display('x', info.bounds.x), 36);
+  close(scale.display('y', info.bounds.y), 16);
+});
+test('shared gradients, clip paths and masks transfer once with independent local references on each paste', () => {
+  const source = svg('<defs><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>' +
+    '<linearGradient id="paint" href="#base"/><mask id="m"><rect width="100" height="100" fill="white"/></mask>' +
+    '<clipPath id="c"><circle r="50"/></clipPath></defs>' +
+    '<g id="g" fill="url(#paint)" mask="url(#m)" clip-path="url(#c)">' + rect + '<circle id="b" fill="url(#paint)" r="4"/></g>');
+  const part = copyVectorObjects(source, ['a', 'g']);
+  const one = pasteVectorObjects(source, part, null), two = pasteVectorObjects(one.svg, part, null);
+  const doc = new DOMParser().parseFromString(two.svg, 'image/svg+xml');
+  assert.notEqual(one.ids[0], two.ids[0]); assert.equal(one.ids.length, 1);
+  assert.equal(doc.getElementsByTagName('linearGradient').length, 6);
+  for (const id of [one.ids[0]!, two.ids[0]!]) {
+    const group = doc.getElementById(id)!;
+    for (const attr of ['mask', 'clip-path', 'fill']) {
+      const ref = group.getAttribute(attr)!.slice(5, -1);
+      assert.match(ref, /-copy-/); assert.ok(doc.getElementById(ref));
+      if (attr === 'fill') assert.match(doc.getElementById(ref)!.getAttribute('href')!, /^#base-copy-/);
+    }
+  }
+});
+test('clipboard rejects active content, indirect clipping loss and protected layers', () => {
+  const part = copyVectorObjects(svg(rect), ['a']);
+  assert.throws(() => pasteVectorObjects(svg(''), svg('<script>alert(1)</script>'), null));
+  assert.throws(() => copyVectorObjects(svg('<g opacity=".5">' + rect + '</g>'), ['a']));
+  assert.throws(() => copyVectorObjects(svg('<g data-omi-vector-locked="true">' + rect + '</g>'), ['a']));
+  assert.throws(() => pasteVectorObjects(svg('<g id="l" data-omi-vector-layer="true" data-omi-vector-locked="true"/>'), part, 'l'));
+});
+
+test('clipboard resolves relative shape geometry and stylesheet gradient stops without exporting CSS', () => {
+  const part = copyVectorObjects(svg('<style>.red{stop-color:#cc2211;stop-opacity:.5}</style>' +
+    '<defs><linearGradient id="p"><stop offset="0" class="red"/><stop offset="1" stop-color="navy"/></linearGradient></defs>' +
+    '<rect x="10%" width="25%" height="30%" id="r" fill="url(#p)"/>'), ['r']);
+  const next = pasteVectorObjects(svg('', 'width="800" height="600"'), part, null);
+  const rect = inspectVectorDocument(next.svg).elements[0]!;
+  assert.equal(rect.bounds.width, 50); assert.equal(rect.bounds.x, 20); assert.equal(rect.bounds.height, 30);
+  assert.match(next.svg, /stop-color:#cc2211 !important/);
+  assert.match(next.svg, /stop-opacity:.5 !important/);
+  assert.doesNotMatch(next.svg, /<style/);
+});
+
+test('selected forward clone references are remapped without duplicating their selected source', () => {
+  const part = copyVectorObjects(svg('<use href="#a" id="u"/>' + rect), ['u', 'a']);
+  const next = pasteVectorObjects(svg(rect), part, null);
+  assert.equal(next.ids.length, 2);
+  assert.equal(inspectVectorDocument(next.svg).elements.find(e => e.id === next.ids[0])!.attributes.href, '#' + next.ids[1]);
+});

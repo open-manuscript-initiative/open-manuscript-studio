@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
-  Circle, Eye, EyeOff, Grid3X3, Layers, Lock, Minus, MousePointer2, Pencil, PenTool, SlidersHorizontal, Square, Spline, Type, Unlock,
+  Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Pencil, PenTool, SlidersHorizontal, Square, Spline, Type, Unlock,
 } from 'lucide-react';
+import { readVectorClipboard, writeVectorClipboard } from '../app/vectorClipboard';
+import type { VectorArtboard } from '../model/imageEditing';
+import { drawingScale, pixelsPerUnit, type DrawingUnit, type FrameSize } from '../services/vectorMeasurements';
+import { VectorArtboardControls, VectorRulers } from './VectorArtboardControls';
 import { ArtworkTool, ArtworkWorkspace } from './ArtworkWorkspace';
 import { getImageEditingCopy } from '../i18n/imageEditing';
 import { VectorCanvasZoom, vectorCanvasStyle } from './VectorCanvasStage';
 import {
-  applyVectorDocumentEdit, inspectVectorDocument, invertVectorMatrix, readVectorPath,
+  applyVectorDocumentEdit, copyVectorObjects, pasteVectorObjects, resizeVectorArtboard, inspectVectorDocument, invertVectorMatrix, readVectorPath,
   serializeVectorPath, transformVectorPoint,
   type VectorBounds, type VectorDocumentEdit, type VectorElementInfo, type VectorPathSegment,
 } from '../services/vectorDocumentEditing';
@@ -46,13 +50,22 @@ interface Gesture {
 }
 interface Props {
   value: string; locale: string; disabled: boolean; tracing?: ReactNode;
-  onChange(svg: string, group?: string | null): void;
+  frame?: FrameSize;
+  onChange(svg: string, group?: string | null, board?: VectorArtboard): void;
   onEndGroup(): void; onPendingChange(pending: boolean): void;
 }
 
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
-export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
+export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
+  const [measure, setMeasure] = useState<DrawingUnit>(frame ? 'mm' : 'px');
+  const [rulers, setRulers] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 3500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const [effectSession, setEffectSession] = useState<VectorEffectSession | GradientSession | PathSession | null>(null);
   const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
   const [layersOpen, setLayersOpen] = useState(true);
@@ -215,11 +228,14 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
     setNodeIndex(0); setError(''); onEndGroup();
   }
   function changePen(anchors: VectorPenAnchor[]) { penRef.current = anchors; setPen(anchors); }
+  // A square on paper can require different X and Y steps in SVG units.
+  const paper = view ? drawingScale(view, 'px') : undefined;
   function snapContext(targets?: VectorSnapTargets, bypass = false, excludedGuide?: string): VectorSnapContext {
     const matrix = overlay.current?.getScreenCTM();
     return { enabled: snapEnabled, bypass, tolerancePx: snapTolerance,
       scaleX: matrix ? Math.hypot(matrix.a, matrix.b) : 1, scaleY: matrix ? Math.hypot(matrix.c, matrix.d) : 1,
-      ...(snapGrid && view ? { grid: { spacing: gridSpacing, origin: { x: view.viewBox.x, y: view.viewBox.y } } } : {}),
+      ...(snapGrid && paper ? { grid: { spacing: paper.local('width', gridSpacing), spacingY: paper.local('height', gridSpacing),
+        origin: { x: paper.local('x', 0), y: paper.local('y', 0) } } } : {}),
       ...(snapGuides && showGuides ? { guides: guides.filter(guide => guide.id !== excludedGuide) } : {}), targets };
   }
   function targets(ids: string[] = [], handle?: Handle, indices?: number[]): VectorSnapTargets {
@@ -682,6 +698,46 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
     if (tool === 'nodes' && first?.path) arrangeNodes({ type: 'move', dx, dy }, 'vector-keyboard-node');
     else commit({ type: 'transform', ids: selected, translateX: dx, translateY: dy }, 'vector-keyboard');
   }
+  function resizeBoard(board: VectorArtboard) {
+    if (!view || blocked) return;
+    try {
+      const next = resizeVectorArtboard(view.svg, board);
+      onEndGroup(); onChange(next, null, board); setError('');
+    } catch { setError(copy.boardError); }
+  }
+  function transfer(action: 'copy' | 'cut' | 'paste') {
+    if (!view || blocked) return;
+    try {
+      if (action === 'paste') {
+        const part = readVectorClipboard();
+        if (!drawingLayerAvailable || !part) return;
+        const next = pasteVectorObjects(view.svg, part, activeLayer);
+        onEndGroup(); onChange(next.svg); setSelected(next.ids); setTool('select'); setCopied(false);
+      } else {
+        if (contentBlocked || !picked.length) return;
+        const part = copyVectorObjects(view.svg, selected);
+        // Validate deletion before replacing the previous clipboard.
+        const cut = action === 'cut' ? applyVectorDocumentEdit(view.svg, { type: 'delete', ids: selected }) : null;
+        writeVectorClipboard(part);
+        if (cut) { onEndGroup(); onChange(cut); setSelected([]); }
+        setCopied(true);
+      }
+      setError(''); onEndGroup();
+    } catch { setError(copy.transferError); }
+  }
+  function clipboardKey(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+      (event.target as Element).closest('input, textarea, select, [contenteditable=true]')) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'c' && key !== 'x' && key !== 'v') return;
+    event.preventDefault(); event.stopPropagation();
+    if (!event.repeat) transfer(key === 'v' ? 'paste' : key === 'x' ? 'cut' : 'copy');
+  }
+  function addGuide(axis: 'x' | 'y', position: number) {
+    if (blocked || guides.length >= 128) return;
+    const id = 'guide-' + ++guideSequence.current;
+    setGuides(current => [...current, { id, axis, position }]); setShowGuides(true);
+  }
   function externalChange(svg: string) {
     if (disabledRef.current) return;
     try {
@@ -692,9 +748,13 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
   }
 
   if (!view) return <p role="alert">{inspection.error}</p>;
+  const scale = drawingScale(view, measure);
   const unit = Math.max(view.viewBox.width, view.viewBox.height) / (180 * zoom);
   const box = view.viewBox;
-  const grid = showGrid ? vectorGridLines(box, gridSpacing) : { x: [], y: [] };
+  const sheet = { x: paper!.local('x', 0), y: paper!.local('y', 0),
+    width: paper!.local('width', view.width), height: paper!.local('height', view.height) };
+  const lines = showGrid ? vectorGridLines({ x: 0, y: 0, width: view.width, height: view.height }, gridSpacing) : { x: [], y: [] };
+  const grid = { x: lines.x.map(x => paper!.local('x', x)), y: lines.y.map(y => paper!.local('y', y)) };
   if (effectSession && effectSession.source === value && !disabled) {
     const canvasProps = {
       view, locale, zoom, setZoom, grid, guides: showGuides ? guides : [],
@@ -825,20 +885,19 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
             [copy.snapGuides, snapGuides, setSnapGuides], [copy.snapObjects, snapObjects, setSnapObjects],
             [copy.snapNodes, snapNodes, setSnapNodes]] as const).map(([label, checked, change]) => <label key={label} className="vector-checkbox">
             <input type="checkbox" checked={checked} onChange={event => change(event.target.checked)} />{label}</label>)}
-          <VectorNumber label={copy.gridSpacing} value={gridSpacing} min={0.0001} onChange={setGridSpacing} onEnd={() => {}} />
+          <VectorNumber label={copy.gridSpacing} value={gridSpacing / pixelsPerUnit[measure]} min={0.0001}
+            max={1_000_000 / pixelsPerUnit[measure]} onChange={v => setGridSpacing(v * pixelsPerUnit[measure])} onEnd={() => {}} />
           <VectorNumber label={copy.snapTolerance} value={snapTolerance} min={0} max={64} onChange={setSnapTolerance} onEnd={() => {}} />
         </div>
         <p className="image-editor-hint">{copy.snapHint}</p>
         <div className="vector-guide-create">
           <label>{copy.guideDirection}<select aria-label={copy.guideDirection} value={guideAxis} onChange={event => setGuideAxis(event.target.value as 'x' | 'y')}>
             <option value="x">{copy.vertical}</option><option value="y">{copy.horizontal}</option></select></label>
-          <VectorNumber label={copy.guidePosition} value={guidePosition} onChange={setGuidePosition} onEnd={() => {}} />
-          <button type="button" disabled={guides.length >= 128} onClick={() => {
-            setGuides(current => [...current, { id: `guide-${++guideSequence.current}`, axis: guideAxis, position: guidePosition }]); setShowGuides(true);
-          }}>{copy.addGuide}</button>
+          <VectorNumber label={copy.guidePosition} value={scale.display(guideAxis, guidePosition)} onChange={v => setGuidePosition(scale.local(guideAxis, v))} onEnd={() => {}} />
+          <button type="button" disabled={guides.length >= 128} onClick={() => addGuide(guideAxis, guidePosition)}>{copy.addGuide}</button>
         </div>
         {guides.length ? <ul className="vector-guide-list">{guides.map(guide => <li key={guide.id}>
-          <span>{guide.axis === 'x' ? copy.vertical : copy.horizontal}: {Number(guide.position.toFixed(3))}</span>
+          <span>{guide.axis === 'x' ? copy.vertical : copy.horizontal}: {Number(scale.display(guide.axis, guide.position).toFixed(3))} {measure}</span>
           <button type="button" aria-label={`${copy.deleteGuide} ${guide.id}`} onClick={() => setGuides(current => current.filter(item => item.id !== guide.id))}>{copy.deleteGuide}</button>
         </li>)}</ul> : null}
       </fieldset>
@@ -897,6 +956,8 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
       </aside>;
   const properties = <aside className="vector-editor-properties" aria-label={copy.properties}>
         {tracing}
+        <VectorArtboardControls copy={copy} board={view} frame={frame} unit={measure} disabled={blocked}
+          blank={!view.elements.length} onResize={resizeBoard} />
         {guidePanel}
         <h3><SlidersHorizontal size={15} aria-hidden="true" />{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
@@ -904,8 +965,8 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
           <fieldset disabled={contentBlocked}>
           {tool === 'nodes' && nodePanel}
           <div className="vector-property-grid">
-            {bounds ? (['x', 'y', 'width', 'height'] as const).map(axis => <VectorNumber key={axis} label={copy[axis]} value={bounds[axis]}
-              min={axis === 'width' || axis === 'height' ? 0.0001 : undefined} onChange={value => resize(axis, value)} onEnd={onEndGroup} />) : null}
+            {bounds ? (['x', 'y', 'width', 'height'] as const).map(axis => <VectorNumber key={axis} label={copy[axis]} value={scale.display(axis, bounds[axis])}
+              min={axis === 'width' || axis === 'height' ? 0.0001 : undefined} onChange={value => resize(axis, scale.local(axis, value))} onEnd={onEndGroup} />) : null}
             <VectorNumber label={copy.rotation} value={angle} onChange={setAngle} onEnd={onEndGroup} />
             <button type="button" onClick={() => commit({ type: 'transform', ids: selected, rotation: angle, ...centre })}>{copy.rotate}</button>
           </div>
@@ -986,7 +1047,7 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
             disabled={baseBlocked || protectedSelection} onChange={externalChange} onPendingChange={setPathOperationPending} />
         </>}
       </aside>;
-  return <section className="vector-editor" aria-label={copy.objects}>
+  return <section className="vector-editor" aria-label={copy.objects} onKeyDown={clipboardKey}>
     {!drawingLayerAvailable ? <p className="image-editor-notice">{copy.layerUnavailable}</p> : null}
     <ArtworkWorkspace label={copy.objects} dockLabel={getImageEditingCopy(locale).inspector} disabled={dragging}
       tools={(reveal, expanded) => <>
@@ -1002,6 +1063,16 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
       </>}
       toolbar={<>
         <strong>{copy[tool]}</strong>
+        <div className="vector-board-actions">
+          <ArtworkTool label={copy.copyObjects} icon={Copy} disabled={contentBlocked || !picked.length} onClick={() => transfer('copy')} />
+          <ArtworkTool label={copy.cutObjects} icon={Scissors} disabled={contentBlocked || !picked.length} onClick={() => transfer('cut')} />
+          <ArtworkTool label={copy.pasteObjects} icon={ClipboardPaste} disabled={blocked || !drawingLayerAvailable || !readVectorClipboard()} onClick={() => transfer('paste')} />
+          <ArtworkTool label={copy.rulers} icon={Ruler} aria-pressed={rulers} disabled={dragging} onClick={() => setRulers(!rulers)} />
+          <select aria-label={copy.measure} title={copy.measure} value={measure} disabled={dragging}
+            onChange={event => { onEndGroup(); setMeasure(event.target.value as DrawingUnit); }}>
+            <option>px</option><option>mm</option><option>pt</option>
+          </select>
+        </div>
         {/* Reserve the controls before pointer-down so the first drag cannot shift the canvas. */}
         {tool === 'pen' || tool === 'freehand' ? <div className="vector-editor-toolbar">
           <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(false)}>{copy.finishPath}</button>
@@ -1014,8 +1085,9 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
           }}>{copy.cancelOperation}</button></div> : null}
         <VectorCanvasZoom locale={locale} zoom={zoom} setZoom={setZoom} disabled={dragging} />
       </>}
-      hint={tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
+      hint={copied ? <span role="status">{copy.copied}</span> : tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
       dock={<>{layerPanel}{properties}</>}>
+      <div className="vector-paper" data-rulers={rulers}>
       <div className="vector-editor-canvas-scroll">
         <div className="vector-editor-canvas" style={vectorCanvasStyle(view, zoom)}>
           {url ? <img src={url} alt="" draggable={false} /> : null}
@@ -1026,12 +1098,12 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
             onPointerLeave={() => { if (!gesture.current) { setPenHover(null); setSnapIndicators([]); } }}
             onKeyDown={keyboard} onKeyUp={onEndGroup}>
             <g className="vector-grid" pointerEvents="none" aria-hidden="true">
-              {grid.x.map(x => <line key={`x${x}`} x1={x} y1={box.y} x2={x} y2={box.y + box.height} vectorEffect="non-scaling-stroke" />)}
-              {grid.y.map(y => <line key={`y${y}`} x1={box.x} y1={y} x2={box.x + box.width} y2={y} vectorEffect="non-scaling-stroke" />)}
+              {grid.x.map(x => <line key={`x${x}`} x1={x} y1={sheet.y} x2={x} y2={sheet.y + sheet.height} vectorEffect="non-scaling-stroke" />)}
+              {grid.y.map(y => <line key={`y${y}`} x1={sheet.x} y1={y} x2={sheet.x + sheet.width} y2={y} vectorEffect="non-scaling-stroke" />)}
             </g>
             {showGuides ? guides.map(guide => <line key={guide.id} data-guide-id={guide.id} className={`vector-guide vector-guide--${guide.axis}`}
-              x1={guide.axis === 'x' ? guide.position : box.x} y1={guide.axis === 'y' ? guide.position : box.y}
-              x2={guide.axis === 'x' ? guide.position : box.x + box.width} y2={guide.axis === 'y' ? guide.position : box.y + box.height}
+              x1={guide.axis === 'x' ? guide.position : sheet.x} y1={guide.axis === 'y' ? guide.position : sheet.y}
+              x2={guide.axis === 'x' ? guide.position : sheet.x + sheet.width} y2={guide.axis === 'y' ? guide.position : sheet.y + sheet.height}
               vectorEffect="non-scaling-stroke" onPointerDown={event => startGuide(event, guide)} />) : null}
             {picked.filter(element => !element.hidden).map(element => <rect key={element.id} {...element.bounds} fill="none" className="vector-selection"
               strokeWidth={unit / 3} strokeDasharray={`${unit} ${unit / 2}`} pointerEvents="none" />)}
@@ -1099,6 +1171,9 @@ export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange
           </svg>
         </div>
         <span className="vector-snap-status" role="status">{snapIndicators.length ? copy.snapped : ''}</span>
+      </div>
+      {rulers && <VectorRulers canvas={overlay} board={view} unit={measure} hint={copy.rulerHint}
+        disabled={blocked} onGuide={(axis, distance) => addGuide(axis, scale.local(axis, distance))} />}
       </div>
     </ArtworkWorkspace>
     {error ? <p className="image-editor-error" role="alert">{error}</p> : null}

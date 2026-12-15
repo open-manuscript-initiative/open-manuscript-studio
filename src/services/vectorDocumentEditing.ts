@@ -1,5 +1,6 @@
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
-import { ImageEditingError } from '../model/imageEditing';
+import { ImageEditingError, normalizeVectorArtboard, type VectorArtboard } from '../model/imageEditing';
+import { paperMapping } from './vectorMeasurements';
 import { bezierJunction, canCreateHandles, createBezierHandles } from './vectorBezierHandles';
 import { inspectSvgImage, resolveSvgPresentations } from './svgImageEditing';
 
@@ -290,14 +291,14 @@ function uniqueId(document: XmlDocument, stem = 'omi-vector'): string {
   for (let index = 1; index <= 50_000; index++) { const id = `${stem}-${index}`; if (!used.has(id)) return id; }
   throw new ImageEditingError('source-limit', 'The vector document has too many identifiers.');
 }
-function parsedDocument(source: string): { document: XmlDocument; admitted: ReturnType<typeof inspectSvgImage> } {
+function parsedDocument(source: string, identifyStops = false): { document: XmlDocument; admitted: ReturnType<typeof inspectSvgImage> } {
   const admitted = inspectSvgImage(new TextEncoder().encode(source));
   const document = new DOMParser({ onError: () => { invalid('The SVG document is not well-formed XML.'); } }).parseFromString(admitted.svg, 'image/svg+xml');
   if (!document.documentElement) invalid('The SVG document has no root.');
   const tree = allElements(document.documentElement), used = new Set(tree.map(element => element.getAttribute('id')));
   let next = 1;
   for (const element of tree) {
-    if (drawable.has(element.localName ?? '') && !element.getAttribute('id')) {
+    if ((drawable.has(element.localName ?? '') || identifyStops && element.localName === 'stop') && !element.getAttribute('id')) {
       while (used.has(`omi-vector-${next}`)) next++;
       const id = `omi-vector-${next++}`; used.add(id); element.setAttribute('id', id);
     }
@@ -490,8 +491,8 @@ function renderedText(element: XmlElement): string {
   return Array.from(element.childNodes).filter(node => node.nodeType === 3 || node.nodeType === 4 ||
     node.nodeType === 1 && !['title', 'desc'].includes((node as XmlElement).localName ?? '')).map(node => node.textContent ?? '').join('');
 }
-function inspect(source: string): Inspected {
-  const { document, admitted } = parsedDocument(source), root = document.documentElement!;
+function inspect(source: string, identifyStops = false): Inspected {
+  const { document, admitted } = parsedDocument(source, identifyStops), root = document.documentElement!;
   const box = values(root.getAttribute('viewBox') || `0 0 ${admitted.width} ${admitted.height}`);
   const viewBox = { x: box[0]!, y: box[1]!, width: box[2]!, height: box[3]! };
   const list: VectorElementInfo[] = [], byId = new Map<string, XmlElement>(), parentMatrices = new Map<string, VectorMatrix>(), viewports = new Map<string, VectorBounds>();
@@ -708,6 +709,7 @@ function remapCloneIds(document: XmlDocument, clone: XmlElement): void {
     for (const attribute of Array.from(element.attributes)) {
       if (attribute.name === 'id') continue;
       let value = urls(attribute.value);
+      if (attribute.name === 'data-omi-source-id') value = mapping.get(value) ?? value;
       if ((attribute.localName === 'href') && value.startsWith('#') && mapping.has(value.slice(1))) value = '#' + mapping.get(value.slice(1));
       attribute.value = value;
     }
@@ -719,6 +721,149 @@ function remapCloneIds(document: XmlDocument, clone: XmlElement): void {
       element.textContent = text;
     }
   }
+}
+
+// Change the viewport, keeping one drawing unit at the same physical scale
+// and anchoring absolute artwork to the top left of the original sheet.
+export function resizeVectorArtboard(source: string, requested: VectorArtboard): string {
+  const size = normalizeVectorArtboard(requested);
+  const state = inspect(source), root = state.document.documentElement!;
+  editableContainer(state, root);
+  if (state.elements.some(item => item.locked)) unsupported('Unlock the drawing before changing the viewport.');
+  const { sx, sy, x, y } = paperMapping(state);
+  root.setAttribute('data-omi-artboard', ['1', size.width, size.height].join(' '));
+  root.setAttribute('viewBox', [-x / sx, -y / sy, size.width / sx, size.height / sy].map(format).join(' '));
+  const declarations = style(root);
+  for (const axis of ['width', 'height'] as const) {
+    root.setAttribute(axis, String(size[axis]));
+    delete declarations[axis];
+  }
+  if (Object.keys(declarations).length) root.setAttribute('style', Object.entries(declarations).map(([k, v]) => k + ':' + v).join(';'));
+  else root.removeAttribute('style');
+  const next = inspect(serialized(state.document));
+  if (next.width !== size.width || next.height !== size.height) unsupported('The SVG overrides its viewport dimensions.');
+  return next.svg;
+}
+
+function viewportMatrix(state: Inspected): VectorMatrix {
+  const { sx, sy, x, y } = paperMapping(state);
+  return [sx, 0, 0, sy, x, y];
+}
+
+function checkTransferParents(state: Inspected, parents: XmlElement[]) {
+  for (const parent of parents) {
+    const props = state.presentations[parent.getAttribute('id')!] ?? {};
+    if ((parent.localName === 'svg' && parent !== state.document.documentElement) ||
+      ['opacity', 'filter', 'clip-path', 'mask', 'mix-blend-mode', 'isolation'].some(name =>
+        props[name] !== undefined && !['1', 'none', 'normal', 'auto'].includes(props[name]!)))
+      unsupported('Transfer the whole clipping or compositing group.');
+  }
+}
+
+/** Only selected content and its local dependencies go to the in-memory
+ * clipboard. No unrelated layers, source documents or global CSS rules. */
+export function copyVectorObjects(source: string, ids: string[]): string {
+  const state = inspect(source, true), root = state.document.documentElement!;
+  const selectedRoots = new Set(editable(state, ids));
+  const ordered = allElements(root).filter(node => selectedRoots.has(node));
+  const byId = new Map(allElements(root).map(node => [node.getAttribute('id'), node]));
+  const dependencies = new Set<XmlElement>(), included = new Set<XmlElement>();
+  const pending = ordered.slice();
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (included.has(node)) continue;
+    included.add(node);
+    if (['style', 'svg', 'defs'].includes(node.localName ?? '')) unsupported('Nested styles and viewports cannot be transferred.');
+    pending.push(...elements(node));
+    for (const id of localReferences(node, state.presentations[node.getAttribute('id')!])) {
+      const definition = byId.get(id);
+      if (!definition) invalid('Missing local definition.');
+      if (!included.has(definition)) {
+        if (!selectedRoots.has(definition)) dependencies.add(definition);
+        pending.push(definition);
+      }
+    }
+  }
+  const doc = new DOMParser().parseFromString('<svg xmlns="' + SVG + '"><defs/></svg>', 'image/svg+xml');
+  const sheet = doc.documentElement!, defs = sheet.firstChild!;
+  sheet.setAttribute('width', String(state.width)); sheet.setAttribute('height', String(state.height));
+  const box = state.viewBox;
+  sheet.setAttribute('viewBox', [box.x, box.y, box.width, box.height].join(' '));
+  sheet.setAttribute('preserveAspectRatio', state.preserveAspectRatio);
+  const matrices = new Map(state.elements.map(info => [info.id, info.matrix]));
+  for (const item of [...dependencies, ...ordered]) {
+    const visible = selectedRoots.has(item);
+    const parents = ancestors(item);
+    if (!visible && parents.some(parent => included.has(parent))) continue;
+    if (!visible && !parents.some(parent => parent.localName === 'defs'))
+      unsupported('Select the source of the clone too.');
+    if (visible) checkTransferParents(state, parents);
+    const clone = doc.importNode(item, true) as XmlElement;
+    for (const child of allElements(clone)) {
+      if (child.getAttribute('data-omi-vector-locked') === 'true') unsupported('A referenced element is locked.');
+      const props = state.presentations[child.getAttribute('id')!];
+      if (drawable.has(child.localName ?? '')) {
+        freezePresentation(child, props);
+        // Percentages on visible shapes would otherwise rescale when pasted
+        // into a different viewport. Leave objectBoundingBox definitions alone.
+        if (visible) for (const attr of Array.from(child.attributes)) {
+          if (!attr.value.trim().endsWith('%') || !/^(?:x|y|x1|x2|y1|y2|cx|cy|rx|ry|r|width|height)$/.test(attr.name)) continue;
+          const reference = attr.name === 'r' ? Math.hypot(box.width, box.height) / Math.SQRT2
+            : /^(?:y|y1|y2|cy|ry|height)$/.test(attr.name) ? box.height : box.width;
+          child.setAttribute(attr.name, format(length(attr.value, 0, reference)));
+        }
+      } else if (child.localName === 'stop') {
+        // Stylesheets stay with the source, including selectors on gradient stops.
+        const declarations = style(child);
+        declarations['stop-color'] = (props?.['stop-color'] ?? 'black') + ' !important';
+        declarations['stop-opacity'] = (props?.['stop-opacity'] ?? '1') + ' !important';
+        child.setAttribute('style', Object.entries(declarations).map(([k, v]) => k + ':' + v).join(';'));
+      }
+      const origin = byId.get(child.getAttribute('data-omi-source-id'));
+      if (!origin || !included.has(origin)) child.removeAttribute('data-omi-source-id');
+    }
+    if (visible) writeTransform(clone, matrices.get(item.getAttribute('id')!)!);
+    (visible ? sheet : defs).appendChild(clone);
+  }
+  return inspect(serialized(doc)).svg;
+}
+
+export function pasteVectorObjects(source: string, fragment: string, layerId: string | null) {
+  const state = inspect(source), transfer = inspect(fragment);
+  const root = state.document.documentElement!, target = layerId === null ? root : state.byId.get(layerId);
+  if (!target || target !== root && (target.localName !== 'g' || target.getAttribute('data-omi-vector-layer') !== 'true'))
+    invalid('Unknown paste layer.');
+  editableContainer(state, target);
+  checkTransferParents(state, [target, ...ancestors(target)]);
+  const layer = target === root ? state.rootMatrix : state.elements.find(item => item.id === layerId)!.matrix;
+  const incoming = transfer.document.documentElement!, targets = elements(incoming).filter(node => drawable.has(node.localName ?? ''));
+  if (!targets.length || targets.length > 1024 || allElements(incoming).some(node => node.localName === 'style' ||
+    (node.localName === 'svg' && node !== incoming))) unsupported('Unsupported clipboard content.');
+  // A single remapping covers dependencies shared by multiple selected roots.
+  const part = state.document.importNode(incoming, true) as XmlElement;
+  remapCloneIds(state.document, part);
+  const paper = viewportMatrix(transfer);
+  const roots = transfer.elements.filter(element => element.depth === 0);
+  const box = transformedBounds(union(roots.map(item => item.bounds)), paper);
+  // Keep the original position where possible. If the selection would miss
+  // a smaller sheet, centre it as one group without changing physical size.
+  const dx = box.x >= state.width || box.x + box.width < 0 ? (state.width - box.width) / 2 - box.x : 0;
+  const dy = box.y >= state.height || box.y + box.height < 0 ? (state.height - box.height) / 2 - box.y : 0;
+  const placement = multiplyVectorMatrices(invertVectorMatrix(multiplyVectorMatrices(viewportMatrix(state), layer)),
+    multiplyVectorMatrices(translation(dx, dy), paper));
+  const ids: string[] = [];
+  for (const node of elements(part)) {
+    if (node.localName === 'defs') {
+      if (elements(node).length) root.appendChild(node);
+    } else {
+      if (!drawable.has(node.localName ?? '')) invalid('Unexpected clipboard element.');
+      writeTransform(node, multiplyVectorMatrices(placement, roots[ids.length]!.matrix));
+      ids.push(node.getAttribute('id')!);
+      target.appendChild(node);
+    }
+  }
+  const next = inspect(serialized(state.document));
+  return { svg: next.svg, ids };
 }
 
 function shapePath(element: XmlElement, viewport: VectorBounds): VectorPathSegment[] {

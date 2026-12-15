@@ -87,3 +87,28 @@
 .vector-handle-fields[data-control-side="incoming"] { border-block-start: 3px solid #e6ac37; }
 .vector-handle-fields[data-control-side="outgoing"] { border-block-start: 3px solid #4bbfa1; }
 .vector-handle-fields button { grid-column: 1 / -1; font-size: .79rem; }
+
+.vector-board-actions { display: flex; gap: .22rem; align-items: center; }
+.image-editor-dialog .vector-board-actions select { width: auto; padding: .27rem; }
+.vector-board-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: .4rem; align-items: end; }
+.vector-board-settings .artwork-tool { align-self: end; }
+.vector-paper { display: flex; position: relative; flex: 1; min-height: 0; min-width: 0; }
+.vector-paper[data-rulers=true] { padding: 22px 0 0 22px; }
+.vector-rulers { position: absolute; inset: 0; pointer-events: none; font-size: 10px; font-variant-numeric: tabular-nums; color: #334155; direction: ltr; }
+.vector-rulers b, .vector-rulers [data-ruler] {
+  position: absolute; top: 0; left: 0; background: var(--omi-workspace-toolbar); overflow: hidden;
+  box-shadow: inset -1px -1px var(--omi-workspace-frame);
+}
+.vector-rulers b { width: 22px; line-height: 22px; text-align: center; }
+.vector-rulers [data-ruler] { pointer-events: auto; user-select: none; }
+.vector-rulers [data-ruler=x] { right: 0; height: 22px; cursor: col-resize; }
+.vector-rulers [data-ruler=y] { bottom: 0; width: 22px; cursor: row-resize; }
+.vector-rulers span { position: absolute; white-space: nowrap; line-height: 14px; }
+.vector-rulers [data-ruler=x] span { bottom: 1px; border-left: 1px solid #64748b; height: 17px; padding-left: 3px; }
+.vector-rulers [data-ruler=y] span { right: 1px; border-top: 1px solid #64748b; width: 17px; padding-top: 3px; writing-mode: vertical-rl; }
+.vector-rulers [data-ruler=x] span:empty { height: 5px; }
+.vector-rulers [data-ruler=y] span:empty { width: 5px; }
+@media (max-width: 760px) {
+  .vector-paper { flex: none; min-height: 18rem; }
+  .vector-paper > .vector-editor-canvas-scroll { flex: 1; }
+}
