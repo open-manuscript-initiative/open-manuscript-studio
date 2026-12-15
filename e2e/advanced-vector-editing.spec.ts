@@ -708,3 +708,135 @@ test('path canvas snaps without moving the path and Escape cancels the gesture b
   await canvas.press('Escape');
   await expect.poll(() => vectorDraft(page)).toBe(original);
 });
+
+const nodeArtwork = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240">' +
+  '<g transform="translate(20 10)"><path id="letter" fill="#326693" fill-rule="evenodd" d="M30 30 L310 40 L310 185 L30 185 Z M90 80 Q110 60 130 80 L140 120 C130 140 90 140 90 80 Z"/></g></svg>';
+
+test('multi-node editing moves a whole counter with both curve types and keeps its closing seam joined', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, nodeArtwork);
+  await dialog.locator('[data-element-id="letter"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  const original = await vectorDraft(page);
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas' });
+  const count = dialog.locator('[data-node-count]');
+  await dialog.getByRole('combobox', { name: 'Node', exact: true }).selectOption('8');
+  await dialog.getByRole('button', { name: 'Select subpath', exact: true }).click();
+  await expect(count).toHaveAttribute('data-node-count', '3');
+  await expect(canvas.locator('.vector-node--end.is-selected')).toHaveCount(3);
+  await canvas.press('Shift+ArrowRight');
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toBe('M30 30 L310 40 L310 185 L30 185 Z M100 80 Q120 60 140 80 L150 120 C140 140 100 140 100 80 Z');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+  await canvas.press('ControlOrMeta+a');
+  await expect(count).toHaveAttribute('data-node-count', '7');
+  await canvas.press('Delete');
+  await expect(dialog.getByText(/Keep at least two nodes/)).toBeVisible();
+  expect(await vectorDraft(page)).toBe(original);
+  await canvas.press('Escape');
+  await expect(count).toHaveAttribute('data-node-count', '1');
+  await expect(dialog.locator('[data-element-id="letter"]')).toHaveCount(1);
+  await canvas.press('Delete');
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toBe('M30 30 L310 40 L310 185 L30 185 Z M130 80 L140 120 Z');
+  await expect(dialog.getByRole('combobox', { name: 'Node', exact: true })).toHaveValue('5');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('multi-node marquee and Shift selection support active-point alignment, local coordinates and safe deletion', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, nodeArtwork);
+  await dialog.locator('[data-element-id="letter"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas' });
+  const original = await vectorDraft(page);
+  await canvas.scrollIntoViewIfNeeded();
+  const from = await vectorCanvasPoint(page, 360, 65), to = await vectorCanvasPoint(page, 35, 25);
+  await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up();
+  const count = dialog.locator('[data-node-count]');
+  await expect(count).toHaveAttribute('data-node-count', '2');
+  await expect(dialog.getByRole('button', { name: 'Even X spacing' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Match active Y' }).click();
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toContain('M30 30 L310 30 L310 185');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+  const node = (index: number) => canvas.locator('[data-node-index="' + index + '"][data-node-point="end"]');
+  await node(2).click({ modifiers: ['Shift'] });
+  await expect(count).toHaveAttribute('data-node-count', '3');
+  await expect(node(2)).toHaveAttribute('data-active-node', 'true');
+  await dialog.getByRole('button', { name: 'Even Y spacing' }).click();
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toContain('M30 30 L310 107.5 L310 185');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await node(2).click({ modifiers: ['Shift'] });
+  await expect(count).toHaveAttribute('data-node-count', '2');
+  const field = dialog.getByRole('spinbutton', { name: 'Node X', exact: true });
+  const x = Number(await field.inputValue());
+  await fillStudioField(field, String(x + 5)); await field.press('Enter');
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toContain('M35 30 L315 40 L310 185');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await canvas.press('Backspace');
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toBe('M310 185 L30 185 Z M90 80 Q110 60 130 80 L140 120 C130 140 90 140 90 80 Z');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('multi-node tapping and drag keep one snap delta, cancel with Escape and respect inherited locks', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, nodeArtwork);
+  await dialog.locator('[data-element-id="letter"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  const original = await vectorDraft(page);
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Enable snapping', exact: true }).check();
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  const toggle = dialog.getByRole('button', { name: 'Toggle nodes by tapping' });
+  await toggle.click();
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas' });
+  await canvas.locator('[data-node-index="1"][data-node-point="end"]').click();
+  await toggle.click();
+  await expect(dialog.locator('[data-node-count]')).toHaveAttribute('data-node-count', '2');
+  for (const cancel of [true, false]) {
+    await canvas.scrollIntoViewIfNeeded();
+    const start = await vectorCanvasPoint(page, 50, 40), end = await vectorCanvasPoint(page, 72, 69);
+    await page.mouse.move(start.x, start.y); await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 5 });
+    if (cancel) await page.keyboard.press('Escape');
+    await page.mouse.up();
+    if (cancel) await expect.poll(() => vectorDraft(page)).toBe(original);
+  }
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toContain('M50 60 L330 70 L310 185 L30 185 Z M90 80');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+  await dialog.locator('[data-lock-id]').first().click();
+  await expect(canvas.locator('.vector-node--end')).toHaveCount(0);
+  const protectedDraft = await vectorDraft(page);
+  await canvas.press('Delete'); await canvas.press('ArrowDown');
+  expect(await vectorDraft(page)).toBe(protectedDraft);
+});
+
+test('multi-node editing keeps the original asset and reopens the moved counter with no selection metadata', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, nodeArtwork);
+  await dialog.locator('[data-element-id="letter"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Node', exact: true }).selectOption('6');
+  await dialog.getByRole('button', { name: 'Select subpath' }).click();
+  await dialog.getByRole('application', { name: 'Vector canvas' }).press('Shift+ArrowDown');
+  await expect.poll(() => vectorDraftAttribute(page, 'letter', 'd')).toContain('M90 90 Q110 70 130 90');
+  const moved = await vectorDraft(page);
+  expect(moved).not.toMatch(/data-active-node|data-node-count|vector-marquee/);
+  await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const digest = await page.evaluate(async () => {
+    const [{ useStudioStore }, { getAssetPayload }, { sha256Hex }] = await Promise.all([
+      import('/src/app/useStudioStore.ts'), import('/src/services/assetRepository.ts'), import('/src/model/assets.ts'),
+    ]);
+    return sha256Hex((await getAssetPayload(useStudioStore.getState().manuscript.id, 'advanced-vector-original'))!);
+  });
+  expect(digest).toEqual(createHash('sha256').update(nodeArtwork).digest('hex'));
+  await page.locator('.omi-visual-block--image').getByRole('button', { name: 'Edit image', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Object editing', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(moved);
+  await dialog.locator('[data-element-id="letter"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  await expect(dialog.locator('[data-node-count]')).toHaveAttribute('data-node-count', '1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dialog.getByRole('button', { name: 'Select all nodes' }).click();
+  await expect(dialog.locator('[data-node-count]')).toHaveAttribute('data-node-count', '7');
+  await expect.poll(() => dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+});

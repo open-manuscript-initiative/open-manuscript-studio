@@ -101,7 +101,7 @@ export function collectVectorSnapTargets(elements: readonly VectorElementInfo[],
   excludeIds?: readonly string[];
   bounds?: boolean;
   nodes?: boolean;
-  editingNode?: { id: string; index: number };
+  editingNode?: { id: string; index: number; indices?: readonly number[] };
 } = {}): VectorSnapTargets {
   const byId = new Map(elements.map(element => [element.id, element]));
   const excluded = new Set(options.excludeIds ?? []), ancestors = new Set<string>();
@@ -133,13 +133,17 @@ export function collectVectorSnapTargets(elements: readonly VectorElementInfo[],
       }
     }
     if (options.nodes === false || (omitted && options.editingNode?.id !== element.id)) continue;
-    element.path?.forEach((segment, index) => {
-      if (segment.x === undefined || segment.y === undefined || (options.editingNode?.id === element.id && options.editingNode.index === index)) return;
+    // Exclude the whole moving group, including coincident closing anchors.
+    const moving = new Set<string>();
+    if (options.editingNode?.id === element.id) {
+      for (const index of [options.editingNode.index, ...(options.editingNode.indices ?? [])]) {
+        const s = element.path?.[index];
+        if (s) moving.add(s.x + ',' + s.y);
+      }
+    }
+    element.path?.forEach(segment => {
+      if (segment.x === undefined || segment.y === undefined || moving.has(segment.x + ',' + segment.y)) return;
       const transformed = transformVectorPoint(element.matrix, segment.x, segment.y);
-      // Closing Bézier endpoints can duplicate the starting node. Exclude the
-      // whole coincident junction so it cannot magnetize a drag back to itself.
-      const moving = options.editingNode?.id === element.id ? element.path?.[options.editingNode.index] : undefined;
-      if (moving?.x === segment.x && moving?.y === segment.y) return;
       targets.nodes.push({ ...transformed, targetId: element.id });
     });
   }

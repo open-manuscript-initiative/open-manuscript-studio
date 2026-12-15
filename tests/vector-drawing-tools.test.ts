@@ -113,3 +113,10 @@ test('pen handles edit in pairs or independently without mutating the draft used
   assert.deepEqual(adjustVectorPenHandle(corner, 'outgoing', undefined, false, true), { x: 10, y: 10, incoming: control });
   assert.deepEqual(adjustVectorPenHandle(anchor, 'incoming', undefined, false, false), { x: 10, y: 10 });
 });
+
+test('a node group never snaps to its own old anchors or duplicated closing point', () => {
+  const view = inspectVectorDocument(svg('<path id="letter" d="M5 10 L15 5 L20 20 C15 20 5 15 5 10 Z M40 40 L45 40"/>'));
+  const targets = collectVectorSnapTargets(view.elements, { editingNode: { id: 'letter', index: 1, indices: [1, 0] } });
+  assert.deepEqual(targets.nodes.map(({ x, y }) => [x, y]), [[20, 20], [40, 40], [45, 40]]);
+  assert.equal(targets.x.length + targets.y.length, 0);
+});
