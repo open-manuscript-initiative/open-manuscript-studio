@@ -30,6 +30,8 @@ export async function applyVectorBoolean(source: string, ids: string[], operatio
       if ((presentation[name] ?? 'none') !== 'none')
         throw new ImageEditingError('unsupported-source', 'Remove clipping, masks, filters, and markers from the selected shapes before combining their filled area.');
     }
+    if ((presentation['mix-blend-mode'] ?? 'normal') !== 'normal' || (presentation.isolation ?? 'auto') !== 'auto')
+      throw new ImageEditingError('unsupported-source', 'Remove blending and isolation before combining shapes.');
     if (presentation.fill === 'none')
       throw new ImageEditingError('unsupported-source', 'Geometric operations combine filled areas. Give each closed shape a fill first.');
   }

@@ -112,6 +112,9 @@ export async function outlineVectorText(source: string, id: string, fontBytes: U
     'text-anchor', 'letter-spacing', 'word-spacing', 'kerning', 'direction', 'writing-mode']) {
     if (presentation[key] !== undefined) groupPaint[key] = presentation[key]!;
   }
+  for (const key of ['mix-blend-mode', 'isolation']) {
+    if (presentation[key] !== undefined) groupPaint[key] = presentation[key]!;
+  }
   group.setAttribute('style', styleText(groupPaint));
   saveOutlineLayout(text, group);
   group.setAttribute('data-omi-source-text', sourceText);

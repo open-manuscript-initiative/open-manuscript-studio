@@ -248,3 +248,95 @@ test('simplification keeps reversals and marker tangents, and bounds work on a l
   const reversed = inspectVectorDocument(svg('<path id="a" d="M0 0 L5 0 L1 0 L8 0"/>'));
   assert.equal(simplifyVectorPath(reversed, reversed.elements[0]!, 1).after, 4);
 });
+
+const shadow = { x: 7, y: -4, blur: 2, opacity: .64, color: '#2c3742' };
+const effects = { filter: { blur: 1.5, shadow }, blend: 'multiply' as const };
+const withEffects = (body: string) => applyVectorDocumentEdit(svg(body), { type: 'effects', id: 'a', settings: effects });
+
+test('native blur and drop shadow are ordered, independent of geometry, and portable across drawings', () => {
+  const drawing = withEffects('<g transform="scale(2 1.5)">' + rect + '</g>');
+  const item = inspectVectorDocument(drawing).elements.find(el => el.id === 'a')!;
+  assert.deepEqual(item.effects, effects.filter);
+  assert.equal(item.attributes['mix-blend-mode'], 'multiply');
+  assert.match(drawing, /<feGaussianBlur[^>]*stdDeviation="1.5".*<feDropShadow[^>]*dx="7" dy="-4"/);
+  assert.deepEqual(item.bounds, { x: 60, y: 18, width: 30, height: 15 });
+  const pasted = pasteVectorObjects(withEffects(rect), copyVectorObjects(drawing, ['a']), null);
+  const items = inspectVectorDocument(pasted.svg).elements;
+  assert.equal(items.length, 2);
+  assert.notEqual(items[0]!.attributes.filter, items[1]!.attributes.filter);
+  assert.deepEqual(items[1]!.effects, effects.filter);
+  assert.equal(items[1]!.attributes['mix-blend-mode'], 'multiply');
+  assert.deepEqual(items[1]!.bounds, item.bounds);
+  const line = withEffects('<line id="a" x1="20" y1="50" x2="130" y2="50" stroke="blue" stroke-width="2"/>');
+  assert.match(line, /filterUnits="userSpaceOnUse"/);
+  const large = withEffects('<rect id="a" width="160" height="90"/>');
+  assert.match(large, /filterUnits="objectBoundingBox"/);
+});
+
+test('shared filters split on write and only unreferenced editor definitions are reclaimed', () => {
+  const copy = applyVectorDocumentEdit(withEffects(rect), { type: 'duplicate', ids: ['a'] });
+  const second = inspectVectorDocument(copy).elements[1]!;
+  const locked = applyVectorDocumentEdit(copy, { type: 'lock', id: second.id, locked: true });
+  const update = (source: string, blur: number) =>
+    applyVectorDocumentEdit(source, { type: 'effects', id: 'a', settings: { filter: { blur } } });
+  let changed = locked;
+  for (let i = 1; i < 36; i++) changed = update(changed, i / 10);
+  assert.equal(changed.match(/<filter /g)?.length, 2);
+  assert.deepEqual(inspectVectorDocument(changed).elements[1]!.effects, effects.filter);
+  assert.throws(() => applyVectorDocumentEdit(changed, { type: 'effects', id: second.id, settings: effects }));
+  const cleared = update(changed, 0);
+  assert.equal(cleared.match(/<filter /g)?.length, 1);
+  const unlocked = applyVectorDocumentEdit(cleared, { type: 'lock', id: second.id, locked: false });
+  const removed = applyVectorDocumentEdit(unlocked, { type: 'delete', ids: [second.id] });
+  assert.doesNotMatch(removed, /<filter |data-omi-effects/);
+});
+
+test('imported single filters can be read and replaced without modifying CSS or other references', () => {
+  const original = '<filter id="soft"><feGaussianBlur stdDeviation="3"/></filter>';
+  const styles = '<style>rect{filter:url(#soft) !important;mix-blend-mode:screen !important}</style>';
+  const drawing = svg('<defs>' + original + '</defs>' + styles + rect + rect.replace('id="a"', 'id="b"'));
+  const items = (value: string) => inspectVectorDocument(value).elements;
+  assert.deepEqual(items(drawing)[0]!.effects, { blur: 3 });
+  const edited = applyVectorDocumentEdit(drawing, { type: 'effects', id: 'a', settings: effects });
+  assert.ok(edited.includes(original) && edited.includes(styles));
+  assert.deepEqual(items(edited)[0]!.effects, effects.filter);
+  assert.equal(items(edited)[0]!.attributes['mix-blend-mode'], 'multiply');
+  assert.deepEqual(items(edited)[1]!.effects, { blur: 3 });
+  assert.equal(items(edited)[1]!.attributes['mix-blend-mode'], 'screen');
+  for (const primitive of ['<feGaussianBlur stdDeviation="1 3"/>', '<feGaussianBlur in="SourceAlpha" stdDeviation="2"/>',
+    '<feOffset dx="2"/>', '<feDropShadow/><feGaussianBlur stdDeviation="1"/>']) {
+    const complex = drawing.replace(original, '<filter id="soft">' + primitive + '</filter>');
+    assert.equal(items(complex)[0]!.effects, undefined);
+    const blend = applyVectorDocumentEdit(complex, { type: 'effects', id: 'a', settings: { blend: 'overlay' } });
+    assert.ok(blend.includes(primitive));
+    assert.equal(items(blend)[0]!.attributes.filter, 'url(#soft)');
+  }
+});
+
+test('group isolation cannot be lost through ungroup, layer moves or copying only a child', () => {
+  const layer = svg('<g id="layer" data-omi-vector-layer="true">' + rect + '</g>');
+  const isolated = applyVectorDocumentEdit(layer, { type: 'effects', id: 'layer', settings: { isolate: true } });
+  assert.equal(inspectVectorDocument(isolated).elements[0]!.attributes.isolation, 'isolate');
+  assert.throws(() => applyVectorDocumentEdit(isolated, { type: 'ungroup', id: 'layer' }));
+  assert.throws(() => applyVectorDocumentEdit(isolated, { type: 'move-to-layer', ids: ['a'], layerId: null }));
+  assert.throws(() => copyVectorObjects(isolated, ['a']));
+  assert.match(copyVectorObjects(isolated, ['layer']), /isolation:isolate/);
+  const locked = applyVectorDocumentEdit(layer, { type: 'lock', id: 'a', locked: true });
+  assert.throws(() => applyVectorDocumentEdit(locked, { type: 'effects', id: 'layer', settings: effects }));
+  for (const body of ['<g visibility="hidden">' + rect + '</g>', '<g data-omi-vector-locked="true">' + rect + '</g>',
+    rect + '<use href="#a" data-omi-vector-locked="true"/>']) assert.throws(() => withEffects(body));
+});
+
+test('effects reject invalid modes, malformed shadows, nonfinite input and excess filter work', () => {
+  for (const setting of [{ blend: 'multiply;opacity:0' }, { isolate: 'yes' }, { filter: { blur: 129 } },
+    { filter: { blur: -1 } }, { filter: { blur: NaN } }, { filter: { blur: 1, shadow: null } },
+    ...[{ opacity: 1.1 }, { blur: -2 }, { color: 'url(#a)' }, { x: Infinity }, { y: 10001 }].map(patch =>
+      ({ filter: { blur: 0, shadow: { ...shadow, ...patch } } }))]) {
+    assert.throws(() => applyVectorDocumentEdit(svg(rect), { type: 'effects', id: 'a', settings: setting as typeof effects }));
+  }
+  for (const declaration of ['mix-blend-mode:url(#a)', 'mix-blend-mode:arbitrary', 'isolation:all'])
+    assert.throws(() => inspectVectorDocument(svg('<rect id="a" style="' + declaration + '"/>')));
+  assert.throws(() => applyVectorDocumentEdit(svg(rect, 'width="100" height="100"'), {
+    type: 'effects', id: 'a', settings: { filter: { blur: 128, shadow } },
+  }), /filter region/);
+});

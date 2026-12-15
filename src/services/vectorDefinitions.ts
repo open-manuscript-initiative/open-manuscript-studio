@@ -306,6 +306,7 @@ function simpleShape(state: State, id: string): { element: XmlElement; entry: Ve
     unsupported('Use a geometric shape or path as the source. Convert compound or text artwork explicitly first.');
   for (let entry: VectorElementInfo | undefined = original; entry; entry = state.view.elements.find(item => item.id === entry!.parentId)) {
     if (['filter', 'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end'].some(name => (entry!.attributes[name] ?? 'none') !== 'none') ||
+        (entry.attributes['mix-blend-mode'] ?? 'normal') !== 'normal' || (entry.attributes.isolation ?? 'auto') !== 'auto' ||
         (entry !== original && Number(entry.attributes.opacity ?? 1) !== 1))
       unsupported('The source has a compositing effect. Use an independent shape without inherited opacity, masks, clipping, filters or markers.');
   }

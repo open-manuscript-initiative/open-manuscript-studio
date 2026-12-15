@@ -168,6 +168,46 @@ A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
 
+### Grafikai effektusok
+
+Jelölj ki egy objektumot, csoportot vagy réteget, majd kattints a két
+egymást metsző kört ábrázoló **Grafikai effektusok** ikonra. Ha több elem
+együtt vessen árnyékot, előbb csoportosítsd őket. A réteg vagy csoport
+effektusa a benne lévő elemek közös képére hat.
+
+- A **Keverési mód** azt szabályozza, hogyan jelenik meg a kijelölt elem
+  az alatta lévő grafikán. A 16 mód közül a **Szorzás** például sötétíti
+  az átfedést. Így egy ciánkék és egy sárga alakzat metszete zöld lesz.
+- A **Keverés korlátozása a csoportra** bekapcsolásával az elemek a csoporton
+  vagy rétegen belül keverednek egymással. A mögöttük lévő többi réteg színe
+  kimarad ebből a keverésből.
+- A **Gauss-elmosás** az objektum egészét lágyítja. A nulla érték élesen
+  tartja az objektumot.
+- A **Vetett árnyék** vízszintes és függőleges eltolása, elmosása, színe és
+  százalékos fedettsége külön beállítható. Pozitív eltolással jobbra, illetve
+  lefelé mozdul az árnyék. Az eltolás és az elmosás a helyi SVG-egységeket
+  követi, így az effektus a rajzzal együtt méreteződik. Mindkét elmosásnál
+  0 és 128 között adható meg a szórás.
+
+A változtatásokat a vásznon azonnal láthatod. Az **Eredeti megjelenítése**
+gombbal összehasonlíthatod az előnézetet a módosítás előtti állapottal.
+Az **Effektusok alkalmazása** egyetlen visszavonható lépésben fogadja el a
+beállításokat. Az **Előnézet elvetése** vagy az **Esc** törli a próbát.
+Az **Effektusok törlése** után is alkalmazni kell a változtatást.
+
+Egyszerű importált elmosás és vetett árnyék is szerkeszthető. Ha több elem
+ugyanazt a szűrőt használja, a módosítás csak a kijelölt elemre vonatkozik.
+Egy összetett importált szűrő mellett a keverési mód külön is átállítható.
+Új elmosás vagy árnyék hozzáadásához ilyenkor jelöld be az **Összetett szűrő
+leválasztása** lehetőséget. A szűrő eredeti definíciója megmarad.
+
+Hagyj elegendő helyet az árnyéknak a rajzlap szélén. A túl nagy szűrőterületet
+a szerkesztő elutasítja. A szűrők és a keverési módok az SVG-ben, valamint az
+`.omi` és a JSON munkafájlban is megmaradnak. Ha az OJS vagy az OMP által
+fogadott JATS SVG-profil nem támogatja az effektust, a Studio az átvitelhez
+PNG-változatot készít. PDF-ben egyes effektusokat a megjelenítő képpontokra
+bonthat, ezért a végleges nyomat előtt ellenőrizd az ábrát nagyítva is.
+
 ### Alakzatok és végjelölők
 
 Az **Elemek szerkesztése** nézetben nyisd meg a bal oldali eszköztár

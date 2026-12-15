@@ -8,6 +8,7 @@ import {
   normalizeVectorArtboard, validateImageEditSourceDimensions, type VectorArtboard, type ImageEditDimensions, type ImageEditRecipe,
 } from '../model/imageEditing';
 
+import { blendModes, type BlendMode } from './vectorEffects';
 import { projectPdfMasks } from './pdfSvgMasks';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -40,7 +41,7 @@ const PRESENTATION = new Set([
   'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'paint-order', 'vector-effect',
   'color', 'color-interpolation', 'color-interpolation-filters', 'opacity', 'display', 'visibility', 'overflow',
   'clip-path', 'clip-rule', 'mask', 'mask-type', 'filter', 'marker-start', 'marker-mid', 'marker-end',
-  'stop-color', 'stop-opacity', 'flood-color', 'flood-opacity', 'lighting-color',
+  'mix-blend-mode', 'isolation', 'stop-color', 'stop-opacity', 'flood-color', 'flood-opacity', 'lighting-color',
   'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-stretch', 'font-size-adjust',
   'kerning', 'letter-spacing', 'word-spacing', 'text-anchor', 'dominant-baseline', 'alignment-baseline',
   'baseline-shift', 'direction', 'unicode-bidi', 'writing-mode', 'text-decoration', 'text-rendering',
@@ -252,6 +253,12 @@ function cssValue(property: string, value: string, owner: XmlElement, references
     return (code < 32 && ![9, 10, 13].includes(code)) || code === 127;
   })) {
     unsupported('The SVG contains unsupported CSS escapes or directives.');
+  }
+  if (property === 'mix-blend-mode' || property === 'isolation') {
+    if (['inherit', 'initial', 'unset', 'revert', 'revert-layer'].includes(value)) return;
+    if (property === 'mix-blend-mode' ? !blendModes.includes(value as BlendMode) : !['auto', 'isolate'].includes(value))
+      unsupported('The SVG uses an unsupported compositing mode.');
+    return;
   }
   let rest = value;
   if (/url\s*\(/i.test(value)) {
@@ -844,7 +851,7 @@ const INHERITED_DEFAULTS: Readonly<Record<string, string>> = {
 };
 const OWN_DEFAULTS: Readonly<Record<string, string>> = {
   opacity: '1', display: 'inline', overflow: 'visible', filter: 'none', 'clip-path': 'none', mask: 'none',
-  'mask-type': 'luminance',
+  'mask-type': 'luminance', 'mix-blend-mode': 'normal', isolation: 'auto',
   'stop-color': 'black', 'stop-opacity': '1', 'flood-color': 'black', 'flood-opacity': '1',
   'lighting-color': 'white', transform: 'none', 'transform-origin': '0 0', 'transform-box': 'view-box',
   'vector-effect': 'none', 'alignment-baseline': 'baseline', 'baseline-shift': '0',

@@ -128,3 +128,16 @@
 .vector-editor-properties .vector-glyph-picker button { min-width: 2rem; font-size: 1rem; line-height: 1.15; padding: .3rem; }
 .vector-editor-properties .vector-glyph-picker button[aria-pressed=true] { border-color: var(--image-editor-accent); color: var(--image-editor-accent); background: #6d213017; }
 .vector-editor-properties .vector-glyph-picker button:focus-visible { outline-offset: -2px; }
+
+.vector-editor-properties .vector-graphic-effects summary svg { color: var(--image-editor-accent); vertical-align: middle; }
+.vector-editor-properties .vector-graphic-effects fieldset { gap: .5rem; padding: .5rem 0; }
+.vector-editor-properties .vector-graphic-effects :is(label,button,small) { overflow-wrap: anywhere; white-space: normal; }
+.vector-editor-properties .vector-graphic-effects .vector-fx-check { display: flex; align-items: center; gap: .4rem; }
+.vector-editor-properties .vector-graphic-effects .vector-property-grid { align-items: end; }
+.vector-editor-properties .vector-graphic-effects input[type="color"] { height: 2rem; padding: .1rem; }
+.vector-graphic-effects output { line-height: 2rem; font-size: .75rem; font-variant-numeric: tabular-nums; }
+.vector-graphic-effects .vector-editor-toolbar button { flex: 1 1 6rem; }
+.vector-graphic-effects button[aria-pressed=true] { border-color: var(--image-editor-accent); color: var(--image-editor-accent); }
+.vector-editor-canvas svg[data-effects-preview=true] { visibility: hidden; }
+.vector-editor-properties[data-effects-active=true] > :not(.vector-graphic-effects) { display: none; }
+.vector-editor-properties[data-effects-active=true] .vector-graphic-effects { margin: 0; }
