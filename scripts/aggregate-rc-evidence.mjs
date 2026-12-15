@@ -15,7 +15,8 @@ import { PKP_RELEASE_TARGETS } from './pkp-release-policy.mjs';
 export const REQUIRED_WORKFLOWS = Object.freeze([
   {
     id: 'ci.yml',
-    jobs: ['Build', 'Compile and test Studio', 'Browser regressions (no retries)',
+    jobs: ['Build', 'Compile and test Studio',
+      ...['provenance', 'print', 'editor', 'delivery'].map(suite => `Browser regressions (${suite}, no retries)`),
       ...[1, 2, 3, 4].map(shard => `Browser smoke (${shard}/4)`),
       ...['chrome-current', 'chrome-previous', 'edge-current', 'edge-previous', 'firefox-current'].map(target => `Release browser (${target})`),
       'Collaboration demo checks', 'Integration state PostgreSQL gate'],
