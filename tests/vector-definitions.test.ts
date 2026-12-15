@@ -6,9 +6,10 @@ import {
   DEFAULT_VECTOR_MASK, type VectorGradient, type VectorDefinitionEdit,
 } from '../src/services/vectorDefinitions.ts';
 import {
-  applyVectorDocumentEdit, inspectVectorDocument, multiplyVectorMatrices, parseVectorTransform,
+  applyVectorDocumentEdit, inspectVectorDocument, multiplyVectorMatrices, parseVectorTransform, readVectorPath,
 } from '../src/services/vectorDocumentEditing.ts';
 import { inspectSvgImage, resolveSvgPresentations } from '../src/services/svgImageEditing.ts';
+import { checkEffectCanvas, effectHandlePoint, moveEffectPoint, translatedEffectPath } from '../src/services/vectorEffectGeometry.ts';
 import { getVectorDefinitionsCopy } from '../src/i18n/vectorDefinitions.ts';
 
 const svg = (body: string, root = '') => '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100" ' + root + '>' + body + '</svg>';
@@ -329,3 +330,114 @@ for (const effect of ['clip', 'mask'] as const) {
     assert.throws(() => edit(source.replace('<path ', '<path d="M0 0 L1 1"/><path '), command));
   });
 }
+
+for (const effect of ['clip', 'mask'] as const) {
+  const clip = effect === 'clip', tag = clip ? 'clipPath' : 'mask';
+  const attr = clip ? 'clip-path' : 'mask', units = clip ? 'clipPathUnits' : 'maskContentUnits';
+  const source = svg('<defs><' + tag + ' id="both" ' + units + '="objectBoundingBox">' +
+    '<path id="left" d="M0 0 L.2 .1 V.9 Z" fill="white"/>' +
+    '<path id="right" d="M.6 .1 C.7 .1 .8 .4 .8 .8 Z" transform="translate(.1 .2)" opacity=".8"/>' +
+    '</' + tag + '></defs><g transform="translate(130 5) rotate(90)">' +
+    '<rect id="a" x="10" y="20" width="60" height="40" ' + attr + '="url(#both)"/></g>' +
+    '<rect id="b" x="2" width="30" height="25" ' + attr + '="url(#both)"/>');
+  test('canvas maps ' + effect + ' using the local shape box before rotation and respects per-target size', () => {
+    const view = inspect(source).objects;
+    assert.equal(view.a![effect]!.pathData, undefined);
+    const paths = view.a![effect]!.canvasPaths!;
+    assert.equal(paths.length, 2);
+    sameMatrix(paths[0]!.matrix, [0, 60, -40, 0, 110, 15]);
+    sameMatrix(paths[1]!.matrix, [0, 60, -40, 0, 102, 21]);
+    sameMatrix(view.b![effect]!.canvasPaths![1]!.matrix, [30, 0, 0, 25, 5, 5]);
+    const d = moveEffectPoint(readVectorPath(paths[1]!.d), paths[1]!.matrix, { index: 1, point: 'control1' }, { x: 90, y: 51 }, false);
+    assert.equal(d, 'M0.6 0.1 C0.5 0.3 0.8 0.4 0.8 0.8 Z');
+  });
+  test('editing one path in a shared ' + effect + ' keeps sibling order, references, original IDs and release history', () => {
+    const command = { type: 'effect-path', effect, id: 'a', pathIndex: 1, d: 'M.45 .2 Q.8 .6 .9 .3 Z', dx: 0, dy: 0 } as const;
+    const updated = edit(source, command), defs = inspect(updated).objects;
+    const selected = defs.a![effect]!, peer = defs.b![effect]!;
+    assert.notEqual(selected.id, peer.id);
+    assert.equal(peer.id, 'both');
+    assert.equal(xml(node(updated, 'both')), xml(node(source, 'both')));
+    const paths = Array.from(node(updated, selected.id).getElementsByTagName('path'));
+    assert.equal(paths.length, 2);
+    assert.equal(paths[0]!.getAttribute('d'), node(source, 'left').getAttribute('d'));
+    assert.equal(paths[0]!.getAttribute('fill'), 'white');
+    assert.equal(paths[1]!.getAttribute('d'), 'M0.45 0.2 Q0.8 0.6 0.9 0.3 Z');
+    assert.equal(paths[1]!.getAttribute('opacity'), '.8');
+    assert.equal(paths[1]!.getAttribute('transform'), 'translate(.1 .2)');
+    const ids = Array.from(doc(updated).getElementsByTagName('*')).map(n => n.getAttribute('id')).filter(Boolean);
+    assert.equal(new Set(ids).size, ids.length);
+    const again = edit(updated, { ...command, pathIndex: 0 });
+    assert.equal(doc(again).getElementsByTagName(tag).length, 2);
+    const restored = edit(again, { type: clip ? 'release-clip' : 'release-mask', ids: ['a'] });
+    assert.equal(paint(restored, 'a', attr), 'url(#both)');
+    assert.equal(doc(restored).getElementsByTagName(tag).length, 1);
+    for (const pathIndex of [undefined, -1, 0.5, 2, NaN]) assert.throws(() => edit(source, { ...command, pathIndex }));
+    for (const invalid of [source.replace('id="left"', 'id="left" data-omi-vector-locked="true"'),
+      source.replace('<defs>', '<defs data-omi-vector-locked="true">'), source.replace('<defs>', '<style>path {fill:red}</style><defs>'),
+      source.replace('<path id="left"', '<circle r="1"/><path id="left"')]) {
+      assert.throws(() => edit(invalid, command));
+      assert.ok(!inspect(invalid).objects.a![effect]!.canvasPaths?.length);
+    }
+  });
+  test('canvas withholds ' + effect + ' handles for zero area and singular transforms', () => {
+    assert.equal(inspect(source.replace('width="60"', 'width="0"')).objects.a![effect]!.canvasPaths!.length, 0);
+    assert.equal(inspect(source.replace('rotate(90)', 'scale(0)')).objects.a![effect]!.canvasPaths!.length, 0);
+  });
+}
+
+test('world movement preserves control handles, arc parameters, closure and the unmodified snapshot', () => {
+  const d = 'M0 5 C2 0 4 5 7 8 A6 4 30 1 0 0 5 Z', segments = readVectorPath(d);
+  assert.equal(moveEffectPoint(segments, [0, 2, -3, 0, 30, 0], { index: 0, point: 'end' }, { x: 12, y: 4 }, true),
+    'M2 6 C4 1 6 6 9 9 A6 4 30 1 0 2 6 Z');
+  assert.equal(translatedEffectPath(segments, 0, 0), d);
+  assert.throws(() => effectHandlePoint(segments, { index: 0, point: 'control1' }));
+  assert.throws(() => checkEffectCanvas(segments, [10_000_000, 0, 0, 1, 0, 0]));
+  assert.throws(() => checkEffectCanvas(readVectorPath('M0 0 ' + 'L1 2 '.repeat(2048)), [1, 0, 0, 1, 0, 0]));
+});
+
+test('clipPath and shape transforms compose after the selected target matrix', () => {
+  const source = svg('<defs><clipPath id="local" transform="translate(4 9)"><path transform="scale(2 3)" d="M1 1L4 5Z"/></clipPath></defs>' +
+    '<rect id="a" width="33" height="20" transform="scale(2)" clip-path="url(#local)"/>');
+  sameMatrix(inspect(source).objects.a!.clip!.canvasPaths![0]!.matrix, [4, 0, 0, 6, 8, 18]);
+});
+
+test('text baseline edits preserve the label, original curve, text layout and adjusted offset on release', () => {
+  const source = svg('<path id="curve" transform="translate(20 30)" d="M1 1L70 20" pathLength="120"/>' +
+    '<text id="a" x="30" y="12" transform="scale(2)" fill="red">Árvíz — OMI</text>');
+  const attached = edit(source, { type: 'text-path', id: 'a', pathId: 'curve', startOffset: 25, offsetUnit: 'percent', anchor: 'middle' });
+  const original = inspect(attached).objects.a!.textPath!;
+  sameMatrix(original.canvasPath!.matrix, [1, 0, 0, 1, 20, 30]);
+  const d = 'M5 5 C12 13 14 15 50 40';
+  const after = edit(attached, { type: 'text-baseline', id: 'a', d });
+  const current = inspect(after).objects.a!.textPath!;
+  assert.equal(current.canvasPath!.d, d);
+  assert.notEqual(current.pathId, original.pathId);
+  assert.equal(current.sourceId, 'curve');
+  assert.equal(node(after, current.pathId).getAttribute('pathLength'), '120');
+  assert.equal(current.startOffset, 25);
+  assert.equal(current.anchor, 'middle');
+  assert.equal(current.offsetUnit, 'percent');
+  assert.equal(current.text, 'Árvíz — OMI');
+  assert.equal(node(after, 'curve').getAttribute('d'), 'M1 1L70 20');
+  const released = edit(after, { type: 'release-text-path', id: 'a' });
+  assert.equal(node(released, 'a').getAttribute('x'), '30');
+  assert.equal(node(released, 'a').getAttribute('y'), '12');
+  assert.equal(doc(released).getElementsByTagName('path').length, 1);
+});
+
+test('imported labels sharing an xlink baseline can diverge without rewriting the other label', () => {
+  const source = svg('<defs><path id="shared" d="M0 50 L100 50"/></defs>' +
+    ['a', 'b'].map(id => '<text id="' + id + '"><textPath xlink:href="#shared">' + id + '</textPath></text>').join(''),
+  'xmlns:xlink="http://www.w3.org/1999/xlink"');
+  const change = { type: 'text-baseline', id: 'a', d: 'M0 10 Q40 50 100 40' } as const;
+  const after = edit(source, change), view = inspect(after).objects;
+  assert.equal(view.b!.textPath!.pathId, 'shared');
+  assert.equal(view.b!.textPath!.canvasPath!.d, 'M0 50 L100 50');
+  assert.equal(view.a!.textPath!.canvasPath!.d, change.d);
+  assert.notEqual(view.a!.textPath!.pathId, 'shared');
+  assert.throws(() => edit(source, { ...change, d: 'M0 0' }));
+  assert.throws(() => edit(source.replace('<defs>', '<style>text {fill:blue}</style><defs>'), change));
+  assert.throws(() => edit(source.replace('<path ', '<path data-omi-vector-locked="true" '), change));
+  assert.throws(() => edit(source.replace('<text id="a"', '<text data-omi-vector-locked="true" id="a"'), change));
+});

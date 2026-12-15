@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   applyVectorDefinitionEdit, defaultVectorGradient, reverseVectorGradient, DEFAULT_VECTOR_MASK, inspectVectorDefinitions,
-  type VectorDefinitionEdit, type VectorGradient, type VectorGradientStop, type VectorMaskSettings, type VectorTextPathSettings,
+  type VectorDefinitionEdit, type VectorEffectPath, type VectorGradient, type VectorGradientStop, type VectorMaskSettings, type VectorTextPathSettings,
 } from '../services/vectorDefinitions';
 import { getVectorDefinitionsCopy } from '../i18n/vectorDefinitions';
 import './vector-definition-controls.css';
 
 export interface VectorDefinitionControlsProps {
+  onEditEffect(id: string, effect: 'clip' | 'mask' | 'text', path: VectorEffectPath): void;
   value: string; selected: string[]; locale: string; disabled: boolean; onChange(svg: string): void;
 }
 const SOURCE_SHAPES = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polygon', 'polyline']);
@@ -53,7 +54,7 @@ function EffectPathEditor({ id, effect, d, copy, apply }: {
 
 /** Controls create validated, isolated definitions. Imported artwork is never
  * inserted as page markup; the gradient preview is also an isolated SVG image. */
-export function VectorDefinitionControls({ value, selected, locale, disabled, onChange }: VectorDefinitionControlsProps) {
+export function VectorDefinitionControls({ value, selected, locale, disabled, onChange, onEditEffect }: VectorDefinitionControlsProps) {
   const copy = getVectorDefinitionsCopy(locale);
   const inspection = useMemo(() => { try { return inspectVectorDefinitions(value); } catch { return null; } }, [value]);
   const selectionKey = selected.join('\0');
@@ -81,6 +82,15 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
   const hasClip = picked.some(element => inspection?.objects[element.id]?.clip);
   const hasMask = picked.some(element => inspection?.objects[element.id]?.mask);
   const single = ids.length === 1 ? inspection?.objects[ids[0]!] : undefined;
+  function canvasButtons(effect: 'clip' | 'mask') {
+    const paths = single?.[effect]?.canvasPaths;
+    if (!paths?.length) return null;
+    const label = effect === 'clip' ? copy.clipCanvas : copy.maskCanvas;
+    return <div className="vector-editor-toolbar">{paths.map(path =>
+      <button key={path.index} type="button" onClick={() => onEditEffect(ids[0]!, effect, path)}>
+        {label}{single?.[effect]?.pathData ? '' : ' ' + (path.index + 1)}
+      </button>)}</div>;
+  }
   const textReady = !!textObject && (!pathState || pathState.supported);
   const preview = useMemo(() => {
     try { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(applyVectorDefinitionEdit(PREVIEW,
@@ -240,6 +250,7 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
           <button type="button" disabled={!hasClip} onClick={() => apply({ type: 'release-clip', ids })}>{copy.releaseClip}</button>
         </div>
         {hasClip ? <p>{copy.currentClip}</p> : null}
+        {canvasButtons('clip')}
         {single?.clip?.pathData ? <EffectPathEditor key={JSON.stringify([ids[0], single.clip.id])}
           id={ids[0]!} effect="clip" d={single.clip.pathData} copy={copy} apply={apply} /> : null}
         <label>{copy.maskMode}<select aria-label={copy.maskMode} value={mask.mode}
@@ -258,6 +269,7 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
           <button type="button" disabled={!hasMask} onClick={() => apply({ type: 'release-mask', ids })}>{copy.releaseMask}</button>
         </div>
         {hasMask ? <p>{copy.currentMask}</p> : null}
+        {canvasButtons('mask')}
         {single?.mask?.pathData ? <EffectPathEditor key={JSON.stringify([ids[0], single.mask.id])}
           id={ids[0]!} effect="mask" d={single.mask.pathData} copy={copy} apply={apply} /> : null}
         <p className="image-editor-hint">{copy.sourceRetained}</p>
@@ -287,6 +299,8 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
           <button type="button" disabled={!pathState} onClick={() => apply({ type: 'update-text-path', id: textObject.id,
             text: pathText, ...textSettings })}>{copy.updateText}</button>
         </div>
+        {pathState?.canvasPath && ids.length === 1 ? <button type="button"
+          onClick={() => onEditEffect(textObject.id, 'text', pathState.canvasPath!)}>{copy.textCanvas}</button> : null}
         <p className="image-editor-hint">{copy.pathHint}</p>
         {pathState && !pathState.restorable ? <div className="vector-property-grid">
           <Numeric label={copy.detachX} value={releasePosition.x} onChange={x => setReleasePosition(current => ({ ...current, x }))} />
