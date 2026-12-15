@@ -196,3 +196,45 @@ test('OMP JATS preparation binds an immutable proof image set and uses PNG fallb
     }
   }
 });
+
+test('JATS compatibility PNG renders graphic effects without changing the editable SVG', async ({ page }) => {
+  await installMockStudioApi(page); await page.goto('/');
+  const transfer = await page.evaluate(async capability => {
+    const [{ prepareJatsImages }, { createVersionedTestManuscript }, { applyVectorDocumentEdit }] = await Promise.all([
+      import('/src/services/publicationArtifact.ts'), import('/tests/testManuscriptFixture.ts'),
+      import('/src/services/vectorDocumentEditing.ts'),
+    ]);
+    const results = [];
+    for (const withShadow of [false, true]) {
+      const drawing = applyVectorDocumentEdit('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100">' +
+        '<rect width="60" height="80" fill="#ffff00"/><rect id="card" x="20" y="10" width="80" height="60" fill="#00ffff"/></svg>',
+        { type: 'effects', id: 'card', settings: { blend: 'multiply', ...(withShadow && {
+          filter: { blur: 1, shadow: { x: 25, y: 0, blur: 2, opacity: .8, color: '#000000' } },
+        }) } });
+      const manuscript = createVersionedTestManuscript();
+      const visual = { kind: 'image' as const, src: 'data:image/svg+xml,' + encodeURIComponent(drawing),
+        mediaType: 'image/svg+xml', alt: 'Overlapping rectangles' };
+      manuscript.sections[0]!.blocks = [{ id: 'svg', type: 'image', content: '', visual }];
+      const original = JSON.stringify(manuscript);
+      const output = await prepareJatsImages(manuscript, manuscript.id,
+        'https://journal.example.test/12/13/OMI_IMAGE_SHA256', capability);
+      const image = output.images[0]!, png = new Image();
+      png.src = 'data:' + image.mediaType + ';base64,' + image.contentBase64;
+      await png.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = 160; canvas.height = 100;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(png, 0, 0, 160, 100);
+      results.push({ media: image.mediaType, preserved: original === JSON.stringify(manuscript),
+        overlap: Array.from(context.getImageData(40, 35, 1, 1).data), alpha: context.getImageData(115, 35, 1, 1).data[3] });
+    }
+    return results;
+  }, support);
+  for (const result of transfer) {
+    expect(result.media).toBe('image/png');
+    expect(result.preserved).toBe(true);
+    expect(result.overlap).toEqual([0, 255, 0, 255]);
+  }
+  expect(transfer[0]!.alpha).toBe(0);
+  expect(transfer[1]!.alpha).toBeGreaterThan(180);
+});

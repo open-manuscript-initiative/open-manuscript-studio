@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
-  CaseSensitive, Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
+  Blend, CaseSensitive, Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
 } from 'lucide-react';
+import { getVectorEffectsCopy } from '../i18n/vectorEffects';
+import { useEffectsPreview, VectorEffectsControls } from './VectorEffectsControls';
 import { textLengthInUnits } from '../services/vectorTypography';
 import { getVectorTypographyCopy } from '../i18n/vectorTypography';
 import { GlyphControls, LetterControls, outlinedGroup } from './VectorTypographyControls';
@@ -165,9 +167,12 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   useEffect(() => { setNodeGroup([]); setAddNodes(false); }, [first?.id, nodeTopology, tool]);
   const waiting = operation !== null;
   const drawing = points.length > 0 || pen.length > 0;
-  const baseBlocked = disabled || waiting || dragging || drawing;
-  const blocked = baseBlocked || pathOperationPending;
   const protectedSelection = hasProtectedSelection(view?.elements ?? [], picked);
+  const fxCopy = getVectorEffectsCopy(locale);
+  const fxDisabled = disabled || waiting || dragging || drawing || pathOperationPending || protectedSelection || !!effectSession;
+  const fx = useEffectsPreview(view?.svg, first, fxDisabled);
+  const baseBlocked = disabled || waiting || dragging || drawing || !!fx.draft;
+  const blocked = baseBlocked || pathOperationPending;
   const contentBlocked = blocked || protectedSelection;
   const artwork = useMemo(() => {
     const values = new Set<string>();
@@ -183,7 +188,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   useEffect(() => { if (contentBlocked && sampling) setTool('select'); }, [contentBlocked, sampling]);
   const preview = !contentBlocked && proposal && proposal.source === view?.svg && proposal.id === first?.id ? proposal : undefined;
   useEffect(() => { setProposal(undefined); }, [value, first?.id, measure, disabled]);
-  const pending = !!effectSession || dragging || waiting || drawing || pathOperationPending;
+  const pending = !!effectSession || !!fx.draft || dragging || waiting || drawing || pathOperationPending;
   const layers = view?.elements.filter(element => element.isLayer) ?? [];
   const drawingLayer = activeLayer ? layers.find(element => element.id === activeLayer) : undefined;
   const drawingLayerAvailable = !activeLayer || !!drawingLayer && !drawingLayer.hidden && !drawingLayer.locked;
@@ -196,7 +201,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   useEffect(() => () => { pendingController.current?.abort(); fontReadGeneration.current++; }, []);
   // Commit a replacement image in the same frame that revokes the previous
   // URL. A drag ending on the last preview should keep that preview alive.
-  const canvasSvg = view?.svg;
+  const canvasSvg = fx.preview ?? view?.svg;
   useLayoutEffect(() => {
     if (!canvasSvg) { setUrl(''); return; }
     const next = URL.createObjectURL(new Blob([canvasSvg], { type: 'image/svg+xml' }));
@@ -327,7 +332,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
     selectNodes(nodeLayout.anchors, activeNode >= 0 ? nodeIndex : nodeLayout.anchors[0]);
   }
   function start(event: PointerEvent<SVGSVGElement>, handle?: Handle) {
-    if (!view || disabled || waiting || pathOperationPending || dragging || event.button !== 0) return;
+    if (!view || disabled || waiting || fx.draft || pathOperationPending || dragging || event.button !== 0) return;
     const point = pointAt(event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault(); event.stopPropagation();
@@ -388,7 +393,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   function startPenHandle(event: PointerEvent<SVGCircleElement>, index: number, side: 'incoming' | 'outgoing') {
     event.stopPropagation();
     const base = penBase.current, anchor = penRef.current[index];
-    if (!base || !anchor || disabled || waiting || dragging || event.button !== 0 || base.source !== value) return;
+    if (!base || !anchor || disabled || waiting || fx.draft || dragging || event.button !== 0 || base.source !== value) return;
     event.preventDefault(); overlay.current?.focus({ preventScroll: true });
     beginGesture(event, { kind: 'pen', pointerId: event.pointerId, start: anchor, base: base.svg,
       output: base.svg, source: base.source, ids: [], penBefore: penRef.current, penHandle: { index, side }, targets: base.targets });
@@ -957,7 +962,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         </li>)}</ul> : null}
       </fieldset>
     </details>;
-  const layerPanel = <aside hidden={!layersOpen} className="vector-editor-elements" aria-label={copy.layers}>
+  const layerPanel = <aside hidden={!layersOpen || !!fx.draft} className="vector-editor-elements" aria-label={copy.layers}>
         <h3><Layers size={15} aria-hidden="true" />{copy.layers}</h3>
         <label className="vector-active-layer">{copy.activeLayer}<select aria-label={copy.activeLayer} disabled={blocked}
           value={activeLayer ?? ''} onChange={event => setActiveLayer(event.target.value || null)}>
@@ -1009,7 +1014,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
           </div>)}
         </div>
       </aside>;
-  const properties = <aside className="vector-editor-properties" aria-label={copy.properties}>
+  const properties = <aside className="vector-editor-properties" data-effects-active={!!fx.draft} aria-label={copy.properties}>
         {tracing}
         <VectorArtboardControls copy={copy} board={view} frame={frame} unit={measure} disabled={blocked}
           blank={!view.elements.length} onResize={resizeBoard} />
@@ -1028,6 +1033,8 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         <h3><SlidersHorizontal size={15} aria-hidden="true" />{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
           {protectedSelection ? <p className="image-editor-notice">{copy.selectionProtected}</p> : null}
+          {first && <VectorEffectsControls key={first.id} api={fx} item={first} copy={fxCopy}
+            disabled={fxDisabled} onApply={externalChange} />}
           <fieldset disabled={contentBlocked}>
           {lettering && first && <GlyphControls key={first.id} group={lettering} selected={first.id} elements={view.elements}
             panel={glyphPanel} copy={typography} onSelect={id => {
@@ -1163,7 +1170,9 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         </>}
       </aside>;
   return <section className="vector-editor" aria-label={copy.objects} onKeyDown={clipboardKey} onKeyDownCapture={event => {
-    if (preview && event.key === 'Escape') {
+    if (fx.draft && event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); fx.cancel();
+    } else if (preview && event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); setProposal(undefined);
     } else if (sampling && event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); setTool('select');
@@ -1187,14 +1196,18 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         <ArtworkTool icon={Shapes} label={shapes.shapes} disabled={blocked || !drawingLayerAvailable} onClick={() => {
           if (shapePanel.current) { shapePanel.current.open = true; reveal(shapePanel.current); }
         }} />
+        <ArtworkTool icon={Blend} label={fxCopy.title} disabled={fxDisabled || !first} aria-pressed={!!fx.draft}
+          onClick={() => {
+            if (fx.panel.current) { fx.panel.current.open = true; reveal(fx.panel.current); }
+          }} />
         <ArtworkTool icon={Pipette} label={colors.pipette} aria-pressed={sampling} disabled={contentBlocked} onClick={() => {
           onEndGroup(); setEmptySample(false); setTool(sampling ? 'select' : 'eyedropper');
           if (!sampling && palettePanel.current) { palettePanel.current.open = true; reveal(palettePanel.current); }
         }} />
-        <ArtworkTool icon={Palette} label={colors.palette} disabled={dragging} onClick={() => {
+        <ArtworkTool icon={Palette} label={colors.palette} disabled={dragging || !!fx.draft} onClick={() => {
           if (palettePanel.current) { palettePanel.current.open = true; reveal(palettePanel.current); }
         }} />
-        <ArtworkTool icon={Layers} label={copy.layers} aria-pressed={expanded && layersOpen} disabled={dragging}
+        <ArtworkTool icon={Layers} label={copy.layers} aria-pressed={expanded && layersOpen && !fx.draft} disabled={dragging || !!fx.draft}
           onClick={() => { if (!expanded) reveal(); setLayersOpen(!expanded || !layersOpen); }} />
       </>}
       toolbar={<>
@@ -1221,13 +1234,13 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
           }}>{copy.cancelOperation}</button></div> : null}
         <VectorCanvasZoom locale={locale} zoom={zoom} setZoom={setZoom} disabled={dragging} />
       </>}
-      hint={sampling ? <span role="status">{emptySample ? colors.transparent : colors.sample}</span> : copied ? <span role="status">{copy.copied}</span> : tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
+      hint={fx.draft ? <span role="status">{fx.original ? fxCopy.original : fxCopy.preview}</span> : sampling ? <span role="status">{emptySample ? colors.transparent : colors.sample}</span> : copied ? <span role="status">{copy.copied}</span> : tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
       dock={<>{layerPanel}{properties}</>}>
       <div className="vector-paper" data-rulers={rulers}>
       <div className="vector-editor-canvas-scroll">
         <div className="vector-editor-canvas" style={vectorCanvasStyle(view, zoom)}>
           {url ? <img ref={image} src={url} alt="" draggable={false} /> : null}
-          <svg ref={overlay} className={sampling ? 'is-sampling' : undefined} onPointerDownCapture={sample} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
+          <svg ref={overlay} data-effects-preview={fx.draft ? 'true' : undefined} className={sampling ? 'is-sampling' : undefined} onPointerDownCapture={sample} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
             preserveAspectRatio={view.preserveAspectRatio ?? 'xMidYMid meet'} tabIndex={0} role="application" aria-label={copy.canvas}
             onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={event => finish(event)}
             onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}

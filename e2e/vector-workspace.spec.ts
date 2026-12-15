@@ -409,3 +409,98 @@ test('individual letter placement, editable glyphs and original type survive app
   await button('Apply changes').click();
   await expect(dialog).toHaveCount(0);
 });
+
+test('graphic effects preview, blending, shadows and blur survive OMI and JSON with one undo step', async ({ page }) => {
+  test.setTimeout(85_000);
+  const dialog = await openAdvancedVectorEditor(page,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">' +
+    '<rect x="30" y="40" width="120" height="150" fill="#ffff00"/>' +
+    '<rect id="card" x="100" y="60" width="140" height="100" fill="#00ffff"/></svg>');
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  const field = (name: string) => dialog.getByRole('spinbutton', { name, exact: true });
+  const blend = dialog.getByRole('combobox', { name: 'Blend mode', exact: true });
+  const shadow = dialog.getByRole('checkbox', { name: 'Drop shadow', exact: true });
+  const card = dialog.locator('[data-element-id="card"]');
+  await card.click();
+  await button('Graphic effects').click();
+  const original = await vectorDraft(page);
+  await blend.selectOption('multiply');
+  await expect(button('Apply effects')).toBeEnabled();
+  expect(await vectorDraftPixel(page, 125, 100)).toEqual([0, 255, 0, 255]);
+  await expect(button('Apply changes')).toBeDisabled();
+  await button('Show original').click();
+  expect(await vectorDraft(page)).toBe(original);
+  await page.keyboard.press('Escape');
+  await expect(blend).toHaveValue('normal');
+  await blend.selectOption('multiply');
+  await shadow.check();
+  await fillStudioField(field('Offset X'), '36');
+  await fillStudioField(field('Offset Y'), '0');
+  await fillStudioField(field('Shadow opacity (%)'), '70');
+  await fillStudioField(field('Gaussian blur'), '129');
+  await expect(dialog.getByText('Check the values or reduce the effect size.')).toBeVisible();
+  await expect(button('Apply effects')).toBeDisabled();
+  await fillStudioField(field('Gaussian blur'), '3');
+  await expect(button('Apply effects')).toBeEnabled();
+  const expected = await vectorDraft(page);
+  expect(expected).toContain('<feDropShadow');
+  expect(expected).toContain('<feGaussianBlur');
+  expect((await vectorDraftPixel(page, 258, 105))[3]).toBeGreaterThan(155);
+  const edge = (await vectorDraftPixel(page, 190, 58))[3]!;
+  expect(edge).toBeGreaterThan(5);
+  expect(edge).toBeLessThan(160);
+  await button('Apply effects').click();
+  await button('Undo').click();
+  expect(await vectorDraft(page)).toBe(original);
+  await button('Redo').click();
+  expect(await vectorDraft(page)).toBe(expected);
+  await button('Apply changes').click();
+  await expect(dialog).toHaveCount(0);
+  const portable = await reopenPortableVector(page);
+  expect(portable.valid).toBe(true);
+  expect(portable.nativeSvg).toBe(expected);
+  expect(portable.jsonSvg).toBe(expected);
+  await page.getByRole('button', { name: 'Edit image', exact: true }).click();
+  await button('Object editing').click();
+  await card.click();
+  await button('Graphic effects').click();
+  await expect(blend).toHaveValue('multiply');
+  await expect(field('Offset X')).toHaveValue('36');
+  await expect(field('Shadow opacity (%)')).toHaveValue('70');
+  await expect(field('Gaussian blur')).toHaveValue('3');
+  await button('Clear effects').click();
+  await button('Apply effects').click();
+  expect(await vectorDraft(page)).not.toContain('<filter');
+  expect(await vectorDraftPixel(page, 125, 100)).toEqual([0, 255, 255, 255]);
+  expect((await vectorDraftPixel(page, 258, 105))[3]).toBe(0);
+});
+
+test('graphic effects isolate blending and preserve custom filters until explicitly detached', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">' +
+    '<defs><filter id="custom"><feOffset dx="12" dy="6"/></filter></defs>' +
+    '<rect width="300" height="180" fill="#ffff00"/><g id="layer" data-omi-vector-layer="true">' +
+    '<rect width="100" height="100" style="mix-blend-mode:multiply" fill="#00ffff"/></g>' +
+    '<circle id="circle" cx="250" cy="150" r="20" filter="url(#custom)"/></svg>');
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  expect(await vectorDraftPixel(page, 50, 50)).toEqual([0, 255, 0, 255]);
+  await dialog.locator('[data-element-id="layer"]').click();
+  await button('Graphic effects').click();
+  await dialog.getByRole('checkbox', { name: 'Isolate blending inside group' }).check();
+  await button('Apply effects').click();
+  expect(await vectorDraftPixel(page, 50, 50)).toEqual([0, 255, 255, 255]);
+  await dialog.locator('[data-element-id="circle"]').click();
+  await button('Graphic effects').click();
+  const detach = dialog.getByRole('checkbox', { name: 'Detach custom filter' });
+  await expect(detach).toBeVisible();
+  await dialog.getByRole('combobox', { name: 'Blend mode' }).selectOption('screen');
+  await button('Apply effects').click();
+  expect(await vectorDraftAttribute(page, 'circle', 'filter')).toBe('url(#custom)');
+  await detach.check();
+  await button('Discard preview').click();
+  expect(await vectorDraftAttribute(page, 'circle', 'filter')).toBe('url(#custom)');
+  await detach.check();
+  await button('Apply effects').click();
+  expect(await vectorDraftAttribute(page, 'circle', 'filter')).toBe('none');
+  expect(await vectorDraft(page)).toContain('<feOffset');
+});

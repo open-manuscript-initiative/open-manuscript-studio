@@ -79,6 +79,8 @@ function assertStablePaint(value: string, all: XmlElement[]): void {
 }
 function assertSupportedStyles(info: VectorElementInfo, element: XmlElement, operation: VectorPathOperation, all: XmlElement[]): void {
   const attributes = info.attributes;
+  if ((attributes['mix-blend-mode'] ?? 'normal') !== 'normal' || (attributes.isolation ?? 'auto') !== 'auto')
+    unsupported('Remove blending and isolation before changing path structure.');
   for (const name of ['filter', 'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end'])
     if ((attributes[name] ?? 'none') !== 'none') unsupported('Remove object filters, clips, masks, and markers before changing this path structure.');
   if ((attributes['vector-effect'] ?? 'none') !== 'none') unsupported('Convert the non-scaling stroke to an ordinary stroke before this operation.');

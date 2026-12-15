@@ -1,6 +1,7 @@
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
 import { ImageEditingError, normalizeVectorArtboard, type VectorArtboard } from '../model/imageEditing';
 import { arrowColor, arrowInfo, createArrow, markerId, pruneArrowheads, type ArrowEnd, type ArrowInfo, type ArrowSettings } from './vectorArrowheads';
+import { effectProperties, pruneEffects, readFilter, type GraphicEffects, type FilterSettings } from './vectorEffects';
 import { readShape, shapeBox, shapeMetadata, shapePathData, SHAPE_KEY, type ShapeSettings } from './vectorShapes';
 import { editableLetters, letterBounds, restoreOutlinedText, setLetterPosition, type LetterLayout } from './vectorTypography';
 import type { LetterPosition } from './vectorFontOutlineProtocol';
@@ -32,6 +33,7 @@ export interface VectorElementInfo {
   id: string; tag: string; label: string; parentId?: string; depth: number;
   arrows?: Partial<Record<ArrowEnd, ArrowInfo>>;
   letters?: LetterLayout;
+  effects?: FilterSettings;
   attributes: Record<string, string>; text?: string; path?: VectorPathSegment[];
   /** Editor metadata is stored in the SVG; effective flags include ancestors. */
   isLayer: boolean; ownLocked: boolean; locked: boolean; ownHidden: boolean; hidden: boolean;
@@ -61,6 +63,7 @@ export type VectorDocumentEdit =
   | { type: 'letter'; id: string; index: number; position: LetterPosition | null }
   | { type: 'restore-text'; id: string }
   | { type: 'reshape'; id: string; settings: ShapeSettings }
+  | { type: 'effects'; id: string; settings: GraphicEffects }
   | { type: 'arrows'; id: string; settings: ArrowSettings }
   | { type: 'paint'; ids: string[]; channel: 'fill' | 'stroke'; rgb: string }
   | { type: 'attributes'; id: string; attributes: Record<string, string | number | null>; text?: string }
@@ -511,6 +514,7 @@ function inspect(source: string, identifyStops = false): Inspected {
   const list: VectorElementInfo[] = [], byId = new Map<string, XmlElement>(), parentMatrices = new Map<string, VectorMatrix>(), viewports = new Map<string, VectorBounds>();
   const allNodes = new Map(allElements(root).filter(element => element.hasAttribute('id')).map(element => [element.getAttribute('id')!, element]));
   const presentations = resolveSvgPresentations(new TextEncoder().encode(serialized(document)));
+  const hasStyles = !!root.getElementsByTagName('style').length;
   const outer = root.cloneNode(false) as XmlElement;
   outer.setAttribute('x', '0'); outer.setAttribute('y', '0'); outer.setAttribute('width', String(admitted.width)); outer.setAttribute('height', String(admitted.height));
   const rootViewport = nestedViewport(outer, { x: 0, y: 0, width: admitted.width, height: admitted.height }).matrix;
@@ -546,6 +550,8 @@ function inspect(source: string, identifyStops = false): Inspected {
       const info = ref && arrowInfo(allNodes.get(ref), side);
       if (info) (entry.arrows ??= {})[side] = info;
     }
+    const filter = markerId(resolved.filter);
+    if (filter) entry.effects = readFilter(allNodes.get(filter), hasStyles, presentations);
     if (tag === 'text') {
       entry.text = renderedText(element);
       entry.letters = editableLetters(element, entry.text, resolved);
@@ -620,7 +626,7 @@ function localReferences(element: XmlElement, presentation?: Record<string, stri
   });
   if (presentation) values.push(...Object.values(presentation));
   if (element.localName === 'style') values.push(element.textContent ?? '');
-  for (const value of values) for (const match of value.matchAll(/url\(\s*['"]?#([A-Za-z0-9_.:-]+)['"]?\s*\)/g)) result.push(match[1]!);
+  for (const raw of values) for (const match of raw.replace(/\/\*[\s\S]*?\*\//g, ' ').matchAll(/url\(\s*['"]?#([A-Za-z0-9_.:-]+)['"]?\s*\)/gi)) result.push(match[1]!);
   return result;
 }
 
@@ -1132,6 +1138,21 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       setLetterPosition(one(command.id), layout, command.index, command.position);
       break;
     }
+    case 'effects': {
+      const element = one(command.id);
+      const item = state.elements.find(el => el.id === command.id)!;
+      const box = item.geometryBox ?? transformedBounds(item.bounds, invertVectorMatrix(item.matrix));
+      const stroke = item.attributes.stroke === 'none' ? 0 : Number.parseFloat(item.attributes['stroke-width'] ?? '1') || 0;
+      const values = effectProperties(root, command.settings, box, Math.max(stroke, 0), stem => uniqueId(state.document, stem));
+      const declarations = style(element);
+      for (const [name, value] of Object.entries(values)) {
+        if (name === 'filter') element.setAttribute(name, value);
+        else element.removeAttribute(name);
+        declarations[name] = value + ' !important';
+      }
+      element.setAttribute('style', Object.entries(declarations).map(([name, value]) => name + ':' + value).join(';'));
+      break;
+    }
     case 'restore-text': {
       if (state.elements.some(el => (el.id === command.id && el.isLayer) || (el.parentId === command.id && el.hidden)))
         unsupported('Restore a lettering group with visible glyphs.');
@@ -1249,6 +1270,11 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       element.setAttribute('d', serializeVectorPath(next)); break;
     }
     default: invalid('The vector operation is unsupported.');
+  }
+  if ((command.type === 'effects' || command.type === 'delete' || command.type === 'restore-text') &&
+      root.getElementsByTagNameNS(SVG, 'filter').length) {
+    const referenced = new Set(allElements(root).flatMap(node => localReferences(node)));
+    pruneEffects(root, referenced);
   }
   if (command.type === 'arrows' || command.type === 'delete' ||
       (command.type === 'paint' && command.channel === 'stroke') ||
