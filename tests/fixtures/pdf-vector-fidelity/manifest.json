@@ -1,0 +1,802 @@
+{
+  "format": "omi-pdf-vector-fidelity/1",
+  "version": 1,
+  "title": "PDF-vektorhűségi referencia-kézirat",
+  "source_pr": "https://github.com/open-manuscript-initiative/open-manuscript-studio/pull/1504",
+  "source_guide": "docs/image-editing.hu.md",
+  "generated_by": "scripts/generate-pdf-vector-fixture.ts",
+  "manuscript": "manuscript.omi.json",
+  "container": "manuscript.omi",
+  "reference_html": "reference.html",
+  "sources": {
+    "browser": {
+      "file": "reference.html",
+      "builder": "buildPdfArtifactDocument(manuscript, profile, \"print\", \"publication\")",
+      "sha256": "55deeb9d28407f6ddeff39ed39dc75ea96535be7487b227ac27969c874ee3d87"
+    },
+    "local": {
+      "file": "local-source.html",
+      "builder": "buildSelectedPdfSource(manuscript, profile, \"print\", \"publication\")",
+      "sha256": "b2edbcf7cf30969374e5d4b8d3de66f55c8ef42c55aeef681c346ea1a49815d2"
+    },
+    "press": {
+      "file": "press-source.html",
+      "builder": "buildPressHtml(manuscript, profile, manifest.press_settings)",
+      "sha256": "b2edbcf7cf30969374e5d4b8d3de66f55c8ef42c55aeef681c346ea1a49815d2"
+    }
+  },
+  "press_settings": {
+    "version": 1,
+    "standard": "pdfx-4",
+    "condition": "fogra51",
+    "intent": "relative",
+    "blackPointCompensation": true,
+    "preserveBlack": true,
+    "overprint": "preserve",
+    "bleedMm": 0,
+    "cropMarks": false,
+    "maxInkPercent": 300,
+    "inks": []
+  },
+  "page_count": 9,
+  "page_size_mm": [
+    210,
+    297
+  ],
+  "coordinate_system": "SVG coordinates use a top-left origin. art_box_mm is [left, top, width, height] relative to the A4 trim page. PDF points = mm * 72 / 25.4; PDF content streams may use a bottom-left origin.",
+  "font": {
+    "path": "fonts/omi-vector-fixture.otf",
+    "sha256": "64e42fcab9a02ffb1d87b8ff8b79e09a87d3378937d30b67e462310f3081aff3",
+    "family": "OMI Vector Fidelity Fixture Regular",
+    "license": "MIT; fonts/LICENSE.txt",
+    "source": "Synthetic A/O paths from e2e/svg-image-editing.spec.ts (#1504); encoded with OpenType.js and outlined with src/services/vectorFontOutlineKernel.ts.",
+    "scope": "Real static OpenType/CFF contours from a synthetic font. No claim about all fonts, TrueType hinting, variable fonts, ligatures or complex scripts."
+  },
+  "visual_scope": "sRGB compositing and geometry probes over a white page; these are not an ICC/CMYK colour proof or independent PDF/X certification. Object checks and rendered probes are both required. A missing renderer or artifact is unverified, never passed.",
+  "cases": [
+    {
+      "id": "font-outlines",
+      "title": "Szerkesztett OTF-betűkontúrok és belső nyílások",
+      "page": 1,
+      "block_id": "vector-font-outlines",
+      "svg": "svg/font-outlines.svg",
+      "source_svg": "svg/font-outlines.source.svg",
+      "sha256": "e2950af733e08509adfda4695cd515bdc6c8b57469309780ecb951a5b531df44",
+      "source_sha256": "5f5f2ec20ba853c798506e925c269c4dad06dc6bc0d09f8ff6498fe2b06567af",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "painted_paths": {
+          "min": 3
+        },
+        "curves": {
+          "min": 5
+        }
+      },
+      "visual_probes": [
+        {
+          "id": "o-stem",
+          "x": 88,
+          "y": 350,
+          "rgb": [
+            36,
+            60,
+            90
+          ],
+          "tolerance": 4,
+          "meaning": "Az első O valóban látható."
+        },
+        {
+          "id": "o-counter",
+          "x": 140,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "Az első O belső nyílása nem tömődhet be."
+        },
+        {
+          "id": "edited-contour",
+          "x": 205,
+          "y": 380,
+          "rgb": [
+            36,
+            60,
+            90
+          ],
+          "tolerance": 4,
+          "meaning": "Ez a pont csak a szerkesztett kontúr belsejében van, az eredetiben fehér."
+        },
+        {
+          "id": "last-o-counter",
+          "x": 415,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "A második O belső nyílása is megmarad."
+        }
+      ],
+      "edit": "A Studio buildVectorFontOutlines kernel OAO kontúrjai; az első O 3. csomópontjának x koordinátája 195.4-ről 225.4-re módosítva az applyVectorDocumentEdit függvénnyel."
+    },
+    {
+      "id": "bezier-curves",
+      "title": "Harmadfokú és másodfokú Bézier-görbe, ellipszisív",
+      "page": 2,
+      "block_id": "vector-bezier-curves",
+      "svg": "svg/bezier-curves.svg",
+      "source_svg": "svg/bezier-curves.source.svg",
+      "sha256": "9fc0584f11f6f032685eaa9089fb92802411842e5965b147ba878062125a7d33",
+      "source_sha256": "8292bd46f47b5a10ddfe1819ba292129df01b61755ed4bee61e59301d730874c",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "painted_paths": {
+          "min": 3
+        },
+        "curves": {
+          "min": 4
+        }
+      },
+      "visual_probes": [
+        {
+          "id": "edited-cubic-midpoint",
+          "x": 296.25,
+          "y": 180,
+          "rgb": [
+            138,
+            43,
+            226
+          ],
+          "tolerance": 4,
+          "meaning": "A módosított C-görbe középpontja; az eredeti görbe itt nem halad át."
+        },
+        {
+          "id": "quadratic-midpoint",
+          "x": 300,
+          "y": 300,
+          "rgb": [
+            25,
+            135,
+            84
+          ],
+          "tolerance": 4,
+          "meaning": "A Q-görbe köbös PDF-görbévé alakítva is ugyanitt halad."
+        },
+        {
+          "id": "arc-midpoint",
+          "x": 300,
+          "y": 450,
+          "rgb": [
+            217,
+            95,
+            42
+          ],
+          "tolerance": 4,
+          "meaning": "Az ellipszisív felső pontja."
+        },
+        {
+          "id": "curve-background",
+          "x": 300,
+          "y": 650,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "A nyitott görbék nem kaphatnak kitöltést."
+        }
+      ],
+      "edit": "A köbös görbe első fogantyújának y koordinátája 80-ról 20-ra módosítva; a kvadratikus görbe és az ív változatlan."
+    },
+    {
+      "id": "evenodd-clip",
+      "title": "Páros-páratlan vágógörbe és kivágott belső ablak",
+      "page": 3,
+      "block_id": "vector-evenodd-clip",
+      "svg": "svg/evenodd-clip.svg",
+      "source_svg": "svg/evenodd-clip.source.svg",
+      "sha256": "f8890a9b8364977fa710d6b8e22627900139a3c29e56a07378b160ed74b1172b",
+      "source_sha256": "ef3be81071e29743556c4a3911c1be11afa06336b20f2870f16861e95b37f799",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "painted_paths": {
+          "min": 2
+        },
+        "clips": {
+          "min": 1
+        },
+        "evenodd": {
+          "min": 1
+        }
+      },
+      "visual_probes": [
+        {
+          "id": "clip-blue",
+          "x": 150,
+          "y": 350,
+          "rgb": [
+            36,
+            105,
+            171
+          ],
+          "tolerance": 4,
+          "meaning": "Látható szerkesztett kék terület."
+        },
+        {
+          "id": "clip-orange",
+          "x": 460,
+          "y": 350,
+          "rgb": [
+            217,
+            95,
+            42
+          ],
+          "tolerance": 4,
+          "meaning": "A második kitöltés is a vágógörbén belül marad."
+        },
+        {
+          "id": "clip-hole",
+          "x": 300,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "Az evenodd ablaknak teljesen üresnek kell maradnia."
+        },
+        {
+          "id": "clip-exterior",
+          "x": 40,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "A vágógörbén kívüli festés nem jelenhet meg."
+        }
+      ],
+      "edit": "A vágott alapalakzat kitöltése pirosról kékre módosítva; a két azonos irányú alútvonal evenodd vágási szabályt igényel."
+    },
+    {
+      "id": "alpha-mask",
+      "title": "Alfamaszk fekete, teljes és félig fedő alakkal",
+      "page": 4,
+      "block_id": "vector-alpha-mask",
+      "svg": "svg/alpha-mask.svg",
+      "source_svg": "svg/alpha-mask.source.svg",
+      "sha256": "9a9c1e9a3f37bf2c1068c13e8a30a1b18515ed7dc08ce5f1ac24b4e7eb592b44",
+      "source_sha256": "04190c6c650dbcb92206f4f94795ae7f77f4ffe82f5b05a00cfc6479f1b17a31",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "painted_paths": {
+          "min": 1
+        },
+        "soft_masks": {
+          "min": 1
+        },
+        "opacity_values": [
+          0.5
+        ]
+      },
+      "visual_probes": [
+        {
+          "id": "alpha-opaque-black",
+          "x": 180,
+          "y": 300,
+          "rgb": [
+            25,
+            135,
+            84
+          ],
+          "tolerance": 4,
+          "meaning": "Fekete, teljesen fedő alfamaszk: a teljes zöld szín látszik."
+        },
+        {
+          "id": "alpha-half-black",
+          "x": 420,
+          "y": 300,
+          "rgb": [
+            140,
+            195,
+            170
+          ],
+          "tolerance": 4,
+          "meaning": "Fekete maszk 0.5 alfával: félfedő zöld fehéren."
+        },
+        {
+          "id": "alpha-unpainted",
+          "x": 180,
+          "y": 550,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "A maszk nem festett része teljesen átlátszó."
+        }
+      ],
+      "edit": "A maszkolt alakzat lila kitöltését zöldre módosítja a Studio; a fekete maszk színe alfa módban nem rejtheti el az ábrát."
+    },
+    {
+      "id": "luminance-mask",
+      "title": "Luminanciamaszk fehér, szürke és fekete sávval",
+      "page": 5,
+      "block_id": "vector-luminance-mask",
+      "svg": "svg/luminance-mask.svg",
+      "source_svg": "svg/luminance-mask.source.svg",
+      "sha256": "2b163161e129ada7dd66c59ef10f7febe413b84e1ec2e8a85ee5ebbed7a00a0e",
+      "source_sha256": "514c784a23e194bed22f6f88c88aefe0d4004c881f2d6d10161edcfba9eac962",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "painted_paths": {
+          "min": 1
+        },
+        "soft_masks": {
+          "min": 1
+        }
+      },
+      "visual_probes": [
+        {
+          "id": "luminance-white",
+          "x": 140,
+          "y": 350,
+          "rgb": [
+            217,
+            95,
+            42
+          ],
+          "tolerance": 4,
+          "meaning": "Fehér luminanciamaszk alatt teljes fedés."
+        },
+        {
+          "id": "luminance-gray",
+          "x": 300,
+          "y": 350,
+          "rgb": [
+            236,
+            175,
+            148
+          ],
+          "tolerance": 6,
+          "meaning": "sRGB szürke luminanciamaszk alatt megközelítőleg fél fedés."
+        },
+        {
+          "id": "luminance-black",
+          "x": 460,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "Fekete luminanciamaszk alatt az alakzat eltűnik."
+        }
+      ],
+      "edit": "A maszkolt alakzat kitöltése narancssárgára változik; a fehér/szürke/fekete maszk különböző láthatóságot követel."
+    },
+    {
+      "id": "group-opacity",
+      "title": "Csoportos átlátszóság átfedő alakzatokon",
+      "page": 6,
+      "block_id": "vector-group-opacity",
+      "svg": "svg/group-opacity.svg",
+      "source_svg": "svg/group-opacity.source.svg",
+      "sha256": "d0e7f10a3bc6bdf6d6b24b9a179dfca9cbbd3ec3b74b17c68183824de597bb23",
+      "source_sha256": "bded457cd1923242dc95ece4ef076909ee7e5568f9553778abe2367e8f3e30c9",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "painted_paths": {
+          "min": 2
+        },
+        "opacity": {
+          "min": 1
+        },
+        "opacity_values": [
+          0.5
+        ],
+        "transparency_groups": {
+          "min": 1
+        }
+      },
+      "visual_probes": [
+        {
+          "id": "opacity-red",
+          "x": 150,
+          "y": 350,
+          "rgb": [
+            255,
+            128,
+            128
+          ],
+          "tolerance": 4,
+          "meaning": "A bal, kizárólag piros terület félfedő."
+        },
+        {
+          "id": "opacity-overlap",
+          "x": 300,
+          "y": 350,
+          "rgb": [
+            128,
+            128,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "Az átfedés ugyanolyan kék, mint a jobb oldal; per-objektum alfa itt hibás lilát adna."
+        },
+        {
+          "id": "opacity-blue",
+          "x": 460,
+          "y": 350,
+          "rgb": [
+            128,
+            128,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "A jobb, kizárólag kék terület félfedő."
+        }
+      ],
+      "edit": "A csoport fedettsége 0.8-ról 0.5-re módosítva. A teljes csoport egyszer kap alfát, nem a gyermekek külön-külön."
+    },
+    {
+      "id": "linear-gradient",
+      "title": "Lineáris, három megállós SVG-színátmenet",
+      "page": 7,
+      "block_id": "vector-linear-gradient",
+      "svg": "svg/linear-gradient.svg",
+      "source_svg": "svg/linear-gradient.source.svg",
+      "sha256": "20a22a77c77be4fd2c49132b015c905d6e696a994b823570b4e8900000edab9a",
+      "source_sha256": "ef0d90ef4df9a77c05aaf27f36817055931a83fbf2ca39303f5c5c33e6953d81",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "shading_types": [
+          2
+        ]
+      },
+      "visual_probes": [
+        {
+          "id": "linear-left",
+          "x": 72,
+          "y": 350,
+          "rgb": [
+            242,
+            13,
+            0
+          ],
+          "tolerance": 4,
+          "meaning": "A vörösből zöldbe tartó bal szélső szakasz."
+        },
+        {
+          "id": "linear-middle",
+          "x": 300,
+          "y": 350,
+          "rgb": [
+            0,
+            255,
+            0
+          ],
+          "tolerance": 4,
+          "meaning": "A középső megálló zöld."
+        },
+        {
+          "id": "linear-right",
+          "x": 528,
+          "y": 350,
+          "rgb": [
+            0,
+            13,
+            242
+          ],
+          "tolerance": 4,
+          "meaning": "A zöldből kékbe tartó jobb szélső szakasz."
+        }
+      ],
+      "edit": "A piros szilárd kitöltés helyi lineáris színátmenetre változik a Studio elemszerkesztőjével."
+    },
+    {
+      "id": "radial-gradient",
+      "title": "Sugárirányú SVG-színátmenet",
+      "page": 8,
+      "block_id": "vector-radial-gradient",
+      "svg": "svg/radial-gradient.svg",
+      "source_svg": "svg/radial-gradient.source.svg",
+      "sha256": "a0db4421c5240e62627a963d2b78eff462c0c1a9176227d5054f3a5e58d56d08",
+      "source_sha256": "cca8d52252713a67488452ae24d9f2cb01904d8c6795b880b3c569798d7dfb85",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "shading_types": [
+          3
+        ]
+      },
+      "visual_probes": [
+        {
+          "id": "radial-center",
+          "x": 300,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 6,
+          "meaning": "A sugárirányú átmenet fehér középpontja."
+        },
+        {
+          "id": "radial-half",
+          "x": 410,
+          "y": 350,
+          "rgb": [
+            128,
+            162,
+            230
+          ],
+          "tolerance": 6,
+          "meaning": "Fél sugárnál a fehér és a kék keveréke."
+        },
+        {
+          "id": "radial-outside",
+          "x": 530,
+          "y": 350,
+          "rgb": [
+            0,
+            68,
+            204
+          ],
+          "tolerance": 4,
+          "meaning": "A sugáron kívül az utolsó színmegálló marad."
+        }
+      ],
+      "edit": "A szilárd kék kitöltés helyi sugárirányú színátmenetre változik."
+    },
+    {
+      "id": "mask-gradient",
+      "title": "Színátmenet és luminanciamaszk együtt",
+      "page": 9,
+      "block_id": "vector-mask-gradient",
+      "svg": "svg/mask-gradient.svg",
+      "source_svg": "svg/mask-gradient.source.svg",
+      "sha256": "32e62708f4b0a0a031fdd76e19f59041f292406ec4283d019903034ced9252f4",
+      "source_sha256": "c7467dcaa45eb34aae39ed073f86bfe7f9db047fefe3dcd33e57e5cbc26087e0",
+      "svg_view_box": [
+        0,
+        0,
+        600,
+        720
+      ],
+      "art_box_mm": [
+        25,
+        52.5,
+        160,
+        192
+      ],
+      "requirements": {
+        "images": {
+          "max": 0
+        },
+        "inline_images": {
+          "max": 0
+        },
+        "text_shows": {
+          "max": 0
+        },
+        "soft_masks": {
+          "min": 1
+        },
+        "shading_types": [
+          2
+        ]
+      },
+      "visual_probes": [
+        {
+          "id": "combined-quarter",
+          "x": 180,
+          "y": 180,
+          "rgb": [
+            191,
+            239,
+            207
+          ],
+          "tolerance": 7,
+          "meaning": "A maszk egynegyed fedése és a színátmenet együtt."
+        },
+        {
+          "id": "combined-three-quarters",
+          "x": 420,
+          "y": 180,
+          "rgb": [
+            64,
+            112,
+            207
+          ],
+          "tolerance": 7,
+          "meaning": "A maszk háromnegyed fedése és a színátmenet együtt."
+        },
+        {
+          "id": "combined-hole",
+          "x": 300,
+          "y": 350,
+          "rgb": [
+            255,
+            255,
+            255
+          ],
+          "tolerance": 4,
+          "meaning": "A fekete kör a színátmenetet is teljesen eltünteti."
+        }
+      ],
+      "edit": "A szilárd zöld kitöltés zöld-kék színátmenetre változik egy fekete-fehér színátmenetes, középen kivágott luminanciamaszk alatt."
+    }
+  ]
+}

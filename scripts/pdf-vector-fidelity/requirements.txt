@@ -1,0 +1,3 @@
+# Isolated, reproducible test dependencies; not production PDF worker changes.
+pypdf==6.21.4
+Pillow==13.0.0

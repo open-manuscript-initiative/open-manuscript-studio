@@ -264,3 +264,11 @@ a megszakítást és az időkorlátot vizsgálja. Az
 `e2e/raster-vectorization.spec.ts` tényleges böngészőben futtatja a
 vektorizálást PNG-, JPEG- és WebP-forráson, valamint a párbeszédablak
 előnézet–visszavonás–mentés–újranyitás folyamatát ellenőrzi.
+
+A [PDF-vektorhűségi referencia](testing/pdf-vector-fidelity.hu.md) kilencoldalas,
+visszanyitható OMI-kézirattal vizsgálja a valódi böngészős, helyi és nyomdai
+PDF-kimenetet. A PDF ténylegesen használt belső objektumait és a kirenderelt
+képet külön ellenőrzi. Így a szemre megfelelő, de raszteresedett maszk vagy
+színátmenet is kimutatható. A nem futtatott vagy a vizsgálat hatókörén kívüli
+ellenőrzés `unverified` eredményt kap; a szerkezeti siker önmagában nem
+jelent független PDF/X- vagy nyomdai színhelyességi igazolást.
