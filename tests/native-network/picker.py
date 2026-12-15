@@ -77,10 +77,10 @@ def linux_picker():
 
 def android_picker():
     studio = 'org.openmanuscript.studio'
-    launcher_waits = 0
+    launcher_deadline = None
 
     def snapshot():
-        nonlocal launcher_waits
+        nonlocal launcher_deadline
         # During cold start and activity transitions Android briefly has no accessibility root.
         try:
             # A failed dump can leave the preceding activity's XML on disk.
@@ -95,13 +95,20 @@ def android_picker():
         # Never clear a Studio or DocumentsUI failure, or tap the Close app button.
         system = [n for n in tree.iter('node') if n.get('package') == 'android']
         wait_button = next((n for n in system if n.get('resource-id') == 'android:id/aerr_wait'), None)
-        if wait_button is not None:
+        if wait_button is not None or any(n.get('resource-id') == 'android:id/aerr_close' for n in system):
             title = next((n.get('text') for n in system if n.get('resource-id') == 'android:id/alertTitle'), None)
-            if title != "Pixel Launcher isn't responding" or launcher_waits >= 2:
+            if title != "Pixel Launcher isn't responding" or wait_button is None:
                 raise RuntimeError(f'Android application not responding: {title}')
+            # One deadline across startup, the WebView and the picker. A new
+            # dialog must not restart the clock or exhaust a per-frame quota.
+            now = time.monotonic()
+            if launcher_deadline is None:
+                launcher_deadline = now + 45
+            if now >= launcher_deadline:
+                raise RuntimeError('Pixel Launcher still not responding after 45 seconds')
             if tap(wait_button):
-                launcher_waits += 1
-                print('Waiting for Pixel Launcher after cold boot:', launcher_waits, flush=True)
+                print('Waiting for Pixel Launcher after cold boot', flush=True)
+                time.sleep(2)
             return ET.Element('hierarchy')
         return tree
 
@@ -144,6 +151,20 @@ def android_picker():
     wait(stage_fixture, 'writable Android Downloads and verified GraphML fixture', seconds=60)
     run('adb', 'shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
         '-d', 'file://' + destination)
+
+    # Storage can be writable while the first interactive window is still
+    # starting. Require two fresh dumps of the same foreground application.
+    previous_package = None
+
+    def stable_window():
+        nonlocal previous_package
+        package = next((n.get('package') for n in snapshot().iter('node')
+                        if n.get('package') not in (None, '', 'android', 'com.android.systemui')), None)
+        stable = package is not None and package == previous_package
+        previous_package = package
+        return stable
+
+    wait(stable_window, 'stable Android window after cold boot', seconds=60)
     run('adb', 'shell', 'monkey', '-p', studio, '1')
     attempts, next_attempt = 0, 0
 
@@ -189,9 +210,11 @@ def android_picker():
         return False
     wait(choose, 'Android document selection')
     def approved():
+        tree = snapshot()
+        if tree.find('.//node') is None:
+            return False
         if reported(passed):
             return True
-        tree = snapshot()
         for node in tree.iter('node'):
             if passed in (node.get('text'), node.get('content-desc')):
                 return True
@@ -201,18 +224,19 @@ def android_picker():
     wait(approved, passed)
 
 
-if sys.argv[1] == 'android':
-    try:
-        android_picker()
-    except Exception:
-        subprocess.run(['adb', 'shell', 'cat', '/sdcard/network-window.xml'])
-        log = run('adb', 'logcat', '-d', '-t', '5000')
-        print('\n'.join(line for line in log.splitlines() if '[network-picker]' in line or 'FATAL EXCEPTION' in line), flush=True)
-        raise
-else:
-    with subprocess.Popen([sys.argv[1]]) as process:
+if __name__ == '__main__':
+    if sys.argv[1] == 'android':
         try:
-            windows_picker() if sys.platform == 'win32' else linux_picker()
-        finally:
-            process.terminate()
-print(passed, flush=True)
+            android_picker()
+        except Exception:
+            subprocess.run(['adb', 'shell', 'cat', '/sdcard/network-window.xml'])
+            log = run('adb', 'logcat', '-d', '-t', '5000')
+            print('\n'.join(line for line in log.splitlines() if '[network-picker]' in line or 'FATAL EXCEPTION' in line), flush=True)
+            raise
+    else:
+        with subprocess.Popen([sys.argv[1]]) as process:
+            try:
+                windows_picker() if sys.platform == 'win32' else linux_picker()
+            finally:
+                process.terminate()
+    print(passed, flush=True)

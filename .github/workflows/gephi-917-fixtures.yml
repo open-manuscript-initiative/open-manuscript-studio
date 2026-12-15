@@ -34,6 +34,8 @@ jobs:
       - run: npm ci
       - name: Run GEXF and GraphML example-file tests
         run: npm run test:genealogy
+      - name: Replay Android picker startup and failure dialogs
+        run: python3 -B -m unittest discover -s tests/native-network -p test_picker.py
       - name: Typecheck Gephi import integration
         run: npx tsc -b
       - name: Install Playwright Chromium
