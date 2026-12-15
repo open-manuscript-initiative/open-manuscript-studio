@@ -221,3 +221,81 @@ test('cancellation owns the font worker lifetime and cannot publish a stale repl
   await assert.rejects(outlineVectorText(source, 'letters', fontBytes, { signal: controller.signal, workerFactory: already.factory }));
   assert.equal(already.state.started, 0);
 });
+
+test('letter positions use cumulative dx, individual rises and SVG repeated rotation, retaining titles and neighbouring placements', () => {
+  const source = svg('<text id="letters" x="30" y="40" dx="2px,3" dy="-1 2" rotate="15 20">OÓA<title>Label</title></text>');
+  const item = inspectVectorDocument(source).elements[0]!;
+  assert.deepEqual(item.letters?.characters, ['O', 'Ó', 'A']);
+  assert.deepEqual(item.letters?.positions, [
+    { dx: 2, rise: 1, angle: 15 }, { dx: 3, rise: -1, angle: 20 }, { dx: 0, rise: -1, angle: 20 },
+  ]);
+  const updated = applyVectorDocumentEdit(source, { type: 'letter', id: 'letters', index: 1, position: { dx: -4, rise: 7, angle: 30 } });
+  const result = inspectVectorDocument(updated).elements[0]!;
+  assert.equal(result.attributes.dx, '2 -4');
+  assert.equal(result.attributes.dy, '-1 -6 8');
+  assert.equal(result.attributes.rotate, '15 30 20');
+  assert.deepEqual(result.letters?.positions[2], item.letters?.positions[2]);
+  assert.match(updated, /<title>Label<\/title>/);
+  const reset = applyVectorDocumentEdit(updated, { type: 'letter', id: 'letters', index: 0, position: null });
+  assert.doesNotMatch(reset, /\b(dx|dy|rotate)=/);
+  assert.match(reset, /x="30" y="40"/);
+});
+
+test('outlining rotates control points at each shifted origin and anchors using internal gap widths', () => {
+  const result = buildVectorFontOutlines(request({
+    x: 100, anchor: 'middle',
+    positions: [{ dx: 3, rise: 5, angle: 0 }, { dx: 8, rise: -4, angle: 90 }],
+  }));
+  const first = readVectorPath(result.glyphs[0]!.d), second = readVectorPath(result.glyphs[1]!.d);
+  // Total advance is 12 + 8 + 12, the initial dx shifts both letters.
+  assert.deepEqual(first[0], { command: 'M', x: 87, y: 45 });
+  assert.deepEqual(second[0], { command: 'M', x: 107, y: 54 });
+  assert.deepEqual(second[1], { command: 'C', x1: 121, y1: 56, x2: 121, y2: 62, x: 107, y: 64 });
+});
+
+test('placed glyphs restore to live text with original typography even after moving the outlined group', async () => {
+  const source = svg('<style>.headline{font-size:15pt;font-style:italic;letter-spacing:1px;word-spacing:3px;text-anchor:middle}</style>' +
+    '<text id="letters" class="headline" x="45" y="50" dx="2 3" dy="0 -6 6" rotate="0 30 0" fill="#345679">' +
+    '<title>Accessible label</title>O A</text>');
+  const { factory, state } = workerFactory();
+  const outlined = await outlineVectorText(source, 'letters', fontBytes, { workerFactory: factory });
+  assert.deepEqual(state.posted[0]!.positions, [
+    { dx: 2, rise: 0, angle: 0 }, { dx: 3, rise: 6, angle: 30 }, { dx: 0, rise: 0, angle: 0 },
+  ]);
+  const glyphs = inspectVectorDocument(outlined.svg).elements.filter(item => item.tag === 'path');
+  assert.deepEqual(glyphs.map(item => item.attributes['data-omi-character-index']), ['1', '3']);
+  assert.deepEqual(glyphs.map(item => item.attributes['data-omi-character']), ['O', 'A']);
+  const moved = applyVectorDocumentEdit(outlined.svg, { type: 'transform', ids: ['letters'], translateX: 10, translateY: 3 });
+  const restored = applyVectorDocumentEdit(moved, { type: 'restore-text', id: 'letters' });
+  assert.match(restored, /<title>Accessible label<\/title>/);
+  assert.doesNotMatch(restored, /data-omi-(outline|glyph|font-file|source-text)|<path/);
+  const recovered = inspectVectorDocument(restored).elements[0]!, before = inspectVectorDocument(source).elements[0]!;
+  assert.equal(recovered.text, 'O A');
+  assert.deepEqual(recovered.letters, before.letters);
+  assert.deepEqual(recovered.matrix, [1, 0, 0, 1, 10, 3]);
+  for (const key of ['x', 'y', 'font-size', 'font-style', 'text-anchor', 'letter-spacing', 'word-spacing', 'fill'])
+    assert.equal(recovered.attributes[key], before.attributes[key], key);
+  const again = await outlineVectorText(restored, 'letters', fontBytes, { workerFactory: factory });
+  assert.deepEqual(inspectVectorDocument(again.svg).elements.filter(el => el.tag === 'path').map(el => el.attributes.d),
+    glyphs.map(el => el.attributes.d));
+});
+
+test('invalid worker placements, complex runs, protected glyphs and malformed recovery metadata fail closed', async () => {
+  const position = { dx: 0, rise: 0, angle: 0 };
+  for (const positions of [new Array<typeof position>(2), [position], [position, { ...position, angle: Infinity }], [position, { ...position, rise: 1e9 }]])
+    assert.throws(() => validateVectorFontRequest(request({ positions })));
+  for (const body of ['<text id="letters" x="0 30">OA</text>', '<text id="letters"><tspan>OA</tspan></text>',
+    '<text id="letters" direction="rtl">OA</text>', '<text id="letters">नमस्ते</text>',
+    '<text id="letters" data-omi-vector-locked="true">OA</text>']) {
+    assert.throws(() => applyVectorDocumentEdit(svg(body), { type: 'letter', id: 'letters', index: 0, position }));
+  }
+  const outlined = await outlineVectorText(svg('<text id="letters" x="10" y="30">OA</text>'), 'letters', fontBytes,
+    { workerFactory: workerFactory().factory });
+  const locked = applyVectorDocumentEdit(outlined.svg, { type: 'lock', id: 'letters-glyph-1', locked: true });
+  const hidden = applyVectorDocumentEdit(outlined.svg, { type: 'visibility', id: 'letters-glyph-1', visible: false });
+  const layer = outlined.svg.replace('<g ', '<g data-omi-vector-layer="true" ');
+  for (const value of [locked, hidden, layer, outlined.svg.replace('data-omi-outline-x="10"', 'data-omi-outline-x="url(#letters)"'),
+    outlined.svg.replace('</g>', '<rect id="extra" width="1" height="1"/></g>')]) {
+    assert.throws(() => applyVectorDocumentEdit(value, { type: 'restore-text', id: 'letters' }));
+  }
+});

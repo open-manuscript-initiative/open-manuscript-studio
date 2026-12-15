@@ -1,6 +1,7 @@
 import { DOMParser, XMLSerializer, type Element as XmlElement } from '@xmldom/xmldom';
 import { ImageEditingError } from '../model/imageEditing';
 import { assertVectorElementsEditable, inspectVectorDocument, parseVectorTransform, readVectorPath } from './vectorDocumentEditing';
+import { readLetterLayout, saveOutlineLayout, textLengthInUnits as numericLength, visibleText } from './vectorTypography';
 import { inspectSvgImage } from './svgImageEditing';
 import { runBoundedLocalWorker, type LocalWorkerPort } from './boundedLocalWorker';
 import { decodeVectorFontReply, validateVectorFontRequest, VECTOR_FONT_MAX_COMMANDS, VECTOR_FONT_TIMEOUT_MS,
@@ -19,13 +20,6 @@ function inherited(element: XmlElement, name: string, fallback: string): string 
   }
   return fallback;
 }
-function numericLength(value: string, fallback = 0): number {
-  if (value === 'normal' || value === '') return fallback;
-  const match = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(px|pt|pc|mm|cm|in)?$/i.exec(value.trim());
-  if (!match) throw new ImageEditingError('unsupported-source', 'Outline text with a single absolute position and font size; separately positioned characters require an explicit conversion in their source application.');
-  const units: Record<string, number> = { px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 };
-  return Number(match[1]) * (match[2] ? units[match[2].toLowerCase()]! : 1);
-}
 function prepared(source: string, id: string, bytes: Uint8Array) {
   assertVectorElementsEditable(source, [id]);
   const view = inspectVectorDocument(source), info = view.elements.find(element => element.id === id);
@@ -34,8 +28,8 @@ function prepared(source: string, id: string, bytes: Uint8Array) {
   const text = Array.from(document.getElementsByTagName('*')).find(element => element.getAttribute('id') === id)!;
   if (Array.from(text.childNodes).some(node => node.nodeType === 1 && !['title', 'desc'].includes((node as XmlElement).localName ?? '')))
     throw new ImageEditingError('unsupported-source', 'This text has separately formatted spans or a text path. Convert it in its source application to preserve its layout.');
-  for (const name of ['rotate', 'textLength', 'lengthAdjust']) if (text.hasAttribute(name))
-    throw new ImageEditingError('unsupported-source', 'This text uses per-character rotation or fitted text length. Convert it in its source application to preserve that layout.');
+  for (const name of ['textLength', 'lengthAdjust']) if (text.hasAttribute(name))
+    throw new ImageEditingError('unsupported-source', 'This text uses fitted text length. Convert it in its source application to preserve that layout.');
   for (const [name, defaults] of [['writing-mode', ['horizontal-tb', 'lr', 'lr-tb']], ['direction', ['ltr']],
     ['dominant-baseline', ['auto', 'alphabetic']], ['alignment-baseline', ['auto', 'baseline', 'alphabetic']],
     ['baseline-shift', ['0', 'baseline']], ['text-decoration', ['none']]] as const) {
@@ -62,16 +56,11 @@ function prepared(source: string, id: string, bytes: Uint8Array) {
       'The text uses a gradient or pattern relative to its whole bounding box. Change that paint to user-space coordinates or a solid color before outlining individual letters.');
   }
   const sourceText = info.text ?? '';
-  let preserveSpace = false;
-  for (let ancestor: XmlElement | null = text; ancestor; ancestor = ancestor.parentNode?.nodeType === 1 ? ancestor.parentNode as XmlElement : null) {
-    const space = ancestor.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'space');
-    if (space !== null) { preserveSpace = space === 'preserve'; break; }
-  }
-  const normalizedWhitespace = sourceText.replace(/[\t\r\n]/g, ' ');
-  const displayText = preserveSpace ? normalizedWhitespace : normalizedWhitespace.trim().replace(/ +/g, ' ');
+  const displayText = visibleText(text, sourceText);
+  const layout = readLetterLayout(text, displayText);
   const request: VectorFontOutlineRequest = { kind: 'vector-font-outline/1', fontBytes: bytes,
-    text: displayText, x: numericLength(text.getAttribute('x') ?? '') + numericLength(text.getAttribute('dx') ?? ''),
-    y: numericLength(text.getAttribute('y') ?? '') + numericLength(text.getAttribute('dy') ?? ''),
+    text: displayText, positions: layout.positions,
+    x: numericLength(text.getAttribute('x') ?? ''), y: numericLength(text.getAttribute('y') ?? ''),
     fontSize: numericLength(info.attributes['font-size'] ?? '16'),
     letterSpacing: numericLength(info.attributes['letter-spacing'] ?? 'normal'),
     wordSpacing: numericLength(info.attributes['word-spacing'] ?? 'normal'),
@@ -118,7 +107,13 @@ export async function outlineVectorText(source: string, id: string, fontBytes: U
   const groupPaint = { ...glyphPaint, ...Object.fromEntries(Object.keys(ownPaint).filter(name => presentation[name] !== undefined).map(name => [name, presentation[name]!])) };
   if (groupPaint.transform !== 'none') groupPaint.transform = `matrix(${parseVectorTransform(groupPaint.transform).join(',')})`;
   const styleText = (values: Record<string, string>) => Object.entries(values).map(([name, value]) => `${name}:${value} !important`).join(';');
+  // Preserve the live typography even when it came from a text-only CSS selector.
+  for (const key of ['font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-stretch',
+    'text-anchor', 'letter-spacing', 'word-spacing', 'kerning', 'direction', 'writing-mode']) {
+    if (presentation[key] !== undefined) groupPaint[key] = presentation[key]!;
+  }
   group.setAttribute('style', styleText(groupPaint));
+  saveOutlineLayout(text, group);
   group.setAttribute('data-omi-source-text', sourceText);
   group.setAttribute('data-omi-font-family', result.fontFamily);
   if (options.fileName) group.setAttribute('data-omi-font-file', [...options.fileName.slice(0, 256)]
@@ -126,9 +121,10 @@ export async function outlineVectorText(source: string, id: string, fontBytes: U
   const metadata = Array.from(text.childNodes).filter(node => node.nodeType === 1 && ['title', 'desc'].includes((node as XmlElement).localName ?? ''));
   for (const node of metadata) group.appendChild(node.cloneNode(true));
   if (!metadata.some(node => (node as XmlElement).localName === 'title')) {
-    const title = document.createElementNS(SVG, 'title'); title.textContent = sourceText; group.appendChild(title);
+    const title = document.createElementNS(SVG, 'title'); title.setAttribute('data-omi-outline-title', '1'); title.textContent = sourceText; group.appendChild(title);
   }
   const ids = new Set(Array.from(document.getElementsByTagName('*')).map(element => element.getAttribute('id')));
+  const characters = [...request.text.normalize('NFC')];
   let count = 0, commands = 0;
   for (const [index, glyph] of result.glyphs.entries()) {
     const segments = readVectorPath(glyph.d); commands += segments.length;
@@ -142,6 +138,8 @@ export async function outlineVectorText(source: string, id: string, fontBytes: U
     ids.add(pathId); path.setAttribute('id', pathId); path.setAttribute('d', glyph.d);
     path.setAttribute('style', styleText(glyphPaint));
     path.setAttribute('data-omi-glyph-index', String(glyph.glyphIndex));
+    path.setAttribute('data-omi-character', characters[index] ?? '');
+    path.setAttribute('data-omi-character-index', String(index + 1));
     group.appendChild(path); count++;
   }
   if (!count) throw new ImageEditingError('unsupported-source', 'The selected text contains no visible letter outlines.');

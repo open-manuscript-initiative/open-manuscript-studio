@@ -70,3 +70,26 @@ export async function vectorDraftPixel(page: Page, x: number, y: number): Promis
     return Array.from(context.getImageData(x, y, 1, 1).data);
   }, { x, y });
 }
+
+export async function reopenPortableVector(page: Page) {
+  return page.evaluate(async blockId => {
+    const [{ useStudioStore }, { findManuscriptBlock }, { buildOmiContainer }, { inspectOmiContainer },
+      { buildRegisteredExport }, repository, { readLocalManuscriptBytes }, { loadImageEditingSession }, { sha256Hex }] = await Promise.all([
+      import('/src/app/useStudioStore.ts'), import('/src/model/manuscriptTreeTraversal.ts'), import('/src/services/omiContainer.ts'),
+      import('/src/services/omiContainerImport.ts'), import('/src/services/exchangeAdapters.ts'), import('/src/services/assetRepository.ts'),
+      import('/src/services/localManuscriptImport.ts'), import('/src/app/imageEditingActions.ts'), import('/src/model/assets.ts'),
+    ]);
+    const manuscript = useStudioStore.getState().manuscript;
+    const container = await buildOmiContainer(manuscript), plan = await inspectOmiContainer(container.bytes);
+    if (!plan.manuscript || !plan.validForImport) throw new Error(JSON.stringify(plan.diagnostics));
+    const visual = findManuscriptBlock(plan.manuscript.sections, blockId)!.block.visual!;
+    if (visual.kind !== 'image') throw new Error('Missing portable vector');
+    const json = await buildRegisteredExport('omi-json', manuscript);
+    for (const asset of manuscript.assets ?? []) await repository.deleteAssetPayload(manuscript.id, asset.id);
+    const reopened = await readLocalManuscriptBytes(new Uint8Array(await json.blob.arrayBuffer()));
+    useStudioStore.getState().loadManuscript(reopened.manuscript);
+    const session = await loadImageEditingSession(blockId);
+    return { valid: container.validForExport, nativeSvg: visual.imageEditing?.vector?.svg, jsonSvg: session.vectorSvg,
+      sourceDigest: await sha256Hex((await repository.getAssetPayload(manuscript.id, 'advanced-vector-original'))!) };
+  }, advancedVectorBlock);
+}

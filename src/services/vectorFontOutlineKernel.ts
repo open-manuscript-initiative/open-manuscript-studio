@@ -30,11 +30,18 @@ export function buildVectorFontOutlines(request: VectorFontOutlineRequest): Vect
     letterSpacing: request.letterSpacing / request.fontSize,
   };
   const glyphs: { glyphIndex: number; segments: VectorPathSegment[] }[] = [];
-  let commands = 0, words = 0;
+  const characters = [...text];
+  let commands = 0, words = 0, displacement = 0;
   let advance = font.forEachGlyph(text, 0, request.y, request.fontSize, render, (glyph, x, y, size) => {
     if (!glyph.index || glyphs.length >= VECTOR_FONT_MAX_GLYPHS)
       throw new ImageEditingError('source-limit', 'The selected text has too many glyphs or an unavailable glyph.');
-    const path = glyph.getPath(x + words * request.wordSpacing, y, size, render, font);
+    const position = request.positions?.[glyphs.length];
+    displacement += position?.dx ?? 0;
+    const originX = x + words * request.wordSpacing + displacement;
+    const originY = y - (position?.rise ?? 0);
+    const angle = (position?.angle ?? 0) * Math.PI / 180;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const path = glyph.getPath(originX, originY, size, render, font);
     commands += path.commands.length;
     if (commands > VECTOR_FONT_MAX_COMMANDS)
       throw new ImageEditingError('output-limit', 'These letters produce too many editable path nodes. Outline a shorter text selection.');
@@ -42,14 +49,24 @@ export function buildVectorFontOutlines(request: VectorFontOutlineRequest): Vect
     for (const command of path.commands) {
       if (command.type === 'M' && segments.length && segments.at(-1)!.command !== 'Z') segments.push({ command: 'Z' });
       const { type, ...coordinates } = command;
-      segments.push({ command: type, ...coordinates } as VectorPathSegment);
+      const segment = { command: type, ...coordinates } as VectorPathSegment;
+      if (angle) for (const [kx, ky] of [['x', 'y'], ['x1', 'y1'], ['x2', 'y2']] as const) {
+        if (segment[kx] === undefined || segment[ky] === undefined) continue;
+        const a = segment[kx]! - originX, b = segment[ky]! - originY;
+        segment[kx] = originX + cos * a - sin * b;
+        segment[ky] = originY + sin * a + cos * b;
+      }
+      segments.push(segment);
     }
     if (segments.length && segments.at(-1)!.command !== 'Z') segments.push({ command: 'Z' });
-    const character = [...text][glyphs.length];
+    const character = characters[glyphs.length];
     glyphs.push({ glyphIndex: glyph.index, segments });
     if (character === ' ' || character === '\u00a0') words++;
   });
-  advance += words * request.wordSpacing;
+  if (request.positions && glyphs.length !== characters.length)
+    throw new ImageEditingError('unsupported-source', 'Character positions require one glyph per character.');
+  // The first dx moves the entire anchored run. Later dx values change its advance.
+  advance += words * request.wordSpacing + displacement - (request.positions?.[0]?.dx ?? 0);
   // forEachGlyph includes trailing letter spacing; SVG anchoring does not.
   if (glyphs.length) advance -= request.letterSpacing;
   if (!Number.isFinite(advance)) throw new ImageEditingError('invalid-source', 'The font contains invalid spacing metrics.');

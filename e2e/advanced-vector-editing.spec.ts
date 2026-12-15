@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
 import { fillStudioField } from './support/fillStudioField';
-import { advancedVectorBlock, advancedVectorSource, openAdvancedVectorEditor, vectorCanvasPoint, vectorDraft, vectorDraftAttribute, vectorDraftPixel } from './support/advancedVectorFixture';
+import { advancedVectorBlock, advancedVectorSource, openAdvancedVectorEditor, reopenPortableVector, vectorCanvasPoint, vectorDraft, vectorDraftAttribute, vectorDraftPixel } from './support/advancedVectorFixture';
 
 test('layers preserve placement, enforce inherited locks, undo and reopen their editable metadata', async ({ page }) => {
   const dialog = await openAdvancedVectorEditor(page);
@@ -165,26 +165,7 @@ test('gradient, clipping, masks and editable path text render and survive portab
   await expect.poll(() => vectorDraft(page)).toContain('<textPath');
   await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const portable = await page.evaluate(async blockId => {
-    const [{ useStudioStore }, { findManuscriptBlock }, { buildOmiContainer }, { inspectOmiContainer },
-      { buildRegisteredExport }, repository, { readLocalManuscriptBytes }, { loadImageEditingSession }, { sha256Hex }] = await Promise.all([
-      import('/src/app/useStudioStore.ts'), import('/src/model/manuscriptTreeTraversal.ts'), import('/src/services/omiContainer.ts'),
-      import('/src/services/omiContainerImport.ts'), import('/src/services/exchangeAdapters.ts'), import('/src/services/assetRepository.ts'),
-      import('/src/services/localManuscriptImport.ts'), import('/src/app/imageEditingActions.ts'), import('/src/model/assets.ts'),
-    ]);
-    const manuscript = useStudioStore.getState().manuscript;
-    const container = await buildOmiContainer(manuscript), plan = await inspectOmiContainer(container.bytes);
-    if (!plan.manuscript || !plan.validForImport) throw new Error(JSON.stringify(plan.diagnostics));
-    const visual = findManuscriptBlock(plan.manuscript.sections, blockId)!.block.visual!;
-    if (visual.kind !== 'image') throw new Error('Missing portable vector');
-    const json = await buildRegisteredExport('omi-json', manuscript);
-    for (const asset of manuscript.assets ?? []) await repository.deleteAssetPayload(manuscript.id, asset.id);
-    const reopened = await readLocalManuscriptBytes(new Uint8Array(await json.blob.arrayBuffer()));
-    useStudioStore.getState().loadManuscript(reopened.manuscript);
-    const session = await loadImageEditingSession(blockId);
-    return { valid: container.validForExport, nativeSvg: visual.imageEditing?.vector?.svg, jsonSvg: session.vectorSvg,
-      sourceDigest: await sha256Hex((await repository.getAssetPayload(manuscript.id, 'advanced-vector-original'))!) };
-  }, advancedVectorBlock);
+  const portable = await reopenPortableVector(page);
   expect(portable.valid).toBe(true);
   expect(portable.nativeSvg).toContain('<textPath'); expect(portable.nativeSvg).toContain('<mask');
   expect(portable.nativeSvg).toContain('<linearGradient'); expect(portable.jsonSvg).toBe(portable.nativeSvg);
