@@ -16,12 +16,15 @@ import {
   DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS, ImageEditingError,
   imageEditDimensions, normalizeImageEdits, type ImageEditRecipe, type VectorArtboard,
 } from '../model/imageEditing';
+import { sameSwatches, type Swatches } from '../model/publicationSwatches';
+import type { PrintInk } from '../model/printProduction';
 import { findManuscriptBlock } from '../model/manuscriptTreeTraversal';
 import { renderEditedImage } from '../services/imageEditing';
 import { vectorizeRasterImage } from '../services/rasterVectorization';
 import { DEFAULT_RASTER_VECTORIZATION_OPTIONS, type RasterVectorizationOptions } from '../services/rasterVectorizationProtocol';
 import { RasterVectorizationControls, type RasterVectorizationSummary } from './RasterVectorizationControls';
 import type { FrameSize } from '../services/vectorMeasurements';
+import { ArtworkColors } from './PublicationSwatches';
 import { VectorArtworkEditor } from './VectorArtworkEditor';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import './image-editor.css';
@@ -29,7 +32,7 @@ import './image-editor.css';
 type Aspect = 'free' | 'original' | 'square' | '4:3' | '3:2' | '16:9' | '3:4';
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 type Crop = ImageEditRecipe['crop'];
-interface Draft { recipe: ImageEditRecipe; aspect: Aspect; vectorSvg?: string; artboard?: VectorArtboard }
+interface Draft { swatches: Swatches | null; recipe: ImageEditRecipe; aspect: Aspect; vectorSvg?: string; artboard?: VectorArtboard }
 interface DraftHistory { past: Draft[]; present: Draft; future: Draft[] }
 interface CropDrag {
   pointerId: number;
@@ -47,12 +50,12 @@ interface Failure { phase: 'load' | 'preview' | 'apply'; error: unknown }
 const MAX_DRAFT_HISTORY = 60;
 const PREVIEW_DELAY_MS = 180;
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
-const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: VectorArtboard): DraftHistory => ({
-  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg, artboard }, future: [],
+const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: VectorArtboard, swatches: Swatches | null = null): DraftHistory => ({
+  past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg, artboard, swatches }, future: [],
 });
 
 /** Local drafts never change the manuscript. Apply performs a guarded asset transaction. */
-export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string; frame?: FrameSize; onClose(): void }) {
+export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: string; inks?: readonly PrintInk[]; frame?: FrameSize; onClose(): void }) {
   const { locale } = useTranslation();
   const copy = getImageEditingCopy(locale);
   const vectorCopy = getVectorEditingCopy(locale);
@@ -104,7 +107,8 @@ export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string
   const vector = vectorSvg !== undefined;
   const rasterSource = !!session && ['image/png', 'image/jpeg', 'image/webp'].includes(session.sourceMediaType);
   const recipeKey = JSON.stringify(recipe);
-  const dirty = !!session && (recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe)) || vectorSvg !== session.vectorSvg);
+  const paletteChanged = !!session && !sameSwatches(session.swatches, history.present.swatches);
+  const dirty = !!session && (paletteChanged || recipeKey !== JSON.stringify(normalizeImageEdits(session.recipe)) || vectorSvg !== session.vectorSvg);
   const previewReady = !!session && preview?.session === session && preview.key === recipeKey && preview.vectorSvg === vectorSvg;
   const sourceWidth = history.present.artboard?.width ?? session?.sourceWidth ?? 1;
   const sourceHeight = history.present.artboard?.height ?? session?.sourceHeight ?? 1;
@@ -144,7 +148,7 @@ export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string
     void loadImageEditingSession(blockId, controller.signal).then(result => {
       if (!active || controller.signal.aborted) return;
       url = URL.createObjectURL(result.originalPreview);
-      const next = initialHistory(result.recipe, result.vectorSvg, result.artboard);
+      const next = initialHistory(result.recipe, result.vectorSvg, result.artboard, result.swatches);
       historyRef.current = next; historyGroup.current = null;
       setHistory(next); setSourceUrl(url); setSession(result);
     }).catch(error => {
@@ -248,6 +252,13 @@ export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string
   function patch(changes: Partial<ImageEditRecipe>, group: string | null = null) {
     change({ ...historyRef.current.present.recipe, ...changes }, group);
   }
+  function changeSwatches(swatches: Swatches) {
+    const current = historyRef.current;
+    if (!session || unavailable || vectorPending || geometryLocked || !current.present.swatches) return;
+    endGroup();
+    replaceHistory({ past: [...current.past, current.present], present: { ...current.present, swatches }, future: [] });
+    setFailure(current => current?.phase === 'apply' ? null : current);
+  }
   function changeVector(svg: string, group: string | null = null, artboard = historyRef.current.present.artboard) {
     if (!session || unavailable || geometryLocked || svg === historyRef.current.present.vectorSvg) return;
     const current = historyRef.current;
@@ -273,7 +284,7 @@ export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string
   function reset() {
     if (!session || unavailable || vectorPending) return;
     const current = historyRef.current;
-    const next: Draft = { recipe: geometryLocked ? { ...normalizeImageEdits(DEFAULT_IMAGE_EDITS), ...geometry(session.recipe) }
+    const next: Draft = { swatches: current.present.swatches, recipe: geometryLocked ? { ...normalizeImageEdits(DEFAULT_IMAGE_EDITS), ...geometry(session.recipe) }
       : normalizeImageEdits(DEFAULT_IMAGE_EDITS), aspect: 'free', vectorSvg: geometryLocked ? session.vectorSvg : session.originalVectorSvg,
       artboard: geometryLocked ? session.artboard : undefined };
     if (JSON.stringify(next) === JSON.stringify(current.present)) return;
@@ -421,13 +432,14 @@ export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string
   }
 
   async function apply(restore = false) {
-    if (!session || unavailable || vectorPending || (restore ? !session.canRestore : !dirty || !previewReady || outputTooLarge)) return;
+    if (!session || unavailable || vectorPending || (restore ? paletteChanged || !session.canRestore : !dirty || !previewReady || outputTooLarge)) return;
     endGroup(); setBusy(true); setFailure(null);
     const controller = new AbortController();
     applyController.current = controller;
     try {
       if (restore) await restoreImageEditingSession(session, controller.signal);
-      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal, historyRef.current.present.vectorSvg ?? null);
+      else await applyImageEditingSession(session, historyRef.current.present.recipe, controller.signal, historyRef.current.present.vectorSvg ?? null,
+        paletteChanged ? historyRef.current.present.swatches ?? undefined : undefined);
       if (alive.current && !closed.current && !controller.signal.aborted) close();
     } catch (error) {
       if (alive.current && !closed.current && !controller.signal.aborted) setFailure({ phase: 'apply', error });
@@ -466,15 +478,17 @@ export function ImageEditorDialog({ blockId, frame, onClose }: { blockId: string
           <button type="button" disabled={unavailable || vectorPending || !history.future.length} onClick={redo}><Redo2 size={16} aria-hidden="true" />{copy.redo}</button>
           <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
         </div>
-        {session.canRestore ? <button type="button" disabled={unavailable || vectorPending} onClick={() => void apply(true)}>{copy.restore}</button> : null}
+        {session.canRestore ? <button type="button" disabled={unavailable || vectorPending || paletteChanged} onClick={() => void apply(true)}>{copy.restore}</button> : null}
         {vector ? <div className="artwork-switch" role="group" aria-label={vectorCopy.mode}>
           <button type="button" disabled={unavailable || vectorPending} aria-pressed={editMode === 'image'} onClick={() => setEditMode('image')}><ImageIcon size={14} aria-hidden="true" />{vectorCopy.wholeImage}</button>
           <button type="button" disabled={unavailable || geometryLocked || vectorPending} aria-pressed={editMode === 'objects'} onClick={() => setEditMode('objects')}><PenTool size={14} aria-hidden="true" />{vectorCopy.objects}</button>
         </div> : null}
       </div>
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
-      {objects ? <VectorArtworkEditor frame={frame} tracing={tracing} value={vectorSvg} onChange={changeVector}
-        onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} /> :
+      {objects ? <ArtworkColors inks={inks} swatches={history.present.swatches} onSwatches={changeSwatches}>
+        <VectorArtworkEditor frame={frame} tracing={tracing} value={vectorSvg} onChange={changeVector}
+        onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} />
+      </ArtworkColors> :
       <ArtworkWorkspace label={vectorCopy.wholeImage} dockLabel={copy.inspector} disabled={unavailable}
         tools={reveal => <>
           {([['crop', CropIcon], ['orientation', RotateCw], ['size', Scaling], ['adjustments', SlidersHorizontal]] as const).map(([key, icon]) =>

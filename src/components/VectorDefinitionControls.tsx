@@ -1,3 +1,4 @@
+import { GradientSwatches } from './PublicationSwatches';
 import { useEffect, useMemo, useState } from 'react';
 import {
   applyVectorDefinitionEdit, defaultVectorGradient, reverseVectorGradient, DEFAULT_VECTOR_MASK, inspectVectorDefinitions,
@@ -202,6 +203,7 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
           <div className="vector-gradient-color">
             <label>{copy.stopColor + ' ' + (index + 1)}<input type="color" aria-label={copy.stopColor + ' ' + (index + 1)}
               value={hexColor(stop.color)} onChange={event => changeStop(index, { color: event.target.value })} /></label>
+            <GradientSwatches locale={locale} index={index} disabled={disabled} onPick={color => changeStop(index, { color })} />
             <input type="text" aria-label={copy.stopColorValue + ' ' + (index + 1)} value={stop.color}
               onChange={event => changeStop(index, { color: event.target.value })} />
           </div>

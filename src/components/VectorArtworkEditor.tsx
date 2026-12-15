@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
-  Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Pencil, PenTool, SlidersHorizontal, Square, Spline, Type, Unlock,
+  Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, SlidersHorizontal, Square, Spline, Type, Unlock,
 } from 'lucide-react';
+import { getSwatchCopy } from '../i18n/publicationSwatches';
+import { solidRgb } from '../model/publicationSwatches';
+import { PublicationSwatches } from './PublicationSwatches';
+import { sampleArtwork } from './sampleArtwork';
 import { readVectorClipboard, writeVectorClipboard } from '../app/vectorClipboard';
 import type { VectorArtboard } from '../model/imageEditing';
 import { drawingScale, pixelsPerUnit, type DrawingUnit, type FrameSize } from '../services/vectorMeasurements';
@@ -35,7 +39,7 @@ import { VectorPathOperationControls } from './VectorPathOperationControls';
 import './vector-artwork-editor.css';
 
 type Point = { x: number; y: number };
-type Tool = 'select' | 'nodes' | 'pen' | 'freehand';
+type Tool = 'eyedropper' | 'select' | 'nodes' | 'pen' | 'freehand';
 type Handle = { index: number; point: 'end' | HandleSide };
 const handleSides = ['incoming', 'outgoing'] as const;
 interface Gesture {
@@ -70,6 +74,13 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
   const [layersOpen, setLayersOpen] = useState(true);
   const [tool, setTool] = useState<Tool>('select');
+  const palettePanel = useRef<HTMLDetailsElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const colors = getSwatchCopy(locale);
+  const [channel, setChannel] = useState<'fill' | 'stroke'>('fill');
+  const [sampled, setSampled] = useState('#000000');
+  const [emptySample, setEmptySample] = useState(false);
+  const sampling = tool === 'eyedropper';
   const [selected, setSelected] = useState<string[]>([]);
   const [nodeIndex, setPrimaryNode] = useState(0);
   const [nodeGroup, setNodeGroup] = useState<number[]>([]);
@@ -146,6 +157,18 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const blocked = baseBlocked || pathOperationPending;
   const protectedSelection = hasProtectedSelection(view?.elements ?? [], picked);
   const contentBlocked = blocked || protectedSelection;
+  const artwork = useMemo(() => {
+    const values = new Set<string>();
+    for (const item of view?.elements ?? []) {
+      for (const key of ['fill', 'stroke']) {
+        const rgb = solidRgb(styleValue(item, key, ''));
+        if (rgb) values.add(rgb);
+      }
+    }
+    return [...values];
+  }, [view]);
+  const currentRgb = picked.length ? solidRgb(styleValue(picked[0]!, channel, channel === 'fill' ? '#000000' : 'none')) : sampled;
+  useEffect(() => { if (contentBlocked && sampling) setTool('select'); }, [contentBlocked, sampling]);
   const pending = !!effectSession || dragging || waiting || drawing || pathOperationPending;
   const layers = view?.elements.filter(element => element.isLayer) ?? [];
   const drawingLayer = activeLayer ? layers.find(element => element.id === activeLayer) : undefined;
@@ -547,6 +570,23 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
       for (const element of picked) next = applyVectorDocumentEdit(next, { type: 'attributes', id: element.id, attributes: { [name]: value } });
       onChange(next, `vector-attribute-${selected.join(',')}-${name}`); setError('');
     } catch (failure) { report(failure); }
+  }
+  function pickColor(rgb: string) {
+    if (contentBlocked || !solidRgb(rgb)) return;
+    if (sampling) setTool('select');
+    setSampled(rgb);
+    if (!picked.length) return;
+    onEndGroup();
+    commit({ type: 'paint', ids: picked.map(item => item.id), channel, rgb });
+    onEndGroup();
+  }
+  function sample(event: PointerEvent<SVGSVGElement>) {
+    if (!sampling) return;
+    event.preventDefault(); event.stopPropagation();
+    if (event.button !== 0 || !event.isPrimary || contentBlocked || !image.current || image.current.src !== url) return;
+    const rgb = sampleArtwork(image.current, event.clientX, event.clientY);
+    setEmptySample(!rgb);
+    if (rgb) pickColor(rgb);
   }
   function resize(axis: 'x' | 'y' | 'width' | 'height', value: number) {
     if (!bounds) return;
@@ -959,6 +999,8 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         <VectorArtboardControls copy={copy} board={view} frame={frame} unit={measure} disabled={blocked}
           blank={!view.elements.length} onResize={resizeBoard} />
         {guidePanel}
+        <PublicationSwatches panel={palettePanel} locale={locale} channel={channel} artwork={artwork} rgb={currentRgb}
+          onChannel={key => { if (key !== 'color') setChannel(key); }} disabled={contentBlocked} onPick={pickColor} />
         <h3><SlidersHorizontal size={15} aria-hidden="true" />{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
           {protectedSelection ? <p className="image-editor-notice">{copy.selectionProtected}</p> : null}
@@ -1047,7 +1089,11 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
             disabled={baseBlocked || protectedSelection} onChange={externalChange} onPendingChange={setPathOperationPending} />
         </>}
       </aside>;
-  return <section className="vector-editor" aria-label={copy.objects} onKeyDown={clipboardKey}>
+  return <section className="vector-editor" aria-label={copy.objects} onKeyDown={clipboardKey} onKeyDownCapture={event => {
+    if (sampling && event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); setTool('select');
+    }
+  }}>
     {!drawingLayerAvailable ? <p className="image-editor-notice">{copy.layerUnavailable}</p> : null}
     <ArtworkWorkspace label={copy.objects} dockLabel={getImageEditingCopy(locale).inspector} disabled={dragging}
       tools={(reveal, expanded) => <>
@@ -1058,11 +1104,18 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         {([['rect', Square, copy.addRect], ['ellipse', Circle, copy.addEllipse], ['line', Minus, copy.addLine], ['text', Type, copy.addText]] as const)
           .map(([kind, icon, label]) => <ArtworkTool key={kind} label={label} icon={icon} disabled={blocked || !drawingLayerAvailable} onClick={() => add(kind)} />)}
         <hr />
+        <ArtworkTool icon={Pipette} label={colors.pipette} aria-pressed={sampling} disabled={contentBlocked} onClick={() => {
+          onEndGroup(); setEmptySample(false); setTool(sampling ? 'select' : 'eyedropper');
+          if (!sampling && palettePanel.current) { palettePanel.current.open = true; reveal(palettePanel.current); }
+        }} />
+        <ArtworkTool icon={Palette} label={colors.palette} disabled={dragging} onClick={() => {
+          if (palettePanel.current) { palettePanel.current.open = true; reveal(palettePanel.current); }
+        }} />
         <ArtworkTool icon={Layers} label={copy.layers} aria-pressed={expanded && layersOpen} disabled={dragging}
           onClick={() => { if (!expanded) reveal(); setLayersOpen(!expanded || !layersOpen); }} />
       </>}
       toolbar={<>
-        <strong>{copy[tool]}</strong>
+        <strong>{sampling ? colors.pipette : copy[tool]}</strong>
         <div className="vector-board-actions">
           <ArtworkTool label={copy.copyObjects} icon={Copy} disabled={contentBlocked || !picked.length} onClick={() => transfer('copy')} />
           <ArtworkTool label={copy.cutObjects} icon={Scissors} disabled={contentBlocked || !picked.length} onClick={() => transfer('cut')} />
@@ -1085,13 +1138,13 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
           }}>{copy.cancelOperation}</button></div> : null}
         <VectorCanvasZoom locale={locale} zoom={zoom} setZoom={setZoom} disabled={dragging} />
       </>}
-      hint={copied ? <span role="status">{copy.copied}</span> : tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
+      hint={sampling ? <span role="status">{emptySample ? colors.transparent : colors.sample}</span> : copied ? <span role="status">{copy.copied}</span> : tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
       dock={<>{layerPanel}{properties}</>}>
       <div className="vector-paper" data-rulers={rulers}>
       <div className="vector-editor-canvas-scroll">
         <div className="vector-editor-canvas" style={vectorCanvasStyle(view, zoom)}>
-          {url ? <img src={url} alt="" draggable={false} /> : null}
-          <svg ref={overlay} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
+          {url ? <img ref={image} src={url} alt="" draggable={false} /> : null}
+          <svg ref={overlay} className={sampling ? 'is-sampling' : undefined} onPointerDownCapture={sample} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
             preserveAspectRatio={view.preserveAspectRatio ?? 'xMidYMid meet'} tabIndex={0} role="application" aria-label={copy.canvas}
             onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={event => finish(event)}
             onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}

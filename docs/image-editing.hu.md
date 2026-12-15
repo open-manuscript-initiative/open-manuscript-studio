@@ -168,6 +168,37 @@ A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
 
+### Közös színminták és színpipetta
+
+A **Kiadvány színmintái** panelt az **Elemek szerkesztése** nézet bal oldali
+palettaikonjával nyithatod meg. A kiadványszerkesztőben ugyanez a paletta
+a közös keretstílus és a helyi stílusbeállítások között érhető el.
+
+1. Jelölj ki egy vagy több elemet, majd válaszd a **Kitöltés** vagy a
+   **Körvonal** gombot. A kereteknél a szövegszín is kiválasztható.
+2. Válassz alapszínt, mentett színt vagy egyéni RGB-színt. A rajzon a
+   felismert egyszínű RGB-kitöltések és körvonalak, a keretek színei és
+   a beállított nyomdai festékek RGB-azonosítói is rendelkezésre állnak.
+3. A **Színpipetta** bekapcsolása után kattints a rajz egy látható pontjára.
+   A színátmenetből is vehetsz mintát. Az átlátszó terület, a rács és a
+   kijelölés jelei nem adnak külön színt. Az Esc megszakítja a mintavételt.
+   Kijelölés nélkül a mintát elmentheted a rajz módosítása nélkül.
+4. Adj egyedi nevet a mintának, és nyomd meg a **Színminta mentése** (+)
+   gombot. A **Színminták kezelése** alatt átnevezheted és törölheted a
+   mentett színeket. Egy kézirat legfeljebb 64 különböző mintát tárolhat.
+   A színátmenet pontjaihoz is választhatsz mentett mintát vagy festékszínt.
+
+A grafikus szerkesztőben a minták változásai is visszavonhatók. A módosítások
+alkalmazásáig csak a piszkozatban élnek. A **Mégse** a paletta módosításait
+is elveti. A keretszerkesztőben a paletta azonnal frissül. A névvel mentett
+színek a kézirat OMI- és JSON-fájljával együtt megmaradnak.
+
+A minta az RGB-színt másolja. A külön beállított fedettség megmarad.
+Egy minta törlése vagy átnevezése nem színezi át a meglévő elemeket.
+A nyomdai festék kiválasztása a pontos RGB-azonosítót használja. Az új RGB-minta
+mentése nem hoz létre direkt színt, és nem módosítja a CMYK-beállításokat.
+Mobilon a rajz továbbra is csak megtekinthető.
+
 ### Rajzlap, mértékegységek és vonalzók
 
 Új rajznál az **Elemek szerkesztése** nézetben a **Rajzlap** panel már nyitva

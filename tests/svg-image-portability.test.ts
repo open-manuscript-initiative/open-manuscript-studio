@@ -5,6 +5,7 @@ import { createAssetMetadata } from '../src/model/assets.ts';
 import { createDocumentStructureProfile } from '../src/model/documentProfile.ts';
 import { DEFAULT_IMAGE_EDITS } from '../src/model/imageEditing.ts';
 import { findManuscriptBlock } from '../src/model/manuscriptTreeTraversal.ts';
+import { readSwatches, SWATCHES_KEY } from '../src/model/publicationSwatches.ts';
 import { commitManuscriptRevision, extractManuscriptState } from '../src/model/versioning.ts';
 import { clearMemoryAssetCache, getAssetPayload, putAssetPayload } from '../src/services/assetRepository.ts';
 import { prepareWordDrawings } from '../src/services/docxDrawingImport.ts';
@@ -297,4 +298,25 @@ test('unsafe SVG never enters hydrated or published bytes despite a matching ass
   assert.throws(() => buildDocxExport(inlineManuscript, { svgFallbacks: new Map([[inline(bytes), png]]) }));
   assert.throws(() => readSvgImageDataUrl(inline(bytes)));
   await assert.rejects(svgImagePngFallback(bytes));
+});
+
+test('named swatches belong to the publication and survive JSON and OMI without entering the artwork', async () => {
+  const { manuscript } = await fixture();
+  const items = [{ name: 'Borító', rgb: '#7d1245' }];
+  const nextValue = { version: 1, items };
+  const updated = commitManuscriptRevision(manuscript, {
+    ...extractManuscriptState(manuscript), extensions: { ...manuscript.extensions, [SWATCHES_KEY]: nextValue },
+  }, {
+    summary: 'Save color', timestamp: '2026-12-15T10:00:00.000Z',
+    events: [{ operation: 'publication.template.set', targetId: manuscript.id, path: '/extensions/' + SWATCHES_KEY, nextValue }],
+  });
+  assert.deepEqual(readSwatches(parseOmiJson(serializeOmiJson(updated))), items);
+  const container = await buildOmiContainer(updated, async () => undefined);
+  assert.ok(container.validForExport, JSON.stringify(container.diagnostics));
+  const reopened = await inspectOmiContainer(container.bytes);
+  assert.ok(reopened.validForImport, JSON.stringify(reopened.diagnostics));
+  assert.deepEqual(readSwatches(reopened.manuscript!), items);
+  assert.deepEqual(figure(reopened.manuscript!).imageEditing!.vector, figure(manuscript).imageEditing!.vector);
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === 'svg-edited')!.bytes, editedBytes);
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === 'svg-original')!.bytes, originalBytes);
 });
