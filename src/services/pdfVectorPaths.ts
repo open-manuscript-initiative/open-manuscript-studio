@@ -1,7 +1,7 @@
-import { invertVectorMatrix, multiplyVectorMatrices, type VectorMatrix } from './vectorDocumentEditing';
+import { invertVectorMatrix, multiplyVectorMatrices, transformVectorPoint, type VectorMatrix } from './vectorDocumentEditing';
 
 export type ImportWarning = 'images' | 'text' | 'effects' | 'layers' | 'unsupported';
-export type Paint = string | { matrix: VectorMatrix; shading: unknown[] } | null;
+export type Paint = string | { matrix: VectorMatrix; shading: unknown[]; tile?: { bounds: number[]; cell: VectorMatrix } } | null;
 export interface PdfPaintState {
   matrix: VectorMatrix;
   groups: string[];
@@ -50,7 +50,11 @@ export class PdfVectorPaths {
   private size = 0;
   private values = 0;
   readonly warnings = new Set<ImportWarning>();
-  private mask?: { content: string[]; groups: string[]; inverse: boolean; invalid: boolean };
+  private mask?: {
+    content: string[]; groups: string[]; inverse: boolean; invalid: boolean; paints: number;
+    clip?: { group: string; d: string; matrix: VectorMatrix; bounds: number[] };
+    cutout?: string;
+  };
   private stencil = 0;
   paths = 0;
   glyphs = 0;
@@ -65,7 +69,7 @@ export class PdfVectorPaths {
   // Never publish the mask artwork as visible page paths.
   beginMask(inverse: boolean) {
     if (this.mask) throw new RangeError('Nested PDF soft masks');
-    this.mask = { content: this.content, groups: this.openGroups, inverse, invalid: false };
+    this.mask = { content: this.content, groups: this.openGroups, inverse, invalid: false, paints: 0 };
     this.openGroups = [];
     this.content = [];
   }
@@ -80,8 +84,16 @@ export class PdfVectorPaths {
     if (saved.invalid || !shapes) { this.warn('effects'); return; }
     const id = `pdf-mask-${this.definitions.length + 1}`;
     const size = `x="0" y="0" width="${fmt(width)}" height="${fmt(height)}"`;
-    const backdrop = saved.inverse ? `<rect ${size} fill="#ffffff"/>` : '';
-    this.append(this.definitions, `<mask id="${id}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" ${size}>${backdrop}${shapes}</mask>`);
+    // Chromium can retain alpha masks as PDF transparency groups. A full
+    // opaque rectangle inverted within its own clip is an even-odd hole.
+    // Other inverse compositions need the original luminance calculation.
+    const hole = saved.paints === 1 && saved.cutout;
+    const luminance = saved.inverse && !hole;
+    const mode = luminance ? 'luminance' : 'alpha';
+    const body = hole
+      ? `<path fill="#ffffff" fill-rule="evenodd" d="M0 0H${fmt(width)}V${fmt(height)}H0Z${hole}"/>`
+      : (luminance ? `<rect ${size} fill="#ffffff"/>` : '') + shapes;
+    this.append(this.definitions, `<mask id="${id}" mask-type="${mode}" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" ${size}>${body}</mask>`);
     return `<g mask="url(#${id})">`;
   }
 
@@ -111,17 +123,30 @@ export class PdfVectorPaths {
 
   // A PDF clip is frozen in page space when it is applied. Subsequent CTM
   // changes affect the painted object only. Nested groups implement intersection.
-  clip(state: PdfPaintState, d: string, evenOdd = false) {
+  clip(state: PdfPaintState, d: string, evenOdd = false, bounds?: number[]) {
     if (!d) { state.hidden = true; return; }
     if (state.groups.length >= 36) throw new RangeError('Deeply nested PDF clips');
     const id = `pdf-clip-${this.definitions.length + 1}`;
     const rule = evenOdd ? ' clip-rule="evenodd" fill-rule="evenodd"' : '';
     this.append(this.definitions, `<clipPath id="${id}" clipPathUnits="userSpaceOnUse"><path d="${d}" transform="${transform(state.matrix)}"${rule}/></clipPath>`);
-    state.groups = [...state.groups, `<g clip-path="url(#${id})">`];
+    const group = `<g clip-path="url(#${id})">`;
+    if (bounds && this.mask?.inverse && !state.groups.length) {
+      this.mask.clip = { group, d, matrix: state.matrix, bounds };
+    }
+    state.groups = [...state.groups, group];
   }
 
-  private paint(paint: Paint, ctm: VectorMatrix): string {
-    if (this.mask && paint !== 'none') {
+  private paint(paint: Paint, ctm: VectorMatrix, boxBounds?: unknown): string {
+    if (paint && typeof paint !== 'string' && paint.tile) {
+      if (!this.mask || this.mask.inverse || !boxBounds) return this.paint(null, ctm);
+      const [x0, y0, x1, y1] = numbers(boxBounds, 4);
+      const [l, b, r, t] = paint.tile.bounds;
+      const toCell = multiplyVectorMatrices(invertVectorMatrix(paint.tile.cell), ctm);
+      for (const x of [x0, x1]) for (const y of [y0, y1]) {
+        const point = transformVectorPoint(toCell, x, y);
+        if (point.x < l || point.y < b || point.x > r || point.y > t) return this.paint(null, ctm);
+      }
+    } else if (this.mask && paint !== 'none') {
       if (typeof paint !== 'string') { this.warn('effects'); return 'none'; }
       return this.mask.inverse ? '#000000' : '#ffffff';
     }
@@ -141,7 +166,11 @@ export class PdfVectorPaths {
     let body = '';
     for (const stop of stops) {
       if (!Array.isArray(stop) || !color(stop[1]) || checked(stop[0]) < 0 || stop[0] > 1) return this.paint(null, ctm);
-      body += `<stop offset="${fmt(stop[0])}" stop-color="${color(stop[1])}"/>`;
+      if (paint.tile) {
+        const gray = /^#([a-f0-9]{2})\1\1$/i.exec(stop[1]);
+        if (!gray) return this.paint(null, ctm);
+        body += `<stop offset="${fmt(stop[0])}" stop-color="#ffffff" stop-opacity="${fmt(parseInt(gray[1], 16) / 255)}"/>`;
+      } else body += `<stop offset="${fmt(stop[0])}" stop-color="${color(stop[1])}"/>`;
     }
     this.append(this.definitions, `<${tag} id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${transform(local)}" ${coords}>${body}</${tag}>`);
     return `url(#${id})`;
@@ -155,11 +184,24 @@ export class PdfVectorPaths {
     this.openGroups = groups;
   }
 
-  draw(state: PdfPaintState, d: string, fill: boolean, stroke: boolean, evenOdd = false, glyph = false) {
+  draw(state: PdfPaintState, d: string, fill: boolean, stroke: boolean, evenOdd = false, glyph = false, boxBounds?: unknown) {
     if (!d || state.hidden) return;
-    const inside = fill && state.fillAlpha > 0 ? this.paint(state.fill, state.matrix) : 'none';
+    const inside = fill && state.fillAlpha > 0 ? this.paint(state.fill, state.matrix, boxBounds) : 'none';
     const line = stroke && state.strokeAlpha > 0 ? this.paint(state.stroke, state.matrix) : 'none';
     if (inside === 'none' && line === 'none') return;
+    if (this.mask) {
+      this.mask.paints++;
+      const clip = this.mask.clip;
+      if (clip && state.groups.length === 1 && state.groups[0] === clip.group && !state.mask &&
+        inside === '#000000' && state.fillAlpha === 1 && line === 'none' && d === clip.d &&
+        clip.matrix.every((value, i) => value === state.matrix[i])) {
+        const [l, b, r, t] = clip.bounds;
+        this.mask.cutout = [[l, b], [r, b], [r, t], [l, t]].map(([x, y], i) => {
+          const point = transformVectorPoint(clip.matrix, x, y);
+          return (i ? 'L' : 'M') + fmt(point.x) + ' ' + fmt(point.y);
+        }).join('') + 'Z';
+      }
+    }
     this.switchGroups(state.mask ? [state.mask, ...state.groups] : state.groups);
     const id = this.mask ? `pdf-stencil-${++this.stencil}` : glyph ? `pdf-glyph-${++this.glyphs}` : `pdf-path-${++this.paths}`;
     let attrs = `fill="${inside}"`;

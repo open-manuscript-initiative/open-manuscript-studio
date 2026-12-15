@@ -90,11 +90,55 @@ test('alpha masks are local stencils and unsupported mask transfers suppress the
   ]);
   const { svg, paths, warnings } = await extractPdfVectors(mask());
   assert.deepEqual([paths, warnings], [2, []]);
-  assert.match(svg, /<mask .*<path id="pdf-stencil-1".*fill="#ffffff" fill-opacity="0.5".*<\/mask>/);
+  assert.match(svg, /<mask .*mask-type="alpha".*<path id="pdf-stencil-1".*fill="#ffffff" fill-opacity="0.5".*<\/mask>/);
   assert.match(svg, /<g mask="url\(#pdf-mask-\d+\)"[^>]*><path id="pdf-path-1".*<\/g><path id="pdf-path-2"/);
   const inverse = await extractPdfVectors(mask(Array.from({ length: 256 }, (_, i) => 255 - i)));
   assert.match(inverse.svg, /<mask .*<rect .*fill="#ffffff".*<path id="pdf-stencil-1".*fill="#000000"/);
   const omitted = await extractPdfVectors(mask([1, 0, 1]));
   assert.deepEqual([omitted.paths, omitted.warnings], [1, ['effects']]);
   assert.doesNotMatch(omitted.svg, /<mask|pdf-stencil/);
+});
+
+test('inverted opaque form bounds stay an alpha cutout in page space when reprinted', async () => {
+  const box = [0, 0, 12, 8];
+  const transferMap = Uint8Array.from({ length: 256 }, (_, i) => 255 - i);
+  const { svg, warnings } = await extractPdfVectors(mock([
+    [OPS.transform, [2, 0, 0, -3, 10, 70]],
+    [OPS.beginGroup, [{ smask: { subtype: 'Alpha', transferMap }, bbox: box }]],
+    [OPS.constructPath, [OPS.fill, [[0, 0, 0, 1, 12, 0, 1, 12, 8, 1, 0, 8, 4]], box]],
+    [OPS.endGroup, []], [OPS.setGState, [[['SMask', true]]]], draw,
+  ]));
+  assert.deepEqual(warnings, []);
+  assert.match(svg, /mask-type="alpha"/);
+  assert.match(svg, /fill-rule="evenodd" d="M0 0H120V80H0ZM10 70L34 70L34 46L10 46Z"/);
+  assert.doesNotMatch(svg, /pdf-stencil|<image/);
+});
+
+test('a single grayscale opacity tile remains a vector gradient, repeated or coloured tiles require review', async () => {
+  function page(step = 120, color = '#ffffff', shift = 0) {
+    const bbox = [0, 0, 120, 80], id = [1, 0, 0, 1, 0, 0];
+    const rect = [OPS.eoFill, [[0, 0, 0, 1, 120, 0, 1, 120, 80, 1, 0, 80, 4]], bbox];
+    const group = { bbox, smask: { subtype: 'Luminosity', backdrop: '#000000' } };
+    const tile = {
+      fnArray: [OPS.beginGroup, OPS.paintFormXObjectBegin, OPS.setFillColorN, OPS.constructPath, OPS.paintFormXObjectEnd,
+        OPS.endGroup, OPS.setGState, OPS.setFillColorN, OPS.constructPath],
+      argsArray: [[group], [null, null], ['Shading', 'ramp', id], rect, [], [group], [[['SMask', true]]], ['Shading', 'white', id], rect],
+    };
+    const page = mock([
+      [OPS.beginGroup, [{ smask: { subtype: 'Alpha' }, bbox }]],
+      [OPS.setFillColorN, ['TilingPattern', null, tile, id, bbox, step, 80, 1, 1]],
+      [OPS.transform, [1, 0, 0, 1, shift, 0]], draw, [OPS.endGroup, []], [OPS.setGState, [[['SMask', true]]]], draw,
+    ]);
+    Object.assign(page, { objs: { has: () => true, get: (name: string) => ['RadialAxial', 'axial', null,
+      name === 'ramp' ? [[0, '#000000'], [1, color]] : [[0, '#ffffff'], [1, '#ffffff']], [0, 0], [100, 0]] } });
+    return page;
+  }
+  const { svg, warnings, paths } = await extractPdfVectors(page());
+  assert.deepEqual([warnings, paths], [[], 1]);
+  assert.match(svg, /<linearGradient .*stop-opacity="0".*stop-opacity="1"/);
+  assert.match(svg, /mask-type="alpha".*fill="url\(#pdf-gradient-/);
+  for (const unsupported of [page(60), page(120, '#ff0000'), page(120, '#ffffff', 118)]) {
+    const result = await extractPdfVectors(unsupported);
+    assert.deepEqual([result.svg, result.warnings], ['', ['effects']]);
+  }
 });

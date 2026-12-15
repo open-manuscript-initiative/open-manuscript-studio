@@ -33,6 +33,47 @@ function alpha(n: unknown) {
   return value;
 }
 
+// Some PDF producers encode gradient opacity as a coloured tile with a
+// luminosity soft mask. Collapse it only for two full-cell fills, a black
+// backdrop and a grayscale ramp. Any repeat, extra operation or other
+// transfer function must use the partial-import path.
+function opacityTile(args: unknown[], page: PDFPageProxy, base: VectorMatrix): Paint {
+  const [, , list, transform, box, dx, dy, paintType] = args;
+  if (paintType !== 1 || !list || typeof list !== 'object' || !('fnArray' in list) || !('argsArray' in list)) return null;
+  const { fnArray, argsArray } = list;
+  if (!Array.isArray(fnArray) || !Array.isArray(argsArray) || fnArray.length > 12 || fnArray.length !== argsArray.length) return null;
+  const bounds = numbers(box, 4), [l, b, r, t] = bounds;
+  if (l >= r || b >= t || checked(dx) < r - l || checked(dy) < t - b) return null;
+  const cell = multiply(base, matrix(transform));
+  const rect = [0, l, b, 1, r, b, 1, r, t, 1, l, t, 4];
+  let index = 0;
+  const take = (op: number) => fnArray[index] === op ? argsArray[index++] : undefined;
+  function fullCell() {
+    take(OPS.setStrokeColorN);
+    const paint = take(OPS.setFillColorN);
+    const path = take(OPS.constructPath);
+    if (paint?.[0] !== 'Shading' || typeof paint[1] !== 'string' || !page.objs.has(paint[1]) ||
+        !path || (path[0] !== OPS.fill && path[0] !== OPS.eoFill) || path[1]?.[0]?.length !== rect.length ||
+        !rect.every((v, i) => path[1][0][i] === v)) return;
+    const shading = page.objs.get(paint[1]);
+    return Array.isArray(shading) && shading[0] === 'RadialAxial' && !shading[2]
+      ? { shading, matrix: paint[2] ? multiply(cell, matrix(paint[2])) : cell } : undefined;
+  }
+  const group = take(OPS.beginGroup)?.[0];
+  const form = take(OPS.paintFormXObjectBegin);
+  if (!group || group.matrix || group.knockout || group.smask?.subtype !== 'Luminosity' ||
+      group.smask.transferMap || (group.smask.backdrop && group.smask.backdrop !== '#000000') ||
+      !bounds.every((v, i) => group.bbox?.[i] === v) || !form || form[0] || form[1]) return null;
+  const ramp = fullCell();
+  if (!ramp || !take(OPS.paintFormXObjectEnd) || !take(OPS.endGroup)) return null;
+  const settings = take(OPS.setGState)?.[0];
+  if (settings?.length !== 1 || settings[0][0] !== 'SMask' || settings[0][1] !== true) return null;
+  const stops = fullCell()?.shading[3];
+  if (index !== fnArray.length || !Array.isArray(stops) || stops.length < 2 || stops.length > 256 ||
+      stops.some(s => s?.[1] !== '#ffffff')) return null;
+  return { ...ramp, tile: { bounds, cell } };
+}
+
 // Use PDF.js' resolved page coordinates, colours and embedded outlines. A
 // page is read before rendering it, as rendering can consume glyph resources.
 export async function extractPdfVectors(page: PDFPageProxy, outlines = true, signal?: AbortSignal) {
@@ -67,11 +108,12 @@ export async function extractPdfVectors(page: PDFPageProxy, outlines = true, sig
     const [l, b, r, t] = numbers(box, 4);
     const previous = state.matrix;
     if (transform) state.matrix = multiply(previous, matrix(transform));
-    writer.clip(state, `M${l} ${b}L${r} ${b}L${r} ${t}L${l} ${t}Z`);
+    writer.clip(state, `M${l} ${b}L${r} ${b}L${r} ${t}L${l} ${t}Z`, false, [l, b, r, t]);
     state.matrix = previous;
   }
   function pattern(args: unknown[]): Paint {
     const [kind, id, transform] = args;
+    if (kind === 'TilingPattern' && maskDepth) return opacityTile(args, page, state.base);
     if (kind !== 'Shading' || typeof id !== 'string' || !page.objs.has(id)) return null;
     const shading = page.objs.get(id);
     return Array.isArray(shading) ? { shading, matrix: transform ? multiply(state.base, matrix(transform)) : state.base } : null;
@@ -213,7 +255,7 @@ export async function extractPdfVectors(page: PDFPageProxy, outlines = true, sig
         const d = args[2] ? writer.decode(b[0], closeOps.includes(a)) : '';
         const fill = fillOps.includes(a), stroke = strokeOps.includes(a);
         if (!fill && !stroke && a !== OPS.endPath) throw new Error('Unsupported PDF path operator');
-        if (!state.masked && (fill || stroke)) writer.draw(state, d, fill, stroke, oddOps.includes(a));
+        if (!state.masked && (fill || stroke)) writer.draw(state, d, fill, stroke, oddOps.includes(a), false, args[2]);
         // W and W* become effective *after* the current path is painted.
         if (clip) writer.clip(state, d, clip === OPS.eoClip);
         clip = 0;
