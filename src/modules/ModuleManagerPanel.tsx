@@ -25,6 +25,7 @@ import {
 import { getDisciplineWorkspaceStorageKey } from './disciplineWorkspace';
 import './moduleShell.css';
 
+const PalaeographyPanel = lazy(() => import('./palaeography/PalaeographyPanel').then(module => ({ default: module.PalaeographyPanel })));
 const GenealogyNetworkPanel = lazy(() => import('./genealogy/GenealogyNetworkPanel').then(module => ({ default: module.GenealogyNetworkPanel })));
 const HealthResearchPanel = lazy(() => import('./health-research/HealthResearchPanel').then(module => ({ default: module.HealthResearchPanel })));
 const ResearchDatabasePanel = lazy(() => import('./research-databases/ResearchDatabasePanel').then(module => ({ default: module.ResearchDatabasePanel })));
@@ -233,6 +234,8 @@ function ModuleManagerContent({
                   />
                 ) : module.id === religiousTextsModule.id ? (
                   <ReligiousTextsPanel locale={locale} />
+                ) : module.id === 'org.omi.palaeography' ? (
+                  <PalaeographyPanel locale={locale} storageKey={getDisciplineWorkspaceStorageKey(userId, workspaceId, module.id)} />
                 ) : module.id === criticalTextEditionModule.id ? (
                   <><TranskribusPanel key={userId + ':' + workspaceId} locale={locale} userId={userId} workspaceId={workspaceId} /><CriticalTextEditionPanel locale={locale} storageKey={getDisciplineWorkspaceStorageKey(userId, workspaceId, module.id)} /><ResearchDatabasePanel moduleId="critical-text-edition" workspaceId={workspaceId} locale={locale} storageKey={getDisciplineWorkspaceStorageKey(userId, workspaceId, module.id)} /></>
                 ) : module.id === literaryStudiesModule.id ? (

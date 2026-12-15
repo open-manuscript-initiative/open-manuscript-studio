@@ -1,0 +1,46 @@
+import { runBoundedLocalWorker, type LocalWorkerPort } from '../../services/boundedLocalWorker';
+import { renderEditedImage } from '../../services/imageEditing';
+import { DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
+import { sha256Hex } from '../../model/assets';
+import { EDGE, type Hit, type InkPage, type Query } from './matching';
+import { inside, type PageInfo, type Size } from './model';
+import type { Job } from './recognition.worker';
+
+export interface Scan extends Size { page: PageInfo; file: File; canvas: HTMLCanvasElement }
+export async function openScan(file: File, signal: AbortSignal): Promise<Scan> {
+  if (file.size > IMAGE_EDIT_MAX_SOURCE_BYTES || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
+    throw new Error('Unsupported file');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const sha256 = await sha256Hex(bytes);
+  signal.throwIfAborted();
+  const image = await renderEditedImage(bytes, file.type, DEFAULT_IMAGE_EDITS, { previewMaxEdge: EDGE, signal });
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width; canvas.height = image.height;
+  const url = URL.createObjectURL(image.blob);
+  try {
+    const bitmap = new Image(); bitmap.src = url;
+    await bitmap.decode(); signal.throwIfAborted();
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('Canvas unavailable');
+    context.drawImage(bitmap, 0, 0);
+  } finally { URL.revokeObjectURL(url); }
+  return { page: { sha256, name: file.name, source: file.name, width: image.sourceWidth, height: image.sourceHeight },
+    file, canvas, width: canvas.width, height: canvas.height };
+}
+async function run<T>(job: Job, decode: (value: unknown) => T | undefined, signal: AbortSignal) {
+  const result = await runBoundedLocalWorker(() => new Worker(new URL('./recognition.worker.ts', import.meta.url),
+    { type: 'module', name: 'omi-palaeography' }) as unknown as LocalWorkerPort<Job>, job, decode, 20000, signal);
+  if (result.status !== 'completed') throw new Error(result.reason);
+  return result.value;
+}
+export async function prepareInk({ canvas, width, height }: Scan, contrast: number, signal: AbortSignal): Promise<InkPage> {
+  const rgba = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+  const mask = await run({ action: 'detect', input: { width, height, rgba, contrast } },
+    value => value instanceof Uint8Array && value.length === width * height && value.every(n => n <= 1) ? value : undefined, signal);
+  return { width, height, mask };
+}
+export function searchPage(input: Query, signal: AbortSignal) {
+  return run<Hit[]>({ action: 'match', input }, value => Array.isArray(value) && value.length <= 30 &&
+    value.every(h => h?.box && inside(h.box, input.page) && Number.isInteger(h.similarity) && h.similarity >= 0 && h.similarity <= 100)
+    ? value : undefined, signal);
+}

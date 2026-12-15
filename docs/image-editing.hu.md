@@ -183,6 +183,11 @@ kiadványba a jóváhagyott kép kerül.
 
 ## Kézírás vektorizálása
 
+Ha egy betűalakhoz vagy rövidítéshez olvasatot szeretnél rendelni és a
+lapon hasonló írásképeket keresnél, nyisd meg a
+[Paleográfia és kézírás-felismerés](palaeography.hu.md) kutatási modult.
+Ott a kijelölt írásmintát önálló SVG-fájlba is mentheted.
+
 Egy aláírás, kéziratsor vagy lapszéli bejegyzés betűformáit a
 **Kép szerkesztése → Kézírás vektorizálása** paranccsal emelheted ki.
 Az eredmény átlátszó hátterű, szerkeszthető SVG. Kereshető szöveges

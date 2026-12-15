@@ -1,3 +1,4 @@
+import { palaeographyCatalog, palaeographyModule } from './palaeography/index';
 import { normalizeModuleLocale } from './moduleLocale';
 import { getResearchModuleCopyByLocale } from './moduleTranslationCatalog';
 export interface EuropeanaSearchCopy {
@@ -49,5 +50,6 @@ export interface ModuleCatalogCopy {
 export function getModuleShellCopy(locale: string): ModuleShellCopy {
   const copies = getResearchModuleCopyByLocale<ModuleShellCopy>('shell/translations');
   const current = copies[normalizeModuleLocale(locale)] ?? copies.en!;
-  return { ...current, modules: { ...copies.en!.modules, ...current.modules } };
+  return { ...current, modules: { ...copies.en!.modules, ...current.modules,
+    [palaeographyModule.id]: palaeographyCatalog(normalizeModuleLocale(locale)) } };
 }

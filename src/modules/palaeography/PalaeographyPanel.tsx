@@ -1,0 +1,223 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { BookOpen, Download, FileImage, FolderOpen, Trash2, X } from 'lucide-react';
+import { useStudioStore } from '../../app/useStudioStore';
+import { loadImageEditingSession } from '../../app/imageEditingActions';
+import { walkManuscriptStructure } from '../../model/manuscriptTreeTraversal';
+import { saveExportBlob } from '../../services/exportFileDelivery';
+import { combineProject, parseProject, PROJECT_LIMIT, reviewedExcerpts, type PageInfo, type Project } from './model';
+import { loadProject, localScan, storeProject } from './storage';
+import { openScan, type Scan } from './recognition';
+import { palaeographyCopy, type Copy } from './copy';
+import { ReadingDesk } from './ReadingDesk';
+import './palaeography.css';
+
+interface Props { storageKey: string; locale: string }
+export function PalaeographyPanel({ storageKey, locale }: Props) {
+  const c = palaeographyCopy(locale);
+  const [open, setOpen] = useState(false);
+  return <section className="paleo-launch">
+    <button type="button" onClick={() => setOpen(true)}><BookOpen size={16} />{c.open}</button>
+    <p>{c.privacy}</p>
+    {open && createPortal(<Workspace key={storageKey} storageKey={storageKey} c={c} close={() => setOpen(false)} />, document.body)}
+  </section>;
+}
+
+function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; close(): void }) {
+  const title = useId(), dialog = useRef<HTMLDialogElement>(null);
+  const [state, setState] = useState(() => loadProject(storageKey));
+  const { project } = state;
+  const [pageId, setPageId] = useState(project.pages[0]?.sha256 ?? '');
+  const [revision, setRevision] = useState(0);
+  const page = project.pages.find(p => p.sha256 === pageId);
+  const [scan, setScan] = useState<Scan>(), [cached, setCached] = useState(false);
+  const [remember, setRemember] = useState(false), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [hand, setHand] = useState(project.readings.at(-1)?.hand ?? c.firstHand);
+  const dirty = useRef(false), job = useRef<AbortController | null>(null);
+  // Only retain a few active file handles in this dialog. A persistent copy requires opt-in.
+  const files = useRef(new Map<string, File>());
+  const [blockId, setBlockId] = useState('');
+  const manuscript = useStudioStore(s => s.hasOpenDocument ? s.manuscript : null);
+  const sources = useMemo(() => {
+    const list: { id: string; name: string }[] = [];
+    if (manuscript) for (const item of walkManuscriptStructure(manuscript.sections)) {
+      if (item.kind !== 'block' || item.block.visual?.kind !== 'image') continue;
+      const image = item.block.visual, original = image.imageEditing?.source;
+      if (['image/png', 'image/jpeg', 'image/webp'].includes(original?.mediaType ?? image.mediaType ?? ''))
+        list.push({ id: item.block.id, name: original?.fileName || image.fileName || image.alt || item.block.id });
+    }
+    return list;
+  }, [manuscript]);
+  const excerpts = reviewedExcerpts(project);
+  const proceed = () => !dirty.current || window.confirm(c.warning);
+  function exit() { if (proceed()) { job.current?.abort(); close(); } }
+  function commit(next: Project) {
+    if (state.failed) return false;
+    try {
+      setState(storeProject(storageKey, state.raw, next)); setError(''); setNotice(c.saved);
+      return true;
+    } catch { setError(c.storage); return false; }
+  }
+  async function run(task: (s: AbortSignal) => Promise<void>, failure = c.failed) {
+    job.current?.abort();
+    const controller = new AbortController();
+    job.current = controller; setBusy(true); setError(''); setNotice('');
+    try { await task(controller.signal); }
+    catch { if (!controller.signal.aborted) setError(failure); }
+    finally { if (job.current === controller) { job.current = null; setBusy(false); } }
+  }
+  function showPage(id: string, value: Scan | undefined, kept: boolean) {
+    setPageId(id); setScan(value); setCached(kept); dirty.current = false;
+    setRevision(n => n + 1);
+  }
+  async function restore(p: PageInfo, signal: AbortSignal) {
+    const kept = await localScan(storageKey, p.sha256).catch(() => undefined);
+    signal.throwIfAborted();
+    const file = kept ?? files.current.get(p.sha256);
+    if (!file) { showPage(p.sha256, undefined, false); return; }
+    let value: Scan;
+    try { value = await openScan(file, signal); }
+    catch (e) {
+      if (!signal.aborted) showPage(p.sha256, undefined, !!kept);
+      throw e;
+    }
+    signal.throwIfAborted();
+    if (value.page.sha256 !== p.sha256 || value.page.width !== p.width || value.page.height !== p.height) {
+      showPage(p.sha256, undefined, !!kept); setError(c.mismatch); return;
+    }
+    showPage(p.sha256, value, !!kept);
+  }
+  useLayoutEffect(() => {
+    const target = dialog.current!;
+    target.showModal();
+    return () => { target.close(); job.current?.abort(); };
+  }, []);
+  // Restore once for this account and workspace. Later transitions are explicit.
+  const initialPage = useRef(page);
+  useEffect(() => {
+    const initial = initialPage.current;
+    if (initial) void run(signal => restore(initial, signal));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function receive(file: File, signal: AbortSignal, expected?: string) {
+    const value = await openScan(file, signal);
+    signal.throwIfAborted();
+    const id = value.page.sha256;
+    const known = project.pages.find(p => p.sha256 === id);
+    if ((expected && expected !== id) || (known && (known.width !== value.page.width || known.height !== value.page.height))) {
+      setError(c.mismatch); return;
+    }
+    if (!known && !commit({ ...project, pages: [...project.pages, value.page] })) return;
+    files.current.set(id, file);
+    if (files.current.size > 5) files.current.delete(files.current.keys().next().value!);
+    let kept = false;
+    try {
+      if (remember) { await localScan(storageKey, id, file); kept = true; }
+      else if (known) kept = !!await localScan(storageKey, id);
+    } catch { if (remember && !signal.aborted) setError(c.storage); }
+    signal.throwIfAborted();
+    showPage(id, value, kept);
+  }
+  function chooseFile(file: File, reattach: boolean) {
+    if (proceed()) void run(signal => receive(file, signal, reattach ? pageId : undefined));
+  }
+  function fromManuscript() {
+    if (!blockId || !proceed()) return;
+    void run(async signal => {
+      const session = await loadImageEditingSession(blockId, signal);
+      signal.throwIfAborted();
+      await receive(new File([Uint8Array.from(session.sourceBytes)], session.source.fileName || 'scan',
+        { type: session.sourceMediaType }), signal);
+    });
+  }
+  function remove(p: PageInfo) {
+    if (!window.confirm(c.removePrompt)) return;
+    void run(async signal => {
+      const next = { ...project, pages: project.pages.filter(other => other !== p),
+        readings: project.readings.filter(r => r.page !== p.sha256) };
+      // Keep the entry available for retry if removal of the local copy fails.
+      if (cached) {
+        if (localStorage.getItem(storageKey) !== state.raw) throw new Error('Stale page list');
+        await localScan(storageKey, p.sha256, null);
+        signal.throwIfAborted(); setCached(false);
+      }
+      if (!commit(next)) return;
+      files.current.delete(p.sha256);
+      const first = next.pages[0];
+      showPage(first?.sha256 ?? '', undefined, false);
+      if (first) await restore(first, signal);
+    }, c.storage);
+  }
+  function importProject(file: File) {
+    if (!proceed()) return;
+    void run(async signal => {
+      if (file.size > PROJECT_LIMIT) throw new RangeError();
+      const next = combineProject(project, parseProject(await file.text()));
+      signal.throwIfAborted();
+      if (!commit(next)) return;
+      setNotice(c.imported);
+      if (!page && next.pages[0]) {
+        setHand(next.readings[0]?.hand ?? hand);
+        await restore(next.pages[0], signal);
+      }
+    }, c.invalid);
+  }
+  const exportProject = () => run(async signal => {
+    await saveExportBlob(new Blob([JSON.stringify(project)], { type: 'application/json' }), 'palaeography.json', () => signal.throwIfAborted());
+  }, c.storage);
+  const exportReadings = () => run(async signal => {
+    const text = excerpts.map(item => item.source + '\n' + item.text).join('\n\n');
+    await saveExportBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), 'readings.txt', () => signal.throwIfAborted());
+  }, c.storage);
+
+  return <dialog ref={dialog} className="paleo-dialog" aria-labelledby={title}
+    onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); exit(); }}>
+    <header className="paleo-row"><h2 id={title}><BookOpen size={19} />{c.title}</h2>
+      <span>{c.local}</span>
+      <div className="paleo-row paleo-push">
+        <Picker label={c.load} accept=".json,application/json" disabled={busy || state.failed} onFile={importProject} />
+        <button type="button" disabled={busy || !project.pages.length} onClick={() => void exportProject()}><Download size={15} />{c.saveFile}</button>
+        <button type="button" disabled={busy || !excerpts.length} onClick={() => void exportReadings()}>{c.export} · TXT</button>
+        <button type="button" aria-label={c.close} onClick={exit}><X size={18}/></button>
+      </div>
+    </header>
+    {state.failed ? <p role="alert">{c.readOnly}</p> : <>
+      <div className="paleo-row paleo-files">
+        <Picker label={c.add} disabled={busy} onFile={file => chooseFile(file, false)} />
+        {!!project.pages.length && <select aria-label={c.page} value={pageId} disabled={busy} onChange={e => {
+          const selected = project.pages.find(p => p.sha256 === e.target.value);
+          if (selected && proceed()) void run(signal => restore(selected, signal));
+        }}>{project.pages.map(p => <option key={p.sha256} value={p.sha256}>{p.source}</option>)}</select>}
+        {sources.length > 0 && <>
+          <select aria-label={c.image} value={blockId} onChange={e => setBlockId(e.target.value)} disabled={busy}>
+            <option value="">{c.image}</option>
+            {sources.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <button type="button" onClick={fromManuscript} disabled={busy || !blockId}>{c.use}</button>
+        </>}
+        <label><input type="checkbox" checked={remember} disabled={busy} onChange={e => setRemember(e.target.checked)} />{c.remember}</label>
+        {page && <div className="paleo-row paleo-push">
+          {cached && <button type="button" disabled={busy} onClick={() => void run(async signal => {
+            await localScan(storageKey, page.sha256, null); signal.throwIfAborted(); setCached(false);
+          }, c.storage)}>{c.forget}</button>}
+          <button type="button" disabled={busy} title={c.remove} aria-label={c.remove} onClick={() => remove(page)}><Trash2 size={16} /></button>
+        </div>}
+      </div>
+      {(busy || error || notice) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>{error || (busy ? c.busy : notice)}</div>}
+      <ReadingDesk key={pageId + '-' + revision} page={page} scan={scan} c={c} project={project} hand={hand} onHand={setHand}
+        commit={commit} disabled={busy} dirty={dirty} attach={<Picker label={c.attach} disabled={busy} onFile={file => chooseFile(file, true)} />} />
+    </>}
+  </dialog>;
+}
+
+function Picker({ label, accept, onFile, disabled }: { label: string; accept?: string; disabled: boolean; onFile(file: File): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return <>
+    <input hidden ref={input} aria-label={label} type="file" accept={accept ?? 'image/png,image/jpeg,image/webp'} disabled={disabled}
+      onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) onFile(file); }} />
+    <button type="button" className={accept ? '' : 'paleo-primary'} disabled={disabled} onClick={() => input.current?.click()}>
+      {accept ? <FolderOpen size={15} /> : <FileImage size={16} />}{label}
+    </button>
+  </>;
+}

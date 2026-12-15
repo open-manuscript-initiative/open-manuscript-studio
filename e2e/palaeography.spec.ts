@@ -1,0 +1,195 @@
+import { expect, test, type Page, type Locator } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { loadVisualFixtureModules } from './support/visualFixture';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+const id = 'org.omi.palaeography';
+test.use({ serviceWorkers: 'block' });
+test.beforeEach(async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await page.context().route(url => /^https?:$/.test(url.protocol) && url.origin !== origin,
+    route => route.abort('blockedbyclient'));
+  await installMockStudioApi(page);
+  await page.route('**/api/v1/modules/policy?*', route => route.fulfill({ json: {
+    workspaceId: 'default', revision: 1, enabledModuleIds: [id], activeModuleIds: [id],
+  } }));
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+});
+
+async function start(page: Page) {
+  await page.locator('.focus-research-button').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  return page.getByRole('dialog', { name: 'Palaeography' });
+}
+async function scan(page: Page, leaf = 1) {
+  const image = await page.evaluate(leaf => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 820; canvas.height = 540;
+    const c = canvas.getContext('2d')!;
+    const shade = c.createLinearGradient(0, 0, 820, 540);
+    shade.addColorStop(0, '#d6be97'); shade.addColorStop(1, '#fff3d4');
+    c.fillStyle = shade; c.fillRect(0, 0, 820, 540);
+    c.font = 'italic 36px serif'; c.fillStyle = '#64462f';
+    c.fillText('Anno Domini', 64, 69);
+    c.fillText(String(leaf), 738, 69);
+    c.font = 'italic 30px serif';
+    for (let i = 0; i < 4; i++) {
+      const x = 70 + 115 * (i % 3), y = 132 + i * 95;
+      c.strokeStyle = i === 1 ? '#937252' : '#4c362c';
+      c.lineWidth = 3;
+      c.beginPath(); c.moveTo(x, y + 22);
+      for (let k = 0; k < 4; k++) {
+        const a = x + k * 26;
+        c.bezierCurveTo(a + 36, y - 10, a + 14, y - 15, a + 9, y + 20);
+        c.quadraticCurveTo(a + 11, y + 35, a + 26, y + 22);
+      }
+      c.stroke(); c.fillStyle = '#593927';
+      c.fillText('litterae', x + 152, y + 23);
+    }
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  }, leaf);
+  return { name: 'folio-' + leaf + '.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') };
+}
+const btn = (d: Locator, name: string) => d.getByRole('button', { name, exact: true });
+async function select(page: Page, d: Locator) {
+  const area = d.locator('.paleo-sheet canvas');
+  await expect(area).toBeVisible();
+  const box = (await area.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 63 / 820, box.y + box.height * 119 / 540);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 183 / 820, box.y + box.height * 168 / 540, { steps: 4 });
+  await page.mouse.up();
+}
+async function download(page: Page, button: Locator) {
+  const pending = page.waitForEvent('download');
+  await button.click();
+  const result = await pending;
+  return readFile(await result.path(), 'utf8');
+}
+test('researcher supplies a key, corrects and rejects matches, reopens a scan and exports only checked readings', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const files = await scan(page);
+  const posts: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && /modules|transkribus/.test(r.url())) posts.push(r.url()); });
+  await d.getByLabel('Keep new scans on this device').check();
+  await d.locator('input[type=file][accept*=png]').setInputFiles(files);
+  await select(page, d);
+  await d.getByLabel('Shelfmark and folio').fill('MS 40, f. 1r');
+  await d.getByLabel('Scribal hand').fill('A');
+  await d.getByLabel('Diplomatic reading').fill('Kglmed');
+  await d.getByLabel('Expanded form').fill('Kegyelmed');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Find similar shapes').click();
+  const hits = d.locator('button[aria-label^="Matches "]');
+  await expect(hits).toHaveCount(3);
+  await d.screenshot({ path: testInfo.outputPath('matches.png') });
+  await hits.first().click();
+  await expect(d.getByLabel('Scribal hand')).toBeDisabled();
+  await expect(d.getByLabel('Reading key')).toBeDisabled();
+  await d.getByLabel('Diplomatic reading').fill('Kglmes');
+  await btn(d, 'Correct and verify').click();
+  await expect(hits).toHaveCount(2);
+  await d.locator('.paleo-list button').filter({ hasText: 'Kglmes' }).click();
+  await expect(hits).toHaveCount(0);
+  await btn(d, 'Cancel').click();
+  await d.getByLabel('Reading key').selectOption({ index: 0 });
+  await btn(d, 'Find similar shapes').click();
+  await expect(hits).toHaveCount(2);
+  await hits.first().click();
+  await btn(d, 'Reject match').click();
+  await hits.first().click();
+  await btn(d, 'Mark uncertain').click();
+  await btn(d, 'Find similar shapes').click();
+  await expect(d.getByText('No similar shapes found.')).toBeVisible();
+  const json = await download(page, btn(d, 'Export project'));
+  const project = JSON.parse(json);
+  expect(project.readings.map((r: {status: string}) => r.status)).toEqual(['verified', 'verified', 'rejected', 'uncertain']);
+  expect(project.readings[1]).toMatchObject({ literal: 'Kglmes', proposal: { text: 'Kglmed' } });
+  expect(json).not.toContain('data:image');
+  const text = await download(page, btn(d, 'Verified readings · TXT'));
+  expect(text).toContain('MS 40, f. 1r'); expect(text).toContain('Kglmes');
+  expect(text.match(/Kglmed/g)).toHaveLength(1);
+  expect(text).not.toContain('Kegyelmed');
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await expect(d.locator('.paleo-sheet canvas')).toBeVisible();
+  await expect(d.getByLabel('Reading key')).toContainText('Kglmes');
+  await btn(d, 'Forget local copy').click();
+  await expect(btn(d, 'Forget local copy')).toHaveCount(0);
+  expect(posts).toEqual([]);
+});
+
+test('same hand searches another page, portable keys survive relinking and wrong originals are refused', async ({ page }) => {
+  const d = await start(page);
+  const file = await scan(page), next = await scan(page, 2);
+  const input = d.locator('input[type=file][accept*=png]').first();
+  await input.setInputFiles(file);
+  await select(page, d);
+  await d.getByLabel('Diplomatic reading').fill('Exemplum');
+  await btn(d, 'Verify reading').click();
+  const backup = await download(page, btn(d, 'Export project'));
+  page.once('dialog', dialog => dialog.accept());
+  await btn(d, 'Remove page').click();
+  await expect(d.getByLabel('Source page')).toHaveCount(0);
+  await d.locator('input[type=file][accept*=json]').setInputFiles({ name: 'keys.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
+  await expect(btn(d, 'Relink original')).toBeVisible();
+  await d.locator('input[aria-label="Relink original"]').setInputFiles(next);
+  await expect(d.getByRole('alert')).toContainText('does not match');
+  await d.locator('input[aria-label="Relink original"]').setInputFiles(file);
+  await expect(d.locator('.paleo-sheet canvas')).toBeVisible();
+  await input.setInputFiles(next);
+  await expect(d.getByLabel('Shelfmark and folio')).toHaveValue(next.name);
+  await d.getByLabel('Scribal hand').fill('Another hand');
+  await expect(btn(d, 'Find similar shapes')).toHaveCount(0);
+  await d.getByLabel('Scribal hand').fill('Hand 1');
+  await btn(d, 'Find similar shapes').click();
+  await expect(d.locator('button[aria-label^="Matches "]')).toHaveCount(4);
+});
+
+test('trace a manually corrected excerpt from an OMI figure without changing the manuscript', async ({ page }) => {
+  const modules = await loadVisualFixtureModules(page);
+  const file = await scan(page);
+  const asset = await page.evaluate(async data => {
+    const [{ useStudioStore }, { createAssetMetadata }, { putAssetPayload }] = await Promise.all([
+      import('/src/app/useStudioStore.ts'), import('/src/model/assets.ts'), import('/src/services/assetRepository.ts'),
+    ]);
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+    const asset = await createAssetMetadata(bytes, { id: 'folio', mediaType: 'image/png', fileName: 'folio.png', role: 'figure' });
+    await putAssetPayload(useStudioStore.getState().manuscript.id, asset.id, bytes);
+    return asset;
+  }, file.buffer.toString('base64'));
+  await modules.evaluate(({ store: { useStudioStore }, blocks: { createImageBlock } }, asset) => {
+    const manuscript = useStudioStore.getState().manuscript;
+    useStudioStore.getState().loadManuscript({ ...manuscript, title: 'Source', assets: [asset],
+      sections: [{ id: 'figures', title: 'Images', blocks: [createImageBlock({
+        src: '', assetId: asset.id, mediaType: 'image/png', fileName: asset.fileName, alt: 'Manuscript', width: 820, height: 540,
+      }, 'folio-figure')] }] });
+  }, asset);
+  const snapshot = () => modules.evaluate(({ store: { useStudioStore } }) => {
+    const m = useStudioStore.getState().manuscript;
+    return JSON.stringify([m.sections, m.assets]);
+  });
+  const d = await start(page);
+  const before = await snapshot();
+  await d.getByLabel('Image from the open manuscript').selectOption('folio-figure');
+  await btn(d, 'Use original').click();
+  await select(page, d);
+  await d.getByLabel('Width', { exact: true }).fill('120');
+  await d.getByLabel('Height', { exact: true }).fill('49');
+  await btn(d, 'Inspect and trace selection').click();
+  const ink = page.getByRole('dialog', { name: 'Trace handwriting' });
+  await expect(btn(ink, 'Export ink sample as SVG')).toBeEnabled();
+  await ink.locator('.ink-sheet canvas').press('Space');
+  await expect(btn(ink, 'Clear corrections')).toBeEnabled();
+  const svg = await download(page, btn(ink, 'Export ink sample as SVG'));
+  expect(svg).toContain('<path');
+  expect(svg).toContain('viewBox="0 0 120 49"');
+  expect(svg).not.toMatch(/<image|data:image/);
+  await expect(ink).toHaveCount(0);
+  await d.getByLabel('Diplomatic reading').fill('Anno');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Close').click();
+  expect(await snapshot()).toEqual(before);
+  await modules.dispose();
+});
