@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
+import {
+  bezierJunction, canCreateHandles, createBezierHandles, handleMetrics, handlePosition, moveBezierHandle, pairedHandles,
+} from '../src/services/vectorBezierHandles.ts';
 import { placeVectorNodes, removeVectorNodes, vectorNodeLayout, vectorNodesInBox } from '../src/services/vectorNodeSelection.ts';
 import {
   applyVectorDocumentEdit as edit, inspectVectorDocument as inspect, readVectorPath as path,
@@ -270,4 +273,119 @@ test('invalid node selection, singular canvas transforms and non-finite moves fa
   assert.throws(() => placeVectorNodes(shape, [0, 0, 0, 1, 1, 1], [1], { type: 'move', dx: 2, dy: 5 }));
   assert.throws(() => placeVectorNodes(shape, matrix, [0, 1], { type: 'align', axis: 'x', reference: 2 }));
   assert.throws(() => placeVectorNodes(shape, matrix, [0, 1], { type: 'distribute', axis: 'y' }));
+});
+
+test('Bézier controls belong to an anchor across segments, never across open contours', () => {
+  const d = 'M0 0 C2 1 4 5 10 5 C14 9 18 2 20 0 M20 0 C25 1 29 5 30 9';
+  const source = path(d), matrix = parseVectorTransform('');
+  assert.equal(bezierJunction(source, 0)!.incoming, undefined);
+  assert.equal(bezierJunction(source, 2)!.outgoing, undefined);
+  assert.equal(bezierJunction(source, 3)!.incoming, undefined);
+  const joint = bezierJunction(source, 1)!;
+  assert.ok(pairedHandles(joint));
+  assert.deepEqual(joint.incoming!.control!.position, { x: 4, y: 5 });
+  assert.deepEqual(joint.outgoing!.control!.position, { x: 14, y: 9 });
+  const free = moveBezierHandle(source, 1, 'outgoing', { x: 12, y: 8 }, 'free', matrix);
+  assert.deepEqual(free, path(d.replace('14 9', '12 8')));
+  const mirrored = moveBezierHandle(source, 1, 'incoming', { x: 8, y: 2 }, 'symmetric', matrix);
+  assert.deepEqual(mirrored, path(d.replace('4 5', '8 2').replace('14 9', '12 8')));
+  assert.deepEqual(source, path(d));
+});
+
+test('smooth handles keep opposite canvas length after skew, reflection and nonuniform scaling', () => {
+  const matrix = parseVectorTransform('translate(50 4) rotate(23) scale(-3 2) skewX(17)');
+  const source = path('M0 0 C2 1 4 5 10 5 C14 9 18 2 20 0');
+  const original = bezierJunction(source, 1)!;
+  const length = handleMetrics(matrix, original.anchor, original.incoming!.control!.position).length;
+  const destination = handlePosition(matrix, original.anchor, 37, 61);
+  const moved = moveBezierHandle(source, 1, 'outgoing', destination, 'smooth', matrix, true);
+  const joint = bezierJunction(moved, 1)!;
+  const incoming = handleMetrics(matrix, joint.anchor, joint.incoming!.control!.position);
+  const outgoing = handleMetrics(matrix, joint.anchor, joint.outgoing!.control!.position);
+  close(incoming.length, length); close(incoming.angle, -135);
+  close(outgoing.length, 37); close(outgoing.angle, 45);
+  const polar = handleMetrics(matrix, joint.anchor, destination);
+  close(polar.length, 37); close(polar.angle, 61);
+  assert.deepEqual(joint.anchor, original.anchor);
+});
+
+test('a collapsed smooth handle leaves the other side alone, symmetry retracts both', () => {
+  const source = path('M0 0 C2 2 4 5 10 5 C18 3 19 2 20 0');
+  const matrix = parseVectorTransform('scale(2 3)'), at = { x: 10, y: 5 };
+  const smooth = moveBezierHandle(source, 1, 'outgoing', at, 'smooth', matrix);
+  assert.deepEqual(smooth[1], source[1]);
+  assert.deepEqual(handleMetrics(matrix, at, at), { length: 0, angle: 0 });
+  const symmetric = moveBezierHandle(source, 1, 'incoming', at, 'symmetric', matrix);
+  assert.deepEqual(symmetric, shapeVectorPathNode(source, 1, 'corner'));
+  const restored = moveBezierHandle(symmetric, 1, 'outgoing', { x: 11, y: 8 }, 'symmetric', matrix);
+  assert.deepEqual(restored, path('M0 0 C2 2 9 2 10 5 C11 8 19 2 20 0'));
+});
+
+test('promoting a quadratic preserves its whole locus and creates independent cubic controls', () => {
+  const source = path('M2 5 Q23 -11 32 41 L44 17 A7 4 30 0 1 50 0');
+  const joint = bezierJunction(source, 1)!;
+  assert.ok(canCreateHandles(joint)); assert.ok(!pairedHandles(joint));
+  assert.deepEqual(joint.incoming!.control, bezierJunction(source, 0)!.outgoing!.control);
+  const raised = createBezierHandles(source, 1);
+  assert.ok(pairedHandles(bezierJunction(raised, 1)!));
+  assert.deepEqual(raised[3], source[3]);
+  for (const t of [0.01, 0.25, 0.5, 0.89]) {
+    const u = 1 - t, s = raised[1]!, line = raised[2]!;
+    const evaluate = (a: number, b: number, c: number, d: number) => u ** 3 * a + 3 * u ** 2 * t * b + 3 * u * t ** 2 * c + t ** 3 * d;
+    close(evaluate(2, s.x1!, s.x2!, 32), u ** 2 * 2 + 2 * u * t * 23 + t ** 2 * 32);
+    close(evaluate(5, s.y1!, s.y2!, 41), u ** 2 * 5 - 2 * u * t * 11 + t ** 2 * 41);
+    close(evaluate(32, line.x1!, line.x2!, 44), 32 + 12 * t);
+    close(evaluate(41, line.y1!, line.y2!, 17), 41 - 24 * t);
+  }
+  assert.deepEqual(createBezierHandles(source, 0).slice(2), source.slice(2));
+  assert.deepEqual(createBezierHandles(source, 2)[3], source[3]);
+  assert.equal(source[1]!.command, 'Q');
+});
+
+test('a closed glyph seam shares the two cubic handles from either endpoint without crossing counters', () => {
+  const source = path('M0 0 L50 0 L50 50 Z M5 5 C10 2 20 0 25 10 C26 15 0 9 5 5 Z');
+  const matrix = parseVectorTransform('');
+  assert.deepEqual(bezierJunction(source, 4), bezierJunction(source, 6));
+  const move = (index: number) => moveBezierHandle(source, index, 'outgoing', { x: 12, y: 4 }, 'symmetric', matrix);
+  assert.deepEqual(move(4), move(6));
+  assert.deepEqual(move(4).slice(0, 4), source.slice(0, 4));
+  assert.deepEqual(move(4).slice(4), path('M5 5 C12 4 20 0 25 10 C26 15 -2 6 5 5 Z'));
+  assert.deepEqual(shapeVectorPathNode(source, 4, 'corner'), shapeVectorPathNode(source, 6, 'corner'));
+  const loop = path('M0 0 C2 4 5 2 0 0 Z');
+  assert.deepEqual(moveBezierHandle(loop, 0, 'incoming', { x: 9, y: 4 }, 'symmetric', matrix), path('M0 0 C-9 -4 9 4 0 0 Z'));
+});
+
+test('implicit closing edges gain handles without removing Z or adding a second editable anchor', () => {
+  const source = path('M0 0 L30 0 L30 30 Z M10 10 L20 20');
+  const first = createBezierHandles(source, 0), last = createBezierHandles(source, 2);
+  assert.deepEqual(first, path('M0 0 C10 0 20 0 30 0 L30 30 C20 20 10 10 0 0 Z M10 10 L20 20'));
+  assert.deepEqual(last, path('M0 0 L30 0 C30 10 30 20 30 30 C20 20 10 10 0 0 Z M10 10 L20 20'));
+  assert.equal(vectorNodeLayout(first).anchors.length, vectorNodeLayout(source).anchors.length);
+  assert.deepEqual(shapeVectorPathNode(source, 0, 'smooth'), shapeVectorPathNode(first, 3, 'smooth'));
+  assert.equal(bezierJunction(source, 3), undefined);
+  assert.equal(bezierJunction(path('M0 0 Z'), 0)!.outgoing, undefined);
+  assert.deepEqual(source, path('M0 0 L30 0 L30 30 Z M10 10 L20 20'));
+});
+
+test('handle edits reject invalid geometry, unpaired coupling and protected paths', () => {
+  const source = path('M0 0 A10 10 0 0 1 20 0 Q20 10 30 5');
+  const matrix = parseVectorTransform(''), p = { x: 1, y: 2 };
+  assert.throws(() => createBezierHandles(source, 0));
+  assert.throws(() => moveBezierHandle(source, 1, 'incoming', p, 'free', matrix));
+  assert.throws(() => moveBezierHandle(source, 1, 'outgoing', p, 'symmetric', matrix));
+  assert.throws(() => moveBezierHandle(source, 1, 'outgoing', { x: Infinity, y: 0 }, 'free', matrix));
+  assert.throws(() => handlePosition([1, 0, 0, 0, 0, 0], p, 10, 0));
+  assert.throws(() => handlePosition(matrix, p, -1, 0));
+  assert.throws(() => handlePosition(matrix, p, 10, NaN));
+  const locked = edit(svg('<path id="letter" d="M0 0 L1 5"/>'), { type: 'lock', id: 'letter', locked: true });
+  assert.throws(() => edit(locked, { type: 'path', id: 'letter', segments: createBezierHandles(source, 1) }));
+});
+
+test('two-curve counters use the existing tangent and post-close curves do not borrow the previous contour', () => {
+  const lens = path('M0 0 C0 -10 30 -10 30 0 C30 10 -2 9 0 0 Z');
+  assert.deepEqual(shapeVectorPathNode(lens, 0, 'smooth'), path('M0 0 C0 -10 30 -10 30 0 C30 10 0 10 0 0 Z'));
+  const postClose = path('M2 3 L32 33 Z Q5 9 14 15 C22 18 2 8 2 3 Z');
+  assert.equal(bezierJunction(postClose, 5), undefined);
+  assert.equal(bezierJunction(postClose, 4)!.outgoing, undefined);
+  assert.deepEqual(createBezierHandles(postClose, 3), path('M2 3 L32 33 Z C4 7 8 11 14 15 C22 18 2 8 2 3 Z'));
 });

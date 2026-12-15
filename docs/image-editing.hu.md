@@ -146,6 +146,37 @@ A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
 
+### A csomópont két Bézier-fogantyúja
+
+A **Csomópontok** eszközben válassz ki egy pontot. A sárga fogantyú a bejövő,
+a zöld a kimenő ívet alakítja. A zárt betűkörvonal kezdőpontján is együtt
+láthatod a két oldalt. A betű belső kontúrját külön szerkesztheted.
+
+Ha a pont két harmadfokú görbét köt össze, a **Fogantyúk kapcsolata** mezőben
+három mód közül választhatsz.
+
+- **Független** módban csak a mozgatott oldal változik. Így éles sarok
+  mellett is megőrizheted a két szomszédos ív eltérő irányát.
+- **Sima** módban a két fogantyú egy egyenesen, ellentétes irányban áll.
+  A másik fogantyú hossza megmarad.
+- **Tükrözött** módban a másik oldal hossza is követi az elsőét.
+
+A mód kiválasztása önmagában nem változtatja meg az ábrát. Az **Igazítás a
+bejövőhöz** vagy az **Igazítás a kimenőhöz** gombbal azonnal átveheted az
+egyik oldal irányát. A mód a szerkesztő beállítása. A mentett SVG a kialakított
+görbét őrzi meg.
+
+Húzáskor a **Shift** 45°-os lépésekre vált, a **Ctrl** vagy **⌘** ideiglenesen
+függetleníti a két oldalt, az **Alt** kikapcsolja az illesztést. Az **Esc**
+megszakítja a húzást. Az X és Y a görbe saját koordinátája. A hossz a vászon
+egységeiben értendő, a 0° jobbra, a 90° lefelé mutat. A csomópontba visszahúzott
+fogantyút pozitív hossz megadásával hozhatod elő újra.
+
+A másodfokú görbe két vége közös vezérlőpontot használ. A **Bézier-fogantyúk
+létrehozása** gomb a kijelölt ponthoz tartozó egyenes és másodfokú szakaszokat
+az alakjuk megőrzésével harmadfokúvá alakítja. A záróegyenes is hajlíthatóvá
+válik, a körvonal zárt marad. Az ellipszisívek saját paraméterei megmaradnak.
+
 ### Több csomópont szerkesztése
 
 A **Csomópontok** eszközben egy útvonalon belül több pontot is módosíthatsz.

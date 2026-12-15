@@ -840,3 +840,91 @@ test('multi-node editing keeps the original asset and reopens the moved counter 
   await expect(dialog.locator('[data-node-count]')).toHaveAttribute('data-node-count', '7');
   await expect.poll(() => dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+const handlesArtwork = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240">'
+  + '<path id="curve" d="M20 120 C60 50 130 120 180 120 C210 120 300 50 350 120" stroke="black" fill="none"/>'
+  + '<path id="counter" transform="translate(40 10) scale(2 1)" d="M30 30 Q60 0 90 30 L90 75 Z" fill="purple"/></svg>';
+
+test('Bézier handles follow the selected anchor, constrain dragging and undo together', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, handlesArtwork);
+  await dialog.locator('[data-element-id="curve"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  const node = dialog.getByRole('combobox', { name: 'Node', exact: true });
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas' });
+  const mode = dialog.getByRole('combobox', { name: 'Handle mode' });
+  const field = (name: string) => dialog.getByRole('spinbutton', { name, exact: true });
+  await node.selectOption('1');
+  await expect(canvas.locator('[data-bezier-side="incoming"]')).toHaveAttribute('data-node-index', '1');
+  await expect(canvas.locator('[data-bezier-side="outgoing"]')).toHaveAttribute('data-node-index', '2');
+  const original = await vectorDraft(page);
+  await expect(mode).toHaveValue('free');
+  await mode.selectOption('symmetric');
+  await canvas.locator('[data-bezier-side="outgoing"]').click();
+  expect(await vectorDraft(page)).toBe(original);
+  async function drag(modifier: string, cancel = false) {
+    await canvas.scrollIntoViewIfNeeded();
+    const from = await vectorCanvasPoint(page, 210, 120), to = await vectorCanvasPoint(page, 220, 150);
+    await page.keyboard.down(modifier);
+    await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 4 });
+    if (cancel) await page.keyboard.press('Escape');
+    await page.mouse.up(); await page.keyboard.up(modifier);
+  }
+  await drag('Shift');
+  await expect(node).toHaveValue('1');
+  await expect(field('Outgoing · Angle (°)')).toHaveValue('45');
+  await expect(field('Incoming · Angle (°)')).toHaveValue('-135');
+  expect(await field('Incoming · Length').inputValue()).toBe(await field('Outgoing · Length').inputValue());
+  expect(await vectorDraft(page)).not.toMatch(/data-bezier-side|vector-control-line|data-node-index/);
+  const undo = dialog.getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+  await drag('Control', true);
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+  await drag('Control');
+  await expect(field('Incoming X')).toHaveValue('130');
+  await expect(field('Incoming Y')).toHaveValue('120');
+  expect(Number(await field('Outgoing Y').inputValue())).toBeGreaterThan(145);
+  await undo.click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+  await mode.selectOption('smooth');
+  const angle = field('Outgoing · Angle (°)');
+  await fillStudioField(angle, '90'); await angle.press('Enter');
+  await expect.poll(() => vectorDraftAttribute(page, 'curve', 'd')).toBe('M20 120 C60 50 180 70 180 120 C180 150 300 50 350 120');
+  await undo.click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('Bézier handles elevate a transformed quadratic and the closing edge without opening a counter', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, handlesArtwork);
+  await dialog.locator('[data-element-id="counter"]').click();
+  await dialog.getByRole('button', { name: 'Nodes', exact: true }).click();
+  const mode = dialog.getByRole('combobox', { name: 'Handle mode' });
+  const node = dialog.getByRole('combobox', { name: 'Node', exact: true });
+  const d = () => vectorDraftAttribute(page, 'counter', 'd');
+  const undo = dialog.getByRole('button', { name: 'Undo', exact: true });
+  await expect(mode).toHaveCount(0);
+  await node.selectOption('1');
+  await dialog.getByRole('combobox', { name: 'Segment type' }).selectOption('C');
+  await expect.poll(d).toBe('M30 30 C50 10 70 10 90 30 L90 75 Z');
+  await undo.click();
+  await expect.poll(d).toBe('M30 30 Q60 0 90 30 L90 75 Z');
+  await node.selectOption('0');
+  await dialog.getByRole('button', { name: 'Create Bézier handles' }).click();
+  const cubic = 'M30 30 C50 10 70 10 90 30 L90 75 C70 60 50 45 30 30 Z';
+  await expect.poll(d).toBe(cubic);
+  await mode.selectOption('symmetric');
+  await dialog.getByRole('button', { name: 'Match to outgoing' }).click();
+  await expect.poll(d).toBe('M30 30 C50 10 70 10 90 30 L90 75 C70 60 10 50 30 30 Z');
+  await undo.click();
+  await expect.poll(d).toBe(cubic);
+  const angle = dialog.getByRole('spinbutton', { name: 'Outgoing · Angle (°)' });
+  await fillStudioField(angle, '0'); await angle.press('Enter');
+  const length = dialog.getByRole('spinbutton', { name: 'Outgoing · Length' });
+  await fillStudioField(length, '60'); await length.press('Enter');
+  await expect.poll(d).toBe('M30 30 C60 30 70 10 90 30 L90 75 C70 60 0 30 30 30 Z');
+  await expect(node).toHaveValue('0');
+  await expect(dialog.locator('[data-node-point="end"]')).toHaveCount(3);
+  await dialog.getByRole('button', { name: 'Select all nodes', exact: true }).click();
+  await expect(mode).toHaveCount(0);
+  await expect(dialog.locator('[data-bezier-side]')).toHaveCount(0);
+});

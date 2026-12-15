@@ -1,5 +1,6 @@
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
 import { ImageEditingError } from '../model/imageEditing';
+import { bezierJunction, canCreateHandles, createBezierHandles } from './vectorBezierHandles';
 import { inspectSvgImage, resolveSvgPresentations } from './svgImageEditing';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -840,26 +841,28 @@ export function deleteVectorPathNode(source: readonly VectorPathSegment[], index
   return readVectorPath(serializeVectorPath(segments));
 }
 export function shapeVectorPathNode(source: readonly VectorPathSegment[], index: number, kind: 'smooth' | 'corner'): VectorPathSegment[] {
-  const segments = readVectorPath(serializeVectorPath(source)), selected = segments[index], next = segments[index + 1];
-  if (!Number.isSafeInteger(index) || !selected || selected.command === 'Z' || !next || ['M', 'Z'].includes(next.command)) unsupported('Choose an interior node with an incoming and outgoing curve.');
-  const start = segmentStart(segments, index), end = { x: selected.x!, y: selected.y! }, after = { x: next.x!, y: next.y! };
-  const cubic = (segment: VectorPathSegment, from: { x: number; y: number }): VectorPathSegment => {
-    if (segment.command === 'C') return segment;
-    if (segment.command === 'Q') return { command: 'C', x1: from.x + 2 / 3 * (segment.x1! - from.x), y1: from.y + 2 / 3 * (segment.y1! - from.y),
-      x2: segment.x! + 2 / 3 * (segment.x1! - segment.x!), y2: segment.y! + 2 / 3 * (segment.y1! - segment.y!), x: segment.x, y: segment.y };
-    if (segment.command !== 'L') unsupported('Convert this arc or subpath endpoint before changing its node type.');
-    return { command: 'C', x1: from.x, y1: from.y, x2: segment.x, y2: segment.y, x: segment.x, y: segment.y };
-  };
-  const incoming = cubic(selected, start), outgoing = cubic(next, end);
+  const path = readVectorPath(serializeVectorPath(source)), node = bezierJunction(path, index);
+  if (!node?.incoming || !node.outgoing || node.incoming.command === 'A' || node.outgoing.command === 'A')
+    unsupported('Choose a node with an incoming and outgoing line or Bézier curve.');
+  const segments = canCreateHandles(node) ? createBezierHandles(path, index) : path;
+  const incoming = segments[node.incoming.index]!, outgoing = segments[node.outgoing.index]!;
+  const start = node.incoming.start, end = node.anchor, after = node.outgoing.end;
   if (kind === 'corner') { incoming.x2 = end.x; incoming.y2 = end.y; outgoing.x1 = end.x; outgoing.y1 = end.y; }
   else {
-    const dx = after.x - start.x, dy = after.y - start.y, magnitude = Math.hypot(dx, dy);
-    if (!magnitude) unsupported('This node has no unique smoothing direction.');
+    let dx = after.x - start.x, dy = after.y - start.y;
+    // The neighbours of a two-curve lens coincide. Use an existing tangent.
+    if (!dx && !dy && node.outgoing.control) {
+      dx = outgoing.x1! - end.x; dy = outgoing.y1! - end.y;
+    }
+    if (!dx && !dy && node.incoming.control) {
+      dx = end.x - incoming.x2!; dy = end.y - incoming.y2!;
+    }
+    const magnitude = Math.hypot(dx, dy);
+    if (!magnitude || incoming === outgoing) unsupported('This node has no unique smoothing direction.');
     const left = Math.hypot(end.x - start.x, end.y - start.y) / 3, right = Math.hypot(after.x - end.x, after.y - end.y) / 3;
     incoming.x2 = end.x - dx / magnitude * left; incoming.y2 = end.y - dy / magnitude * left;
     outgoing.x1 = end.x + dx / magnitude * right; outgoing.y1 = end.y + dy / magnitude * right;
   }
-  segments[index] = incoming; segments[index + 1] = outgoing;
   return readVectorPath(serializeVectorPath(segments));
 }
 
