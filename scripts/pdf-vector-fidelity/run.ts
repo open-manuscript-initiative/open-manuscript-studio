@@ -57,9 +57,22 @@ const settings = {
   intent: 'relative' as const, blackPointCompensation: true, preserveBlack: true,
   overprint: 'preserve' as const, bleedMm: 0, cropMarks: false, maxInkPercent: 300, inks: [],
 };
+// Do not label a local worktree or a source archive as a verified release commit.
+async function sourceIdentity() {
+  try {
+    const { stdout } = await command('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root });
+    const sha = stdout.trim();
+    const changes = await command('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: root });
+    if (/^[0-9a-f]{40}$/.test(sha)) {
+      return { head: sha, clean: changes.stdout.length === 0, candidate_sha: changes.stdout ? null : sha };
+    }
+  } catch { /* Offline archives can still be measured without a commit assertion. */ }
+  return { head: null, clean: null, candidate_sha: null };
+}
+const source = await sourceIdentity();
 const evidence: RecordValue = {
   protocol: 'omi-pdf-vector-fidelity/1', status: 'unverified', started_at: new Date().toISOString(),
-  source_pr: 'https://github.com/open-manuscript-initiative/open-manuscript-studio/pull/1504',
+  source, classification: 'supplemental', release_gate: false,
   guide: 'docs/image-editing.hu.md', routes: [] as Route[],
   requested_press_settings: settings,
   scope: {
@@ -144,6 +157,8 @@ async function saveSummary() {
   evidence.vector_geometry_status = combine(routes.map(route => (route.vector_geometry_status as Status | undefined) ?? route.status));
   await writeFile(resolve(output, 'report.json'), json(evidence));
   const lines = ['# PDF vector fidelity evidence', '', `Started: ${evidence.started_at}`, '',
+    'Supplemental diagnostic; not E02 approval or PDF/X certification.',
+    'Tested revision: ' + (source.candidate_sha ?? 'unverified (modified or unavailable checkout)'), '',
     '| Route | Vector and geometry | Full measured appearance |', '| --- | --- | --- |',
     ...routes.map(route => `| ${route.id} | ${route.vector_geometry_status ?? route.status} | ${(route.visual as RecordValue | undefined)?.status ?? 'unverified'} |`), '',
     'The JSON contains case-level object references, decoded drawing operators, pixel probes, file hashes and the exact renderer scope.', '',

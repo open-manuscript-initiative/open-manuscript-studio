@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:omi:studio:image-authoring:1",
+  "title": "Studio visual.imageEditing v1 (authoring only)",
+  "description": "Validate each present profile, including history. Also enforce distinct asset references, MIME and binary correspondence, decoded budgets, crop bounds and safe SVG semantics. Never publish this object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "source",
+    "recipe",
+    "renderedAssetId"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "recipe": {
+      "$ref": "#/$defs/recipe"
+    },
+    "renderedAssetId": {
+      "$ref": "#/$defs/assetId"
+    },
+    "vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "svg"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "svg": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4194304
+        }
+      }
+    }
+  },
+  "$defs": {
+    "assetId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assetId",
+        "mediaType",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/assetId"
+        },
+        "mediaType": {
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/svg+xml"
+          ]
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 40000000
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 40000000
+        },
+        "displayWidth": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        },
+        "displayHeight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 44739270,
+          "pattern": "^data:image/(png|jpeg|webp|svg\\+xml);base64,[A-Za-z0-9+/]+={0,2}$"
+        },
+        "wordPicture": {
+          "$ref": "#/$defs/wordPicture"
+        }
+      },
+      "if": {
+        "properties": {
+          "mediaType": {
+            "const": "image/svg+xml"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "crop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1
+            },
+            "y": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1
+            },
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "rotation": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
+          "type": "boolean"
+        },
+        "grayscale": {
+          "type": "boolean"
+        },
+        "brightness": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "saturation": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "outputWidth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        }
+      }
+    },
+    "wordPicture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cx",
+        "cy"
+      ],
+      "properties": {
+        "cx": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "cy": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000000
+        },
+        "crop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "l",
+            "t",
+            "r",
+            "b"
+          ],
+          "properties": {
+            "l": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            },
+            "t": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            },
+            "r": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            },
+            "b": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            }
+          }
+        },
+        "floating": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "wrapText",
+            "distL",
+            "distR",
+            "distT",
+            "distB",
+            "horizontal",
+            "vertical"
+          ],
+          "properties": {
+            "wrapText": {
+              "enum": [
+                "bothSides",
+                "left",
+                "right",
+                "largest"
+              ]
+            },
+            "distL": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000000
+            },
+            "distR": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000000
+            },
+            "distT": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000000
+            },
+            "distB": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000000
+            },
+            "horizontal": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "relativeFrom"
+              ],
+              "properties": {
+                "relativeFrom": {
+                  "enum": [
+                    "column",
+                    "page",
+                    "margin"
+                  ]
+                },
+                "align": {
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ]
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": -100000000,
+                  "maximum": 100000000
+                }
+              },
+              "minProperties": 2,
+              "maxProperties": 2
+            },
+            "vertical": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "relativeFrom"
+              ],
+              "properties": {
+                "relativeFrom": {
+                  "enum": [
+                    "paragraph",
+                    "page",
+                    "margin"
+                  ]
+                },
+                "align": {
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ]
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": -100000000,
+                  "maximum": 100000000
+                }
+              },
+              "minProperties": 2,
+              "maxProperties": 2
+            }
+          }
+        }
+      }
+    }
+  }
+}

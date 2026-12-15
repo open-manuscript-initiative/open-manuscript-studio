@@ -165,10 +165,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ${{ matrix.target.platform == 'ojs' && 'open-manuscript-initiative/omi-ojs-plugin' || 'open-manuscript-initiative/omi-omp-plugin' }}
-          # Published connector sources: OMP v1.8.1 and OJS v1.13.1.
-          ref: ${{ matrix.target.platform == 'omp' && '34b0030a947a4225300bd628a429d683278f5f40' || '49c85c355e3139d68b70a9aac473e73ce2fd4d25' }}
+          # OMP 1.9.0.0 and OJS 1.16.0.0: both advertise the pinned JATS/SVG profiles.
+          ref: ${{ matrix.target.platform == 'omp' && 'd965d7084669e71e5f94a54aff7fad126fd6df28' || '549ec05d0fdb27abb6e31c0ea779c54070b60638' }}
           path: tests/pkp-integration/runtime/plugin
           persist-credentials: false
+
+      - name: Compare the installed plugin SVG policy and admission corpus with Studio
+        run: |
+          cmp server/src/contracts/omi-svg-static-v1.json tests/pkp-integration/runtime/plugin/schemas/omi-svg-static-v1.json
+          cmp tests/fixtures/omi-svg-static-v1.json tests/pkp-integration/runtime/plugin/tests/fixtures/omi-svg-static-v1.json
 
       - name: Record plugin and Studio source identities
         env:

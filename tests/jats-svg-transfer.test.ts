@@ -38,6 +38,13 @@ for (const fixture of corpus.cases) test('shared PHP/TypeScript SVG profile: ' +
   assert.deepEqual(input, before, 'Admission must not sanitize or rewrite exact SVG bytes.');
 });
 
+test('the pinned OJS and OMP inspect example enables SVG only within its decoded limits', () => {
+  const inspected = JSON.parse(readFileSync(new URL('./fixtures/omi-jats-images-1.json', import.meta.url), 'utf8'));
+  assert.deepEqual(readJatsImageTransferCapability(inspected), inspected);
+  assert.equal(isJatsSvgTransferSupported(inspected, inspected.svg.maxBytes), true);
+  assert.equal(isJatsSvgTransferSupported(inspected, inspected.svg.maxBytes + 1), false);
+});
+
 test('native SVG requires explicit versioned capability and finite positive limits', () => {
   assert.equal(isJatsSvgTransferSupported(capability, bytes(source).length), true);
   for (const value of [undefined, null, [], {}, true, 'image/svg+xml',
