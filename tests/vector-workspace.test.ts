@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import { applyVectorDocumentEdit, copyVectorObjects, pasteVectorObjects, resizeVectorArtboard, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
+import { applyVectorDefinitionEdit, defaultVectorGradient } from '../src/services/vectorDefinitions.ts';
 import { readSwatches, sameSwatches, solidRgb, SWATCHES_KEY, SWATCH_LIMIT, validSwatches } from '../src/model/publicationSwatches.ts';
 import { defaultShape, readShape, shapeKinds, shapePathData } from '../src/services/vectorShapes.ts';
 import { simplifyVectorPath } from '../src/services/vectorSimplify.ts';
-import { snapVectorPoint } from '../src/services/vectorDrawingTools.ts';
+import { collectVectorSnapTargets, snapVectorPoint, snapVectorTranslation } from '../src/services/vectorDrawingTools.ts';
 import { frameArtboard, drawingScale, rulerTicks, paperMapping } from '../src/services/vectorMeasurements.ts';
 
 const svg = (body: string, attrs = 'width="200" height="100"') =>
@@ -339,4 +340,139 @@ test('effects reject invalid modes, malformed shadows, nonfinite input and exces
   assert.throws(() => applyVectorDocumentEdit(svg(rect, 'width="100" height="100"'), {
     type: 'effects', id: 'a', settings: { filter: { blur: 128, shadow } },
   }), /filter region/);
+});
+
+test('align to the physical sheet through a letterboxed viewBox and a transformed parent', () => {
+  const drawing = svg('<g transform="translate(30 20) scale(2)">' + rect + '</g>',
+    'width="300" height="100" viewBox="0 0 100 100"');
+  const moved = applyVectorDocumentEdit(drawing, { type: 'arrange', ids: ['a'],
+    rule: { reference: 'artboard', action: 'align', axis: 'x', fraction: 0 } });
+  assert.deepEqual(inspectVectorDocument(moved).elements.find(el => el.id === 'a')!.bounds,
+    { x: -100, y: 44, width: 30, height: 20 });
+});
+
+const row = svg('<rect id="a" width="10" height="10"/><rect id="b" x="30" y="2" width="30" height="10"/>' +
+  '<rect id="c" x="100" y="5" width="20" height="10"/>');
+test('edge spacing accounts for mixed widths, key position, centre distribution and physical edges', () => {
+  const ids = ['c', 'a', 'b'];
+  const arrange = (rule: import('../src/services/vectorArrangement.ts').Arrangement) =>
+    inspectVectorDocument(applyVectorDocumentEdit(row, { type: 'arrange', ids, rule })).elements.map(item => item.bounds[rule.axis]);
+  assert.deepEqual(arrange({ reference: 'selection', axis: 'x', action: 'gaps' }), [0, 40, 100]);
+  assert.deepEqual(arrange({ reference: 'selection', axis: 'x', action: 'centres' }), [0, 42.5, 100]);
+  assert.deepEqual(arrange({ reference: 'artboard', axis: 'x', action: 'gaps' }), [0, 80, 180]);
+  assert.deepEqual(arrange({ reference: 'key', key: 'b', axis: 'x', action: 'gaps', gap: 5 }), [15, 30, 65]);
+  assert.deepEqual(arrange({ reference: 'key', key: 'b', axis: 'y', action: 'align', fraction: 1 }), [2, 2, 2]);
+  assert.throws(() => arrange({ reference: 'key', key: 'b', axis: 'x', action: 'gaps' }));
+  assert.throws(() => arrange({ reference: 'selection', axis: 'y', action: 'gaps' }));
+  assert.throws(() => arrange({ reference: 'artboard', axis: 'x', action: 'gaps', gap: -1 }));
+  for (const attr of ['data-omi-vector-locked="true"', 'display="none"'])
+    assert.throws(() => applyVectorDocumentEdit(row.replace('id="c"', 'id="c" ' + attr), {
+      type: 'arrange', ids, rule: { reference: 'selection', axis: 'x', action: 'align', fraction: 0 } }));
+});
+
+test('smart gaps extend a row on both sides, honour zoom, manual guides and excluded objects', () => {
+  const objects = inspectVectorDocument(row.replace('</svg>', '<rect x="70" width="8" height="10" display="none"/>' +
+    '<rect x="65" width="8" height="10" data-omi-vector-locked="true"/></svg>')).elements;
+  const targets = collectVectorSnapTargets(objects, { excludeIds: ['c'], spacing: true, bounds: false, nodes: false });
+  assert.equal(targets.boxes?.length, 2);
+  const context = { targets, enabled: true, tolerancePx: 5, scaleX: 2, scaleY: 2 };
+  const box = objects.find(o => o.id === 'c')!.bounds;
+  const delta = { x: -18, y: 0 };
+  const right = snapVectorTranslation(box, delta, context);
+  assert.equal(right.delta.x, -20);
+  assert.deepEqual(right.indicators, [{ kind: 'gap', axis: 'x', cross: 7.5, length: 20, starts: [10, 60] }]);
+  assert.equal(snapVectorTranslation(box, { x: -139, y: 0 }, context).delta.x, -140);
+  assert.equal(snapVectorTranslation(box, delta, { ...context, scaleX: 3 }).delta.x, delta.x);
+  assert.equal(snapVectorTranslation(box, delta, { ...context, bypass: true }).indicators.length, 0);
+  assert.equal(snapVectorTranslation(box, { ...delta, y: 15 }, context).indicators.length, 0);
+  assert.equal(snapVectorTranslation(box, delta, { ...context, guides: [{ id: 'm', axis: 'x', position: 84 }] }).delta.x, -16);
+});
+
+function libraryFixture() {
+  const source = svg('<defs><linearGradient id="tint"><stop stop-color="#f30"/></linearGradient></defs>' +
+    '<style>.logo{fill:#111999}</style><g transform="translate(4 5) scale(2)" class="logo">' + rect + '</g>' +
+    '<g id="layer" data-omi-vector-layer="true" transform="translate(23 4) scale(2)"/>' +
+    '<rect id="b" fill="url(#tint)" width="100" height="60"/><rect id="c" width="50" height="50" fill="#809080"/>');
+  const saved = applyVectorDocumentEdit(source, { type: 'symbol-save', ids: ['a'], name: 'Folyóirat' });
+  const symbol = inspectVectorDocument(saved).symbols[0]!.id;
+  return { saved, symbol, tile: { symbol, width: 30, gapX: 4, gapY: 2, angle: -20, x: -2, y: 5 } };
+}
+
+test('library snapshot retains inherited paint and placement across layers and detachment', () => {
+  const { saved, symbol } = libraryFixture();
+  const removed = applyVectorDocumentEdit(saved, { type: 'delete', ids: ['a'] });
+  const renamed = applyVectorDocumentEdit(removed, { type: 'symbol-rename', symbol, name: 'Fejléc' });
+  const placed = applyVectorDocumentEdit(renamed, { type: 'symbol-place', parentId: 'layer', symbol });
+  const view = inspectVectorDocument(placed);
+  const instance = view.elements.find(el => el.symbolId === symbol)!;
+  assert.equal(view.symbols[0]!.name, 'Fejléc');
+  assert.equal(instance.parentId, 'layer');
+  assert.deepEqual(instance.bounds, { x: 85, y: 40, width: 30, height: 20 });
+  assert.throws(() => applyVectorDocumentEdit(placed, { type: 'symbol-delete', symbol }));
+  const detached = applyVectorDocumentEdit(placed, { type: 'symbol-detach', id: instance.id });
+  const final = inspectVectorDocument(applyVectorDocumentEdit(detached, { type: 'symbol-delete', symbol }));
+  assert.equal(final.symbols.length, 0);
+  const part = final.elements.find(el => el.parentId === instance.id)!;
+  assert.equal(part.attributes.fill, '#111999');
+  assert.deepEqual(part.bounds, instance.bounds);
+});
+
+test('locked direct and indirect clients protect the master and cycles cannot be created', () => {
+  const { saved, symbol, tile } = libraryFixture();
+  const linked = applyVectorDocumentEdit(saved, { type: 'symbol-place', symbol });
+  const id = inspectVectorDocument(linked).elements.find(el => el.symbolId === symbol)!.id;
+  const pattern = applyVectorDocumentEdit(linked, { type: 'pattern', tile, id: 'b' });
+  for (const client of [id, 'b']) {
+    const locked = applyVectorDocumentEdit(pattern, { type: 'lock', id: client, locked: true });
+    assert.throws(() => applyVectorDocumentEdit(locked, { type: 'symbol-save', replace: symbol, name: 'Logo', ids: ['c'] }));
+    assert.throws(() => applyVectorDocumentEdit(pattern, { type: 'symbol-save', replace: symbol, name: 'Logo', ids: [client] }));
+  }
+  assert.throws(() => applyVectorDocumentEdit(saved, { type: 'symbol-save', name: ' ', ids: ['a'] }));
+});
+
+test('pattern edits stay local and restore prior gradients even across clipboard ID collisions', () => {
+  const { saved, tile, symbol } = libraryFixture();
+  const first = applyVectorDocumentEdit(saved, { type: 'pattern', id: 'b', tile });
+  const both = applyVectorDocumentEdit(first, { type: 'pattern', id: 'c', tile });
+  const edited = applyVectorDocumentEdit(both, { type: 'pattern', id: 'b', tile: { ...tile, gapX: 13 } });
+  assert.equal(new DOMParser().parseFromString(edited, 'image/svg+xml').getElementsByTagName('pattern').length, 2);
+  assert.deepEqual(inspectVectorDocument(edited).elements.find(el => el.id === 'c')!.tile, tile);
+  const pasted = pasteVectorObjects(first, copyVectorObjects(edited, ['b']), null);
+  const copy = inspectVectorDocument(pasted.svg).elements.find(el => el.tile?.gapX === 13)!;
+  assert.notEqual(copy.tile!.symbol, symbol);
+  assert.ok(inspectVectorDocument(pasted.svg).symbols.some(entry => entry.id === copy.tile!.symbol));
+  const restored = applyVectorDocumentEdit(pasted.svg, { type: 'pattern', id: copy.id, tile: null });
+  assert.match(inspectVectorDocument(restored).elements.find(el => el.id === copy.id)!.attributes.fill!, /^url\(#tint-copy-\d+\)$/);
+  assert.throws(() => applyVectorDocumentEdit(first, { type: 'symbol-delete', symbol }));
+  const plain = applyVectorDocumentEdit(first, { type: 'paint', ids: ['b'], channel: 'fill', rgb: '#448844' });
+  assert.doesNotMatch(plain, /data-omi-before-pattern|<pattern/);
+  assert.equal(inspectVectorDocument(plain).symbols[0]!.referenced, false);
+  for (const width of [0, -1, NaN, 1e-8])
+    assert.throws(() => applyVectorDocumentEdit(saved, { type: 'pattern', id: 'b', tile: { ...tile, width, gapX: 0, gapY: 0 } }));
+});
+
+test('imported top-level symbols with viewBox are insertable but their definition remains intact', () => {
+  const drawing = svg('<defs><symbol id="mark" viewBox="0 0 18 10"><path d="M1 1L12 8"/></symbol>' +
+    '<symbol id="noBox"><circle r="2"/></symbol></defs>' + rect);
+  const placed = applyVectorDocumentEdit(drawing, { type: 'symbol-place', symbol: 'mark' });
+  const view = inspectVectorDocument(placed);
+  assert.equal(view.symbols.length, 1);
+  assert.equal(view.symbols[0]!.managed, false);
+  assert.throws(() => applyVectorDocumentEdit(placed, { type: 'symbol-rename', symbol: 'mark', name: 'Updated' }));
+  assert.throws(() => applyVectorDocumentEdit(placed, { type: 'symbol-detach', id: view.elements.find(el => el.symbolId)!.id }));
+});
+
+test('switching a patterned fill to a gradient releases unused tiles without affecting stroke or shared fills', () => {
+  const { saved, tile, symbol } = libraryFixture();
+  const first = applyVectorDocumentEdit(saved, { type: 'pattern', id: 'b', tile });
+  const stroke = applyVectorDefinitionEdit(first, { type: 'gradient', ids: ['b'], paint: 'stroke', gradient: defaultVectorGradient() });
+  assert.deepEqual(inspectVectorDocument(stroke).elements.find(item => item.id === 'b')!.tile, tile);
+  const updated = applyVectorDefinitionEdit(stroke, { type: 'gradient', ids: ['b'], paint: 'fill', gradient: defaultVectorGradient() });
+  assert.doesNotMatch(updated, /data-omi-before-pattern|<pattern/);
+  const clean = applyVectorDocumentEdit(updated, { type: 'symbol-delete', symbol });
+  assert.equal(inspectVectorDocument(clean).symbols.length, 0);
+  const shared = applyVectorDocumentEdit(first, { type: 'duplicate', ids: ['b'] });
+  const changed = applyVectorDefinitionEdit(shared, { type: 'gradient', ids: ['b'], paint: 'fill', gradient: defaultVectorGradient() });
+  assert.deepEqual(inspectVectorDocument(changed).elements.filter(item => item.tile).map(item => item.tile), [tile]);
+  assert.throws(() => applyVectorDocumentEdit(changed, { type: 'symbol-delete', symbol }));
 });

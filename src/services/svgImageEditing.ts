@@ -9,7 +9,6 @@ import {
 } from '../model/imageEditing';
 
 import { blendModes, type BlendMode } from './vectorEffects';
-import { projectPdfMasks } from './pdfSvgMasks';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const XML = 'http://www.w3.org/XML/1998/namespace';
@@ -664,7 +663,7 @@ function validateReferences(parsed: ParsedSvg, references: Reference[], weights:
   for (const element of parsed.elements) cost(element, 0);
 }
 
-function parseSvg(bytes: Uint8Array): ParsedSvg {
+function parseSvg(bytes: Uint8Array) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1) invalid('The SVG source is empty.');
   if (bytes.byteLength > SVG_IMAGE_MAX_SOURCE_BYTES) limit('SVG editing supports sources up to 4 MiB.');
   let source: string;
@@ -797,7 +796,7 @@ function parseSvg(bytes: Uint8Array): ParsedSvg {
     }
   }
   validateReferences(parsed, references, weights, validateFilters(elements, width, height));
-  return parsed;
+  return { ...parsed, presentations };
 }
 
 /** Admit only bounded, static, self-contained SVG. This is a validation boundary,
@@ -822,18 +821,11 @@ export function inspectEditableSvg(svg: string, original: VectorArtboard): SvgIm
   return { width, height, viewBox, preserveAspectRatio, svg: SERIALIZER.serializeToString(root) };
 }
 
-export function pdfSvgProjection(bytes: Uint8Array): Uint8Array | undefined {
-  const { root, elements, ids } = parseSvg(bytes);
-  if (!projectPdfMasks(root, elements, ids)) return;
-  const output = new TextEncoder().encode(SERIALIZER.serializeToString(root));
-  try {
-    parseSvg(output);
-    return output;
-  } catch (error) {
-    // Additional clips may exceed a complexity budget. Keep the validated source.
-    if (!(error instanceof ImageEditingError)) throw error;
-    return;
-  }
+/** Print transformations work on a fresh XML tree after admission and use
+ * the same computed paint as the reference and complexity checks. */
+export function parseSvgForPrint(bytes: Uint8Array) {
+  const { root, elements, ids, viewBox, presentations } = parseSvg(bytes);
+  return { root, elements, ids, viewBox, presentations };
 }
 
 const INHERITED_DEFAULTS: Readonly<Record<string, string>> = {
@@ -956,7 +948,7 @@ function resolvedPresentations(parsed: ParsedSvg): Map<XmlElement, Record<string
 
 export function resolveSvgPresentations(bytes: Uint8Array): Record<string, Record<string, string>> {
   const parsed = parseSvg(bytes), result: Record<string, Record<string, string>> = Object.create(null);
-  const resolved = resolvedPresentations(parsed);
+  const resolved = parsed.presentations;
   for (const [id, element] of parsed.ids) result[id] = resolved.get(element)!;
   return result;
 }
@@ -964,7 +956,7 @@ export function resolveSvgPresentations(bytes: Uint8Array): Record<string, Recor
 export function resolveSvgPresentation(bytes: Uint8Array, id: string): Record<string, string> {
   const parsed = parseSvg(bytes), element = parsed.ids.get(id);
   if (!element) invalid('The selected SVG element does not exist.');
-  return resolvedPresentations(parsed).get(element)!;
+  return parsed.presentations.get(element)!;
 }
 
 export function svgImageEditDimensions(width: number, height: number, recipe: ImageEditRecipe): ImageEditDimensions {

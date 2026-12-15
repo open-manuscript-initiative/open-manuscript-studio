@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { DOMParser } from '@xmldom/xmldom';
+import { applyVectorDocumentEdit, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { clearMemoryAssetCache, putAssetPayload } from '../src/services/assetRepository.ts';
-import { projectPdfImages } from '../src/services/pdfImageProjection.ts';
-import { pdfSvgProjection } from '../src/services/svgImageEditing.ts';
+import { pdfSvgProjection, projectPdfImages } from '../src/services/pdfImageProjection.ts';
 import { openPdfPrintView } from '../src/services/exportPdf.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 
@@ -186,4 +187,49 @@ test('unsupported mask paints, geometry and compositing retain the original SVG 
   assert.equal(pdfSvgProjection(Buffer.from(maskSvg.replace(/<circle[^>]+>/,
     '<path d="M0 0L50 50L0 50L50 0Z" fill="#000"/>'))), undefined);
   assert.throws(() => pdfSvgProjection(Buffer.from(maskSvg.replace('</svg>', '<script>invalid()</script></svg>'))));
+});
+
+function tiledShape(shape: string, attrs: string) {
+  const master = applyVectorDocumentEdit('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80">' +
+    '<rect id="omi-pdf-tile-1" width="8" height="8" fill="#004488"/>' +
+    '<g transform="translate(2 3)"><' + shape + ' id="paper" stroke="#cc3300" fill="#ffee55" ' + attrs + '/></g></svg>',
+  { type: 'symbol-save', ids: ['omi-pdf-tile-1'], name: 'Print' });
+  const symbol = inspectVectorDocument(master).symbols[0]!.id;
+  return applyVectorDocumentEdit(master, { type: 'pattern', id: 'paper',
+    tile: { symbol, width: 8, gapX: 2, gapY: 2, x: -2, y: 3, angle: 0 } });
+}
+
+test('PDF tiles follow local shape bounds, holes, opacity, stroke, clipping and collision-free references', () => {
+  const source = tiledShape('path', 'd="M8 3H38V23H8Z M12 7H20V17H12Z" fill-rule="evenodd" fill-opacity="0.6" transform="translate(5 7)"');
+  const bytes = Buffer.from(source);
+  const projected = pdfSvgProjection(bytes);
+  assert.ok(projected);
+  assert.equal(bytes.toString(), source);
+  assert.equal(pdfSvgProjection(projected), undefined);
+  const doc = new DOMParser().parseFromString(new TextDecoder().decode(projected), 'image/svg+xml');
+  const clip = doc.getElementsByTagName('clipPath');
+  assert.equal(clip.length, 2);
+  assert.equal(clip[0]!.getElementsByTagName('path')[0]!.getAttribute('clip-rule'), 'evenodd');
+  assert.equal(clip[1]!.getElementsByTagName('rect')[0]!.getAttribute('width'), '10');
+  const uses = Array.from(doc.getElementsByTagName('use')).filter(el => el.getAttribute('href')?.startsWith('#omi-pdf-tile-'));
+  assert.deepEqual(uses.map(el => [Number(el.getAttribute('x')), Number(el.getAttribute('y'))]),
+    [[10, 0], [20, 0], [30, 0], [10, 10], [20, 10], [30, 10]]);
+  const layer = doc.getElementById('paper')!.previousSibling;
+  assert.equal(layer?.nodeName, 'g');
+  const group = Array.from(doc.getElementsByTagName('g')).find(g => g === layer)!;
+  assert.equal(group.getAttribute('transform'), 'translate(5 7)');
+  assert.equal(group.getAttribute('opacity'), '0.6');
+  assert.equal(doc.getElementById('paper')!.getAttribute('stroke'), '#cc3300');
+  assert.equal(doc.getElementById('paper')!.getAttribute('fill'), 'none');
+});
+
+test('PDF tiling keeps the original for ambiguous, imported, composited or excessive repeats', () => {
+  const drawing = tiledShape('rect', 'width="80" height="60"');
+  for (const source of [
+    drawing.replace('data-omi-tile="1"', ''), drawing.replace('<pattern ', '<pattern x="3" '),
+    drawing.replace('<g ', '<style>rect{fill:red}</style><g '),
+    drawing.replace('</svg>', '<use href="#paper"/></svg>'),
+    tiledShape('ellipse', 'cx="50" cy="40" rx="40" ry="25" opacity=".5"'),
+    tiledShape('rect', 'width="600" height="400"'),
+  ]) assert.equal(pdfSvgProjection(Buffer.from(source)), undefined);
 });

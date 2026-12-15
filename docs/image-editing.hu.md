@@ -208,6 +208,82 @@ fogadott JATS SVG-profil nem támogatja az effektust, a Studio az átvitelhez
 PNG-változatot készít. PDF-ben egyes effektusokat a megjelenítő képpontokra
 bonthat, ezért a végleges nyomat előtt ellenőrizd az ábrát nagyítva is.
 
+### Igazítás és egyenlő térközök
+
+Jelöld ki az alakzatokat, majd nyisd meg az **Igazítás és elosztás** panelt.
+Az **Igazítás alapja** határozza meg, melyik élhez vagy középvonalhoz
+igazodnak az elemek.
+
+- A **Kijelölés** az összes kijelölt elem közös befoglaló téglalapját veszi alapul.
+- A **Rajzlap** a teljes lapot használja. Egyetlen elem is középre helyezhető.
+- A **Kulcsobjektum** helyben marad. Válaszd ki a listából azt az elemet,
+  amelyhez a többit rendezni szeretnéd.
+
+Különböző szélességű emblémáknál a középpontok egyenletes elosztása után
+eltérő méretű hézagok maradhatnak. Ilyenkor használd a **Vízszintes térköz**
+gombot. Az automatikus elosztás a befoglaló téglalapok szélei között hagy
+egyenlő helyet. A kijelölésen belül ehhez legalább három elem kell.
+A rajzlapon már két elemmel is működik, a két szélső ilyenkor a lap két
+széléhez kerül. A **Függőleges térköz** ugyanezt oszlopban végzi el.
+
+Pontos távolsághoz kapcsold be a **Rögzített térköz** beállítást. Ha például
+egy középső embléma két oldalán 3 mm helyet hagynál, válaszd a vászon fölött
+a mm egységet, az emblémát jelöld ki kulcsobjektumként, írj be 3-at, majd
+kattints a **Vízszintes térköz** gombra. A teljes művelet egyszerre vonható vissza.
+
+A **Rács, segédvonalak és illesztés** panelen kapcsold be az illesztést
+és az **Illesztés egyenlő térközökhöz** lehetőséget. Húzáskor két szomszéd
+között vagy egy sor, illetve oszlop folytatásakor két méretjelzés mutatja
+az azonos távolságot. Az Alt lenyomása ideiglenesen kikapcsolja az illesztést.
+A jelzések csak szerkesztés közben látszanak.
+
+### Szimbólumok és mintázatok
+
+1. Jelölj ki egy motívumot, például egy fejezetzáró díszt. A **Szimbólumok és
+   mintázatok** panelen adj neki nevet, majd kattints a **Kijelölés mentése
+   szimbólumként** gombra. Az eredeti rajz a helyén marad és külön szerkeszthető.
+2. A **Kapcsolt példány beszúrása** a rajzlap közepére, az aktív rétegre
+   helyezi a kiválasztott szimbólumot. Minden példányt külön mozgathatsz
+   és méretezhetsz.
+3. Ha a dísz javított változatát mindenhol használni szeretnéd, jelöld ki
+   a javított rajzot. Válaszd ki a régi szimbólumot, nyisd le a neve melletti
+   részt, majd válaszd a **Frissítés a kijelölésből** és az **Összes frissítése**
+   gombot. A kapcsolt példányok és a szimbólumot használó mintázatok együtt
+   változnak. A zárolt elemekre is ható módosítást a Studio megakadályozza.
+4. Egyetlen példány önálló átrajzolásához használd a **Példány leválasztása**
+   gombot. A leválasztott csoportot a szimbólum későbbi frissítése érintetlenül
+   hagyja. A könyvtárból akkor törölhetsz egy szimbólumot, ha már semmi sem
+   hivatkozik rá.
+
+Ismétlődő kitöltéshez jelölj ki egy alakzatot vagy szöveget, és válaszd ki
+a motívumot. Add meg a szélességét, a sor- és oszlopközt, az eltolást és
+a forgatás szögét. A távolságok az elem helyi SVG-egységeiben értendők.
+A **Mintázat alkalmazása** csak a kijelölt elem kitöltését változtatja meg.
+A **Korábbi kitöltés visszaállítása** több módosítás után is visszaadja a
+mintázat előtti színt vagy színátmenetet.
+
+A könyvtár az adott SVG része. Másik ábrába másoláskor a kapcsolt példány
+vagy a mintázott elem magával viszi a szükséges definíciókat. A két ábra
+ezután külön szerkeszthető. Importált SVG-ből a legfelső szintű `defs`
+elemben tárolt, érvényes `viewBox` méretű szimbólumok is beszúrhatók.
+A frissítés és a leválasztás a Studióban létrehozott szimbólumokhoz érhető el.
+
+Az OMI- és JSON-fájl megőrzi a szerkeszthető ábrát. Az OJS és az OMP
+jelenlegi statikus SVG-profiljával végzett JATS-átadáskor a szimbólumos
+vagy mintázatos ábráról kompatibilis PNG készül. Mobilon az ábra megtekinthető.
+
+A PDF nyomtatási másolatában a Studio az egyszerű mintázatokat külön
+vektoros példányokkal rajzolja ki. A mintát az alakzat körvonala, a benne
+lévő kivágások és a mintacellák széle határolja. Ez például egy elforgatott
+díszítésnél is megőrzi az éleket nagyításkor. A kéziratban a mintázat
+továbbra is egyben szerkeszthető.
+
+Egy ábrán legfeljebb 2048 mintacellát bont ki a Studio. Ha egy kitöltés
+túllépné a fennmaradó keretet, az eredeti SVG-mintázat kerül nyomtatásra.
+Ez történik például szövegkitöltés, importált mintázat, külön stíluslap
+vagy maszkolt ábra esetén is. A PDF-készítő ilyenkor képpontokra bonthatja
+a mintát. Nyomdai leadás előtt nagyítva is ellenőrizd a kész PDF-et.
+
 ### Alakzatok és végjelölők
 
 Az **Elemek szerkesztése** nézetben nyisd meg a bal oldali eszköztár

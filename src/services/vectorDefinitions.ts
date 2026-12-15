@@ -5,6 +5,7 @@ import {
   applyVectorDocumentEdit, assertVectorElementsEditable, inspectVectorDocument, invertVectorMatrix,
   multiplyVectorMatrices, ownTransform, parseVectorTransform, readVectorPath, reverseVectorPath, serializeVectorPath, type VectorElementInfo, type VectorMatrix,
 } from './vectorDocumentEditing';
+import { beforePattern, pruneTiles } from './vectorSymbols';
 import { inspectSvgImage, resolveSvgPresentations, SVG_IMAGE_MAX_SOURCE_BYTES } from './svgImageEditing';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -160,7 +161,7 @@ function pruneDefinitions(state: State) {
         if (attribute.name.startsWith('data-')) for (const match of attribute.value.matchAll(/#([A-Za-z0-9_][A-Za-z0-9_.:-]*)/g)) used.add(match[1]!);
       }
     }
-    let removed = false;
+    let removed = pruneTiles(state.root, used);
     for (const element of nodes) if (element.hasAttribute('data-omi-definition') && !used.has(element.getAttribute('id') ?? '')
         && !children(element).some(child => used.has(child.getAttribute('id') ?? ''))) {
       element.parentNode?.removeChild(element); removed = true;
@@ -602,7 +603,11 @@ export function applyVectorDefinitionEdit(source: string, command: VectorDefinit
       const selected = targets(state, command.ids);
       if (!['fill', 'stroke'].includes(command.paint)) invalid('Assign a gradient to fill or stroke.');
       const node = writeGradient(state, command.gradient);
-      for (const target of selected) property(state.nodes.get(target.id)!, command.paint, 'url(#' + node.getAttribute('id') + ')');
+      for (const target of selected) {
+        const element = state.nodes.get(target.id)!;
+        if (command.paint === 'fill') element.removeAttribute(beforePattern);
+        property(element, command.paint, 'url(#' + node.getAttribute('id') + ')');
+      }
       break;
     }
     case 'clip': case 'mask': applyClip(state, command); break;

@@ -504,3 +504,107 @@ test('graphic effects isolate blending and preserve custom filters until explici
   expect(await vectorDraftAttribute(page, 'circle', 'filter')).toBe('none');
   expect(await vectorDraft(page)).toContain('<feOffset');
 });
+
+test('linked symbols, independent copies and repeating fills retain pixels and editing through OMI and JSON', async ({ page }) => {
+  test.setTimeout(90_000);
+  const dialog = await openAdvancedVectorEditor(page,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">' +
+    '<rect id="stamp" x="30" y="10" width="20" height="20" fill="#007799"/>' +
+    '<rect id="new" x="30" y="50" width="40" height="40" fill="#cc3300"/>' +
+    '<rect id="paper" x="240" y="60" width="120" height="120" fill="#ffcc00"/></svg>');
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  const field = (name: string) => dialog.getByRole('spinbutton', { name, exact: true });
+  const pick = (id: string) => dialog.locator('[data-element-id="' + id + '"]').click();
+  const teal = [0, 119, 153, 255], red = [204, 51, 0, 255];
+  await pick('stamp');
+  await button('Symbols and patterns').click();
+  await fillStudioField(dialog.getByRole('textbox', { name: 'New symbol name' }), 'Fejléc');
+  await button('Save selection as symbol').click();
+  await expect(dialog.getByRole('img', { name: 'Fejléc' })).toBeVisible();
+  await button('Insert linked instance').click();
+  expect(await vectorDraftPixel(page, 200, 120)).toEqual(teal);
+  await button('Detach instance').click();
+  expect(await vectorDraftPixel(page, 200, 120)).toEqual(teal);
+  await button('Align and distribute').click();
+  await button('Align left').click();
+  expect(await vectorDraftPixel(page, 10, 120)).toEqual(teal);
+  await button('Insert linked instance').click();
+  await pick('paper');
+  await fillStudioField(field('Column gap'), '10');
+  await fillStudioField(field('Row gap'), '10');
+  await button('Apply pattern').click();
+  expect(await vectorDraftPixel(page, 250, 70)).toEqual(teal);
+  expect(await vectorDraftPixel(page, 280, 100)).toEqual(teal);
+  expect((await vectorDraftPixel(page, 265, 70))[3]).toBe(0);
+  await pick('new');
+  await dialog.getByText('Symbol · Fejléc', { exact: true }).click();
+  await expect(button('Delete symbol')).toBeDisabled();
+  await button('Update from selection').click();
+  await button('Keep symbol').click();
+  expect(await vectorDraftPixel(page, 200, 120)).toEqual(teal);
+  await button('Update from selection').click();
+  await button('Update all').click();
+  expect(await vectorDraftPixel(page, 200, 120)).toEqual(red);
+  expect(await vectorDraftPixel(page, 10, 120)).toEqual(teal);
+  expect(await vectorDraftPixel(page, 250, 70)).toEqual(red);
+  await button('Undo').click();
+  expect(await vectorDraftPixel(page, 250, 70)).toEqual(teal);
+  await button('Redo').click();
+  const expected = await vectorDraft(page);
+  await button('Apply changes').click();
+  await expect(dialog).toHaveCount(0);
+  const portable = await reopenPortableVector(page);
+  expect(portable.valid).toBe(true);
+  expect(portable.nativeSvg).toBe(expected);
+  expect(portable.jsonSvg).toBe(expected);
+  await page.getByRole('button', { name: 'Edit image', exact: true }).click();
+  await button('Object editing').click();
+  await pick('paper');
+  await button('Symbols and patterns').click();
+  await expect(field('Column gap')).toHaveValue('10');
+  await button('Restore previous fill').click();
+  expect(await vectorDraftPixel(page, 250, 70)).toEqual([255, 204, 0, 255]);
+  expect(await vectorDraft(page)).not.toContain('<pattern');
+});
+
+test('equal gap guides snap while dragging, respect Alt and never enter saved artwork', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240">' +
+    '<rect id="left" x="20" y="80" width="40" height="40"/><rect id="right" x="180" y="80" width="40" height="40"/>' +
+    '<rect id="mid" x="300" y="80" width="20" height="40" fill="#007799"/></svg>');
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  const check = (name: string) => dialog.getByRole('checkbox', { name, exact: true });
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await check('Enable snapping').check();
+  await check('Snap to grid').uncheck();
+  await expect(check('Snap to equal gaps')).toBeChecked();
+  const begin = await vectorCanvasPoint(page, 310, 100);
+  const target = await vectorCanvasPoint(page, 121, 100);
+  const marks = dialog.locator('[data-snap-kind="gap"]');
+  await page.mouse.move(begin.x, begin.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y);
+  await expect(marks.locator('text')).toHaveText(['50 px', '50 px']);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(target.x + 1, target.y);
+  await expect(marks).toHaveCount(0);
+  await page.keyboard.up('Alt');
+  await page.mouse.move(target.x, target.y);
+  await expect(marks).toHaveCount(1);
+  await page.mouse.up();
+  await expect(marks).toHaveCount(0);
+  expect(await vectorDraft(page)).not.toContain('data-snap-kind');
+  expect(await vectorDraftPixel(page, 111, 100)).toEqual([0, 119, 153, 255]);
+  await dialog.locator('[data-element-id="left"]').click({ modifiers: ['Shift'] });
+  await dialog.locator('[data-element-id="right"]').click({ modifiers: ['Shift'] });
+  await button('Align and distribute').click();
+  await dialog.getByRole('combobox', { name: 'Align to', exact: true }).selectOption('key');
+  await dialog.getByRole('combobox', { name: 'Key object', exact: true }).selectOption('mid');
+  await fillStudioField(dialog.getByRole('spinbutton', { name: 'Gap (px)' }), '10');
+  await button('Space horizontally').click();
+  expect((await vectorDraftPixel(page, 61, 100))[3]).toBe(255);
+  expect((await vectorDraftPixel(page, 105, 100))[3]).toBe(0);
+  expect(await vectorDraftPixel(page, 111, 100)).toEqual([0, 119, 153, 255]);
+  await button('Undo').click();
+  expect((await vectorDraftPixel(page, 61, 100))[3]).toBe(0);
+});

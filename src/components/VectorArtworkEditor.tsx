@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
-  Blend, CaseSensitive, Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
+  AlignStartHorizontal, Blend, Blocks, CaseSensitive, Circle, ClipboardPaste, Copy, Eye, EyeOff, Grid3X3, Ruler, Scissors, Layers, Lock, Minus, MousePointer2, Palette, Pipette, Pencil, PenTool, Shapes, SlidersHorizontal, Square, Spline, Type, Unlock,
 } from 'lucide-react';
+import { getVectorLayoutCopy } from '../i18n/vectorLayout';
+import { ArrangeControls, GapIndicator, LibraryControls } from './VectorLayoutControls';
 import { getVectorEffectsCopy } from '../i18n/vectorEffects';
 import { useEffectsPreview, VectorEffectsControls } from './VectorEffectsControls';
 import { textLengthInUnits } from '../services/vectorTypography';
@@ -82,6 +84,10 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [layersOpen, setLayersOpen] = useState(true);
   const [tool, setTool] = useState<Tool>('select');
   const typography = getVectorTypographyCopy(locale);
+  const layout = getVectorLayoutCopy(locale);
+  const arrangement = useRef<HTMLDetailsElement>(null);
+  const library = useRef<HTMLDetailsElement>(null);
+  const [spacing, setSpacing] = useState(true);
   const typePanel = useRef<HTMLDetailsElement>(null);
   const glyphPanel = useRef<HTMLDivElement>(null);
   const shapePanel = useRef<HTMLDetailsElement>(null);
@@ -252,7 +258,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
     try {
       const svg = applyVectorDocumentEdit(view.svg, command);
       const next = inspectVectorDocument(svg);
-      if (command.type === 'add' || command.type === 'duplicate' || command.type === 'group' || command.type === 'layer-add') {
+      if (command.type === 'add' || command.type === 'symbol-place' || command.type === 'duplicate' || command.type === 'group' || command.type === 'layer-add') {
         const previous = new Set(view.elements.map(element => element.id));
         const created = next.elements.filter(element => !previous.has(element.id));
         setSelected(command.type === 'group' ? created.filter(element => element.tag === 'g').map(element => element.id)
@@ -260,8 +266,11 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         if (command.type === 'layer-add') { setActiveLayer(created.find(element => element.isLayer)?.id ?? null); setLayerName(''); }
       } else setSelected(current => current.filter(id => next.elements.some(element => element.id === id)));
       if (command.type === 'layer-role') setActiveLayer(containingLayer(next.elements, command.id));
-      onChange(svg, group); setError(''); return svg;
-    } catch (failure) { report(failure); }
+      onChange(svg, group); setError(''); return { svg, next };
+    } catch (failure) {
+      if (command.type.startsWith('symbol-') || command.type === 'pattern' || command.type === 'arrange') setError(layout.error);
+      else report(failure);
+    }
   }
   function choose(id: string, additive = false) {
     if (blocked) return;
@@ -281,7 +290,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
       ...(snapGuides && showGuides ? { guides: guides.filter(guide => guide.id !== excludedGuide) } : {}), targets };
   }
   function targets(ids: string[] = [], handle?: Handle, indices?: number[]): VectorSnapTargets {
-    return collectVectorSnapTargets(view?.elements ?? [], { excludeIds: ids, bounds: snapObjects, nodes: snapNodes,
+    return collectVectorSnapTargets(view?.elements ?? [], { excludeIds: ids, spacing: snapEnabled && spacing && !!ids.length && !handle, bounds: snapObjects, nodes: snapNodes,
       ...(handle && first ? { editingNode: { id: first.id, index: handle.index, indices } } : {}) });
   }
   function beginGesture(event: PointerEvent<SVGElement>, next: Gesture) {
@@ -614,22 +623,6 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
     else if (bounds[axis] > 0 && value > 0) commit({ type: 'transform', ids: selected, centerX: bounds.x, centerY: bounds.y,
       scaleX: axis === 'width' ? value / bounds.width : 1, scaleY: axis === 'height' ? value / bounds.height : 1 }, `vector-${axis}`);
   }
-  function align(axis: 'x' | 'y', fraction: number, distribute = false) {
-    if (!view || !bounds || picked.length < (distribute ? 3 : 2) || contentBlocked) return;
-    try {
-      let next = view.svg;
-      const extent = axis === 'x' ? 'width' : 'height';
-      const sorted = [...picked].sort((a, b) => a.bounds[axis] + a.bounds[extent] / 2 - b.bounds[axis] - b.bounds[extent] / 2);
-      const start = sorted[0]!.bounds[axis] + sorted[0]!.bounds[extent] / 2;
-      const end = sorted.at(-1)!.bounds[axis] + sorted.at(-1)!.bounds[extent] / 2;
-      sorted.forEach((element, index) => {
-        const target = distribute ? start + (end - start) * index / (sorted.length - 1) : bounds[axis] + bounds[extent] * fraction;
-        const delta = target - element.bounds[axis] - element.bounds[extent] * (distribute ? 0.5 : fraction);
-        next = applyVectorDocumentEdit(next, { type: 'transform', ids: [element.id], translateX: axis === 'x' ? delta : 0, translateY: axis === 'y' ? delta : 0 });
-      });
-      onChange(next); onEndGroup(); setError('');
-    } catch (failure) { report(failure); }
-  }
   function arrangeNodes(action: NodePlacement, group: string | null = null) {
     if (!first?.path || contentBlocked || !selectedNodes.size) return;
     try {
@@ -663,7 +656,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
         next = handlePosition(first.matrix, junction.anchor, field === 'length' ? inputValue : length, field === 'angle' ? inputValue : angle);
       }
       const segments = moveBezierHandle(path, nodeIndex, side, next, paired ? handleMode : 'free', first.matrix);
-      const svg = commit({ type: 'path', id: first.id, segments }, group);
+      const svg = commit({ type: 'path', id: first.id, segments }, group)?.svg;
       handleInput.current = svg && group ? { group, svg, path } : null;
     } catch (failure) { report(failure); }
   }
@@ -943,7 +936,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
           {([[copy.showGrid, showGrid, setShowGrid], [copy.showGuides, showGuides, setShowGuides],
             [copy.snapEnabled, snapEnabled, setSnapEnabled], [copy.snapGrid, snapGrid, setSnapGrid],
             [copy.snapGuides, snapGuides, setSnapGuides], [copy.snapObjects, snapObjects, setSnapObjects],
-            [copy.snapNodes, snapNodes, setSnapNodes]] as const).map(([label, checked, change]) => <label key={label} className="vector-checkbox">
+            [copy.snapNodes, snapNodes, setSnapNodes], [layout.smart, spacing, setSpacing]] as const).map(([label, checked, change]) => <label key={label} className="vector-checkbox">
             <input type="checkbox" checked={checked} onChange={event => change(event.target.checked)} />{label}</label>)}
           <VectorNumber label={copy.gridSpacing} value={gridSpacing / pixelsPerUnit[measure]} min={0.0001}
             max={1_000_000 / pixelsPerUnit[measure]} onChange={v => setGridSpacing(v * pixelsPerUnit[measure])} onEnd={() => {}} />
@@ -1028,6 +1021,14 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
               if (shapePanel.current) shapePanel.current.open = false;
             }
           }} />
+        <LibraryControls panel={library} copy={layout} picked={picked} disabled={blocked}
+          protectedSelection={protectedSelection} view={view} layer={activeLayer ?? undefined} canInsert={drawingLayerAvailable}
+          edit={command => {
+            onEndGroup();
+            const result = commit(command);
+            if (result && (command.type === 'symbol-place' || command.type === 'symbol-detach')) setTool('select');
+            return result?.next;
+          }} />
         <PublicationSwatches panel={palettePanel} locale={locale} channel={channel} artwork={artwork} rgb={currentRgb}
           onChannel={key => { if (key !== 'color') setChannel(key); }} disabled={contentBlocked} onPick={pickColor} />
         <h3><SlidersHorizontal size={15} aria-hidden="true" />{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
@@ -1036,6 +1037,8 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
           {first && <VectorEffectsControls key={first.id} api={fx} item={first} copy={fxCopy}
             disabled={fxDisabled} onApply={externalChange} />}
           <fieldset disabled={contentBlocked}>
+          <ArrangeControls panel={arrangement} picked={picked} copy={layout} labels={copy} scale={scale} unit={measure}
+            onArrange={rule => { onEndGroup(); commit({ type: 'arrange', ids: selected, rule }); }} />
           {lettering && first && <GlyphControls key={first.id} group={lettering} selected={first.id} elements={view.elements}
             panel={glyphPanel} copy={typography} onSelect={id => {
               choose(id); setTool(id === lettering.id ? 'select' : 'nodes');
@@ -1090,10 +1093,6 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
             {(['front', 'forward', 'backward', 'back'] as const).map(direction => <button key={direction} type="button" disabled={!first} onClick={() => first && commit({ type: 'reorder', id: first.id, direction })}>{copy[direction]}</button>)}
           </div>
           {picked.length > 1 ? <div className="vector-editor-toolbar">
-            {(['x', 'y'] as const).flatMap(axis => [0, 0.5, 1].map((fraction, index) => <button key={`${axis}${fraction}`} type="button" onClick={() => align(axis, fraction)}>
-              {copy[(axis === 'x' ? ['alignLeft', 'alignCenter', 'alignRight'] : ['alignTop', 'alignMiddle', 'alignBottom'])[index] as 'alignLeft']}</button>))}
-            <button type="button" disabled={picked.length < 3} onClick={() => align('x', 0.5, true)}>{copy.distributeX}</button>
-            <button type="button" disabled={picked.length < 3} onClick={() => align('y', 0.5, true)}>{copy.distributeY}</button>
             {(['union', 'intersection', 'subtract', 'exclude'] as const).map(operation => <button key={operation} type="button" onClick={() => void boolean(operation)}>{copy[operation === 'intersection' ? 'intersect' : operation]}</button>)}
           </div> : null}
           <button type="button" onClick={() => { commit({ type: 'convert-to-path', ids: selected }); setTool('nodes'); }}>{copy.convertPath}</button>
@@ -1195,6 +1194,12 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
           }} />
         <ArtworkTool icon={Shapes} label={shapes.shapes} disabled={blocked || !drawingLayerAvailable} onClick={() => {
           if (shapePanel.current) { shapePanel.current.open = true; reveal(shapePanel.current); }
+        }} />
+        <ArtworkTool icon={AlignStartHorizontal} label={layout.arrange} disabled={contentBlocked || !picked.length} onClick={() => {
+          if (arrangement.current) { arrangement.current.open = true; reveal(arrangement.current); }
+        }} />
+        <ArtworkTool icon={Blocks} label={layout.library} disabled={blocked} onClick={() => {
+          if (library.current) { library.current.open = true; reveal(library.current); }
         }} />
         <ArtworkTool icon={Blend} label={fxCopy.title} disabled={fxDisabled || !first} aria-pressed={!!fx.draft}
           onClick={() => {
@@ -1318,6 +1323,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
             {marquee ? <rect data-vector-marquee="true" {...marquee} className="vector-marquee" vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null}
             <g className="vector-snap-indicators" pointerEvents="none" aria-hidden="true">{snapIndicators.map((indicator, index) => indicator.kind === 'node'
               ? <circle key={index} data-snap-kind="node" cx={indicator.point.x} cy={indicator.point.y} r={unit * 2} vectorEffect="non-scaling-stroke" />
+              : indicator.kind === 'gap' ? <GapIndicator key={index} guide={indicator} unit={measure} scale={scale} size={unit} />
               : <line key={index} data-snap-kind={indicator.kind} data-snap-axis={indicator.axis}
                 x1={indicator.axis === 'x' ? indicator.position : box.x} y1={indicator.axis === 'y' ? indicator.position : box.y}
                 x2={indicator.axis === 'x' ? indicator.position : box.x + box.width} y2={indicator.axis === 'y' ? indicator.position : box.y + box.height}
