@@ -1,0 +1,12 @@
+@page { size: 210mm 297mm; margin: 0; }
+html, body { margin: 0 !important; padding: 0 !important; background: white !important; }
+.omi-scholarly-article, .article-body { margin: 0 !important; padding: 0 !important; width: auto !important; max-width: none !important; box-shadow: none !important; }
+.article-front, .article-back, .article-notes, .article-bibliography,
+.omi-publisher-branding, .omi-publisher-legal, .omi-print-running-header,
+.omi-print-page-number, .omi-print-running-footer, [data-omi-running-header],
+.manuscript-section > h2, .manuscript-section > h3, figure > figcaption { display: none !important; }
+.manuscript-section { box-sizing: border-box !important; width: 210mm !important; height: 297mm !important; margin: 0 !important; padding: 52.5mm 25mm !important; break-before: page; break-inside: avoid-page; }
+.manuscript-section:first-child { break-before: auto; }
+.manuscript-section-body { column-count: auto !important; margin: 0 !important; padding: 0 !important; line-height: 0 !important; }
+.scholarly-figure { margin: 0 !important; padding: 0 !important; width: 160mm !important; height: 192mm !important; line-height: 0 !important; }
+.scholarly-figure > img { display: block !important; width: 160mm !important; height: 192mm !important; max-width: none !important; margin: 0 !important; }

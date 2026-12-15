@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { createAssetMetadata } from '../src/model/assets.ts';
+import { clearMemoryAssetCache, putAssetPayload } from '../src/services/assetRepository.ts';
+import { openPdfPrintView } from '../src/services/exportPdf.ts';
+import { createTestManuscript } from './testManuscriptFixture.ts';
+
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><path d="M0 0H100V50H0Z" fill="#123456"/></svg>';
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function fixture(payload: 'valid' | 'missing' | 'corrupt' = 'valid') {
+  clearMemoryAssetCache();
+  const manuscript = createTestManuscript();
+  const bytes = new TextEncoder().encode(svg);
+  const asset = await createAssetMetadata(bytes, { id: 'print-view-vector', mediaType: 'image/svg+xml',
+    fileName: 'vector.svg', role: 'figure', createdAt: manuscript.createdAt });
+  manuscript.assets = [asset];
+  manuscript.sections[0]!.blocks.push({ id: 'print-figure', type: 'image', content: '',
+    visual: { kind: 'image', assetId: asset.id, src: '', mediaType: asset.mediaType,
+      fileName: asset.fileName, alt: 'Vector print fixture', width: 100, height: 50 } });
+  if (payload !== 'missing') await putAssetPayload(manuscript.id, asset.id,
+    payload === 'valid' ? bytes : new Uint8Array([0]));
+  return manuscript;
+}
+
+class PrintWindow {
+  closed = false;
+  opener: unknown = {};
+  printed = 0;
+  focused = 0;
+  closeCalls = 0;
+  loads = new Set<() => void>();
+  navigation = deferred();
+  document = { URL: 'about:blank', readyState: 'complete', title: '',
+    fonts: { ready: Promise.resolve() }, images: [{ naturalWidth: 100, decode: async () => {} }] };
+  location = { href: 'about:blank', replace: (url: string) => {
+    this.location.href = url;
+    // A queued initial load can arrive after the next navigation was requested.
+    this.load();
+    this.navigation.resolve();
+  } };
+  addEventListener(_type: string, callback: () => void) { this.loads.add(callback); }
+  removeEventListener(_type: string, callback: () => void) { this.loads.delete(callback); }
+  load() { for (const callback of this.loads) callback(); }
+  ready() { this.document.URL = this.location.href; this.document.readyState = 'complete'; this.load(); }
+  focus() { this.focused++; }
+  print() { this.printed++; }
+  close() { this.closed = true; this.closeCalls++; }
+}
+
+function environment(t: TestContext, popup: PrintWindow | null) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let opened = 0;
+  const created: { url: string; blob: Blob }[] = [];
+  const revoked: string[] = [];
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    open: () => { opened++; return popup as unknown as Window | null; },
+  } });
+  const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+  t.mock.method(URL, 'createObjectURL', (blob: Blob) => {
+    const url = create(blob); created.push({ url, blob }); return url;
+  });
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => { revoked.push(url); revoke(url); });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window');
+    for (const item of created) revoke(item.url);
+    clearMemoryAssetCache();
+  });
+  return { opened: () => opened, created, revoked };
+}
+
+test('print popup opens synchronously, embeds verified SVG and waits for the correct document, fonts and image decoding', async t => {
+  const manuscript = await fixture(), popup = new PrintWindow();
+  const fonts = deferred(), decoded = deferred(), decodeStarted = deferred();
+  let decodes = 0;
+  popup.document.fonts.ready = fonts.promise;
+  popup.document.images[0]!.decode = () => { decodes++; decodeStarted.resolve(); return decoded.promise; };
+  const state = environment(t, popup);
+  const printing = openPdfPrintView(manuscript, 'interactive');
+  assert.equal(state.opened(), 1, 'The popup must open before asynchronous asset reads.');
+  assert.equal(popup.opener, null);
+  await popup.navigation.promise;
+  assert.equal(popup.printed, 0, 'about:blank must not consume the load listener.');
+  const html = await state.created[0]!.blob.text();
+  assert.ok(html.includes('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64')));
+  assert.doesNotMatch(html, /src="media\//);
+  popup.document.URL = popup.location.href;
+  popup.document.readyState = 'loading'; popup.load();
+  assert.equal(popup.printed, 0);
+  popup.ready(); popup.load();
+  assert.equal(popup.printed, 0);
+  fonts.resolve(); await decodeStarted.promise;
+  assert.equal(popup.printed, 0);
+  assert.equal(decodes, 1, 'Repeated loads must not start another print job.');
+  decoded.resolve(); await printing;
+  assert.equal(popup.printed, 1); assert.equal(popup.focused, 1);
+  assert.equal(popup.document.title, manuscript.title + ' – interactive');
+  assert.equal(popup.closeCalls, 0); assert.equal(popup.loads.size, 0);
+  assert.deepEqual(state.revoked, [state.created[0]!.url]);
+});
+
+for (const payload of ['missing', 'corrupt'] as const) {
+  test(`print popup closes without printing when SVG asset bytes are ${payload}`, async t => {
+    const manuscript = await fixture(payload), popup = new PrintWindow(), state = environment(t, popup);
+    await assert.rejects(openPdfPrintView(manuscript), payload === 'missing' ? /missing from local storage/ : /integrity check/);
+    assert.equal(state.opened(), 1); assert.equal(popup.closeCalls, 1);
+    assert.equal(popup.printed, 0); assert.equal(state.created.length, 0);
+  });
+}
+
+test('print popup reports blocked opening without allocating an output URL', async t => {
+  const manuscript = await fixture(), state = environment(t, null);
+  await assert.rejects(openPdfPrintView(manuscript), /browser blocked/);
+  assert.equal(state.created.length, 0);
+});
+
+test('closing the popup during asset preparation prevents navigation', async t => {
+  const manuscript = await fixture(), popup = new PrintWindow(), state = environment(t, popup);
+  const printing = openPdfPrintView(manuscript); popup.closed = true;
+  await assert.rejects(printing, /print window was closed/);
+  assert.equal(popup.printed, 0); assert.equal(state.created.length, 0);
+});
+
+test('closing a loading print popup rejects promptly and revokes its URL', async t => {
+  const manuscript = await fixture(), popup = new PrintWindow(), state = environment(t, popup);
+  const fonts = deferred(); popup.document.fonts.ready = fonts.promise;
+  const printing = openPdfPrintView(manuscript);
+  await popup.navigation.promise; popup.ready(); popup.closed = true;
+  await assert.rejects(printing, /print window was closed/);
+  fonts.resolve(); await Promise.resolve();
+  assert.equal(popup.printed, 0); assert.equal(popup.loads.size, 0);
+  assert.deepEqual(state.revoked, [state.created[0]!.url]);
+});
+
+test('image decoding failure closes the popup and cleans its listeners and URL', async t => {
+  const manuscript = await fixture(), popup = new PrintWindow(), state = environment(t, popup);
+  popup.document.images[0]!.decode = async () => { throw new Error('Image decode failed'); };
+  const printing = openPdfPrintView(manuscript);
+  await popup.navigation.promise; popup.ready();
+  await assert.rejects(printing, /Image decode failed/);
+  assert.equal(popup.printed, 0); assert.equal(popup.closeCalls, 1); assert.equal(popup.loads.size, 0);
+  assert.deepEqual(state.revoked, [state.created[0]!.url]);
+});
+
+test('navigation failure does not leave readiness timers, listeners or a Blob URL', async t => {
+  const manuscript = await fixture(), popup = new PrintWindow(), state = environment(t, popup);
+  popup.location.replace = () => { throw new Error('Navigation failed'); };
+  await assert.rejects(openPdfPrintView(manuscript), /Navigation failed/);
+  assert.equal(popup.printed, 0); assert.equal(popup.closeCalls, 1); assert.equal(popup.loads.size, 0);
+  assert.deepEqual(state.revoked, [state.created[0]!.url]);
+});

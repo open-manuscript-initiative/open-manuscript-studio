@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="generator" content="Open Manuscript Studio HTML renderer 0.1.0-alpha.3">
+  <meta name="omi-rendering-profile" content="semantic-html5-alpha-0.1">
+  <meta name="omi-manuscript-id" content="omi-pdf-vector-fidelity-reference">
+  <meta name="omi-head-revision" content="revision-vector-edited">
+  <meta name="omi-publication-profile" content="omi-pdf-vector-fidelity@1.0.0">
+  <meta name="omi-state-digest-sha256" content="9f315f964eb2b090673b2d8ccda481cd388da7d80b119bef1540ca16b820df3e">
+  <title>PDF-vektorhűségi referencia-kézirat</title>
+  <style>
+    :root { color-scheme: light; font-family: Georgia, "Times New Roman", serif; font-size: 11pt; line-height: 1.45; }
+    @page { size: A4; margin: 0mm 0mm 0mm 0mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fff; color: #111; }
+    a { color: inherit; text-decoration-thickness: .08em; text-underline-offset: .12em; }
+    .omi-scholarly-article { max-width: 76rem; margin: 0 auto; padding: 2.5rem 2rem 4rem; }
+    .article-front { text-align: center; border-bottom: 1px solid #bbb; padding-bottom: 2rem; margin-bottom: 2rem; }
+    .article-front h1 { font-size: 2.15em; line-height: 1.15; margin: 0 0 .55em; }
+    .funding-star-reference { font-size: 0.55em; margin-left: 0.15em; vertical-align: super; }
+    .article-funding-star-note { max-width: 58rem; margin: 0.9rem auto 1.25rem; text-align: left; font-size: 0.85em; line-height: 1.5; }
+    .funding-star-marker { margin-right: 0.4em; font-weight: bold; }
+    .article-subtitle { font-size: 1.28em; margin: -.2em 0 1.2em; }
+    .article-motto { max-width: 38rem; margin: 1.4rem auto; border: 0; padding: 0; }
+    .motto-left { text-align: left; } .motto-center { text-align: center; } .motto-right { text-align: right; }
+    .motto-italic { font-style: italic; }
+    .authors, .affiliations, .article-keywords ul { list-style: none; padding: 0; }
+    .authors { display: flex; flex-wrap: wrap; justify-content: center; gap: .55rem 1.5rem; }
+    .author-affiliation-inline, .author-orcid { display: block; font-size: .9em; }
+    .affiliations { font-size: .9em; }
+    .article-abstract, .article-keywords { text-align: left; max-width: 52rem; margin: 1.5rem auto 0; }
+    .article-abstract h2, .article-keywords h2 { font-size: 1em; margin-bottom: .35em; }
+    .article-keywords ul { display: flex; flex-wrap: wrap; gap: .35em .8em; margin: 0; }
+    .article-body { text-align: left; }
+    .manuscript-section-body { text-align: left; }
+    .omi-tab { white-space: pre; }
+    .scholarly-figure, .scholarly-table, .scholarly-chart, .scholarly-equation { break-inside: avoid; }
+    .scholarly-chart .omi-chart-svg { display: block; width: 100%; height: auto; max-width: 100%; max-height: 390px; margin: 0.5rem auto; }
+    .scholarly-chart .omi-chart-labels text { fill: currentColor; font-size: 11px; }
+    .scholarly-chart .scholarly-chart-source { margin-top: 0.6rem; font-size: 0.85em; }
+    .scholarly-chart .scholarly-chart-source summary { cursor: pointer; }
+    .scholarly-chart .chart-data { border-collapse: collapse; width: 100%; margin-top: 0.5rem; }
+    .scholarly-chart .chart-data caption { text-align: left; font-weight: 600; }
+    .scholarly-chart .chart-data th, .scholarly-chart .chart-data td { border: 1px solid #a6a6a6; padding: 0.3em 0.5em; text-align: left; }
+    @media print { .scholarly-chart .omi-chart-svg { max-height: none; } }
+
+    .manuscript-section > h2, .manuscript-section > h3, .manuscript-section > h4, .manuscript-section > h5, .manuscript-section > h6 { break-after: avoid; text-align: left; }
+    .section-number { margin-right: .45em; }
+    p { orphans: 3; widows: 3; }
+    figure { margin: 1.5rem 0; }
+    figcaption { font-size: .92em; margin: .45rem 0; }
+    img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+    table { width: 100%; border-collapse: collapse; margin: .75rem 0; }
+    th, td { border: 1px solid #999; padding: .35rem .5rem; vertical-align: top; }
+    th { text-align: left; }
+
+    figure.scholarly-table, .scholarly-table table {
+      break-inside: auto; page-break-inside: auto; min-width: 0; max-width: 100%;
+    }
+    .scholarly-table table {
+      width: 100%; table-layout: fixed; border-collapse: collapse;
+      font-size: calc(1em - var(--omi-table-font-reduction, 1) * 1pt); line-height: 1.3;
+    }
+    .scholarly-table th, .scholarly-table td {
+      min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; vertical-align: top;
+    }
+    .scholarly-table td p, .scholarly-table th p { margin: 0; }
+    .scholarly-table thead { display: table-header-group; break-inside: avoid; }
+    .scholarly-table tbody { break-inside: auto; page-break-inside: auto; }
+    .scholarly-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .scholarly-table tbody tr[data-omi-row-split="allow"] { break-inside: auto; page-break-inside: auto; }
+    .scholarly-table figcaption { break-inside: avoid; }
+    .scholarly-table figcaption:first-child { break-after: avoid; }
+    .scholarly-table figcaption:last-child { break-before: avoid; }
+
+    math { overflow-x: auto; max-width: 100%; }
+    .omi-local-note-inline { font-style: normal; }
+    .omi-local-note-unanchored { list-style: none; margin-inline-start: -1.25em; }
+    .omi-local-note-margin { float: right; clear: right; box-sizing: border-box; width: min(12rem, 32%); margin: 0 0 0.65rem 0.8rem; padding: 0.3rem 0.45rem; border-inline-start: 1px solid #bbb; font-size: 0.84em; line-height: 1.4; }
+    @media print { .omi-local-note-margin { width: 5rem; margin-right: -5.3rem; font-size: 0.72em; } }
+    .article-notes, .article-bibliography { margin-top: 2.5rem; text-align: left; }
+    .article-bibliography li, .article-notes li { margin-bottom: .65em; }
+    .article-notes li, .omi-local-note-inline, .omi-local-note-margin { white-space: pre-wrap; }
+    .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    @media (max-width: 760px) { .omi-scholarly-article { padding: 1.25rem 1rem 2rem; } .article-body { column-count: 1; } }
+    @media print { .omi-scholarly-article { max-width: none; padding: 0; } a { text-decoration: none; } }
+  </style>
+<style data-omi-paged-notes>
+@page { @footnote { border-top: .5pt solid currentColor; padding-top: 2mm; } }
+.omi-page-footnote {
+  float: footnote;
+  font-size: 9.5pt;
+  line-height: 1.4;
+  font-weight: normal;
+  font-style: normal;
+  text-indent: 0;
+  text-align: left;
+  white-space: pre-wrap;
+  orphans: 2;
+  widows: 2;
+}
+.omi-page-footnote::footnote-call, .omi-page-footnote::footnote-marker { content: none; }
+.omi-page-footnote-label { font-size: .75em; line-height: 0; }
+</style>
+  <style data-omi-publisher-export-style="pdf-vector-fixture.css">
+@page { size: 210mm 297mm; margin: 0; }
+html, body { margin: 0 !important; padding: 0 !important; background: white !important; }
+.omi-scholarly-article, .article-body { margin: 0 !important; padding: 0 !important; width: auto !important; max-width: none !important; box-shadow: none !important; }
+.article-front, .article-back, .article-notes, .article-bibliography,
+.omi-publisher-branding, .omi-publisher-legal, .omi-print-running-header,
+.omi-print-page-number, .omi-print-running-footer, [data-omi-running-header],
+.manuscript-section > h2, .manuscript-section > h3, figure > figcaption { display: none !important; }
+.manuscript-section { box-sizing: border-box !important; width: 210mm !important; height: 297mm !important; margin: 0 !important; padding: 52.5mm 25mm !important; break-before: page; break-inside: avoid-page; }
+.manuscript-section:first-child { break-before: auto; }
+.manuscript-section-body { column-count: auto !important; margin: 0 !important; padding: 0 !important; line-height: 0 !important; }
+.scholarly-figure { margin: 0 !important; padding: 0 !important; width: 160mm !important; height: 192mm !important; line-height: 0 !important; }
+.scholarly-figure > img { display: block !important; width: 160mm !important; height: 192mm !important; max-width: none !important; margin: 0 !important; }
+  </style>
+  <style data-omi-publication-style="print">
+
+:root { --omi-publication-font: "EB Garamond", "serif"; }
+html, body { margin: 0; padding: 0; }
+body { font-family: var(--omi-publication-font); font-size: 10.5pt; line-height: 12.5pt; font-weight: 400; font-style: normal; }
+.omi-scholarly-article { max-width: none; margin: 0 auto; }
+.omi-publisher-branding { display: flex; justify-content: center; align-items: center; margin: 0 0 6mm; }
+.omi-publisher-logo { display: block; height: auto; max-width: 100%; }
+.omi-publisher-legal { margin-top: 8mm; padding-top: 2.5mm; border-top: .3pt solid currentColor; font-size: 8.5pt; line-height: 1.25; }
+.omi-publisher-legal p { margin: 0 0 1mm; text-indent: 0; }
+.omi-publisher-legal a { color: inherit; text-decoration: none; }
+.article-front h1 { font-size: 14pt; line-height: 15.5pt; font-weight: 600; text-align: center; margin: 0 0 2pt; }
+.article-front .article-subtitle, .article-front .subtitle { font-size: 11.5pt; line-height: 13pt; text-align: center; margin: 0 0 5pt; }
+.article-front .contributor-name, .article-front .author, .article-front .author-name { font-size: 13pt; line-height: 14pt; font-weight: 600; text-align: center; }
+.article-front .author-given-name { font-weight: 600; font-style: normal; font-variant-caps: normal; text-transform: none; }
+.article-front .author-family-name { font-weight: 600; font-style: normal; font-variant-caps: normal; text-transform: none; }
+.article-front .affiliation { font-size: 10.5pt; line-height: 12pt; text-align: center; margin-bottom: 6pt; }
+.abstract h2, .abstract-title { font-size: 10.5pt; line-height: 12pt; text-align: center; margin: 3pt 0 2pt; }
+.abstract p, .article-abstract p { font-size: 9.5pt; line-height: 11pt; text-align: justify; text-indent: 0mm; }
+.article-body p { font-size: 10.5pt; line-height: 12.5pt; text-align: justify; text-indent: 5mm; margin: 0pt 0 0pt; }
+.article-body h2 { font-size: 11.5pt; line-height: 13pt; font-weight: 600; text-align: left; margin: 7pt 0 3pt; }
+.article-body h3 { font-size: 10.5pt; line-height: 12pt; font-weight: 600; text-align: left; margin: 5pt 0 2pt; }
+figure { margin-left: 0; margin-right: 0; }
+figcaption { font-size: 9pt; line-height: 10.5pt; text-align: center; margin: 2pt 0 4pt; }
+table caption { font-size: 9pt; line-height: 10.5pt; text-align: left; margin: 4pt 0 2pt; }
+.article-notes, .footnotes, [role="doc-endnotes"], .omi-page-footnote { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 8.2pt; line-height: 9.4pt; }
+.bibliography p, .references li { font-size: 9.5pt; line-height: 11pt; text-align: justify; padding-left: 5mm; text-indent: -5mm; }
+img, svg, table { max-width: 100%; }
+.article-body [data-omi-paragraph-style-id="body"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="body"], .article-body .text-block:not([data-omi-paragraph-style-id]) > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-block-id]:not([data-omi-paragraph-style-id]) { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 10.5pt; line-height: 12.5pt; font-weight: 400; font-style: normal; text-align: justify; text-indent: 5mm; margin-top: 0pt; margin-bottom: 0pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="body"] {  }
+.article-body [data-omi-paragraph-style-id="first-paragraph"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="first-paragraph"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 10.5pt; line-height: 12.5pt; font-weight: 400; font-style: normal; text-align: justify; text-indent: 0mm; margin-top: 0pt; margin-bottom: 0pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="first-paragraph"] {  }
+.article-body [data-omi-paragraph-style-id="quotation"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="quotation"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 10.5pt; line-height: 12.5pt; font-weight: 400; font-style: italic; text-align: justify; text-indent: 0mm; margin-top: 4pt; margin-bottom: 4pt; margin-left: 5mm; margin-right: 5mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="quotation"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-title"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-title"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 14pt; line-height: 15.5pt; font-weight: 600; font-style: normal; text-align: center; text-indent: 0mm; margin-top: 0pt; margin-bottom: 2pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2; break-after: avoid-page; page-break-after: avoid; font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-title"] { break-after: avoid-page; page-break-after: avoid; }
+.article-body [data-omi-paragraph-style-id="semantic-subtitle"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-subtitle"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 11.5pt; line-height: 13pt; font-weight: 400; font-style: normal; text-align: center; text-indent: 0mm; margin-top: 0pt; margin-bottom: 5pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-subtitle"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-author"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-author"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 13pt; line-height: 14pt; font-weight: 600; font-style: normal; text-align: center; text-indent: 0mm; margin-top: 0pt; margin-bottom: 1pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-author"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-motto"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-motto"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 9.5pt; line-height: 11pt; font-weight: 400; font-style: italic; text-align: right; text-indent: 0mm; margin-top: 2pt; margin-bottom: 5pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-motto"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-abstract"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-abstract"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 9.5pt; line-height: 11pt; font-weight: 400; font-style: normal; text-align: justify; text-indent: 0mm; margin-top: 0pt; margin-bottom: 3pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-abstract"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-keywords"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-keywords"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 9.5pt; line-height: 11pt; font-weight: 400; font-style: normal; text-align: left; text-indent: 0mm; margin-top: 2pt; margin-bottom: 2pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-keywords"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-heading1"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-heading1"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 11.5pt; line-height: 13pt; font-weight: 600; font-style: normal; text-align: left; text-indent: 0mm; margin-top: 7pt; margin-bottom: 3pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2; break-after: avoid-page; page-break-after: avoid; font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-heading1"] { break-after: avoid-page; page-break-after: avoid; }
+.article-body [data-omi-paragraph-style-id="semantic-heading2"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-heading2"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 10.5pt; line-height: 12pt; font-weight: 600; font-style: normal; text-align: left; text-indent: 0mm; margin-top: 5pt; margin-bottom: 2pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2; break-after: avoid-page; page-break-after: avoid; font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-heading2"] { break-after: avoid-page; page-break-after: avoid; }
+.article-body [data-omi-paragraph-style-id="semantic-note"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-note"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 8.2pt; line-height: 9.4pt; font-weight: 400; font-style: normal; text-align: left; text-indent: 0mm; margin-top: 0pt; margin-bottom: 0pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-note"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-bibliography"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-bibliography"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 9.5pt; line-height: 11pt; font-weight: 400; font-style: normal; text-align: justify; text-indent: -5mm; margin-top: 0pt; margin-bottom: 0pt; margin-left: 5mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-bibliography"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-figure-caption"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-figure-caption"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 9pt; line-height: 10.5pt; font-weight: 400; font-style: normal; text-align: center; text-indent: 0mm; margin-top: 2pt; margin-bottom: 4pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-figure-caption"] {  }
+.article-body [data-omi-paragraph-style-id="semantic-table-caption"] > :is(p, blockquote, ul, ol, pre), .article-body :is(p, blockquote, ul, ol, pre)[data-omi-paragraph-style-id="semantic-table-caption"] { font-family: "EB Garamond", "serif"; --omi-publication-primary-font: "EB Garamond"; font-size: 9pt; line-height: 10.5pt; font-weight: 400; font-style: normal; text-align: left; text-indent: 0mm; margin-top: 4pt; margin-bottom: 2pt; margin-left: 0mm; margin-right: 0mm; color: currentColor; -webkit-hyphens: none; hyphens: none; widows: 2; orphans: 2;  font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0; }
+.article-body [data-omi-paragraph-style-id="semantic-table-caption"] {  }
+
+figure.scholarly-table, .scholarly-table table {
+  break-inside: auto; page-break-inside: auto; min-width: 0; max-width: 100%;
+}
+.scholarly-table table {
+  width: 100%; table-layout: fixed; border-collapse: collapse;
+  font-size: calc(1em - var(--omi-table-font-reduction, 1) * 1pt); line-height: 1.3;
+}
+.scholarly-table th, .scholarly-table td {
+  min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; vertical-align: top;
+}
+.scholarly-table td p, .scholarly-table th p { margin: 0; }
+.scholarly-table thead { display: table-header-group; break-inside: avoid; }
+.scholarly-table tbody { break-inside: auto; page-break-inside: auto; }
+.scholarly-table tr { break-inside: avoid; page-break-inside: avoid; }
+.scholarly-table tbody tr[data-omi-row-split="allow"] { break-inside: auto; page-break-inside: auto; }
+.scholarly-table figcaption { break-inside: avoid; }
+.scholarly-table figcaption:first-child { break-after: avoid; }
+.scholarly-table figcaption:last-child { break-before: avoid; }
+
+.omi-scholarly-article .article-body .text-block:not([data-omi-paragraph-style-id]) > blockquote:not([data-omi-paragraph-style-id]), .omi-scholarly-article .article-body .text-block:not([data-omi-paragraph-style-id]) > blockquote:not([data-omi-paragraph-style-id]) > p, .omi-scholarly-article .article-body blockquote[data-omi-block-id]:not([data-omi-paragraph-style-id]), .omi-scholarly-article .article-body blockquote[data-omi-block-id]:not([data-omi-paragraph-style-id]) > p { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:10.5pt;line-height:12.5pt;font-weight:400;font-style:italic;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:justify;text-indent:0pt;margin-left:14.173228346456694pt;margin-right:14.173228346456694pt;margin-top:4pt;margin-bottom:4pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-front h1 { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:14pt;line-height:15.5pt;font-weight:600;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:center;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:0pt;margin-bottom:2pt;hyphens:none;break-after:avoid;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-front .article-subtitle, .omi-scholarly-article .article-front .subtitle { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:11.5pt;line-height:13pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:center;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:0pt;margin-bottom:5pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-front .contributor-name, .omi-scholarly-article .article-front .author-name { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:13pt;line-height:14pt;font-weight:600;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:center;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:0pt;margin-bottom:1pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-motto { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:9.5pt;line-height:11pt;font-weight:400;font-style:italic;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:right;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:2pt;margin-bottom:5pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-abstract > p, .omi-scholarly-article .abstract > p { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:9.5pt;line-height:11pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:justify;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:0pt;margin-bottom:3pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-keywords li { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:9.5pt;line-height:11pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:left;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:2pt;margin-bottom:2pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-body h2:not([data-omi-paragraph-style-id]) { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:11.5pt;line-height:13pt;font-weight:600;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:left;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:7pt;margin-bottom:3pt;hyphens:none;break-after:avoid;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-body :is(h3, h4, h5, h6):not([data-omi-paragraph-style-id]) { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:10.5pt;line-height:12pt;font-weight:600;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:left;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:5pt;margin-bottom:2pt;hyphens:none;break-after:avoid;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article .article-notes > ol > li, .omi-scholarly-article .omi-page-footnote, .omi-scholarly-article .omi-local-note { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:8.2pt;line-height:9.4pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:left;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:0pt;margin-bottom:0pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+
+
+.omi-scholarly-article .bibliography p, .omi-scholarly-article .references li, .omi-scholarly-article .article-bibliography li { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:9.5pt;line-height:11pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:justify;text-indent:-14.173228346456694pt;margin-left:14.173228346456694pt;margin-right:0pt;margin-top:0pt;margin-bottom:0pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article figcaption { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:9pt;line-height:10.5pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:center;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:2pt;margin-bottom:4pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+.omi-scholarly-article table caption { font-family:"EB Garamond", "serif";--omi-publication-primary-font:"EB Garamond";font-size:9pt;line-height:10.5pt;font-weight:400;font-style:normal;color:currentColor;font-variant-caps:normal;text-transform:none;text-align:left;text-indent:0pt;margin-left:0pt;margin-right:0pt;margin-top:4pt;margin-bottom:2pt;hyphens:none;font-feature-settings: "liga" 1, "dlig" 0, "calt" 1, "frac" 0, "ordn" 0, "zero" 0, "titl" 0, "swsh" 0;; }
+
+
+.article-body p, .article-body li, .article-body blockquote, .abstract p, .article-abstract p, .abstract-body, figcaption, table caption, td, th, .article-notes li, .footnotes li, [role="doc-endnotes"] li, .bibliography p, .bibliography li, .references li { -webkit-hyphens: none; hyphens: none; }
+@page {
+  size: 210mm 297mm;
+  margin: 0mm 0mm 0mm 0mm;
+  
+}
+
+html, body { width: auto; min-height: 0; }
+body { padding: 0; counter-reset: page 0; }
+.omi-scholarly-article { width: auto; }
+.article-body h2, .article-body h3 { break-after: avoid-page; page-break-after: avoid; }
+figure, table { break-inside: avoid-page; page-break-inside: avoid; }
+
+.article-notes, .footnotes { border-top: 0.3pt solid currentColor; padding-top: 2mm; }
+@page { @footnote { border-top: 0.3pt solid currentColor; padding-top: 2mm; } }
+.omi-print-running-header { display: flex; position: fixed; top: -4mm; left: 0; right: 0; align-items: center; justify-content: space-between; gap: 8mm; font-family: "EB Garamond", "serif"; font-size: 9pt; border-bottom: 0.3pt solid currentColor; padding-bottom: 1.5mm; }
+.omi-print-page-number::after { content: counter(page); }
+@media screen { body { background: #e9e9e9; } .omi-scholarly-article { box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 12mm auto; padding: 0mm 0mm 0mm 0mm; background: white; box-shadow: 0 2mm 7mm rgba(0,0,0,.18); } .omi-print-running-header { display: none; } }
+@media print { .omi-print-running-header { display: flex; } }
+
+  </style>
+  <meta name="omi-output-format" content="pdf-print">
+  <meta name="omi-pdf-mode" content="print">
+  <meta name="omi-pdf-content" content="publication">
+</head>
+<body class="omi-pdf-output omi-pdf-mode-print omi-pdf-content-publication" data-omi-pdf-mode="print" data-omi-pdf-content="publication">
+  <article class="omi-scholarly-article" data-omi-manuscript-id="omi-pdf-vector-fidelity-reference" data-omi-head-revision="revision-vector-edited">
+    <header class="article-front">
+      <h1 id="article-title">PDF-vektorhűségi referencia-kézirat</h1>
+      <section class="article-abstract" aria-labelledby="abstract-heading"><h2 id="abstract-heading">Absztrakt</h2><p>Kilenc elkülönített ábra a betűkontúrok, Bézier-görbék, vágógörbék, alfa- és luminanciamaszkok, csoportos átlátszóság és színátmenetek ellenőrzésére.</p></section>
+      <section class="article-keywords" aria-labelledby="keywords-heading"><h2 id="keywords-heading">Kulcsszavak</h2><ul><li>SVG</li><li>PDF</li><li>vektorhűség</li></ul></section>
+    </header>
+    <div class="article-body">
+      <section id="sec-section-font-outlines" class="manuscript-section" data-omi-section-id="section-font-outlines">
+        <h2><span class="section-title">Szerkesztett OTF-betűkontúrok és belső nyílások</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-font-outlines" class="scholarly-figure" data-omi-block-id="vector-font-outlines">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGcgaWQ9Im91dGxpbmVkLWxldHRlcnMiIGRhdGEtb21pLXNvdXJjZS10ZXh0PSJPQU8iIGRhdGEtb21pLWZvbnQtZmFtaWx5PSJPTUkgVmVjdG9yIEZpZGVsaXR5IEZpeHR1cmUgUmVndWxhciIgZGF0YS1vbWktZm9udC1maWxlPSJvbWktdmVjdG9yLWZpeHR1cmUub3RmIj48cGF0aCBpZD0iZ2x5cGgtMCIgZGF0YS1vbWktZ2x5cGgtaW5kZXg9IjIiIGZpbGw9IiMyNDNjNWEiIGZpbGwtcnVsZT0ibm9uemVybyIgZD0iTTc2LjYgNDIwIEw3Ni42IDI4OCBDNzYuNiAyNDguNCAxOTUuNCAyNDguNCAxOTUuNCAyODggTDIyNS40IDM5OCBDMjI1LjQgNDI2LjYgNzYuNiA0MjYuNiA3Ni42IDQyMCBaIE0xMTQgMzg3IEwxNTggMzg3IEwxNTggMjk5IEwxMTQgMjk5IFoiLz48cGF0aCBpZD0iZ2x5cGgtMSIgZGF0YS1vbWktZ2x5cGgtaW5kZXg9IjEiIGZpbGw9IiMyNDY5YWIiIGZpbGwtcnVsZT0ibm9uemVybyIgZD0iTTIxNy40IDQyMCBMMjYxLjQgMjY2IEMyNjUuOCAyNTIuOCAyNzkgMjUyLjggMjgzLjQgMjY2IEwzMjcuNCA0MjAgTDMwMSA0MjAgTDI5MCAzNzEuNiBMMjU0LjggMzcxLjYgTDI0My44IDQyMCBaIi8+PHBhdGggaWQ9ImdseXBoLTIiIGRhdGEtb21pLWdseXBoLWluZGV4PSIyIiBmaWxsPSIjZDk1ZjJhIiBmaWxsLXJ1bGU9Im5vbnplcm8iIGQ9Ik0zNTEuNiA0MjAgTDM1MS42IDI4OCBDMzUxLjYgMjQ4LjQgNDcwLjQgMjQ4LjQgNDcwLjQgMjg4IEw0NzAuNCAzOTggQzQ3MC40IDQyNi42IDM1MS42IDQyNi42IDM1MS42IDQyMCBaIE0zODkgMzg3IEw0MzMgMzg3IEw0MzMgMjk5IEwzODkgMjk5IFoiLz48L2c+PC9zdmc+" alt="Szerkesztett OTF-betűkontúrok és belső nyílások" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-bezier-curves" class="manuscript-section" data-omi-section-id="section-bezier-curves">
+        <h2><span class="section-title">Harmadfokú és másodfokú Bézier-görbe, ellipszisív</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-bezier-curves" class="scholarly-figure" data-omi-block-id="vector-bezier-curves">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PHBhdGggaWQ9ImN1YmljIiBkPSJNNzAgMTgwIEMxNjAgMjAgNDMwIDM0MCA1MzAgMTgwIiBmaWxsPSJub25lIiBzdHJva2U9IiM4YTJiZTIiIHN0cm9rZS13aWR0aD0iMTgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGlkPSJxdWFkcmF0aWMiIGQ9Ik03MCA0MTBRMzAwIDE5MCA1MzAgNDEwIiBmaWxsPSJub25lIiBzdHJva2U9IiMxOTg3NTQiIHN0cm9rZS13aWR0aD0iMTgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGlkPSJhcmMiIGQ9Ik05MCA1NTBBMjEwIDEwMCAwIDAgMSA1MTAgNTUwIiBmaWxsPSJub25lIiBzdHJva2U9IiNkOTVmMmEiIHN0cm9rZS13aWR0aD0iMTgiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==" alt="Harmadfokú és másodfokú Bézier-görbe, ellipszisív" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-evenodd-clip" class="manuscript-section" data-omi-section-id="section-evenodd-clip">
+        <h2><span class="section-title">Páros-páratlan vágógörbe és kivágott belső ablak</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-evenodd-clip" class="scholarly-figure" data-omi-block-id="vector-evenodd-clip">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGRlZnM+PGNsaXBQYXRoIGlkPSJ3aW5kb3ciIGNsaXBQYXRoVW5pdHM9InVzZXJTcGFjZU9uVXNlIj48cGF0aCBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik03MCAxMDBINTMwVjYyMEg3MFogTTIyMCAyNTBIMzgwVjQ3MEgyMjBaIiBpZD0ib21pLXZlY3Rvci0yIi8+PC9jbGlwUGF0aD48L2RlZnM+PGcgY2xpcC1wYXRoPSJ1cmwoI3dpbmRvdykiIGlkPSJvbWktdmVjdG9yLTMiPjxwYXRoIGlkPSJjbGlwcGVkLWJhc2UiIGQ9Ik0yMCA1MEg1ODBWNjcwSDIwWiIgZmlsbD0iIzI0NjlhYiIgc3R5bGU9ImZpbGw6IzI0NjlhYiAhaW1wb3J0YW50Ii8+PHBhdGggaWQ9ImNsaXBwZWQtc3RyaXBlIiBkPSJNNDAwIDUwSDU4MFY2NzBINDAwWiIgZmlsbD0iI2Q5NWYyYSIvPjwvZz48L3N2Zz4=" alt="Páros-páratlan vágógörbe és kivágott belső ablak" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-alpha-mask" class="manuscript-section" data-omi-section-id="section-alpha-mask">
+        <h2><span class="section-title">Alfamaszk fekete, teljes és félig fedő alakkal</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-alpha-mask" class="scholarly-figure" data-omi-block-id="vector-alpha-mask">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGRlZnM+PG1hc2sgaWQ9ImFscGhhIiBtYXNrLXR5cGU9ImFscGhhIiBtYXNrVW5pdHM9InVzZXJTcGFjZU9uVXNlIiBtYXNrQ29udGVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeD0iMCIgeT0iMCIgd2lkdGg9IjYwMCIgaGVpZ2h0PSI3MjAiPjxwYXRoIGQ9Ik02MCAxMDBIMzAwVjUwMEg2MFoiIGZpbGw9IiMwMDAwMDAiIGlkPSJvbWktdmVjdG9yLTIiLz48cGF0aCBkPSJNMzAwIDEwMEg1NDBWNTAwSDMwMFoiIGZpbGw9IiMwMDAwMDAiIGZpbGwtb3BhY2l0eT0iMC41IiBpZD0ib21pLXZlY3Rvci0zIi8+PC9tYXNrPjwvZGVmcz48cGF0aCBpZD0iYWxwaGEtcGFpbnQiIGQ9Ik02MCAxMDBINTQwVjYwMEg2MFoiIGZpbGw9IiMxOTg3NTQiIG1hc2s9InVybCgjYWxwaGEpIiBzdHlsZT0iZmlsbDojMTk4NzU0ICFpbXBvcnRhbnQiLz48L3N2Zz4=" alt="Alfamaszk fekete, teljes és félig fedő alakkal" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-luminance-mask" class="manuscript-section" data-omi-section-id="section-luminance-mask">
+        <h2><span class="section-title">Luminanciamaszk fehér, szürke és fekete sávval</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-luminance-mask" class="scholarly-figure" data-omi-block-id="vector-luminance-mask">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGRlZnM+PG1hc2sgaWQ9Imx1bWluYW5jZSIgbWFzay10eXBlPSJsdW1pbmFuY2UiIGNvbG9yLWludGVycG9sYXRpb249InNSR0IiIG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiIG1hc2tDb250ZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4PSIwIiB5PSIwIiB3aWR0aD0iNjAwIiBoZWlnaHQ9IjcyMCI+PHBhdGggZD0iTTYwIDEwMEgyMjBWNjAwSDYwWiIgZmlsbD0iI2ZmZmZmZiIgaWQ9Im9taS12ZWN0b3ItMiIvPjxwYXRoIGQ9Ik0yMjAgMTAwSDM4MFY2MDBIMjIwWiIgZmlsbD0iIzgwODA4MCIgaWQ9Im9taS12ZWN0b3ItMyIvPjxwYXRoIGQ9Ik0zODAgMTAwSDU0MFY2MDBIMzgwWiIgZmlsbD0iIzAwMDAwMCIgaWQ9Im9taS12ZWN0b3ItNCIvPjwvbWFzaz48L2RlZnM+PHBhdGggaWQ9Imx1bWluYW5jZS1wYWludCIgZD0iTTYwIDEwMEg1NDBWNjAwSDYwWiIgZmlsbD0iI2Q5NWYyYSIgbWFzaz0idXJsKCNsdW1pbmFuY2UpIiBzdHlsZT0iZmlsbDojZDk1ZjJhICFpbXBvcnRhbnQiLz48L3N2Zz4=" alt="Luminanciamaszk fehér, szürke és fekete sávval" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-group-opacity" class="manuscript-section" data-omi-section-id="section-group-opacity">
+        <h2><span class="section-title">Csoportos átlátszóság átfedő alakzatokon</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-group-opacity" class="scholarly-figure" data-omi-block-id="vector-group-opacity">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGcgaWQ9Im9wYWNpdHktZ3JvdXAiIG9wYWNpdHk9IjAuNSIgc3R5bGU9Im9wYWNpdHk6MC41ICFpbXBvcnRhbnQiPjxwYXRoIGQ9Ik04MCAxODBIMzYwVjU0MEg4MFoiIGZpbGw9IiNmZjAwMDAiIGlkPSJvbWktdmVjdG9yLTIiLz48cGF0aCBkPSJNMjYwIDE4MEg1NDBWNTQwSDI2MFoiIGZpbGw9IiMwMDAwZmYiIGlkPSJvbWktdmVjdG9yLTMiLz48L2c+PC9zdmc+" alt="Csoportos átlátszóság átfedő alakzatokon" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-linear-gradient" class="manuscript-section" data-omi-section-id="section-linear-gradient">
+        <h2><span class="section-title">Lineáris, három megállós SVG-színátmenet</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-linear-gradient" class="scholarly-figure" data-omi-block-id="vector-linear-gradient">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJsaW5lYXIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4MT0iNjAiIHkxPSIxNjAiIHgyPSI1NDAiIHkyPSIxNjAiIGNvbG9yLWludGVycG9sYXRpb249InNSR0IiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmMDAwMCIvPjxzdG9wIG9mZnNldD0iMC41IiBzdG9wLWNvbG9yPSIjMDBmZjAwIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDAwMGZmIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHBhdGggaWQ9ImxpbmVhci1wYWludCIgZD0iTTYwIDE2MEg1NDBWNTYwSDYwWiIgZmlsbD0idXJsKCNsaW5lYXIpIiBzdHlsZT0iZmlsbDp1cmwoI2xpbmVhcikgIWltcG9ydGFudCIvPjwvc3ZnPg==" alt="Lineáris, három megállós SVG-színátmenet" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-radial-gradient" class="manuscript-section" data-omi-section-id="section-radial-gradient">
+        <h2><span class="section-title">Sugárirányú SVG-színátmenet</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-radial-gradient" class="scholarly-figure" data-omi-block-id="vector-radial-gradient">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJyYWRpYWwiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiBjeD0iMzAwIiBjeT0iMzUwIiByPSIyMjAiIGZ4PSIzMDAiIGZ5PSIzNTAiIGNvbG9yLWludGVycG9sYXRpb249InNSR0IiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmZmZmZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzAwNDRjYyIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGlkPSJyYWRpYWwtcGFpbnQiIGQ9Ik02MCAxMDBINTQwVjYwMEg2MFoiIGZpbGw9InVybCgjcmFkaWFsKSIgc3R5bGU9ImZpbGw6dXJsKCNyYWRpYWwpICFpbXBvcnRhbnQiLz48L3N2Zz4=" alt="Sugárirányú SVG-színátmenet" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+      <section id="sec-section-mask-gradient" class="manuscript-section" data-omi-section-id="section-mask-gradient">
+        <h2><span class="section-title">Színátmenet és luminanciamaszk együtt</span></h2>
+        <div class="manuscript-section-body" data-omi-columns="1" style="column-count:1;column-gap:8mm;tab-size:12.5mm">
+          <figure id="fig-vector-mask-gradient" class="scholarly-figure" data-omi-block-id="vector-mask-gradient">
+            <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNjAwIDcyMCIgaWQ9Im9taS12ZWN0b3ItMSI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJtYXNrLXJhbXAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4MT0iNjAiIHkxPSIxMDAiIHgyPSI1NDAiIHkyPSIxMDAiIGNvbG9yLWludGVycG9sYXRpb249InNSR0IiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzAwMDAwMCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZmZmZiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJwYWludC1yYW1wIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjYwIiB5MT0iMTAwIiB4Mj0iNTQwIiB5Mj0iMTAwIiBjb2xvci1pbnRlcnBvbGF0aW9uPSJzUkdCIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMwMGZmMDAiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwMDAwZmYiLz48L2xpbmVhckdyYWRpZW50PjxtYXNrIGlkPSJjb21iaW5lZC1tYXNrIiBtYXNrLXR5cGU9Imx1bWluYW5jZSIgY29sb3ItaW50ZXJwb2xhdGlvbj0ic1JHQiIgbWFza1VuaXRzPSJ1c2VyU3BhY2VPblVzZSIgbWFza0NvbnRlbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHg9IjAiIHk9IjAiIHdpZHRoPSI2MDAiIGhlaWdodD0iNzIwIj48cGF0aCBkPSJNNjAgMTAwSDU0MFY2MDBINjBaIiBmaWxsPSJ1cmwoI21hc2stcmFtcCkiIGlkPSJvbWktdmVjdG9yLTIiLz48cGF0aCBkPSJNMzcwIDM1MEE3MCA3MCAwIDEgMCAyMzAgMzUwQTcwIDcwIDAgMSAwIDM3MCAzNTBaIiBmaWxsPSIjMDAwMDAwIiBpZD0ib21pLXZlY3Rvci0zIi8+PC9tYXNrPjwvZGVmcz48cGF0aCBpZD0iY29tYmluZWQtcGFpbnQiIGQ9Ik02MCAxMDBINTQwVjYwMEg2MFoiIGZpbGw9InVybCgjcGFpbnQtcmFtcCkiIG1hc2s9InVybCgjY29tYmluZWQtbWFzaykiIHN0eWxlPSJmaWxsOnVybCgjcGFpbnQtcmFtcCkgIWltcG9ydGFudCIvPjwvc3ZnPg==" alt="Színátmenet és luminanciamaszk együtt" width="600" height="720">
+          </figure>
+        </div>
+      </section>
+    </div>
+  </article>
+</body>
+</html>
