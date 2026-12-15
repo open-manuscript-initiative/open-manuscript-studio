@@ -1,0 +1,12 @@
+/* Shared dimensions and colours for the publication and artwork workspaces. */
+.publication-style-editor,
+.image-editor-dialog {
+  --omi-workspace-rail: 3.5rem;
+  --omi-workspace-rule: #cbd5e1;
+  --omi-workspace-toolbar: rgba(248, 250, 252, .97);
+  --omi-workspace-stage: #d5d9df;
+  --omi-workspace-frame: #b8bec8;
+  --omi-workspace-switch: #e8edf3;
+  --omi-workspace-active: #521721;
+  --omi-workspace-focus: #2563eb;
+}

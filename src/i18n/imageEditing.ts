@@ -1,4 +1,6 @@
 const ENGLISH = {
+  view: 'View image', closePreview: 'Close preview', viewOnly: 'Read-only preview. Edit images and graphics on a desktop computer.',
+  zoomIn: 'Zoom in', zoomOut: 'Zoom out', expandPreview: 'Enlarge preview', inspector: 'Show or hide properties',
   edit: 'Edit image',
   editSource: 'Edit source image',
   title: 'Edit image',
@@ -76,6 +78,8 @@ const ENGLISH = {
 export type ImageEditingCopy = { [Key in keyof typeof ENGLISH]: string };
 
 const HUNGARIAN: ImageEditingCopy = {
+  view: 'Kép megtekintése', closePreview: 'Előnézet bezárása', viewOnly: 'Csak megtekintés. A képeket és grafikákat asztali gépen szerkesztheted.',
+  zoomIn: 'Nagyítás', zoomOut: 'Kicsinyítés', expandPreview: 'Előnézet kibontása', inspector: 'Tulajdonságpanel megjelenítése vagy elrejtése',
   edit: 'Kép szerkesztése',
   editSource: 'Forráskép szerkesztése',
   title: 'Kép szerkesztése',
@@ -151,6 +155,8 @@ const HUNGARIAN: ImageEditingCopy = {
 };
 
 const GERMAN: ImageEditingCopy = {
+  view: 'Bild ansehen', closePreview: 'Vorschau schließen', viewOnly: 'Schreibgeschützte Vorschau. Bilder und Grafiken können am Desktop bearbeitet werden.',
+  zoomIn: 'Vergrößern', zoomOut: 'Verkleinern', expandPreview: 'Vorschau erweitern', inspector: 'Eigenschaften ein- oder ausblenden',
   edit: 'Bild bearbeiten',
   editSource: 'Quellbild bearbeiten',
   title: 'Bild bearbeiten',

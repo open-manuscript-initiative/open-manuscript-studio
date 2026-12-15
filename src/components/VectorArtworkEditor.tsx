@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import {
+  Circle, Eye, EyeOff, Grid3X3, Layers, Lock, Minus, MousePointer2, Pencil, PenTool, SlidersHorizontal, Square, Spline, Type, Unlock,
+} from 'lucide-react';
+import { ArtworkTool, ArtworkWorkspace } from './ArtworkWorkspace';
+import { getImageEditingCopy } from '../i18n/imageEditing';
+import { VectorCanvasZoom, vectorCanvasStyle } from './VectorCanvasStage';
 import {
   applyVectorDocumentEdit, inspectVectorDocument, invertVectorMatrix, readVectorPath,
   serializeVectorPath, transformVectorPoint,
@@ -40,16 +45,17 @@ interface Gesture {
   corner?: VectorResizeCorner; additive?: boolean;
 }
 interface Props {
-  value: string; locale: string; disabled: boolean;
+  value: string; locale: string; disabled: boolean; tracing?: ReactNode;
   onChange(svg: string, group?: string | null): void;
   onEndGroup(): void; onPendingChange(pending: boolean): void;
 }
 
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
-export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGroup, onPendingChange }: Props) {
+export function VectorArtworkEditor({ value, locale, disabled, tracing, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
   const [effectSession, setEffectSession] = useState<VectorEffectSession | GradientSession | PathSession | null>(null);
   const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
+  const [layersOpen, setLayersOpen] = useState(true);
   const [tool, setTool] = useState<Tool>('select');
   const [selected, setSelected] = useState<string[]>([]);
   const [nodeIndex, setPrimaryNode] = useState(0);
@@ -138,11 +144,14 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   }, [value, disabled, effectSession]);
   useEffect(() => { onPendingChange(pending); return () => onPendingChange(false); }, [pending, onPendingChange]);
   useEffect(() => () => { pendingController.current?.abort(); fontReadGeneration.current++; }, []);
-  useEffect(() => {
-    if (!view) { setUrl(''); return; }
-    const next = URL.createObjectURL(new Blob([view.svg], { type: 'image/svg+xml' }));
+  // Commit a replacement image in the same frame that revokes the previous
+  // URL. A drag ending on the last preview should keep that preview alive.
+  const canvasSvg = view?.svg;
+  useLayoutEffect(() => {
+    if (!canvasSvg) { setUrl(''); return; }
+    const next = URL.createObjectURL(new Blob([canvasSvg], { type: 'image/svg+xml' }));
     setUrl(next); return () => URL.revokeObjectURL(next);
-  }, [view]);
+  }, [canvasSvg]);
   useEffect(() => {
     setPathData(first?.attributes.d ?? '');
     if (pathLength !== undefined && nodeIndex >= pathLength) setNodeIndex(Math.max(0, pathLength - 1));
@@ -808,17 +817,7 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
       <button type="button" onClick={() => { try { commit({ type: 'path', id: first.id, segments: readVectorPath(pathData) }); } catch (failure) { report(failure); } }}>{copy.applyPathData}</button>
     </details>
   </div> : null;
-  return <section className="vector-editor" aria-label={copy.objects}>
-    <div className="vector-editor-toolbar" role="toolbar" aria-label={copy.objects}>
-      {(['select', 'nodes', 'pen', 'freehand'] as const).map(item => <button key={item} type="button" disabled={blocked || ((item === 'pen' || item === 'freehand') && !drawingLayerAvailable)}
-        aria-pressed={tool === item} onClick={() => { setTool(item); setSnapIndicators([]); setPenHover(null); onEndGroup(); }}>{copy[item]}</button>)}
-      {(['rect', 'ellipse', 'line', 'text'] as const).map(kind => <button key={kind} type="button" disabled={blocked || !drawingLayerAvailable} onClick={() => add(kind)}>
-        {copy[({ rect: 'addRect', ellipse: 'addEllipse', line: 'addLine', text: 'addText' } as const)[kind]]}</button>)}
-      <label className="vector-zoom">{copy.zoom}<select aria-label={copy.zoom} value={zoom} disabled={dragging} onChange={event => setZoom(Number(event.target.value))}>
-        {[0.5, 1, 1.5, 2, 4, 8].map(value => <option key={value} value={value}>{value * 100}%</option>)}
-      </select></label>
-    </div>
-    <details className="vector-drawing-settings"><summary>{copy.gridAndGuides}</summary>
+  const guidePanel = <details className="vector-drawing-settings"><summary><Grid3X3 size={14} aria-hidden="true" /> {copy.gridAndGuides}</summary>
       <fieldset disabled={blocked}>
         <div className="vector-settings-grid">
           {([[copy.showGrid, showGrid, setShowGrid], [copy.showGuides, showGuides, setShowGuides],
@@ -843,22 +842,9 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
           <button type="button" aria-label={`${copy.deleteGuide} ${guide.id}`} onClick={() => setGuides(current => current.filter(item => item.id !== guide.id))}>{copy.deleteGuide}</button>
         </li>)}</ul> : null}
       </fieldset>
-    </details>
-    <p className="image-editor-hint">{tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}</p>
-    {!drawingLayerAvailable ? <p className="image-editor-notice">{copy.layerUnavailable}</p> : null}
-    {/* Reserve the controls before pointer-down so the first drag cannot shift the canvas. */}
-    {tool === 'pen' || tool === 'freehand' ? <div className="vector-editor-toolbar">
-      <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(false)}>{copy.finishPath}</button>
-      <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(true)}>{copy.closePath}</button>
-      <button type="button" disabled={!drawing} onClick={cancelDrawing}>{copy.cancelPath}</button>
-    </div> : null}
-    {waiting ? <div className="vector-editor-toolbar"><span role="status">{operation === 'font' ? copy.outlining : copy.processing}</span>
-      <button type="button" onClick={() => {
-        pendingController.current?.abort(); pendingController.current = null; operationSource.current = null; setOperation(null);
-      }}>{copy.cancelOperation}</button></div> : null}
-    <div className="vector-editor-workspace">
-      <aside className="vector-editor-elements" aria-label={copy.layers}>
-        <h3>{copy.layers}</h3>
+    </details>;
+  const layerPanel = <aside hidden={!layersOpen} className="vector-editor-elements" aria-label={copy.layers}>
+        <h3><Layers size={15} aria-hidden="true" />{copy.layers}</h3>
         <label className="vector-active-layer">{copy.activeLayer}<select aria-label={copy.activeLayer} disabled={blocked}
           value={activeLayer ?? ''} onChange={event => setActiveLayer(event.target.value || null)}>
           <option value="">{copy.rootLayer}</option>
@@ -908,93 +894,11 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
             {element.ownLocked ? <Lock size={14} aria-hidden="true" /> : <Unlock size={14} aria-hidden="true" />}</button>
           </div>)}
         </div>
-      </aside>
-      <div className="vector-editor-canvas-scroll">
-        <div className="vector-editor-canvas" style={{ width: `${zoom * 100}%`, aspectRatio: `${view.width} / ${view.height}` }}>
-          {url ? <img src={url} alt="" draggable={false} /> : null}
-          <svg ref={overlay} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
-            preserveAspectRatio={view.preserveAspectRatio ?? 'xMidYMid meet'} tabIndex={0} role="application" aria-label={copy.canvas}
-            onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={event => finish(event)}
-            onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}
-            onPointerLeave={() => { if (!gesture.current) { setPenHover(null); setSnapIndicators([]); } }}
-            onKeyDown={keyboard} onKeyUp={onEndGroup}>
-            <g className="vector-grid" pointerEvents="none" aria-hidden="true">
-              {grid.x.map(x => <line key={`x${x}`} x1={x} y1={box.y} x2={x} y2={box.y + box.height} vectorEffect="non-scaling-stroke" />)}
-              {grid.y.map(y => <line key={`y${y}`} x1={box.x} y1={y} x2={box.x + box.width} y2={y} vectorEffect="non-scaling-stroke" />)}
-            </g>
-            {showGuides ? guides.map(guide => <line key={guide.id} data-guide-id={guide.id} className={`vector-guide vector-guide--${guide.axis}`}
-              x1={guide.axis === 'x' ? guide.position : box.x} y1={guide.axis === 'y' ? guide.position : box.y}
-              x2={guide.axis === 'x' ? guide.position : box.x + box.width} y2={guide.axis === 'y' ? guide.position : box.y + box.height}
-              vectorEffect="non-scaling-stroke" onPointerDown={event => startGuide(event, guide)} />) : null}
-            {picked.filter(element => !element.hidden).map(element => <rect key={element.id} {...element.bounds} fill="none" className="vector-selection"
-              strokeWidth={unit / 3} strokeDasharray={`${unit} ${unit / 2}`} pointerEvents="none" />)}
-            {tool === 'select' && bounds && !disabled && !waiting && !pathOperationPending && !drawing && !protectedSelection ? <g className="vector-transform-handles">
-              {bounds.width > 0 && bounds.height > 0 ? (['nw', 'ne', 'sw', 'se'] as const).map(corner => {
-                const x = bounds.x + (corner.endsWith('e') ? bounds.width : 0), y = bounds.y + (corner.startsWith('s') ? bounds.height : 0);
-                return <rect key={corner} data-transform-handle={corner} x={x - unit} y={y - unit} width={unit * 2} height={unit * 2}
-                  className={`vector-resize-handle vector-resize-handle--${corner}`} strokeWidth={unit / 3}
-                  onPointerDown={event => startTransform(event, corner)}><title>{copy.resizeHandle}</title></rect>;
-              }) : null}
-              <line x1={bounds.x + bounds.width / 2} y1={bounds.y} x2={bounds.x + bounds.width / 2} y2={bounds.y - unit * 6}
-                strokeWidth={unit / 3} className="vector-control-line" pointerEvents="none" />
-              <circle data-transform-handle="rotate" cx={bounds.x + bounds.width / 2} cy={bounds.y - unit * 6} r={unit * 1.2}
-                className="vector-rotate-handle" strokeWidth={unit / 3} onPointerDown={event => startTransform(event, 'rotate')}><title>{copy.rotateHandle}</title></circle>
-            </g> : null}
-            {tool === 'nodes' && first?.path && !protectedSelection ? first.path.flatMap((segment, index) => {
-              const items = [];
-              if (segment.x !== undefined && segment.y !== undefined && nodeLayout.canonical[index] === index) {
-                if (multipleNodes && index === activeNode) {
-                  const active = transformVectorPoint(first.matrix, segment.x, segment.y);
-                  items.push(<circle key={index + '-active'} cx={active.x} cy={active.y} r={unit * 2.2}
-                    fill="none" stroke="#ab4505" strokeWidth="2" vectorEffect="non-scaling-stroke" pointerEvents="none" />);
-                }
-                items.push(handle(index, 'end', segment.x, segment.y));
-              }
-              return items;
-            }) : null}
-            {first && junction && !protectedSelection ? handleSides.map(side => {
-              const edge = junction[side], control = edge?.control;
-              if (!edge || !control) return null;
-              const { x, y } = control.position;
-              if (x === junction.anchor.x && y === junction.anchor.y) return null;
-              if (side === 'outgoing' && edge.command === 'Q' && edge.index === junction.incoming?.index) return null;
-              const start = transformVectorPoint(first.matrix, junction.anchor.x, junction.anchor.y);
-              const end = transformVectorPoint(first.matrix, x, y);
-              return <g key={side}>
-                <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} className="vector-control-line" strokeWidth={unit / 3} pointerEvents="none" />
-                {handle(edge.index, control.key, x, y, side)}
-              </g>;
-            }) : null}
-            {points.length ? <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#2671cc" strokeWidth={unit / 2} pointerEvents="none" /> : null}
-            {penPath ? <g className="vector-pen-preview" pointerEvents="none">
-              <path data-pen-preview="true" d={penPath} fill="none" stroke="#2671cc" strokeWidth={unit / 2} />
-              {pen.flatMap((anchor, index) => [
-                <circle key={`${index}-anchor`} data-pen-anchor={index} cx={anchor.x} cy={anchor.y}
-                  r={unit * (index === 0 && pen.length > 1 ? 1.65 : 1)} className={closing && !index ? 'vector-node is-selected' : 'vector-node'}
-                  pointerEvents={index === 0 && pen.length > 1 ? 'all' : 'none'} onPointerDown={event => {
-                    if (index !== 0 || event.button !== 0 || pen.length < 2) return;
-                    event.stopPropagation(); event.preventDefault(); finishPen(true);
-                  }}>{index === 0 && pen.length > 1 ? <title>{copy.closePath}</title> : null}</circle>,
-                ...(['incoming', 'outgoing'] as const).flatMap(side => anchor[side] ? [
-                  <line key={`${index}-${side}-line`} x1={anchor.x} y1={anchor.y} x2={anchor[side]!.x} y2={anchor[side]!.y} className="vector-control-line" strokeWidth={unit / 3} />,
-                  <circle key={`${index}-${side}`} data-pen-handle={`${index}-${side}`} cx={anchor[side]!.x} cy={anchor[side]!.y} r={unit * 1.1}
-                    pointerEvents="all" onPointerDown={event => startPenHandle(event, index, side)} className="vector-node vector-node--control" />,
-                ] : []),
-              ])}
-            </g> : null}
-            {marquee ? <rect data-vector-marquee="true" {...marquee} className="vector-marquee" vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null}
-            <g className="vector-snap-indicators" pointerEvents="none" aria-hidden="true">{snapIndicators.map((indicator, index) => indicator.kind === 'node'
-              ? <circle key={index} data-snap-kind="node" cx={indicator.point.x} cy={indicator.point.y} r={unit * 2} vectorEffect="non-scaling-stroke" />
-              : <line key={index} data-snap-kind={indicator.kind} data-snap-axis={indicator.axis}
-                x1={indicator.axis === 'x' ? indicator.position : box.x} y1={indicator.axis === 'y' ? indicator.position : box.y}
-                x2={indicator.axis === 'x' ? indicator.position : box.x + box.width} y2={indicator.axis === 'y' ? indicator.position : box.y + box.height}
-                vectorEffect="non-scaling-stroke" />)}</g>
-          </svg>
-        </div>
-        <span className="vector-snap-status" role="status">{snapIndicators.length ? copy.snapped : ''}</span>
-      </div>
-      <aside className="vector-editor-properties" aria-label={copy.properties}>
-        <h3>{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
+      </aside>;
+  const properties = <aside className="vector-editor-properties" aria-label={copy.properties}>
+        {tracing}
+        {guidePanel}
+        <h3><SlidersHorizontal size={15} aria-hidden="true" />{copy.properties}{picked.length ? ` · ${picked.length}` : ''}</h3>
         {!picked.length ? <p className="image-editor-hint">{copy.empty}</p> : <>
           {protectedSelection ? <p className="image-editor-notice">{copy.selectionProtected}</p> : null}
           <fieldset disabled={contentBlocked}>
@@ -1081,8 +985,122 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
             }}
             disabled={baseBlocked || protectedSelection} onChange={externalChange} onPendingChange={setPathOperationPending} />
         </>}
-      </aside>
-    </div>
+      </aside>;
+  return <section className="vector-editor" aria-label={copy.objects}>
+    {!drawingLayerAvailable ? <p className="image-editor-notice">{copy.layerUnavailable}</p> : null}
+    <ArtworkWorkspace label={copy.objects} dockLabel={getImageEditingCopy(locale).inspector} disabled={dragging}
+      tools={(reveal, expanded) => <>
+        {([['select', MousePointer2], ['nodes', Spline], ['pen', PenTool], ['freehand', Pencil]] as const).map(([item, icon]) =>
+          <ArtworkTool key={item} label={copy[item]} icon={icon} disabled={blocked || ((item === 'pen' || item === 'freehand') && !drawingLayerAvailable)}
+            aria-pressed={tool === item} onClick={() => { setTool(item); setSnapIndicators([]); setPenHover(null); onEndGroup(); }} />)}
+        <hr />
+        {([['rect', Square, copy.addRect], ['ellipse', Circle, copy.addEllipse], ['line', Minus, copy.addLine], ['text', Type, copy.addText]] as const)
+          .map(([kind, icon, label]) => <ArtworkTool key={kind} label={label} icon={icon} disabled={blocked || !drawingLayerAvailable} onClick={() => add(kind)} />)}
+        <hr />
+        <ArtworkTool icon={Layers} label={copy.layers} aria-pressed={expanded && layersOpen} disabled={dragging}
+          onClick={() => { if (!expanded) reveal(); setLayersOpen(!expanded || !layersOpen); }} />
+      </>}
+      toolbar={<>
+        <strong>{copy[tool]}</strong>
+        {/* Reserve the controls before pointer-down so the first drag cannot shift the canvas. */}
+        {tool === 'pen' || tool === 'freehand' ? <div className="vector-editor-toolbar">
+          <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(false)}>{copy.finishPath}</button>
+          <button type="button" disabled={disabled || dragging || pen.length < 2} onClick={() => finishPen(true)}>{copy.closePath}</button>
+          <button type="button" disabled={!drawing} onClick={cancelDrawing}>{copy.cancelPath}</button>
+        </div> : null}
+        {waiting ? <div className="vector-editor-toolbar"><span role="status">{operation === 'font' ? copy.outlining : copy.processing}</span>
+          <button type="button" onClick={() => {
+            pendingController.current?.abort(); pendingController.current = null; operationSource.current = null; setOperation(null);
+          }}>{copy.cancelOperation}</button></div> : null}
+        <VectorCanvasZoom locale={locale} zoom={zoom} setZoom={setZoom} disabled={dragging} />
+      </>}
+      hint={tool === 'nodes' ? copy.nodeHint : tool === 'pen' || tool === 'freehand' ? copy.drawHint : copy.selectionHint}
+      dock={<>{layerPanel}{properties}</>}>
+      <div className="vector-editor-canvas-scroll">
+        <div className="vector-editor-canvas" style={vectorCanvasStyle(view, zoom)}>
+          {url ? <img src={url} alt="" draggable={false} /> : null}
+          <svg ref={overlay} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`}
+            preserveAspectRatio={view.preserveAspectRatio ?? 'xMidYMid meet'} tabIndex={0} role="application" aria-label={copy.canvas}
+            onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={event => finish(event)}
+            onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}
+            onPointerLeave={() => { if (!gesture.current) { setPenHover(null); setSnapIndicators([]); } }}
+            onKeyDown={keyboard} onKeyUp={onEndGroup}>
+            <g className="vector-grid" pointerEvents="none" aria-hidden="true">
+              {grid.x.map(x => <line key={`x${x}`} x1={x} y1={box.y} x2={x} y2={box.y + box.height} vectorEffect="non-scaling-stroke" />)}
+              {grid.y.map(y => <line key={`y${y}`} x1={box.x} y1={y} x2={box.x + box.width} y2={y} vectorEffect="non-scaling-stroke" />)}
+            </g>
+            {showGuides ? guides.map(guide => <line key={guide.id} data-guide-id={guide.id} className={`vector-guide vector-guide--${guide.axis}`}
+              x1={guide.axis === 'x' ? guide.position : box.x} y1={guide.axis === 'y' ? guide.position : box.y}
+              x2={guide.axis === 'x' ? guide.position : box.x + box.width} y2={guide.axis === 'y' ? guide.position : box.y + box.height}
+              vectorEffect="non-scaling-stroke" onPointerDown={event => startGuide(event, guide)} />) : null}
+            {picked.filter(element => !element.hidden).map(element => <rect key={element.id} {...element.bounds} fill="none" className="vector-selection"
+              strokeWidth={unit / 3} strokeDasharray={`${unit} ${unit / 2}`} pointerEvents="none" />)}
+            {tool === 'select' && bounds && !disabled && !waiting && !pathOperationPending && !drawing && !protectedSelection ? <g className="vector-transform-handles">
+              {bounds.width > 0 && bounds.height > 0 ? (['nw', 'ne', 'sw', 'se'] as const).map(corner => {
+                const x = bounds.x + (corner.endsWith('e') ? bounds.width : 0), y = bounds.y + (corner.startsWith('s') ? bounds.height : 0);
+                return <rect key={corner} data-transform-handle={corner} x={x - unit} y={y - unit} width={unit * 2} height={unit * 2}
+                  className={`vector-resize-handle vector-resize-handle--${corner}`} strokeWidth={unit / 3}
+                  onPointerDown={event => startTransform(event, corner)}><title>{copy.resizeHandle}</title></rect>;
+              }) : null}
+              <line x1={bounds.x + bounds.width / 2} y1={bounds.y} x2={bounds.x + bounds.width / 2} y2={bounds.y - unit * 6}
+                strokeWidth={unit / 3} className="vector-control-line" pointerEvents="none" />
+              <circle data-transform-handle="rotate" cx={bounds.x + bounds.width / 2} cy={bounds.y - unit * 6} r={unit * 1.2}
+                className="vector-rotate-handle" strokeWidth={unit / 3} onPointerDown={event => startTransform(event, 'rotate')}><title>{copy.rotateHandle}</title></circle>
+            </g> : null}
+            {tool === 'nodes' && first?.path && !protectedSelection ? first.path.flatMap((segment, index) => {
+              const items = [];
+              if (segment.x !== undefined && segment.y !== undefined && nodeLayout.canonical[index] === index) {
+                if (multipleNodes && index === activeNode) {
+                  const active = transformVectorPoint(first.matrix, segment.x, segment.y);
+                  items.push(<circle key={index + '-active'} cx={active.x} cy={active.y} r={unit * 2.2}
+                    fill="none" stroke="#ab4505" strokeWidth="2" vectorEffect="non-scaling-stroke" pointerEvents="none" />);
+                }
+                items.push(handle(index, 'end', segment.x, segment.y));
+              }
+              return items;
+            }) : null}
+            {first && junction && !protectedSelection ? handleSides.map(side => {
+              const edge = junction[side], control = edge?.control;
+              if (!edge || !control) return null;
+              const { x, y } = control.position;
+              if (x === junction.anchor.x && y === junction.anchor.y) return null;
+              if (side === 'outgoing' && edge.command === 'Q' && edge.index === junction.incoming?.index) return null;
+              const start = transformVectorPoint(first.matrix, junction.anchor.x, junction.anchor.y);
+              const end = transformVectorPoint(first.matrix, x, y);
+              return <g key={side}>
+                <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} className="vector-control-line" strokeWidth={unit / 3} pointerEvents="none" />
+                {handle(edge.index, control.key, x, y, side)}
+              </g>;
+            }) : null}
+            {points.length ? <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#2671cc" strokeWidth={unit / 2} pointerEvents="none" /> : null}
+            {penPath ? <g className="vector-pen-preview" pointerEvents="none">
+              <path data-pen-preview="true" d={penPath} fill="none" stroke="#2671cc" strokeWidth={unit / 2} />
+              {pen.flatMap((anchor, index) => [
+                <circle key={`${index}-anchor`} data-pen-anchor={index} cx={anchor.x} cy={anchor.y}
+                  r={unit * (index === 0 && pen.length > 1 ? 1.65 : 1)} className={closing && !index ? 'vector-node is-selected' : 'vector-node'}
+                  pointerEvents={index === 0 && pen.length > 1 ? 'all' : 'none'} onPointerDown={event => {
+                    if (index !== 0 || event.button !== 0 || pen.length < 2) return;
+                    event.stopPropagation(); event.preventDefault(); finishPen(true);
+                  }}>{index === 0 && pen.length > 1 ? <title>{copy.closePath}</title> : null}</circle>,
+                ...(['incoming', 'outgoing'] as const).flatMap(side => anchor[side] ? [
+                  <line key={`${index}-${side}-line`} x1={anchor.x} y1={anchor.y} x2={anchor[side]!.x} y2={anchor[side]!.y} className="vector-control-line" strokeWidth={unit / 3} />,
+                  <circle key={`${index}-${side}`} data-pen-handle={`${index}-${side}`} cx={anchor[side]!.x} cy={anchor[side]!.y} r={unit * 1.1}
+                    pointerEvents="all" onPointerDown={event => startPenHandle(event, index, side)} className="vector-node vector-node--control" />,
+                ] : []),
+              ])}
+            </g> : null}
+            {marquee ? <rect data-vector-marquee="true" {...marquee} className="vector-marquee" vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null}
+            <g className="vector-snap-indicators" pointerEvents="none" aria-hidden="true">{snapIndicators.map((indicator, index) => indicator.kind === 'node'
+              ? <circle key={index} data-snap-kind="node" cx={indicator.point.x} cy={indicator.point.y} r={unit * 2} vectorEffect="non-scaling-stroke" />
+              : <line key={index} data-snap-kind={indicator.kind} data-snap-axis={indicator.axis}
+                x1={indicator.axis === 'x' ? indicator.position : box.x} y1={indicator.axis === 'y' ? indicator.position : box.y}
+                x2={indicator.axis === 'x' ? indicator.position : box.x + box.width} y2={indicator.axis === 'y' ? indicator.position : box.y + box.height}
+                vectorEffect="non-scaling-stroke" />)}</g>
+          </svg>
+        </div>
+        <span className="vector-snap-status" role="status">{snapIndicators.length ? copy.snapped : ''}</span>
+      </div>
+    </ArtworkWorkspace>
     {error ? <p className="image-editor-error" role="alert">{error}</p> : null}
   </section>;
 }

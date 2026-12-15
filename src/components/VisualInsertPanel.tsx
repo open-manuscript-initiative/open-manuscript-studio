@@ -1,3 +1,4 @@
+import { useMobilePublicationPresentation } from '../mobile/platform/publicationPresentation';
 import { translateCatalog } from '../i18n/translate';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { importIdmlTables } from '../services/idmlTableImport';
@@ -64,6 +65,7 @@ export function VisualInsertPanel({
   const { locale, t } = useTranslation();
   const copy = getVisualElementsCopy(locale);
   const vectorCopy = getVectorEditingCopy(locale);
+  const viewArtwork = useMobilePublicationPresentation();
   const listCopy = getListInsertCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
   const mutationBlocked = useExplicitAcceptanceMutationBlocked(manuscript.id);
@@ -263,10 +265,10 @@ export function VisualInsertPanel({
           <ImagePlus size={17} aria-hidden="true" />
           {copy.image}
         </button>
-        <button type="button" onClick={() => insert([createImageBlock({
+        {!viewArtwork && <button type="button" onClick={() => insert([createImageBlock({
           src: `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><title>Vector drawing</title></svg>')}`,
           mediaType: 'image/svg+xml', fileName: 'drawing.svg', alt: vectorCopy.newGraphic, width: 600, height: 400,
-        })])}><PenTool size={17} aria-hidden="true" />{vectorCopy.newGraphic}</button>
+        })])}><PenTool size={17} aria-hidden="true" />{vectorCopy.newGraphic}</button>}
         <button type="button" onClick={() => insert([createTextBoxBlock(createTextBox())])}><span aria-hidden="true">T</span>{copy.textBox}</button>
         <button type="button" onClick={() => {
           const block=createTableBlock();

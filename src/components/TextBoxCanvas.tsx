@@ -43,6 +43,7 @@ interface Props {
   onChange(boxes: OmiTextBox[]): void;
   children?: ReactNode;
   standalone?: boolean;
+  fitViewer?: boolean;
 }
 export function TextBoxCanvas({
   boxes,
@@ -52,6 +53,7 @@ export function TextBoxCanvas({
   onChange,
   children,
   standalone,
+  fitViewer = false,
 }: Props) {
   const { locale } = useTranslation();
   const copy = getTextBoxCopy(locale);
@@ -70,13 +72,15 @@ export function TextBoxCanvas({
   height = boxNumber(height, 300, 1);
   useLayoutEffect(() => {
     if (!root.current) return;
-    const resize = () =>
-      setScale(Math.min(1, (root.current?.clientWidth || width) / width));
+    const resize = () => {
+      const ratio = (root.current?.clientWidth || width) / width;
+      setScale(readOnly && fitViewer ? ratio : Math.min(1, ratio));
+    };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(root.current);
     return () => observer.disconnect();
-  }, [width]);
+  }, [width, readOnly, fitViewer]);
   useEffect(() => {
     const close = () => setSelected(null);
     window.addEventListener("omi:open-text-box-editor", close);
