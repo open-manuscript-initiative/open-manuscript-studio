@@ -34,6 +34,17 @@ export function pdfArtwork() {
     '<< /Type /Annot /Subtype /Link /Rect [0 0 80 80] /A << /S /URI /URI (https://example.invalid/secret) >> >>',
     page(21), stream(`1 1 1 rg 0 0 240 120 re f ${raster}`),
   ];
+  return assemble(objects);
+}
+
+export function singleArtworkSheet() {
+  const commands = '0 0 1 rg 30 30 80 40 re f';
+  return assemble(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 180] /Resources << >> /Contents 4 0 R >>',
+    `<< /Length ${commands.length} >>\nstream\n${commands}\nendstream`]);
+}
+
+function assemble(objects: string[]) {
   let pdf = '%PDF-1.7\n';
   const offsets = ['0000000000 65535 f '];
   objects.forEach((value, i) => {

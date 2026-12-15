@@ -42,6 +42,8 @@ export interface ImageEditingSession {
 
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
+export { assertCurrent as assertImageEditingSessionCurrent };
+
 function assertCurrent(session: Pick<ImageEditingSession,
   'manuscriptId' | 'blockId' | 'visual'> & Partial<Pick<ImageEditingSession, 'sourceAsset' | 'sourceWasRegistered'>>): void {
   const state = useStudioStore.getState();

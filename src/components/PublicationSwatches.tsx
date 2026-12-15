@@ -4,6 +4,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { savePublicationSwatches } from '../app/publicationSwatchActions';
 import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useTranslation } from '../i18n';
+import { printProductionCopy } from '../i18n/printProduction';
 import { getSwatchCopy } from '../i18n/publicationSwatches';
 import { validatePrintProductionSettings, type PrintInk } from '../model/printProduction';
 import { frameColorInventory, type FrameColorChannel } from '../model/publicationFrameColors';
@@ -154,7 +155,7 @@ export function PublicationSwatches({ locale, channel, onChannel, rgb, artwork, 
         <div className="swatch-list">{inks.map(ink => <button type="button" key={ink.sourceRgb}
           aria-pressed={ink.sourceRgb.toLowerCase() === rgb} onClick={() => onPick(ink.sourceRgb.toLowerCase())}>
           <span className="swatch-chip" style={{ backgroundColor: ink.sourceRgb }} />
-          <span>{ink.name} · {ink.sourceRgb}<small>{copy[ink.kind]} · CMYK {ink.cmyk.join(' / ')} %</small></span>
+          <span>{ink.name} · {ink.sourceRgb}<small>{copy[ink.kind]} · CMYK {ink.cmyk.join(' / ')} %{ink.overprint && ' · ' + printProductionCopy(locale).overprint}</small></span>
         </button>)}</div>
       </div>}
     </fieldset>

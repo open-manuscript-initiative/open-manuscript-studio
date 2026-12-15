@@ -25,9 +25,17 @@ export function readSvgImageDataUrl(source: string): { bytes: Uint8Array; width:
   return { bytes: decoded.bytes, width, height };
 }
 
+/** An explicit sampling density must never be silently downscaled. */
+export function artworkPngSize(width: number, height: number, ppi: number) {
+  const w = Math.max(1, Math.round(width * ppi / 96)), h = Math.max(1, Math.round(height * ppi / 96));
+  if (![width, height].every(x => Number.isFinite(x) && x > 0) || !Number.isInteger(ppi) || ppi < 36 || ppi > 1200 ||
+    w > MAX_COMPATIBILITY_EDGE || h > MAX_COMPATIBILITY_EDGE || w * h > MAX_COMPATIBILITY_PIXELS) return;
+  return { width: w, height: h };
+}
+
 /** A transparent, bounded compatibility preview. The SVG stays authoritative;
  * only destinations which require a raster consume this detached PNG. */
-export async function svgImagePngFallback(bytes: Uint8Array, options: { signal?: AbortSignal } = {}): Promise<Uint8Array> {
+export async function svgImagePngFallback(bytes: Uint8Array, options: { signal?: AbortSignal; ppi?: number } = {}): Promise<Uint8Array> {
   const { width, height } = inspectSvgImage(bytes);
   const signal = options.signal;
   const cancelled = () => new ImageEditingError('cancelled', 'SVG compatibility rendering was cancelled.');
@@ -37,8 +45,10 @@ export async function svgImagePngFallback(bytes: Uint8Array, options: { signal?:
   }
   const scale = Math.min(300 / 96, MAX_COMPATIBILITY_EDGE / width, MAX_COMPATIBILITY_EDGE / height,
     Math.sqrt(MAX_COMPATIBILITY_PIXELS / (width * height)));
-  const outputWidth = Math.max(1, Math.floor(width * scale));
-  const outputHeight = Math.max(1, Math.floor(height * scale));
+  const requested = options.ppi === undefined ? undefined : artworkPngSize(width, height, options.ppi);
+  if (options.ppi !== undefined && !requested) throw new ImageEditingError('output-limit', 'Invalid PNG size or resolution.');
+  const outputWidth = requested?.width ?? Math.max(1, Math.floor(width * scale));
+  const outputHeight = requested?.height ?? Math.max(1, Math.floor(height * scale));
   const canvas = document.createElement('canvas');
   canvas.width = outputWidth;
   canvas.height = outputHeight;

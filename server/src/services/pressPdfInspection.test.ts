@@ -266,3 +266,38 @@ assert mask['/Both']['/ColorSpace']==r['/Shading']['/Both']['/ColorSpace']=='/De
 `], { cwd: directory });
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('press inks match four-decimal browser RGB operands without capturing adjacent colours', { skip }, () => {
+  const directory = mkdtempSync(join(tmpdir(), 'omi-press-swatches-'));
+  try {
+    execFileSync(python, ['-I', '-c', String.raw`
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
+w=PdfWriter()
+p=w.add_blank_page(300,180)
+stream=DecodedStreamObject()
+stream.set_data(b""".0706 .2039 .3373 rg 30 40 100 100 re f
+.6667 .7333 .8 RG 40 40 60 60 re S
+.0706 .2039 .3412 rg 50 50 30 30 re f
+.0706 .2039 .33729 rg 10 10 20 20 re f""")
+p[NameObject('/Contents')]=w._add_object(stream)
+w.write('input.pdf')
+`], { cwd: directory });
+    writeFileSync(join(directory, 'settings.json'), JSON.stringify({ standard: 'pdfx-4', inks: [
+      { name: 'OMI Blue', kind: 'spot', sourceRgb: '#123456', cmyk: [90,50,20,5], overprint: true },
+      { name: 'Process', kind: 'process', sourceRgb: '#aabbcc', cmyk: [25,10,5,0], overprint: false },
+    ], preserveBlack: true, overprint: 'preserve', bleedMm: 0, cropMarks: false }));
+    execFileSync(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'out.pdf', 'settings.json', 'mapping.json'], { cwd: directory });
+    const report = JSON.parse(readFileSync(join(directory, 'mapping.json'), 'utf8'));
+    assert.deepEqual(report.matchedVectorColors, [1, 1]);
+    assert.equal(report.sourceGamutPalette.length, 2);
+    execFileSync(python, ['-I', '-c', String.raw`
+from pypdf import PdfReader
+p=PdfReader('out.pdf',strict=True).pages[0]
+ops=p.get_contents().operations
+assert sum(op==b'rg' for args,op in ops)==2
+assert any(op==b'scn' and args==[1] for args,op in ops)
+assert any(op==b'K' and list(map(float,args))==[.25,.1,.05,0] for args,op in ops)
+`], { cwd: directory });
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});

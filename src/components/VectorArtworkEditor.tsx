@@ -119,6 +119,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   const [url, setUrl] = useState('');
   const [zoom, setZoom] = useState(1);
   const [angle, setAngle] = useState(0);
+  const [skewX, setSkewX] = useState(0), [skewY, setSkewY] = useState(0);
   const [font, setFont] = useState<{ bytes: Uint8Array; name: string } | null>(null);
   const [pathData, setPathData] = useState('');
   const [activeLayer, setActiveLayer] = useState<string | null>(null);
@@ -194,7 +195,7 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
   useEffect(() => { if (contentBlocked && sampling) setTool('select'); }, [contentBlocked, sampling]);
   const preview = !contentBlocked && proposal && proposal.source === view?.svg && proposal.id === first?.id ? proposal : undefined;
   useEffect(() => { setProposal(undefined); }, [value, first?.id, measure, disabled]);
-  const pending = !!effectSession || !!fx.draft || dragging || waiting || drawing || pathOperationPending;
+  const pending = !!preview || !!effectSession || !!fx.draft || dragging || waiting || drawing || pathOperationPending;
   const layers = view?.elements.filter(element => element.isLayer) ?? [];
   const drawingLayer = activeLayer ? layers.find(element => element.id === activeLayer) : undefined;
   const drawingLayerAvailable = !activeLayer || !!drawingLayer && !drawingLayer.hidden && !drawingLayer.locked;
@@ -734,6 +735,17 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
       if (!penRef.current.length) penBase.current = null;
       return;
     }
+    if (tool === 'select' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+        ['a', 'd'].includes(event.key.toLowerCase())) {
+      event.preventDefault(); event.stopPropagation();
+      if (!view || blocked || event.repeat) return;
+      if (event.key.toLowerCase() === 'a') {
+        try {
+          setSelected(vectorMarqueeSelection(view.elements)); setNodeIndex(0); setError(''); onEndGroup();
+        } catch (failure) { report(failure); }
+      } else if (selected.length && !contentBlocked) commit({ type: 'duplicate', ids: selected });
+      return;
+    }
     if (contentBlocked || !selected.length) return;
     if (tool === 'nodes' && first?.path && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault(); event.stopPropagation(); selectAllNodes(); return;
@@ -1058,6 +1070,11 @@ export function VectorArtworkEditor({ value, frame, locale, disabled, tracing, o
               min={axis === 'width' || axis === 'height' ? 0.0001 : undefined} onChange={value => resize(axis, scale.local(axis, value))} onEnd={onEndGroup} />) : null}
             <VectorNumber label={copy.rotation} value={angle} onChange={setAngle} onEnd={onEndGroup} />
             <button type="button" onClick={() => commit({ type: 'transform', ids: selected, rotation: angle, ...centre })}>{copy.rotate}</button>
+            <VectorNumber label={layout.skewX} value={skewX} min={-85} max={85} onChange={setSkewX} onEnd={onEndGroup} />
+            <VectorNumber label={layout.skewY} value={skewY} min={-85} max={85} onChange={setSkewY} onEnd={onEndGroup} />
+            <button type="button" disabled={!skewX && !skewY} title={layout.skewHint} onClick={() => {
+              onEndGroup(); commit({ type: 'transform', ids: selected, skewX, skewY, ...centre });
+            }}>{layout.skew}</button>
           </div>
           <div className="vector-editor-toolbar">
             <button type="button" onClick={() => commit({ type: 'transform', ids: selected, scaleX: -1, ...centre })}>{copy.flipX}</button>

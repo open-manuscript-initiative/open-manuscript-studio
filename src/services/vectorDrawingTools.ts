@@ -253,16 +253,16 @@ export function vectorBoundsFromPoints(a: VectorPoint, b: VectorPoint): VectorBo
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) };
 }
 
-export function vectorMarqueeSelection(elements: readonly VectorElementInfo[], region: VectorBounds): string[] {
-  validBounds(region);
+export function vectorMarqueeSelection(elements: readonly VectorElementInfo[], region?: VectorBounds): string[] {
+  if (region) validBounds(region);
   const candidates = elements.filter(element => !element.hidden && !element.locked && !element.isLayer &&
-    element.bounds.x >= region.x && element.bounds.y >= region.y &&
+    (!region || (element.bounds.x >= region.x && element.bounds.y >= region.y &&
     element.bounds.x + element.bounds.width <= region.x + region.width &&
-    element.bounds.y + element.bounds.height <= region.y + region.height);
+    element.bounds.y + element.bounds.height <= region.y + region.height)));
   const byId = new Map(elements.map(element => [element.id, element]));
   const protectedParents = new Set<string>();
   for (const element of elements) {
-    if (!element.locked) continue;
+    if (!element.locked && !element.hidden) continue;
     let parent = element.parentId;
     while (parent && !protectedParents.has(parent)) { protectedParents.add(parent); parent = byId.get(parent)?.parentId; }
   }

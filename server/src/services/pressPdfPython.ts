@@ -17,6 +17,13 @@ w.pdf_header = r.pdf_header
 for key in ['/OpenAction', '/AA', '/Names', '/AcroForm']:
     w._root_object.pop(key, None)
 matched = [0] * len(s['inks'])
+# Chromium writes some DeviceRGB operands to four decimals (e.g. 86/255
+# becomes .3373). Accept the exact rounded representation in addition to
+# the existing high-precision match, without widening the tolerance band.
+def ink_sample(ink):
+    channels = [int(ink['sourceRgb'][j:j+2],16)/255 for j in (1,3,5)]
+    return [(v, round(v,4)) for v in channels]
+ink_samples = [ink_sample(ink) for ink in s['inks']]
 seen = set()
 operations = 0
 source_gamut_colors = {}
@@ -186,8 +193,7 @@ def rewrite(obj, resources, depth=0):
                 if is_rgb:
                     rgb = [float(x) for x in args]
                     for i, ink in enumerate(s['inks']):
-                        sample = [int(ink['sourceRgb'][j:j+2],16)/255 for j in [1,3,5]]
-                        if max(abs(a-b) for a,b in zip(rgb,sample)) <= 0.00002:
+                        if all(abs(a-b) <= 0.00002 or a == rounded for a,(b,rounded) in zip(rgb,ink_samples[i])):
                             matched[i] += 1
                             selected[ch] = bool(ink['overprint'])
                             if ink['kind'] == 'spot': replacement = [([spot_names[i]], b'CS' if stroke else b'cs'), ([num(1)], b'SCN' if stroke else b'scn')]

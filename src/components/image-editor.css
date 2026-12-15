@@ -246,3 +246,27 @@
 .artwork-viewer .image-editor-actions { margin-inline: auto; }
 .artwork-viewer output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .artwork-viewer .image-editor-footer p { flex: 1 1 17rem; text-align: center; }
+
+.artwork-export {
+  width: min(43rem, 92vw);
+  max-height: 88dvh;
+  padding: 0;
+  color: inherit;
+  background: var(--image-editor-paper);
+  border: 1px solid var(--image-editor-border);
+  border-top: 3px solid var(--image-editor-accent);
+  border-radius: .55rem;
+  font: inherit;
+}
+.artwork-export[open] { display: flex; flex-direction: column; }
+.artwork-export::backdrop { background: rgb(15 23 42 / 42%); }
+.artwork-export-body { display: grid; gap: .9rem; padding: 1rem; overflow: auto; line-height: 1.5; }
+.artwork-export-summary, .artwork-export-options { display: flex; align-items: center; gap: 1rem; overflow-wrap: anywhere; }
+.artwork-export-summary img { width: 7rem; height: 5rem; object-fit: contain; background: white; border: 1px solid var(--image-editor-border); }
+.artwork-export-options label { flex: 1; min-width: 0; display: grid; gap: .35rem; }
+.artwork-export .print-production-panel { margin: .5rem 0 0; }
+.artwork-export .print-production-panel fieldset { border-top: 1px solid var(--image-editor-border); padding-top: .5rem; }
+.artwork-export .print-production-technical-grid { display: block; }
+.artwork-export-chip { width: 1rem; height: 1rem; border: 1px solid var(--image-editor-border); }
+.artwork-export-report { display: grid; gap: .7rem; overflow-wrap: anywhere; }
+.artwork-export-report [role=alert] { font-weight: 600; color: var(--image-editor-accent); }

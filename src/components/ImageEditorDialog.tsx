@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArtworkTool, ArtworkWorkspace } from './ArtworkWorkspace';
-import { Check, Crop as CropIcon, FlipHorizontal, FlipVertical, Image as ImageIcon, Maximize, PenTool, Scaling,
+import { ArtworkExportDialog } from './ArtworkExportDialog';
+import { artworkExportCopy } from '../i18n/artworkExport';
+import { Check, Download, Crop as CropIcon, FlipHorizontal, FlipVertical, Image as ImageIcon, Maximize, PenTool, Scaling,
   SlidersHorizontal, RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
 import {
   applyImageEditingSession, loadImageEditingSession, restoreImageEditingSession,
@@ -17,7 +19,7 @@ import {
   imageEditDimensions, normalizeImageEdits, type ImageEditRecipe, type VectorArtboard,
 } from '../model/imageEditing';
 import { sameSwatches, type Swatches } from '../model/publicationSwatches';
-import type { PrintInk } from '../model/printProduction';
+import type { PrintProductionSettings } from '../model/printProduction';
 import { findManuscriptBlock } from '../model/manuscriptTreeTraversal';
 import { renderEditedImage } from '../services/imageEditing';
 import { vectorizeRasterImage } from '../services/rasterVectorization';
@@ -55,7 +57,7 @@ const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: 
 });
 
 /** Local drafts never change the manuscript. Apply performs a guarded asset transaction. */
-export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: string; inks?: readonly PrintInk[]; frame?: FrameSize; onClose(): void }) {
+export function ImageEditorDialog({ blockId, frame, production, onClose }: { blockId: string; production?: PrintProductionSettings; frame?: FrameSize; onClose(): void }) {
   const { locale } = useTranslation();
   const copy = getImageEditingCopy(locale);
   const vectorCopy = getVectorEditingCopy(locale);
@@ -72,6 +74,7 @@ export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: 
   const previewController = useRef<AbortController | null>(null);
   const applyController = useRef<AbortController | null>(null);
   const traceController = useRef<AbortController | null>(null);
+  const [exportDraft, setExportDraft] = useState<{ session: ImageEditingSession; draft: Draft }>();
   const [session, setSession] = useState<ImageEditingSession | null>(null);
   const [history, setHistory] = useState(() => initialHistory(DEFAULT_IMAGE_EDITS));
   const historyRef = useRef(history), historyGroup = useRef<string | null>(null);
@@ -101,6 +104,11 @@ export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: 
   const traceContext = useRef({ blockId, session, mutationBlocked, stale });
   traceContext.current = { blockId, session, mutationBlocked, stale };
   const unavailable = busy || tracePending || mutationBlocked || stale;
+  useEffect(() => {
+    if (unavailable || vectorPending || exportDraft && (session !== exportDraft.session || history.present !== exportDraft.draft)) {
+      setExportDraft(undefined);
+    }
+  }, [session, history.present, vectorPending, unavailable, exportDraft]);
   const geometryLocked = !!session?.geometryLocked;
   const recipe = history.present.recipe;
   const vectorSvg = history.present.vectorSvg;
@@ -477,6 +485,8 @@ export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: 
           <button type="button" disabled={unavailable || vectorPending || !history.past.length} onClick={undo}><Undo2 size={16} aria-hidden="true" />{copy.undo}</button>
           <button type="button" disabled={unavailable || vectorPending || !history.future.length} onClick={redo}><Redo2 size={16} aria-hidden="true" />{copy.redo}</button>
           <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
+          {!geometryLocked && <button type="button" disabled={unavailable || vectorPending || !previewReady || !outputSize || outputTooLarge}
+            onClick={() => setExportDraft({ session, draft: history.present })}><Download size={16} aria-hidden="true" />{artworkExportCopy(locale).title}</button>}
         </div>
         {session.canRestore ? <button type="button" disabled={unavailable || vectorPending || paletteChanged} onClick={() => void apply(true)}>{copy.restore}</button> : null}
         {vector ? <div className="artwork-switch" role="group" aria-label={vectorCopy.mode}>
@@ -485,7 +495,7 @@ export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: 
         </div> : null}
       </div>
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
-      {objects ? <ArtworkColors inks={inks} swatches={history.present.swatches} onSwatches={changeSwatches}>
+      {objects ? <ArtworkColors inks={production?.inks} swatches={history.present.swatches} onSwatches={changeSwatches}>
         <VectorArtworkEditor frame={frame} tracing={tracing} value={vectorSvg} onChange={changeVector}
         onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} />
       </ArtworkColors> :
@@ -592,6 +602,9 @@ export function ImageEditorDialog({ blockId, frame, inks, onClose }: { blockId: 
         <button type="button" className="image-editor-primary" disabled={loading || unavailable || vectorPending || !dirty || !previewReady || !outputSize || outputTooLarge}
           onClick={() => void apply()}><Check size={15} aria-hidden="true" />{busy ? copy.applying : copy.apply}</button></div>
     </footer>
+    {session && exportDraft?.session === session && exportDraft.draft === history.present && !unavailable && !vectorPending &&
+      previewReady && outputSize && !outputTooLarge && <ArtworkExportDialog session={session} draft={history.present}
+        preview={preview.url} size={outputSize} production={production} onClose={() => setExportDraft(undefined)} />}
   </dialog>, document.body);
 }
 

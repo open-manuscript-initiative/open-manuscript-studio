@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PrintProductionPreviewDialog } from './PrintProductionPreviewDialog';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
-import { printProductionCopy } from '../i18n/printProduction';
+import { printProductionCopy, printProcessorFailure } from '../i18n/printProduction';
 import { pressProofCopy } from '../i18n/pressProof';
 import PressSourceGamutMap from './PressSourceGamutMap';
 import PressGamutNavigation from './PressGamutNavigation';
@@ -143,17 +143,10 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
       if (generation.current.mounted && generation.current.controller === controller) {
         generation.current.activeSourceKey = null;
         const detail = e instanceof Error ? e.message : '';
-        const diagnostics: Record<string, string> = {
-          PRESS_WORKER_BUSY: c.workerBusy, PRESS_WORKER_TIMEOUT: c.workerTimeout,
-          PRESS_VALIDATION_POLICY_FAILED: c.policyFailed, PRESS_SOURCE_RENDER_FAILED: c.sourceRenderFailed,
-          PRESS_ICC_FAILED: c.iccFailed, PRESS_PREPARATION_FAILED: c.preparationFailed,
-          PRESS_GHOSTSCRIPT_FAILED: c.ghostscriptFailed, PRESS_ARTIFACT_FAILED: c.artifactFailed,
-          PRESS_STRUCTURE_FAILED: c.structureFailed, PRESS_PARTIAL_PREFLIGHT_FAILED: c.partialFailed,
-          PRESS_PDFX_VALIDATION_FAILED: c.fullValidationFailed,
-        };
+        const message = printProcessorFailure(c, detail);
         setError(ticket !== generation.current.ticket ? c.stale : timedOut ? c.previewTimeout
-          : detail === 'PRESS_WORKER_INCOMPATIBLE' ? c.workerIncompatible : detail === 'PRESS_WORKER_UNAVAILABLE' ? c.workerUnavailable : detail === 'PRESS_SESSION_REQUIRED' ? c.sessionRequired
-          : Object.hasOwn(diagnostics, detail) ? `${c.previewFailed} ${diagnostics[detail]}` : `${c.previewFailed} ${detail}`);
+          : message && ['PRESS_WORKER_INCOMPATIBLE', 'PRESS_WORKER_UNAVAILABLE', 'PRESS_SESSION_REQUIRED'].includes(detail)
+            ? message : `${c.previewFailed} ${message ?? detail}`);
         setPhase('error');
       }
     } finally {

@@ -1,4 +1,5 @@
 const en = {
+  skew: 'Apply skew', skewX: 'Horizontal skew (°)', skewY: 'Vertical skew (°)', skewHint: 'Horizontal then vertical, about the selection centre (−85° to 85°)',
   arrange: 'Align and distribute', relative: 'Align to', selection: 'Selection', artboard: 'Artboard',
   key: 'Key object', fixed: 'Fixed gap', gap: 'Gap', horizontal: 'Space horizontally', vertical: 'Space vertically',
   smart: 'Snap to equal gaps', library: 'Symbols and patterns', name: 'New symbol name', save: 'Save selection as symbol',
@@ -12,6 +13,7 @@ const en = {
   error: 'Check the selection, spacing, locked references and the number of tiles.',
 };
 const hu: typeof en = {
+  skew: 'Nyírás alkalmazása', skewX: 'Vízszintes nyírás (°)', skewY: 'Függőleges nyírás (°)', skewHint: 'Előbb vízszintesen, majd függőlegesen, a kijelölés középpontja körül (−85° és 85° között)',
   arrange: 'Igazítás és elosztás', relative: 'Igazítás alapja', selection: 'Kijelölés', artboard: 'Rajzlap',
   key: 'Kulcsobjektum', fixed: 'Rögzített térköz', gap: 'Térköz', horizontal: 'Vízszintes térköz', vertical: 'Függőleges térköz',
   smart: 'Illesztés egyenlő térközökhöz', library: 'Szimbólumok és mintázatok', name: 'Új szimbólum neve',
@@ -26,6 +28,7 @@ const hu: typeof en = {
   error: 'Ellenőrizd a kijelölést, a térközt, a zárolt hivatkozásokat és az ismétlések számát.',
 };
 const de: typeof en = {
+  skew: 'Scherung anwenden', skewX: 'Horizontale Scherung (°)', skewY: 'Vertikale Scherung (°)', skewHint: 'Erst horizontal, dann vertikal um die Auswahlmitte (−85° bis 85°)',
   arrange: 'Ausrichten und verteilen', relative: 'Ausrichten an', selection: 'Auswahl', artboard: 'Zeichenfläche',
   key: 'Schlüsselobjekt', fixed: 'Fester Abstand', gap: 'Abstand', horizontal: 'Horizontaler Abstand', vertical: 'Vertikaler Abstand',
   smart: 'An gleichen Abständen einrasten', library: 'Symbole und Muster', name: 'Neuer Symbolname',

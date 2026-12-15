@@ -48,7 +48,7 @@ function outline(shape: SvgElement): string | undefined {
 export function projectPdfMasks(root: SvgElement, elements: SvgElement[], ids: Map<string, SvgElement>): boolean {
   const masks = elements.filter(el => el.localName === 'mask' && el.getAttribute('mask-type') !== 'alpha');
   if (!masks.length || masks.length > 16 || elements.some(el => ['style', 'use'].includes(el.localName ?? ''))
-      || !only(root, ['xmlns', 'xmlns:xlink', 'width', 'height', 'viewBox', 'id', 'preserveAspectRatio'])) return false;
+      || !only(root, ['xmlns', 'xmlns:xlink', 'x', 'y', 'width', 'height', 'viewBox', 'id', 'preserveAspectRatio'])) return false;
   const doc = root.ownerDocument;
   if (!doc) return false;
   let next = 0;

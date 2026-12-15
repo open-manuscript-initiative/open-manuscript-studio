@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { artworkFileName, artworkPaints, artworkPdfDocument, artworkPrintSettings, matchesArtworkPage, renderArtwork } from '../src/services/artworkExport.ts';
+import { artworkPngSize } from '../src/services/svgImageExport.ts';
+import { defaultPrintProductionSettings, defaultPrintControlMarks } from '../src/model/printProduction.ts';
 import { DOMParser } from '@xmldom/xmldom';
 import { applyVectorDocumentEdit, inspectVectorDocument } from '../src/services/vectorDocumentEditing.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
@@ -232,4 +235,69 @@ test('PDF tiling keeps the original for ambiguous, imported, composited or exces
     tiledShape('ellipse', 'cx="50" cy="40" rx="40" ry="25" opacity=".5"'),
     tiledShape('rect', 'width="600" height="400"'),
   ]) assert.equal(pdfSvgProjection(Buffer.from(source)), undefined);
+});
+
+test('saved SVG derivatives keep their crop and transform while masks and tiles are projected inside the original viewport', async () => {
+  const { renderEditedSvg } = await import('../src/services/svgImageEditing.ts');
+  const { DEFAULT_IMAGE_EDITS } = await import('../src/model/imageEditing.ts');
+  for (const [source, marker] of [
+    [maskSvg, /mask-type="alpha"/],
+    [tiledShape('rect', 'width="80" height="60"'), /href="#omi-pdf-tile-/],
+  ] as const) {
+    const saved = renderEditedSvg(Buffer.from(source), { ...DEFAULT_IMAGE_EDITS,
+      crop: { x: 0.1, y: 0, width: 0.8, height: 1 }, rotation: 90, outputWidth: 240 });
+    const data = new Uint8Array(await saved.blob.arrayBuffer());
+    const before = Buffer.from(data).toString();
+    const result = pdfSvgProjection(data);
+    assert.ok(result);
+    const after = Buffer.from(result).toString();
+    assert.match(after, marker);
+    assert.equal(after.slice(0, after.indexOf('id="omi-vector-source"')), before.slice(0, before.indexOf('id="omi-vector-source"')));
+    assert.match(after, /rotate\(90\)/);
+    assert.doesNotMatch(before, marker);
+  }
+});
+
+test('standalone artwork renders the current vector draft, without its editing attributes or original payload', async () => {
+  const { DEFAULT_IMAGE_EDITS } = await import('../src/model/imageEditing.ts');
+  const draft = { sourceBytes: Buffer.from('retained-file'), sourceMediaType: 'image/png',
+    vectorSvg: svg.replace('<path', '<path data-omi-vector-locked="true"'), recipe: DEFAULT_IMAGE_EDITS };
+  const signal = new AbortController().signal;
+  assert.deepEqual(artworkPaints(draft.vectorSvg), ['#123456']);
+  const plain = await renderArtwork(draft, 'svg', 96, signal);
+  assert.equal(plain.type, 'image/svg+xml');
+  assert.equal(await plain.text(), svg);
+  const cropped = await renderArtwork({ ...draft, recipe: { ...draft.recipe,
+    crop: { x: .2, y: 0, width: .6, height: 1 }, rotation: 90 } }, 'pdf', 96, signal);
+  const { html, mm } = await artworkPdfDocument(cropped);
+  assert.ok(Math.abs(mm.width - 50 * 25.4 / 96) < 1e-6);
+  assert.ok(Math.abs(mm.height - 60 * 25.4 / 96) < 1e-6);
+  assert.match(html, /@page \{ size: 13.229167mm 15.875000mm; margin: 0/);
+  assert.equal(html.match(/<img /g)?.length, 1);
+  assert.doesNotMatch(html, /<svg|<script|https?:/);
+  assert.match(await cropped.text(), /rotate\(90\)/);
+  assert.doesNotMatch(await cropped.text(), /data-omi-|retained-file/);
+  await assert.rejects(artworkPdfDocument(new Blob(['<svg><script>alert()</script></svg>'], { type: plain.type })));
+  await assert.rejects(renderArtwork({ ...draft, vectorSvg: undefined }, 'svg', 96, signal));
+  await assert.rejects(renderArtwork(draft, 'png', 300, AbortSignal.abort()));
+});
+
+test('export bounds and sheet setup are independent of the publication', () => {
+  assert.deepEqual(artworkPngSize(96, 48, 300), { width: 300, height: 150 });
+  for (const ppi of [0, 35, 1201, 299.8, NaN]) assert.equal(artworkPngSize(96, 48, ppi), undefined);
+  assert.equal(artworkPngSize(8193, 10, 96), undefined);
+  assert.equal(artworkPngSize(4096, 4096, 96), undefined);
+  assert.equal(artworkFileName('../path/Ábra 01.jpg', 'svg'), 'Ábra 01-edited.svg');
+  assert.equal(artworkFileName('C:\\img\\test.svg', 'press'), 'test-press.zip');
+  const original = { ...defaultPrintProductionSettings(), marks: defaultPrintControlMarks() };
+  const settings = artworkPrintSettings(original);
+  assert.equal(settings.bleedMm, 0); assert.equal(settings.cropMarks, false); assert.equal(settings.marks, undefined);
+  assert.ok(original.cropMarks && original.marks && original.bleedMm > 0);
+  assert.notEqual(settings.inks, original.inks);
+  const size = { width: 110, height: 75 };
+  const page = { trimMm: [109.9,75.2] as [number,number], bleedMm: 0 };
+  assert.ok(matchesArtworkPage(size, [page]));
+  assert.ok(!matchesArtworkPage(size, [page, page]));
+  assert.ok(!matchesArtworkPage(size, [{ ...page, bleedMm: 3 }]));
+  assert.ok(!matchesArtworkPage(size, [{ ...page, trimMm: [75,110] }]));
 });

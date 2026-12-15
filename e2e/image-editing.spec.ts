@@ -1,3 +1,5 @@
+import { PNG } from 'pngjs';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -253,6 +255,15 @@ test('Apply and Cancel preserve the original, exports contain the edited raster,
   await dialog.getByRole('spinbutton', { name: 'Crop width (px)', exact: true }).fill('160');
   await dialog.getByRole('spinbutton', { name: 'Crop X (px)', exact: true }).fill('160');
   await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Export artwork' }).click();
+  const panel = page.getByRole('dialog', { name: 'Export artwork' });
+  await expect(panel.getByLabel('File format')).toHaveValue('png');
+  await expect(panel.locator('option[value="svg"]')).toHaveCount(0);
+  const [file] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Save file' }).click()]);
+  const png = PNG.sync.read(await readFile(await file.path()));
+  expect([png.width, png.height]).toEqual([160,160]);
+  expect([...png.data.subarray(0,4)]).toEqual([0,0,255,255]);
+  expect(await readImage(page)).toEqual(original);
   await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const edited = await readImage(page);

@@ -453,7 +453,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
       </aside> : null}
     </div>
     </div>
-    {imageFrame && !preview ? <ImageEditorDialog blockId={imageFrame.blockId} frame={imageFrame} inks={printInks} onClose={() => setImageFrame(null)} /> : null}
+    {imageFrame && !preview ? <ImageEditorDialog blockId={imageFrame.blockId} frame={imageFrame} production={publicationStyle.printProduction} onClose={() => setImageFrame(null)} /> : null}
   </section>;
 }
 function clamp(value: number, min: number, max: number): number { return Math.min(max, Math.max(min, value)); }
