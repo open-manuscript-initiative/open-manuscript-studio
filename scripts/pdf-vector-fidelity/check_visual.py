@@ -68,17 +68,17 @@ def compare_images(actual: Image.Image, expected: Image.Image, colour_managed: b
     }
 
 
-def inspect_visual(pdf: Path, manifest: dict, references: Path, directory: Path, colour_managed: bool) -> dict:
+def inspect_visual(pdf: Path, manifest: dict, references: Path, directory: Path, colour_managed: bool,
+                   *, dpi: int = 144) -> dict:
     directory.mkdir(parents=True, exist_ok=True)
     for stale in directory.glob("page-*.png"):
         stale.unlink()
     result = {"protocol": "omi-pdf-vector-visual/1", "status": "unverified", "cases": [],
-              "pdf_sha256": sha256(pdf), "dpi": 144, "colour_managed": colour_managed}
+              "pdf_sha256": sha256(pdf), "dpi": dpi, "colour_managed": colour_managed}
     reader = PdfReader(pdf, strict=True)
     if manifest.get("page_count") != len(reader.pages):
         result.update(status="fail", geometry_status="fail", reason="PDF page count does not equal the reference manuscript page count")
         return result
-    dpi = result["dpi"]
     rendering = subprocess.run(["pdftoppm", "-r", str(dpi), "-png", str(pdf), str(directory / "page")],
                                capture_output=True, timeout=120, check=False)
     if rendering.returncode:
@@ -171,10 +171,12 @@ def main() -> int:
     parser.add_argument("--references", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--colour-managed", action="store_true")
+    parser.add_argument("--dpi", type=int, choices=(144, 300), default=144,
+                        help="Standalone proof resolution; the standard diagnostic continues to use 144 dpi.")
     args = parser.parse_args()
     try:
         report = inspect_visual(args.pdf, json.loads(args.manifest.read_text()), args.references,
-                                args.output.parent / (args.output.stem + "-pages"), args.colour_managed)
+                                args.output.parent / (args.output.stem + "-pages"), args.colour_managed, dpi=args.dpi)
     except Exception as error:
         report = {"protocol": "omi-pdf-vector-visual/1", "status": "unverified", "reason": str(error), "cases": []}
     args.output.parent.mkdir(parents=True, exist_ok=True)

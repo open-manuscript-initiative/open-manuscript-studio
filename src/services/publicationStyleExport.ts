@@ -5,6 +5,7 @@ import { validatePrintProductionSettings, type PrintProductionSettings } from '.
 import { runningIssueDoi, createRunningStudyFields, runningRomanVolume, normalizeRunningShortcodes, containsStudyRunningShortcodes, containsSectionRunningShortcodes } from '../model/publicationRunningShortcodes';
 import { normalizePublicationTableStyles, type PublicationTableStyles } from '../model/tableAppearancePresets';
 import { publicationFirstPageNumber } from '../model/publicationSpreads';
+import { projectPdfImages } from './pdfImageProjection';
 import { inlinePublicationArtifactImages } from './publicationHtmlArtifact';
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
 import { runningDoiContent, buildPublicationPageStylesCss, hiddenRunningBoxes, runningMarginBoxes } from './publicationPageStyleCss';
@@ -1134,10 +1135,11 @@ async function renderStyledPublication(
   html = withPublisherIdentity(html, manuscript, target, identity);
   if (target === 'print') html = withPrintRunningHeader(html, manuscript, style, identity);
   if (target === 'print') html = withInsertedPublicationPages(html, style);
-  return target === 'print' || context?.embedAssets
-    ? inlinePublicationArtifactImages(html, manuscript, target === 'print' ? 48 * 1024 * 1024 : 8 * 1024 * 1024,
+  const embedded = target === 'print' || context?.embedAssets
+    ? await inlinePublicationArtifactImages(html, manuscript, target === 'print' ? 48 * 1024 * 1024 : 8 * 1024 * 1024,
       true, manuscript.id, context?.readAsset)
     : html;
+  return target === 'print' ? projectPdfImages(embedded) : embedded;
 }
 
 /** Stable block anchors keep deliberate empty pages out of the scholarly text. */

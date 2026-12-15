@@ -163,6 +163,41 @@ kimaradt útvonalak eleve `unverified` sorral szerepelnek. A megszakadt
 mérés `running` állapotú marad; korábbi sikeres PDF vagy PNG nem teheti
 sikeressé az új futást.
 
+## Nyomdai ellenpróba
+
+A 2026. december 15-i fejlesztői mérésben a kézirat, az SVG-források és a
+mintapontok változatlanok. A nyomtatási másolat az 5. és 9. oldal egyszerű
+szürkeárnyalatos maszkját alfamaszkra képezi. A nyomdai feldolgozó a 7–9.
+oldal színátmeneteit az ellenőrzött nyomtatóprofillal számítja át.
+A [korábbi mérés](pdf-vector-fidelity-results-2026-12-14.hu.md) a javítás előtti állapot.
+
+| Kimenet | Vektoros szerkezet | Geometria 144 dpi | Kiegészítő geometria 300 dpi |
+| --- | --- | --- | --- |
+| Chromium | 9/9 | 9/9, RGB-próbák is megfeleltek | — |
+| Helyi Vivliostyle | 9/9 | 9/9, RGB-próbák is megfeleltek | — |
+| PDF/X-4 | 9/9 | 8/9 | 9/9 |
+| PDF/X-1a | 5/9 | 9/9 | 9/9 |
+
+Ghostscript 10.05.1, `default_cmyk.icc` tesztprofil. A PDF/X-4 `mask-gradient`
+esetében a halvány szélen a bináris előtér eltérése 144 dpi-n 2,0595%,
+300 dpi-n 1,8220% volt **ugyanazon PDF-ben**. A fekete kör helyén lévő
+kivágás mindkét esetben fehér. A szigorú 2%-os próba 144 dpi-n továbbra
+is `fail`. PDF/X-1a-ban a 4., 5., 6. és 9. oldal átlátszóságát a feldolgozó
+lapította; a 7. és 8. oldal színátmenete vektoros maradt.
+
+A szokásos futtatás után az elkészült PDF változatlan bájtjain végezhető
+külön ellenpróba. A második jelentés az alapmérést nem írja felül. A PDF
+SHA-256 értékét egyeztesd a `report.json` megfelelő útvonalával. A geometria
+eredménye a `geometry_status` mező; a nyomdai színhűség `unverified` marad.
+
+```bash
+out=test-results/pdf-vector-fidelity
+python3 scripts/pdf-vector-fidelity/check_visual.py "$out/press-pdfx-4.pdf" \
+  --manifest tests/fixtures/pdf-vector-fidelity/manifest.json \
+  --references "$out/references" --colour-managed --dpi 300 \
+  --output "$out/press-pdfx-4-300dpi.json"
+```
+
 ## Eredmények, kilépési kód és CI
 
 Alapértelmezett kimenet: `test-results/pdf-vector-fidelity/`.

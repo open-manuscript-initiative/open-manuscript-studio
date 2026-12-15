@@ -489,6 +489,14 @@ vektoros fájlban megmaradhatnak, és később újra láthatóvá tehetők. A k�
 nem alkalmas bizalmas szöveg vagy ábra végleges eltávolítására. Az OMI és JSON
 munkapéldány szándékosan az eredeti állapotot is megőrzi.
 
+A PDF-hez a Stúdió az egyszerű, fedő szürkeárnyalatos sRGB fénysűrűségmaszkokat
+átlátszósági maszkká alakítja. A fekete fedőalakzat kivágja az alatta fekvő részt.
+Ez csak a nyomtatási másolatot érinti: a szerkeszthető SVG, az OMI-csomag és a
+webes export eredeti marad. Összetett maszkoknál a feldolgozó az eredeti SVG-t kapja.
+Ha fontos az élő átlátszóság, válaszd a PDF/X-4-et; a PDF/X-1a lapítja azt.
+A [kimenetenkénti ellenőrzés](testing/pdf-vector-fidelity.hu.md#nyomdai-ellenpróba)
+külön méri a vektorokat, a megjelenést és a nyomdai geometria eltérését.
+
 ## Támogatás és határok
 
 - PNG, JPEG és nem animált WebP forrás szerkeszthető. A JPEG EXIF-tájolását

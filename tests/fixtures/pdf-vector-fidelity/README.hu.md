@@ -45,9 +45,13 @@ külön, a tényleges exportot helyettesítő tesztoldal.
 
 | Fájl | A Stúdióban meghívott függvény | Mit bizonyít önmagában? |
 | --- | --- | --- |
-| `reference.html` | `buildPdfArtifactDocument(manuscript, profile, 'print', 'publication')` | A böngészős PDF-forrásba bekerült a beágyazott aktuális SVG. |
+| `reference.html` | `buildPdfArtifactDocument(manuscript, profile, 'print', 'publication')` | A PDF-forrás az aktuális SVG nyomtatási másolatát ágyazza be. |
 | `local-source.html` | `buildSelectedPdfSource(manuscript, profile, 'print', 'publication')` | A helyi PDF-feldolgozóhoz szánt tényleges kiadványforrás előállt. |
 | `press-source.html` | `buildPressHtml(manuscript, profile, manifest.press_settings)` | A nyomdai feldolgozóhoz szánt tényleges kiadványforrás előállt. |
+
+Az 5. és 9. oldalon csak a nyomtatási másolat használ átszámított alfamaszkot.
+A képi ellenpróba továbbra is az eredeti `svg/` fájlokat rendereli, a hordozható
+kéziratot és az eredeti ábrákat a PDF-átalakítás nem módosítja.
 
 Egy előállított HTML-fájl önmagában egyik PDF-útvonal vektorhűségét sem
 igazolja. A végleges PDF-et az adott feldolgozóval kell elkészíteni, majd

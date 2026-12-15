@@ -80,6 +80,19 @@ elif case in ['shading-pattern-alpha','shading-pattern-spot']:
     pattern=D({N('/Type'):N('/Pattern'),N('/PatternType'):I(2),N('/Shading'):shading(case=='shading-pattern-spot')})
     if case=='shading-pattern-alpha': pattern[N('/ExtGState')]=D({N('/ca'):F(.5)})
     res[N('/Pattern')]=D({N('/P1'):w._add_object(pattern)})
+elif case=='rgb-gradients':
+    def rgb(a,b):
+        gradient=shading().get_object()
+        gradient[N('/ColorSpace')]=N('/DeviceRGB')
+        gradient['/Function'][N('/C0')]=array(a)
+        gradient['/Function'][N('/C1')]=array(b)
+        return gradient.indirect_reference
+    color=rgb([1,0,0],[0,1,0])
+    coverage=rgb([0,0,0],[1,1,1])
+    shared=rgb([0,0,0],[1,1,1])
+    res[N('/Shading')]=D({N('/Paint'):color,N('/Both'):shared})
+    local=D({N('/Shading'):D({N('/Coverage'):coverage,N('/Both'):shared})})
+    res[N('/ExtGState')]=D({N('/GS1'):w._add_object(state_mask(local))})
 elif case=='shading-spot': res[N('/Shading')]=D({N('/S1'):shading(True)})
 elif case=='type3-pattern-font':
     local=D({N('/Pattern'):D({N('/P1'):tiling(D({N('/Font'):D({N('/Hidden'):font()})}))})})
@@ -219,5 +232,37 @@ test('press preparation and box normalization preserve the source and converted 
     assert.deepEqual(JSON.parse(version), ['%PDF-1.3', '/1.6']);
     execFileSync(python, ['-I', '-c', INSPECT_PRESS_PDF, join(directory, 'catalog-normalized.pdf'),
       join(directory, 'report.json'), config]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('ICC sampling separates gradient inks from neutral soft-mask coverage and shared resources', { skip }, t => {
+  const profile = process.env.PRINT_ICC_PRINTER_CMYK || '/usr/share/color/icc/ghostscript/default_cmyk.icc';
+  if (spawnSync(python, ['-I', '-c', 'import sys; from PIL import ImageCms; ImageCms.getOpenProfile(sys.argv[1])', profile]).status !== 0) {
+    return t.skip('An installed printer profile and Pillow/LittleCMS are required');
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'omi-gradient-'));
+  try {
+    execFileSync(python, ['-I', '-c', fixtureProgram, directory, 'rgb-gradients', 'pdfx-4', '1.7']);
+    writeFileSync(join(directory, 'output.icc'), readFileSync(profile));
+    writeFileSync(join(directory, 'settings.json'), JSON.stringify({ standard: 'pdfx-4', intent: 'relative',
+      blackPointCompensation: true, inks: [], preserveBlack: true, overprint: 'preserve', bleedMm: 0, cropMarks: false }));
+    execFileSync(python, ['-I', '-c', PREPARE_PRESS_PDF, 'input.pdf', 'out.pdf', 'settings.json', 'mapping.json'], { cwd: directory });
+    execFileSync(python, ['-I', '-c', String.raw`
+from pypdf import PdfReader
+from PIL import Image,ImageCms
+r=PdfReader('out.pdf',strict=True).pages[0]['/Resources']
+paint=r['/Shading']['/Paint']
+assert paint['/ColorSpace']=='/DeviceCMYK' and paint['/ShadingType']==2
+data=paint['/Function'].get_data()
+profile=ImageCms.getOpenProfile('output.icc')
+for i in [0,127,255]:
+    sample=Image.new('RGB',(1,1),(255-i,i,0))
+    ink=ImageCms.profileToProfile(sample,ImageCms.createProfile('sRGB'),profile,renderingIntent=1,outputMode='CMYK',flags=0x2000)
+    assert data[i*4:i*4+4]==ink.tobytes()
+mask=r['/ExtGState']['/GS1']['/SMask']['/G']['/Resources']['/Shading']
+assert mask['/Coverage']['/ColorSpace']=='/DeviceGray'
+assert mask['/Coverage']['/Function']['/C0']==[0] and mask['/Coverage']['/Function']['/C1']==[1]
+assert mask['/Both']['/ColorSpace']==r['/Shading']['/Both']['/ColorSpace']=='/DeviceRGB'
+`], { cwd: directory });
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
