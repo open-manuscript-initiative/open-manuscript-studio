@@ -39,6 +39,13 @@ export function VectorCanvasZoom({ locale, zoom, setZoom, disabled }: Pick<Vecto
   </select></label>;
 }
 
+// Size 100% to the available work surface on both axes, including portrait
+// artboards. The editable image and the interaction overlay scale together.
+export function vectorCanvasStyle(view: VectorDocumentView, zoom: number) {
+  const ratio = view.width / view.height;
+  return { width: 'min(' + zoom * 100 + '%, ' + ratio * zoom * 100 + 'cqh)', aspectRatio: ratio };
+}
+
 export function VectorCanvasStage({ canvas, view, locale, grid, guides, zoom, url, move, end, snapped, children }:
   Pick<VectorCanvasProps, 'view' | 'locale' | 'grid' | 'guides' | 'zoom'> & {
     canvas: Ref<SVGSVGElement>; url?: string; snapped: VectorPoint | null;
@@ -47,7 +54,7 @@ export function VectorCanvasStage({ canvas, view, locale, grid, guides, zoom, ur
   const editor = getVectorEditingCopy(locale);
   const box = view.viewBox, unit = Math.max(box.width, box.height) / (180 * zoom);
   return <div className="vector-editor-canvas-scroll">
-    <div className="vector-editor-canvas" style={{ width: (zoom * 100) + '%', aspectRatio: view.width / view.height }}>
+    <div className="vector-editor-canvas" style={vectorCanvasStyle(view, zoom)}>
       {url ? <img src={url} alt="" draggable={false} /> : null}
       <svg ref={canvas} viewBox={[box.x, box.y, box.width, box.height].join(' ')}
         preserveAspectRatio={view.preserveAspectRatio} role="application" aria-label={editor.canvas} tabIndex={0}

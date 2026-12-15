@@ -1,12 +1,6 @@
-.raster-vectorization { min-width: 0; border: 1px solid var(--image-editor-border); border-radius: 9px; }
-.raster-vectorization > summary { padding: .65rem .8rem; cursor: pointer; font-weight: 650; color: var(--image-editor-accent); }
-.raster-vectorization > summary:focus-visible { outline: 3px solid #ad6d27; outline-offset: 2px; border-radius: 7px; }
+.raster-vectorization { min-width: 0; border: 1px solid var(--image-editor-border); border-radius: .35rem; margin-bottom: .6rem; }
+.raster-vectorization > summary { padding: .42rem .5rem; cursor: pointer; font-weight: 650; color: var(--image-editor-accent); }
+.raster-vectorization > summary:focus-visible { outline: 2px solid var(--omi-workspace-focus); outline-offset: 2px; border-radius: .35rem; margin-bottom: .6rem; }
 .raster-vectorization-content { display: grid; gap: .65rem; padding: 0 .8rem .8rem; }
-.raster-vectorization-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; align-items: start; }
-.raster-vectorization-result { display: grid; gap: .3rem; padding: .65rem .8rem; border: 1px solid var(--image-editor-border); border-radius: 7px; }
-@media (max-width: 760px) {
-  .raster-vectorization-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 480px) {
-  .raster-vectorization-settings { grid-template-columns: 1fr; }
-}
+.raster-vectorization-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; align-items: start; }
+.raster-vectorization-result { display: grid; gap: .3rem; padding: .42rem .5rem; border: 1px solid var(--image-editor-border); border-radius: .35rem; margin-bottom: .6rem; }

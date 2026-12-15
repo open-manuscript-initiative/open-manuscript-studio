@@ -13,6 +13,28 @@ szerkesztési lépéseket a kéziratban tartja. Az átadott kép és a belőle k
 PDF vektorhűsége külön ellenőrzést igényel. A [mérési eredmények](testing/pdf-vector-fidelity-results-2026-12-14.hu.md)
 a maszkok és színátmenetek korlátait is bemutatják.
 
+## Közös munkafelület
+
+A képszerkesztő és a grafikus szerkesztő a kiadványszerkesztő elrendezését
+követi. Asztali gépen balra az eszközök, középen a vászon, jobbra a
+tulajdonságok találhatók. Keskenyebb ablakban az eszközsor a vászon fölé kerül.
+Az eszközsor végén lévő panelgombbal több helyet adhatsz a vászonnak.
+A panel újbóli megnyitása után a kijelölés és a piszkozat is megmarad.
+
+- A képszerkesztőben a bal oldali ikonok a körbevágás, a forgatás, a méret
+  és a színbeállítások megfelelő mezőihez visznek. Az **Előnézet kibontása**
+  gombbal külön is megnézheted az eredményt. Újabb kattintással visszatérsz
+  az egymás melletti nézethez.
+- Az **Elemek szerkesztése** módban a kijelölés, a csomópontok, a toll és az
+  alakzatok az eszközsoron érhetők el. A **Rétegek és elemek** gombbal külön
+  elrejtheted a réteglistát. Így több hely jut az elem tulajdonságainak.
+
+Mobilnézetben a **Kép megtekintése** gomb a mentett képet vagy vektorgrafikát
+nyitja meg a ráhelyezett szövegdobozokkal együtt. A **+** és **−** gombokkal
+nagyíthatsz és kicsinyíthetsz, a keret ikonnal a teljes ábrát a képernyőhöz
+igazíthatod. A megtekintés a kéziratot változatlanul hagyja. A képek
+szerkesztéséhez és új vektorgrafika készítéséhez asztali nézet szükséges.
+
 ## Megnyitás és használat
 
 A kéziratban az ábra mellett válaszd a **Kép szerkesztése** gombot. A DTP-nézetben

@@ -41,6 +41,8 @@ import { useTranslation } from '../i18n';
 import { getVisualElementsCopy } from '../i18n/visualElements';
 import { getImageEditingCopy } from '../i18n/imageEditing';
 import { useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { useMobilePublicationPresentation } from '../mobile/platform/publicationPresentation';
+import { ArtworkViewer } from './ArtworkViewer';
 import { ImageEditorDialog } from './ImageEditorDialog';
 import { EquationEditor } from '../modules/mathematics/EquationEditor';
 import {
@@ -89,6 +91,7 @@ export function VisualBlockEditor({
   const { locale } = useTranslation();
   const copy = getVisualElementsCopy(locale);
   const imageCopy = getImageEditingCopy(locale);
+  const viewArtwork = useMobilePublicationPresentation();
   const visual = block.visual;
   const previewOnly = useContext(PublicationPreviewContext);
   const graphicsMode = useContext(PublicationGraphicsContext);
@@ -147,18 +150,22 @@ export function VisualBlockEditor({
     <article className={`omi-visual-block omi-visual-block--${visual.kind}${previewOnly ? ' omi-visual-block--preview' : ''}`} data-block-id={block.id}>
       {!previewOnly ? <header className="omi-visual-block-header">
         <strong>{visualLabel(visual.kind, copy)}</strong>
-        {visual.kind === 'image' ? <button type="button" className="image-editor-launch" disabled={imageMutationBlocked}
-          onClick={() => setImageEditorOpen(true)}>{imageCopy.edit}</button> : null}
+        {visual.kind === 'image' ? <button type="button" className="image-editor-launch" disabled={!viewArtwork && imageMutationBlocked}
+          onClick={() => setImageEditorOpen(true)}>{viewArtwork ? imageCopy.view : imageCopy.edit}</button> : null}
         <button type="button" className="omi-visual-delete" onClick={remove}>
           <Trash2 size={14} aria-hidden="true" />
           {copy.deleteElement}
         </button>
       </header> : null}
-      {imageEditorOpen && visual.kind === 'image' && !previewOnly ? <ImageEditorDialog blockId={block.id} onClose={() => setImageEditorOpen(false)} /> : null}
+      {imageEditorOpen && visual.kind === 'image' && !previewOnly && (viewArtwork
+        ? <ArtworkViewer locale={locale} name={visual.fileName} width={visual.width} height={visual.height} onClose={() => setImageEditorOpen(false)}>
+            <EditableImage visual={visual} readOnly fitViewer screenResolution={!!visual.assetId || /^data:image\/(png|jpeg|webp);base64,/i.test(visual.src)} onChange={() => {}} />
+          </ArtworkViewer>
+        : <ImageEditorDialog blockId={block.id} onClose={() => setImageEditorOpen(false)} />)}
 
       {visual.kind === 'image' ? (
         <figure className="omi-image-block">
-          <EditableImage visual={visual} readOnly={previewOnly} screenResolution={graphicsMode === 'screen'} onChange={update} />
+          <EditableImage visual={visual} readOnly={previewOnly || viewArtwork} screenResolution={graphicsMode === 'screen'} onChange={update} />
           <figcaption>
             <label>
               <span>{copy.altText}</span>
@@ -912,10 +919,11 @@ function visualLabel(
   }
 }
 
-function EditableImage({ visual, readOnly, screenResolution = false, onChange }: {
+function EditableImage({ visual, readOnly, screenResolution = false, fitViewer, onChange }: {
   visual: OmiImageBlockData;
   readOnly: boolean;
   screenResolution?: boolean;
+  fitViewer?: boolean;
   onChange(visual: OmiImageBlockData): void;
 }) {
   const { locale } = useTranslation(); const copy = getTextBoxCopy(locale);
@@ -923,5 +931,5 @@ function EditableImage({ visual, readOnly, screenResolution = false, onChange }:
   const width = visual.width || size.width, height = visual.height || size.height;
   const dimensions = (w: number, h: number) => setSize((old) => old.width === w && old.height === h ? old : { width: w, height: h });
   if (!visual.textBoxes?.length) return <><AssetBackedImage visual={visual} screenResolution={screenResolution} onDimensions={dimensions} />{!readOnly ? <button type="button" className="omi-text-box-add" onClick={() => onChange({ ...visual, width, height, textBoxes: [{ ...createTextBox(), x: 10, y: 10, width: Math.max(16, Math.min(240, width - 10)) }] })}>{copy.add}</button> : null}</>;
-  return <TextBoxCanvas boxes={visual.textBoxes} width={width} height={height} readOnly={readOnly} onChange={(textBoxes) => onChange({ ...visual, width, height, textBoxes })}><AssetBackedImage visual={visual} screenResolution={screenResolution} onDimensions={dimensions} /></TextBoxCanvas>;
+  return <TextBoxCanvas fitViewer={fitViewer} boxes={visual.textBoxes} width={width} height={height} readOnly={readOnly} onChange={(textBoxes) => onChange({ ...visual, width, height, textBoxes })}><AssetBackedImage visual={visual} screenResolution={screenResolution} onDimensions={dimensions} /></TextBoxCanvas>;
 }

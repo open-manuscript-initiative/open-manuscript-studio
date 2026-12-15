@@ -1,3 +1,5 @@
+@import '../styles/publication-surfaces.css';
+
 .publication-style-editor {
   display: flex;
   flex-direction: column;
@@ -785,9 +787,9 @@
   gap: 0;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid #b8bec8;
+  border: 1px solid var(--omi-workspace-frame, #b8bec8);
   border-radius: 0.45rem;
-  background: #d5d9df;
+  background: var(--omi-workspace-stage, #d5d9df);
   box-shadow: 0 0.15rem 0.55rem rgba(15, 23, 42, 0.12);
 }
 
@@ -809,8 +811,8 @@
   align-items: center;
   min-height: 3.4rem;
   padding: 0.65rem 0.8rem;
-  border-bottom: 1px solid #cbd5e1;
-  background: rgba(248, 250, 252, 0.97);
+  border-bottom: 1px solid var(--omi-workspace-rule, #cbd5e1);
+  background: var(--omi-workspace-toolbar, rgba(248, 250, 252, 0.97));
   color: #1e293b;
   backdrop-filter: blur(8px);
 }
@@ -847,9 +849,9 @@
   display: inline-flex;
   min-width: 0;
   padding: 0.16rem;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--omi-workspace-rule, #cbd5e1);
   border-radius: 999px;
-  background: #e8edf3;
+  background: var(--omi-workspace-switch, #e8edf3);
 }
 
 .publication-document-view-switch button {
@@ -872,7 +874,7 @@
 
 .publication-document-view-switch button:hover,
 .publication-document-view-switch button:focus-visible {
-  color: #521721;
+  color: var(--omi-workspace-active, #521721);
   outline: none;
 }
 
@@ -882,7 +884,7 @@
 
 .publication-document-view-switch button[aria-pressed='true'] {
   background: #fff;
-  color: #521721;
+  color: var(--omi-workspace-active, #521721);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
 }
 
@@ -2577,11 +2579,11 @@
 }
 @media (min-width: 1151px) {
   .publication-style-editor-shell--with-ribbon {
-    grid-template-columns: 3.5rem minmax(0, 1fr);
+    grid-template-columns: var(--omi-workspace-rail) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
   .publication-style-editor-shell--with-ribbon.publication-style-editor-shell--panel-open {
-    grid-template-columns: 3.5rem minmax(0, 1fr) min(var(--omi-publication-panel-width, 260px), 43vw);
+    grid-template-columns: var(--omi-workspace-rail) minmax(0, 1fr) min(var(--omi-publication-panel-width, 260px), 43vw);
   }
   .publication-style-editor-shell--with-ribbon > .publication-style-ribbon {
     display: contents;

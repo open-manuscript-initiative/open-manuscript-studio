@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
+import { ArtworkTool, ArtworkWorkspace } from './ArtworkWorkspace';
+import { Check, Crop as CropIcon, FlipHorizontal, FlipVertical, Image as ImageIcon, Maximize, PenTool, Scaling,
+  SlidersHorizontal, RotateCcw, RotateCw, Undo2, Redo2, X } from 'lucide-react';
 import {
   applyImageEditingSession, loadImageEditingSession, restoreImageEditingSession,
   type ImageEditingSession,
@@ -56,6 +58,8 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
   const traceCopy = getRasterVectorizationCopy(locale);
   const titleId = useId(), descriptionId = useId(), cropHintId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const imageSections = useRef<Partial<Record<'crop' | 'orientation' | 'size' | 'adjustments', HTMLFieldSetElement | null>>>({});
+  const [largePreview, setLargePreview] = useState(false);
   const sourceBoard = useRef<HTMLDivElement>(null);
   const cropStage = useRef<HTMLDivElement>(null);
   const drag = useRef<CropDrag | null>(null);
@@ -204,7 +208,7 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
     observer?.observe(element);
     window.addEventListener('resize', measure);
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
-  }, [session, editMode]);
+  }, [session, editMode, largePreview]);
 
   function close() {
     if (closed.current) return;
@@ -436,10 +440,19 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
 
   const error = stale ? copy.stale : mutationBlocked ? copy.locked : failure ? errorText(failure, copy, vector)
     : dirty && outputTooLarge ? copy.outputLimit : '';
+  const tracing = rasterSource ? <RasterVectorizationControls locale={locale} settings={traceSettings}
+        disabled={unavailable || vectorPending} locked={geometryLocked} pending={tracePending} hasVector={vector}
+        objectMode={vector && editMode === 'objects'}
+        summary={traceSummary && traceSummary.svg === vectorSvg ? traceSummary : undefined} error={traceError}
+        onChange={settings => { setTraceSettings(settings); setTraceError(undefined); }}
+        onTrace={() => void traceRaster()} onCancel={cancelTrace} /> : null;
+  const objects = vector && editMode === 'objects' && vectorSvg !== undefined;
   return createPortal(<dialog ref={dialog} className="image-editor-dialog" aria-labelledby={titleId}
     aria-describedby={descriptionId} onCancel={event => { event.preventDefault(); close(); }} onKeyDown={keyDown}>
     <header className="image-editor-header">
-      <div><h2 id={titleId}>{copy.title}</h2><p id={descriptionId}>{copy.description}</p></div>
+      <h2 id={titleId}>{objects ? <PenTool size={17} aria-hidden="true" /> : <ImageIcon size={17} aria-hidden="true" />}{copy.title}</h2>
+      <span className="artwork-name">{session?.visual.fileName}</span>
+      <span id={descriptionId} className="image-editor-sr-only">{copy.description}</span>
       <button type="button" className="image-editor-close" aria-label={copy.close} onClick={close}><X size={20} aria-hidden="true" /></button>
     </header>
     {loading ? <p className="image-editor-loading" role="status">{copy.loading}</p> : null}
@@ -451,25 +464,77 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
           <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
         </div>
         {session.canRestore ? <button type="button" disabled={unavailable || vectorPending} onClick={() => void apply(true)}>{copy.restore}</button> : null}
+        {vector ? <div className="artwork-switch" role="group" aria-label={vectorCopy.mode}>
+          <button type="button" disabled={unavailable || vectorPending} aria-pressed={editMode === 'image'} onClick={() => setEditMode('image')}><ImageIcon size={14} aria-hidden="true" />{vectorCopy.wholeImage}</button>
+          <button type="button" disabled={unavailable || geometryLocked || vectorPending} aria-pressed={editMode === 'objects'} onClick={() => setEditMode('objects')}><PenTool size={14} aria-hidden="true" />{vectorCopy.objects}</button>
+        </div> : null}
       </div>
-      {vector ? <div className="image-editor-button-row" role="group" aria-label={vectorCopy.mode}>
-        <button type="button" disabled={unavailable || vectorPending} aria-pressed={editMode === 'image'} onClick={() => setEditMode('image')}>{vectorCopy.wholeImage}</button>
-        <button type="button" disabled={unavailable || geometryLocked || vectorPending} aria-pressed={editMode === 'objects'} onClick={() => setEditMode('objects')}>{vectorCopy.objects}</button>
-        <span className="image-editor-hint">{rasterSource ? traceCopy.retained : vectorCopy.retained}</span>
-      </div> : null}
-      {rasterSource ? <RasterVectorizationControls locale={locale} settings={traceSettings}
-        disabled={unavailable || vectorPending} locked={geometryLocked} pending={tracePending} hasVector={vector}
-        objectMode={vector && editMode === 'objects'}
-        summary={traceSummary && traceSummary.svg === vectorSvg ? traceSummary : undefined} error={traceError}
-        onChange={settings => { setTraceSettings(settings); setTraceError(undefined); }}
-        onTrace={() => void traceRaster()} onCancel={cancelTrace} /> : null}
       {geometryLocked ? <p className="image-editor-notice" role="status">{copy.geometryLocked}</p> : null}
-      {vector && editMode === 'objects' && vectorSvg !== undefined ? <VectorArtworkEditor value={vectorSvg} onChange={changeVector}
-        onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} /> : <>
-      <div className="image-editor-previews">
-        <section className="image-editor-preview-panel" aria-label={copy.source}>
-          <div className="image-editor-preview-heading"><h3>{copy.source}</h3></div>
-          <div className="image-editor-board" ref={sourceBoard}>
+      {objects ? <VectorArtworkEditor tracing={tracing} value={vectorSvg} onChange={changeVector}
+        onEndGroup={endGroup} onPendingChange={setVectorPending} disabled={unavailable || geometryLocked} locale={locale} /> :
+      <ArtworkWorkspace label={vectorCopy.wholeImage} dockLabel={copy.inspector} disabled={unavailable}
+        tools={reveal => <>
+          {([['crop', CropIcon], ['orientation', RotateCw], ['size', Scaling], ['adjustments', SlidersHorizontal]] as const).map(([key, icon]) =>
+            <ArtworkTool key={key} icon={icon} label={copy[key]} disabled={unavailable || (geometryLocked && key !== 'adjustments')}
+              onClick={() => { if (key === 'crop') setLargePreview(false); reveal(imageSections.current[key] ?? null); }} />)}
+          <hr />
+          <ArtworkTool icon={Maximize} label={copy.expandPreview} aria-pressed={largePreview}
+            onClick={() => setLargePreview(current => !current)} />
+        </>}
+        toolbar={<>
+          <strong>{largePreview ? copy.preview : copy.source}</strong>
+            <div className="image-editor-compare artwork-switch" role="group" aria-label={copy.compare}>
+              <button type="button" aria-pressed={comparison === 'original'} onClick={() => setComparison('original')}>{copy.original}</button>
+              <button type="button" aria-pressed={comparison === 'edited'} onClick={() => setComparison('edited')}>{copy.edited}</button>
+            </div>
+        </>}
+        hint={largePreview ? copy.preview : copy.cropHint}
+        dock={<aside className="image-editor-controls" aria-label={vectorCopy.properties}>
+        <h3><SlidersHorizontal size={15} aria-hidden="true" />{vectorCopy.properties}</h3>
+        {tracing}
+        <fieldset tabIndex={-1} ref={element => { imageSections.current.crop = element; }} disabled={unavailable || geometryLocked}><legend>{copy.crop}</legend>
+          <label>{copy.aspect}<select value={history.present.aspect} onChange={event => selectAspect(event.target.value as Aspect)}>
+            {([['free', copy.free], ['original', copy.originalAspect], ['square', copy.square], ['4:3', copy.landscape43], ['3:2', copy.landscape32], ['16:9', copy.wide], ['3:4', copy.portrait]] as const).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+          </select></label>
+          <div className="image-editor-numbers">
+            <NumberField label={copy.cropX} value={cropPixels.x} min={0} max={Math.max(0, sourceWidth - cropPixels.width)} onChange={value => numericCrop('x', value)} onEnd={endGroup} />
+            <NumberField label={copy.cropY} value={cropPixels.y} min={0} max={Math.max(0, sourceHeight - cropPixels.height)} onChange={value => numericCrop('y', value)} onEnd={endGroup} />
+            <NumberField label={copy.cropWidth} value={cropPixels.width} min={Math.min(1, cropPixels.width)} max={sourceWidth - cropPixels.x} onChange={value => numericCrop('width', value)} onEnd={endGroup} />
+            <NumberField label={copy.cropHeight} value={cropPixels.height} min={Math.min(1, cropPixels.height)} max={sourceHeight - cropPixels.y} onChange={value => numericCrop('height', value)} onEnd={endGroup} />
+          </div>
+          <button type="button" onClick={() => change({ ...recipe, crop: { x: 0, y: 0, width: 1, height: 1 } }, null, 'free')}>{copy.fullImage}</button>
+        </fieldset>
+        <div className="image-editor-control-column">
+          <fieldset tabIndex={-1} ref={element => { imageSections.current.orientation = element; }} disabled={unavailable || geometryLocked}><legend>{copy.orientation}</legend>
+            <div className="image-editor-button-row">
+              <button type="button" onClick={() => patch({ rotation: wrapAngle(recipe.rotation - 90) })}><RotateCcw size={16} aria-hidden="true" />{copy.rotateLeft}</button>
+              <button type="button" onClick={() => patch({ rotation: wrapAngle(recipe.rotation + 90) })}><RotateCw size={16} aria-hidden="true" />{copy.rotateRight}</button>
+            </div>
+            <NumberField label={copy.rotation} value={recipe.rotation} min={-180} max={180} onChange={rotation => patch({ rotation }, 'rotation')} onEnd={endGroup} />
+            <div className="image-editor-button-row">
+              <button type="button" aria-pressed={recipe.flipX} onClick={() => patch({ flipX: !recipe.flipX })}><FlipHorizontal size={15} aria-hidden="true" />{copy.flipHorizontal}</button>
+              <button type="button" aria-pressed={recipe.flipY} onClick={() => patch({ flipY: !recipe.flipY })}><FlipVertical size={15} aria-hidden="true" />{copy.flipVertical}</button>
+            </div>
+          </fieldset>
+          <fieldset tabIndex={-1} ref={element => { imageSections.current.size = element; }} disabled={unavailable || geometryLocked}><legend>{copy.size}</legend>
+            <NumberField label={copy.outputWidth} value={recipe.outputWidth ?? outputSize?.width ?? 1} min={1} max={vector ? IMAGE_EDIT_MAX_OUTPUT_EDGE : Math.min(IMAGE_EDIT_MAX_OUTPUT_EDGE, nativeSize?.width ?? Math.max(sourceWidth, sourceHeight))}
+              onChange={outputWidth => patch({ outputWidth: Math.round(outputWidth) }, 'output-width')} onEnd={endGroup} />
+            <small className="image-editor-hint">{copy.proportional}</small>
+            <button type="button" disabled={recipe.outputWidth === undefined} onClick={() => patch({ outputWidth: undefined })}>{copy.nativeSize}</button>
+          </fieldset>
+        </div>
+        <fieldset tabIndex={-1} ref={element => { imageSections.current.adjustments = element; }} disabled={unavailable}><legend>{copy.adjustments}</legend>
+          {(['brightness', 'contrast', 'saturation'] as const).map(key => <label key={key}>
+            <span className="image-editor-range-label"><span>{copy[key]}</span><output>{recipe[key] > 0 ? '+' : ''}{recipe[key]}</output></span>
+            <input type="range" aria-label={copy[key]} min={-100} max={100} step={1} value={recipe[key]}
+              onChange={event => patch({ [key]: event.currentTarget.valueAsNumber }, key)} onPointerUp={endGroup} onKeyUp={endGroup} onBlur={endGroup} />
+          </label>)}
+          <label className="image-editor-checkbox"><input type="checkbox" checked={recipe.grayscale} onChange={event => patch({ grayscale: event.target.checked })} />{copy.grayscale}</label>
+        </fieldset>
+        </aside>}>
+      <div className="image-editor-previews" data-expanded={largePreview}>
+        <section className="image-editor-preview-panel" aria-label={copy.source} hidden={largePreview}>
+          <div className="image-editor-board" style={boardStyle(sourceWidth, sourceHeight)} ref={sourceBoard}>
             <div className="image-editor-crop-stage" ref={cropStage}
               style={{ width: sourceWidth * displayScale, height: sourceHeight * displayScale }}
               onPointerDown={event => startCrop(event, 'create')} onPointerMove={moveCrop}
@@ -488,16 +553,12 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
             </div>
           </div>
           <p className="image-editor-preview-meta">{copy.sourceSize}: {sourceWidth} × {sourceHeight} {copy.pixels}</p>
-          <p className="image-editor-hint">{copy.cropHint}</p><span id={cropHintId} className="image-editor-sr-only">{copy.cropKeyboard}</span>
+          <span id={cropHintId} className="image-editor-sr-only">{copy.cropKeyboard}</span>
         </section>
         <section className="image-editor-preview-panel" aria-label={copy.preview}>
-          <div className="image-editor-preview-heading"><h3>{copy.preview}</h3>
-            <div className="image-editor-compare" role="group" aria-label={copy.compare}>
-              <button type="button" aria-pressed={comparison === 'original'} onClick={() => setComparison('original')}>{copy.original}</button>
-              <button type="button" aria-pressed={comparison === 'edited'} onClick={() => setComparison('edited')}>{copy.edited}</button>
-            </div>
-          </div>
-          <div className="image-editor-board" aria-busy={!previewReady && comparison === 'edited'}>
+          <div className="image-editor-board"
+            style={comparison === 'edited' && outputSize ? boardStyle(outputSize.width, outputSize.height) : boardStyle(sourceWidth, sourceHeight)}
+            aria-busy={!previewReady && comparison === 'edited'}>
             {comparison === 'original' ? <img src={sourceUrl} alt={session.visual.alt || copy.original} />
               : previewReady ? <img src={preview.url} alt={session.visual.alt || copy.edited} />
                 : <span>{failure?.phase === 'preview' ? copy.previewFailed : copy.preparing}</span>}
@@ -506,56 +567,20 @@ export function ImageEditorDialog({ blockId, onClose }: { blockId: string; onClo
             <span role="status" aria-live="polite">{previewReady ? copy.previewReady : failure?.phase === 'preview' ? '' : copy.preparing}</span></div>
         </section>
       </div>
-      <div className="image-editor-controls">
-        <fieldset disabled={unavailable || geometryLocked}><legend>{copy.crop}</legend>
-          <label>{copy.aspect}<select value={history.present.aspect} onChange={event => selectAspect(event.target.value as Aspect)}>
-            {([['free', copy.free], ['original', copy.originalAspect], ['square', copy.square], ['4:3', copy.landscape43], ['3:2', copy.landscape32], ['16:9', copy.wide], ['3:4', copy.portrait]] as const).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-          </select></label>
-          <div className="image-editor-numbers">
-            <NumberField label={copy.cropX} value={cropPixels.x} min={0} max={Math.max(0, sourceWidth - cropPixels.width)} onChange={value => numericCrop('x', value)} onEnd={endGroup} />
-            <NumberField label={copy.cropY} value={cropPixels.y} min={0} max={Math.max(0, sourceHeight - cropPixels.height)} onChange={value => numericCrop('y', value)} onEnd={endGroup} />
-            <NumberField label={copy.cropWidth} value={cropPixels.width} min={Math.min(1, cropPixels.width)} max={sourceWidth - cropPixels.x} onChange={value => numericCrop('width', value)} onEnd={endGroup} />
-            <NumberField label={copy.cropHeight} value={cropPixels.height} min={Math.min(1, cropPixels.height)} max={sourceHeight - cropPixels.y} onChange={value => numericCrop('height', value)} onEnd={endGroup} />
-          </div>
-          <button type="button" onClick={() => change({ ...recipe, crop: { x: 0, y: 0, width: 1, height: 1 } }, null, 'free')}>{copy.fullImage}</button>
-        </fieldset>
-        <div className="image-editor-control-column">
-          <fieldset disabled={unavailable || geometryLocked}><legend>{copy.orientation}</legend>
-            <div className="image-editor-button-row">
-              <button type="button" onClick={() => patch({ rotation: wrapAngle(recipe.rotation - 90) })}><RotateCcw size={16} aria-hidden="true" />{copy.rotateLeft}</button>
-              <button type="button" onClick={() => patch({ rotation: wrapAngle(recipe.rotation + 90) })}><RotateCw size={16} aria-hidden="true" />{copy.rotateRight}</button>
-            </div>
-            <NumberField label={copy.rotation} value={recipe.rotation} min={-180} max={180} onChange={rotation => patch({ rotation }, 'rotation')} onEnd={endGroup} />
-            <div className="image-editor-button-row">
-              <button type="button" aria-pressed={recipe.flipX} onClick={() => patch({ flipX: !recipe.flipX })}>{copy.flipHorizontal}</button>
-              <button type="button" aria-pressed={recipe.flipY} onClick={() => patch({ flipY: !recipe.flipY })}>{copy.flipVertical}</button>
-            </div>
-          </fieldset>
-          <fieldset disabled={unavailable || geometryLocked}><legend>{copy.size}</legend>
-            <NumberField label={copy.outputWidth} value={recipe.outputWidth ?? outputSize?.width ?? 1} min={1} max={vector ? IMAGE_EDIT_MAX_OUTPUT_EDGE : Math.min(IMAGE_EDIT_MAX_OUTPUT_EDGE, nativeSize?.width ?? Math.max(sourceWidth, sourceHeight))}
-              onChange={outputWidth => patch({ outputWidth: Math.round(outputWidth) }, 'output-width')} onEnd={endGroup} />
-            <small className="image-editor-hint">{copy.proportional}</small>
-            <button type="button" disabled={recipe.outputWidth === undefined} onClick={() => patch({ outputWidth: undefined })}>{copy.nativeSize}</button>
-          </fieldset>
-        </div>
-        <fieldset disabled={unavailable}><legend>{copy.adjustments}</legend>
-          {(['brightness', 'contrast', 'saturation'] as const).map(key => <label key={key}>
-            <span className="image-editor-range-label"><span>{copy[key]}</span><output>{recipe[key] > 0 ? '+' : ''}{recipe[key]}</output></span>
-            <input type="range" aria-label={copy[key]} min={-100} max={100} step={1} value={recipe[key]}
-              onChange={event => patch({ [key]: event.currentTarget.valueAsNumber }, key)} onPointerUp={endGroup} onKeyUp={endGroup} onBlur={endGroup} />
-          </label>)}
-          <label className="image-editor-checkbox"><input type="checkbox" checked={recipe.grayscale} onChange={event => patch({ grayscale: event.target.checked })} />{copy.grayscale}</label>
-        </fieldset>
-      </div>
-      </>}
+      </ArtworkWorkspace>}
     </div> : null}
-    {error ? <div className="image-editor-body"><p className="image-editor-error" role="alert">{error}</p></div> : null}
-    <footer className="image-editor-footer"><span className="image-editor-hint">{busy ? copy.applying : ''}</span>
+    {error ? <div className="image-editor-error" role="alert">{error}</div> : null}
+    <footer className="image-editor-footer"><span className="image-editor-hint">{busy ? copy.applying : objects ? (rasterSource ? traceCopy.retained : vectorCopy.retained) : copy.description}</span>
       <div className="image-editor-actions"><button type="button" onClick={close}>{copy.cancel}</button>
         <button type="button" className="image-editor-primary" disabled={loading || unavailable || vectorPending || !dirty || !previewReady || !outputSize || outputTooLarge}
-          onClick={() => void apply()}>{busy ? copy.applying : copy.apply}</button></div>
+          onClick={() => void apply()}><Check size={15} aria-hidden="true" />{busy ? copy.applying : copy.apply}</button></div>
     </footer>
   </dialog>, document.body);
+}
+
+function boardStyle(width: number, height: number) {
+  const ratio = width / height;
+  return { aspectRatio: ratio, width: 'min(100%, calc((100cqh - 3.5rem) * ' + ratio + '))' };
 }
 
 function NumberField({ label, value, min, max, onChange, onEnd }: {

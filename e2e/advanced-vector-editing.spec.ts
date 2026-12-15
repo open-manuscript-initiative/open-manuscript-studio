@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { fillStudioField } from './support/fillStudioField';
 import { advancedVectorBlock, advancedVectorSource, openAdvancedVectorEditor, vectorCanvasPoint, vectorDraft, vectorDraftAttribute, vectorDraftPixel } from './support/advancedVectorFixture';
 
@@ -333,6 +333,15 @@ test('pen uses the release position when the final pointer move is coalesced', a
   expect(Math.abs(Number(await handle.getAttribute('cy')) - 125)).toBeLessThan(1.5);
 });
 
+async function checkEffectWorkspace(dialog: Locator) {
+  const panel = dialog.locator('.vector-effect-editor');
+  const canvas = panel.getByRole('application');
+  await expect(canvas).toBeInViewport({ ratio: .99 });
+  const drawing = (await canvas.boundingBox())!, inspector = (await panel.locator('.vector-editor-properties').boundingBox())!;
+  expect(drawing.width).toBeGreaterThan(inspector.width);
+  expect(drawing.x + drawing.width).toBeLessThanOrEqual(inspector.x + 1);
+}
+
 for (const effect of ['clip', 'mask'] as const) {
   test('canvas edits a shared two-part ' + effect + ' in object coordinates and commits only one undo step', async ({ page }) => {
     const clip = effect === 'clip', tag = clip ? 'clipPath' : 'mask';
@@ -351,6 +360,7 @@ for (const effect of ['clip', 'mask'] as const) {
       await dialog.getByRole('button', { name: clip ? 'Edit clipping path on canvas 2' : 'Edit mask on canvas 2' }).click();
       await dialog.locator('[data-effect-outline]').waitFor();
       await dialog.locator('.vector-effect-editor img').waitFor();
+      await checkEffectWorkspace(dialog);
       await dialog.getByRole('application', { name: 'Vector canvas' }).scrollIntoViewIfNeeded();
     };
     await open();
@@ -468,6 +478,7 @@ test('on-canvas linear gradient changes rendered fill only on the chosen shape, 
   const target = await vectorDraftPixel(page, 140, 100);
   await dialog.getByRole('button', { name: 'Edit gradient on canvas' }).click();
   const panel = dialog.locator('.vector-gradient-editor');
+  await checkEffectWorkspace(dialog);
   await panel.getByRole('application').scrollIntoViewIfNeeded();
   await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeDisabled();
   const handle = panel.locator('[data-gradient-handle="end"]');
@@ -604,6 +615,7 @@ test('path canvas projects a drag onto a transformed curve and applies only the 
   const apply = dialog.getByRole('button', { name: 'Apply path edit' });
   const parameter = dialog.getByRole('spinbutton', { name: 'Segment parameter (%)' });
   await expect(apply).toBeEnabled();
+  await checkEffectWorkspace(dialog);
   await canvas.scrollIntoViewIfNeeded();
   const middle = await vectorCanvasPoint(page, 200, 80), quarter = await vectorCanvasPoint(page, 120, 90);
   await page.mouse.move(middle.x, middle.y);
@@ -927,4 +939,48 @@ test('Bézier handles elevate a transformed quadratic and the closing edge witho
   await dialog.getByRole('button', { name: 'Select all nodes', exact: true }).click();
   await expect(mode).toHaveCount(0);
   await expect(dialog.locator('[data-bezier-side]')).toHaveCount(0);
+});
+
+test('image and object modes keep the publication rail, canvas and collapsible inspector around the same draft', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  const dock = dialog.locator('.artwork-dock'), rail = dialog.locator('.artwork-rail'), center = dialog.locator('.artwork-center');
+  const toggle = button('Show or hide properties');
+  async function checkLayout() {
+    const tools = await rail.boundingBox(), canvas = await center.boundingBox(), panel = await dock.boundingBox();
+    expect(tools!.x + tools!.width).toBeLessThanOrEqual(canvas!.x + 1);
+    expect(canvas!.x + canvas!.width).toBeLessThanOrEqual(panel!.x + 1);
+    await expect(button('Apply changes')).toBeInViewport();
+    return { x: canvas!.x, width: canvas!.width, background: await center.evaluate(el => getComputedStyle(el).backgroundColor) };
+  }
+  const layout = await checkLayout();
+  await dialog.locator('[data-element-id="rectangle"]').click();
+  await fillStudioField(dialog.getByRole('textbox', { name: 'Fill', exact: true }), '#448844');
+  await expect.poll(() => vectorDraftAttribute(page, 'rectangle', 'fill')).toBe('#448844');
+  const draft = await vectorDraft(page);
+  await toggle.press('Enter');
+  await expect(dock).toBeHidden();
+  expect((await center.boundingBox())!.width).toBeGreaterThan(layout.width);
+  await toggle.press('Space');
+  await expect(dock).toBeVisible();
+  await button('Layers and objects').click();
+  await expect(dialog.locator('.vector-editor-elements')).toBeHidden();
+  await expect(dialog.getByRole('textbox', { name: 'Fill', exact: true })).toHaveValue('#448844');
+  await button('Whole image').click();
+  expect(await checkLayout()).toEqual(layout);
+  await button('Enlarge preview').click();
+  await expect(dialog.locator('.image-editor-crop-stage')).toBeHidden();
+  await toggle.click();
+  await button('Crop').click();
+  await expect(dock).toBeVisible();
+  await expect(dialog.locator('.image-editor-crop-stage')).toBeVisible();
+  await button('Image adjustments').click();
+  await expect(dialog.getByRole('slider', { name: 'Brightness' })).toBeInViewport();
+  await button('Object editing').click();
+  await expect.poll(() => vectorDraft(page)).toBe(draft);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  expect((await rail.boundingBox())!.width).toBeGreaterThan((await rail.boundingBox())!.height);
+  await expect(dialog.getByRole('application', { name: 'Vector canvas' })).toBeInViewport({ ratio: .99 });
+  await button('Undo').click();
+  await expect.poll(() => vectorDraftAttribute(page, 'rectangle', 'fill')).not.toBe('#448844');
 });
