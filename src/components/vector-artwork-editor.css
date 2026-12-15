@@ -91,3 +91,6 @@
 .vector-gradient-editor .vector-editor-properties input[type="color"] { min-height: 2rem; padding: .1rem; }
 .vector-path-editor .vector-editor-properties label { overflow-wrap: anywhere; }
 .vector-path-editor .vector-editor-properties input[type="number"] { width: 100%; max-width: none; }
+.vector-node-arrange button { min-width: 0; overflow-wrap: anywhere; font-size: .79rem; }
+.vector-node-controls output[data-node-count] { grid-column: 1 / -1; font-size: .8rem; font-weight: 600; }
+.vector-node--end.is-selected { fill: #1555a4; stroke: #fff; }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
+import { placeVectorNodes, removeVectorNodes, vectorNodeLayout, vectorNodesInBox } from '../src/services/vectorNodeSelection.ts';
 import {
   applyVectorDocumentEdit as edit, inspectVectorDocument as inspect, readVectorPath as path,
   serializeVectorPath, editVectorPathNode, insertVectorPathNode, deleteVectorPathNode, shapeVectorPathNode,
@@ -197,4 +198,76 @@ test('whole-path replacement converts shapes and node edits refuse unsafe or mis
   assert.deepEqual(element(converted, 'r').bounds, { x: 1, y: 2, width: 7, height: 2 });
   assert.throws(() => edit(source, { type: 'path-node', id: 'missing', index: 1, point: 'end', x: 4, y: 4 }));
   assert.throws(() => inspect(svg('<script>alert(1)</script><rect width="10" height="10"/>')));
+});
+
+test('node layout merges only explicit closed seams and box selection uses canvas space', () => {
+  const shape = path('M0 0 L10 0 L10 10 Q0 10 0 0 Z M0 0 L10 0 L0 0');
+  const layout = vectorNodeLayout(shape);
+  assert.deepEqual(layout.anchors, [0, 1, 2, 5, 6, 7]);
+  assert.deepEqual(layout.canonical, [0, 1, 2, 0, -1, 5, 6, 7]);
+  assert.deepEqual(vectorNodesInBox(shape, [0, 2, -3, 0, 80, 5], { x: 50, y: 25, width: 30, height: 0 }), [1, 2, 6]);
+  assert.deepEqual(vectorNodesInBox(shape, [1, 0, 0, 1, 0, 0], { x: 0, y: 0, width: 0, height: 0 }), [0, 5, 7]);
+});
+
+test('a translated counter keeps cubic handles, shared quadratic control and arc parameters exactly once', () => {
+  const shape = path('M0 0 L100 0 L50 100 Z M20 20 Q25 15 30 20 A5 5 0 0 1 30 30 C25 35 15 30 20 20 Z');
+  const original = structuredClone(shape);
+  const moved = placeVectorNodes(shape, [0, 2, -3, 0, 80, 5], [4, 5, 6, 7], { type: 'move', dx: -9, dy: 8 });
+  assert.deepEqual(moved, path('M0 0 L100 0 L50 100 Z M24 23 Q29 18 34 23 A5 5 0 0 1 34 33 C29 38 19 33 24 23 Z'));
+  assert.deepEqual(shape, original);
+  assert.deepEqual(placeVectorNodes(shape, [0, 2, -3, 0, 80, 5], [7, 5, 6], { type: 'move', space: 'local', dx: 4, dy: 3 }), moved);
+});
+
+test('moving an anchor updates just its attached cubic handles, including both sides of a closing seam', () => {
+  const shape = path('M0 0 C0 5 5 10 10 10 C15 10 10 0 0 0 Z M0 0 Q10 15 20 0');
+  for (const index of [0, 1, 2, 4, 5]) {
+    const moved = placeVectorNodes(shape, [1, 0, 0, 1, 0, 0], [index], { type: 'move', dx: 2, dy: 3 });
+    assert.deepEqual(moved, editVectorPathNode(shape, index, 'end', shape[index]!.x! + 2, shape[index]!.y! + 3));
+  }
+});
+
+test('alignment keeps the canvas reference fixed under skew, reflection and non-uniform scaling', () => {
+  const shape = path('M10 10 L25 20 L50 5 L30 8');
+  const matrix = parseVectorTransform('translate(30 12) skewX(30) scale(-2 3)');
+  const moved = placeVectorNodes(shape, matrix, [0, 1, 2], { type: 'align', axis: 'x', reference: 1 });
+  const point = (s: typeof shape[number]) => transformVectorPoint(matrix, s.x!, s.y!);
+  for (const i of [0, 1, 2]) {
+    close(point(moved[i]!).x, point(shape[1]!).x);
+    close(point(moved[i]!).y, point(shape[i]!).y);
+  }
+  assert.deepEqual(moved.slice(3), shape.slice(3));
+});
+
+test('distribution sorts spatially without reordering segments, leaving the two extremes fixed', () => {
+  const shape = path('M5 10 L2 30 L3 15 L4 25');
+  const moved = placeVectorNodes(shape, [0, 1, -3, 0, 100, 4], [2, 0, 3, 1], { type: 'distribute', axis: 'x' });
+  assert.deepEqual(moved[0], shape[0]); assert.deepEqual(moved[1], shape[1]);
+  close(moved[2]!.y!, 10 + 20 / 3); close(moved[3]!.y!, 30 - 20 / 3);
+  assert.deepEqual(moved.map(s => s.x), shape.map(s => s.x));
+});
+
+test('simultaneous deletion promotes a surviving start and refuses to erase any counter', () => {
+  const shape = path('M0 0 L10 0 L10 10 L0 10 C-2 5 -2 0 0 0 Z M1 1 L2 1 L1 2 Z');
+  const original = structuredClone(shape);
+  assert.deepEqual(removeVectorNodes(shape, [4, 1]).segments, path('M10 10 L0 10 Z M1 1 L2 1 L1 2 Z'));
+  assert.deepEqual(removeVectorNodes(shape, [0, 4]).segments, path('M10 0 L10 10 L0 10 Z M1 1 L2 1 L1 2 Z'));
+  const inner = removeVectorNodes(shape, [7, 1]);
+  assert.equal(inner.nodeIndex, 6);
+  assert.deepEqual(inner.segments[inner.nodeIndex], { command: 'L', x: 1, y: 2 });
+  assert.throws(() => removeVectorNodes(shape, [1, 6, 7]));
+  assert.throws(() => removeVectorNodes(shape, [0, 1, 2]));
+  assert.deepEqual(shape, original);
+});
+
+test('invalid node selection, singular canvas transforms and non-finite moves fail before editing', () => {
+  const shape = path('M1 1 L2 2 L3 3 Z');
+  const matrix = parseVectorTransform('scale(2)');
+  for (const indices of [[], [-1], [1.5], [3], [4]]) {
+    assert.throws(() => placeVectorNodes(shape, matrix, indices, { type: 'move', dx: 5, dy: 2 }));
+    assert.throws(() => removeVectorNodes(shape, indices));
+  }
+  assert.throws(() => placeVectorNodes(shape, matrix, [0, 1], { type: 'move', dx: NaN, dy: 0 }));
+  assert.throws(() => placeVectorNodes(shape, [0, 0, 0, 1, 1, 1], [1], { type: 'move', dx: 2, dy: 5 }));
+  assert.throws(() => placeVectorNodes(shape, matrix, [0, 1], { type: 'align', axis: 'x', reference: 2 }));
+  assert.throws(() => placeVectorNodes(shape, matrix, [0, 1], { type: 'distribute', axis: 'y' }));
 });

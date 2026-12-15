@@ -141,6 +141,42 @@ A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
 
+### Több csomópont szerkesztése
+
+A **Csomópontok** eszközben egy útvonalon belül több pontot is módosíthatsz.
+Például egy körvonalakká alakított O betű belső nyílását úgy tolhatod el, hogy
+közben a külső körvonala a helyén marad.
+
+1. Az elemlistában jelöld ki a betűt, majd kattints a belső görbe egyik pontjára.
+2. Válaszd az **Alútvonal kijelölése** gombot. A zárt kontúr egybeeső kezdő-
+   és végpontja egyetlen pontként mozog.
+3. Húzd a kijelölt pontok egyikét, vagy használd a nyilakat. Egy leütés egy
+   vászonegység, a **Shift** lenyomásával tíz. Az illesztés a megfogott pontot
+   követi, és az összes kijelölt pont ugyanannyit mozdul. Az **Alt** ideiglenesen
+   kikapcsolja az illesztést.
+4. A húzást az **Esc** megszakítja. A befejezett mozgatás egy lépésben
+   visszavonható.
+
+A kijelöléshez húzhatsz keretet a pontok köré. A **Shift** nyomva tartásával
+újabb keretet adhatsz a kijelöléshez, egy pontra kattintva pedig felveheted
+vagy kiveheted azt. Érintőképernyőn kapcsold be a **Pontok kijelölése
+érintésenként** lehetőséget. A pontokat a vásznon vagy a **Csomópont**
+listában választhatod ki. Mozgatás előtt kapcsold ki az érintéses kijelölést.
+Az aktív vásznon a **Ctrl+A** vagy **⌘+A** az útvonal minden csomópontját
+kijelöli. Az **Esc** nyugalmi állapotban csak az aktív pontot hagyja meg.
+
+A gyűrű jelöli az aktív pontot. Az **Igazítás az aktív X-hez** egy függőleges
+egyenesre, az **Igazítás az aktív Y-hoz** egy vízszintes egyenesre rendezi a
+kijelölt pontokat. A **Vízszintes elosztás** és a **Függőleges elosztás**
+legalább három ponttal működik. A két szélső pont a helyén marad.
+Ezek a műveletek elforgatott alakzatnál is a vászon tengelyeit követik.
+Az aktív pont helyi X vagy Y értékének átírásával az egész kijelölést eltolhatod.
+
+A vásznon a **Delete** és a **Backspace** a kijelölt pontokat törli.
+Ha bármelyik érintett alútvonalon kettőnél kevesebb pont maradna, a teljes
+rajz változatlan marad. A **Teljes objektum törlése** gombbal magát az
+objektumot távolíthatod el.
+
 ## Rétegek, rács és pontos illesztés
 
 A **Rétegek és elemek** panel megmutatja a rajz csoportjait és objektumait.
