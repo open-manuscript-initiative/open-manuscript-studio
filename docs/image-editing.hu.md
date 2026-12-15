@@ -275,6 +275,42 @@ SVG részei maradnak.
 
 ## Görbék összekötése, felvágása és párhuzamos körvonala
 
+### Pont kiválasztása a vásznon
+
+Jelölj ki egy útvonalat vagy geometriai alakzatot, majd a **Haladó útvonalműveletek**
+között nyisd meg a **Vágás vagy pontbeszúrás a vásznon** nézetet. Kattints a
+körvonalra, vagy húzd a jelölőt a kívánt helyre. Nagyítás után is az eredeti
+ábra koordinátáit látod. Az illesztés segít a célzásban, az **Alt** átmenetileg
+kikapcsolja. A pont mindig a görbén marad.
+
+- Az **Útvonal felvágása** két részre osztja a nyitott görbét. Zárt alakzatnál
+  ugyanott lesz az új kezdőpont és végpont. A részeket a létrejött csoportban
+  külön is kijelölheted. A nyitott útvonal legelső és legutolsó pontján nincs
+  mit kettévágni.
+- A **Csomópont beszúrása** egyben hagyja az útvonalat, és kijelöli az új
+  csomópontot. Így például egy körvonalakká alakított betű belső ívét is
+  módosíthatod a lyukak megőrzésével. Összetett útvonalon a vágáshoz előbb
+  válaszd szét az alútvonalakat.
+- Az **Útvonalszakasz** listából átfedő vonalaknál is kiválaszthatod a kívánt
+  szakaszt. A **Szakaszparaméter (%)** mezőben 0 a szakasz eleje, 100 a vége.
+  A 25 érték Bézier-görbén a 0,25 paraméterhez, ellipszisíven a befutott szög
+  negyedéhez tartozik. Ez eltérhet az ívhossz negyedétől. Aktív vásznon a
+  nyilakkal 1, **Shift** mellett 10, **Alt** mellett 0,1 százalékpontot léphetsz.
+
+Két nyitott útvonal kijelölésekor válaszd az **Összekötés a vásznon** gombot.
+A négyzet a kezdőpont, a kör a végpont. Kattints mindkét útvonalon egy-egy
+jelre, vagy használd a **Legközelebbi végpontok kiválasztása** gombot.
+A szaggatott vonal a tervezett összekötést mutatja. Az egymást fedő pontokat
+a két legördülő listában külön is kiválaszthatod.
+
+A **Szerkesztési jelek elrejtése** opcióval ellenőrizd a kitöltést és a
+vonalvégeket. Az **Útvonalmódosítás alkalmazása** vagy az aktív vásznon az
+**Enter** a kész előnézetet egyetlen visszavonható lépésben rögzíti.
+Az **Esc** húzás közben az aktuális mozdulatot vonja vissza, egyébként
+az egész előnézetet elveti.
+
+### További útvonalműveletek
+
 - **Végpontok összekötése:** két nyitott útvonal választott kezdő- vagy
   végpontját kapcsolja össze. Szükség esetén megfordítja az útvonal irányát,
   miközben megtartja a Bézier-görbék és ellipszisívek alakját. A két útvonalnak

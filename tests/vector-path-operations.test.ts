@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ImageEditingError } from '../src/model/imageEditing.ts';
-import { inspectVectorDocument, readVectorPath } from '../src/services/vectorDocumentEditing.ts';
+import { applyVectorDocumentEdit, inspectVectorDocument, readVectorPath } from '../src/services/vectorDocumentEditing.ts';
 import { inspectSvgImage } from '../src/services/svgImageEditing.ts';
 import { applyVectorPathOperation } from '../src/services/vectorPathOperations.ts';
+import { closestEndpoints, locatePathPoint, pathCut, preparePathCanvas } from '../src/services/vectorPathCanvas.ts';
 import { buildVectorPathOperation } from '../src/services/vectorPathOperationsKernel.ts';
 import { decodeVectorPathOperationReply, type VectorPathOperationRequest, type VectorPathOperation } from '../src/services/vectorPathOperationsProtocol.ts';
 import { getVectorPathOperationsCopy, vectorPathOperationError } from '../src/i18n/vectorPathOperations.ts';
@@ -217,4 +218,66 @@ test('English, Hungarian and German controls explain approximation, holes and ac
   }
   assert.notEqual(getVectorPathOperationsCopy('hu').approximateHint, getVectorPathOperationsCopy('en').approximateHint);
   assert.notEqual(getVectorPathOperationsCopy('de').splitHint, getVectorPathOperationsCopy('en').splitHint);
+});
+
+test('canvas hit testing projects in rendered pixels and edits in the original coordinate frame', async () => {
+  const source = svg('<g transform="translate(90 5) rotate(90)"><path id="a" d="M0 0 C0 64 64 64 64 0 L80 0"/></g>');
+  const path = preparePathCanvas(source, ['a'])[0]!;
+  const hit = locatePathPoint(path, { x: 54, y: 15 }, 1.5, 3);
+  assert.equal(hit.edge.index, 1); near(hit.fraction, 0.25);
+  const edit = pathCut(path, hit)!;
+  const { state, factory } = workerFactory();
+  const result = await applyVectorPathOperation(source, ['a'], edit, { workerFactory: factory });
+  assert.equal(state.started, 1); assert.equal(state.terminated, 1);
+  assert.match(result, /M0 0 C0 16 4 28 10 36/);
+  assert.deepEqual(pathCut(path, { edge: hit.edge, fraction: 1 }), { type: 'split', nodeIndex: 1 });
+  assert.equal(pathCut(path, { edge: hit.edge, fraction: 0 }), null);
+  assert.equal(pathCut(path, { edge: path.edges.at(-1)!, fraction: 1 }), null);
+  const diagonal = preparePathCanvas(svg('<path id="a" d="M0 0 L10 10"/>'), ['a'])[0]!;
+  near(locatePathPoint(diagonal, { x: 0, y: 10 }, 2, 1).fraction, 0.2);
+});
+
+test('canvas locates arc interiors, closing edges, and the original start of a closed ring', () => {
+  const path = preparePathCanvas(svg('<path id="arc" d="M10 0 A10 10 0 0 1 0 10 L0 0 Z"/>'), ['arc'])[0]!;
+  const hit = locatePathPoint(path, { x: 5, y: Math.sqrt(75) }, 2, 2);
+  assert.equal(hit.edge.command, 'A'); near(hit.fraction, 2 / 3);
+  const closing = locatePathPoint(path, { x: 6, y: 0 }, 2, 2);
+  assert.deepEqual(pathCut(path, closing), { type: 'split', nodeIndex: 3, fraction: 0.6 });
+  assert.deepEqual(pathCut(path, { ...closing, fraction: 1 }), { type: 'split', nodeIndex: 0 });
+});
+
+test('canvas ignores zero-length edges but keeps curved loops and compound glyphs editable', () => {
+  const source = svg('<path id="a" fill-rule="evenodd" d="M0 0 L0 0 C0 80 80 80 0 0 Z M10 10 H20 V20 Z"/>');
+  const path = preparePathCanvas(source, ['a'])[0]!;
+  assert.ok(path.compound); assert.deepEqual(path.edges.map(e => e.index), [2, 5, 6, 7]);
+  const hit = locatePathPoint(path, { x: 30, y: 60 }, 1, 1);
+  assert.equal(pathCut(path, hit), null);
+  const inserted = applyVectorDocumentEdit(source, { type: 'insert-node', id: 'a', index: hit.edge.index, fraction: hit.fraction });
+  assert.match(inserted, /C0 40 20 60 30 60 C40 60 40 40 0 0 Z M10 10/);
+  assert.match(inserted, /fill-rule="evenodd"/);
+});
+
+test('nearest endpoint pair follows selection order and nested transforms', () => {
+  const source = svg(line + '<line id="b" transform="translate(40 0)" x1="30" x2="-28" y1="0" y2="0"/>');
+  const [b, a] = preparePathCanvas(source, ['b', 'a']);
+  assert.equal(b!.id, 'b');
+  assert.deepEqual(closestEndpoints(b!, a!), ['end', 'end']);
+  assert.deepEqual(b!.end, { x: 12, y: 0 });
+});
+
+test('path canvas refuses protected or unbounded geometry and closed join inputs', () => {
+  for (const flag of ['data-omi-vector-locked="true"', 'display="none"']) {
+    assert.throws(() => preparePathCanvas(svg('<g ' + flag + '>' + line + '</g>'), ['a']), /lock|show/i);
+  }
+  assert.throws(() => preparePathCanvas(svg(line), ['a', 'a']));
+  assert.throws(() => preparePathCanvas(svg(line + '<rect id="b" width="50" height="20"/>'), ['a', 'b']), /open paths/);
+  assert.throws(() => preparePathCanvas(svg('<path id="a" d="M0 0 ' + 'L1 1 '.repeat(4096) + '"/>'), ['a']), { code: 'source-limit' });
+});
+
+test('a nearby straight outline cannot win against the actual Bézier curve between hit samples', () => {
+  const d = 'M0 0 Q50 100 100 0 M0 49.94 L100 49.94';
+  const path = preparePathCanvas(svg('<path id="a" d="' + d + '"/>'), ['a'])[0]!;
+  const t = 0.515625, target = { x: t * 100, y: 200 * t * (1 - t) };
+  const hit = locatePathPoint(path, target, 8, 8);
+  assert.equal(hit.edge.command, 'Q'); near(hit.fraction, t);
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getVectorPathOperationsCopy, vectorPathOperationError } from '../i18n/vectorPathOperations';
+import { preparePathCanvas, type CanvasPath, type EndpointPair } from '../services/vectorPathCanvas';
 import { applyVectorPathOperation, type VectorPathEndpoint, type VectorPathOperation, type VectorStrokeJoin } from '../services/vectorPathOperations';
 
 export interface VectorPathOperationControlsProps {
@@ -9,10 +10,11 @@ export interface VectorPathOperationControlsProps {
   locale: string;
   disabled: boolean;
   onChange(svg: string): void;
+  onEditCanvas(paths: CanvasPath[], endpoints: EndpointPair): void;
   onPendingChange?(pending: boolean): void;
 }
 
-export function VectorPathOperationControls({ value, selected, nodeIndex, locale, disabled, onChange, onPendingChange }: VectorPathOperationControlsProps) {
+export function VectorPathOperationControls({ value, selected, nodeIndex, locale, disabled, onChange, onEditCanvas, onPendingChange }: VectorPathOperationControlsProps) {
   const copy = getVectorPathOperationsCopy(locale);
   const [firstEndpoint, setFirstEndpoint] = useState<VectorPathEndpoint>('end'), [secondEndpoint, setSecondEndpoint] = useState<VectorPathEndpoint>('start');
   const [distance, setDistance] = useState('2'), [tolerance, setTolerance] = useState('0.25'), [miterLimit, setMiterLimit] = useState('4');
@@ -63,6 +65,12 @@ export function VectorPathOperationControls({ value, selected, nodeIndex, locale
     <summary>{copy.title}</summary>
     {!selected.length || selected.length > 2 ? <p className="image-editor-hint">{copy.selection}</p> : null}
     <fieldset disabled={disabled || pending}>
+      <button type="button" disabled={!selected.length || selected.length > 2} onClick={() => {
+        try {
+          setError(undefined);
+          onEditCanvas(preparePathCanvas(value, selected), [firstEndpoint, secondEndpoint]);
+        } catch (failure) { setError(failure); }
+      }}>{selected.length === 2 ? copy.joinCanvas : copy.cutCanvas}</button>
       <div className="vector-property-grid">
         <label>{copy.first}{selected[0] ? ` (${selected[0]})` : ''}<select aria-label={copy.first} value={firstEndpoint} onChange={event => setFirstEndpoint(event.target.value as VectorPathEndpoint)}>
           <option value="start">{copy.start}</option><option value="end">{copy.end}</option>

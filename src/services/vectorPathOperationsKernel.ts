@@ -1,6 +1,6 @@
 import Clipper from 'clipper-lib';
 import { ImageEditingError } from '../model/imageEditing';
-import { readVectorPath, reverseVectorPath, serializeVectorPath, transformVectorPoint, type VectorMatrix, type VectorPathSegment } from './vectorDocumentEditing';
+import { insertVectorPathNode, readVectorPath, reverseVectorPath, serializeVectorPath, transformVectorPoint, type VectorMatrix, type VectorPathSegment } from './vectorDocumentEditing';
 import { decodeVectorPathOperationReply, validateVectorPathOperationCoordinates, validateVectorPathOperationRequest,
   VECTOR_PATH_OPERATION_COORDINATE_LIMIT, VECTOR_PATH_OPERATION_INTEGER_SCALE, VECTOR_PATH_OPERATION_MAX_DASHES,
   VECTOR_PATH_OPERATION_MAX_FLATTENED_POINTS, VECTOR_PATH_OPERATION_MAX_OUTPUT_SEGMENTS, VECTOR_PATH_OPERATION_MAX_PATHS,
@@ -85,7 +85,9 @@ function simpleContour(segments: VectorPathSegment[], open = false): Contour {
   return parts[0]!;
 }
 function exactOperation(request: VectorPathOperationRequest, paths: VectorPathSegment[][]): string[] {
-  const operation = request.operation, first = paths[0]!;
+  const operation = request.operation;
+  const first = operation.type === 'split' && operation.fraction !== undefined
+    ? insertVectorPathNode(paths[0]!, operation.nodeIndex, operation.fraction) : paths[0]!;
   if (operation.type === 'reverse') {
     contours(first); // enforce the same contour count and explicit subpath limits
     return [serializeVectorPath(reverseVectorPath(first))];

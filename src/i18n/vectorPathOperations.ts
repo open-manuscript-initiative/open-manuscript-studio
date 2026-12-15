@@ -1,5 +1,10 @@
 const ENGLISH = {
   title: 'Advanced path operations',
+  cutCanvas: 'Cut or insert on canvas', joinCanvas: 'Join on canvas', applyCanvas: 'Apply path edit', cancelCanvas: 'Discard path edit',
+  cut: 'Cut path', segment: 'Path segment', parameter: 'Segment parameter (%)', nearest: 'Choose closest endpoints', gap: 'Gap',
+  previewOnly: 'Hide editing marks', interior: 'Choose a point inside the segment.', compound: 'Separate subpaths before cutting. You can insert a node here.',
+  cutHelp: 'Click or drag along the path. Adjust the parameter with the arrow keys. Alt bypasses snapping. The percentage is a curve parameter, not a length.',
+  joinHelp: 'Choose one endpoint on each path. The dashed line shows the connection. A square marks the start and a circle marks the end.',
   reverse: 'Reverse path direction',
   join: 'Join endpoints', close: 'Close path', first: 'First path endpoint', second: 'Second path endpoint', start: 'Start', end: 'End',
   joinHint: 'Select two adjacent paths with matching paints. Endpoints are reversed when needed and connected by a straight segment.',
@@ -31,6 +36,11 @@ const ENGLISH = {
 export type VectorPathOperationsCopy = { [Key in keyof typeof ENGLISH]: string };
 const HUNGARIAN: VectorPathOperationsCopy = {
   title: 'Haladó útvonalműveletek',
+  cutCanvas: 'Vágás vagy pontbeszúrás a vásznon', joinCanvas: 'Összekötés a vásznon', applyCanvas: 'Útvonalmódosítás alkalmazása', cancelCanvas: 'Útvonalmódosítás elvetése',
+  cut: 'Útvonal felvágása', segment: 'Útvonalszakasz', parameter: 'Szakaszparaméter (%)', nearest: 'Legközelebbi végpontok kiválasztása', gap: 'Távolság',
+  previewOnly: 'Szerkesztési jelek elrejtése', interior: 'Válassz egy pontot a szakasz belsejében.', compound: 'A vágás előtt válaszd szét az alútvonalakat. Csomópontot itt is beszúrhatsz.',
+  cutHelp: 'Kattints az útvonalra, vagy húzd rajta a jelölőt. A nyílbillentyűkkel finomíthatsz, az Alt lenyomásával kikapcsolhatod az illesztést. A százalék a görbe paraméterét jelzi, nem a hosszát.',
+  joinHelp: 'Válassz egy-egy végpontot a két útvonalon. A szaggatott vonal az összekötést mutatja. A négyzet a kezdőpontot, a kör a végpontot jelöli.',
   reverse: 'Útvonal irányának megfordítása',
   join: 'Végpontok összekötése', close: 'Útvonal bezárása', first: 'Első útvonal végpontja', second: 'Második útvonal végpontja', start: 'Kezdőpont', end: 'Végpont',
   joinHint: 'Jelölj ki két szomszédos, azonos festésű útvonalat. A művelet szükség esetén megfordítja az irányukat, és egyenes szakasszal összeköti a választott végpontokat.',
@@ -60,6 +70,11 @@ const HUNGARIAN: VectorPathOperationsCopy = {
 };
 const GERMAN: VectorPathOperationsCopy = {
   title: 'Erweiterte Pfadoperationen',
+  cutCanvas: 'Auf der Zeichenfläche teilen oder Knoten einfügen', joinCanvas: 'Auf der Zeichenfläche verbinden', applyCanvas: 'Pfadänderung anwenden', cancelCanvas: 'Pfadänderung verwerfen',
+  cut: 'Pfad teilen', segment: 'Pfadsegment', parameter: 'Segmentparameter (%)', nearest: 'Nächstgelegene Endpunkte wählen', gap: 'Abstand',
+  previewOnly: 'Bearbeitungsmarken ausblenden', interior: 'Einen Punkt innerhalb des Segments wählen.', compound: 'Vor dem Teilen die Teilpfade trennen. Knoten können hier eingefügt werden.',
+  cutHelp: 'Auf den Pfad klicken oder die Markierung darauf ziehen. Mit den Pfeiltasten feinjustieren. Alt deaktiviert das Einrasten. Der Prozentwert bezeichnet den Kurvenparameter, keine Länge.',
+  joinHelp: 'Je einen Endpunkt der beiden Pfade wählen. Die gestrichelte Linie zeigt die Verbindung. Das Quadrat markiert den Anfang und der Kreis das Ende.',
   reverse: 'Pfadrichtung umkehren',
   join: 'Endpunkte verbinden', close: 'Pfad schließen', first: 'Endpunkt des ersten Pfades', second: 'Endpunkt des zweiten Pfades', start: 'Anfang', end: 'Ende',
   joinHint: 'Zwei benachbarte Pfade mit gleicher Darstellung auswählen. Bei Bedarf wird ihre Richtung umgekehrt; die gewählten Endpunkte werden durch eine gerade Strecke verbunden.',

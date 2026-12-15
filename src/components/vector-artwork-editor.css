@@ -89,3 +89,5 @@
 }
 .vector-gradient-editor .vector-gradient-strip > div { height: 1.35rem; }
 .vector-gradient-editor .vector-editor-properties input[type="color"] { min-height: 2rem; padding: .1rem; }
+.vector-path-editor .vector-editor-properties label { overflow-wrap: anywhere; }
+.vector-path-editor .vector-editor-properties input[type="number"] { width: 100%; max-width: none; }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ImageEditingError } from '../src/model/imageEditing.ts';
-import { readVectorPath, type VectorMatrix } from '../src/services/vectorDocumentEditing.ts';
+import { insertVectorPathNode, readVectorPath, type VectorMatrix } from '../src/services/vectorDocumentEditing.ts';
 import { buildVectorPathOperation } from '../src/services/vectorPathOperationsKernel.ts';
 import { validateVectorPathOperationRequest, type VectorPathOperation, type VectorPathOperationRequest,
   type VectorStrokeGeometry } from '../src/services/vectorPathOperationsProtocol.ts';
@@ -221,4 +221,43 @@ test('reverse preserves closed contour origins, holes and curved closing edges',
   assert.deepEqual(readVectorPath(reversed.paths[0]!),
     readVectorPath('M0 0 L0 40 L40 40 L40 0 Z M10 10 L20 10 L20 20 Q10 20 10 10 Z'));
   assert.throws(() => buildVectorPathOperation(request('M5 5 L20 20 Z L3 4', { type: 'reverse' })));
+});
+
+test('fractional cuts subdivide cubic and quadratic control polygons without flattening', () => {
+  const operation = { type: 'split', nodeIndex: 1, fraction: 0.25 } as const;
+  const cubic = buildVectorPathOperation(request('M0 0 C0 64 64 64 64 0', operation));
+  assert.deepEqual(cubic.paths, ['M0 0 C0 16 4 28 10 36', 'M10 36 C28 60 64 48 64 0']);
+  const quadratic = buildVectorPathOperation(request('M0 0 Q40 80 80 0 L95 2', operation));
+  assert.deepEqual(quadratic.paths, ['M0 0 Q10 20 20 30', 'M20 30 Q50 60 80 0 L95 2']);
+  const straight = buildVectorPathOperation(request('M0 0 L100 0', operation));
+  assert.deepEqual(straight.paths, ['M0 0 L25 0', 'M25 0 L100 0']);
+});
+
+test('fractional cuts on a closing edge open the ring exactly at the chosen point', () => {
+  const d = rectangle(0, 0, 100, 40);
+  const cut = buildVectorPathOperation(request(d, { type: 'split', nodeIndex: 4, fraction: 0.75 }));
+  assert.deepEqual(cut.paths, ['M0 10 L0 0 L100 0 L100 40 L0 40 L0 10']);
+  assert.deepEqual(insertVectorPathNode(readVectorPath(d), 4, 0.75), readVectorPath('M0 0 L100 0 L100 40 L0 40 L0 10 Z'));
+});
+
+test('arc subdivision retains corrected radii and chooses each large arc flag independently', () => {
+  const stretched = insertVectorPathNode(readVectorPath('M0 0 A10 5 0 0 1 80 0'), 1, 0.5);
+  for (const part of stretched.slice(1)) { near(part.rx!, 40); near(part.ry!, 20); }
+  near(stretched[1]!.x!, 40); near(stretched[1]!.y!, -20);
+  for (const sweep of [0, 1]) for (const fraction of [0.2, 0.8]) {
+    const d = 'M10 0 A10 10 0 1 ' + sweep + ' 0 10';
+    const parts = buildVectorPathOperation(request(d, { type: 'split', nodeIndex: 1, fraction })).paths.map(path => readVectorPath(path)[1]!);
+    assert.deepEqual(parts.map(p => p.command), ['A', 'A']);
+    assert.deepEqual(parts.map(p => p.sweep), [sweep, sweep]);
+    assert.deepEqual(parts.map(p => p.largeArc), fraction < 0.5 ? [0, 1] : [1, 0]);
+  }
+});
+
+test('invalid subdivision parameters are refused at both document and worker boundaries', () => {
+  const d = 'M0 0 L100 0';
+  for (const fraction of [0, 1, -0.5, 1.01, NaN, Infinity, '0.5', null] as number[]) {
+    assert.throws(() => insertVectorPathNode(readVectorPath(d), 1, fraction), /inside/);
+    assert.throws(() => validateVectorPathOperationRequest(request(d, { type: 'split', nodeIndex: 1, fraction })), /inside/);
+  }
+  for (const nodeIndex of [0, 2]) assert.throws(() => buildVectorPathOperation(request(d, { type: 'split', nodeIndex, fraction: 0.25 })));
 });
