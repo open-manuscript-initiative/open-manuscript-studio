@@ -39,6 +39,7 @@ export interface VectorDocumentView {
 }
 export type VectorDocumentEdit =
   | { type: 'layer-add'; name: string }
+  | { type: 'layer-role'; id: string; enabled: boolean }
   | { type: 'rename'; id: string; name: string }
   | { type: 'lock'; id: string; locked: boolean }
   | { type: 'visibility'; id: string; visible: boolean }
@@ -164,6 +165,34 @@ export function serializeVectorPath(segments: readonly VectorPathSegment[]): str
   // The parser also rejects an implicit drawing command following a close.
   readVectorPath(output);
   return output;
+}
+
+/** Reverse every contour without flattening curves. A closed contour retains
+ * its seam, which is also the origin of text offsets on a closed text path. */
+export function reverseVectorPath(segments: readonly VectorPathSegment[]): VectorPathSegment[] {
+  const result: VectorPathSegment[] = [];
+  for (let begin = 0; begin < segments.length;) {
+    const start = segments[begin]!;
+    if (start.command !== 'M') unsupported('Begin each reversed contour with a move command.');
+    let end = begin + 1;
+    while (end < segments.length && segments[end]!.command !== 'M' && segments[end]!.command !== 'Z') end++;
+    const closed = segments[end]?.command === 'Z', last = segments[end - 1]!;
+    result.push(closed ? { ...start } : { command: 'M', x: last.x, y: last.y });
+    if (closed && (start.x !== last.x || start.y !== last.y)) result.push({ command: 'L', x: last.x, y: last.y });
+    for (let i = end - 1; i > begin; i--) {
+      const segment = segments[i]!, previous = segments[i - 1]!;
+      if (closed && i === begin + 1 && segment.command === 'L') break; // Z supplies this edge.
+      const reversed = { ...segment, x: previous.x, y: previous.y };
+      if (segment.command === 'C') {
+        reversed.x1 = segment.x2; reversed.y1 = segment.y2;
+        reversed.x2 = segment.x1; reversed.y2 = segment.y1;
+      } else if (segment.command === 'A') reversed.sweep = segment.sweep ? 0 : 1;
+      result.push(reversed);
+    }
+    if (closed) result.push({ command: 'Z' });
+    begin = end + (closed ? 1 : 0);
+  }
+  return result;
 }
 
 export function parseVectorTransform(source: string): VectorMatrix {
@@ -825,6 +854,14 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
       // broad imported `g` stylesheet selector.
       freezePresentation(layer, { opacity: '1', filter: 'none', 'clip-path': 'none', mask: 'none', transform: 'none', display: 'inline', visibility: 'visible' });
       root.appendChild(layer); break;
+    }
+    case 'layer-role': {
+      const group = one(command.id);
+      if (group.localName !== 'g' || typeof command.enabled !== 'boolean') invalid('Choose a group to change its layer role.');
+      // Preserve the actual group and its inherited paint, clipping, and transforms.
+      if (command.enabled) group.setAttribute('data-omi-vector-layer', 'true');
+      else group.removeAttribute('data-omi-vector-layer');
+      break;
     }
     case 'rename': one(command.id).setAttribute('data-omi-vector-name', vectorName(command.name)); break;
     case 'lock': {

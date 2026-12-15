@@ -128,3 +128,19 @@ test('equal viewBox dimensions do not permit reparenting across a nested SVG cli
   assert.throws(() => edit(source, { type: 'move-to-layer', ids: ['r'], layerId: null }), /viewport/i);
   assert.doesNotThrow(() => edit(source, { type: 'move-to-layer', ids: ['r'], layerId: 'inside' }));
 });
+
+test('converting a group into a drawing layer and back leaves the hierarchy, paint and transforms intact', () => {
+  const promote = { type: 'layer-role', id: 'group', enabled: true } as const;
+  const source = svg('<g id="group" transform="translate(5 8)" fill="blue"><rect id="r" width="12" height="9"/></g>');
+  const layer = edit(source, promote);
+  assert.ok(item(layer, 'group').isLayer);
+  assert.equal(item(layer, 'r').attributes.fill, 'blue');
+  sameBounds(item(layer, 'r'), item(source, 'r'));
+  const added = edit(layer, { type: 'add', kind: 'rect', parentId: 'group' });
+  assert.equal(inspect(added).elements.at(-1)!.parentId, 'group');
+  const group = edit(added, { ...promote, enabled: false });
+  assert.equal(item(group, 'group').isLayer, false);
+  assert.equal(item(group, 'r').parentId, 'group');
+  assert.throws(() => edit(source, { ...promote, id: 'r' }));
+  assert.throws(() => edit(edit(source, { type: 'lock', id: 'r', locked: true }), promote), /lock/i);
+});

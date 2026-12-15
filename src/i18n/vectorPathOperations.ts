@@ -1,5 +1,6 @@
 const ENGLISH = {
   title: 'Advanced path operations',
+  reverse: 'Reverse path direction',
   join: 'Join endpoints', close: 'Close path', first: 'First path endpoint', second: 'Second path endpoint', start: 'Start', end: 'End',
   joinHint: 'Select two adjacent paths with matching paints. Endpoints are reversed when needed and connected by a straight segment.',
   split: 'Split at selected node', breakApart: 'Separate subpaths',
@@ -30,6 +31,7 @@ const ENGLISH = {
 export type VectorPathOperationsCopy = { [Key in keyof typeof ENGLISH]: string };
 const HUNGARIAN: VectorPathOperationsCopy = {
   title: 'Haladó útvonalműveletek',
+  reverse: 'Útvonal irányának megfordítása',
   join: 'Végpontok összekötése', close: 'Útvonal bezárása', first: 'Első útvonal végpontja', second: 'Második útvonal végpontja', start: 'Kezdőpont', end: 'Végpont',
   joinHint: 'Jelölj ki két szomszédos, azonos festésű útvonalat. A művelet szükség esetén megfordítja az irányukat, és egyenes szakasszal összeköti a választott végpontokat.',
   split: 'Szétvágás a kijelölt csomópontnál', breakApart: 'Alútvonalak szétválasztása',
@@ -58,6 +60,7 @@ const HUNGARIAN: VectorPathOperationsCopy = {
 };
 const GERMAN: VectorPathOperationsCopy = {
   title: 'Erweiterte Pfadoperationen',
+  reverse: 'Pfadrichtung umkehren',
   join: 'Endpunkte verbinden', close: 'Pfad schließen', first: 'Endpunkt des ersten Pfades', second: 'Endpunkt des zweiten Pfades', start: 'Anfang', end: 'Ende',
   joinHint: 'Zwei benachbarte Pfade mit gleicher Darstellung auswählen. Bei Bedarf wird ihre Richtung umgekehrt; die gewählten Endpunkte werden durch eine gerade Strecke verbunden.',
   split: 'Am ausgewählten Knoten teilen', breakApart: 'Teilpfade trennen',

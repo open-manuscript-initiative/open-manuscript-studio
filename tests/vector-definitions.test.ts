@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import {
-  applyVectorDefinitionEdit as edit, inspectVectorDefinitions as inspect, defaultVectorGradient,
+  applyVectorDefinitionEdit as edit, inspectVectorDefinitions as inspect, defaultVectorGradient, reverseVectorGradient,
   DEFAULT_VECTOR_MASK, type VectorGradient, type VectorDefinitionEdit,
 } from '../src/services/vectorDefinitions.ts';
 import {
@@ -280,3 +280,52 @@ test('complete edit strings remain independently reopenable and undo restores th
     assert.ok(Object.values(copy).every(value => typeof value === 'string' && value.trim()));
   }
 });
+
+test('gradient reversal mirrors unequal spacing and reverses the order of sharp transitions', () => {
+  for (const kind of ['linear', 'radial'] as const) {
+    const input = defaultVectorGradient(kind);
+    input.stops.splice(1, 0, { color: 'red', opacity: .8, offset: .2 }, { color: 'blue', opacity: .3, offset: .2 });
+    const output = reverseVectorGradient(input);
+    assert.deepEqual(output.stops.slice(1, 3), [
+      { color: 'blue', opacity: .3, offset: .8 }, { color: 'red', opacity: .8, offset: .8 },
+    ]);
+    assert.deepEqual(reverseVectorGradient(output), input);
+  }
+});
+
+test('reverse attachment changes only the private text baseline, keeping the source and offsets intact', () => {
+  const output = edit(textSource, { ...attach, reverse: true });
+  const path = inspect(output).objects.title!.textPath!;
+  assert.equal(path.startOffset, 50);
+  assert.equal(node(output, path.pathId).getAttribute('d'), 'M100 30 Q60 0 0 30');
+  assert.equal(node(output, 'curve').getAttribute('d'), node(textSource, 'curve').getAttribute('d'));
+  assert.equal(node(edit(output, { type: 'release-text-path', id: 'title' }), 'title').getAttribute('x'), '3');
+});
+
+for (const effect of ['clip', 'mask'] as const) {
+  test('editing shared imported ' + effect + ' geometry forks, translates and releases only one target', () => {
+    const tag = effect === 'clip' ? 'clipPath' : 'mask', attribute = effect === 'clip' ? 'clip-path' : 'mask';
+    const source = svg('<defs><' + tag + ' id="shared"><path id="original" transform="scale(2)" fill="white" d="M1 2 L3 4 Z"/></' + tag + '></defs>' +
+      ['a', 'b'].map(id => '<rect id="' + id + '" width="30" height="35" ' + attribute + '="url(#shared)"/>').join(''));
+    const command = { type: 'effect-path', id: 'a', effect, dx: 5, dy: -2, d: 'M1 2 C3 4 5 6 7 8 A9 5 30 0 1 2 3 Z' } as const;
+    const updated = edit(source, command), view = inspect(updated).objects;
+    assert.equal(view.b![effect]!.id, 'shared');
+    assert.equal(view.b![effect]!.pathData, 'M1 2 L3 4 Z');
+    const changed = view.a![effect]!;
+    assert.notEqual(changed.id, 'shared');
+    assert.equal(changed.pathData, 'M6 0 C8 2 10 4 12 6 A9 5 30 0 1 7 1 Z');
+    const fork = node(updated, changed.id).getElementsByTagName('path')[0]!;
+    assert.equal(fork.getAttribute('transform'), 'scale(2)');
+    assert.equal(fork.getAttribute('fill'), 'white');
+    assert.notEqual(fork.getAttribute('id'), 'original');
+    const again = edit(updated, { ...command, dx: 0 });
+    const released = edit(again, { type: effect === 'clip' ? 'release-clip' : 'release-mask', ids: ['a'] });
+    assert.equal(paint(released, 'a', attribute), 'url(#shared)');
+    assert.equal(doc(released).getElementsByTagName(tag).length, 1);
+    assert.throws(() => edit(source, { ...command, dx: NaN }));
+    assert.throws(() => edit(source, { ...command, d: 'M0 0' }));
+    assert.throws(() => edit(applyVectorDocumentEdit(source, { type: 'lock', id: 'a', locked: true }), command));
+    assert.throws(() => edit(source.replace('<defs>', '<style>#original{fill:red}</style><defs>'), command));
+    assert.throws(() => edit(source.replace('<path ', '<path d="M0 0 L1 1"/><path '), command));
+  });
+}

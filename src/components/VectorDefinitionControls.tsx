@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  applyVectorDefinitionEdit, defaultVectorGradient, DEFAULT_VECTOR_MASK, inspectVectorDefinitions,
+  applyVectorDefinitionEdit, defaultVectorGradient, reverseVectorGradient, DEFAULT_VECTOR_MASK, inspectVectorDefinitions,
   type VectorDefinitionEdit, type VectorGradient, type VectorGradientStop, type VectorMaskSettings, type VectorTextPathSettings,
 } from '../services/vectorDefinitions';
 import { getVectorDefinitionsCopy } from '../i18n/vectorDefinitions';
@@ -27,6 +27,28 @@ function hexColor(value: string): string {
 function Numeric({ label, value, onChange, min, max }: { label: string; value: number; onChange(value: number): void; min?: number; max?: number }) {
   return <label>{label}<input type="number" step="any" min={min} max={max} aria-label={label}
     value={valueOf(value)} onChange={event => onChange(parseNumber(event.target.value))} /></label>;
+}
+
+function EffectPathEditor({ id, effect, d, copy, apply }: {
+  id: string; effect: 'clip' | 'mask'; d: string; copy: ReturnType<typeof getVectorDefinitionsCopy>;
+  apply(command: VectorDefinitionEdit): void;
+}) {
+  const [data, setData] = useState(d);
+  const [dx, setX] = useState(0), [dy, setY] = useState(0);
+  const label = effect === 'clip' ? copy.clipGeometry : copy.maskGeometry;
+  return <details>
+    <summary>{label}</summary>
+    <fieldset>
+      <label>{copy.effectData}<textarea aria-label={label} rows={3} spellCheck={false} value={data}
+        onChange={event => setData(event.target.value)} /></label>
+      <div className="vector-property-grid">
+        <Numeric label={copy.shiftX} value={dx} onChange={setX} />
+        <Numeric label={copy.shiftY} value={dy} onChange={setY} />
+      </div>
+      <button type="button" disabled={!data.trim() || !Number.isFinite(dx + dy) || (data === d && !dx && !dy)}
+        onClick={() => apply({ type: 'effect-path', id, effect, d: data, dx, dy })}>{copy.applyGeometry}</button>
+    </fieldset>
+  </details>;
 }
 
 /** Controls create validated, isolated definitions. Imported artwork is never
@@ -58,6 +80,7 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
   const pathAvailable = sourceShapes.some(element => element.id === pathId && !element.locked && !element.hidden);
   const hasClip = picked.some(element => inspection?.objects[element.id]?.clip);
   const hasMask = picked.some(element => inspection?.objects[element.id]?.mask);
+  const single = ids.length === 1 ? inspection?.objects[ids[0]!] : undefined;
   const textReady = !!textObject && (!pathState || pathState.supported);
   const preview = useMemo(() => {
     try { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(applyVectorDefinitionEdit(PREVIEW,
@@ -177,6 +200,7 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
         <div className="vector-editor-toolbar">
           <button type="button" disabled={gradient.stops.length >= 32} onClick={addStop}>{copy.addStop}</button>
           <button type="button" onClick={() => setGradient(current => ({ ...current, stops: [...current.stops].sort((a, b) => a.offset - b.offset) }))}>{copy.sortStops}</button>
+          <button type="button" onClick={() => setGradient(reverseVectorGradient)}>{copy.reverseStops}</button>
         </div>
         <p className="image-editor-hint">{copy.stopHint}</p>
         {gradient.kind === 'linear' && gradient.units === 'objectBoundingBox' ? <>
@@ -216,6 +240,8 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
           <button type="button" disabled={!hasClip} onClick={() => apply({ type: 'release-clip', ids })}>{copy.releaseClip}</button>
         </div>
         {hasClip ? <p>{copy.currentClip}</p> : null}
+        {single?.clip?.pathData ? <EffectPathEditor key={JSON.stringify([ids[0], single.clip.id])}
+          id={ids[0]!} effect="clip" d={single.clip.pathData} copy={copy} apply={apply} /> : null}
         <label>{copy.maskMode}<select aria-label={copy.maskMode} value={mask.mode}
           onChange={event => setMask(current => ({ ...current, mode: event.target.value as VectorMaskSettings['mode'] }))}>
           <option value="luminance">{copy.luminance}</option><option value="alpha">{copy.alpha}</option></select></label>
@@ -232,6 +258,8 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
           <button type="button" disabled={!hasMask} onClick={() => apply({ type: 'release-mask', ids })}>{copy.releaseMask}</button>
         </div>
         {hasMask ? <p>{copy.currentMask}</p> : null}
+        {single?.mask?.pathData ? <EffectPathEditor key={JSON.stringify([ids[0], single.mask.id])}
+          id={ids[0]!} effect="mask" d={single.mask.pathData} copy={copy} apply={apply} /> : null}
         <p className="image-editor-hint">{copy.sourceRetained}</p>
       </fieldset>
     </details>
@@ -254,6 +282,8 @@ export function VectorDefinitionControls({ value, selected, locale, disabled, on
         <div className="vector-editor-toolbar">
           <button type="button" disabled={!pathAvailable} onClick={() => apply({ type: 'text-path', id: textObject.id,
             pathId, text: pathText, ...textSettings })}>{copy.attachText}</button>
+          <button type="button" disabled={!pathAvailable} onClick={() => apply({ type: 'text-path', id: textObject.id,
+            pathId, reverse: true, text: pathText, ...textSettings })}>{copy.attachReverse}</button>
           <button type="button" disabled={!pathState} onClick={() => apply({ type: 'update-text-path', id: textObject.id,
             text: pathText, ...textSettings })}>{copy.updateText}</button>
         </div>

@@ -232,3 +232,78 @@ test('real local worker joins and splits exact curves, outlines strokes and offs
   await expect(dialog.getByRole('spinbutton', { name: 'Width', exact: true })).toHaveValue('100');
   expect((await vectorDraftPixel(page, 12, 12))[3]).toBe(0);
 });
+
+test('pen handles can break symmetry during a draft and the first anchor closes it in one step', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  await dialog.getByRole('button', { name: 'Draw path', exact: true }).click();
+  await dialog.getByRole('application', { name: 'Vector canvas', exact: true }).scrollIntoViewIfNeeded();
+  const start = await vectorCanvasPoint(page, 180, 90), end = await vectorCanvasPoint(page, 210, 110);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down(); await page.mouse.move(end.x, end.y, { steps: 4 }); await page.mouse.up();
+  const incoming = dialog.locator('[data-pen-handle="0-incoming"]');
+  const outgoing = dialog.locator('[data-pen-handle="0-outgoing"]');
+  const x = await incoming.getAttribute('cx'), y = await incoming.getAttribute('cy');
+  const moved = await vectorCanvasPoint(page, 220, 60);
+  await outgoing.hover();
+  await page.keyboard.down('Control');
+  await page.mouse.down(); await page.mouse.move(moved.x, moved.y, { steps: 4 }); await page.mouse.up();
+  await page.keyboard.up('Control');
+  await expect(incoming).toHaveAttribute('cx', x!);
+  await expect(incoming).toHaveAttribute('cy', y!);
+  expect(Number(await outgoing.getAttribute('cy'))).toBeLessThan(70);
+  const next = await vectorCanvasPoint(page, 310, 120);
+  await page.mouse.click(next.x, next.y);
+  await expect(dialog.locator('[data-pen-anchor]')).toHaveCount(2);
+  await dialog.locator('[data-pen-anchor="0"]').hover();
+  await expect(dialog.locator('[data-pen-preview]')).toHaveAttribute('d', /C.*C.*Z$/);
+  await dialog.locator('[data-pen-anchor="0"]').click();
+  const created = (await dialog.locator('[data-element-id][aria-pressed="true"]').getAttribute('data-element-id'))!;
+  expect(await vectorDraftAttribute(page, created, 'd')).toMatch(/^M.*C.*C.*Z$/);
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraftAttribute(page, created, 'd')).toBeNull();
+});
+
+test('layer roles, reversed curves and reversed text baselines preserve the original artwork', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  await dialog.locator('[data-element-id="shapes"]').click();
+  await dialog.getByText('Manage layers', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Convert layer to group' }).click();
+  const active = dialog.getByRole('combobox', { name: 'Drawing layer', exact: true });
+  await expect(active).toHaveValue('');
+  await dialog.getByRole('button', { name: 'Use group as layer' }).click();
+  await expect(active).toHaveValue('shapes');
+  await dialog.locator('[data-element-id="left-path"]').click();
+  await dialog.getByText('Advanced path operations', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Reverse path direction' }).click();
+  await expect.poll(() => vectorDraftAttribute(page, 'left-path', 'd')).toBe('M85 210 C65 235 40 180 20 210');
+  const original = await vectorDraftAttribute(page, 'curve', 'd');
+  await dialog.locator('[data-element-id="label"]').click();
+  await dialog.getByText('Text on path', { exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Text path source', exact: true }).selectOption('curve');
+  await dialog.getByRole('button', { name: 'Attach along reversed path' }).click();
+  await expect.poll(() => vectorDraft(page)).toContain('M350 140 C220 220 90 75 20 155');
+  expect(await vectorDraftAttribute(page, 'curve', 'd')).toEqual(original);
+});
+
+test('reversed stop colors and independent mask and clip edits change actual canvas pixels', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  await dialog.locator('[data-element-id="rectangle"]').click();
+  await dialog.getByRole('textbox', { name: 'Stop color value 1', exact: true }).fill('#ff0000');
+  await dialog.getByRole('textbox', { name: 'Stop color value 2', exact: true }).fill('#0000ff');
+  await dialog.getByRole('button', { name: 'Reverse gradient colors' }).click();
+  await dialog.getByRole('button', { name: 'Apply gradient', exact: true }).click();
+  await expect.poll(async () => (await vectorDraftPixel(page, 25, 25))[2]).toBeGreaterThan(220);
+  await dialog.getByText('Clipping and masks', { exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Source shape', exact: true }).selectOption('cutter');
+  for (const [effect, summary] of [['clipping path', 'Edit clipping path'], ['mask', 'Edit mask path']]) {
+    await dialog.getByRole('button', { name: 'Apply ' + effect, exact: true }).click();
+    await expect.poll(async () => (await vectorDraftPixel(page, 30, 60))[3]).toBe(0);
+    await dialog.getByText(summary!, { exact: true }).click();
+    await dialog.getByRole('spinbutton', { name: 'Local shift X' }).fill('-50');
+    await dialog.getByRole('button', { name: 'Apply path changes' }).click();
+    await expect.poll(async () => (await vectorDraftPixel(page, 30, 60))[3]).toBe(255);
+    expect(await vectorDraftAttribute(page, 'cutter', 'cx')).toBe('80');
+    await dialog.getByRole('button', { name: 'Release ' + effect, exact: true }).click();
+    await expect.poll(async () => (await vectorDraftPixel(page, 115, 25))[3]).toBe(255);
+  }
+});

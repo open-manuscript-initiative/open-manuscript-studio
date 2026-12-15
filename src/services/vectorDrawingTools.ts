@@ -58,6 +58,17 @@ export function vectorPenAnchor(anchor: VectorPoint, handle?: VectorPoint, const
   return { ...result, outgoing: endpoint, incoming: point({ x: 2 * result.x - endpoint.x, y: 2 * result.y - endpoint.y }) };
 }
 
+export function adjustVectorPenHandle(anchor: VectorPenAnchor, side: 'incoming' | 'outgoing',
+  handle: VectorPoint | undefined, constrain: boolean, independent: boolean): VectorPenAnchor {
+  const moved = vectorPenAnchor(anchor, handle, constrain);
+  const opposite = side === 'incoming' ? 'outgoing' : 'incoming';
+  const other = independent ? anchor[opposite] : moved.incoming;
+  const result: VectorPenAnchor = point(anchor);
+  if (moved.outgoing) result[side] = moved.outgoing;
+  if (other) result[opposite] = point(other);
+  return result;
+}
+
 /** Clicks make corners; dragged handles make real cubic Bézier segments. The
  * closing segment uses both endpoint tangents before adding the SVG Z command. */
 export function buildVectorPenPath(anchors: readonly VectorPenAnchor[], close = false): VectorPathSegment[] {

@@ -6,6 +6,7 @@ export type VectorStrokeJoin = 'miter' | 'round' | 'bevel';
 export type VectorPathOperation =
   | { type: 'join'; firstEndpoint: VectorPathEndpoint; secondEndpoint: VectorPathEndpoint }
   | { type: 'close' }
+  | { type: 'reverse' }
   | { type: 'split'; nodeIndex: number }
   | { type: 'break-apart' }
   | { type: 'offset'; distance: number; join: VectorStrokeJoin; miterLimit: number; tolerance: number }
@@ -48,7 +49,7 @@ export const VECTOR_PATH_OPERATION_MAX_TEXT = 2 * 1024 * 1024;
  * path units per coordinate; the user-facing tolerance is at least 0.01. */
 export const VECTOR_PATH_OPERATION_INTEGER_SCALE = 10_000;
 
-const types = ['join', 'close', 'split', 'break-apart', 'offset', 'stroke-to-path'];
+const types = ['join', 'reverse', 'close', 'split', 'break-apart', 'offset', 'stroke-to-path'];
 const joins = ['miter', 'round', 'bevel'];
 const bounded = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -115,7 +116,7 @@ export function decodeVectorPathOperationReply(value: unknown, request?: VectorP
   const approximate = reply.operation === 'offset' || reply.operation === 'stroke-to-path';
   if (reply.approximate !== approximate || (approximate ? !bounded(reply.tolerance, 0.01, 2) : reply.tolerance !== undefined)) return undefined;
   if (request && (reply.operation !== request.operation.type || approximate && reply.tolerance !== (request.operation as { tolerance: number }).tolerance)) return undefined;
-  if (['join', 'close', 'offset', 'stroke-to-path'].includes(reply.operation) && reply.paths.length !== 1 || reply.operation === 'split' && reply.paths.length > 2) return undefined;
+  if (['join', 'reverse', 'close', 'offset', 'stroke-to-path'].includes(reply.operation) && reply.paths.length !== 1 || reply.operation === 'split' && reply.paths.length > 2) return undefined;
   let count = 0, length = 0;
   try {
     for (const d of reply.paths) {

@@ -74,6 +74,7 @@ export function VectorPathOperationControls({ value, selected, nodeIndex, locale
       <p className="image-editor-hint">{copy.joinHint}</p>
       <div className="vector-editor-toolbar">
         <button type="button" data-vector-path-operation="join" disabled={selected.length !== 2} onClick={() => void run({ type: 'join', firstEndpoint, secondEndpoint })}>{copy.join}</button>
+        <button type="button" data-vector-path-operation="reverse" disabled={selected.length !== 1} onClick={() => void run({ type: 'reverse' })}>{copy.reverse}</button>
         <button type="button" data-vector-path-operation="close" disabled={selected.length !== 1} onClick={() => void run({ type: 'close' })}>{copy.close}</button>
         <button type="button" data-vector-path-operation="split" disabled={selected.length !== 1 || nodeIndex < 0} onClick={() => void run({ type: 'split', nodeIndex })}>{copy.split}</button>
         <button type="button" data-vector-path-operation="break-apart" disabled={selected.length !== 1} onClick={() => void run({ type: 'break-apart' })}>{copy.breakApart}</button>

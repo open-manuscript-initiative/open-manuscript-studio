@@ -146,6 +146,11 @@ visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 A **Rétegek és elemek** panel megmutatja a rajz csoportjait és objektumait.
 A **Rétegek kezelése** részben új, névvel ellátott réteget hozhatsz létre,
 átnevezheted a kijelölt elemet, illetve másik rétegre helyezheted a kijelölést.
+Importált SVG-csoportnál válaszd a **Csoport használata rétegként** gombot.
+A csoport lesz az aktív rajzolási réteg. A **Réteg alakítása csoporttá**
+visszaállítja a csoport szerepét. A két művelet megőrzi az elemek sorrendjét,
+helyzetét, színét és csoportosítását.
+
 A **Rajzolási réteg** határozza meg, hová kerülnek az új alakzatok és görbék.
 Az elemek rétegek közötti áthelyezése megőrzi a rajzfelületen elfoglalt
 helyüket és örökölt színeiket. Ha egy csoport maszkolása, közös fedettsége
@@ -181,12 +186,22 @@ módosítható; az előnézet megmutatja az eredményt. A lineáris átmenet ir�
 a sugárirányú átmenet középpontja, fókusza és sugara is beállítható.
 A koordináták az elem befoglaló téglalapjához vagy a helyi rajztérhez
 viszonyíthatók, és az átmenet ismétlésének módja is választható.
+A **Színátmenet megfordítása** tükrözi a színpontok helyét és sorrendjét.
+A fedettség a színponttal együtt mozog. Az eredményt a **Színátmenet alkalmazása**
+gombbal rögzítheted.
 
 Vágáshoz vagy maszkoláshoz jelöld ki a célelemet, majd válaszd ki a
 forrásalakzatot a panelen. A **vágógörbe** geometriai határt ad; az
 **alfa-maszk** a fedettséget, a **fényességmaszk** a szín világosságát és
 fedettségét használja. A maszk területe külön megadható. A vágás és a
 maszkolás feloldható, így az elem korábbi megjelenése visszahozható.
+
+Egyetlen célelem kijelölésekor a **Vágógörbe szerkesztése** vagy a
+**Maszkgörbe szerkesztése** panelen a görbe SVG-adatait közvetlenül is
+átírhatod. A két eltolásmező a görbe saját koordinátáiban mozgatja a határt.
+A pozitív X jobbra, a pozitív Y lefelé mutat az elforgatás előtti rajztérben.
+Ez a szerkesztés a `defs` alatt tárolt, egyetlen `path` elemből álló
+definícióknál érhető el, ha az SVG nem tartalmaz beágyazott stíluslapot.
 
 A kijelölt cél saját definíciót kap, ezért egy közös SVG-színátmenet vagy
 maszk módosítása nem színezi át a rajz többi elemét. A forrásalakzat
@@ -203,6 +218,9 @@ SVG részei maradnak.
   miközben megtartja a Bézier-görbék és ellipszisívek alakját. A két útvonalnak
   azonos csoportban vagy rétegen, egymás melletti rajzolási sorrendben kell
   lennie, egyező festéssel és fedettséggel.
+- Az **Útvonal irányának megfordítása** nyitott görbén felcseréli a két
+  végpontot. Zárt alakzatnál megőrzi a kezdőpontot és az összes alútvonalat
+  megfordítja, így a betűk belső nyílásai megmaradnak.
 - **Útvonal bezárása:** összeköti egy nyitott útvonal végét az elejével.
 - **Szétvágás a kijelölt csomópontnál:** a kiválasztott csomópontnál bontja meg
   a görbét; az **Alútvonalak szétválasztása** egy összetett útvonal külön
@@ -232,6 +250,11 @@ effektust az átalakítás kedvéért.
 A **Görbe rajzolása** eszközben kattintással sarokpontot, húzással sima
 Bézier-csomópontot készíthetsz. A húzás iránya és hossza a két vezérlőfogantyút
 állítja be. A **Shift** 45 fokos irányokhoz rögzíti a fogantyú szögét.
+Rajzolás közben bármelyik fogantyút újra megfoghatod. A két oldal együtt
+mozog. A **Ctrl** vagy macOS-en a **⌘** lenyomásával csak a megfogott
+oldalt változtatod. Az első pontra visszamutatva látszik a záró szakasz,
+kattintásra pedig bezárul a görbe.
+
 Az **Enter** befejezi a nyitott útvonalat, a **Backspace** eltávolítja az
 utolsó még szerkesztett pontot, az **Escape** elveti a folyamatban lévő
 rajzolást. A befejezett útvonal csomópontjai a szokásos csomópontszerkesztővel
@@ -243,7 +266,10 @@ eltolása és a kezdő-, közép- vagy végpont szerinti igazítás. A felirat
 szövegként módosítható marad; a leválasztás visszaállítja a korábbi síkbeli
 elhelyezést. A forrásgörbe itt is megmarad, az elhelyezés pedig saját helyi
 görbemáson alapul. A görbe későbbi alakváltozását új alkalmazással lehet
-átvenni.
+átvenni. A **Csatolás fordított irányban** gomb csak a felirat saját
+görbéjét fordítja meg. Ilyenkor a kezdőpont távolságát az új irány szerint
+kell megadni. Középre helyezett felirathoz válassz 50%-os eltolást és
+középre igazítást.
 
 Az összetett, külön pozicionált szövegrészleteket és nem támogatott
 szövegeffektusokat az új művelet nem egyszerűsíti le automatikusan.

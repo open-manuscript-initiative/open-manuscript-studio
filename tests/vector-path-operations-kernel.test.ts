@@ -204,3 +204,21 @@ test('precision collapse, excessive dashes, flattening, coordinates and input co
   const singular = request('M0 0 L10 0', { type: 'close' }); singular.paths[0]!.matrix = [1, 1, 1, 1, 0, 0];
   assert.throws(() => buildVectorPathOperation(singular), /singular/);
 });
+
+test('reverse swaps cubic handles and arc sweep while preserving quadratic control and exact coordinates', () => {
+  const reverse = (d: string) => buildVectorPathOperation(request(d, { type: 'reverse' }));
+  const d = 'M0 5 C2 1 4 9 10 5 Q15 2 20 5 A9 8 15 1 0 30 5';
+  const reversed = reverse(d);
+  assert.equal(reversed.approximate, false);
+  assert.deepEqual(readVectorPath(reversed.paths[0]!),
+    readVectorPath('M30 5 A9 8 15 1 1 20 5 Q15 2 10 5 C4 9 2 1 0 5'));
+  assert.deepEqual(readVectorPath(reverse(reversed.paths[0]!).paths[0]!), readVectorPath(d));
+});
+
+test('reverse preserves closed contour origins, holes and curved closing edges', () => {
+  const d = 'M0 0 L40 0 L40 40 L0 40 Z M10 10 Q10 20 20 20 L20 10 Z';
+  const reversed = buildVectorPathOperation(request(d, { type: 'reverse' }));
+  assert.deepEqual(readVectorPath(reversed.paths[0]!),
+    readVectorPath('M0 0 L0 40 L40 40 L40 0 Z M10 10 L20 10 L20 20 Q10 20 10 10 Z'));
+  assert.throws(() => buildVectorPathOperation(request('M5 5 L20 20 Z L3 4', { type: 'reverse' })));
+});

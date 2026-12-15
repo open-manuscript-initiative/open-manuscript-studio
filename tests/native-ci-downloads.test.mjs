@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { downloadReleaseAsset } from '../scripts/download-github-release-asset.mjs';
-import { gradleRelease, prepareBundledKotlinCompiler, verifiedKotlinCompilerPom, expandZip } from '../scripts/prepare-native-ci-downloads.mjs';
+import { prepareBuildSrcRepositories, gradleRelease, prepareBundledKotlinCompiler, verifiedKotlinCompilerPom, expandZip } from '../scripts/prepare-native-ci-downloads.mjs';
 
 const payload = Buffer.from('Synthetic official binary bytes');
 const digest = createHash('sha256').update(payload).digest('hex');
@@ -285,4 +285,22 @@ test('bundler ZIP extracts nested files and overwrites stale cache bytes in the 
   assert.equal(await readFile(tool, 'utf8'), 'verified tool bytes');
   await writeFile(archive, 'not a ZIP');
   assert.throws(() => expandZip(archive, destination), /archive extraction failed/);
+});
+
+test('generated Android buildSrc resolves Kotlin via Central before the plugin portal without replacing custom settings', async t => {
+  const { root } = await fixture(t);
+  const buildSrc = join(root, 'buildSrc'), settings = join(buildSrc, 'settings.gradle.kts');
+  await prepareBuildSrcRepositories(root);
+  await mkdir(buildSrc);
+  await writeFile(join(buildSrc, 'build.gradle.kts'), 'plugins { `kotlin-dsl` }');
+  await prepareBuildSrcRepositories(root);
+  const text = await readFile(settings, 'utf8');
+  assert.match(text, /pluginManagement[\s\S]+mavenCentral[\s\S]+includeGroup\("org\.jetbrains\.kotlin"\)[\s\S]+gradlePluginPortal/);
+  await writeFile(settings, '// custom Kotlin settings');
+  await prepareBuildSrcRepositories(root);
+  assert.equal(await readFile(settings, 'utf8'), '// custom Kotlin settings');
+  await rm(settings);
+  await writeFile(join(buildSrc, 'settings.gradle'), '// custom Groovy settings');
+  await prepareBuildSrcRepositories(root);
+  assert.deepEqual((await readdir(buildSrc)).sort(), ['build.gradle.kts', 'settings.gradle']);
 });

@@ -1,6 +1,6 @@
 import Clipper from 'clipper-lib';
 import { ImageEditingError } from '../model/imageEditing';
-import { readVectorPath, serializeVectorPath, transformVectorPoint, type VectorMatrix, type VectorPathSegment } from './vectorDocumentEditing';
+import { readVectorPath, reverseVectorPath, serializeVectorPath, transformVectorPoint, type VectorMatrix, type VectorPathSegment } from './vectorDocumentEditing';
 import { decodeVectorPathOperationReply, validateVectorPathOperationCoordinates, validateVectorPathOperationRequest,
   VECTOR_PATH_OPERATION_COORDINATE_LIMIT, VECTOR_PATH_OPERATION_INTEGER_SCALE, VECTOR_PATH_OPERATION_MAX_DASHES,
   VECTOR_PATH_OPERATION_MAX_FLATTENED_POINTS, VECTOR_PATH_OPERATION_MAX_OUTPUT_SEGMENTS, VECTOR_PATH_OPERATION_MAX_PATHS,
@@ -78,16 +78,6 @@ function transformed(segments: VectorPathSegment[], matrix: VectorMatrix): Vecto
   return result;
 }
 
-function reverseOpen(segments: VectorPathSegment[]): VectorPathSegment[] {
-  const result = [move(point(segments.at(-1)!))];
-  for (let index = segments.length - 1; index > 0; index--) {
-    const segment = segments[index]!, end = point(segments[index - 1]!);
-    if (segment.command === 'C') result.push({ ...segment, ...end, x1: segment.x2, y1: segment.y2, x2: segment.x1, y2: segment.y1 });
-    else if (segment.command === 'A') result.push({ ...segment, ...end, sweep: (1 - segment.sweep!) as 0 | 1 });
-    else result.push({ ...segment, ...end });
-  }
-  return result;
-}
 function simpleContour(segments: VectorPathSegment[], open = false): Contour {
   const parts = contours(segments);
   if (parts.length !== 1) unsupported('Separate the compound path before editing a single contour.');
@@ -96,6 +86,10 @@ function simpleContour(segments: VectorPathSegment[], open = false): Contour {
 }
 function exactOperation(request: VectorPathOperationRequest, paths: VectorPathSegment[][]): string[] {
   const operation = request.operation, first = paths[0]!;
+  if (operation.type === 'reverse') {
+    contours(first); // enforce the same contour count and explicit subpath limits
+    return [serializeVectorPath(reverseVectorPath(first))];
+  }
   if (operation.type === 'break-apart') {
     const parts = contours(first);
     if (parts.length < 2) unsupported('This path has only one contour.');
@@ -105,8 +99,8 @@ function exactOperation(request: VectorPathOperationRequest, paths: VectorPathSe
   if (operation.type === 'close') return [serializeVectorPath([...contour.segments, { command: 'Z' }])];
   if (operation.type === 'join') {
     const second = simpleContour(paths[1]!, true).segments;
-    const left = operation.firstEndpoint === 'start' ? reverseOpen(first) : first;
-    const right = operation.secondEndpoint === 'end' ? reverseOpen(second) : second;
+    const left = operation.firstEndpoint === 'start' ? reverseVectorPath(first) : first;
+    const right = operation.secondEndpoint === 'end' ? reverseVectorPath(second) : second;
     return [serializeVectorPath([...left, ...(same(point(left.at(-1)!), point(right[0]!)) ? [] : [line(point(right[0]!))]), ...right.slice(1)])];
   }
   if (operation.type !== 'split') unsupported('This path operation is invalid.');

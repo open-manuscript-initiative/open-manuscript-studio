@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectVectorDocument, serializeVectorPath } from '../src/services/vectorDocumentEditing.ts';
 import {
-  buildVectorPenPath, collectVectorSnapTargets, snapVectorPoint, snapVectorTranslation, vectorBoundsFromPoints,
+  adjustVectorPenHandle, buildVectorPenPath, collectVectorSnapTargets, snapVectorPoint, snapVectorTranslation, vectorBoundsFromPoints,
   vectorGridLines, vectorMarqueeSelection, vectorPenAnchor, vectorResizeTransform,
   type VectorSnapContext,
 } from '../src/services/vectorDrawingTools.ts';
@@ -98,4 +98,18 @@ test('corner resizing anchors the opposite corner and preserves aspect ratio on 
   const crossed = vectorResizeTransform(bounds, 'se', { x: 0, y: 0 });
   assert.ok(crossed.scaleX > 0 && crossed.scaleY > 0);
   assert.throws(() => vectorResizeTransform({ ...bounds, width: 0 }, 'se', { x: 10, y: 10 }));
+});
+
+test('pen handles edit in pairs or independently without mutating the draft used for cancellation', () => {
+  const anchor = vectorPenAnchor({ x: 10, y: 10 }, { x: 20, y: 10 });
+  const control = { x: 10, y: 15 };
+  const changed = adjustVectorPenHandle(anchor, 'incoming', control, false, false);
+  assert.deepEqual(changed.incoming, control);
+  assert.deepEqual(changed.outgoing, { x: 10, y: 5 });
+  const corner = adjustVectorPenHandle(anchor, 'incoming', control, false, true);
+  assert.deepEqual(corner.outgoing, anchor.outgoing);
+  assert.deepEqual(corner.incoming, control);
+  assert.deepEqual(anchor.incoming, { x: 0, y: 10 });
+  assert.deepEqual(adjustVectorPenHandle(corner, 'outgoing', undefined, false, true), { x: 10, y: 10, incoming: control });
+  assert.deepEqual(adjustVectorPenHandle(anchor, 'incoming', undefined, false, false), { x: 10, y: 10 });
 });
