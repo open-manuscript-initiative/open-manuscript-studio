@@ -54,6 +54,19 @@ function workerFactory(reply?: (request: VectorFontOutlineRequest) => unknown) {
   return { factory, state };
 }
 
+test('locked and hidden text cannot be outlined through the service or through a shared source reference', async () => {
+  for (const body of [
+    '<text id="t" x="10" y="40" data-omi-vector-locked="true">OA</text>',
+    '<g data-omi-vector-locked="true"><text id="t" x="10" y="40">OA</text></g>',
+    '<g display="none"><text id="t" x="10" y="40">OA</text></g>',
+    '<text id="t" x="10" y="40">OA</text><use id="copy" href="#t" data-omi-vector-locked="true"/>',
+  ]) {
+    const { factory, state } = workerFactory();
+    await assert.rejects(outlineVectorText(svg(body), 't', fontBytes, { workerFactory: factory }), /lock|show/i);
+    assert.equal(state.started, 0);
+  }
+});
+
 test('real OpenType outlines retain counters, cubic curves, accents, and independently editable glyphs', () => {
   const originalBytes = fontBytes.slice(), outlined = buildVectorFontOutlines(request({ text: 'O A Ó' }));
   assert.equal(outlined.fontFamily, 'OMI Outline Test Regular');

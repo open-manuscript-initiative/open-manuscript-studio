@@ -1,0 +1,15 @@
+.vector-definition-controls { display: grid; gap: .75rem; min-width: 0; }
+.vector-definition-controls details { border: 1px solid var(--border-color, #cbd5e1); border-radius: .4rem; padding: .5rem; min-width: 0; }
+.vector-definition-controls summary { cursor: pointer; font-weight: 600; }
+.vector-definition-controls fieldset { display: grid; gap: .55rem; margin: .5rem 0 0; padding: 0; border: 0; min-width: 0; }
+.vector-definition-controls label { display: grid; gap: .2rem; min-width: 0; }
+.vector-definition-controls input, .vector-definition-controls select, .vector-definition-controls textarea { box-sizing: border-box; max-width: 100%; min-width: 0; width: 100%; }
+.vector-definition-controls input[type="color"] { min-height: 2rem; padding: .1rem; }
+.vector-definition-controls input[type="range"] { margin: .1rem 0; }
+.vector-gradient-preview { display: grid; place-items: center; min-height: 5rem; border: 1px solid var(--border-color, #cbd5e1); background: repeating-conic-gradient(#e2e8f0 0% 25%, #fff 0% 50%) 0 0 / 16px 16px; }
+.vector-gradient-preview img { display: block; width: 100%; height: 6rem; object-fit: fill; }
+.vector-gradient-preview p { background: white; color: #334155; padding: .4rem; margin: .3rem; }
+.vector-gradient-stops { display: grid; gap: .5rem; max-height: 25rem; overflow: auto; }
+.vector-gradient-stop { display: grid; gap: .3rem; padding: .5rem; border: 1px solid var(--border-color, #cbd5e1); border-radius: .3rem; }
+.vector-gradient-color { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: .4rem; }
+.vector-definition-controls h4 { margin: .3rem 0; }

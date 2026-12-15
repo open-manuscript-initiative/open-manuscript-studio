@@ -104,14 +104,18 @@ A beszúrási menü **Új vektorgrafika** gombja üres, átlátszó rajzfelület
 hoz létre; ezután a képnél a **Kép szerkesztése** nyitja meg a szerkesztőt.
 
 - **Alakzatok és szöveg:** téglalap, ellipszis, vonal és szöveg adható hozzá.
-  A görberajzoló kattintásokkal, a szabadkézi eszköz húzással készít útvonalat.
-  A nyitott rajz befejezhető, bezárható vagy elvethető.
+  A Bézier-toll kattintással sarokpontot, húzással vezérlőfogantyús görbepontot
+  készít; a szabadkézi eszköz a húzás nyomvonalát követi. A nyitott rajz
+  befejezhető, bezárható vagy elvethető.
 - **Kijelölés:** a rajzfelületen vagy az elemlistában kattints az elemre.
   A Ctrl vagy Shift több elem kijelölését teszi lehetővé. Az elemlistából
-  a takarásban lévő elemek és egy csoport gyermekei is elérhetők.
+  a takarásban lévő elemek és egy csoport gyermekei is elérhetők. Üres
+  rajzterületen húzva kijelölőtéglalapot készíthetsz.
 - **Elhelyezés:** húzással, nyílbillentyűvel vagy számszerű koordinátákkal
   mozgathatsz. A Shift tíz egységgel léptet. Beállítható a méret és a
-  forgatás, és mindkét irányban tükrözhetsz.
+  forgatás, és mindkét irányban tükrözhetsz. A kijelölés sarokfogantyúival
+  átméretezhetsz, a felső fogantyúval forgathatsz; a Shift méretezésnél
+  megtartja az oldalarányt, forgatásnál 15 fokos lépésekre vált.
 - **Megjelenés:** kitöltés, körvonalszín és -vastagság, fedettség,
   vonalvég, vonalcsatlakozás és szaggatás módosítható. A színmező SVG-színt,
   például `#243c5a` értéket, vagy `none` értéket fogad; egy meglévő helyi
@@ -136,6 +140,115 @@ elhelyezési koordinátái a rajzfelület `viewBox`-rendszerét használják.
 A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
+
+## Rétegek, rács és pontos illesztés
+
+A **Rétegek és elemek** panel megmutatja a rajz csoportjait és objektumait.
+A **Rétegek kezelése** részben új, névvel ellátott réteget hozhatsz létre,
+átnevezheted a kijelölt elemet, illetve másik rétegre helyezheted a kijelölést.
+A **Rajzolási réteg** határozza meg, hová kerülnek az új alakzatok és görbék.
+Az elemek rétegek közötti áthelyezése megőrzi a rajzfelületen elfoglalt
+helyüket és örökölt színeiket. Ha egy csoport maszkolása, közös fedettsége
+vagy más összetett megjelenítése ezt nem teszi egyértelművé, a művelet
+hibaüzenettel megáll és megőrzi az előző rajzot.
+
+A szem és lakat gomb minden elem mellett külön elérhető. Egy réteg
+elrejtése vagy zárolása a benne lévő elemekre is hat. A zárolás a műveleteket
+is védi: egy zárolt elem nem mozdítható el a szülőcsoport módosításával,
+nem törölhető és nem alakítható át. A másolatpéldányokhoz használt helyi
+SVG-hivatkozásokat is figyelembe vesszük. A rétegnevek, a zárolás és a
+láthatóság a szerkeszthető SVG-ben megmaradnak; az elrejtett elemek a
+kiadványban sem látszanak. A visszavonás ezekre a módosításokra is működik.
+
+A **Rács, segédvonalak és illesztés** panelen külön kapcsolható a rács,
+a segédvonalak megjelenítése és az illesztés. Függőleges vagy vízszintes
+segédvonalat számszerű pozícióval adhatsz hozzá; a vonal később húzható
+és törölhető. Külön választható a rácshoz, a segédvonalakhoz, az elemek
+széleihez és középpontjaihoz, illetve a görbecsomópontokhoz illesztés.
+
+Az illesztési távolság képernyőképpontban értendő, ezért nagyításkor is
+azonos érzékenységű. Az **Alt** nyomva tartása ideiglenesen kikapcsolja az
+illesztést. A rács és a segédvonalak a megnyitott szerkesztési munkamenet
+segédeszközei: nem kerülnek az SVG-be, a mentett kiadványba vagy a nyomtatásba.
+A **Teljes kép** módra váltás vagy a szerkesztő bezárása ezeket a
+segédbeállításokat visszaállítja. Az illesztés alapértelmezésben ki van kapcsolva.
+
+## Színátmenetek, vágógörbék és maszkok
+
+A kijelölt elem kitöltéséhez vagy körvonalához lineáris és sugárirányú
+színátmenet készíthető. A színpontok színe, helye és átlátszósága külön
+módosítható; az előnézet megmutatja az eredményt. A lineáris átmenet iránya,
+a sugárirányú átmenet középpontja, fókusza és sugara is beállítható.
+A koordináták az elem befoglaló téglalapjához vagy a helyi rajztérhez
+viszonyíthatók, és az átmenet ismétlésének módja is választható.
+
+Vágáshoz vagy maszkoláshoz jelöld ki a célelemet, majd válaszd ki a
+forrásalakzatot a panelen. A **vágógörbe** geometriai határt ad; az
+**alfa-maszk** a fedettséget, a **fényességmaszk** a szín világosságát és
+fedettségét használja. A maszk területe külön megadható. A vágás és a
+maszkolás feloldható, így az elem korábbi megjelenése visszahozható.
+
+A kijelölt cél saját definíciót kap, ezért egy közös SVG-színátmenet vagy
+maszk módosítása nem színezi át a rajz többi elemét. A forrásalakzat
+megmarad, és külön másolatából készül a vágógörbe vagy maszk.
+Ha a forrás alakját később megváltoztatod, alkalmazd újra a műveletet
+a friss másolathoz. Az eredeti forrásalakzatot a rétegpanelen külön
+elrejtheted. Ezek a műveletek visszavonhatók, a definíciók pedig a mentett
+SVG részei maradnak.
+
+## Görbék összekötése, felvágása és párhuzamos körvonala
+
+- **Végpontok összekötése:** két nyitott útvonal választott kezdő- vagy
+  végpontját kapcsolja össze. Szükség esetén megfordítja az útvonal irányát,
+  miközben megtartja a Bézier-görbék és ellipszisívek alakját. A két útvonalnak
+  azonos csoportban vagy rétegen, egymás melletti rajzolási sorrendben kell
+  lennie, egyező festéssel és fedettséggel.
+- **Útvonal bezárása:** összeköti egy nyitott útvonal végét az elejével.
+- **Szétvágás a kijelölt csomópontnál:** a kiválasztott csomópontnál bontja meg
+  a görbét; az **Alútvonalak szétválasztása** egy összetett útvonal külön
+  részeit választja szét. Az utóbbi műveletnél a korábbi belső nyílások
+  kitöltődhetnek, mert a körvonalak önálló elemekké válnak.
+- **Körvonal átalakítása kitöltött útvonallá:** a vonalvastagságból önállóan
+  szerkeszthető alakzatot készít. A vonalvégek, csatlakozások és szaggatás
+  is számítanak. A kitöltés és a körvonal megőrzését a művelet ellenőrzi.
+- **Külső / belső párhuzamos körvonal:** kitöltött, zárt útvonalakon pozitív
+  távolsággal kifelé, negatívval befelé hoz létre párhuzamos körvonalat.
+  A csatlakozás alakja és a hegyes sarkok korlátja beállítható;
+  a belső nyílások is részt vesznek a műveletben.
+
+Az összekötés és a csomópontnál történő felvágás az eredeti görbeszakaszokkal
+dolgozik. A körvonalazás és az eltolt kontúr véges számú egyenes szakasszal
+közelíti a görbét; a **Görbeközelítés tűrése** szabályozza ennek pontosságát.
+Az eltolás távolsága és a tűrés az útvonal saját koordinátaegységében értendő.
+Kisebb tűrés
+több csomópontot és nagyobb SVG-t eredményezhet. Ezek külön, megszakítható
+helyi feldolgozóban futnak, idő- és összetettségi korlátokkal.
+Nem támogatott megjelenítés vagy túl összetett alakzat esetén az előző rajz
+megmarad; a szerkesztő nem hagy el csendben egy kitöltést, hivatkozást vagy
+effektust az átalakítás kedvéért.
+
+## Bézier-toll és görbére helyezett szöveg
+
+A **Görbe rajzolása** eszközben kattintással sarokpontot, húzással sima
+Bézier-csomópontot készíthetsz. A húzás iránya és hossza a két vezérlőfogantyút
+állítja be. A **Shift** 45 fokos irányokhoz rögzíti a fogantyú szögét.
+Az **Enter** befejezi a nyitott útvonalat, a **Backspace** eltávolítja az
+utolsó még szerkesztett pontot, az **Escape** elveti a folyamatban lévő
+rajzolást. A befejezett útvonal csomópontjai a szokásos csomópontszerkesztővel
+tovább módosíthatók. A rajz befejezése egyetlen visszavonható lépés.
+
+Szöveg görbére helyezéséhez jelölj ki egy egyszerű SVG-szöveget, majd válaszd
+ki a szöveg útvonalát. Beállítható a kezdőpont távolsága vagy százalékos
+eltolása és a kezdő-, közép- vagy végpont szerinti igazítás. A felirat
+szövegként módosítható marad; a leválasztás visszaállítja a korábbi síkbeli
+elhelyezést. A forrásgörbe itt is megmarad, az elhelyezés pedig saját helyi
+görbemáson alapul. A görbe későbbi alakváltozását új alkalmazással lehet
+átvenni.
+
+Az összetett, külön pozicionált szövegrészleteket és nem támogatott
+szövegeffektusokat az új művelet nem egyszerűsíti le automatikusan.
+A görbére illesztett szöveg szerkesztése és a betűk körvonallá alakítása
+külön művelet; az utóbbihoz egyszerű, síkban elhelyezett szöveg szükséges.
 
 ## Betűformák vektoros átszerkesztése
 
