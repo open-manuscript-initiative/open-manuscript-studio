@@ -217,7 +217,7 @@ function color(value: string): string {
   }
   invalid('Choose a hexadecimal, named, RGB or HSL color.');
 }
-function checkedGradient(value: VectorGradient): VectorGradient {
+export function checkedGradient(value: VectorGradient): VectorGradient {
   if (!value || !['linear', 'radial'].includes(value.kind) || !['objectBoundingBox', 'userSpaceOnUse'].includes(value.units) ||
       !['pad', 'reflect', 'repeat'].includes(value.spread) || typeof value.transform !== 'string' || value.transform.length > 1024 ||
       !Array.isArray(value.stops) || value.stops.length < 2 || value.stops.length > MAX_STOPS) invalid('Choose a complete gradient with 2 to 32 stops.');
@@ -251,7 +251,12 @@ export function reverseVectorGradient(gradient: VectorGradient): VectorGradient 
 function writeGradient(state: State, gradient: VectorGradient): XmlElement {
   const checked = checkedGradient(gradient), node = managedDefinition(state, checked.kind === 'linear' ? 'linearGradient' : 'radialGradient');
   node.setAttribute('gradientUnits', checked.units); node.setAttribute('spreadMethod', checked.spread);
-  if (checked.transform) node.setAttribute('gradientTransform', checked.transform);
+  if (checked.transform) {
+    // Browsers treat gradientTransform as a presentation alias of transform.
+    // The neutral definition's inline reset would override the SVG attribute.
+    node.setAttribute('gradientTransform', checked.transform);
+    setStyle(node, { ...style(node), transform: checked.transform + ' !important' });
+  }
   const geometry = checked.kind === 'linear' ? { x1: checked.x1, y1: checked.y1, x2: checked.x2, y2: checked.y2 }
     : { cx: checked.cx, cy: checked.cy, r: checked.r, fx: checked.fx, fy: checked.fy, fr: checked.fr };
   for (const [name, value] of Object.entries(geometry)) node.setAttribute(name, String(value));

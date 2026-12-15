@@ -12,6 +12,8 @@ import {
 } from '../services/vectorDrawingTools';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
 import { checkEffectCanvas } from '../services/vectorEffectGeometry';
+import { VectorGradientCanvas, type GradientPanel, type GradientSession } from './VectorGradientCanvas';
+import { gradientSpace } from '../services/vectorGradientGeometry';
 import { VectorEffectCanvas, type VectorEffectSession } from './VectorEffectCanvas';
 import { VectorDefinitionControls } from './VectorDefinitionControls';
 import { VectorPathOperationControls } from './VectorPathOperationControls';
@@ -39,7 +41,8 @@ interface Props {
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
 export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
-  const [effectSession, setEffectSession] = useState<VectorEffectSession | null>(null);
+  const [effectSession, setEffectSession] = useState<VectorEffectSession | GradientSession | null>(null);
+  const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
   const [tool, setTool] = useState<Tool>('select');
   const [selected, setSelected] = useState<string[]>([]);
   const [nodeIndex, setNodeIndex] = useState(0);
@@ -84,6 +87,10 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     catch { return { view: null, error: copy.unsupportedEdit }; }
   }, [draft, value, copy.unsupportedEdit]);
   const view = inspection.view;
+  useEffect(() => {
+    if (gradientPanel && (gradientPanel.source !== view?.svg || selected.length !== 1 || selected[0] !== gradientPanel.id))
+      setGradientPanel(undefined);
+  }, [gradientPanel, view, selected]);
   const picked = selectionRoots(view?.elements ?? [], selected);
   const first = picked.length === 1 ? picked[0] : undefined;
   const bounds = combinedBounds(picked);
@@ -527,13 +534,17 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
   const box = view.viewBox;
   const grid = showGrid ? vectorGridLines(box, gridSpacing) : { x: [], y: [] };
   if (effectSession && effectSession.source === value && !disabled) {
-    return <VectorEffectCanvas view={view} session={effectSession} locale={locale}
-      zoom={zoom} setZoom={setZoom} grid={grid} guides={showGuides ? guides : []}
-      snapping={snapContext()} snapObjects={snapObjects} snapNodes={snapNodes}
-      onExit={svg => {
+    const canvasProps = {
+      view, locale, zoom, setZoom, grid, guides: showGuides ? guides : [],
+      snapping: snapContext(), snapObjects, snapNodes,
+      onExit(svg?: string) {
         if (svg && valueRef.current === effectSession.source && !disabledRef.current) externalChange(svg);
         setEffectSession(null);
-      }} />;
+      },
+    };
+    return effectSession.effect === 'gradient'
+      ? <VectorGradientCanvas {...canvasProps} session={effectSession} />
+      : <VectorEffectCanvas {...canvasProps} session={effectSession} />;
   }
   const closing = pen.length > 1 && penHover === pen[0];
   const penPath = pen.length ? serializeVectorPath(buildVectorPenPath(
@@ -818,6 +829,15 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
           </div> : null}
           </fieldset>
           <VectorDefinitionControls value={view.svg} selected={selected} locale={locale} disabled={contentBlocked} onChange={externalChange}
+            initialPanel={gradientPanel}
+            onEditGradient={panel => {
+              if (contentBlocked || first?.id !== panel.id) return;
+              try {
+                const space = gradientSpace(first, panel.gradient);
+                onEndGroup(); setError(''); setGradientPanel(panel);
+                setEffectSession({ ...panel, source: value, effect: 'gradient', space });
+              } catch (failure) { report(failure); }
+            }}
             onEditEffect={(id, effect, path) => {
               if (contentBlocked || first?.id !== id) return;
               try {
