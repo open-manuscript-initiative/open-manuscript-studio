@@ -7,7 +7,7 @@ export type VectorPathOperation =
   | { type: 'join'; firstEndpoint: VectorPathEndpoint; secondEndpoint: VectorPathEndpoint }
   | { type: 'close' }
   | { type: 'reverse' }
-  | { type: 'split'; nodeIndex: number }
+  | { type: 'split'; nodeIndex: number; fraction?: number }
   | { type: 'break-apart' }
   | { type: 'offset'; distance: number; join: VectorStrokeJoin; miterLimit: number; tolerance: number }
   | { type: 'stroke-to-path'; tolerance: number };
@@ -61,6 +61,9 @@ export function validateVectorPathOperation(operation: VectorPathOperation): voi
     invalid('Choose the start or end of each path to join.');
   if (operation.type === 'split' && (!Number.isSafeInteger(operation.nodeIndex) || operation.nodeIndex < 0 || operation.nodeIndex >= VECTOR_PATH_OPERATION_MAX_INPUT_SEGMENTS))
     invalid('Choose an existing path node to split.');
+  if (operation.type === 'split' && operation.fraction !== undefined &&
+      (!bounded(operation.fraction, 0, 1) || operation.fraction === 0 || operation.fraction === 1 || operation.nodeIndex === 0))
+    invalid('Choose a position inside a drawing segment.');
   if ((operation.type === 'offset' || operation.type === 'stroke-to-path') && !bounded(operation.tolerance, 0.01, 2))
     invalid('The curve approximation tolerance must be between 0.01 and 2 path units.');
   if (operation.type === 'offset' && (!bounded(operation.distance, -10_000, 10_000) || operation.distance === 0 ||

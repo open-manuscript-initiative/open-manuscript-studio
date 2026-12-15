@@ -56,7 +56,8 @@ export type VectorDocumentEdit =
   | { type: 'transform'; ids: string[]; translateX?: number; translateY?: number; scaleX?: number; scaleY?: number; rotation?: number; centerX?: number; centerY?: number }
   | { type: 'path'; id: string; segments: VectorPathSegment[] }
   | { type: 'path-node'; id: string; index: number; point: 'end' | 'control1' | 'control2'; x: number; y: number }
-  | { type: 'insert-node' | 'delete-node' | 'smooth-node' | 'corner-node'; id: string; index: number };
+  | { type: 'insert-node'; id: string; index: number; fraction?: number }
+  | { type: 'delete-node' | 'smooth-node' | 'corner-node'; id: string; index: number };
 
 function invalid(message: string): never { throw new ImageEditingError('invalid-source', message); }
 function unsupported(message: string): never { throw new ImageEditingError('unsupported-source', message); }
@@ -369,11 +370,24 @@ function segmentStart(segments: readonly VectorPathSegment[], index: number): { 
   }
   return { x, y };
 }
+/** Local coordinates at parameter t. For Z the caller supplies the subpath origin as end. */
+export function vectorSegmentEvaluator(start: { x: number; y: number }, segment: VectorPathSegment, end: { x: number; y: number }) {
+  const quadratic = (a: number, b: number, c: number, t: number) => (1 - t) ** 2 * a + 2 * (1 - t) * t * b + t * t * c;
+  const cubic = (a: number, b: number, c: number, d: number, t: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d;
+  const curve = segment.command === 'A' && arc(start.x, start.y, segment);
+  return (t: number) => {
+    if (t === 0) return start;
+    if (t === 1) return end;
+    if (curve) return arcPoint(curve, curve.theta + curve.delta * t);
+    if (segment.command === 'Q') return { x: quadratic(start.x, segment.x1!, end.x, t), y: quadratic(start.y, segment.y1!, end.y, t) };
+    if (segment.command === 'C') return { x: cubic(start.x, segment.x1!, segment.x2!, end.x, t), y: cubic(start.y, segment.y1!, segment.y2!, end.y, t) };
+    return { x: start.x * (1 - t) + end.x * t, y: start.y * (1 - t) + end.y * t };
+  };
+}
+
 function pathBounds(segments: VectorPathSegment[]): VectorBounds {
   const points: { x: number; y: number }[] = [];
   let current = { x: 0, y: 0 }, start = current;
-  const quadratic = (a: number, b: number, c: number, t: number) => (1 - t) ** 2 * a + 2 * (1 - t) * t * b + t * t * c;
-  const cubic = (a: number, b: number, c: number, d: number, t: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d;
   for (const segment of segments) {
     if (segment.command === 'Z') { points.push(start); current = start; continue; }
     const end = { x: segment.x!, y: segment.y! };
@@ -391,9 +405,8 @@ function pathBounds(segments: VectorPathSegment[]): VectorBounds {
           else if (bb * bb - 4 * aa * cc >= 0) { const root = Math.sqrt(bb * bb - 4 * aa * cc); roots.push((-bb + root) / (2 * aa), (-bb - root) / (2 * aa)); }
         }
       }
-      for (const t of roots.filter(value => value > 0 && value < 1)) points.push(segment.command === 'Q'
-        ? { x: quadratic(current.x, segment.x1!, end.x, t), y: quadratic(current.y, segment.y1!, end.y, t) }
-        : { x: cubic(current.x, segment.x1!, segment.x2!, end.x, t), y: cubic(current.y, segment.y1!, segment.y2!, end.y, t) });
+      const at = vectorSegmentEvaluator(current, segment, end);
+      for (const t of roots.filter(value => value > 0 && value < 1)) points.push(at(t));
     } else if (segment.command === 'A') {
       const curve = arc(current.x, current.y, segment);
       if (curve) {
@@ -749,7 +762,6 @@ function asPath(element: XmlElement, viewport: VectorBounds, presentation?: Reco
   element.parentNode!.replaceChild(result, element);
   return result;
 }
-const midpoint = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 export function editVectorPathNode(source: readonly VectorPathSegment[], index: number, point: 'end' | 'control1' | 'control2', x: number, y: number): VectorPathSegment[] {
   const segments = readVectorPath(serializeVectorPath(source)), selected = segments[index];
@@ -783,28 +795,37 @@ export function editVectorPathNode(source: readonly VectorPathSegment[], index: 
   }
   return readVectorPath(serializeVectorPath(segments));
 }
-export function insertVectorPathNode(source: readonly VectorPathSegment[], index: number): VectorPathSegment[] {
+/** Subdivide at the segment parameter, independent of screen zoom or
+ * arclength. De Casteljau preserves the exact control polygons on both sides. */
+export function insertVectorPathNode(source: readonly VectorPathSegment[], index: number, fraction = 0.5): VectorPathSegment[] {
+  if (!Number.isFinite(fraction) || fraction <= 0 || fraction >= 1) invalid('Choose a position inside a segment.');
+  const mix = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+    ({ x: a.x * (1 - fraction) + b.x * fraction, y: a.y * (1 - fraction) + b.y * fraction });
   const segments = readVectorPath(serializeVectorPath(source)), selected = segments[index];
   if (!Number.isSafeInteger(index) || !selected || selected.command === 'M') invalid('Select a drawing segment to split.');
   const start = segmentStart(segments, index);
   const end = selected.command === 'Z' ? segments.slice(0, index).reverse().find(segment => segment.command === 'M')! : selected;
   const endPoint = { x: end.x!, y: end.y! };
   if (selected.command === 'C') {
-    const p = midpoint(start, { x: selected.x1!, y: selected.y1! });
-    const q = midpoint({ x: selected.x1!, y: selected.y1! }, { x: selected.x2!, y: selected.y2! });
-    const r = midpoint({ x: selected.x2!, y: selected.y2! }, endPoint), s = midpoint(p, q), t = midpoint(q, r), middle = midpoint(s, t);
+    const p = mix(start, { x: selected.x1!, y: selected.y1! });
+    const q = mix({ x: selected.x1!, y: selected.y1! }, { x: selected.x2!, y: selected.y2! });
+    const r = mix({ x: selected.x2!, y: selected.y2! }, endPoint), s = mix(p, q), t = mix(q, r), middle = mix(s, t);
     segments.splice(index, 1, { command: 'C', x1: p.x, y1: p.y, x2: s.x, y2: s.y, ...middle }, { command: 'C', x1: t.x, y1: t.y, x2: r.x, y2: r.y, ...endPoint });
   } else if (selected.command === 'Q') {
-    const p = midpoint(start, { x: selected.x1!, y: selected.y1! }), q = midpoint({ x: selected.x1!, y: selected.y1! }, endPoint), middle = midpoint(p, q);
+    const p = mix(start, { x: selected.x1!, y: selected.y1! }), q = mix({ x: selected.x1!, y: selected.y1! }, endPoint), middle = mix(p, q);
     segments.splice(index, 1, { command: 'Q', x1: p.x, y1: p.y, ...middle }, { command: 'Q', x1: q.x, y1: q.y, ...endPoint });
   } else if (selected.command === 'A') {
     const curve = arc(start.x, start.y, selected);
     if (curve) {
-      const middle = arcPoint(curve, curve.theta + curve.delta / 2);
-      const part = { ...selected, rx: curve.rx, ry: curve.ry, largeArc: 0 as const };
-      segments.splice(index, 1, { ...part, ...middle }, { ...part, ...endPoint });
-    } else segments.splice(index, 0, { command: 'L', ...midpoint(start, endPoint) });
-  } else segments.splice(index, 0, { command: 'L', ...midpoint(start, endPoint) });
+      const middle = arcPoint(curve, curve.theta + curve.delta * fraction);
+      // SVG may scale both radii to reach the original endpoints. Keep those
+      // corrected radii and choose each part's large-arc flag independently.
+      const part = { ...selected, rx: curve.rx, ry: curve.ry };
+      segments.splice(index, 1,
+        { ...part, ...middle, largeArc: Math.abs(curve.delta * fraction) > Math.PI ? 1 : 0 },
+        { ...part, ...endPoint, largeArc: Math.abs(curve.delta * (1 - fraction)) > Math.PI ? 1 : 0 });
+    } else segments.splice(index, 0, { command: 'L', ...mix(start, endPoint) });
+  } else segments.splice(index, 0, { command: 'L', ...mix(start, endPoint) });
   return readVectorPath(serializeVectorPath(segments));
 }
 export function deleteVectorPathNode(source: readonly VectorPathSegment[], index: number): VectorPathSegment[] {
@@ -978,7 +999,7 @@ export function applyVectorDocumentEdit(source: string, command: VectorDocumentE
     case 'path-node': case 'insert-node': case 'delete-node': case 'smooth-node': case 'corner-node': {
       const element = asPath(one(command.id), state.viewports.get(command.id)!, state.presentations[command.id]), segments = readVectorPath(element.getAttribute('d') ?? '');
       const next = command.type === 'path-node' ? editVectorPathNode(segments, command.index, command.point, command.x, command.y)
-        : command.type === 'insert-node' ? insertVectorPathNode(segments, command.index)
+        : command.type === 'insert-node' ? insertVectorPathNode(segments, command.index, command.fraction)
           : command.type === 'delete-node' ? deleteVectorPathNode(segments, command.index)
             : shapeVectorPathNode(segments, command.index, command.type === 'smooth-node' ? 'smooth' : 'corner');
       element.setAttribute('d', serializeVectorPath(next)); break;

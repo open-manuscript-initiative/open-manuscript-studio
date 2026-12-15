@@ -16,6 +16,7 @@ import { VectorGradientCanvas, type GradientPanel, type GradientSession } from '
 import { gradientSpace } from '../services/vectorGradientGeometry';
 import { VectorEffectCanvas, type VectorEffectSession } from './VectorEffectCanvas';
 import { VectorDefinitionControls } from './VectorDefinitionControls';
+import { VectorPathCanvas, type PathSession } from './VectorPathCanvas';
 import { VectorPathOperationControls } from './VectorPathOperationControls';
 import './vector-artwork-editor.css';
 
@@ -41,7 +42,7 @@ interface Props {
 /** SVG is displayed in an isolated image. Only our own controls enter the page DOM. */
 export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGroup, onPendingChange }: Props) {
   const copy = getVectorEditingCopy(locale);
-  const [effectSession, setEffectSession] = useState<VectorEffectSession | GradientSession | null>(null);
+  const [effectSession, setEffectSession] = useState<VectorEffectSession | GradientSession | PathSession | null>(null);
   const [gradientPanel, setGradientPanel] = useState<GradientPanel>();
   const [tool, setTool] = useState<Tool>('select');
   const [selected, setSelected] = useState<string[]>([]);
@@ -537,11 +538,15 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
     const canvasProps = {
       view, locale, zoom, setZoom, grid, guides: showGuides ? guides : [],
       snapping: snapContext(), snapObjects, snapNodes,
-      onExit(svg?: string) {
-        if (svg && valueRef.current === effectSession.source && !disabledRef.current) externalChange(svg);
+      onExit(svg?: string, insertedNode?: number) {
+        if (svg && valueRef.current === effectSession.source && !disabledRef.current) {
+          externalChange(svg);
+          if (insertedNode !== undefined) { setTool('nodes'); setNodeIndex(insertedNode); }
+        }
         setEffectSession(null);
       },
     };
+    if (effectSession.effect === 'path') return <VectorPathCanvas {...canvasProps} session={effectSession} originalUrl={url} />;
     return effectSession.effect === 'gradient'
       ? <VectorGradientCanvas {...canvasProps} session={effectSession} />
       : <VectorEffectCanvas {...canvasProps} session={effectSession} />;
@@ -846,6 +851,10 @@ export function VectorArtworkEditor({ value, locale, disabled, onChange, onEndGr
               } catch (failure) { report(failure); }
             }} />
           <VectorPathOperationControls value={view.svg} selected={selected} nodeIndex={nodeIndex} locale={locale}
+            onEditCanvas={(paths, endpoints) => {
+              if (contentBlocked) return;
+              onEndGroup(); setError(''); setEffectSession({ source: value, effect: 'path', paths, endpoints, nodeIndex });
+            }}
             disabled={baseBlocked || protectedSelection} onChange={externalChange} onPendingChange={setPathOperationPending} />
         </>}
       </aside>

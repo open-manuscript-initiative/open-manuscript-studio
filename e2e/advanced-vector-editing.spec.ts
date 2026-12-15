@@ -593,3 +593,118 @@ test('on-canvas transformed gradient preview matches original pixels and moves a
   await expect.poll(() => vectorDraft(page)).toContain('gradientTransform="matrix(');
   expect(await vectorDraftAttribute(page, 'peer', 'fill')).toBe('url(#tint)');
 });
+
+test('path canvas projects a drag onto a transformed curve and applies only the final cut', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240"><path id="arch" transform="translate(40 20)" d="M0 100 Q160 20 320 100" fill="none" stroke="#156099" stroke-width="4"/></svg>');
+  await dialog.locator('[data-element-id="arch"]').click();
+  const original = await vectorDraft(page);
+  await dialog.getByText('Advanced path operations', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Cut or insert on canvas' }).click();
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas' });
+  const apply = dialog.getByRole('button', { name: 'Apply path edit' });
+  const parameter = dialog.getByRole('spinbutton', { name: 'Segment parameter (%)' });
+  await expect(apply).toBeEnabled();
+  await canvas.scrollIntoViewIfNeeded();
+  const middle = await vectorCanvasPoint(page, 200, 80), quarter = await vectorCanvasPoint(page, 120, 90);
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(quarter.x, quarter.y, { steps: 5 });
+  await expect(apply).toBeDisabled();
+  await page.mouse.up();
+  expect(Number(await parameter.inputValue())).toBeCloseTo(25, 0);
+  await canvas.press('ArrowRight');
+  expect(Number(await parameter.inputValue())).toBeCloseTo(26, 0);
+  await fillStudioField(parameter, '100');
+  await expect(apply).toBeDisabled();
+  await fillStudioField(parameter, '75');
+  await fillStudioField(parameter, '25');
+  await expect(apply).toBeEnabled();
+  await dialog.getByRole('checkbox', { name: 'Hide editing marks' }).check();
+  await expect(dialog.locator('[data-path-position]')).toHaveCount(0);
+  const preview = await vectorDraft(page);
+  expect(preview).toContain('M0 100 Q40 80 80 70');
+  expect(preview).toContain('M80 70 Q200 40 320 100');
+  await apply.click();
+  await expect.poll(() => vectorDraftAttribute(page, 'arch', 'data-omi-path-operation')).toBe('split');
+  expect(await vectorDraft(page)).toBe(preview);
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('path canvas inserts an editable node, cancels cleanly and keeps an ellipse closed', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><ellipse id="oval" cx="180" cy="120" rx="120" ry="80" fill="none" stroke="black"/></svg>');
+  await dialog.locator('[data-element-id="oval"]').click();
+  const original = await vectorDraft(page);
+  for (const cancel of [true, false]) {
+    await dialog.getByText('Advanced path operations', { exact: true }).click();
+    await dialog.getByRole('button', { name: 'Cut or insert on canvas' }).click();
+    await dialog.getByRole('button', { name: 'Insert node', exact: true }).click();
+    const apply = dialog.getByRole('button', { name: 'Apply path edit' });
+    const field = dialog.getByRole('spinbutton', { name: 'Segment parameter (%)' });
+    await fillStudioField(field, '0');
+    await expect(apply).toBeDisabled();
+    await fillStudioField(field, '30');
+    await expect(apply).toBeEnabled();
+    if (cancel) {
+      await field.press('Escape');
+      await expect.poll(() => vectorDraft(page)).toBe(original);
+    } else await apply.click();
+  }
+  await expect(dialog.getByRole('combobox', { name: 'Node', exact: true })).toHaveValue('1');
+  expect(await vectorDraftAttribute(page, 'oval', 'd')).toMatch(/^M.*A.*A.*A.*Z$/);
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('path canvas connects chosen endpoints and can find the nearest pair', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page);
+  await dialog.locator('[data-element-id="left-path"]').click();
+  await dialog.locator('[data-element-id="right-path"]').click({ modifiers: ['Shift'] });
+  const original = await vectorDraft(page);
+  await dialog.getByText('Advanced path operations', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Join on canvas' }).click();
+  const first = dialog.getByRole('combobox', { name: 'First path endpoint' });
+  const second = dialog.getByRole('combobox', { name: 'Second path endpoint' });
+  await dialog.locator('[data-path-endpoint="left-path-start"]').click();
+  await dialog.locator('[data-path-endpoint="right-path-end"]').click();
+  await expect(first).toHaveValue('start'); await expect(second).toHaveValue('end');
+  await dialog.getByRole('button', { name: 'Choose closest endpoints' }).click();
+  await expect(first).toHaveValue('end'); await expect(second).toHaveValue('start');
+  await first.selectOption('start');
+  await second.selectOption('end');
+  await dialog.getByRole('button', { name: 'Apply path edit' }).click();
+  await expect(dialog.locator('[data-element-id="right-path"]')).toHaveCount(0);
+  expect(await vectorDraftAttribute(page, 'left-path', 'd')).toMatch(/^M85 210 C65 235 40 180 20 210 L180 210 Q145 175 110 210$/);
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
+
+test('path canvas snaps without moving the path and Escape cancels the gesture before the edit', async ({ page }) => {
+  const dialog = await openAdvancedVectorEditor(page, '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240"><path id="line" d="M20 120 L220 120" stroke="black"/></svg>');
+  await dialog.locator('[data-element-id="line"]').click();
+  const original = await vectorDraft(page);
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Enable snapping', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: 'Snap to grid', exact: true }).check();
+  await dialog.getByText('Grid, guides and snapping', { exact: true }).click();
+  await dialog.getByText('Advanced path operations', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Cut or insert on canvas' }).click();
+  const canvas = dialog.getByRole('application', { name: 'Vector canvas' });
+  await canvas.scrollIntoViewIfNeeded();
+  const from = await vectorCanvasPoint(page, 62, 121), to = await vectorCanvasPoint(page, 143, 119);
+  const marker = dialog.locator('[data-path-position]');
+  await page.mouse.click(from.x, from.y);
+  await expect(marker).toHaveAttribute('cx', '60');
+  await expect(marker).toHaveAttribute('cy', '120');
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down(); await page.mouse.move(to.x, to.y);
+  await expect(marker).toHaveAttribute('cx', '140');
+  await page.keyboard.press('Escape'); await page.mouse.up();
+  await expect(marker).toHaveAttribute('cx', '60');
+  await page.keyboard.down('Alt');
+  try { await page.mouse.click(to.x, to.y); } finally { await page.keyboard.up('Alt'); }
+  expect(Number(await marker.getAttribute('cx'))).toBeGreaterThan(142);
+  await expect(marker).toHaveAttribute('cy', '120');
+  await canvas.press('Escape');
+  await expect.poll(() => vectorDraft(page)).toBe(original);
+});
