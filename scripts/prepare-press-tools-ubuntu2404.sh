@@ -17,7 +17,7 @@ if [[ ${1:---check} == --check ]]; then
   omi_installed_version=$("$omi_gs_dir/bin/gs" --version)
   printf "Ghostscript: %s\n" "$omi_installed_version"
   [[ $omi_installed_version == "$omi_gs_version" ]] || exit 1
-  "$omi_python_dir/bin/python" -I -c 'import sys,pypdf; print("Python:",sys.version.split()[0]); print("pypdf:",pypdf.__version__); assert pypdf.__version__=="7.2.0"'
+  "$omi_python_dir/bin/python" -I -c 'import sys,pypdf; print("Python:",sys.version.split()[0]); print("pypdf:",pypdf.__version__); assert pypdf.__version__=="7.2.0"; import PIL; from PIL import ImageCms,features; assert PIL.__version__=="12.3.0" and features.check("littlecms2"); print("Pillow:",PIL.__version__,"LittleCMS:",features.version("littlecms2"))'
   exit 0
 fi
 if [[ ${1:-} != --install || $# != 1 ]]; then printf 'Használat: bash %s --check | --install\n' "$0" >&2; exit 2; fi
@@ -56,9 +56,15 @@ env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-in
   libfontconfig1-dev libfreetype6-dev zlib1g-dev >>"$omi_log" 2>&1
 install -d -o root -g root -m 0755 "$omi_prefix"
 
-printf '2/4: pypdf 7.2.0 telepítése külön Python-környezetbe…\n'
+printf '2/4: pypdf 7.2.0 és Pillow 12.3.0 telepítése külön Python-környezetbe…\n'
 if [[ ! -x $omi_python_dir/bin/python ]]; then python3 -m venv "$omi_python_dir" >>"$omi_log" 2>&1; fi
 printf 'pypdf==7.2.0 --hash=sha256:%s\n' "$omi_pypdf_sha" > "$omi_tmp/requirements.txt"
+# CPython 3.12 Ubuntu x86_64 / arm64 wheels; same pins as pdfx-preflight-requirements.lock.
+cat >> "$omi_tmp/requirements.txt" <<'REQ'
+Pillow==12.3.0 \
+    --hash=sha256:78cb2c6865a35ab8ff8b75fd122f6033b92a62c82801110e48ddd6c936a45d91 \
+    --hash=sha256:d9c7f76c0673154f044e9d78c8655fb4213f6ca31a836df48b40fe5d187717b9
+REQ
 "$omi_python_dir/bin/python" -I -m pip --isolated install --index-url https://pypi.org/simple \
   --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps --require-hashes \
   -r "$omi_tmp/requirements.txt" >>"$omi_log" 2>&1
@@ -89,7 +95,7 @@ printf '4/4: PDF-eszközpróba…\n'
 "$omi_gs_dir/bin/gs" -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pdfwrite \
   "-sOutputFile=$omi_tmp/probe.pdf" -c '/Identity-H /CMap findresource pop /Identity-V /CMap findresource pop /Helvetica findfont 12 scalefont setfont 30 100 moveto (OMI print tools OK) show showpage' >>"$omi_log" 2>&1
 "$omi_python_dir/bin/python" -I -c \
-  'import sys,pypdf; r=pypdf.PdfReader(sys.argv[1]); assert len(r.pages)==1; assert "OMI print tools OK" in r.pages[0].extract_text(); print("PDF eszközpróba: OK"); print("pypdf:",pypdf.__version__)' \
+  'import sys,pypdf,PIL; from PIL import ImageCms,features; assert PIL.__version__=="12.3.0" and features.check("littlecms2"); r=pypdf.PdfReader(sys.argv[1]); assert len(r.pages)==1; assert "OMI print tools OK" in r.pages[0].extract_text(); print("PDF eszközpróba: OK"); print("pypdf:",pypdf.__version__)' \
   "$omi_tmp/probe.pdf"
 "$omi_gs_dir/bin/gs" --version
 printf '\nAz eszközök elkészültek. A nyomdai szolgáltatás aktiválása külön lépés.\nPRINT_GHOSTSCRIPT_BIN=%s\nPRINT_PYTHON_BIN=%s\n' \

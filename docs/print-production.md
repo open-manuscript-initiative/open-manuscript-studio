@@ -66,7 +66,13 @@ bleed, embedded-font count, matched vector colors and retained spot plates.
    crop marks use the special `/Separation /All` color (CMYK alternate 100/100/100/100)
    outside BleedBox, with a 3-point gap, so marks reach spot plates as well. No marks
    are added to manuscript artwork. All final boxes are inspected.
-4. Ghostscript converts images and remaining colors using the selected CMYK ICC
+4. For simple axial and radial DeviceRGB shadings, the worker samples each
+   linear RGB segment through LittleCMS with the approved output ICC, intent
+   and black-point compensation. The one-dimensional CMYK functions preserve
+   the gradient geometry, not a bitmap of the figure. Neutral luminosity ramps
+   use DeviceGray coverage. Unsupported functions and shadings shared between
+   ink and mask contexts stay with Ghostscript.
+   Ghostscript converts images and remaining colors using the selected CMYK ICC
    profile, retains separations and embeds fonts. PDF/X-1a flattens transparency;
    PDF/X-4 permits live transparency. No image downsampling is requested.
 5. The PDF/X-1 ArtBox behavior of Ghostscript 10.x is normalized to the prepared
@@ -194,7 +200,7 @@ bash scripts/prepare-press-tools-ubuntu2404.sh --check
 ```
 
 This pins Ghostscript 10.08.0 to the official source-archive SHA-256 and pypdf
-7.2.0 to its PyPI wheel SHA-256. It builds in a private `/var/tmp` directory and
+7.2.0 and Pillow 12.3.0 to their PyPI wheel SHA-256 values. It builds in a private `/var/tmp` directory and
 installs in versioned `/opt/omi-print` prefixes. Python uses its own virtual
 environment. The first build uses one compiler job at lowered CPU priority;
 its log is `/var/log/omi-print-tools-install.log`. Existing Studio repositories,
@@ -228,7 +234,11 @@ The standalone worker dependency/module update, actual profile-path configuratio
 and a real socket smoke test are still needed before activating press output.
 
 Install a maintained Ghostscript **10.05+ within 10.x**, Python 3 and **pypdf 5+**
-on the worker host. For example Debian 13 provides `ghostscript python3-pypdf`.
+on the worker host. For vector gradient conversion also install Pillow with
+LittleCMS in the **same** `PRINT_PYTHON_BIN` environment. Debian 13 provides
+`ghostscript python3-pypdf python3-pil`. Older workers without Pillow keep the
+Ghostscript CMYK conversion, which may rasterize gradients. Re-run the installer
+and `--check` above on Ubuntu, then deploy the updated worker modules.
 Ubuntu 24.04's default Ghostscript may be older; provision a supported build in
 the isolated worker before enabling press output. The standalone worker additionally needs the existing server dependency **zod
 4.6.6**, installed in its own root-owned prefix (not a symlink into the vhost):

@@ -8,6 +8,8 @@ import {
   validateImageEditSourceDimensions, type ImageEditDimensions, type ImageEditRecipe,
 } from '../model/imageEditing';
 
+import { projectPdfMasks } from './pdfSvgMasks';
+
 const SVG = 'http://www.w3.org/2000/svg';
 const XML = 'http://www.w3.org/XML/1998/namespace';
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
@@ -797,6 +799,20 @@ function parseSvg(bytes: Uint8Array): ParsedSvg {
 export function inspectSvgImage(bytes: Uint8Array): SvgImageInfo {
   const { root, width, height, viewBox, preserveAspectRatio } = parseSvg(bytes);
   return { width, height, viewBox, preserveAspectRatio, svg: SERIALIZER.serializeToString(root) };
+}
+
+export function pdfSvgProjection(bytes: Uint8Array): Uint8Array | undefined {
+  const { root, elements, ids } = parseSvg(bytes);
+  if (!projectPdfMasks(root, elements, ids)) return;
+  const output = new TextEncoder().encode(SERIALIZER.serializeToString(root));
+  try {
+    parseSvg(output);
+    return output;
+  } catch (error) {
+    // Additional clips may exceed a complexity budget. Keep the validated source.
+    if (!(error instanceof ImageEditingError)) throw error;
+    return;
+  }
 }
 
 const INHERITED_DEFAULTS: Readonly<Record<string, string>> = {

@@ -1,6 +1,7 @@
 import { type PublicationStyle, renderStyleBasedHtml, withPublicationStyleCss, withPrintRunningHeader, templatePublisherIdentity, loadPublicationPublisherIdentity } from './publicationStyleExport';
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
 import { TABLE_LAYOUT_CSS } from './tableLayoutCss';
+import { bytesToBase64, projectPdfImages } from './pdfImageProjection';
 import { assetPath, sha256Hex } from '../model/assets';
 import { combinedPublisherPrintCss } from '../model/publisherExportStyle';
 import {
@@ -145,7 +146,7 @@ export async function buildPdfArtifactDocument(
     );
   }
 
-  return html;
+  return projectPdfImages(html);
 }
 
 export function pdfFileName(
@@ -479,14 +480,4 @@ function annotatePdfBody(
       : `${attributes} class="${bodyClass}"`;
     return `<body${nextAttributes} data-omi-pdf-mode="${mode}" data-omi-pdf-content="${contentMode}">`;
   });
-}
-
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-  }
-  return globalThis.btoa(binary);
 }

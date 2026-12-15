@@ -12,17 +12,17 @@
     "browser": {
       "file": "reference.html",
       "builder": "buildPdfArtifactDocument(manuscript, profile, \"print\", \"publication\")",
-      "sha256": "55deeb9d28407f6ddeff39ed39dc75ea96535be7487b227ac27969c874ee3d87"
+      "sha256": "1cf0895d00d1e7f85387309ed31eb762f4c037f8a900674b183c26142cfb6add"
     },
     "local": {
       "file": "local-source.html",
       "builder": "buildSelectedPdfSource(manuscript, profile, \"print\", \"publication\")",
-      "sha256": "b2edbcf7cf30969374e5d4b8d3de66f55c8ef42c55aeef681c346ea1a49815d2"
+      "sha256": "c7f304e9f87ac94c216c56f519a459fe9a95499b9e9c00c4389944bbd286e36c"
     },
     "press": {
       "file": "press-source.html",
       "builder": "buildPressHtml(manuscript, profile, manifest.press_settings)",
-      "sha256": "b2edbcf7cf30969374e5d4b8d3de66f55c8ef42c55aeef681c346ea1a49815d2"
+      "sha256": "c7f304e9f87ac94c216c56f519a459fe9a95499b9e9c00c4389944bbd286e36c"
     }
   },
   "press_settings": {

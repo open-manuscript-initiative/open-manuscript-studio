@@ -23,6 +23,99 @@ source_gamut_colors = {}
 source_gamut_skipped = 0
 def num(x): return FloatObject(float(x))
 def array(xs): return ArrayObject([num(x) for x in xs])
+# pdfwrite rasterizes RGB shadings when converting to CMYK. Keep the geometry,
+# stitching bounds and pattern matrices; replace only the colour functions of
+# simple axial/radial gradients emitted by Chromium. Never execute PDF code.
+gradient_transform = None
+gradient_samples = 0
+def segment(f):
+    if (not isinstance(f, DictionaryObject) or f.get('/FunctionType') != 2 or f.get('/N') != 1
+        or f.get('/Domain') != [0,1] or '/Range' in f): return None
+    ends = [f.get('/C0'), f.get('/C1')]
+    if not all(isinstance(c, ArrayObject) and len(c)==3 and
+               all(isinstance(x,(NumberObject,FloatObject)) and 0<=x<=1 for x in c) for c in ends): return None
+    return ends
+
+def convert_segment(ends, luminosity):
+    global gradient_transform
+    start, end = ends
+    if luminosity:
+        # Skia encodes the opacity ramp as neutral RGB in a luminosity group.
+        # These are coverage values, not inks. Do not colour-manage them.
+        return DictionaryObject({NameObject('/FunctionType'): NumberObject(2), NameObject('/N'): NumberObject(1),
+            NameObject('/Domain'): array([0,1]), NameObject('/C0'): array(start[:1]), NameObject('/C1'): array(end[:1])})
+    if gradient_transform is None:
+        intent = {'perceptual':0, 'relative':1, 'saturation':2, 'absolute':3}[s['intent']]
+        gradient_transform = ImageCms.buildTransformFromOpenProfiles(ImageCms.createProfile('sRGB'),
+            ImageCms.getOpenProfile('output.icc'), 'RGB', 'CMYK', renderingIntent=intent,
+            flags=0x2000 if s['blackPointCompensation'] else 0) # cmsFLAGS_BLACKPOINTCOMPENSATION
+    # ICC conversion is nonlinear; converting just the endpoints changes the
+    # middle of a gradient. A 1-D sampled PDF function is resolution-independent.
+    rgb = bytes(round(a*(255-i)+b*i) for i in range(256) for a,b in zip(start,end))
+    samples = ImageCms.applyTransform(Image.frombytes('RGB',(256,1),rgb), gradient_transform)
+    result = DecodedStreamObject()
+    result.set_data(samples.tobytes())
+    result.update({NameObject('/FunctionType'): NumberObject(0), NameObject('/Domain'): array([0,1]),
+        NameObject('/Range'): array([0,1]*4), NameObject('/Size'): ArrayObject([NumberObject(256)]),
+        NameObject('/BitsPerSample'): NumberObject(8)})
+    return w._add_object(result)
+
+def convert_shading(shade, luminosity):
+    global gradient_samples
+    if (shade.get('/ShadingType') not in (2,3) or shade.get('/ColorSpace')!='/DeviceRGB'
+        or '/Background' in shade or '/Function' not in shade): return
+    f = shade['/Function']
+    if not isinstance(f, DictionaryObject): return
+    stitched = f.get('/FunctionType')==3
+    if stitched:
+        if '/Range' in f or '/Functions' not in f or not 1<=len(f['/Functions'])<=256: return
+        parts = [segment(t.get_object()) for t in f['/Functions']]
+    else: parts = [segment(f)]
+    if not all(parts): return
+    if luminosity and any(c[0]!=c[1] or c[1]!=c[2] for pair in parts for c in pair): return
+    gradient_samples += len(parts)*256
+    if gradient_samples > 1048576: raise ValueError('PDF gradient sample limit')
+    functions = [convert_segment(pair, luminosity) for pair in parts]
+    if stitched:
+        converted = DictionaryObject(dict(f))
+        converted[NameObject('/Functions')] = ArrayObject(functions)
+    else: converted = functions[0]
+    shade[NameObject('/Function')] = converted
+    shade[NameObject('/ColorSpace')] = NameObject('/DeviceGray' if luminosity else '/DeviceCMYK')
+
+# A form, pattern or soft mask can own a separate resource dictionary. Do not
+# overwrite shared functions or leak a conversion into a different colour space.
+gradient_seen = set()
+gradient_uses = {}
+def record_shade(shade, mode):
+    gradient_uses.setdefault(id(shade), (shade, set()))[1].add(mode)
+def gradients(res, luminosity=False, depth=0):
+    if depth>16: raise ValueError('PDF shading resource depth')
+    key = (id(res), luminosity)
+    if key in gradient_seen: return
+    gradient_seen.add(key)
+    def entries(key):
+        if key in res: return res[key].values()
+        return ()
+    def descend(obj, mask):
+        if '/Resources' in obj: gradients(obj['/Resources'], mask, depth+1)
+    defaults = res.get('/ColorSpace', DictionaryObject()).get_object()
+    mode = None if any(k in defaults for k in ('/DefaultRGB','/DefaultGray','/DefaultCMYK')) else luminosity
+    for ref in entries('/Shading'): record_shade(ref.get_object(), mode)
+    for ref in entries('/Pattern'):
+        pattern = ref.get_object()
+        if pattern.get('/PatternType')==2: record_shade(pattern['/Shading'], mode)
+        else: descend(pattern, luminosity)
+    for ref in entries('/XObject'):
+        obj = ref.get_object()
+        if obj.get('/Subtype')=='/Form': descend(obj, luminosity)
+    for ref in entries('/ExtGState'):
+        state = ref.get_object()
+        if '/SMask' in state:
+            mask = state['/SMask']
+            if isinstance(mask, DictionaryObject) and '/G' in mask:
+                descend(mask['/G'], mask.get('/S')=='/Luminosity')
+
 def rewrite(obj, resources, depth=0):
     global operations, source_gamut_skipped
     if depth > 16: raise ValueError('PDF resource depth')
@@ -127,6 +220,19 @@ def rewrite(obj, resources, depth=0):
             form_resources = DictionaryObject(dict(form.get('/Resources', resources).get_object()))
             form[NameObject('/Resources')] = form_resources
             rewrite(form, form_resources, depth+1)
+# Collect before mutation: the same shading can be reused by an ink layer
+# and a soft mask. Leave ambiguous and colour-managed resources to pdfwrite.
+for page in w.pages:
+    if '/Resources' in page: gradients(page['/Resources'])
+if gradient_uses:
+    try:
+        from PIL import Image, ImageCms
+    except ImportError:
+        # Older installations may only have pypdf. Preserve their GS path.
+        print('Pillow/LittleCMS unavailable; delegating shading conversion to Ghostscript', file=sys.stderr)
+    else:
+        for shade, modes in gradient_uses.values():
+            if len(modes)==1 and None not in modes: convert_shading(shade, next(iter(modes)))
 mark_pages = []
 for page in w.pages:
     page.pop('/Annots', None); page.pop('/AA', None)

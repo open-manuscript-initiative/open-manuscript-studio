@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { clearMemoryAssetCache, putAssetPayload } from '../src/services/assetRepository.ts';
+import { projectPdfImages } from '../src/services/pdfImageProjection.ts';
+import { pdfSvgProjection } from '../src/services/svgImageEditing.ts';
 import { openPdfPrintView } from '../src/services/exportPdf.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 
@@ -153,4 +155,35 @@ test('navigation failure does not leave readiness timers, listeners or a Blob UR
   await assert.rejects(openPdfPrintView(manuscript), /Navigation failed/);
   assert.equal(popup.printed, 0); assert.equal(popup.closeCalls, 1); assert.equal(popup.loads.size, 0);
   assert.deepEqual(state.revoked, [state.created[0]!.url]);
+});
+
+const maskSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" id="omi-pdf-1">' +
+  '<defs><linearGradient id="shared"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>' +
+  '<mask id="m" mask-type="luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="50">' +
+  '<rect width="100" height="50" fill="url(#shared)"/><circle cx="50" cy="25" r="10" fill="black"/></mask></defs>' +
+  '<rect width="100" height="50" mask="url(#m)" fill="url(#shared)"/></svg>';
+
+test('PDF mask projects only the image, preserves shared paint and cuts out opaque black upper layers', () => {
+  const url = 'data:image/svg+xml;base64,' + Buffer.from(maskSvg).toString('base64');
+  const html = '<a href="' + url + '"><img src="' + url + '"></a>';
+  const result = projectPdfImages(html);
+  assert.ok(result.includes('href="' + url + '"'));
+  const body = Buffer.from(result.match(/<img src="data:image\/svg\+xml;base64,([^"]+)"/)![1]!, 'base64').toString();
+  assert.match(body, /mask-type="alpha"/);
+  assert.match(body, /clip-rule="evenodd" d="[^"]*A10 10/);
+  assert.match(body, /linearGradient id="shared"><stop offset="0" stop-color="#000"/);
+  assert.match(body, /mask="url\(#m\)" fill="url\(#shared\)"/);
+  assert.match(body, /stop-color="#ffffff" stop-opacity="0"/);
+  assert.equal(body.match(/id="omi-pdf-1"/g)?.length, 1);
+  assert.equal(projectPdfImages(result), result);
+});
+
+test('unsupported mask paints, geometry and compositing retain the original SVG without partial conversion', () => {
+  for (const layer of ['fill="#ff0000"', 'fill="#444" opacity="0.5"', 'fill="black" transform="scale(2)"',
+    'fill="black" style="fill:white"']) {
+    assert.equal(pdfSvgProjection(Buffer.from(maskSvg.replace('fill="black"', layer))), undefined);
+  }
+  assert.equal(pdfSvgProjection(Buffer.from(maskSvg.replace(/<circle[^>]+>/,
+    '<path d="M0 0L50 50L0 50L50 0Z" fill="#000"/>'))), undefined);
+  assert.throws(() => pdfSvgProjection(Buffer.from(maskSvg.replace('</svg>', '<script>invalid()</script></svg>'))));
 });
