@@ -19,7 +19,7 @@ export interface VectorSnapContext {
   scaleX: number;
   scaleY: number;
   bypass?: boolean;
-  grid?: { spacing: number; origin: VectorPoint };
+  grid?: { spacing: number; spacingY?: number; origin: VectorPoint };
   guides?: readonly VectorGuide[];
   targets?: VectorSnapTargets;
 }
@@ -154,9 +154,13 @@ function validateContext(context: VectorSnapContext): void {
   if (!context || !Number.isFinite(context.tolerancePx) || context.tolerancePx < 0 || context.tolerancePx > 64 ||
       ![context.scaleX, context.scaleY].every(value => Number.isFinite(value) && value > 0))
     throw new ImageEditingError('invalid-recipe', 'Snapping requires a finite screen scale and a tolerance from 0 to 64 pixels.');
-  if (context.grid && (!Number.isFinite(context.grid.spacing) || context.grid.spacing <= 0 || context.grid.spacing > MAX_COORDINATE))
-    throw new ImageEditingError('invalid-recipe', 'The drawing grid spacing is invalid.');
-  if (context.grid) point(context.grid.origin);
+  if (context.grid) {
+    for (const step of [context.grid.spacing, context.grid.spacingY ?? context.grid.spacing]) {
+      if (!Number.isFinite(step) || step <= 0 || step > MAX_COORDINATE)
+        throw new ImageEditingError('invalid-recipe', 'The drawing grid spacing is invalid.');
+    }
+    point(context.grid.origin);
+  }
 }
 interface Match { delta: number; score: number; target: VectorSnapLine }
 function better(candidate: Match, current: Match | undefined): boolean {
@@ -176,7 +180,8 @@ function matchAxis(values: readonly number[], axis: 'x' | 'y', context: VectorSn
     for (const target of context.targets?.[axis] ?? []) consider(value, target);
     for (const guide of context.guides ?? []) if (guide.axis === axis) consider(value, { position: guide.position, kind: 'guide', targetId: guide.id });
     if (context.grid) {
-      const { spacing, origin } = context.grid;
+      const { origin } = context.grid;
+      const spacing = axis === 'y' ? context.grid.spacingY ?? context.grid.spacing : context.grid.spacing;
       consider(value, { position: origin[axis] + Math.round((value - origin[axis]) / spacing) * spacing, kind: 'grid' });
     }
   }

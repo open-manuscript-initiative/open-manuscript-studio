@@ -57,7 +57,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
   const { locale } = useTranslation(); const copy = getPublicationFramesCopy(locale);
   const imageCopy = getImageEditingCopy(locale);
   const imageMutationBlocked = useExplicitAcceptanceMutationBlocked(manuscript.id);
-  const [editingImageBlockId, setEditingImageBlockId] = useState<string | null>(null);
+  const [imageFrame, setImageFrame] = useState<{ blockId: string; widthMm: number; heightMm: number } | null>(null);
   const paginationCopy = publicationPaginationCopy(locale);
   const storyInput = useRef<HTMLTextAreaElement>(null);
   const layersCopy = getPublicationMatterFramesCopy(locale);
@@ -434,7 +434,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
           </> : <><label>{copy.source}<select aria-label={copy.source} value={selected.sourceBlockId} onChange={(event) => updateFrame({ sourceBlockId: event.target.value, graphicTransform: undefined })}>{graphics.map((block) => <option value={block.id} key={block.id}>{block.visual?.kind}: {block.visual && 'caption' in block.visual ? block.visual.caption || block.id : block.id}</option>)}</select></label>
             {graphics.find(block => block.id === selected.sourceBlockId)?.visual?.kind === 'image'
               ? <button type="button" className="image-editor-launch" disabled={selectedLocked || imageMutationBlocked}
-                onClick={() => setEditingImageBlockId(selected.sourceBlockId!)}>{imageCopy.editSource}</button> : null}
+                onClick={() => setImageFrame({ blockId: selected.sourceBlockId!, widthMm: selected.widthMm, heightMm: selected.heightMm })}>{imageCopy.editSource}</button> : null}
             {graphicSettings ? <details open><summary>{copy.graphicSettings}</summary>
               <label className="omi-frame-checkbox"><input type="checkbox" checked={graphicSettings.keepAspectRatio} onChange={(event) => updateGraphic({ keepAspectRatio: event.target.checked })} />{copy.keepAspectRatio}</label>
               <NumberInput label={copy.graphicX} value={graphicSettings.offsetXMm} min={-20000} max={20000} onChange={(offsetXMm) => updateGraphic({ offsetXMm })} />
@@ -452,7 +452,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
       </aside> : null}
     </div>
     </div>
-    {editingImageBlockId && !preview ? <ImageEditorDialog blockId={editingImageBlockId} onClose={() => setEditingImageBlockId(null)} /> : null}
+    {imageFrame && !preview ? <ImageEditorDialog blockId={imageFrame.blockId} frame={imageFrame} onClose={() => setImageFrame(null)} /> : null}
   </section>;
 }
 function clamp(value: number, min: number, max: number): number { return Math.min(max, Math.max(min, value)); }

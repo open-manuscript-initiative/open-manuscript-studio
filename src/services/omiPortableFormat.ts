@@ -1,7 +1,7 @@
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import validateImageAuthoring from '../schemas/generated/imageAuthoring.js';
 import { normalizeImageEditingState } from '../model/imageEditing';
-import { inspectSvgImage } from './svgImageEditing';
+import { inspectEditableSvg } from './svgImageEditing';
 import { readSvgImageDataUrl } from './svgImageExport';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
@@ -635,7 +635,7 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
       if (!validateImageAuthoring(visual.imageEditing)) {
         invalid(`Image ${entry.block.id} has an invalid image-editing profile.`);
       }
-      const state = normalizeImageEditingState(visual.imageEditing);
+      const state = normalizeImageEditingState(visual.imageEditing, inspectEditableSvg);
       const renderedType = state.source.mediaType === 'image/svg+xml' || state.vector ? 'image/svg+xml' : 'image/png';
       if (state.renderedAssetId !== visual.assetId || visual.mediaType !== renderedType) {
         invalid(`Image ${entry.block.id} has an inconsistent edited-image reference.`);
@@ -651,9 +651,6 @@ function validateImageEditingProfiles(document: Record<string, unknown>): void {
         if (state.source.mediaType === 'image/svg+xml' && state.source.dataUrl !== undefined) {
           const source = readSvgImageDataUrl(state.source.dataUrl);
           if (!source || !sameViewport(source)) invalid(`Image ${entry.block.id} has an inconsistent SVG original viewport.`);
-        }
-        if (state.vector && !sameViewport(inspectSvgImage(new TextEncoder().encode(state.vector.svg)))) {
-          invalid(`Image ${entry.block.id} has an inconsistent editable SVG viewport.`);
         }
         if (visual.src && /^\s*data:/i.test(visual.src) && !readSvgImageDataUrl(visual.src)) {
           invalid(`Image ${entry.block.id} has an invalid rendered SVG.`);

@@ -24,7 +24,8 @@ import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { parseOmiJson, toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
 import { buildPublicationHtmlArtifact } from '../src/services/publicationHtmlArtifact.ts';
 import { readSvgImageDataUrl, svgImagePngFallback } from '../src/services/svgImageExport.ts';
-import { renderEditedSvg } from '../src/services/svgImageEditing.ts';
+import { resizeVectorArtboard } from '../src/services/vectorDocumentEditing.ts';
+import { inspectEditableSvg, renderEditedSvg } from '../src/services/svgImageEditing.ts';
 import type { OmiImageBlockData, OmiManuscript } from '../src/types/omi.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 
@@ -37,24 +38,26 @@ const figure = (manuscript: OmiManuscript) => findManuscriptBlock(manuscript.sec
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
 const zip = (bytes: Uint8Array) => new OdtZip(Uint8Array.from(bytes).buffer);
 
-async function fixture() {
+async function fixture(artboard?: { width: number; height: number }) {
+  const artwork = artboard ? resizeVectorArtboard(editedXml, artboard) : editedXml;
+  const bytes = encoder.encode(artwork);
   clearMemoryAssetCache();
   const original = await createAssetMetadata(originalBytes, { id: 'svg-original', fileName: 'original.svg', mediaType: 'image/svg+xml' });
-  const edited = await createAssetMetadata(editedBytes, { id: 'svg-edited', fileName: 'edited.svg', mediaType: 'image/svg+xml' });
+  const edited = await createAssetMetadata(bytes, { id: 'svg-edited', fileName: 'edited.svg', mediaType: 'image/svg+xml' });
   const draft = createVersionedTestManuscript();
   draft.documentStructure = createDocumentStructureProfile('study');
   draft.assets = [original, edited];
   draft.sections[0]!.blocks.push({ id: 'vector-figure', type: 'image', content: '', visual: {
-    kind: 'image', assetId: edited.id, src: inline(editedBytes), mediaType: 'image/svg+xml', alt: 'Editable vector illustration', width: 120, height: 80,
+    kind: 'image', assetId: edited.id, src: inline(bytes), mediaType: 'image/svg+xml', alt: 'Editable vector illustration', width: artboard?.width ?? 120, height: artboard?.height ?? 80,
     imageEditing: { version: 1, source: { assetId: original.id, mediaType: 'image/svg+xml', width: 120, height: 80, dataUrl: inline(originalBytes) },
-      recipe: { ...DEFAULT_IMAGE_EDITS }, renderedAssetId: edited.id, vector: { version: 1, svg: editedXml } },
+      recipe: { ...DEFAULT_IMAGE_EDITS }, renderedAssetId: edited.id, vector: { version: 1, svg: artwork } },
   } });
   const manuscript = commitManuscriptRevision(draft, extractManuscriptState(draft), {
     summary: 'Synthetic vector edit', events: [{ operation: 'block.update', targetId: 'vector-figure', nextValue: draft.sections[0]!.blocks.at(-1) }],
     timestamp: '2026-12-14T09:10:00.000Z',
   });
   await putAssetPayload(manuscript.id, original.id, originalBytes);
-  await putAssetPayload(manuscript.id, edited.id, editedBytes);
+  await putAssetPayload(manuscript.id, edited.id, bytes);
   return { manuscript, original, edited };
 }
 
@@ -177,6 +180,29 @@ test('SVG editing profiles round trip exact originals, object drafts and derivat
   assert.deepEqual(await getAssetPayload(opened.manuscript.id, original.id), originalBytes);
   assert.deepEqual(await getAssetPayload(opened.manuscript.id, edited.id), editedBytes);
   assert.equal(JSON.stringify(manuscript), before);
+});
+
+test('a resized sheet keeps source dimensions and exact fractional artboard dimensions through OMI and JSON', async () => {
+  const artboard = { width: 85 * 96 / 25.4, height: 120 * 96 / 25.4 };
+  const { manuscript, original } = await fixture(artboard);
+  const container = await buildOmiContainer(manuscript, async () => undefined);
+  assert.equal(container.validForExport, true, JSON.stringify(container.diagnostics));
+  const reopened = await inspectOmiContainer(container.bytes);
+  assert.equal(reopened.validForImport, true, JSON.stringify(reopened.diagnostics));
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === original.id)!.bytes, originalBytes);
+  for (const result of [reopened.manuscript!, parseOmiJson(serializeOmiJson(manuscript))]) {
+    const state = figure(result).imageEditing!;
+    assert.equal(state.source.width, 120); assert.equal(state.source.height, 80);
+    const checked = inspectEditableSvg(state.vector!.svg, state.source);
+    assert.deepEqual({ width: checked.width, height: checked.height }, artboard);
+    assert.equal(state.vector?.svg, figure(manuscript).imageEditing!.vector!.svg);
+  }
+  for (const invalid of ['1 80 120', '2 80 120', '1 5000 5000', '']) {
+    const copy = structuredClone(toPortableOmiManuscript(manuscript)) as unknown as OmiManuscript;
+    const draft = figure(copy).imageEditing!.vector!;
+    draft.svg = draft.svg.replace(/data-omi-artboard="[^"]+"/, 'data-omi-artboard="' + invalid + '"');
+    assert.throws(() => parseOmiJson(JSON.stringify(copy)), /[Ii]mage|SVG/);
+  }
 });
 
 test('portable SVG profiles reject mismatched media, viewport changes and active source/draft/current XML including history', async () => {

@@ -37,6 +37,18 @@ export interface ImageEditRecipe {
   outputWidth?: number;
 }
 
+/** Physical SVG viewport in CSS pixels, separate from the immutable source. */
+export interface VectorArtboard { width: number; height: number }
+
+export function normalizeVectorArtboard(value: unknown): VectorArtboard {
+  if (!record(value)) throw new ImageEditingError('invalid-state', 'Invalid artboard.');
+  exactKeys(value, ['width', 'height'], 'invalid-state');
+  const width = boundedNumber(value.width, 1, IMAGE_EDIT_MAX_OUTPUT_EDGE, 'Artboard width', 'invalid-state');
+  const height = boundedNumber(value.height, 1, IMAGE_EDIT_MAX_OUTPUT_EDGE, 'Artboard height', 'invalid-state');
+  if (width * height > IMAGE_EDIT_MAX_OUTPUT_PIXELS) throw new ImageEditingError('output-limit', 'The artboard is too large.');
+  return { width, height };
+}
+
 export interface ImageEditingState {
   version: 1;
   source: {
@@ -266,7 +278,8 @@ function authoringDataUrl(value: unknown, mediaType: string): string {
   return value;
 }
 
-export function normalizeImageEditingState(value: unknown): ImageEditingState {
+export function normalizeImageEditingState(value: unknown,
+  inspectVector?: (svg: string, original: VectorArtboard) => VectorArtboard): ImageEditingState {
   if (!record(value) || value.version !== 1 || !record(value.source) || !record(value.recipe)) {
     throw new ImageEditingError('invalid-state', 'The image editing profile must have version 1, a source and a recipe.');
   }
@@ -329,7 +342,10 @@ export function normalizeImageEditingState(value: unknown): ImageEditingState {
     exactKeys(value.vector, ['version', 'svg'], 'invalid-state');
     normalized.vector = { version: 1, svg: value.vector.svg };
   }
-  const output = imageEditDimensions(width, height, normalized.recipe, { vector: vectorSource || normalized.vector !== undefined });
+  // Existing profiles crop the immutable source. An explicitly resized SVG
+  // is validated by the XML service before using its own editing viewport.
+  const surface = normalized.vector && inspectVector ? inspectVector(normalized.vector.svg, normalized.source) : normalized.source;
+  const output = imageEditDimensions(surface.width, surface.height, normalized.recipe, { vector: vectorSource || normalized.vector !== undefined });
   if (output.width > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.height > IMAGE_EDIT_MAX_OUTPUT_EDGE || output.width * output.height > IMAGE_EDIT_MAX_OUTPUT_PIXELS) {
     throw new ImageEditingError('invalid-state', 'The saved image editing recipe exceeds the supported output dimensions.');
   }

@@ -5,7 +5,7 @@ import { assertSvgXml10, JatsSvgProfileError, svgMaskResourceWork } from '../../
 import {
   ImageEditingError, IMAGE_EDIT_MAX_OUTPUT_EDGE, IMAGE_EDIT_MAX_OUTPUT_PIXELS,
   IMAGE_EDIT_MAX_PREVIEW_EDGE, hasImageEditTones, imageEditDimensions, normalizeImageEdits,
-  validateImageEditSourceDimensions, type ImageEditDimensions, type ImageEditRecipe,
+  normalizeVectorArtboard, validateImageEditSourceDimensions, type VectorArtboard, type ImageEditDimensions, type ImageEditRecipe,
 } from '../model/imageEditing';
 
 import { projectPdfMasks } from './pdfSvgMasks';
@@ -801,6 +801,20 @@ export function inspectSvgImage(bytes: Uint8Array): SvgImageInfo {
   return { width, height, viewBox, preserveAspectRatio, svg: SERIALIZER.serializeToString(root) };
 }
 
+// The v1 profile owns source geometry. Like layer metadata, the optional
+// page size lives on the editable SVG only, never on a published rendition.
+export function inspectEditableSvg(svg: string, original: VectorArtboard): SvgImageInfo {
+  const { root, width, height, viewBox, preserveAspectRatio } = parseSvg(new TextEncoder().encode(svg));
+  const matches = (a: number, b: number) => Math.abs(a - b) <= Math.max(1, b) * 1e-9;
+  if (!matches(width, original.width) || !matches(height, original.height)) {
+    if (root.getAttribute('data-omi-artboard') !== ['1', width, height].join(' ')) {
+      throw new ImageEditingError('source-mismatch', 'The SVG viewport differs from the original without a matching artboard.');
+    }
+    normalizeVectorArtboard({ width, height });
+  }
+  return { width, height, viewBox, preserveAspectRatio, svg: SERIALIZER.serializeToString(root) };
+}
+
 export function pdfSvgProjection(bytes: Uint8Array): Uint8Array | undefined {
   const { root, elements, ids } = parseSvg(bytes);
   if (!projectPdfMasks(root, elements, ids)) return;
@@ -987,6 +1001,7 @@ export function renderEditedSvg(bytes: Uint8Array, input: ImageEditRecipe,
   }
   cancelled(options.signal);
   const { document, root } = parsed;
+  root.removeAttribute('data-omi-artboard');
   const create = (name: string, attributes: Record<string, string>) => {
     const element = document.createElementNS(SVG, name);
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);

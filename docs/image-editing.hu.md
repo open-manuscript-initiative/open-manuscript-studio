@@ -163,10 +163,64 @@ sarokká alakíthatsz; a koordináták és ívparaméterek számszerűen is
 szerkeszthetők. A **Görbe adatai** részben a teljes SVG-útvonal is módosítható.
 
 A csomópontok számai a görbe saját koordinátarendszerében értendők; az elem
-elhelyezési koordinátái a rajzfelület `viewBox`-rendszerét használják.
+elhelyezési koordinátáit a kiválasztott mértékegységben láthatod.
 A nagyítás megkönnyíti a kis részletek szerkesztését. Egy húzás egy
 visszavonható lépés. A még be nem fejezett rajz vagy folyamatban lévő
 átalakítás befejezéséig az alkalmazás nem ment félkész módosítást.
+
+### Rajzlap, mértékegységek és vonalzók
+
+Új rajznál az **Elemek szerkesztése** nézetben a **Rajzlap** panel már nyitva
+van. Meglévő ábránál a tulajdonságok fölött nyithatod meg.
+
+1. Válassz mértékegységet a vászon fölött. A képpont (px), a milliméter (mm)
+   és a tipográfiai pont (pt) között az ábra méretének változtatása nélkül
+   válthatsz. Egy hüvelyk 96 képpontnak, 25,4 mm-nek vagy 72 pontnak felel meg.
+2. Egy 85 × 120 mm-es ábrához válaszd a **mm** egységet, írd be a 85-ös
+   szélességet és a 120-as magasságot, majd válaszd a **Rajzlap átméretezése**
+   gombot. A kétirányú nyíllal felcserélheted a két értéket.
+3. Ha a kiadványban a kijelölt képkeretből nyitottad meg a forrásképet, a
+   **Képkeret méretének átvétele** egy lépésben beállítja a rajzlapot.
+   A keret pozíciója, forgatása és a benne lévő kép elhelyezése megmarad.
+   Ha több keretben is ugyanazt a forrást használod, a mentett ábra mindegyikben frissül.
+4. A vonalzó ikonnal kapcsold be a két vonalzót. A felsőn kattintva függőleges,
+   a bal oldalin kattintva vízszintes segédvonalat kapsz. A vonalzók követik
+   a nagyítást és a görgetést. A segédvonalat húzással igazíthatod vagy a
+   **Rács, segédvonalak és illesztés** panelen számmal is megadhatod.
+
+A kijelölés helye és mérete, a rácstávolság és a segédvonalak a választott
+egységet használják. A koordináták kezdőpontja a rajzlap bal felső sarka.
+A görbe csomópontjainak és a Bézier-fogantyúknak a helyi adatai az SVG saját
+egységeiben maradnak.
+
+Átméretezéskor a lap bal felső sarka helyben marad. A rögzített méretű
+alakzatok mérete változatlan. Az SVG-ben százalékosan megadott méretek az új
+rajzlapot követhetik. A lap szélén túlnyúló rajzrész megmarad, de nem látszik.
+Zárolt elemek esetén előbb oldd fel a zárolást. A teljes képre megadott vágás,
+forgatás és kimeneti méret a rajzlap beállítása után érvényesül.
+
+Az átméretezés visszavonható. A módosítások alkalmazása után a munkafájl
+külön megőrzi a forrás és a rajzlap méretét. Az átméretezett rajzlapot
+tartalmazó munkafájl megnyitásához ezt a funkciót támogató Studio szükséges.
+
+### Átvitel két ábra között
+
+Jelöld ki az elemeket, majd a felső eszközsávban válaszd az **Elemek másolása**
+gombot. Nyisd meg ugyanabban a kéziratban a másik ábrát, válassz rajzolási
+réteget és kattints az **Elemek beillesztése** gombra. A vágólap a kézirat
+bezárásakor, másik kéziratra váltáskor vagy kijelentkezéskor kiürül.
+Az ábra nem kerül a rendszer vágólapjára.
+
+A vásznon a Ctrl+C, Ctrl+X és Ctrl+V billentyűk is használhatók, macOS-en
+a Ctrl helyett a ⌘ billentyűvel. A mezőkben továbbra is szöveget másolhatsz.
+Kivágásnál alkalmazd a módosításokat a forrásábrán, ha az elemeket onnan
+törölni szeretnéd. A beillesztés a célábrán külön visszavonható.
+
+A kijelölés a hozzá tartozó helyi színátmenetekkel, maszkokkal és
+vágógörbékkel együtt kerül át. A másolat saját azonosítókat kap.
+Ha az elem a szülőcsoport maszkolásától vagy átlátszóságától függ,
+másold a teljes csoportot. Beágyazott SVG-rajzlapot tartalmazó kijelölés
+nem vihető át.
 
 ### A csomópont két Bézier-fogantyúja
 
