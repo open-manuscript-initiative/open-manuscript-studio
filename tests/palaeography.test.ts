@@ -10,6 +10,7 @@ import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCut
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
 import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/lineParts.ts';
 import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
+import { learnLetters, letterBudget, spellWord } from '../src/modules/palaeography/letterRecognition.ts';
 import { nextReview, reviewedLines, transcribePage, type PageOptions } from '../src/modules/palaeography/pageTranscription.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { estimateLineCuts } from '../src/modules/palaeography/lineEstimate.ts';
@@ -1081,4 +1082,164 @@ test('aborting page preparation halfway or before detection never changes the so
   await assert.rejects(run(n => { if (n === 1) controller.abort(); }), { name: 'AbortError' });
   await assert.rejects(run(), { name: 'AbortError' });
   assert.equal(JSON.stringify(project), before);
+});
+
+function handwritingFixture() {
+  const width = 160, height = 180, mask = new Uint8Array(width * height);
+  const image = { width, height, mask };
+  const labels = ['ima', 'mai', 'mxi', 'mai'];
+  const widths: Record<string, number> = { m: 22, a: 12, i: 4, x: 9 };
+  const boxes = labels.map((text, index) => {
+    let x = 5;
+    const top = 5 + index * 45;
+    return [...text].map(letter => {
+      const w = widths[letter];
+      for (let y = 0; y < 24; y++) for (let k = 0; k < w; k++) {
+        const dark = letter === 'i' ? y < 4 || y >= 7 :
+          letter === 'a' ? y >= 6 && (y < 9 || y > 20 || y >= 13 && (k < 3 || y < 16) || k >= 9) :
+          letter === 'm' ? y >= 6 && (y < 10 || k < 4 || k >= 9 && k < 13 || k >= 18) : true;
+        if (dark) mask[(top + y) * width + x + k] = 1;
+      }
+      const box = { x, y: top, width: w, height: 24 };
+      x += w + 3;
+      return box;
+    });
+  });
+  // Unseen samples differ from the teaching row. The last row is joined.
+  mask[58 * width + 10] = 0;
+  mask.fill(1, 157 * width + 26, 157 * width + 32);
+  mask.fill(1, 157 * width + 41, 157 * width + 46);
+  const lines = labels.map((text, i): TranscriptLine => ({ ...line, id: 'line-' + i,
+    box: { x: 0, y: i * 45, width, height: 38 }, verified: !i, text: i ? '' : text }));
+  const page = { ...first, width, height, lines };
+  const project = { ...emptyProject(), version: 3 as const, pages: [page, second], readings: [] as Reading[] };
+  const options: PageOptions = { hand: 'A', mode: 'word', rtl: false, spell: true, detect: false };
+  const run = () => transcribePage(project, page, image, options, new AbortController().signal,
+    async () => assert.fail(), () => assert.fail(), () => {});
+  const keys = [...labels[0]].map((literal, i): Reading => ({ ...verified, id: 'glyph-' + i, page: second.sha256,
+    kind: 'letter', literal, box: boxes[0][i], sample: sampleInk(image, boxes[0][i]) }));
+  return { image, page, project, options, run, boxes, keys };
+}
+
+test('reads an unseen word from a verified line, including thin connections and a localised unknown', async () => {
+  const { project, run, options, page } = handwritingFixture();
+  const before = JSON.stringify(project);
+  const { rows } = await run();
+  assert.deepEqual(rows.map(r => r.line.text), ['ima', 'mai', 'm[…]i', 'mai']);
+  assert.deepEqual(rows[1].spellings?.[0].matches.map(m => [m.text, m.source.word, m.source.line]),
+    [['m', 'ima', 1], ['a', 'ima', 1], ['i', 'ima', 1]]);
+  assert.equal(rows[2].gaps.length, 1);
+  assert.equal(rows[2].gaps[0].left > 22 && rows[2].gaps[0].right < 46, true);
+  assert.equal(nextReview(rows, {}, -1, true), 2);
+  assert.equal(JSON.stringify(project), before);
+  const saved = withTranscript(project, page, reviewedLines(rows, {}));
+  assert.equal(saved.readings.length, 0);
+  assert.equal(transcriptText(saved), first.source + '\nima\n\n\n');
+  assert.ok(!JSON.stringify(saved).includes('similarity'));
+  options.spell = false;
+  assert.equal((await run()).rows[1].state, 'noKeys');
+});
+
+test('verified letters from another leaf work across word boundaries and preserve RTL order and combining marks', async () => {
+  const { project, keys, page, run, options } = handwritingFixture();
+  page.lines[0].verified = false;
+  project.readings = keys;
+  keys[2].literal = 'a\u0301';
+  options.rtl = true;
+  const { rows } = await run();
+  assert.equal(rows[1].line.text, 'ia\u0301m');
+  assert.deepEqual(rows[1].spellings?.[0].matches.map(m => m.source.page), Array(3).fill(second.sha256));
+  assert.equal(rows[2].line.text, 'i[…]m');
+  page.lines[1].hand = 'B';
+  assert.equal((await run()).rows[1].state, 'noKeys');
+});
+
+test('ambiguous letters, conflicting ligature paths and explicitly rejected shapes remain open', async () => {
+  const { project, keys, page, run, boxes, image } = handwritingFixture();
+  page.lines[0].verified = false;
+  project.readings = [...keys, { ...keys[1], literal: 'rn', id: 'rival', kind: 'ligature' }];
+  assert.equal((await run()).rows[1].line.text, '[…]ai');
+  const box = { ...boxes[1][0], width: 37 };
+  const joined: Reading = { ...keys[1], kind: 'ligature', id: 'joined', sample: sampleInk(image, box), literal: 'na' };
+  project.readings = [...keys, joined];
+  assert.equal((await run()).rows[1].line.text, '[…]i');
+  joined.literal = 'ma';
+  assert.equal((await run()).rows[1].line.text, 'mai');
+  project.readings = [...keys, { ...keys[2], id: 'rejection', page: first.sha256, box: boxes[1][1],
+    status: 'rejected', literal: '', sample: undefined, proposal: { key: keys[2].id, text: 'a', kind: 'letter', similarity: 95 } }];
+  assert.equal((await run()).rows[1].line.text, 'm[…]i');
+});
+
+test('does not learn from drafts, gaps, uncertain or misaligned text and respects a verified whole word', async () => {
+  const { page, run, project, keys, image } = handwritingFixture();
+  for (const [verified, text] of [[false, 'ima'], [true, 'im[…]'], [true, 'imiſ'], [true, 'im']] as const) {
+    Object.assign(page.lines[0], { verified, text });
+    assert.equal((await run()).rows[1].state, 'noKeys');
+  }
+  project.readings = keys.map(k => ({ ...k, status: 'uncertain', sample: undefined }));
+  assert.equal((await run()).rows[1].state, 'noKeys');
+  const box = page.lines[1].box;
+  project.readings = [...keys, { ...word, literal: 'maÿ', box, sample: sampleInk(image, box) }];
+  assert.equal((await run()).rows[1].line.text, 'maÿ');
+  project.readings = [{ ...word, literal: 'ima', box: page.lines[0].box, sample: sampleInk(image, page.lines[0].box) }];
+  assert.equal((await run()).rows[1].line.text, 'mai');
+});
+
+test('letter recognition can be stopped and never returns a truncated best guess when the work limit is hit', async () => {
+  const { page, image } = handwritingFixture();
+  const controller = new AbortController(), { signal } = controller;
+  const alphabet = await learnLetters(page, image, 'A', [], false, signal);
+  const row = page.lines[1], analysis = partAnalysis(image, page, row);
+  const budget = { ...letterBudget(), comparisons: 3 };
+  const run = () => spellWord(analysis, row, { left: 0, right: row.box.width }, alphabet, page.sha256, false, signal, budget);
+  assert.equal(await run(), undefined);
+  assert.equal(budget.limited, true);
+  controller.abort();
+  await assert.rejects(run(), { name: 'AbortError' });
+  await assert.rejects(learnLetters(page, image, 'A', [], false, signal), { name: 'AbortError' });
+});
+
+test('only an explicitly selected teaching leaf contributes verified lines and source boxes undo its rotation', async () => {
+  const { page, options, project, run, image, boxes } = handwritingFixture();
+  const original = { ...second, width: page.height, height: page.width, rotation: 90 as const };
+  const teacher = { ...original, lines: [{ ...page.lines[0], box: toSource(page.lines[0].box, original, 90) }] };
+  project.pages[1] = teacher;
+  page.lines[0].verified = false;
+  assert.equal((await run()).rows[1].state, 'noKeys');
+  options.reference = { page: teacher, ink: image };
+  const { rows } = await run();
+  assert.equal(rows[1].line.text, 'mai');
+  const source = rows[1].spellings![0].matches[0].source;
+  assert.equal(source.page, teacher.sha256);
+  assert.deepEqual(source.box, toSource({ ...boxes[0][1], y: 11, height: 18 }, original, 90));
+  teacher.lines[0].hand = 'B';
+  assert.equal((await run()).rows[1].state, 'noKeys');
+  teacher.lines[0].hand = 'A';
+  teacher.lines[0].verified = false;
+  assert.equal((await run()).rows[1].state, 'noKeys');
+});
+
+test('a saved letter division can teach a connected word while an unsegmented continuous mark cannot', async () => {
+  const { page, image, run } = handwritingFixture();
+  image.mask.fill(1, 21 * image.width + 8, 21 * image.width + 13);
+  image.mask.fill(1, 21 * image.width + 33, 21 * image.width + 38);
+  assert.equal((await run()).rows[1].state, 'noKeys');
+  page.lines[0].parts = { mode: 'group', cuts: [10, 35], rotation: 0 };
+  const alphabet = await learnLetters(page, image, 'A', [], false, new AbortController().signal);
+  assert.deepEqual(alphabet.examples.map(e => e.literal), ['i', 'm', 'a']);
+});
+
+test('letter recognition keeps a thin arch inside a word while preserving a real space at two resolutions', () => {
+  for (const scale of [1, 2]) {
+    const width = 70 * scale, height = 28 * scale;
+    const mask = new Uint8Array(width * height);
+    for (let x = 0; x < width; x++) {
+      const col = Math.floor(x / scale);
+      if (col >= 28 && col < 42) continue;
+      const arch = col >= 9 && col < 18;
+      for (let y = 0; y < (arch ? 3 : 28) * scale; y++) mask[y * width + x] = 1;
+    }
+    const parts = partGaps({ width, height, mask }, 280, height, true);
+    assert.deepEqual(parts.cuts(parts.minimum('word')), [140]);
+  }
 });

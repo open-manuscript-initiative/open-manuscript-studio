@@ -193,7 +193,7 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
       {error || (busy ? t.busy : status || t.limit)}
     </div>}
     {wholePage && scan && ink && <PageTranscriptDialog c={c} project={lookup} page={page} scan={scan} ink={ink}
-      hand={defaultHand} close={() => setWholePage(false)} apply={(next, focus) => {
+      hand={defaultHand} sourceFile={sourceFile} contrast={contrast} close={() => setWholePage(false)} apply={(next, focus) => {
         setWholePage(false); setOriginalDetail(false); change(next, focus);
       }}/>}
     {dividing && line && ink && scan && <LinePartsDialog c={c} page={page} scan={scan} ink={ink} project={lookup} line={line}

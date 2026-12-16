@@ -28,3 +28,11 @@
   .paleo-page-work .paleo-page-list { max-height: 20dvh; padding: .25rem .55rem; }
   .paleo-page .paleo-tools, .paleo-page footer { gap: .35rem; padding: .45rem .55rem; }
 }
+.paleo-page-setup > .paleo-page-option { display: flex; align-items: center; gap: .5rem; }
+.paleo-page-image .paleo-letter-mark { background: #0581b11c; border: 2px solid #006289; }
+.paleo-letter-results { min-width: 0; overflow-wrap: anywhere; border: 1px solid #cbd5e1; padding: .5rem; border-radius: .35rem; background: #f8fafc; }
+.paleo-letter-results summary { cursor: pointer; color: #174760; }
+.paleo-letter-results .paleo-row { margin-block: .4rem; }
+.paleo-letter-results button[aria-pressed=true] { border-color: #006289; background: #ddf2ff; }
+.paleo-letter-results [role=status] { font-size: .86rem; }
+.paleo-page-setup > label select { max-width: 100%; min-width: 0; }

@@ -6,7 +6,7 @@ export type Mode = LineParts['mode'];
 
 // Observe vertical gaps only within the selected row. A few faint strokes or
 // a thin horizontal rule should not turn a whole column into one word.
-export function partGaps({ mask, width, height }: InkPage, sourceWidth: number, stripHeight = height) {
+export function partGaps({ mask, width, height }: InkPage, sourceWidth: number, stripHeight = height, keepStrokes = false) {
   const columns = new Uint16Array(width);
   let top = height, bottom = -1;
   for (let y = 0; y < height; y++) {
@@ -18,7 +18,10 @@ export function partGaps({ mask, width, height }: InkPage, sourceWidth: number, 
   // A narrow crop of dense cursive can have no fully blank columns.
   // Use the typical ink density, not just a single tall ascender.
   const typical = columns.slice().sort()[Math.floor(width * .6)];
-  const floor = Math.floor(Math.max(Math.max(...columns) * .06, typical * .48));
+  // The letter decoder compares alternate cuts inside each word. Reserve
+  // hard word breaks for nearly empty columns so a thin arch stays intact.
+  const peak = Math.max(...columns);
+  const floor = Math.floor(keepStrokes ? peak * .04 : Math.max(peak * .06, typical * .48));
   const gaps: { x: number; width: number }[] = [];
   let previous = -1;
   for (let x = 0; x < width; x++) {
@@ -47,7 +50,7 @@ export function partSpans(width: number, cuts: number[]) {
 
 // Keep horizontal dividers in source pixels. The oriented mask is already
 // clipped to the curved strip, so adjacent lines never enter the descriptor.
-export function partAnalysis(ink: InkPage, page: PageInfo, line: TranscriptLine) {
+export function partAnalysis(ink: InkPage, page: PageInfo, line: TranscriptLine, keepStrokes = false) {
   const { crop } = lineRegion(ink, page, line);
   const sample = specimenSampler(crop);
   const b = line.box;
@@ -66,7 +69,7 @@ export function partAnalysis(ink: InkPage, page: PageInfo, line: TranscriptLine)
     return { sample: result.sample, box: { x: b.x + start, y: b.y + top, width: end - start, height: bottom - top } };
   }
   const body = line.strip ? Math.round(line.strip.height * crop.height / b.height) : crop.height;
-  return { ...partGaps(crop, b.width, body), at };
+  return { ...partGaps(crop, b.width, body, keepStrokes), at, crop };
 }
 
 export interface PartSample { box: Box; sample: Sample }

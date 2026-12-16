@@ -1,7 +1,7 @@
 import { STUDIO_MODULE_API_VERSION, type StudioModuleManifest } from '../types';
 
 export const palaeographyModule: StudioModuleManifest = {
-  id: 'org.omi.palaeography', version: '0.11.0', apiVersion: STUDIO_MODULE_API_VERSION,
+  id: 'org.omi.palaeography', version: '0.12.0', apiVersion: STUDIO_MODULE_API_VERSION,
   titleKey: 'modules.palaeography.title', descriptionKey: 'modules.palaeography.description',
   disciplines: ['palaeography', 'history', 'philology', 'archival-studies'],
   requiredCapabilities: [],

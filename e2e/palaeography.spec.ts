@@ -1180,6 +1180,135 @@ test('word and letter group dividers on a rotated scan teach only reviewed speci
   await expect(dialog.getByLabel('Diplomatic reading')).toHaveValue('');
 });
 
+test('unseen words are spelt locally from one verified line with inspectable evidence and no implicit approval', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480; canvas.height = 300;
+    const c = canvas.getContext('2d')!;
+    c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#371e13';
+    for (const [j, word] of ['ima', 'mai', 'mxi'].entries()) {
+      let x = 70;
+      const y = 40 + j * 90;
+      for (const letter of word) {
+        if (letter === 'm') {
+          c.fillRect(x, y + 12, 44, 8);
+          for (const k of [0, 18, 36]) c.fillRect(x + k, y + 12, 8, 36);
+          x += 44;
+        } else if (letter === 'a') {
+          for (const k of [12, 26, 42]) c.fillRect(x, y + k, 24, 6);
+          c.fillRect(x + 18, y + 12, 6, 36);
+          c.fillRect(x, y + 26, 6, 22);
+          x += 24;
+        } else if (letter === 'i') {
+          c.fillRect(x, y, 8, 8); c.fillRect(x, y + 14, 8, 34); x += 8;
+        } else { c.fillRect(x, y, 18, 48); x += 18; }
+        x += 6;
+      }
+    }
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  });
+  const external: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && /modules|transkribus/.test(r.url())) external.push(r.url()); });
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles({
+    name: 'practice.png', mimeType: 'image/png', buffer: Buffer.from(bytes, 'base64'),
+  });
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Detect lines').click();
+  await expect(view.locator('.paleo-order button')).toHaveCount(3);
+  const text = view.getByLabel('Line transcription text');
+  await text.fill('ima');
+  await text.press('Control+Enter');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await btn(view, 'Transcribe full page').click();
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  const option = batch.getByLabel(/Read unfamiliar words/);
+  await expect(option).not.toBeChecked();
+  await option.check();
+  await expect(batch.getByText('Letter specimens and potential teaching examples · 1')).toBeVisible();
+  await btn(batch, 'Prepare page draft').click();
+  const field = batch.getByLabel('Review line');
+  await expect(field).toHaveValue('mai');
+  const results = batch.locator('.paleo-letter-results');
+  await results.locator('summary').click();
+  await expect(results.locator('button')).toHaveCount(3);
+  await results.locator('button').first().click();
+  await expect(results).toContainText('Inferred from · ima · practice.png · Line 1');
+  await expect(batch.locator('.paleo-letter-mark')).toHaveCount(1);
+  expect(await batch.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await page.screenshot({ path: testInfo.outputPath('unseen-word.png') });
+  await btn(batch, 'Next incomplete line').click();
+  await expect(field).toHaveValue('m[…]i');
+  await expect(batch.locator('.paleo-letter-mark')).toHaveCount(0);
+  await expect(batch.locator('.paleo-page-image i')).toHaveCount(1);
+  await field.fill('mái');
+  await btn(batch, 'Verify and advance').click();
+  await expect(field).toHaveValue('mai');
+  await btn(batch, 'Apply page to lines').click();
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(saved.readings).toHaveLength(0);
+  expect(saved.pages[0].lines[1]).toMatchObject({ verified: false, text: 'mai' });
+  expect(await download(page, btn(d, 'Verified lines · TXT'))).toBe('practice.png\nima\n\nmái');
+  expect(external).toEqual([]);
+});
+
+test('unseen words can use a separate verified teaching leaf from the original PDF without changing that leaf', async ({ page }) => {
+  const d = await start(page);
+  const bytes = Buffer.alloc(820 * 540, 255);
+  for (const [j, word] of ['TIL', 'LIT'].entries()) {
+    let x = 70;
+    for (const letter of word) {
+      for (let y = 0; y < 44; y++) {
+        const pos = (110 + j * 135 + y) * 820 + x;
+        if (letter === 'T' && y >= 9) bytes.fill(20, pos + 9, pos + 18);
+        else bytes.fill(20, pos, pos + (letter === 'T' || letter === 'L' && y >= 35 ? 27 : 9));
+      }
+      x += letter === 'I' ? 15 : 33;
+    }
+  }
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(makeScanPdf(bytes,
+    '/Width 820 /Height 540 /ColorSpace /DeviceGray /BitsPerComponent 8'));
+  const chooser = page.getByRole('dialog', { name: 'Choose PDF page' });
+  await btn(chooser, 'Open selected page').click();
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Detect lines').click();
+  await expect(view.locator('.paleo-order button')).toHaveCount(2);
+  await view.getByLabel('Line transcription text').fill('TIL');
+  await btn(view, 'Verify and advance').click();
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const initial = JSON.parse(await download(page, btn(d, 'Export project')));
+  await btn(d, 'Browse PDF').click();
+  await btn(chooser, 'Next PDF page').click();
+  await btn(chooser, 'Open selected page').click();
+  await btn(d, 'Line transcription').click();
+  await btn(view, 'Transcribe full page').click();
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  await batch.getByLabel(/Read unfamiliar words/).check();
+  const leaf = batch.getByLabel('Additional page with verified lines');
+  await expect(leaf).toHaveValue('');
+  await leaf.selectOption({ label: 'MS-1623.pdf · PDF 1/3' });
+  await btn(batch, 'Prepare page draft').click();
+  await expect(batch.getByLabel('Review line')).toHaveValue('TIL');
+  await btn(batch, 'Next line').click();
+  await expect(batch.getByLabel('Review line')).toHaveValue('LIT');
+  await batch.locator('.paleo-letter-results summary').click();
+  await batch.locator('.paleo-letter-results button').first().click();
+  await expect(batch.locator('.paleo-letter-results')).toContainText('MS-1623.pdf · PDF 1/3 · Line 1');
+  await btn(batch, 'Apply page to lines').click();
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(saved.pages[0]).toEqual(initial.pages[0]);
+  expect(saved.pages[1].lines[1]).toMatchObject({ verified: false, text: 'LIT' });
+  expect(saved.readings).toHaveLength(0);
+});
+
 test('full page drafts a PDF leaf from another leaf, reviews only selected lines and preserves text on repeat', async ({ page }, testInfo) => {
   const d = await start(page);
   const bytes = Buffer.alloc(820 * 540, 255);
