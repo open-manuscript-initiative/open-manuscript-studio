@@ -65,7 +65,7 @@ A program a környező papírhoz képest sötétebb tintát keresi, majd 16 × 8
 
 **A 90/100 értékből nem következik, hogy az olvasat 90% valószínűséggel helyes.** Egy folt, egy áthúzás vagy egy másik szó is hasonlíthat a mintára. A kereső a lap legfeljebb 1600 képpontos hosszabbik oldalú munkaképét használja. Nagyon eltérő méret, elfordulás, egymásba érő sorok vagy apró betűk esetén előfordulhat, hogy egy azonos szó kimarad.
 
-A modul az ismert írásképek alapján egy teljes lapról is készít átírási vázlatot. Az írnoki kezet a kutató adja meg. Ismeretlen szavak önálló kiolvasására a mintakereső nem alkalmas. A mesterséges próbákból történeti kéziratokra vonatkozó pontosság nem számítható.
+A modul az ismert írásképek alapján egy teljes lapról is készít átírási vázlatot. Az írnoki kezet a kutató adja meg. A kísérleti betűfelismerés ismert betűalakokból új szavakat is összeolvashat. Teljesen ismeretlen írásrendszerhez előbb olvasási kulcsok szükségesek. A mesterséges próbákból történeti kéziratokra vonatkozó pontosság nem számítható.
 
 ## Soronkénti átírás
 
@@ -122,6 +122,18 @@ A **Soronkénti átírás** ablakban nyisd meg a **Teljes oldal átírása** leh
 4. Javítsd a szöveget. A **Jóváhagyás és továbblépés** gomb vagy a **Ctrl+Enter** (macOS alatt **⌘+Enter**) a következő ellenőrizendő sorra visz. A **Következő hiányos sor** az üres vagy hiányjelet tartalmazó vázlatokat keresi. A **Következő ellenőrizetlen sor** jóváhagyás nélkül lép tovább. A korábban jóváhagyott sorokat a soronkénti átírás ablakában nyithatod meg újra.
 5. A **Sor kihagyása** az újonnan felismert téves keretet kihagyja az átvételből. Korábbi sornál megmarad a sor eredeti állapota. A **Sor visszavétele** visszahozza a félretett javítást, a **Sor visszaállítása** pedig az ellenőrzés elején látott szöveget adja vissza.
 6. Válaszd az **Átvétel a sorokhoz**, majd a **Sorok mentése** gombot. Félbehagyott munkánál a mentett vázlatok a következő megnyitáskor tovább javíthatók. A szövegexportba és a kéziratba csak az egyenként jóváhagyott sorok kerülhetnek. A **Mégse** az oldal ellenőrzésekor végzett módosításokat elveti.
+
+### Ismeretlen szavak olvasása betűkből
+
+A **Teljes oldal átírása** ablakban kapcsold be az **Ismeretlen szavak olvasása betűkből (kísérleti)** lehetőséget. Ha például már jóváhagytad az „ima” szót, és a három betű jól elkülönül, a Stúdió felismerheti ugyanennek a kéznek a „mai” szavát is. Az új szóhoz nem kell külön szóminta.
+
+1. Adj meg néhány betűhű olvasatot. A teljes projektben az azonos írnoki kéz jóváhagyott **Betű**, **Ligatúra** és **Betűcsoport** mintái használhatók. Érdemes ugyanannak a betűnek több jellegzetes változatát is felvenni. A megnyitott lapon az ellenőrzött szavakból és sorokból is megpróbálja elkülöníteni a betűket a program. Összeérő írásnál egyetlen szóból álló jóváhagyott sort a **Szavak és betűcsoportok** ablakban kézzel is feloszthatsz betűnként.
+2. Ha a projekt másik lapján már vannak jóváhagyott sorok, a **További tanítólap jóváhagyott sorokkal** mezőben kiválaszthatsz egyet. Ez a PDF egy másik lapja is lehet. A tanítólapnak helyben elérhetőnek kell lennie. Hiányzó kép esetén társítsd újra az eredeti forrást, vagy válaszd a **Csak az aktuális lap** lehetőséget. Az azonos kézhez tartozó külön jóváhagyott betűminták ilyenkor is használhatók.
+3. Ellenőrizd az írásirányt, majd válaszd az **Oldalvázlat készítése** gombot. A Stúdió először a teljes szóra vagy betűcsoportra keres olvasatot. A nyitva maradt helyeken különböző felosztásokat próbál ki a térközök és a vékony összekötő vonalak mentén. Közel azonos eredményű, eltérő olvasatoknál hiányjelet hagyhat. A `m[…]i` alaknál például a középső rész szorul kiegészítésre.
+4. Nyisd le a **Betűkből kiolvasva** részt. Kattints egy javasolt részletre. A kék keret megmutatja a helyét a sor képén. Alatta látható a minta forrása, képi koordinátája, illetve a tanításhoz felhasznált szó és sorszám, ha rendelkezésre áll. A pontszám a képi hasonlóságot méri. A részletezés az eredeti gépi javaslatot mutatja, a kézzel javított változatot a szövegmezőben ellenőrizd.
+5. Csak az eredetivel összevetett sort hagyd jóvá. Az ideiglenesen elkülönített betűk és a javaslatok részletei az adott előnézetben láthatók. Ha tartósan meg szeretnél őrizni egy betűmintát más lapokhoz is, jelöld ki és hagyd jóvá külön. A **Sorok mentése** a sorok szövegét és ellenőrzési állapotát rögzíti.
+
+A program csak akkor párosítja a tanítószó betűit a kép részleteivel, ha a darabszám egyezik. Ez önmagában nem igazolja a felosztást. Összefolyó betűknél, foltoknál és elmosódott képeken különösen fontos a kézi összevetés. A feldolgozás kézenként legfeljebb 512 ideiglenes betűmintát használ. Ha a számítási keret elfogy, a felület figyelmeztet. Ilyenkor a kimaradt helyeket kézzel is kitöltheted.
 
 ### Olvasás és jóváhagyás
 
