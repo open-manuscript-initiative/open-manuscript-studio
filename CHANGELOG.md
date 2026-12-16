@@ -1,5 +1,11 @@
 ## Unreleased
 
+## 1.0.0-rc.14 — 2026-12-17
+
+- Read scanned images and PDF pages in the [palaeography workspace](docs/palaeography.hu.md). Compare hands, find similar letter forms, straighten lines and review transcription suggestions one line at a time.
+- Train local neural handwriting recognition on verified corrections. Reserve a page for measuring errors, compare results after each round, undo a regression and optionally retain models on the same device.
+- Check genealogy projects, statistical analyses and archive preferences across upgrades using records created with the RC13 serializers. Keep print preview on the selected page after rotation or resizing.
+- See the [RC14 release notes](docs/release/1.0.0-rc.14.md) for package numbers, upgrade checks and the Google Play internal testing procedure.
 - Transfer static SVG article figures to capable OJS and OMP JATS proof targets without changing their bytes. Negotiate the versioned profile per publication, independently validate in the browser/server/plugin, preserve SHA-256 reference binding and retain explicit local PNG compatibility for raster-capable targets. Bind OMP chapter and standalone proofs to a fresh image-set key through inspection, validation and transfer receipts. See the [native SVG JATS transfer contract](docs/native-svg-jats-transfer.hu.md).
 - Add named SVG layers with visibility and inherited edit locks, layer reassignment that preserves placement, marquee selection and resize/rotation handles. Draw cubic Bézier paths directly; use session-only grids, guides and screen-distance snapping without adding them to publication artwork.
 - Create isolated linear/radial gradients, clipping paths and alpha/luminance masks, and attach editable text to a copied local path. Release clipping, masking or text placement and preserve the original source objects and shared definitions.
