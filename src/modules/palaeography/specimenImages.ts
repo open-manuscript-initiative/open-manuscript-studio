@@ -1,20 +1,22 @@
 import { sha256Hex } from '../../model/assets';
 import { IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
 import { openRasterDetail } from '../../services/imageEditing';
+import { rotatedCanvas, type Rotation } from './orientation';
 import type { Box, PageInfo, Reading } from './model';
 
 export type SourceFile = (page: PageInfo, signal: AbortSignal) => Promise<File | undefined>;
 type PreviewError = 'detached' | 'mismatch' | 'failed';
 export type Preview = { url: string } | { error: PreviewError };
 
-function crop(image: CanvasImageSource, box: Box) {
+function crop(image: CanvasImageSource, box: Box, angle: Rotation) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 600 / box.width, 320 / box.height);
+  const sideways = angle === 90 || angle === 270;
+  const scale = Math.min(1, (sideways ? 320 : 600) / box.width, (sideways ? 600 : 320) / box.height);
   canvas.width = Math.max(1, Math.round(box.width * scale));
   canvas.height = Math.max(1, Math.round(box.height * scale));
   const context = canvas.getContext('2d')!;
   context.drawImage(image, box.x, box.y, box.width, box.height, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/png');
+  return rotatedCanvas(canvas, angle).toDataURL('image/png');
 }
 
 async function renderPage(page: PageInfo, examples: Reading[], sourceFile: SourceFile, signal: AbortSignal) {
@@ -33,7 +35,7 @@ async function renderPage(page: PageInfo, examples: Reading[], sourceFile: Sourc
     try {
       signal.throwIfAborted();
       if (page.width !== image.sourceWidth || page.height !== image.sourceHeight) return fail('mismatch');
-      return new Map<string, Preview>(examples.map(r => [r.id, { url: crop(image.decoded, r.box) }]));
+      return new Map<string, Preview>(examples.map(r => [r.id, { url: crop(image.decoded, r.box, page.rotation ?? 0) }]));
     } finally { image.dispose(); }
   } catch { return fail('failed'); }
 }

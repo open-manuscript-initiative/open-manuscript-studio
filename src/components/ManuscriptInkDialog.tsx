@@ -14,7 +14,7 @@ import './manuscript-ink.css';
 
 interface Props {
   session: Pick<ImageEditingSession, 'sourceBytes' | 'sourceMediaType'>;
-  standalone?: { outputLabel: string; contrast: number };
+  standalone?: { outputLabel: string; contrast: number; rotation?: -90 | 0 | 90 | 180 };
   crop?: ImageEditRecipe['crop'];
   perspective?: ScanCorners;
   locale: string;
@@ -27,6 +27,7 @@ interface Props {
 
 export function ManuscriptInkDialog(props: Props) {
   const { session, crop, perspective, locale, onClose } = props;
+  const rotation = props.standalone?.rotation;
   const dialog = useRef<HTMLDialogElement>(null), title = useId();
   const c = inkCopy(locale), copy = getImageEditingCopy(locale);
   const [grid, setGrid] = useState<RasterTraceGrid>();
@@ -39,12 +40,12 @@ export function ManuscriptInkDialog(props: Props) {
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void prepareRasterGrid(session.sourceBytes, session.sourceMediaType, { crop, perspective, signal: controller.signal })
+      void prepareRasterGrid(session.sourceBytes, session.sourceMediaType, { crop, perspective, standaloneRotation: rotation, signal: controller.signal })
         .then(value => { if (!controller.signal.aborted) setGrid(value); })
         .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     }, 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [session, crop, perspective]);
+  }, [session, crop, perspective, rotation]);
   return <dialog ref={dialog} aria-labelledby={title} className={props.standalone ? 'image-editor-dialog raster-detail ink-dialog' : 'raster-detail ink-dialog'}
     onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); onClose(); }}>
     <header className="image-editor-header">

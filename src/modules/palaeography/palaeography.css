@@ -39,6 +39,10 @@
 .paleo-desk { display: grid; grid-template-columns: minmax(0, 1fr) clamp(20rem, 27vw, 26rem); min-height: 0; flex: 1; }
 .paleo-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .paleo-tools { gap: .8rem; }
+.paleo-rotation { display: inline-flex; gap: .25rem; align-items: center; }
+.paleo-rotation button { min-width: 2.2rem; min-height: 2.2rem; }
+.paleo-rotation button:nth-child(2) { min-width: 3.2rem; font-variant-numeric: tabular-nums; }
+.paleo-rotation button:nth-child(2):disabled { opacity: 1; background: #f1f5f9; color: #536278; }
 .paleo-tools input[type=range] { width: 7rem; }
 .paleo-stage, .paleo-empty { display: flex; background: #d5d9df; min-height: 0; flex: 1; padding: 1.2rem; }
 .paleo-empty { flex-direction: column; align-items: center; justify-content: center; gap: .8rem; text-align: center; overflow-wrap: anywhere; }

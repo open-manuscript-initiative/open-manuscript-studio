@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefOb
 import { Check, ScanText, Search, X, BookOpen, Library, ListOrdered, FileSearch } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import { confirmedKeys, mapBox, searchExamples, specimenKinds, type SpecimenKind, type Box, type PageInfo, type Project, type Reading } from './model';
+import { orientedSize, toSource, toView, viewScan, withRotation } from './orientation';
 import { sampleInk, type Hit, type InkPage } from './matching';
 import { prepareInk, searchReading, type Scan } from './recognition';
 import { PdfSearchDialog, type PdfSearchState } from './PdfSearchDialog';
@@ -47,8 +48,12 @@ interface Props {
   setResults(state?: PdfSearchState): void; reviewMatch(state: PdfSearchState, match: PdfMatch): boolean;
   commit(project: Project): boolean; dirty: RefObject<boolean>;
 }
-export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disabled, dirty, attach,
+export function ReadingDesk({ c, page, scan: original, project, commit, hand, onHand, disabled, dirty, attach,
   initialReading, jumpTo, sourceFile, keyId, setKeyId, volume, initialReview, results, setResults, reviewMatch }: Props) {
+  const angle = page?.rotation ?? 0;
+  const scan = useMemo(() => original && viewScan(original, angle), [original, angle]);
+  const view = (box: Box) => page ? toView(box, page, angle) : box;
+  const originalBox = (box: Box) => page ? toSource(box, page, angle) : box;
   const [source, setSource] = useState(page?.source ?? '');
   const [selected, setSelected] = useState<Selection | undefined>(() => initialReview
     ? proposedSelection(initialReview.key, initialReview.match) : initialReading && selectionOf(initialReading));
@@ -67,7 +72,9 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   const keys = confirmedKeys(project, hand.trim());
   const key = keys.find(item => item.id === keyId) ?? keys.at(-1);
   const previous = volume && key && results && sameSearch(results.report, volume, key) ? results : undefined;
-  const pageReadings = project.readings.filter(r => r.page === page?.sha256);
+  const pageReadings = useMemo(() => project.readings.filter(r => r.page === page?.sha256), [project.readings, page]);
+  const marks = useMemo(() => page && angle ? pageReadings.map(r => ({ ...r, box: toView(r.box, page, angle) })) :
+    pageReadings, [pageReadings, page, angle]);
   const names = new Set([c.firstHand, ...project.readings.map(r => r.hand)]);
   const blocked = working || disabled;
   const sourceChanged = !!page && source !== page.source;
@@ -116,7 +123,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     if (!page || !selected || !hand.trim() || !source.trim()) return;
     if (selected.hit && (!key || key.id !== selected.proposal?.key || key.literal !== selected.proposal.text)) return;
     const { saved, box, proposal, hit } = selected;
-    const sample = status === 'verified' && ink ? sampleInk(ink, mapBox(box, page, ink)) : undefined;
+    const sample = status === 'verified' && ink ? sampleInk(ink, mapBox(view(box), orientedSize(page, angle), ink)) : undefined;
     if (status === 'verified' && !sample) { setError(c.small); return; }
     const record: Reading = { id: saved?.id ?? newWorkspaceId(), hand: hand.trim(), page: page.sha256, box, status,
       ...(status === 'rejected' ? { ...blank, kind: proposal?.kind, variant: proposal?.variant } :
@@ -135,6 +142,13 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
       setHits(undefined); if (status === 'verified') setKeyId(record.id);
     }
     reset();
+  }
+  function commitView(next: Project) {
+    if (!commit(next)) return false;
+    if (page && next.pages.find(p => p.sha256 === page.sha256)?.rotation !== page.rotation) {
+      setInk(undefined); setHits(undefined); setResults(undefined);
+    }
+    return true;
   }
   function cancel() {
     search.current?.abort(); search.current = null; setWorking(false);
@@ -161,14 +175,16 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
       review={(state, match) => {
         if (reviewMatch(state, match)) setSearchingVolume(false);
       }} />}
-    {transcribing && page && <LineDesk sourceFile={sourceFile} project={project} page={page} scan={scan} c={c} hand={hand} preferred={key?.id}
-      initialInk={ink} initialContrast={contrast} close={() => setTranscribing(false)} commit={commit} />}
+    {transcribing && page && <LineDesk sourceFile={sourceFile} project={project} page={page} scan={original} c={c} hand={hand} preferred={key?.id}
+      initialScan={scan} initialInk={ink} initialContrast={contrast} close={() => setTranscribing(false)} commit={commitView} />}
     {library && page && <SpecimenLibrary project={project} page={page} c={c} hand={hand.trim()} keyReading={key}
       canSearch={!!ink && !blocked} sourceFile={sourceFile} close={() => setLibrary(false)}
       jump={r => { if (r.page === page.sha256 ? edit(r) : jumpTo(r)) setLibrary(false); }} search={r => void find(r)} />}
-    {scan ? <ScanBoard c={c} scan={scan} ink={ink} box={s?.box} readings={pageReadings} hits={hits?.map(h => h.box) ?? []}
+    {scan && page ? <ScanBoard c={c} scan={scan} ink={ink} box={s && view(s.box)}
+      readings={marks} hits={hits?.map(h => view(h.box)) ?? []}
+      onRotate={next => commitView(withRotation(project, page, next))}
       contrast={contrast} reviewing={!!s?.hit} onContrast={n => { setContrast(n); setInk(undefined); setHits(undefined); }}
-      onSelect={box => select({ box, fields: blank })} onReading={edit} onHit={i => review(hits![i])}
+      onSelect={box => select({ box: originalBox(box), fields: blank })} onReading={r => edit({ ...r, box: originalBox(r.box) })} onHit={i => review(hits![i])}
       disabled={blocked} focusId={s?.saved?.id ?? (s?.hit ? JSON.stringify(s.hit.box) : '')} />
       : <section className="paleo-empty">
         <BookOpen size={35} aria-hidden="true" />
@@ -198,11 +214,12 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
       {error && <p role="alert">{error}</p>}
       {s && page ? <fieldset disabled={blocked}>
         <legend>{s.proposal ? c.review : c.active}</legend>
-        {scan && <Detail scan={scan} box={s.box} label={c.excerpt} />}
-        {scan && <TraceSelection key={[s.box.x, s.box.y, s.box.width, s.box.height].join(',')}
-          c={c} scan={scan} box={s.box} contrast={contrast} />}
+        {scan && <Detail scan={scan} box={view(s.box)} label={c.excerpt} />}
+        {scan && <TraceSelection key={[angle, s.box.x, s.box.y, s.box.width, s.box.height].join(',')}
+          c={c} scan={scan} box={view(s.box)} contrast={contrast} />}
         {s.proposal && <p className="paleo-proposal">{c.proposal} · <strong>{s.proposal.text}</strong> · {c.score} {s.proposal.similarity}/100</p>}
-        <Coordinates c={c} box={s.box} page={page} change={box => setSelected({ ...s, box })} />
+        <Coordinates key={angle} c={c} box={view(s.box)} page={{ ...page, ...orientedSize(page, angle) }}
+          change={box => setSelected({ ...s, box: originalBox(box) })} />
         <div className="paleo-classification">
           <label>{c.kind}<select value={s.fields.kind ?? 'unclassified'} onChange={e => setSelected({ ...s,
             fields: { ...s.fields, kind: e.target.value === 'unclassified' ? undefined : e.target.value as SpecimenKind } })}>
@@ -254,7 +271,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
             <small>{c.scoreHint}</small>
             <div className="paleo-list">{hits.map((h, i) => <button key={i} type="button" aria-pressed={s?.hit === h}
               aria-label={c.results + ' ' + (i + 1)} onClick={() => review(h)}>
-              {scan && <Detail scan={scan} box={h.box} label={c.excerpt} />}<strong>{key.literal}</strong><span>{h.similarity}/100</span>
+              {scan && <Detail scan={scan} box={view(h.box)} label={c.excerpt} />}<strong>{key.literal}</strong><span>{h.similarity}/100</span>
             </button>)}</div></>}
         </> : <small>{c.none}</small>}
       </fieldset>}

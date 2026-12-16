@@ -180,15 +180,15 @@ export type RasterTraceGrid = Omit<RasterVectorizationRequest, 'options'>;
 /** Sample the same bounded, oriented grid for ordinary tracing and manual ink review.
  * Keep the deadline and single-job guard around both sampling and consumption. */
 async function withRasterGrid<T>(bytes: Uint8Array, mediaType: string, options: GridOptions,
-  consume: (grid: RasterTraceGrid, signal: AbortSignal) => Promise<T>): Promise<T> {
+  consume: (grid: RasterTraceGrid, signal: AbortSignal) => Promise<T>, rotation?: -90 | 0 | 90 | 180): Promise<T> {
   checkCancelled(options.signal);
   const info = inspectImageEditSource(bytes, mediaType);
   const page = scanSurface(info, options.perspective);
   // Only the crop is sampled here. Map paths back to the full page so the
   // existing editable recipe still determines the final visible region.
   const cropped = !!options.crop;
-  const selection = normalizeImageEdits({ crop: options.crop });
-  const { crop } = imageEditDimensions(page.width, page.height, selection);
+  const selection = normalizeImageEdits({ crop: options.crop, rotation });
+  const { crop, rotatedWidth, rotatedHeight } = imageEditDimensions(page.width, page.height, selection);
   if (!options.workerFactory && typeof Worker !== 'function')
     throw new ImageEditingError('unsupported-browser', 'Image vectorization requires a local worker.');
   if (active) throw new ImageEditingError('busy', 'Another local image vectorization is still running.');
@@ -209,8 +209,13 @@ async function withRasterGrid<T>(bytes: Uint8Array, mediaType: string, options: 
       { previewMaxEdge, signal: controller.signal, perspective: options.perspective });
     checkCancelled(controller.signal);
     const rgba = await previewPixels(preview.blob, preview.width, preview.height, controller.signal);
+    // Standalone tracing uses the corrected crop as its entire viewport.
+    // The editor still maps paths back to the original page.
+    const viewport = rotation !== undefined
+      ? { sourceWidth: rotatedWidth, sourceHeight: rotatedHeight }
+      : { sourceWidth: page.width, sourceHeight: page.height, ...(cropped && { region: crop }) };
     const result = await consume({ kind: 'raster-vectorization/1', width: preview.width, height: preview.height,
-      sourceWidth: page.width, sourceHeight: page.height, ...(cropped && { region: crop }), rgba }, controller.signal);
+      ...viewport, rgba }, controller.signal);
     checkCancelled(controller.signal);
     return result;
   } catch (error) {
@@ -221,8 +226,10 @@ async function withRasterGrid<T>(bytes: Uint8Array, mediaType: string, options: 
   }
 }
 
-export function prepareRasterGrid(bytes: Uint8Array, mediaType: string, options: GridOptions): Promise<RasterTraceGrid> {
-  return withRasterGrid(bytes, mediaType, options, async grid => grid);
+export function prepareRasterGrid(bytes: Uint8Array, mediaType: string,
+  options: GridOptions & { standaloneRotation?: -90 | 0 | 90 | 180 }): Promise<RasterTraceGrid> {
+  // A standalone rotated selection is traced in its own local viewport.
+  return withRasterGrid(bytes, mediaType, options, async grid => grid, options.standaloneRotation);
 }
 
 /** Whole-image edits remain separate so reopening never applies them twice. */
